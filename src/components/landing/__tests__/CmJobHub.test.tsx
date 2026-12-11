@@ -17,12 +17,22 @@ describe("CmJobHub", () => {
     const raf = vi.fn(() => 1); const caf = vi.fn(); vi.stubGlobal("requestAnimationFrame", raf); vi.stubGlobal("cancelAnimationFrame", caf);
     const { container, unmount } = render(<CmJobHub />);
     const dd = container.querySelector("dd")!;
-    expect(dd.textContent).toBe("0");
+    // The real number stays in place until the count-up actually starts: a counter that never becomes
+    // visible used to be left at 0 forever (owner report, 11 Dec).
+    expect(dd.textContent).toBe("4,800,000");
     cb!([{ isIntersecting: true, target: dd }]);
+    expect(dd.textContent).toBe("0");
     expect(raf).toHaveBeenCalled();
     unmount();
     expect(disconnect).toHaveBeenCalled(); expect(caf).toHaveBeenCalled();
     expect(dd.textContent).toBe("4,800,000");
+  });
+  it("never leaves a counter at zero when the section is never seen", () => {
+    vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    const { container } = render(<CmJobHub />);
+    const dds = Array.from(container.querySelectorAll("dd")).map((d) => d.textContent);
+    expect(dds).toEqual(["4,800,000", "410,000"]);
   });
   it("keeps final numbers with reduced motion", () => {
     vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });

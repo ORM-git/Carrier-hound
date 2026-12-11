@@ -5,6 +5,8 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
 import { matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
+import { __setFeedNoCountForTests, feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
+afterEach(() => __setFeedNoCountForTests(null));
 
 const state = vi.hoisted(() => ({
   users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,
@@ -299,22 +301,27 @@ describe("AND across dimensions = intersection of each dimension alone", () => {
 });
 
 describe("API counts and the page's card filter agree", () => {
-  it("every returned card survives the page's secondary filter, and totalCount equals the filtered set", async () => {
+  for (const [label, flag] of [["default", null], ["flag off", false]] as const) {
+  it(`every returned card survives the page's secondary filter, and totalCount equals the filtered set (${label})`, async () => {
+    __setFeedNoCountForTests(flag);
     for (const [jobType, workModel] of [["full-time, contract", "remote, hybrid"], ["contract", ""], ["part-time", "onsite"], ["", "remote, hybrid, onsite"]]) {
       for (const via of [viaNext, viaRecommended]) {
         const body = await via(qs({ jobType, workModel }));
         const want = titlesWhere(...(jobType ? [oracleType(jobType)] : []), ...(workModel ? [oracleWork(workModel)] : []));
         expect(titles(body), `${jobType}|${workModel}`).toEqual(want);
-        expect(body.totalCount, `${jobType}|${workModel}`).toBe(want.length);
+        expect(body.totalCount, `${jobType}|${workModel}`).toBe(feedNoCountEnabled() ? null : want.length);
         const visible = (body.jobs as any[]).filter((j) => matchesJobTypeFilter(j.type, jobType) && matchesWorkModelFilter(j, workModel));
         expect(visible.length, `${jobType}|${workModel} cards`).toBe(body.jobs.length);
       }
     }
   });
+}
 });
 
 describe("getLiveJobs: real request serialization and direct queries", () => {
-  it("search and recommended requests carry the multi-select unchanged and return both types", async () => {
+  for (const [label, flag] of [["default", null], ["flag off", false]] as const) {
+  it(`search and recommended requests carry the multi-select unchanged and return both types (${label})`, async () => {
+    __setFeedNoCountForTests(flag);
     const opts = { jobType: "full-time, contract", workModel: "remote, hybrid", pageSize: 50, baseUrl: "http://localhost" };
     const want = titlesWhere(oracleType(opts.jobType), oracleWork(opts.workModel));
     const viaSearch = await getLiveJobs({ ...opts, sortBy: "newest" });
@@ -329,8 +336,9 @@ describe("getLiveJobs: real request serialization and direct queries", () => {
     }
     expect(viaSearch.jobs.map((j) => j.title).sort()).toEqual(want);
     expect(viaRec.jobs.map((j) => j.title).sort()).toEqual(want);
-    expect(viaSearch.totalCount).toBe(want.length);
+    expect(viaSearch.totalCount).toBe(feedNoCountEnabled() ? null : want.length);
   });
+}
 
   it("direct jobs_public query (no server) ORs Job Type and keeps the card types filterable", async () => {
     const res = await getLiveJobs({ jobType: "full-time, contract", workModel: "remote, hybrid", pageSize: 50 });
@@ -363,16 +371,20 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
     expect(res.status).toBe(200);
     return res.json();
   }
-  it("full-time + hybrid returns real rows with a real total on guest, Free and Pro", async () => {
+  for (const [label, flag] of [["default", null], ["flag off", false]] as const) {
+  it(`full-time + hybrid returns real rows with a real total on guest, Free and Pro (${label})`, async () => {
+    __setFeedNoCountForTests(flag);
     process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
     expect(want.length).toBeGreaterThan(0);
     for (const token of [undefined, "tok-free", "tok-pro"]) {
       const body = await page(1, 50, token);
       expect(titles(body), String(token)).toEqual(want);
-      expect(body.totalCount, String(token)).toBeGreaterThanOrEqual(want.length);
+      if (feedNoCountEnabled()) expect(body.totalCount, String(token)).toBeNull();
+      else expect(body.totalCount, String(token)).toBeGreaterThanOrEqual(want.length);
       expect(body.degraded).toBeUndefined();
     }
   });
+}
   it("pages are disjoint, newest first, hasNextPage only when more rows exist", async () => {
     process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
     const FT = titlesWhere(oracleType("full-time")).length;

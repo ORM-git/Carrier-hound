@@ -19,6 +19,7 @@
     "test:10m-postgres": "tsx scripts/test-10m-schema-step1-postgres.ts",
     "test:identity": "tsx scripts/test-identity-and-migration-safety.ts && tsx scripts/test-python-identity-contract.ts",
     "test:all": "tsx scripts/suite-runner.ts && vitest run",
+    "test:suite": "tsx scripts/suite-runner.ts",
     "prepare": "husky",
     "format:check": "prettier --check .",
     "test:unit": "vitest run",

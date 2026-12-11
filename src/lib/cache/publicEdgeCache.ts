@@ -10,6 +10,7 @@
  * Callers must only pass payloads with no per-user data and must not use it when an Authorization header is present.
  */
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
+import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 
 export const PUBLIC_EDGE_CACHE_TTL_SECONDS = 120;
 
@@ -21,12 +22,21 @@ export function publicEdgeCacheEnabled(): boolean {
   }
 }
 
+/**
+ * The kill switch as it stands now: the environment value plus an admin runtime override
+ * (public.admin_flag_overrides, /admin/flags). Never throws; a flag read problem leaves the cache in use.
+ */
+export async function publicEdgeCacheEnabledNow(): Promise<boolean> {
+  if (!publicEdgeCacheEnabled()) return false;
+  return !(await runtimeFlagOn("PUBLIC_EDGE_CACHE_DISABLED"));
+}
+
 export async function readPublicPayload<T>(reqUrl: string, name: string): Promise<T | null> {
-  if (!publicEdgeCacheEnabled()) return null;
+  if (!(await publicEdgeCacheEnabledNow())) return null;
   return readEdgePayload<T>(edgeCacheKey(reqUrl, name));
 }
 
 export async function writePublicPayload(reqUrl: string, name: string, payload: unknown): Promise<void> {
-  if (!publicEdgeCacheEnabled()) return;
+  if (!(await publicEdgeCacheEnabledNow())) return;
   await writeEdgePayload(edgeCacheKey(reqUrl, name), payload, PUBLIC_EDGE_CACHE_TTL_SECONDS);
 }

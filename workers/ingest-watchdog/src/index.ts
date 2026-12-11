@@ -17,6 +17,9 @@
  * 8. Full Retry-After honored (seconds or HTTP-date); exceeding budget defers visibly without early retrying.
  * 9. Ambiguous dispatch POST never blindly retried; rechecks run state before failing closed.
  * 10. /health returns not-ready (503) for stale or unverifiable ingestion state.
+ * 11. Secondary heartbeat target: dispatches a scheduled workflow whose own cron fires are unreliable
+ *     (source-health-cron.yml) when its newest run on the branch is older than its cadence + grace, with
+ *     an independent cooldown read from that workflow's run history. Never changes the ingest verdict above.
  */
 
 export interface Env {
@@ -31,10 +34,16 @@ export interface Env {
   ATTEMPT_COOLDOWN_MINUTES?: string;
   ALERT_WEBHOOK_URL?: string;
   DISPATCH_SECRET?: string;
+  // Secondary target: a scheduled workflow that only needs a heartbeat. Off when the file is empty
+  // or "off".
+  HEALTH_WORKFLOW_FILE?: string;
+  HEALTH_CADENCE_MINUTES?: string;
+  HEALTH_OVERDUE_GRACE_MINUTES?: string;
+  HEALTH_ATTEMPT_COOLDOWN_MINUTES?: string;
 }
 
 export interface WatchdogAlert {
-  type: "config_error" | "stale_job" | "dispatch_failed" | "ingestion_stale" | "cohort_failed" | "webhook_error";
+  type: "config_error" | "stale_job" | "dispatch_failed" | "ingestion_stale" | "cohort_failed" | "webhook_error" | "health_workflow_stale";
   message: string;
   details?: Record<string, any>;
 }
@@ -50,7 +59,7 @@ export interface ValidatedConfig {
   overdueThresholdMinutes: number; // cadence + grace (default 285)
   staleJobMinutes: number;
   attemptCooldownMinutes: number;
-  alertWebhookUrl: string;
+  alertWebhookUrl?: string;
   dispatchSecret?: string;
 }
 
@@ -110,17 +119,20 @@ export function validateConfig(env: Env): ValidatedConfig {
     throw new Error("Missing GITHUB_TOKEN: watchdog cannot authenticate to GitHub Actions API");
   }
 
-  const webhookUrl = env.ALERT_WEBHOOK_URL?.trim();
-  if (!webhookUrl) {
-    throw new Error("Missing ALERT_WEBHOOK_URL: watchdog alert destination must be configured");
-  }
-  try {
-    const parsed = new URL(webhookUrl);
+  // The alert destination is optional: the watchdog's job is to dispatch the missing workflow, and the workflow
+  // itself emails the owner when it finds a problem (source-health-cron). Without a destination an alert is
+  // logged and dropped rather than the whole tick failing and taking the dispatch down with it.
+  const webhookUrl = env.ALERT_WEBHOOK_URL?.trim() || undefined;
+  if (webhookUrl) {
+    let parsed: URL;
+    try {
+      parsed = new URL(webhookUrl);
+    } catch {
+      throw new Error("Invalid ALERT_WEBHOOK_URL: must be a valid URL");
+    }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new Error("Invalid ALERT_WEBHOOK_URL protocol: must be HTTP or HTTPS");
     }
-  } catch {
-    throw new Error("Invalid ALERT_WEBHOOK_URL: must be a valid URL");
   }
 
   const parseBoundedTiming = (
@@ -248,7 +260,8 @@ export async function sendAlert(
 ): Promise<void> {
   const webhookUrl = env.ALERT_WEBHOOK_URL?.trim();
   if (!webhookUrl) {
-    throw new Error("Missing ALERT_WEBHOOK_URL: cannot send alert");
+    console.log(`[Watchdog Alert] no ALERT_WEBHOOK_URL configured; alert not sent: ${alert.type}: ${alert.message}`);
+    return;
   }
 
   // Best-effort in-memory deduplication within isolate
@@ -601,7 +614,7 @@ export async function checkAndReconcileIngestion(
   }
 
   const config = validateConfig(env);
-  const { owner, repo, token, workflow, branch } = config;
+  const { owner, repo, token, workflow, branch, attemptCooldownMinutes } = config;
 
   // 1. Report stale active job
   if (inspection.activeRun?.stale) {
@@ -659,6 +672,19 @@ export async function checkAndReconcileIngestion(
     };
   }
 
+  // 3b. Ingest dispatch pre-record. Covers the gap the run-history cooldown cannot: a dispatch that is
+  // accepted but never produces a run leaves nothing to read, so without this the next tick would POST again.
+  if (inspection.staleCohorts.length > 0) {
+    const lastIngestAttempt = recentIngestDispatches.get(workflow);
+    if (lastIngestAttempt !== undefined && nowMs - lastIngestAttempt < attemptCooldownMinutes * 60000) {
+      return {
+        action: "cooldown_wait",
+        reason: `dispatched ${Math.round((nowMs - lastIngestAttempt) / 60000)}m ago in this isolate; cooldown is ${attemptCooldownMinutes}m`,
+        cohortsFailed: inspection.failedCohorts.length > 0 ? inspection.failedCohorts : undefined,
+      };
+    }
+  }
+
   // 4. Cadence check & dispatch
   if (inspection.staleCohorts.length > 0) {
     // Determine target cohort: do not rewrite healthy cohort if only one is degraded
@@ -679,6 +705,10 @@ export async function checkAndReconcileIngestion(
         watchdog: true,
       },
     };
+
+    // Recorded before the request, exactly as the health target does: a dispatch that starts nothing still
+    // burns its cooldown, so a broken pipeline cannot be POSTed to every 15 minutes.
+    recentIngestDispatches.set(workflow, nowMs);
 
     let dispatchRes: Response;
     try {
@@ -780,11 +810,297 @@ export async function checkAndReconcileIngestion(
   };
 }
 
+/**
+ * Secondary target: a scheduled workflow whose only job is a heartbeat.
+ *
+ * `source-health-cron.yml` is the gate that notices when ingestion stops, and it is itself a scheduled
+ * workflow. GitHub's schedule trigger is best effort: between 6 and 10 Dec 2026 it dropped every fire of
+ * that workflow, so the gate that should have caught a dead pipeline never ran. This target dispatches it
+ * when its newest run on the branch is older than cadence + grace, using the same bounded attempt cooldown
+ * as the ingest catch-up so a dispatch that fails to start a run cannot become a 15-minute retry loop.
+ *
+ * It is deliberately independent of the cohort logic: its own fetch, its own cooldown, its own alert, and
+ * it never changes the result of `checkAndReconcileIngestion`.
+ */
+export interface HealthTargetConfig {
+  owner: string;
+  repo: string;
+  workflow: string;
+  branch: string;
+  cadenceMinutes: number;
+  graceMinutes: number;
+  overdueThresholdMinutes: number;
+  attemptCooldownMinutes: number;
+}
+
+export interface HealthTargetCheckResult {
+  action: "disabled" | "none" | "cooldown_wait" | "dispatched" | "dispatch_failed";
+  reason: string;
+  workflow?: string;
+  ageMinutes?: number;
+  runId?: number;
+}
+
+const recentHealthDispatches = new Map<string, number>();
+
+// Ingest dispatch pre-record, the same shape as the health target's. The ingest path's durable cooldown is
+// read from run history, and a dispatch that starts no run leaves no history at all: a 204 whose run dies
+// before it creates the cohort job would otherwise be re-sent on the next tick, every 15 minutes, to a
+// pipeline that is already broken. Recorded before the POST so the attempt exists even when the run does not.
+const recentIngestDispatches = new Map<string, number>();
+
+/** Test hook: forget ingest dispatch attempts recorded by this isolate. */
+export function clearIngestDispatchAttempts(): void {
+  recentIngestDispatches.clear();
+}
+
+/** Test hook: forget dispatch attempts recorded by this isolate. */
+export function clearHealthDispatchAttempts(): void {
+  recentHealthDispatches.clear();
+}
+
+function parseBoundedInt(
+  val: string | undefined,
+  defaultVal: number,
+  name: string,
+  minVal: number,
+  maxVal: number
+): number {
+  if (val === undefined || val.trim() === "") return defaultVal;
+  const n = Number(val);
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < minVal || n > maxVal) {
+    throw new Error(
+      `Invalid timing value for ${name}: must be an integer between ${minVal} and ${maxVal}, got "${val}"`
+    );
+  }
+  return n;
+}
+
+/**
+ * Reads the secondary target from the environment. Returns null when the target is switched off, so a
+ * deployment that does not want it needs no other change.
+ */
+export function validateHealthTargetConfig(env: Env): HealthTargetConfig | null {
+  const raw = env.HEALTH_WORKFLOW_FILE?.trim();
+  if (raw !== undefined && (raw === "" || raw.toLowerCase() === "off" || raw.toLowerCase() === "false")) {
+    return null;
+  }
+  const workflow = raw || "source-health-cron.yml";
+  if (!/^[A-Za-z0-9._-]+\.ya?ml$/.test(workflow)) {
+    throw new Error(`Invalid HEALTH_WORKFLOW_FILE: expected a workflow file name, got "${workflow}"`);
+  }
+  const cadenceMinutes = parseBoundedInt(env.HEALTH_CADENCE_MINUTES, 1440, "HEALTH_CADENCE_MINUTES", 60, 10080);
+  const graceMinutes = parseBoundedInt(env.HEALTH_OVERDUE_GRACE_MINUTES, 60, "HEALTH_OVERDUE_GRACE_MINUTES", 0, 1440);
+  const attemptCooldownMinutes = parseBoundedInt(
+    env.HEALTH_ATTEMPT_COOLDOWN_MINUTES,
+    180,
+    "HEALTH_ATTEMPT_COOLDOWN_MINUTES",
+    5,
+    1440
+  );
+  return {
+    owner: env.REPO_OWNER?.trim() || "ORM-git",
+    repo: env.REPO_NAME?.trim() || "Carrier-hound",
+    workflow,
+    branch: env.TARGET_BRANCH?.trim() || "main",
+    cadenceMinutes,
+    graceMinutes,
+    overdueThresholdMinutes: cadenceMinutes + graceMinutes,
+    attemptCooldownMinutes,
+  };
+}
+
+/**
+ * Reads the target's runs on the branch and dispatches it once when the newest completed run is past
+ * cadence + grace. Read-only apart from that single dispatch; never retries the POST.
+ */
+export async function checkAndDispatchHealthWorkflow(
+  env: Env,
+  fetchFn: typeof fetch = fetch,
+  nowMs: number = Date.now()
+): Promise<HealthTargetCheckResult> {
+  const cfg = validateHealthTargetConfig(env);
+  if (!cfg) {
+    return { action: "disabled", reason: "HEALTH_WORKFLOW_FILE is off: no secondary target configured" };
+  }
+
+  const token = env.GITHUB_TOKEN?.trim();
+  if (!token) {
+    throw new Error("Missing GITHUB_TOKEN: the secondary target cannot authenticate to the GitHub API");
+  }
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github.v3+json",
+    "User-Agent": "carrier-hound-ingest-watchdog",
+  };
+
+  const runsUrl = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/actions/workflows/${cfg.workflow}/runs?branch=${cfg.branch}&per_page=20`;
+  const runsRes = await fetchWithRetry(runsUrl, { headers }, fetchFn, 2, 15000, 30, nowMs);
+  if (!runsRes.ok) {
+    throw new Error(`Secondary target ${cfg.workflow}: GitHub API request failed with status ${runsRes.status}`);
+  }
+  let runsData: any;
+  try {
+    runsData = await runsRes.json();
+  } catch (err: any) {
+    throw new Error(`Secondary target ${cfg.workflow}: invalid JSON in runs API response: ${err?.message}`);
+  }
+  if (typeof runsData !== "object" || runsData === null || Array.isArray(runsData)) {
+    throw new Error("Secondary target: invalid runs API response schema: expected object");
+  }
+  if (!Array.isArray(runsData.workflow_runs)) {
+    throw new Error("Secondary target: invalid runs API response schema: missing 'workflow_runs' array");
+  }
+
+  const runs = runsData.workflow_runs.filter(
+    (r: any) => typeof r === "object" && r !== null && typeof r.id === "number" && r.head_branch === cfg.branch
+  );
+
+  const active = runs.find((r: any) => r.status === "queued" || r.status === "in_progress");
+  if (active) {
+    return {
+      action: "none",
+      reason: `a ${active.status} run of ${cfg.workflow} exists`,
+      workflow: cfg.workflow,
+      runId: active.id,
+    };
+  }
+
+  let ageMinutes: number | undefined;
+  let newestRunId: number | undefined;
+  const completed = runs.filter(
+    (r: any) => r.status === "completed" && typeof r.created_at === "string" && Number.isFinite(Date.parse(r.created_at))
+  );
+  if (completed.length > 0) {
+    const newest = completed.reduce((a: any, b: any) =>
+      Date.parse(a.created_at) >= Date.parse(b.created_at) ? a : b
+    );
+    ageMinutes = Math.max(0, (nowMs - Date.parse(newest.created_at)) / 60000);
+    newestRunId = newest.id;
+    if (ageMinutes <= cfg.overdueThresholdMinutes) {
+      return {
+        action: "none",
+        reason: `newest run of ${cfg.workflow} is ${Math.round(ageMinutes)}m old, within the ${cfg.overdueThresholdMinutes}m threshold`,
+        workflow: cfg.workflow,
+        ageMinutes,
+        runId: newestRunId,
+      };
+    }
+  }
+
+  // Attempt cooldown, read from the target's own run history so a recycled isolate cannot lose it.
+  // Any run of the target counts as an attempt whatever its conclusion: a dispatch whose run failed or
+  // was cancelled must not be re-sent on the next tick either.
+  const attempts = runs.filter(
+    (r: any) => typeof r.created_at === "string" && Number.isFinite(Date.parse(r.created_at))
+  );
+  if (attempts.length > 0) {
+    const newestAttempt = attempts.reduce((a: any, b: any) =>
+      Date.parse(a.created_at) >= Date.parse(b.created_at) ? a : b
+    );
+    const attemptAgeMs = nowMs - Date.parse(newestAttempt.created_at);
+    if (attemptAgeMs < cfg.attemptCooldownMinutes * 60000) {
+      return {
+        action: "cooldown_wait",
+        reason: `newest run ${newestAttempt.id} of ${cfg.workflow} was created ${Math.round(attemptAgeMs / 60000)}m ago, inside the ${cfg.attemptCooldownMinutes}m attempt cooldown`,
+        workflow: cfg.workflow,
+        ageMinutes,
+        runId: newestAttempt.id,
+      };
+    }
+  }
+
+  // Secondary guard for the seconds between an accepted dispatch and its run appearing in the list
+  // above. The run history is the durable record; this only covers the gap before it exists, so it is
+  // never the reason a cooldown is respected.
+  const lastAttempt = recentHealthDispatches.get(cfg.workflow);
+  if (lastAttempt !== undefined && nowMs - lastAttempt < cfg.attemptCooldownMinutes * 60000) {
+    return {
+      action: "cooldown_wait",
+      reason: `dispatched ${Math.round((nowMs - lastAttempt) / 60000)}m ago in this isolate; cooldown is ${cfg.attemptCooldownMinutes}m`,
+      workflow: cfg.workflow,
+      ageMinutes,
+      runId: newestRunId,
+    };
+  }
+
+  const reason =
+    ageMinutes === undefined
+      ? `no completed run of ${cfg.workflow} on ${cfg.branch}`
+      : `newest run of ${cfg.workflow} is ${Math.round(ageMinutes)}m old, past the ${cfg.overdueThresholdMinutes}m threshold`;
+
+  const dispatchUrl = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/actions/workflows/${cfg.workflow}/dispatches`;
+  // Recorded before the request: a dispatch that fails to start a run still consumes the cooldown,
+  // so a broken target cannot be POSTed to every 15 minutes.
+  recentHealthDispatches.set(cfg.workflow, nowMs);
+
+  let dispatchRes: Response;
+  try {
+    dispatchRes = await fetchFn(dispatchUrl, {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ ref: cfg.branch }),
+    });
+  } catch (err: any) {
+    await sendAlert(
+      env,
+      {
+        type: "dispatch_failed",
+        message: `Dispatch of ${cfg.workflow} failed before reaching GitHub: ${err?.message || String(err)}`,
+        details: { workflow: cfg.workflow, reason },
+      },
+      fetchFn,
+      nowMs
+    ).catch(() => {});
+    return { action: "dispatch_failed", reason: `${reason}; dispatch failed: ${err?.message || String(err)}`, workflow: cfg.workflow, ageMinutes, runId: newestRunId };
+  }
+
+  if (!dispatchRes.ok) {
+    const body = await dispatchRes.text().catch(() => "");
+    await sendAlert(
+      env,
+      {
+        type: "dispatch_failed",
+        message: `Dispatch of ${cfg.workflow} returned HTTP ${dispatchRes.status}`,
+        details: { workflow: cfg.workflow, status: dispatchRes.status, body: body.slice(0, 300), reason },
+      },
+      fetchFn,
+      nowMs
+    ).catch(() => {});
+    return {
+      action: "dispatch_failed",
+      reason: `${reason}; dispatch returned HTTP ${dispatchRes.status}`,
+      workflow: cfg.workflow,
+      ageMinutes,
+      runId: newestRunId,
+    };
+  }
+
+  await sendAlert(
+    env,
+    {
+      type: "health_workflow_stale",
+      message: `Dispatched ${cfg.workflow}: ${reason}`,
+      details: { workflow: cfg.workflow, ageMinutes: ageMinutes === undefined ? null : Math.round(ageMinutes) },
+    },
+    fetchFn,
+    nowMs
+  ).catch(() => {});
+
+  return { action: "dispatched", reason, workflow: cfg.workflow, ageMinutes, runId: newestRunId };
+}
+
 export default {
   async scheduled(event: any, env: Env, ctx: any): Promise<void> {
     ctx.waitUntil(
       checkAndReconcileIngestion(env).catch((err) => {
         console.error("[Watchdog Scheduled Handler Error]", err);
+      })
+    );
+    // Independent of the ingest catch-up: a failure here never affects the cohort logic above.
+    ctx.waitUntil(
+      checkAndDispatchHealthWorkflow(env).catch((err) => {
+        console.error("[Watchdog Secondary Target Error]", err);
       })
     );
   },

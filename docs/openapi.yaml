@@ -229,10 +229,18 @@ paths:
   /api/admin/flags:
     get:
       tags: [admin]
-      summary: Registered feature flags and their state
+      summary: Registered feature flags, their environment state, and any admin overrides
       security: [{ bearerAuth: [] }]
       responses:
         "200": { description: Flag list payload }
+        "403": { description: Not an admin }
+    put:
+      tags: [admin]
+      summary: Set or clear an admin override for an allowlisted platform switch (audit-first, reason required to switch on)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Override saved }
+        "400": { description: Flag not runtime-editable, or a bad value or missing reason }
         "403": { description: Not an admin }
   /api/admin/runtime-controls:
     get:

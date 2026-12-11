@@ -1,5 +1,5 @@
 import { MetadataRoute } from "next";
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 
 /**
  * lastmod is the date of the last git commit that touched the route's page
@@ -18,7 +18,7 @@ function isShallowRepo(): boolean {
   if (shallowCache !== undefined) return shallowCache;
   try {
     shallowCache =
-      execSync("git rev-parse --is-shallow-repository", {
+      execFileSync("git", ["rev-parse", "--is-shallow-repository"], {
         stdio: ["ignore", "pipe", "ignore"],
       })
         .toString()
@@ -32,7 +32,8 @@ function isShallowRepo(): boolean {
 function lastContentChange(paths: string[]): Date | undefined {
   if (isShallowRepo()) return undefined;
   try {
-    const out = execSync(`git log -1 --format=%cI -- ${paths.join(" ")}`, {
+    // argv array, no shell: a path can never be read as a flag or a command
+    const out = execFileSync("git", ["log", "-1", "--format=%cI", "--", ...paths], {
       stdio: ["ignore", "pipe", "ignore"],
     })
       .toString()

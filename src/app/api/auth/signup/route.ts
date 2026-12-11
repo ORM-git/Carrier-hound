@@ -3,6 +3,8 @@ import { createClient } from "@supabase/supabase-js";
 import { getClientIpFromRequest } from "@/lib/ai/serviceHandler";
 import { validateEmail, validateNewPassword } from "@/lib/auth/passwordAuth";
 import { TERMS_VERSION } from "@/lib/auth/terms";
+import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
+import { platformPausedResponse } from "@/lib/flags/platformPause";
 
 export const runtime = "edge";
 
@@ -20,6 +22,8 @@ function fail(status: number, code: string, message: string) {
  * in the user's metadata. Same response shape the page already handled from supabase.auth.signUp.
  */
 export async function POST(req: Request) {
+  // Platform kill switch (admin, runtime). Fail-open: a flag read problem leaves signup open.
+  if (await runtimeFlagOn("PLATFORM_SIGNUPS_PAUSED")) return platformPausedResponse("PLATFORM_SIGNUPS_PAUSED");
   try {
     const raw = await req.text();
     if (raw.length > MAX_BODY_BYTES) return fail(413, "payload_too_large", "Request too large.");
