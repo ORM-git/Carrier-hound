@@ -40,8 +40,10 @@ export interface DeclaredFire {
   profile: "light" | "full" | "python";
 }
 
-const INGEST_LIGHT_HOURS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
-const PYTHON_HOURS = [2, 6, 10, 14, 18, 22];
+// 17 1-17/3 * * *: every third hour from 01 through 16 UTC (owner-approved throttle, 11 Dec 2026).
+const INGEST_LIGHT_HOURS = [1, 4, 7, 10, 13, 16];
+// 20 0-23/6 * * *: every sixth hour from 00 UTC (owner-approved throttle, 11 Dec 2026).
+const PYTHON_HOURS = [0, 6, 12, 18];
 
 /** Every fire the two workflow files declare, in UTC. */
 export const DECLARED_FIRES: DeclaredFire[] = [
@@ -49,15 +51,15 @@ export const DECLARED_FIRES: DeclaredFire[] = [
   { workflow: "ingest.yml", cron: "0 22 * * *", minute: 0, hour: 22, profile: "full" },
   ...INGEST_LIGHT_HOURS.map((hour) => ({
     workflow: "ingest.yml" as Workflow,
-    cron: "17 1-17 * * *",
+    cron: "17 1-17/3 * * *",
     minute: 17,
     hour,
     profile: "light" as const,
   })),
   ...PYTHON_HOURS.map((hour) => ({
     workflow: "python-ingest.yml" as Workflow,
-    cron: "47 2-23/4 * * *",
-    minute: 47,
+    cron: "20 0-23/6 * * *",
+    minute: 20,
     hour,
     profile: "python" as const,
   })),
