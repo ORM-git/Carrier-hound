@@ -284,13 +284,20 @@ export function getJobAgeInHours(dateStr?: string): number | null {
 
 /**
  * Evaluates whether a job qualifies for the "Early applicant" badge.
- * Criteria:
- * - When applicant count is known: posted within the last 24 hours AND applicant count is low (<= 25).
- * - When no applicant-count data exists: posted under 6 hours old.
+ * Criteria, on the arrival clock (jobs.first_seen_at), which is the same clock the card's age label shows:
+ * - When applicant count is known: arrived within the last 24 hours AND applicant count is low (<= 25).
+ * - When no applicant-count data exists: arrived under 6 hours ago.
+ *
+ * posted_at is never consulted. The greenhouse adapter re-dates it on every re-crawl, so a row that arrived days ago
+ * can carry a posted_at minutes old, and the badge became a claim on 75 of the first 75 guest cards while only 8 of
+ * those 75 had arrived inside 24 hours (measured 11 Dec 2026, checklist row 10). No arrival means no claim: a card
+ * with no first_seen_at does not get the badge.
  */
 export function isEarlyApplicant(job: {
   postedAt?: string;
   date?: string;
+  firstSeenAt?: string | null;
+  first_seen_at?: string | null;
   applicantCount?: number | null;
   applicant_count?: number | null;
   applicantsCount?: number | null;
@@ -299,8 +306,8 @@ export function isEarlyApplicant(job: {
   [key: string]: any;
 }): boolean {
   if (!job) return false;
-  const dateStr = job.postedAt || job.date;
-  const ageHours = getJobAgeInHours(dateStr);
+  const arrival = job.firstSeenAt ?? job.first_seen_at ?? null;
+  const ageHours = getJobAgeInHours(arrival || undefined);
   if (ageHours === null || ageHours < 0) return false;
 
   const rawCount =
@@ -322,7 +329,7 @@ export function isEarlyApplicant(job: {
     return ageHours < 24 && isLow;
   }
 
-  // If no applicant-count data exists, show it only for posts under 6 hours old
+  // If no applicant-count data exists, show it only for rows that arrived under 6 hours ago.
   return ageHours < 6;
 }
 

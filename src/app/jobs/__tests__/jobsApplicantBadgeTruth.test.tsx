@@ -23,13 +23,22 @@ beforeEach(() => { resetHarness(); localStorage.clear(); h.user = USER; h.isPro 
 afterEach(() => { cleanup(); window.history.replaceState(null, "", "/jobs"); });
 
 describe("Early applicant badge consumes the boolean eligibility result", () => {
+  // The badge reads the arrival clock (first_seen_at), the same clock the card's age label shows. postedAt is set
+  // fresh in every case on purpose: a fresh posted_at must never be enough on its own (checklist row 10, 11 Dec 2026).
   it.each([
     { hours: 2, count: 1000, visible: false },
     { hours: 2, count: 25, visible: true },
     { hours: 8, count: undefined, visible: false },
     { hours: 2, count: undefined, visible: true },
-  ])("$hours h / $count applicants => badge $visible", async ({hours, count, visible}) => {
-    const job = { ...fixtureJob(1), postedAt: new Date(Date.now() - hours * 3600e3).toISOString(), applicantCount: count };
+    { hours: 72, count: undefined, visible: false },
+    { hours: 72, count: 3, visible: false },
+  ])("arrived $hours h ago / $count applicants => badge $visible", async ({hours, count, visible}) => {
+    const job = {
+      ...fixtureJob(1),
+      postedAt: new Date(Date.now() - 3600e3).toISOString(),
+      firstSeenAt: new Date(Date.now() - hours * 3600e3).toISOString(),
+      applicantCount: count,
+    };
     h.transport = async () => page([job], false, 1);
     window.history.replaceState(null, "", "/jobs");
     render(<JobsPage />);
