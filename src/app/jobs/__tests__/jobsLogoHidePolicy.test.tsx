@@ -144,6 +144,31 @@ describe("logo hide policy on the real jobs page (#44)", () => {
   const shown = () => screen.getAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"));
   const logoJob = (i: number, tag: string) => fixtureJob(i, { companyDomain: null, applyUrl: "", companyLogoUrl: `https://cdn.fixture.invalid/${tag}.png` });
 
+  it("a card whose logo already failed lands at the BOTTOM of the next batch composed, not in the middle of it", async () => {
+    h.isPro = true;
+    const page2 = deferred<any>();
+    const calls: number[] = [];
+    h.transport = async (opts: any) => {
+      const pg = Number(opts?.page ?? 1);
+      calls.push(pg);
+      if (pg === 1) return page([logoJob(1, "first"), logoJob(2, "second")], true, 4);
+      return page2.promise;
+    };
+    render(<JobsPage />);
+    await flush();
+    expect(shown()).toEqual(["fx-1", "fx-2"]);
+
+    // fx-1's logo fails while it is on screen: it does not move, because the reader is looking at it.
+    await failLogos("fx-1");
+    expect(shown()).toEqual(["fx-1", "fx-2"]);
+
+    // The next batch is composed. fx-1's failure is now part of the batch's starting state, so it sorts last
+    // instead of sitting where its rank put it.
+    await act(async () => { page2.resolve(page([logoJob(3, "third"), logoJob(4, "fourth")], false, 4)); });
+    await flush();
+    expect(shown()).toEqual(["fx-2", "fx-3", "fx-4", "fx-1"]);
+  });
+
   it("staggered failures never remove or reorder anything on screen, whatever their clocks", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

@@ -1754,15 +1754,6 @@ function JobsPageInner() {
 
     // #44 hide policy: display-only, Pro (employer visible) feed tabs only. Hides only rows with no logo source.
     result = applyLogoHidePolicy(result, { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs) });
-    // A logo that failed to LOAD sorts to the bottom of the batch instead of removing the card. The set is frozen
-    // when the batch is composed: a card already on screen never moves because its image timed out afterwards.
-    if (shouldApplyLogoHidePolicy({ isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs) })) {
-      if (orderingBatchRef.current !== liveJobs) {
-        orderingBatchRef.current = liveJobs;
-        orderingUnresolvedRef.current = unresolvedLogoIds;
-      }
-      result = sortUnresolvedLast(result, orderingUnresolvedRef.current);
-    }
 
     if (selectedCountryCode && selectedCountryCode.toLowerCase() !== "all") {
       result = result.filter((job) =>
@@ -1823,6 +1814,17 @@ function JobsPageInner() {
 
     if (activeTab === "recommended") {
       result = capJobsPerCompany(result, 3, 30);
+    }
+
+    // A logo that failed to LOAD sorts to the bottom of the batch instead of removing the card. This runs AFTER the
+    // recommended ranking, so the ranking cannot put a failed card back in the middle. The set is frozen when the
+    // batch is composed: a card already on screen never moves because its image timed out afterwards.
+    if (shouldApplyLogoHidePolicy({ isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs) })) {
+      if (orderingBatchRef.current !== liveJobs) {
+        orderingBatchRef.current = liveJobs;
+        orderingUnresolvedRef.current = unresolvedLogoIds;
+      }
+      result = sortUnresolvedLast(result, orderingUnresolvedRef.current);
     }
 
     return result;
