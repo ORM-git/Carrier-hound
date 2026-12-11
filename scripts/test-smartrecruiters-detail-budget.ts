@@ -96,6 +96,11 @@ async function main() {
     reused.every((j) => j.description === 'Stored description from the last run')
   );
   check('reuse: the stored salary is kept', reused.every((j) => j.salary_min === 90000 && j.currency === 'EUR'));
+  check('reuse: the stored period is carried', reused.every((j) => j.salary_period === 'yearly'));
+  check(
+    'reuse: a reused row never claims the source stated its period',
+    reused.every((j) => j.salary_period_stated === false)
+  );
 
   // 2. A board that runs out of budget returns the rows it already has.
   installFetch();
