@@ -19,6 +19,8 @@ function mem(fail?: "get" | "set"): RedisAdapter & { data: Map<string, string>; 
     async get(k: string) { r.gets++; if (fail === "get") throw new Error("down"); return data.get(k) ?? null; },
     async set(k: string, v: string) { r.sets++; if (fail === "set") throw new Error("down"); data.set(k, v); return true; },
     async del() { return true; }, async incr() { return 1; }, isEnabled: () => true,
+    // RedisAdapter gained scan/delMany for the moderation guest-cache purge; this mock answers the shape.
+    async scan() { return { cursor: "0", keys: [] as string[] }; }, async delMany() { return 0; },
   };
   return r;
 }
