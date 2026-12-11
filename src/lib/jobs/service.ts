@@ -1121,7 +1121,27 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     // count on this predicate is a 594k-row index-only scan that goes to 30s while an autovacuum dirties the
     // visibility map. Every other path here still reports a total and keeps its count.
     const poolOnlyPath = isMatchSort && (!candidate || relevanceTerms.length === 0) && hasOnboardingAnswers(preferences);
-    const query = buildBaseQuery(!poolOnlyPath);
+    // Owner, 11 Dec: "hata do if count query kuch kaam nahi he." The page+count statement is the half that dies on
+    // a category browse - the exact count is a 594k-row index-only scan that goes to 30s while an autovacuum dirties
+    // the visibility map, and it takes the rows down with it. So a filtered browse stops asking for it. The plain
+    // newest-first feed and the guest path keep theirs: they are cheap, and their total is what the page prints.
+    const filteredBrowse = Boolean(
+      (category && category !== "all") ||
+      (search && search.trim()) ||
+      (location && location !== "all") ||
+      remoteOnly ||
+      jobType ||
+      workModel ||
+      level ||
+      datePosted ||
+      countryCode ||
+      salaryMin ||
+      (sourceType && sourceType !== "all") ||
+      (company && company.trim()) ||
+      experience
+    );
+    const readerWithProfile = Boolean(candidate || (preferences && hasOnboardingAnswers(preferences as any)));
+    const query = buildBaseQuery(!poolOnlyPath && !(filteredBrowse && readerWithProfile));
 
     let data: any[] | null = null;
     let count: number | null = null;
@@ -1358,7 +1378,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
     } else if (isMatchSort && (!candidate || relevanceTerms.length === 0)) {
       if (hasOnboardingAnswers(preferences)) {
-        const poolLimit = 1000;
+        // Owner, 11 Dec, measured: the window decides the plan. The same predicate at LIMIT 1000 reads the whole
+        // active set (665k rows removed by filter, 22k heap fetches) to keep 1,827; at LIMIT 25 the planner walks
+        // the posted_at index and stops. The page draws 25 cards and its load-ahead fetches two more pages, so 200
+        // fills the first screen and the ahead pages with headroom for ranking, and asks for a fifth of the rows.
+        const poolLimit = 200;
         // Pool = latest relevant jobs (same pre-filter as /api/jobs/recommended), then the shared scorer
         const relevancePrefilter = buildRelevancePrefilter(preferences);
         // Owner report, 11 Dec: the chips said Country: IN and Full-time while the fetch was global - country_code was

@@ -1206,8 +1206,8 @@ function JobsPageInner() {
       remoteOnly,
       location: selectedLocation,
       level: selectedLevel,
-      jobType: queryJobType,
-      countryCode: queryCountryCode,
+      jobType: queryJobType || requestIdentity.jobTypes,
+      countryCode: queryCountryCode || requestIdentity.country,
       workModel: queryWorkModel,
       datePosted: selectedDatePosted,
       experience: selectedExperience,
@@ -1327,8 +1327,8 @@ function JobsPageInner() {
       remoteOnly,
       location: selectedLocation,
       level: selectedLevel,
-      jobType: queryJobType,
-      countryCode: queryCountryCode,
+      jobType: queryJobType || requestIdentity.jobTypes,
+      countryCode: queryCountryCode || requestIdentity.country,
       workModel: queryWorkModel,
       datePosted: selectedDatePosted,
       experience: selectedExperience,
@@ -1397,6 +1397,12 @@ function JobsPageInner() {
         // when the plain list is fine - retry once without the personalization inputs and keep that
         // list on screen. Only the error state remains if the plain call fails too.
         if (isRecommended && (effectivePreferences || effectiveCandidate)) {
+          // The retry is the same request with the personalisation inputs dropped: it must still ask for the
+          // reader's saved country and job type, or a retry would quietly widen the feed.
+          const retryIdentity = feedRequestIdentity(
+            { countryCode: queryCountryCode, jobType: queryJobType, workModel: queryWorkModel },
+            effectivePreferences
+          );
           getLiveJobs({
             page: 1,
             pageSize: FEED_PAGE_SIZE,
@@ -1405,8 +1411,8 @@ function JobsPageInner() {
             remoteOnly,
             location: selectedLocation,
             level: selectedLevel,
-            jobType: queryJobType,
-            countryCode: queryCountryCode,
+            jobType: queryJobType || retryIdentity.jobTypes,
+            countryCode: queryCountryCode || retryIdentity.country,
             workModel: queryWorkModel,
             datePosted: selectedDatePosted,
             experience: selectedExperience,
@@ -1505,6 +1511,13 @@ function JobsPageInner() {
     const effectiveSortBy = sortBy;
     const effectiveCandidate = (isRecommended || sortBy === "match") ? candidate : null;
     const effectivePreferences = (isRecommended || sortBy === "match") ? preferences : null;
+    // The same identity the first page uses. Without this the load-ahead asks for a second page with no country
+    // and no job type while the first page is filtered to the reader's saved ones: page 1 of their jobs, page 2 of
+    // everyone's, and nothing on screen would say so.
+    const continuationIdentity = feedRequestIdentity(
+      { countryCode: queryCountryCode, jobType: queryJobType, workModel: queryWorkModel },
+      effectivePreferences
+    );
     setLoadingMore(true);
     setLoadMoreError(false);
     let outcome: PageLoadOutcome = "applied";
@@ -1529,8 +1542,8 @@ function JobsPageInner() {
             remoteOnly,
             location: selectedLocation,
             level: selectedLevel,
-            jobType: queryJobType,
-            countryCode: queryCountryCode,
+            jobType: queryJobType || continuationIdentity.jobTypes,
+            countryCode: queryCountryCode || continuationIdentity.country,
             workModel: queryWorkModel,
             datePosted: selectedDatePosted,
             experience: selectedExperience,
