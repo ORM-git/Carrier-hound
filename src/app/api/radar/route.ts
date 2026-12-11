@@ -130,22 +130,27 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: 'warming up', retryAfter: 5 }, { status: 503, headers: { 'Retry-After': '5', 'Cache-Control': 'no-store' } });
     }
     lastMissBuildAt = now;
-    // Inline, the build is capped at a page budget as well as the wall clock. Past either one it keeps going after
-    // the response (unbounded) and the client is told to retry, so a cold request never publishes a partial read.
+    // Inline, the build is capped at a page budget as well as the wall clock. Whichever ends the inline attempt, the
+    // work that has to finish after the response is the UNCAPPED rebuild: deferring the capped promise would let it
+    // throw RadarAggregateIncompleteError in the background, write no row and leave the radar un-repaired. So the
+    // deferred promise is the capped build chained into a full one, and it is built here rather than at the defer
+    // site so the timer branch cannot pick the wrong one.
     const building = rebuild({ maxPages: RADAR_INLINE_PAGE_BUDGET });
-    let overBudget = false;
+    // What runs after the response: the capped build chained into a full one when it ran out of pages.
+    const deferredBuild = building.catch((err) => {
+      if (err instanceof RadarAggregateIncompleteError) return rebuild();
+      throw err;
+    });
+    // What this request waits on: either outcome of the budget is "no payload yet", not an error to the visitor.
     const inline = building.catch((err) => {
-      if (err instanceof RadarAggregateIncompleteError) {
-        overBudget = true;
-        return null;
-      }
+      if (err instanceof RadarAggregateIncompleteError) return null;
       throw err;
     });
     let budgetTimer: ReturnType<typeof setTimeout> | undefined;
     const payload = await Promise.race([inline, new Promise<null>((r) => { budgetTimer = setTimeout(() => r(null), RADAR_BUILD_BUDGET_MS); })]);
     if (budgetTimer) clearTimeout(budgetTimer);
     if (!payload) {
-      await deferRebuild(overBudget ? rebuild() : building, req);
+      await deferRebuild(deferredBuild, req);
       if (memoryCache) {
         return radarJsonResponse(req, memoryCache.payload, { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120', 'X-Cache': 'STALE' });
       }

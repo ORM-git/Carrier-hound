@@ -1,28 +1,45 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The cold path may not finish a 405k-row aggregate inside one request. It gets a page budget, and running out of it
  * must defer the full rebuild and answer "warming up" - never publish a partial read as a healthy radar.
+ *
+ * The subtle half: when the WALL CLOCK wins the race rather than the page budget, the deferred work must still be the
+ * uncapped rebuild. Deferring the capped promise lets it throw RadarAggregateIncompleteError in the background, write
+ * no row, and leave the radar un-repaired - worse than the timeout it was meant to soften.
  */
 const h = vi.hoisted(() => ({
   builds: [] as { maxPages?: number }[],
   deferred: 0,
+  cappedDelayMs: 0,
+  fullDelayMs: 0,
 }));
+
+const PAYLOAD = {
+  header: { totalActive: 405361, totalVerified: 0, dataAsOf: "2026-12-11T00:00:00Z" },
+  cities: [], countries: {}, worldwideRemote: { id: "w", name: "w", totalCount: 0, verifiedCount: 0, topCompanies: [] },
+  unlocated: { id: "u", name: "u", totalCount: 0, verifiedCount: 0 },
+};
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 vi.mock("@/lib/jobs/radarAggregate", async () => {
   const actual: any = await vi.importActual("@/lib/jobs/radarAggregate");
   return {
     ...actual,
     buildRadarPayload: async (_sb: any, options: { maxPages?: number } = {}) => {
-      h.builds.push(options);
+      h.builds.push({ ...options });
       if (options.maxPages) {
+        if (h.cappedDelayMs) await sleep(h.cappedDelayMs);
         throw new actual.RadarAggregateIncompleteError(
           `Radar aggregate read stopped after ${options.maxPages} pages (120000 rows) before the end of jobs_public`,
         );
       }
-      // The deferred full rebuild never settles here: a background build finishing mid-test would populate the
-      // route's in-memory cache and make the next case answer 200 instead of the 503 under test.
-      return new Promise(() => {});
+      if (h.fullDelayMs) await sleep(h.fullDelayMs);
+      // Default: the full rebuild never settles here, so a background build finishing mid-test cannot populate the
+      // route's in-memory cache and turn the next case's expected 503 into a 200.
+      if (h.fullDelayMs === 0) return new Promise(() => {});
+      return PAYLOAD;
     },
   };
 });
@@ -52,8 +69,13 @@ async function get() {
 beforeEach(() => {
   h.builds = [];
   h.deferred = 0;
+  h.cappedDelayMs = 0;
+  h.fullDelayMs = 0;
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://fixture.supabase.co";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "fixture-service-key";
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("/api/radar cold path page budget", () => {
@@ -75,5 +97,26 @@ describe("/api/radar cold path page budget", () => {
     await get();
     expect(h.deferred).toBe(1);
     expect(h.builds.some((b) => b.maxPages === undefined)).toBe(true);
+  });
+
+  it("still defers an uncapped rebuild when the wall clock wins the race, not the page budget", { timeout: 15000 }, async () => {
+    // QA's reproduction: the capped build is slower than the route's 12s wall clock, so the timer wins the race while
+    // the capped promise is still in flight. The deferred work must be the uncapped rebuild.
+    vi.resetModules();
+    const { GET } = await import("../route"); // import before faking timers: module loading must not be faked
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    h.cappedDelayMs = 20_000;
+    h.fullDelayMs = 0;
+
+    const pending = GET(new Request("https://careermonke.com/api/radar"));
+    await vi.advanceTimersByTimeAsync(1); // let the request reach the inline build
+    expect(h.builds).toEqual([{ maxPages: 120 }]);
+    await vi.advanceTimersByTimeAsync(12_000); // the route's wall clock fires
+    expect(h.builds).toEqual([{ maxPages: 120 }]); // nothing uncapped yet: the capped build has not failed
+    await vi.advanceTimersByTimeAsync(10_000); // the capped build now rejects with the incomplete error
+    expect(h.builds).toEqual([{ maxPages: 120 }, {}]); // and the deferred chain starts the uncapped rebuild
+    const res = await pending;
+    expect(res.status).toBe(503);
+    expect(h.deferred).toBe(1);
   });
 });
