@@ -214,13 +214,20 @@ describe.each([
   });
 
   it("partial conflict paginates over the filtered set only", async () => {
-    // include Acme + Globex, exclude Acme -> Globex's two jobs only
+    // include Acme + Globex, exclude Acme -> Globex's two jobs only.
+    // /api/jobs/search pages by keyset only now (page > 1 without a cursor is a deliberate 400), so follow its
+    // cursor when it returns one and fall back to the page param for the route that still takes it.
     const qs = "includeCompany=Acme&includeCompany=Globex&excludeCompany=acme";
+    const next = async (prev: any, page: number) =>
+      (prev?.nextCursor
+        ? await call(`pageSize=1&cursor=${encodeURIComponent(prev.nextCursor)}&${qs}`)
+        : await call(`pageSize=1&page=${page}&${qs}`)
+      ).body;
     const p1 = (await call(`pageSize=1&page=1&${qs}`)).body;
-    const p2 = (await call(`pageSize=1&page=2&${qs}`)).body;
+    const p2 = await next(p1, 2);
     expect([...titles(p1), ...titles(p2)].sort()).toEqual(["Backend Engineer", "Software Intern"]);
     if (p1.totalCount) expect(p1.totalCount).toBe(2);
-    expect((await call(`pageSize=1&page=3&${qs}`)).body.jobs).toEqual([]);
+    expect((await next(p2, 3)).jobs).toEqual([]);
   });
 
   it("punctuation is literal: O'Reilly is not OZReilly, Under_score is not UnderXscore, C++ is not CX", async () => {

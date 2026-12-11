@@ -222,10 +222,13 @@ async function run() {
   const usesCountryRule = (code: string) =>
     code.includes("countryFilter(") && code.includes("countryEqualityOnly(") && hasBothCountryBranches(code);
 
-  if (!usesCountryRule(serviceCode)) {
-    failures.push("src/lib/jobs/service.ts: does not use countryFilter() + countryEqualityOnly() + countryClause.code!");
+  // getLiveJobs is route-only now: it builds no query of its own, so the country rule it used to spell lives in the
+  // routes and is checked there (search route below, recommended route via countryEqualityWiring.test.ts). What is
+  // still worth pinning here is that no second copy crept back into the service.
+  if (serviceCode.includes("countryFilter(") || serviceCode.includes("countryEqualityOnly(")) {
+    failures.push("src/lib/jobs/service.ts: builds its own country clause again; the routes own that rule");
   } else {
-    console.log("  [PASS] src/lib/jobs/service.ts uses countryFilter() in main and category queries");
+    console.log("  [PASS] src/lib/jobs/service.ts builds no country clause of its own");
   }
 
   if (!usesCountryRule(searchRouteCode)) {

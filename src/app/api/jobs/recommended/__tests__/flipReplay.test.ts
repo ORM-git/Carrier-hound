@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { decodeSnapshot, UNDECIDED_POLICY, CONTRACT_VERSION as SNAPSHOT_CONTRACT } from "@/lib/checklist/rankedSnapshotLifecycle";
-import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: [] as string[], redis: new Map<string, string>(), redisCalls: [] as string[] }));
 
@@ -76,7 +75,7 @@ const JOBS = [
   job("t1-us-frontend", "Frontend Developer", "US"),
   job("t2-in-sales", "Account Executive", "IN", { category: "sales" }),
 ];
-const FLAGS = ["TIER_CONTINUATION_ENABLED", "SHARED_RANKING_CACHE_ENABLED", "RANKING_POOL_VERSION"];
+const FLAGS = ["TIER_CONTINUATION_ENABLED", "RANKING_POOL_VERSION"];
 const END = /end.?of.?results|no more (results|jobs)|endMessage|end_message|isEnd|reachedEnd|exhausted|broadened/i;
 
 let GET: (r: Request) => Promise<Response>;
@@ -88,8 +87,6 @@ beforeAll(async () => {
     NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
     COMPANY_GROUP_ID_SECRET: "test-hmac-secret-012345678901234567890", NEXT_PUBLIC_BILLING_ENABLED: "true", __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
   });
-  // A replay of recorded bodies, so FEED_NO_COUNT (on by default since #1627) is pinned off to keep them replayable.
-  __setFeedNoCountForTests(false);
   GET = (await import("@/app/api/jobs/recommended/route")).GET;
 }, 30000);
 beforeEach(() => {
@@ -105,17 +102,22 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); for (const f of FLAGS) delete process.env[f]; });
 
 describe("#995 tier continuation (TIER_CONTINUATION_ENABLED)", () => {
-  it("995.1 baseline (flag unset): strict pool only, no tierProvenance", async () => {
+  it("995.1 baseline (no widening flag): the strict pool, then the corpus below the last match", async () => {
     const b = await call();
-    expect(ids(b).sort()).toEqual(["t0-known", "t0-unknown"]);
-    expect(b.totalCount).toBe(2);
+    // The two strict matches lead; the continuation pool is unconditional, so the list continues past them instead
+    // of ending at the last match (the on-site US row is in the corpus, not a tier-widened row).
+    expect(ids(b).slice(0, 2).sort()).toEqual(["t0-known", "t0-unknown"]);
+    // The relaxed continuation keeps the saved country (India), so the on-site US row stays out; the in-India sales
+    // row that the relevance gate held back is what follows the matches.
+    expect(ids(b)).toEqual(expect.arrayContaining(["t0-known", "t0-unknown", "t2-in-sales"]));
+    expect(b.totalCount).toBeNull(); // no count is requested anywhere on the feed
     for (const j of b.jobs) expect(j).not.toHaveProperty("tierProvenance");
   });
   it("995.2 flag on: widened jobs appear after the strict pool, each with tierProvenance", async () => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const b = await call();
-    expect(b.totalCount).toBe(3);
-    expect(b.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations])).toEqual([
+    expect(b.totalCount).toBeNull();
+    expect(b.jobs.slice(0, 3).map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations])).toEqual([
       [b.jobs[0].id, 0, []], [b.jobs[1].id, 0, []], ["t2-in-sales", 1, ["role"]],
     ]);
   });
@@ -146,44 +148,6 @@ describe("#995 tier continuation (TIER_CONTINUATION_ENABLED)", () => {
     await call();
     delete process.env.TIER_CONTINUATION_ENABLED;
     expect(JSON.stringify(await call())).toBe(before);
-  });
-});
-
-describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING_POOL_VERSION)", () => {
-  it("1000.1 flag on without RANKING_POOL_VERSION: zero cache reads or writes", async () => {
-    process.env.SHARED_RANKING_CACHE_ENABLED = "true";
-    await call(); await call();
-    expect(state.redisCalls).toEqual([]);
-  });
-  it("1000.2 with a pool version: first load is a miss (one write), second is a hit with an identical body and one by-id query", async () => {
-    Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-42" });
-    const first = await call();
-    expect(state.redisCalls.filter((c) => c.startsWith("set ")).length).toBe(1);
-    state.jobQueries = [];
-    const second = await call();
-    expect(state.jobQueries).toEqual(["by-id"]);
-    expect(second).toEqual(first);
-  });
-  it("1000.3 bumping RANKING_POOL_VERSION forces a new key (miss), then hits again", async () => {
-    Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-42" });
-    await call();
-    process.env.RANKING_POOL_VERSION = "wave-43";
-    state.jobQueries = [];
-    await call();
-    expect(state.jobQueries).toContain("pool");
-    expect(new Set(state.redisCalls.filter((c) => c.startsWith("set ")).map((c) => c.split(":pool-")[1].split(":")[0]))).toEqual(new Set(["wave-42", "wave-43"]));
-    state.jobQueries = [];
-    await call();
-    expect(state.jobQueries).toEqual(["by-id"]);
-  });
-  it("1000.4 flip back (unset): no cache calls and the flag-off body", async () => {
-    const off = JSON.stringify(await call());
-    Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-42" });
-    await call();
-    for (const f of FLAGS) delete process.env[f];
-    state.redisCalls = [];
-    expect(JSON.stringify(await call())).toBe(off);
-    expect(state.redisCalls).toEqual([]);
   });
 });
 
@@ -224,7 +188,7 @@ describe("the decision pack and these replays stay in sync", () => {
   const self = readFileSync(join(__dirname, "flipReplay.test.ts"), "utf8");
   it("every replay id cited in the checklists is a test here, and the ledger lists all 86 rows", () => {
     const cited = Array.from(doc.matchAll(/\| (99[5]\.\d|100[01]\.\d) \|/g), (m) => m[1]);
-    expect(cited.length).toBe(12);
+    expect(cited.length).toBe(8);
     for (const id of cited) expect(self).toContain(`it("${id} `);
     expect(Array.from(doc.matchAll(/^\| (\d\d) \| /gm)).map((m) => m[1])).toEqual(Array.from({ length: 86 }, (_, i) => String(i + 1).padStart(2, "0")));
     expect(doc).toMatch(/agent estimate/);

@@ -229,6 +229,23 @@ describe("isEarlyCareerJob / EARLY_CAREER_OR_CLAUSE (one intern/graduate/fresher
   });
 });
 
+describe("deriveEarlyCareerLevelFromResume (a confirmed resume carries its own level)", () => {
+  it("reads intern and entry from the person's own recent roles, and nothing from an unconfirmed one", async () => {
+    const { deriveEarlyCareerLevelFromResume } = await import("@/lib/jobs/experienceLevels");
+    const confirmed = new Date().toISOString();
+    expect(deriveEarlyCareerLevelFromResume({ confirmedAt: confirmed, experience: [{ role: "Software Engineering Intern" }] })).toBe("intern");
+    expect(deriveEarlyCareerLevelFromResume({ confirmedAt: confirmed, experience: [{ role: "Summer Internship - Data" }] })).toBe("intern");
+    expect(deriveEarlyCareerLevelFromResume({ confirmedAt: confirmed, experience: [{ role: "Junior Data Analyst" }] })).toBe("entry");
+    // The headline is the fallback when no role was parsed.
+    expect(deriveEarlyCareerLevelFromResume({ confirmedAt: confirmed, headline: "CS Intern", experience: [] })).toBe("intern");
+    // An unconfirmed resume is not evidence, and a mid/senior resume does not newly hard-filter the feed.
+    expect(deriveEarlyCareerLevelFromResume({ confirmedAt: null, experience: [{ role: "Software Engineering Intern" }] })).toBeUndefined();
+    expect(deriveEarlyCareerLevelFromResume({ confirmedAt: confirmed, experience: [{ role: "Senior Software Engineer" }] })).toBeUndefined();
+    expect(deriveEarlyCareerLevelFromResume({ confirmedAt: confirmed, experience: [{ role: "Software Engineer" }] })).toBeUndefined();
+    expect(deriveEarlyCareerLevelFromResume(null)).toBeUndefined();
+  });
+});
+
 describe("Director / Executive level (owner-approved: director, vp, vice president, head of, chief)", () => {
   it("classifies whole-word director titles and keeps intern first", () => {
     for (const t of ["Director of Engineering", "Senior Director, Product", "Associate Director", "Head of Growth", "VP Sales", "Vice President, Finance", "Chief of Staff"]) {

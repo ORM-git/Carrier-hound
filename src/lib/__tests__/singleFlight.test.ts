@@ -55,21 +55,6 @@ describe("singleFlight adoption on the shared TTL-miss paths", () => {
   const ROOT = join(__dirname, "..", "..", "..");
   const read = (f: string) => readFileSync(join(ROOT, f), "utf8");
 
-  it("getAllActiveJobs coalesces its cache-miss load and keeps the TTL fast path", () => {
-    const src = read("src/lib/jobs/service.ts");
-    expect(src).toContain('import { singleFlight } from "@/lib/cache/singleFlight";');
-    expect(src).toContain('return singleFlight("jobs:getAllActiveJobs", loadAllActiveJobs);');
-    const a = src.indexOf("export async function getAllActiveJobs");
-    const b = src.indexOf("async function loadAllActiveJobs");
-    expect(a).toBeGreaterThan(-1);
-    expect(b).toBeGreaterThan(a);
-    const wrapper = src.slice(a, b);
-    expect(wrapper).toContain("cachedAllActiveJobs && now - cacheTimestamp < CACHE_TTL_MS");
-    // the loader still owns the cache write
-    const loader = src.slice(b, b + 4000);
-    expect(loader).toContain("cachedAllActiveJobs = mapped;");
-  });
-
   it("radar GET coalesces the aggregation and each caller still builds its own response", () => {
     const src = read("src/app/api/radar/route.ts");
     expect(src).toContain('import { singleFlight } from "@/lib/cache/singleFlight";');

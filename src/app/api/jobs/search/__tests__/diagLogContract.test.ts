@@ -54,13 +54,13 @@ describe("/api/jobs/search diag line", () => {
     expect(SRC).toContain('searchParams.get("sourceType") ?? searchParams.get("source_type")');
   });
 
-  it("tracks all four query shapes, each with its own label", () => {
+  it("tracks the three query shapes, each with its own label", () => {
     const labels = Array.from(SRC.matchAll(/queryShape = "([a-z0-9-]+)"/g))
       .map((m) => m[1])
       .filter((l) => l !== "unset");
     expect(new Set(labels)).toEqual(
-      new Set(["multi-word-limit-200", "keyset-cursor", "offset-range", "page-1-keyset"])
+      new Set(["multi-word-limit-200", "keyset-cursor", "page-1-keyset"])
     );
-    expect(labels.length).toBe(4);
+    expect(labels.length).toBe(3);
   });
 });

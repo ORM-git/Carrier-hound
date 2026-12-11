@@ -1,7 +1,7 @@
-// For You with a resume: getLiveJobs takes the direct jobs_public query, then the authorized Pro batch unlock
-// (POST /api/jobs/pro). Exact-shape rows from the 25 Nov 2026 owner evidence (Qonto, both ElevenLabs duplicates)
-// go through the REAL POST handler and the REAL client merge. The fake DB projects each select string, so a
-// column the route does not select is absent, as in PostgREST. Controlled fixtures, not live captures.
+// The Pro batch endpoint (POST /api/jobs/pro) and the lean wire row it answers with, driven through the REAL
+// handler. The client no longer unlocks a list through it (the feed is route-first and has no second hop), so
+// what is pinned here is the endpoint's own contract. Exact-shape rows from the 25 Nov 2026 owner evidence
+// (Qonto, both ElevenLabs duplicates). Controlled fixtures, not live captures.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
@@ -89,147 +89,9 @@ beforeEach(() => {
 });
 afterEach(() => { globalThis.fetch = realFetch; });
 
-const forYou = () => getLiveJobs({
-  isPro: true, sortBy: "match", page: 1, pageSize: 25,
-  candidate: { skills: ["kotlin", "android", "mobile"], titles: ["Mobile Engineer", "Android Engineer"] } as any,
-  preferences: { roles: ["Mobile Engineer", "Android Engineer"], categories: ["engineering"] } as any,
-});
-const byId = (jobs: LiveJob[]) => Object.fromEntries(jobs.map((j) => [j.id, j]));
-const logo = (j?: LiveJob) => j && { logoUrl: j.logoUrl ?? null, companyLogoUrl: j.companyLogoUrl ?? null, companyDomain: j.companyDomain ?? null };
-
-describe("For You direct + Pro batch unlock keeps the employer logo metadata", () => {
-  it("took the direct + batch path (no recommended/search call) and unlocked all three duplicates", async () => {
-    const res = await forYou();
-    const calls = (globalThis.fetch as any).mock.calls.map((c: any[]) => String(c[0]));
-    expect(calls).toEqual(["/api/jobs/pro"]);
-    expect(res.jobs.map((j) => j.id).sort()).toEqual([QONTO_JOB.id, ELEVEN_NULL.id, ELEVEN_FAV.id].sort());
-  });
-
-  it("Qonto shape: null job logo, healthy company logo, null domain -> company logo kept", async () => {
-    const j = byId((await forYou()).jobs)[QONTO_JOB.id];
-    expect(logo(j)).toEqual({ logoUrl: QONTO.logo_url, companyLogoUrl: QONTO.logo_url, companyDomain: null });
-  });
-
-  it("both ElevenLabs duplicates carry the stored company logo and domain; the job favicon stays as fallback", async () => {
-    const jobs = byId((await forYou()).jobs);
-    expect(logo(jobs[ELEVEN_NULL.id])).toEqual({ logoUrl: ELEVEN.logo_url, companyLogoUrl: ELEVEN.logo_url, companyDomain: "elevenlabs.io" });
-    expect(logo(jobs[ELEVEN_FAV.id])).toEqual({ logoUrl: GOOGLE_FAVICON, companyLogoUrl: ELEVEN.logo_url, companyDomain: "elevenlabs.io" });
-  });
-
-  it("an unmatched batch id gets nothing from another job", async () => {
-    proResponder = async () => new Response(JSON.stringify({ jobs: [{ id: "someone-else", company: "Other", logo_url: "https://x.invalid/o.png", companies: QONTO }], isPro: true }), { status: 200 });
-    for (const j of (await forYou()).jobs) {
-      expect(j.company).toBe("Verified Employer");
-      expect(logo(j)).toEqual({ logoUrl: null, companyLogoUrl: null, companyDomain: null });
-    }
-  });
-
-  it("a denied (403, not Pro) or failed (500) unlock leaves no logo, domain or employer", async () => {
-    db.entitlement = { isPro: false };
-    for (const j of (await forYou()).jobs) {
-      expect(j.proUnlockError?.status).toBe(403);
-      expect([j.company, ...Object.values(logo(j)!)]).toEqual(["Verified Employer", null, null, null]);
-    }
-    proResponder = async () => new Response("{}", { status: 500 });
-    for (const j of (await forYou()).jobs) expect(Object.values(logo(j)!)).toEqual([null, null, null]);
-  });
-});
-
-
-describe("For You resume pagination metadata", () => {
-  const page = (n: number) => getLiveJobs({
-    isPro: false, sortBy: "match", page: n, pageSize: 25,
-    candidate: { skills: ["kotlin", "android", "mobile"], titles: ["Mobile Engineer", "Android Engineer"] } as any,
-    preferences: { roles: ["Mobile Engineer", "Android Engineer"], categories: ["engineering"] } as any,
-  });
-  it("advertises every remaining page and stops only at the actual pool end", async () => {
-    db.jobs = Array.from({ length: 60 }, (_, i) => ({ ...QONTO_JOB, id: `fixture-${i}` }));
-    const first = await page(1), second = await page(2), last = await page(3);
-    expect([first.jobs.length, second.jobs.length, last.jobs.length]).toEqual([25, 25, 10]);
-    expect([first.totalCount, second.totalCount, last.totalCount]).toEqual([60, 60, 60]);
-    expect([first.hasNextPage, second.hasNextPage, last.hasNextPage]).toEqual([true, true, false]);
-    expect(new Set([...first.jobs, ...second.jobs, ...last.jobs].map(j => j.id)).size).toBe(60);
-  });
-  it("returns explicit exhausted metadata beyond the pool end", async () => {
-    const res = await page(2);
-    expect(res.jobs).toEqual([]);
-    expect(res.hasNextPage).toBe(false);
-    expect(res.nextCursor).toBeNull();
-  });
-});
-
-describe("row 72: the Pro batch unlock is lean on the wire (feed) and still full by default", () => {
+describe("row 72: the Pro batch endpoint still returns the full record by default", () => {
   const LONG = "Senior role. Build Kotlin and Android apps with 5+ years of experience, working across mobile, design and backend teams every single day.";
   beforeEach(() => { db.jobs = db.jobs.map((j) => ({ ...j, description: LONG })); });
-
-  it("the feed asks for lean and the response body carries no description (real POST handler)", async () => {
-    let raw = "";
-    const inner = proResponder;
-    proResponder = async (req) => {
-      const sent = JSON.parse(await req.clone().text());
-      expect(sent.lean).toBe(true);
-      const res = await inner(req);
-      raw = await res.clone().text();
-      return res;
-    };
-    const { jobs } = await forYou();
-    expect(raw).not.toContain("Build Kotlin and Android apps");
-    for (const j of jobs) {
-      expect(j.description).toBe("");
-      expect(j.lean).toBe(true);
-      expect(j.experienceBuckets).toContain("5+ Years");
-      expect(j.evidencedSkills).toEqual(expect.arrayContaining(["Kotlin"]));
-      expect(j.skills).toEqual([]);   // the unlock merge must not put the raw skills back on a lean row
-      expect(Array.isArray(j.top_keywords) && j.top_keywords.length > 0).toBe(true);
-      expect(j.applyUrl).toBeTruthy();
-      expect(typeof j.scoreRevision).toBe("string");
-    }
-  });
-
-  it("an older server that still sends full rows (no lean flag): the client derives the evidence, drops description AND raw skills, keeps the server keywords", async () => {
-    const inner = proResponder;
-    proResponder = async (req) => {
-      const sent = JSON.parse(await req.clone().text()); delete sent.lean;
-      return inner(new Request(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(sent) }));
-    };
-    const { jobs } = await forYou();
-    for (const j of jobs) {
-      expect(j.lean).toBe(true);
-      expect(j.description).toBe("");
-      expect(j.skills).toEqual([]);
-      expect(j.evidencedSkills).toEqual(expect.arrayContaining(["Kotlin"]));
-      expect(Array.isArray(j.top_keywords) && j.top_keywords.length > 0).toBe(true);
-    }
-  });
-
-  it("the REAL previously deployed lean DTO (lean+buckets+descriptionSkills+RAW skills, no evidencedSkills): evidence derived before the raw skills are dropped", async () => {
-    const { extractSkillsFromJob, extractDescriptionSkills } = await import("@/lib/matcher/scoring");
-    const inner = proResponder;
-    let sentDto: any[] = [];
-    proResponder = async (req) => {
-      const res = await inner(req);
-      const body = await res.clone().json();
-      body.jobs = body.jobs.map((j: any) => {
-        const row = db.jobs.find((d) => d.id === j.id);
-        const { evidencedSkills, ...rest } = j; void evidencedSkills;
-        return { ...rest, skills: row?.skills || [], descriptionSkills: extractDescriptionSkills(LONG, row?.category) };
-      });
-      sentDto = body.jobs;
-      return new Response(JSON.stringify(body), { status: res.status, headers: res.headers });
-    };
-    const { jobs } = await forYou();
-    expect(sentDto.length).toBeGreaterThan(0);
-    for (const dto of sentDto) { expect(dto.lean).toBe(true); expect(dto.evidencedSkills).toBeUndefined(); expect(dto.descriptionSkills.length).toBeGreaterThan(0); }
-    for (const j of jobs) {
-      const row = db.jobs.find((d) => d.id === j.id);
-      expect(j.lean).toBe(true);
-      expect(j.skills).toEqual([]);                                  // raw skills never restored on a lean row
-      expect(j.description).toBe("");
-      // exact old client evidence: raw skills + description + title, same order and case
-      expect(j.evidencedSkills).toEqual(extractSkillsFromJob({ title: j.title, description: LONG, skills: row?.skills || [], category: j.category } as any));
-      expect(j.evidencedSkills).toEqual(expect.arrayContaining(["Kotlin"]));
-    }
-  });
 
   it("without the lean flag the same handler still returns the full description (default unchanged)", async () => {
     const res = await POST(new Request("http://localhost/api/jobs/pro", {
@@ -293,5 +155,24 @@ describe("row 72: the previously deployed lean DTO (raw skills + descriptionSkil
     const { extractSkillsFromJob } = await import("@/lib/matcher/scoring");
     const bare = extractSkillsFromJob({ ...oldLean("x", ["Jetpack Compose"]), lean: true } as any);
     expect(bare).not.toEqual(expect.arrayContaining(["Kotlin"]));   // the extractor alone ignores descriptionSkills: the normalizer is what preserves it
+  });
+});
+
+describe("the list and the detail answer the logo question alike", () => {
+  it("the Pro detail payload and getLiveJobById carry the same three additive fields", async () => {
+    const { GET } = await import("@/app/api/jobs/pro/route");
+    const { getLiveJobById } = await import("@/lib/jobs/service");
+    // The detail path fetches GET /api/jobs/pro?id=, so the same handler answers both reads below.
+    proResponder = (req) => GET(req) as Promise<Response>;
+    const res = await GET(new Request(`http://localhost/api/jobs/pro?id=${QONTO_JOB.id}`, { headers: { Authorization: "Bearer fixture-token" } }));
+    const body = await res.json();
+    expect(body.job.logo_known).toBe(true);
+    expect(body.job.company_logo_url).toBe(QONTO.logo_url);
+    expect(body.job.company_domain).toBeNull();
+
+    const detail = await getLiveJobById(QONTO_JOB.id, true);
+    expect(detail!.logo_known).toBe(true);
+    expect(detail!.company_logo_url).toBe(QONTO.logo_url);
+    expect(detail!.company_domain).toBeNull();
   });
 });

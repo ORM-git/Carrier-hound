@@ -27,11 +27,10 @@
  *     S8  jobs-search handler                list + ?id detail: guest, Free, Pro
  *     S9  jobs-pro handler                   detail: guest 401, Free 403, Pro 200
  *     S10 jobs-top10 handler                 guest 401, Free 403
- *   Client service layer (src/lib/jobs/service.ts) fallback / cache-miss paths
- *     S11 getLiveJobs                        direct jobs_public fallback; client-claimed isPro with a Free
- *                                            session (unlock 403 must leave the masked rows untouched)
+ *   Client service layer (src/lib/jobs/service.ts) route-only paths
+ *     S11 getLiveJobs                        the route answers (the service never reads the table itself);
+ *                                            client-claimed isPro with a Free session never reaches /api/jobs/pro
  *     S12 getLiveJobById                     isPro=false, and client-claimed isPro with a Free session
- *     S13 getAllActiveJobs                   cached full-corpus loader
  *     S14 getTopRankedJobsForCandidate       isPro=false short-circuit; client-claimed isPro, Free session
  *   Score inputs
  *     S15 scoreRevision / matchScore         unpaid values identical across paid-input variants; Pro differs
@@ -483,29 +482,32 @@ async function stubFetchToRoutes() {
 }
 
 describe("S11 service.getLiveJobs", () => {
-  it("guest direct jobs_public fallback: masked, no sentinel", async () => {
+  it("guest: the route answers the list, masked, no sentinel", async () => {
+    db.sessionToken = null;
+    const calls = await stubFetchToRoutes();
     const { getLiveJobs } = await import("@/lib/jobs/service");
     const res = await getLiveJobs({ pageSize: 10 });
+    // The service no longer reads jobs_public itself: every list is a route call.
+    expect(calls.filter((c) => c === "GET /api/jobs/search").length).toBe(1);
     expect(res.jobs.length).toBeGreaterThan(0);
     res.jobs.forEach(expectMaskedJob);
     expectNoLeak("S11 guest", res);
   });
 
-  it("client-claimed isPro with a Free session: unlock is refused server-side and rows stay masked", async () => {
+  it("client-claimed isPro with a Free session: no /api/jobs/pro hop, paid fields stay masked", async () => {
     db.sessionToken = TOKENS.free;
     const calls = await stubFetchToRoutes();
     const { getLiveJobs } = await import("@/lib/jobs/service");
     const res = await getLiveJobs({ pageSize: 10, isPro: true });
-    expect(calls).toContain("POST /api/jobs/pro");
+    // The list has no second hop: entitlement is the route's answer, never the client's claim.
+    expect(calls).not.toContain("POST /api/jobs/pro");
+    expect(calls).not.toContain("GET /api/jobs/pro");
     expect(res.jobs.length).toBeGreaterThan(0);
-    // The direct jobs_public path (node test env, no window) has no salary columns at the
-    // view level, so Free salary stays masked here; the browser server-route path that
-    // actually ships salary to Free is covered by S1/S3.
-    res.jobs.forEach(expectMaskedJob);
+    res.jobs.forEach(expectFreeJob);
     expectNoLeak("S11 claimed-pro free", res);
   });
 
-  it("Pro positive control: client isPro + Pro session unlocks via /api/jobs/pro", async () => {
+  it("Pro session: the route answers with the unlocked row", async () => {
     db.sessionToken = TOKENS.pro;
     await stubFetchToRoutes();
     const { getLiveJobs } = await import("@/lib/jobs/service");
@@ -542,18 +544,6 @@ describe("S12 service.getLiveJobById", () => {
     await stubFetchToRoutes();
     const { getLiveJobById } = await import("@/lib/jobs/service");
     expectProUnlocked("S12 pro", await getLiveJobById(ID, true));
-  });
-});
-
-describe("S13 service.getAllActiveJobs (cached loader)", () => {
-  it("masked on first load and on the cached second read", async () => {
-    const { getAllActiveJobs } = await import("@/lib/jobs/service");
-    for (const pass of ["miss", "hit"]) {
-      const jobs = await getAllActiveJobs();
-      expect(jobs.length, pass).toBeGreaterThan(0);
-      jobs.forEach(expectMaskedJob);
-      expectNoLeak(`S13 ${pass}`, jobs);
-    }
   });
 });
 

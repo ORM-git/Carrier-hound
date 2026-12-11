@@ -1,10 +1,9 @@
-// FEED_NO_COUNT (on by default since #1627) must change the count and nothing else: on the same fixture and the same
-// request, the rows, their order and hasNextPage are identical with the flag on and off, and totalCount is the only
-// field that differs (null with the flag on). Covers /api/jobs/search (keyword and plain filter) and
-// /api/jobs/recommended (ranked pool and the explicit-filter DB-paging path). Only Supabase is faked.
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
-afterEach(() => __setFeedNoCountForTests(null));
+// Owner rule (11 Dec): an explicit filter the user set replaces the corresponding profile-derived inference instead of
+// intersecting with it. /api/jobs/recommended applies the profile's role/skill relevance prefilter to the pool, so a
+// category chip must turn that prefilter off (otherwise "category=legal" AND "title matches engineer" returns nothing)
+// while a request with no explicit filter keeps it, or the default feed loses its personalization.
+// Only Supabase is faked.
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>, tables: {} as Record<string, any[]> }));
 
@@ -67,7 +66,8 @@ vi.mock("@supabase/supabase-js", async () => {
 });
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 
-const day = (n: number) => new Date(Date.UTC(2026, 10, 18 - n)).toISOString();
+
+const day = (n: number) => new Date(Date.UTC(2026, 11, 10 - n)).toISOString();
 const job = (i: number, o: Record<string, unknown>) => ({
   id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
   company: `Company ${i}`, companies: { name: `Company ${i}`, logo_url: null }, company_id: `co_${i}`,
@@ -76,73 +76,47 @@ const job = (i: number, o: Record<string, unknown>) => ({
   apply_url: `https://careers.example.com/apply/${i}`, description: "Builds engineer tooling", skills: ["TypeScript"],
   status: "active", is_active: true, job_type: "full-time", remote: true, location: "Remote", remote_scope: "worldwide", ...o,
 });
+// Two rows the profile's role terms would never match, and two it would.
 const JOBS = [
-  job(1, { title: "Senior Engineer" }),
-  job(2, { title: "Engineer, Platform" }),
-  job(3, { title: "Engineer, Data" }),
-  job(4, { title: "Engineer, Frontend", job_type: "contract" }),
-  job(5, { title: "Engineer, Mobile", job_type: "contract" }),
-  job(6, { title: "Designer", category: "design", job_type: "contract" }),
-  job(7, { title: "Engineer, QA", job_type: "part-time" }),
-  job(8, { title: "Recruiter", category: "hr", job_type: "part-time" }),
+  job(1, { title: "Paralegal", category: "legal" }),
+  job(2, { title: "Compliance Officer", category: "legal" }),
+  job(3, { title: "Senior Engineer", category: "engineering" }),
+  job(4, { title: "Platform Developer", category: "engineering" }),
 ];
 
-let search: (r: Request) => Promise<Response>;
 let recommended: (r: Request) => Promise<Response>;
 beforeAll(async () => {
   Object.assign(process.env, {
     NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
     COMPANY_GROUP_ID_SECRET: "group-secret-for-tests-0123456789", __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
   });
-  search = (await import("@/app/api/jobs/search/route")).GET;
   recommended = (await import("@/app/api/jobs/recommended/route")).GET;
 }, 60000);
 
 beforeEach(() => {
-  state.users = { "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} } };
+  state.users = {};
   state.tables = { jobs: JOBS.map((j) => ({ ...j })), jobs_public: JOBS.map((j) => ({ ...j })), subscriptions: [] };
-  delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
 });
-afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
 
-const get = async (route: (r: Request) => Promise<Response>, url: string, token?: string) => {
-  const res = await route(new Request(url, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined));
+const get = async (qs: string) => {
+  const res = await recommended(new Request(`http://localhost/api/jobs/recommended?${qs}`));
   expect(res.status).toBe(200);
   return res.json();
 };
-const rows = (body: any) => (body.jobs || []).map((j: any) => j.id);
-const differingKeys = (a: any, b: any) => Array.from(new Set([...Object.keys(a), ...Object.keys(b)])).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
+const titles = (body: any) => (body.jobs || []).map((j: any) => j.title).sort();
+const order = (body: any) => (body.jobs || []).map((j: any) => j.title);
 
-// Each case: name, route, request. Page 1 and page 2 so paging is exercised, not just the first page.
-const CASES: Array<[string, "search" | "recommended", string]> = [
-  ["search keyword, page 1", "search", "http://localhost/api/jobs/search?q=engineer&pageSize=3&page=1"],
-  ["search keyword, page 2", "search", "http://localhost/api/jobs/search?q=engineer&pageSize=3&page=2"],
-  ["search filter, page 1", "search", "http://localhost/api/jobs/search?category=engineering&pageSize=3&page=1"],
-  ["search filter, page 2", "search", "http://localhost/api/jobs/search?category=engineering&pageSize=3&page=2"],
-  ["recommended pool, page 1", "recommended", "http://localhost/api/jobs/recommended?pageSize=3&page=1"],
-  ["recommended pool, page 2", "recommended", "http://localhost/api/jobs/recommended?pageSize=3&page=2"],
-  ["recommended db-paging filter, page 1", "recommended", "http://localhost/api/jobs/recommended?jobType=full-time&pageSize=2&page=1"],
-  ["recommended db-paging filter, page 2", "recommended", "http://localhost/api/jobs/recommended?jobType=full-time&pageSize=2&page=2"],
-];
+describe("an explicit category replaces the profile's role inference, it does not intersect with it", () => {
+  it("category=legal with profile roles present returns the legal rows, not an empty list", async () => {
+    const body = await get("category=legal&roles=Software%20Engineer&pageSize=20");
+    expect(titles(body)).toEqual(["Compliance Officer", "Paralegal"]);
+  });
 
-describe("FEED_NO_COUNT: rows and hasNextPage are identical with the flag on and off; only totalCount differs", () => {
-  for (const [name, which, url] of CASES) {
-    it(name, async () => {
-      process.env.RECOMMENDED_FILTERED_DB_PAGING = "1"; // the db-paging path where the count used to be requested
-      const route = which === "search" ? search : recommended;
-
-      __setFeedNoCountForTests(false);
-      const off = await get(route, url, which === "recommended" ? "tok-free" : undefined);
-      __setFeedNoCountForTests(null); // the default: on
-      const on = await get(route, url, which === "recommended" ? "tok-free" : undefined);
-
-      // The fixture must return rows, or the comparison proves nothing.
-      expect(rows(off).length).toBeGreaterThan(0);
-      expect(rows(on)).toEqual(rows(off));
-      expect(on.hasNextPage).toEqual(off.hasNextPage);
-      expect(differingKeys(on, off)).toEqual(["totalCount"]);
-      expect(on.totalCount).toBeNull();
-      expect(typeof off.totalCount).toBe("number");
-    });
-  }
+  it("with no category set the profile's role inference still applies: matched rows lead, the corpus follows", async () => {
+    const body = await get("roles=Software%20Engineer&pageSize=20");
+    // The profile's role terms still shape the feed when the user set no filter: the two rows it matches lead, and the
+    // rows that only enter as the corpus continuation (relevance gate relaxed) follow them.
+    expect(order(body).slice(0, 2)).toEqual(["Senior Engineer", "Platform Developer"]);
+    expect(titles(body)).toHaveLength(4);
+  });
 });

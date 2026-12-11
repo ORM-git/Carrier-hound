@@ -1,8 +1,6 @@
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
-import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
-import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/idFirstPage";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
@@ -23,7 +21,6 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly } from "@/lib/salary/minFilter";
-import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -43,7 +40,7 @@ import {
   extractTopKeywords,
 } from "@/lib/jobs/highVolumeEnrichment";
 import { isContradictoryLevelExperience } from "@/lib/jobs/contradictoryFilters";
-import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
+import { applyExperienceLevelQuery, isExperienceLevelFilterActive, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
 
@@ -486,36 +483,21 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       );
     }
 
-    const hasActiveFilter = Boolean(
-      industryActive ||
-      hasFeedConstraints(feedConstraints) ||
-      isRequiredYearsRangeActive(requiredYears) ||
-      Boolean(yearsBandsExpr) ||
-      excludedSkillKeys.length > 0 ||
-      (category && category !== "all") ||
-      remoteOnly ||
-      (countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") ||
-      (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") ||
-      (jobTypeParam && jobTypeParam.trim() && jobTypeParam.toLowerCase() !== "all") ||
-      isExperienceLevelFilterActive(levelParam) ||
-      (workModelParam && workModelParam.trim() && workModelParam.toLowerCase() !== "all") ||
-      (dateParam && dateParam.trim() && dateParam.toLowerCase() !== "all") ||
-      (companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") ||
-      (salaryMinParam && parseInt(salaryMinParam, 10) > 0) ||
-      (sourceTypeParam && sourceTypeParam.trim() && sourceTypeParam.toLowerCase() !== "all") ||
-      (experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience") ||
-      cleanQuery
-    );
 
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
 
     // Keyset cursor decoding
     const cursor = decodeCursor(cursorParam);
+    // One paging shape only: no cursor means page 1, a cursor means keyset. A client still asking for ?page=2 with
+    // no cursor is stale, and a loud 400 is better than a slow OFFSET scan over the whole table.
+    if (page > 1 && !cursorParam) {
+      return NextResponse.json(
+        { error: "cursor required for page > 1", jobs: [], totalCount: null, nextCursor: null, hasNextPage: false },
+        { status: 400 }
+      );
+    }
     const isEligibilityFilterActive = Boolean(isEligibilityActive && normalizedUserCountries.codes.length > 0);
-    // A keyword search ORs unindexed substring branches, so an exact count scans every row and runs into the
-    // 15s statement timeout (then re-runs). Keyword searches take the planner estimate; the page itself is still exact.
-    const estimatedCountFlagOn = searchEstimatedCountEnabled(getRuntimeEnv(SEARCH_ESTIMATED_COUNT_FLAG, cfEnv));
     const hasUnindexedFilter = Boolean(
       (jobTypeParam && jobTypeParam.trim() && jobTypeParam.toLowerCase() !== "all") ||
       (workModelParam && workModelParam.trim() && workModelParam.toLowerCase() !== "all") ||
@@ -528,12 +510,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       industryActive ||
       excludedSkillKeys.length > 0
     );
-    // FEED_NO_COUNT: no count is requested at all, and totalCount is answered as null rather than 0.
-    const feedNoCount = feedNoCountEnabled();
-    const initialCountMode: "exact" | "estimated" | null = feedNoCount ? null : searchCountMode(
-      { hasActiveFilter, eligibilityActive: isEligibilityFilterActive, hasQuery: Boolean(cleanQuery), hasUnindexedFilter },
-      estimatedCountFlagOn
-    );
+    // No count is requested at all, and totalCount is answered as null rather than 0: the count over the filtered
+    // table was the whole of the 503 (48-54s measured), and nothing on the feed reads it.
     const fetchLimit = pageSize + 1; // fetch 1 extra to determine hasNextPage
     const isMultiWord = cleanQuery && cleanQuery.includes(" ");
 
@@ -554,13 +532,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const binding = sessionKey ? searchBinding(searchParams, userId, isPro ? "pro" : userId ? "free" : "guest", pageSize) : null;
 
     let ftsDisabled = false;
-    let relatedAppended = false;
     // Which of the four query shapes below actually ran. Only read by the ?diag=1 line further down, which exists so a
     // feed anomaly can be pinned from one load instead of from guesswork.
     let queryShape = "unset";
 
     const buildSearchQuery = (
-      countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
       activeFrom?: number,
       activeLimit?: number,
@@ -568,13 +544,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       titleOnlyOr?: string,
       postedAfter?: string | null
     ) => {
-      const relationRpc = excludedSkillKeys.length > 0 || industryActive;
+      // No count option on any shape: a list read asks for rows and nothing else.
       let query = (excludedSkillKeys.length
-        ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys }, countMode ? { count: countMode } : undefined)
+        ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
         : industryActive
-          ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, countMode ? { count: countMode } : undefined)
+          ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude })
           : supabaseAdmin.from(targetTable))
-        .select(selectOverride ?? selectColumns, countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
+        .select(selectOverride ?? selectColumns, undefined).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active");
 
@@ -679,8 +655,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           .not("title", "ilike", "%junior%")
           .not("title", "ilike", "%entry%");
       } else if (exp.includes("1-3") || exp.includes("1 to 3") || exp.includes("entry") || exp.includes("junior") || exp.includes("intern")) {
+        // Same early-career set the recommended route and the ranking use: graduate/grad/fresher titles and
+        // internship job_type belong to this band, and the narrower junior/entry/associate OR dropped them.
         query = query
-          .or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%")
+          .or(EARLY_CAREER_OR_CLAUSE)
           .not("title", "ilike", "%senior%")
           .not("title", "ilike", "%sr.%")
           .not("title", "ilike", "%staff%")
@@ -803,8 +781,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     })) {
       verifiedOrderDropped = true; // date-order query now; verified rows go first inside the window below (same as the timeout fallback)
     }
-    const winFrom = activeFrom !== undefined ? activeFrom : from;
-
     if (isMultiWord) {
       queryShape = "multi-word-limit-200";
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).limit(200);
@@ -818,13 +794,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         query = query.order("verified", { ascending: false });
       }
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(winLimit);
-    } else if (page > 1 && !cursorParam && winFrom > 0) {
-      queryShape = "offset-range";
-      // Legacy offset pagination fallback for backward compatibility
-      if (matchLeadsWithVerified()) {
-        query = query.order("verified", { ascending: false });
-      }
-      query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(winFrom, winFrom + winLimit - 1);
     } else {
       queryShape = "page-1-keyset";
       // Page 1 initial keyset query
@@ -841,8 +810,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     let hasNextPage = false;
     let nextCursor: string | null = null;
     let appliedEligibility: { countries: string[]; filteredOut: number } | null = null;
-    // With FEED_NO_COUNT there is no total to report: null, never 0. The response line keeps its shape.
-    let approximateTotalCount: number | null = feedNoCount ? null : 0;
+    // There is no total to report: null, never 0 (zero would claim we counted and found none).
+    const approximateTotalCount: number | null = null;
     let totalCountScope: "matched" | "unfiltered_estimate" = "matched";
 
     // Session page k: only the ids its signed continuation holds, under every current filter, in frozen order.
@@ -852,7 +821,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       ? await readFeedPage({ token: sessionToken, binding: binding!, secret: sessionKey!, pageSize, now: Date.now() })
       : null;
     if (sessionRead?.ok) {
-      const { data: sData, error: sErr } = await buildSearchQuery(null, null, 0, sessionRead.ids.length).in("id", sessionRead.ids);
+      const { data: sData, error: sErr } = await buildSearchQuery(null, 0, sessionRead.ids.length).in("id", sessionRead.ids);
       if (!sErr) {
         let survivors: any[] = orderSurvivors(sessionRead.ids, (sData || []) as any[]);
         if (isEligibilityFilterActive) {
@@ -882,8 +851,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // served above; totalCount stays 0 so the client keeps page 1's total (it ignores a 0 total on later pages)
     } else if (rowsCache.hit) {
       rows = rowsCache.hit.rows as any[];
-      ({ hasNextPage, nextCursor, approximateTotalCount } = rowsCache.hit);
-      if (feedNoCount) approximateTotalCount = null;
+      ({ hasNextPage, nextCursor } = rowsCache.hit);
       totalCountScope = rowsCache.hit.totalCountScope as typeof totalCountScope;
     } else if (isEligibilityFilterActive && !isMultiWord) {
       // (1) Search windowed fetching: keep fetching windows until pageSize eligible rows or a 5-window cap
@@ -893,7 +861,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       let curFrom = from;
       let windowCount = 0;
       let rawHasMore = false;
-      let estimatedCountVal: number | null = null;
 
       // Bounded scan: each window reads at least 100 raw rows (not just pageSize), 5 windows max.
       // A small page after many ineligible rows no longer comes back empty.
@@ -925,26 +892,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         }
         windowCount++;
         const isFirst = windowCount === 1;
-        const countMode = isFirst ? initialCountMode : null;
         const winLimit = scanSize + 1; // +1 to determine if raw rows have more
 
-        let queryResult = await budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit));
+        let queryResult = await budgetQuery(buildSearchQuery(curCursor, curFrom, winLimit));
         if (isFirst && queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
           log.warn("search_vector FTS unavailable; falling back to substring matching");
           ftsDisabled = true;
-          queryResult = await budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit));
+          queryResult = await budgetQuery(buildSearchQuery(curCursor, curFrom, winLimit));
         }
-        if (
-          isFirst &&
-          queryResult.error &&
-          (queryResult.error.code === "57014" ||
-            String(queryResult.error.code) === "57014" ||
-            (typeof queryResult.error.message === "string" && queryResult.error.message.includes("57014")))
-        ) {
-          log.warn("count query timed out (57014); falling back to estimated");
-          queryResult = await budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit));
-        }
-
         if (queryResult.error && isRangePastEndError(queryResult.error)) {
           queryResult = { ...queryResult, data: [], count: 0, error: null } as typeof queryResult;
         }
@@ -962,7 +917,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             }
             const after = new Date(Date.now() - days * 86_400_000).toISOString();
             log.warn("eligibility window query timed out (57014); retrying with a posted_at window", { days });
-            queryResult = await budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after));
+            queryResult = await budgetQuery(buildSearchQuery(curCursor, curFrom, winLimit, undefined, undefined, after));
             if (!queryResult.error) { windowDaysApplied = days; break; }
             if (!isStatementTimeout(queryResult.error)) break;
           }
@@ -978,9 +933,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           break;
         }
 
-        if (isFirst && queryResult.count !== undefined) {
-          estimatedCountVal = queryResult.count;
-        }
 
         const rawBatch = queryResult.data || [];
         if (rawBatch.length === 0) {
@@ -1038,49 +990,28 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         filteredOut: totalFilteredOut,
       };
 
-      // Never show an exact total when filtered; use estimated count from PostgreSQL
-      if (!feedNoCount) approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
       // The DB count ignores the country filter, so say so instead of presenting it as the filtered total.
       totalCountScope = "unfiltered_estimate";
     } else {
-      let usedCountMode: "exact" | "estimated" | null = initialCountMode;
-      // SEARCH_ID_FIRST_PAGE_ENABLED: sparse filter shapes heap-fetch every candidate when 26 columns are selected.
-      // Pass 1 runs the identical filtered/ordered query selecting only id (index-only); pass 2 fetches those rows
-      // by id with the full column list and re-sorts into the id order. Rows, order, cursor and count are unchanged.
-      const idFirstPage =
-        searchIdFirstPageEnabled(getRuntimeEnv(SEARCH_ID_FIRST_PAGE_FLAG, cfEnv)) &&
-        !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead;
-      const fetchPageRows = async (mode: "exact" | "estimated" | null, postedAfter?: string | null) => {
-        if (!idFirstPage) return buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter);
-        const idResult = await buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter);
+      // Id-first page read, unconditionally: sparse filter shapes heap-fetch every candidate when 26 columns are
+      // selected. Pass 1 runs the identical filtered/ordered query selecting only id (index-only scan, no heap
+      // fetches); pass 2 fetches those rows by id with the full column list and re-sorts into the id order. Rows,
+      // order and cursor are unchanged, and there is no count left to keep in step with them.
+      const idFirstPage = !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead;
+      const fetchPageRows = async (postedAfter?: string | null) => {
+        if (!idFirstPage) return buildSearchQuery(undefined, undefined, undefined, undefined, undefined, postedAfter);
+        const idResult = await buildSearchQuery(undefined, undefined, undefined, "id", undefined, postedAfter);
         if (idResult.error || !Array.isArray(idResult.data) || idResult.data.length === 0) return idResult;
         const ids = idResult.data.map((r: any) => r.id);
-        const rowResult = await buildSearchQuery(null, null, 0, ids.length).in("id", ids);
+        const rowResult = await buildSearchQuery(null, 0, ids.length).in("id", ids);
         if (rowResult.error) return rowResult;
-        return { ...rowResult, data: orderSurvivors(ids, (rowResult.data || []) as any[]), count: idResult.count };
+        return { ...rowResult, data: orderSurvivors(ids, (rowResult.data || []) as any[]) };
       };
-      let queryResult = await fetchPageRows(initialCountMode);
+      let queryResult = await fetchPageRows();
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
         log.warn("search_vector FTS unavailable; falling back to substring matching");
         ftsDisabled = true;
-        queryResult = await fetchPageRows(initialCountMode);
-      }
-
-      if (
-        queryResult.error &&
-        initialCountMode === "exact" &&
-        (
-          queryResult.error.code === "57014" ||
-          String(queryResult.error.code) === "57014" ||
-          (typeof queryResult.error.message === "string" && (
-            queryResult.error.message.includes("57014") ||
-            queryResult.error.message.toLowerCase().includes("timeout")
-          ))
-        )
-      ) {
-        log.warn("exact count query timed out (57014); falling back to estimated count");
-        usedCountMode = "estimated";
-        queryResult = await fetchPageRows("estimated");
+        queryResult = await fetchPageRows();
       }
 
       // Statement timeout on the verified-first path (measured ~15s on broad guest filters): retry ONCE in plain date order
@@ -1088,8 +1019,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (queryResult.error && !isMultiWord && sortByParam === "match" && !excludedSkillKeys.length && !industryActive && isStatementTimeout(queryResult.error)) {
         log.warn("verified-first query timed out (57014); retrying once in posted_at order");
         verifiedOrderDropped = true;
-        queryResult = await fetchPageRows("estimated");
-        usedCountMode = "estimated";
+        queryResult = await fetchPageRows();
       }
 
       // Statement-timeout ladder (reported 10 Dec: country IN + category Logistics + sortBy=match answered 503 on
@@ -1101,8 +1031,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         for (const days of TIMEOUT_RETRY_WINDOW_DAYS) {
           const after = new Date(Date.now() - days * 86_400_000).toISOString();
           log.warn("page query timed out (57014); retrying with a posted_at window", { days });
-          queryResult = await fetchPageRows("estimated", after);
-          usedCountMode = "estimated";
+          queryResult = await fetchPageRows(after);
           if (!queryResult.error) { windowDaysApplied = days; break; }
           if (!isStatementTimeout(queryResult.error)) break;
         }
@@ -1112,7 +1041,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (queryResult.error && isRangePastEndError(queryResult.error)) {
         queryResult = { ...queryResult, data: [], count: 0, error: null } as typeof queryResult;
       }
-      const { data, count, error } = queryResult;
+      const { data, error } = queryResult;
 
       if (error) {
         log.error("query error", { error: error.message || error });
@@ -1136,7 +1065,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           const controller = new AbortController();
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {
-            let q: any = buildSearchQuery(null, undefined, 0, pageSize, undefined, clause);
+            let q: any = buildSearchQuery(undefined, 0, pageSize, undefined, clause);
             if (typeof q?.abortSignal === "function") q = q.abortSignal(controller.signal);
             const res: any = await Promise.race([
               q,
@@ -1149,12 +1078,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             }
           } catch { /* keep the exact rows */ } finally { if (timer) clearTimeout(timer); }
         };
-        const before = rows.length;
         await topUp(titleOrClause(relatedTitlePatterns(cleanQuery)), 2500);
         if (rows.length === 0) await topUp(titleOrClause(titleTokenPatterns(cleanQuery)), 2500);
-        if (rows.length > before) {
-          relatedAppended = true;
-        }
       }
 
       if (isMultiWord && cleanQuery) {
@@ -1216,10 +1141,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           if (lastItem) {
             nextCursor = encodeCursor(cursorTs(lastItem.posted_at), lastItem.id, cursorKeyOpts(lastItem));
           }
-        } else if (page > 1 && !cursorParam) {
-          // An estimated count can over-state the total and show a phantom next page: with SEARCH_ESTIMATED_COUNT_ENABLED ON trust the count here only when exact (flag OFF keeps the old behavior).
-          // The extra fetched row above already says whether another page exists.
-          hasNextPage = (!(estimatedCountFlagOn && usedCountMode === "estimated") && count ? from + rows.length < count : false);
         }
       }
 
@@ -1228,9 +1149,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         rows = [...rows].sort((x: any, y: any) => Number(Boolean(y.verified)) - Number(Boolean(x.verified)));
       }
 
-      if (!feedNoCount) approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
-      // A topped-up short page: the total is what we show, never the exact-match estimate.
-      if (relatedAppended && !feedNoCount) approximateTotalCount = rows.length;
     }
 
     if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope });
@@ -1240,7 +1158,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     if (sessionKey && binding && sessionServed === null && page === 1 && !cursorParam && hasNextPage && rows.length === pageSize) {
       try {
         const memberCols = `id, verified, posted_at, location, remote, remote_scope, remote_eligibility, country_code${hasServiceKey ? ", country" : ""}`;
-        const { data: mData, error: mErr } = await buildSearchQuery(null, null, 0, MAX_MEMBERS + 1, memberCols);
+        const { data: mData, error: mErr } = await buildSearchQuery(null, 0, MAX_MEMBERS + 1, memberCols);
         if (!mErr && Array.isArray(mData)) {
           const raw = (mData as any[]).slice(0, MAX_MEMBERS);
           const eligible = isEligibilityFilterActive ? raw.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true })) : raw;
@@ -1429,7 +1347,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       preQueryMs: tAfterCache - tStart,
       queryAndShapeMs: Date.now() - tAfterCache,
       totalMs: Date.now() - tStart,
-      countMode: initialCountMode,
       pageSize,
     });
     return sharedCache.store(NextResponse.json({

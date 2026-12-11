@@ -91,7 +91,6 @@ describe("one reader for the flag", () => {
     "src/app/api/jobs/search/route.ts",
     "src/app/api/jobs/recommended/route.ts",
     "src/app/api/jobs/pro/route.ts",
-    "src/lib/jobs/service.ts",
     "src/lib/jobs/searchFilters.ts",
     "src/lib/api/jobs.ts",
   ];
@@ -111,6 +110,13 @@ describe("one reader for the flag", () => {
     for (const f of CALL_SITES) {
       expect(body(f), f).toMatch(/(countryFilter|explicitCountryConstraint|savedCountriesOrClause)\(/);
     }
+  });
+
+  it("service.ts builds no country clause of its own: getLiveJobs delegates to the routes", () => {
+    // It used to spell the flag, the clause and both branches. Those live in the search and recommended routes now,
+    // and a second copy in the service would be a clause nobody applies.
+    const service = body("src/lib/jobs/service.ts");
+    expect(service).not.toMatch(/countryFilter\(|countryEqualityOnly\(|COUNTRY_EQUALITY_FLAG/);
   });
 
   it("the flag is declared and read in exactly one module", () => {

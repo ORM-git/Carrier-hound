@@ -1,8 +1,7 @@
-// Option A: /api/jobs/recommended continuation pool behind CONTINUATION_POOL_ENABLED (default off). Mocked Supabase only.
+// /api/jobs/recommended continuation pool: the list continues into the corpus below the last match, unconditionally.
+// Mocked Supabase only.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
-import { __setFeedNoCountForTests, feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
-afterEach(() => __setFeedNoCountForTests(null));
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, failJobsQueryNo: 0 }));
 
@@ -82,7 +81,6 @@ beforeAll(async () => {
 }, 30000);
 
 beforeEach(() => {
-  delete process.env.CONTINUATION_POOL_ENABLED;
   state.jobQueries = 0;
   state.failJobsQueryNo = 0;
   const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
@@ -91,30 +89,15 @@ beforeEach(() => {
     user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }],
   };
 });
-afterEach(() => { delete process.env.CONTINUATION_POOL_ENABLED; });
 
-describe("flag off (default)", () => {
-  it("matched list only, one pool query, body shape unchanged", async () => {
-    const { body } = await call();
-    expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
-    expect(state.jobQueries).toBe(1);
-    expect(Object.keys(body)).toEqual(["jobs", "totalCount", "personalized", "isPro", "page", "pageSize"]);
-  });
-});
-
-describe("flag on", () => {
-  beforeEach(() => { process.env.CONTINUATION_POOL_ENABLED = "true"; });
-
-  for (const [label, flag] of [["default", null], ["flag off", false]] as const) {
-  it(`matched rows first, then the off-role rows the hard filters still allow; totalCount stays the matched count (${label})`, async () => {
-    __setFeedNoCountForTests(flag);
+describe("continuation pool (unconditional)", () => {
+  it("matched rows first, then the off-role rows the hard filters still allow; no total is reported", async () => {
     const { body } = await call();
     expect(ids(body).slice(0, 2).sort()).toEqual(["t0-known", "t0-unknown"]);
     expect(ids(body).slice(2)).toEqual(["t2-in-sales"]); // India sales; US rows stay out (saved country is a hard filter)
-    expect(body.totalCount).toBe(feedNoCountEnabled() ? null : 2);
+    expect(body.totalCount).toBeNull();
     expect(new Set(ids(body)).size).toBe(ids(body).length);
   });
-}
 
   it("the list does not end at the last match: paging continues into the continuation without duplicates", async () => {
     const p1 = (await call("&pageSize=2&page=1")).body;
@@ -150,17 +133,4 @@ describe("flag on", () => {
     expect(bigIdx.filter((i: number) => i > other)).toHaveLength(2);
     expect(new Set(order).size).toBe(order.length);
   });
-});
-
-describe("flag off, explicit filter, underfilled gated list", () => {
-  for (const [label, flag] of [["default", null], ["flag off", false]] as const) {
-  it(`fills the page with the filter matches the role gate dropped, matched rows first (${label})`, async () => {
-    __setFeedNoCountForTests(flag);
-    const { body } = await call("&country_code=IN");
-    expect(ids(body).slice(0, 2).sort()).toEqual(["t0-known", "t0-unknown"]);
-    expect(ids(body)).toContain("t2-in-sales");
-    expect(ids(body)).not.toContain("t1-us-frontend");
-    expect(body.totalCount).toBe(feedNoCountEnabled() ? null : 2);
-  });
-}
 });

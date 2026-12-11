@@ -157,7 +157,7 @@ describe("smarter search: short first page topped up with related titles", () =>
     state.responder = () => [row(1, "a"), row(2, "b"), row(3, "c"), row(4, "d"), row(5, "e"), row(6, "f")];
     const res = await get("pageSize=5&q=photographer");
     expect(res.status).toBe(200);
-    expect(state.queries).toHaveLength(1);
+    expect(state.queries).toHaveLength(2); // id pass + full-column fetch, no top-up
   });
   it("page 2 never runs the related top-up", async () => {
     state.responder = (ors) => (isExact(ors) ? [row(1, "Photographer")] : [row(2, "Videographer")]);
@@ -167,6 +167,6 @@ describe("smarter search: short first page topped up with related titles", () =>
   it("no text query: no related query", async () => {
     state.responder = () => [row(1, "a")];
     await get("pageSize=5");
-    expect(state.queries).toHaveLength(1);
+    expect(state.queries).toHaveLength(2); // id pass + full-column fetch, no top-up
   });
 });
