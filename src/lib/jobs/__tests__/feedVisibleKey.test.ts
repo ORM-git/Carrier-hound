@@ -79,6 +79,7 @@ describe("the visible feed key", () => {
       { excludedCompanies: ["Umbrella"] },
       { requiredYears: { mode: "explicit", min: 2, max: 6 } },
       { sortBy: "newest" },
+      { clearedSaved: ["level"] },
       { savedFeedScope: { excludedSkills: ["PHP"] } },
     ];
     const base = visibleFeedKey(BASE);

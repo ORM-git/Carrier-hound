@@ -26,6 +26,8 @@ interface MobileFilterSheetProps {
   hiddenCount: number;
   hideHiddenJobs?: boolean;
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
+  /** Saved preferences the bar shows pre-selected. Seeded into the draft so the sheet and the bar agree. */
+  savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel" | "level" | "datePosted" | "salaryMin">>;
 }
 
 export default function MobileFilterSheet({
@@ -38,6 +40,7 @@ export default function MobileFilterSheet({
   hiddenCount,
   hideHiddenJobs = false,
   triggerRef,
+  savedDisplay,
 }: MobileFilterSheetProps) {
   const { present, exiting } = useSheetPresence(isOpen);
   const [draft, setDraft] = useState<JobFilterValues>(filters);
@@ -54,9 +57,9 @@ export default function MobileFilterSheet({
 
   useEffect(() => {
     if (isOpen) {
-      setDraft({ ...filters, hidden: hideHiddenJobs ? false : filters.hidden });
+      setDraft({ ...filters, ...(savedDisplay as Partial<JobFilterValues> | undefined), hidden: hideHiddenJobs ? false : filters.hidden });
     }
-  }, [isOpen, filters, hideHiddenJobs]);
+  }, [isOpen, filters, hideHiddenJobs, savedDisplay]);
 
   // Trap focus, handle Escape key, and lock body overflow
   useEffect(() => {

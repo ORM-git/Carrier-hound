@@ -10,6 +10,8 @@ import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceEx
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
+import { parseClearedSaved } from "@/lib/preferences/clearedSaved";
+import { buildRecommendedAnswers } from "@/lib/jobs/recommendedAnswers";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
@@ -232,24 +234,27 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const queryLocations = searchParams.get("locations") || searchParams.get("location") || "";
     const queryEmployment = searchParams.get("employmentTypes") || searchParams.get("jobType") || "";
     const queryMinSalary = searchParams.get("minSalary") || searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
+    // Saved values the reader cleared on this visit (the filter chips they turned off). The route reads the profile
+    // itself, so without this a cleared saved floor or level would come straight back from the saved row.
+    const clearedSaved = parseClearedSaved(searchParams.get("clearedSaved"));
     const querySalaryCurrency = searchParams.get("salaryCurrency") || searchParams.get("salary_currency") || "";
     const queryCountry = searchParams.get("country") || "";
     const queryCountryCode = searchParams.get("countryCode") || searchParams.get("country_code") || "";
 
-    const answers: OnboardingAnswers = {
-      roles: queryRoles ? queryRoles.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.roles || []),
-      experienceLevel: queryExperience ? queryExperience.trim() : (dbAnswers.experienceLevel || null),
-      remotePreference: queryRemote ? queryRemote.trim() : (dbAnswers.remotePreference || null),
-      locations: queryLocations ? queryLocations.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.locations || []),
-      employmentTypes: queryEmployment ? queryEmployment.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.employmentTypes || []),
-      categories: dbAnswers.categories || [],
-      minSalary: queryMinSalary ? Number(queryMinSalary) : (dbAnswers.minSalary ?? null),
-      salaryCurrency: querySalaryCurrency || dbAnswers.salaryCurrency || "USD",
-      country: queryCountry || dbAnswers.country || null,
-      countryCode: queryCountryCode || dbAnswers.countryCode || null,
-      resumeProfile: dbAnswers.resumeProfile ?? null,
-      preferredSkills: dbAnswers.preferredSkills ?? [],
-    };
+    // Built in one tested place: a saved value the reader cleared must not come back from the saved row.
+    const answers: OnboardingAnswers = buildRecommendedAnswers({
+      queryRoles,
+      queryExperience,
+      queryRemote,
+      queryLocations,
+      queryEmployment,
+      queryMinSalary,
+      querySalaryCurrency,
+      queryCountry,
+      queryCountryCode,
+      clearedSaved,
+      dbAnswers,
+    });
 
     const isPersonalized = hasOnboardingAnswers(answers);
 

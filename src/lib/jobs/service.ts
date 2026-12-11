@@ -172,6 +172,11 @@ export interface GetJobsOptions {
   excludedCompanies?: string[];
   /** Explicit required-years choice from the filters drawer: inherit (saved applies) | any (clears saved) | range. */
   requiredYears?: ExplicitYears;
+  /**
+   * Saved values the reader cleared on this visit (SAVED_CONTROL_KEYS: "level", "datePosted", ...). A cleared value
+   * is simply not sent, so the feed widens to what the filter controls show. Nothing is saved or changed.
+   */
+  clearedSaved?: string[];
   cursor?: string | null;
   /** Keyset anchor for the feed tail (past the matched pool). Opaque; comes back from a previous response. */
   tailCursor?: string | null;
@@ -633,6 +638,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     includedCompanies,
     excludedCompanies,
     requiredYears: explicitYears,
+    clearedSaved: clearedSavedList,
     cursor,
     tailCursor,
   } = options;
@@ -651,12 +657,39 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   // preferences (Recommended tab / match sort); the saved date window AND the browsing one: the narrower
   // wins. Company predicates need the server (jobs_public has no company column).
   // Transient list filters from the Jobs filter sheet ride the same owner gate and are AND-ed with the saved ones.
+  // A saved value the reader cleared on this visit stops being sent, so clearing a chip is a one-off and the feed
+  // matches the controls. The saved row itself is untouched.
+  const clearedSaved = new Set((clearedSavedList ?? []).filter((k): k is string => typeof k === "string" && k.length > 0));
+  // A saved list term the reader cleared ("excludedTitles:Sales") is dropped from the saved list for this visit, so a
+  // cleared chip stops narrowing the feed without touching the saved row.
+  const clearedListTerms = (key: string) =>
+    new Set(
+      [...clearedSaved]
+        .filter((t) => t.startsWith(`${key}:`))
+        .map((t) => t.slice(key.length + 1).trim().toLowerCase())
+        .filter(Boolean)
+    );
+  const withoutCleared = (list: unknown, key: string): string[] => {
+    const items = Array.isArray(list) ? list.map((v) => String(v)) : [];
+    const cleared = clearedListTerms(key);
+    return cleared.size ? items.filter((v) => !cleared.has(v.trim().toLowerCase())) : items;
+  };
+  const savedForFeed: UserPreferences | null | undefined = clearedSaved.size
+    ? {
+        ...(preferences as UserPreferences),
+        experienceLevel: clearedSaved.has("level") ? "" : (preferences?.experienceLevel ?? ""),
+        datePosted: clearedSaved.has("datePosted") ? "" : (preferences?.datePosted ?? ""),
+        excludedTitles: withoutCleared(preferences?.excludedTitles, "excludedTitles"),
+        includedCompanies: withoutCleared(preferences?.includedCompanies, "includedCompanies"),
+        excludedCompanies: withoutCleared(preferences?.excludedCompanies, "excludedCompanies"),
+      }
+    : preferences;
   const feedConstraints = savedFeedConstraintsEnforced()
-    ? mergeFeedConstraints(preferences, { excludedTitles, includedCompanies, excludedCompanies })
+    ? mergeFeedConstraints(savedForFeed, { excludedTitles, includedCompanies, excludedCompanies })
     : normalizeFeedConstraints(null);
   // Saved level: same owner gate and personalized-feed scope as the other saved constraints. An explicit
   // browse level overrides it (no intersection). Unknown job titles follow the existing level predicate.
-  const effectiveLevelRaw = resolveEffectiveLevel(level, preferences?.experienceLevel, { enforced: savedFeedConstraintsEnforced(), personalized: isMatchSort });
+  const effectiveLevelRaw = resolveEffectiveLevel(level, savedForFeed?.experienceLevel, { enforced: savedFeedConstraintsEnforced(), personalized: isMatchSort });
   const effectiveLevel = Array.isArray(effectiveLevelRaw) ? effectiveLevelRaw.join(",") : effectiveLevelRaw;
   // Saved required-years range: same owner gate and personalized-feed scope; storage must exist.
   const savedYears = savedFeedConstraintsEnforced() && isMatchSort && preferences?.advancedPreferencesAvailable !== false
@@ -707,8 +740,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (preferences?.remotePreference) recParams.set("remotePreference", preferences.remotePreference);
         if (preferences?.locations?.length) recParams.set("locations", preferences.locations.join(","));
         if (preferences?.employmentTypes?.length) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
-        const prefMinSalary = preferences?.minSalary ?? (preferences as any)?.min_salary ?? salaryMin;
+        // The saved floor rides every signed-in request (service.ts:710 before this change) and no control showed it.
+        // Cleared for this visit, it is not sent; an explicit browse salary still is.
+        const savedMinSalary = clearedSaved.has("minSalary") ? null : (preferences?.minSalary ?? (preferences as any)?.min_salary ?? null);
+        const prefMinSalary = savedMinSalary ?? salaryMin;
         if (prefMinSalary) recParams.set("minSalary", String(prefMinSalary));
+        if (clearedSaved.size) recParams.set("clearedSaved", [...clearedSaved].join(","));
         const prefCountry = (preferences as any)?.country ?? (preferences as any)?.countryCode ?? countryCode;
         if (prefCountry && prefCountry !== "all") recParams.set("countryCode", String(prefCountry));
         if (category && category !== "all") recParams.set("category", category);

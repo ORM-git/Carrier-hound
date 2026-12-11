@@ -34,6 +34,8 @@ export type FeedKeyFields = {
   excludedCompanies?: unknown;
   requiredYears?: unknown;
   sortBy?: unknown;
+  /** Saved values the reader cleared on this visit: clearing a chip changes which rows come back. */
+  clearedSaved?: unknown;
   savedFeedScope?: unknown;
   [key: string]: unknown;
 };
@@ -60,6 +62,7 @@ export const FEED_MEMBERSHIP_FIELDS = [
   "excludedCompanies",
   "requiredYears",
   "sortBy",
+  "clearedSaved",
   "savedFeedScope",
 ] as const;
 

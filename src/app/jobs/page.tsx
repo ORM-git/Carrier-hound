@@ -36,7 +36,6 @@ import { matchCountryWithStrictFallback } from "@/lib/countries";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
 import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
-import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
 import JobCardContent from "@/components/jobs/JobCardContent";
 import { applyLogoHidePolicy, isLogoHidden, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
 import { phCapture } from "@/lib/analytics/posthog";
@@ -85,7 +84,8 @@ import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlPa
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import { FEED_BOOTSTRAP_GATE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
-import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
+import { savedControlDisplay, savedListTerms, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
+import { hiddenSavedFilters, hiddenSavedSummary } from "@/lib/preferences/hiddenSavedFilters";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
 import {
@@ -1191,6 +1191,8 @@ function JobsPageInner() {
       includedCompanies: selectedIncludedCompanies,
       excludedCompanies: selectedExcludedCompanies,
       requiredYears: effectiveYears,
+      // Saved values the reader cleared on this visit. In the key because they change which rows come back.
+      clearedSaved,
       savedFeedScope,
       // Not the billing answer: both routes resolve entitlement on the server and answer with the isPro they
       // used, and the page adopts that answer below. Keying on it refired the feed the moment billing landed,
@@ -1299,6 +1301,7 @@ function JobsPageInner() {
       includedCompanies: selectedIncludedCompanies,
       excludedCompanies: selectedExcludedCompanies,
       requiredYears: effectiveYears,
+      clearedSaved,
       isPro,
       sortBy: effectiveSortBy,
       candidate: effectiveCandidate,
@@ -1361,6 +1364,7 @@ function JobsPageInner() {
             includedCompanies: selectedIncludedCompanies,
             excludedCompanies: selectedExcludedCompanies,
             requiredYears: effectiveYears,
+            clearedSaved,
             isPro,
             sortBy: effectiveSortBy,
             candidate: null,
@@ -1484,6 +1488,7 @@ function JobsPageInner() {
             includedCompanies: selectedIncludedCompanies,
             excludedCompanies: selectedExcludedCompanies,
             requiredYears: effectiveYears,
+            clearedSaved,
             isPro,
             sortBy: effectiveSortBy,
             candidate: effectiveCandidate,
@@ -2446,21 +2451,56 @@ function JobsPageInner() {
     (effectiveYears.mode !== "inherit" ? 1 : 0) +
     (effectiveViewHiddenJobs ? 1 : 0);
   const hasActiveFilters = activeFiltersCount > 0;
-  // Phone + saved preferences: Filters is the saved-preferences sheet (as in the reference video); its badge counts them.
-  const phoneSavedFilters = Boolean(isPhone && user && preferences);
-  const savedPreferenceCount = preferences
-    ? activePreferenceCount(draftFromPreferences(preferences), preferences.feedConstraintsAvailable !== false && savedFeedConstraintsEnforced())
-    : 0;
+  // Saved preferences are shown as selected on the filter controls on every width, from this one derivation, so a
+  // phone and a laptop show the same state instead of each deriving its own (owner, 11 Dec).
 
-  // Onboarding choices shown as pre-selected on the existing controls: display only (never sent as filters, not
-  // counted, no pills). A control with its own value (URL or manual) or one cleared by the user shows that instead.
+  // Onboarding choices shown as pre-selected on the existing controls: display only (never sent as filters by being
+  // shown, not counted, no pills). A control with its own value (URL or manual) or one cleared by the user shows that
+  // instead. A cleared value is also dropped from the request for this visit (clearedSaved).
   const dismissSaved = (keys: SavedControlKey[]) => {
     if (keys.length) setDismissedSaved((prev) => Array.from(new Set([...prev, ...keys])));
   };
+  // Saved list terms (excluded titles, companies) cleared on this visit. Kept apart from the control keys because a term
+  // is per value: "excludedTitles:Sales" clears one tag, not the whole list.
+  const [clearedSavedTerms, setClearedSavedTerms] = useState<string[]>([]);
+  const clearSaved = (id: string) => {
+    if (id.includes(":")) {
+      setClearedSavedTerms((prev) => (prev.includes(id) ? prev : [...prev, id]));
+      return;
+    }
+    dismissSaved([id as SavedControlKey]);
+  };
+  const clearedSaved = useMemo(() => [...dismissedSaved, ...clearedSavedTerms].sort(), [dismissedSaved, clearedSavedTerms]);
+  const savedTerms = useMemo(() => savedListTerms(preferences), [preferences]);
   const savedSummary = useMemo(
     () => (user && preferences && activeTab === "recommended" ? savedPrioritiesSummary(savedControlDisplay(preferences)) : ""),
     [user, preferences, activeTab]
   );
+  // The saved filters with no control of their own that are narrowing this feed right now, counted with the same gates
+  // the request applies (owner flag, personalized feed, advanced preferences) so a stored but inactive filter is never
+  // counted. A number that overstates is worse than no number.
+  const savedNarrowing = useMemo(
+    () =>
+      user && activeTab === "recommended"
+        ? hiddenSavedSummary(
+            hiddenSavedFilters(preferences, { enforced: savedFeedConstraintsEnforced(), personalized: sortBy === "match" })
+          )
+        : "",
+    [user, preferences, activeTab, sortBy]
+  );
+  const savedNote = useMemo(() => {
+    if (!savedSummary && !savedNarrowing) return undefined;
+    return {
+      summary: savedSummary,
+      narrowing: savedNarrowing,
+      onEdit: () => {
+        yearsEpoch.current++;
+        setAllFiltersDrawerOpen(false);
+        setMobileFiltersOpen(false);
+        setPreferencesOpen(true);
+      },
+    };
+  }, [savedSummary, savedNarrowing]);
   const savedDisplay = useMemo(() => {
     if (!user || !preferences || activeTab !== "recommended") return undefined;
     const all = savedControlDisplay(preferences);
@@ -2468,6 +2508,31 @@ function JobsPageInner() {
     for (const k of SAVED_CONTROL_KEYS) if (all[k] && !dismissedSaved.includes(k)) out[k] = all[k];
     return out;
   }, [user, preferences, activeTab, dismissedSaved]);
+
+  // How many saved values are currently shown as selected (a control with its own value shows that instead). The
+  // badge adds this on every width, so the number a phone shows is the number a laptop shows.
+  const savedShownCount = useMemo(() => {
+    if (!savedDisplay) return 0;
+    const explicit: Record<SavedControlKey, boolean> = {
+      countryCode: Boolean(selectedCountryCode || selectedLocation),
+      jobType: Boolean(selectedJobType),
+      workModel: Boolean(selectedWorkModel || remoteOnly),
+      level: Boolean(selectedLevel),
+      datePosted: Boolean(selectedDatePosted),
+      minSalary: Boolean(selectedSalaryMin),
+    };
+    return SAVED_CONTROL_KEYS.filter((k) => savedDisplay[k] && !explicit[k]).length;
+  }, [
+    savedDisplay,
+    selectedCountryCode,
+    selectedLocation,
+    selectedJobType,
+    selectedWorkModel,
+    remoteOnly,
+    selectedLevel,
+    selectedDatePosted,
+    selectedSalaryMin,
+  ]);
 
   // Saved onboarding priorities shown dashed on the filter bar are display-only (they rank, never filter),
   // but the panel must not claim "No filters applied" while the bar shows them: list them, labelled as saved.
@@ -2546,7 +2611,16 @@ function JobsPageInner() {
   };
 
   const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
-    dismissSaved(SAVED_CONTROL_KEYS);
+    // Applying the sheet must not silently switch off a saved value the reader did not touch: only a value that
+    // came back empty or changed stops applying for this visit.
+    dismissSaved(
+      SAVED_CONTROL_KEYS.filter((k) => {
+        const saved = savedDisplay?.[k];
+        if (!saved) return false;
+        const submitted = String((updated as Record<string, unknown>)[k] ?? "").trim();
+        return submitted !== saved;
+      })
+    );
     phCapture("filter_changed", { path: "/jobs" });
     setSelectedCountryCode(updated.countryCode || "");
     setSelectedLocation(updated.location);
@@ -2774,7 +2848,7 @@ function JobsPageInner() {
                     onClose={() => setPreferencesOpen(false)}
                     committed={preferences}
                     accountPlan={isPro ? "pro" : isProDefinitive ? "free" : "unknown"}
-                    triggerRef={phoneSavedFilters ? filtersTriggerRef : preferencesTriggerRef}
+                    triggerRef={preferencesTriggerRef}
                     onSave={async (next) => {
                       // Persist once; the saved-event re-reads the row, which changes the feed query key
                       // and resets pagination through the existing loader. A failure rejects to the sheet.
@@ -2790,11 +2864,11 @@ function JobsPageInner() {
                   filters={filterValues}
                   onChange={handleFilterChange}
                   onClearAll={handleResetFilters}
-                  activeCount={phoneSavedFilters ? savedPreferenceCount : activeFiltersCount}
+                  activeCount={activeFiltersCount + savedShownCount}
                   hiddenCount={hiddenJobIds.length}
                   onOpenAllFilters={() => { yearsEpoch.current++; setAllFiltersDrawerOpen(true); }}
-                  onOpenMobileFilters={() => (phoneSavedFilters ? setPreferencesOpen(true) : setMobileFiltersOpen(true))}
-                  isMobileFiltersOpen={phoneSavedFilters ? preferencesOpen : mobileFiltersOpen}
+                  onOpenMobileFilters={() => setMobileFiltersOpen(true)}
+                  isMobileFiltersOpen={mobileFiltersOpen}
                   mobileFiltersTriggerRef={filtersTriggerRef}
                   allFiltersTriggerRef={allFiltersTriggerRef}
                   hasConfirmedResume={hasConfirmedResume}
@@ -2823,11 +2897,10 @@ function JobsPageInner() {
                       : null,
                   }}
                   onYearsRecheck={() => { void refreshYearsCapability(); }}
-                  savedPriorities={
-                    savedSummary
-                      ? { summary: savedSummary, onEdit: () => { yearsEpoch.current++; setAllFiltersDrawerOpen(false); setPreferencesOpen(true); } }
-                      : undefined
-                  }
+                  savedPriorities={savedNote}
+                  savedDisplay={savedDisplay}
+                  savedListTerms={savedTerms}
+                  onDismissSaved={clearSaved}
                   isPro={isPro}
                 />
 
@@ -2841,6 +2914,10 @@ function JobsPageInner() {
                   onApply={handleApplyAllFilters}
                   triggerRef={filtersTriggerRef}
                   isPro={isPro}
+                  savedDisplay={savedDisplay}
+                  savedListTerms={savedTerms}
+                  onDismissSaved={clearSaved}
+                  savedPriorities={savedNote}
                 />
                 <MobileFilterSheet
                   isOpen={mobileFiltersOpen && !isPhone}
@@ -2855,6 +2932,7 @@ function JobsPageInner() {
                   hiddenCount={hiddenJobIds.length}
                   hideHiddenJobs={isPhone}
                   triggerRef={filtersTriggerRef}
+                  savedDisplay={savedDisplay}
                 />
               </div>
 
