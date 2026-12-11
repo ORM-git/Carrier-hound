@@ -10,6 +10,7 @@
  */
 
 import { assertCanonicalSourceIds } from "../../src/lib/jobs/highVolumeEnrichment";
+import { isModerationHidden } from "../../src/lib/jobs/moderationWrite";
 
 /** True only for "column does not exist" (Postgres 42703 / PostgREST PGRST204), not for transient errors. */
 export function isMissingColumnError(err: any): boolean {
@@ -133,16 +134,21 @@ export async function writeJobsByCanonicalIdentity<T extends JobIdentityRow & Re
   supabase: any,
   rows: T[],
   opts: { allowUpdates: boolean }
-): Promise<{ inserted: number; updated: number; skippedExisting: number }> {
+): Promise<{ inserted: number; updated: number; skippedExisting: number; preservedHidden: number }> {
   assertCanonicalSourceIds(rows);
   const existing = await findExistingJobs(supabase, rows, { canonical: true });
 
   const updates: Array<Record<string, any>> = [];
   const inserts: T[] = [];
+  let preservedHidden = 0;
   rows.forEach((r, i) => {
     const hit = existing[i];
-    if (hit) updates.push({ ...r, id: hit.id, source: hit.source });
-    else inserts.push(r);
+    if (hit) {
+      // A moderation-hidden row is never written back to live, whatever the caller's payload says: the upsert
+      // below carries the whole row, including is_active true / status 'active'.
+      if (isModerationHidden(hit)) { preservedHidden++; return; }
+      updates.push({ ...r, id: hit.id, source: hit.source });
+    } else inserts.push(r);
   });
 
   if (opts.allowUpdates && updates.length > 0) {
@@ -157,5 +163,6 @@ export async function writeJobsByCanonicalIdentity<T extends JobIdentityRow & Re
     inserted: inserts.length,
     updated: opts.allowUpdates ? updates.length : 0,
     skippedExisting: opts.allowUpdates ? 0 : updates.length,
+    preservedHidden,
   };
 }

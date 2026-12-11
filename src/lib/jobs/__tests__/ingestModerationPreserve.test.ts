@@ -9,7 +9,7 @@
 import { readFileSync } from "fs";
 import { describe, it, expect } from "vitest";
 import { updateExistingJobs } from "../../../../scripts/ingest";
-import { findExistingJobs } from "../../../../scripts/utils/canonicalJobWrite";
+import { findExistingJobs, writeJobsByCanonicalIdentity } from "../../../../scripts/utils/canonicalJobWrite";
 import {
   NOT_MODERATION_HIDDEN,
   isModerationHidden,
@@ -60,7 +60,8 @@ function fakeJobs(rows: Row[]) {
         async upsert(payload: Row[]) {
           upserts.push(payload);
           for (const p of payload) {
-            const row = [...byId.values()].find((r) => r.source === p.source && r.source_job_id === p.source_job_id);
+            // ON CONFLICT (id): the payload replaces the whole row, exactly like PostgREST.
+            const row = p.id ? byId.get(p.id) : [...byId.values()].find((r) => r.source === p.source && r.source_job_id === p.source_job_id);
             if (row) Object.assign(row, p);
             else byId.set(p.source_job_id, { id: p.source_job_id, ...p });
           }
@@ -147,6 +148,27 @@ describe("moderation state survives ingest", () => {
     expect(hidden).toHaveLength(0);
   });
 
+  it("the canonical writer (board-ingest's live path) does not write a hidden row back to live", async () => {
+    const db = fakeJobs([
+      { id: "hidden-1", source: "greenhouse", source_id: "greenhouse:acme", source_job_id: "acme-1", title: "Old", status: "hidden", is_active: false },
+      { id: "live-1", source: "greenhouse", source_id: "greenhouse:acme", source_job_id: "acme-2", title: "Old", status: "active", is_active: true },
+    ]);
+    const payload = [
+      { source: "greenhouse", source_id: "greenhouse:acme", source_job_id: "acme-1", title: "New", is_active: true, status: "active" },
+      { source: "greenhouse", source_id: "greenhouse:acme", source_job_id: "acme-2", title: "New", is_active: true, status: "active" },
+    ];
+
+    const res = await writeJobsByCanonicalIdentity(db.client, payload, { allowUpdates: true });
+
+    expect(res.preservedHidden).toBe(1);
+    expect(res.updated).toBe(1);
+    expect(res.inserted).toBe(0);
+    expect(db.byId.get("hidden-1")).toMatchObject({ status: "hidden", is_active: false, title: "Old" });
+    expect(db.byId.get("live-1")).toMatchObject({ status: "active", title: "New" });
+    // the full-row upsert never carried the hidden row at all
+    expect(db.upserts.flat().map((r: any) => r.id)).toEqual(["live-1"]);
+  });
+
   it("scripts/ingest.ts wires both write paths to the exclusion", () => {
     const src = readFileSync("scripts/ingest.ts", "utf8");
     // existing-row update: filtered at the write
@@ -157,6 +179,9 @@ describe("moderation state survives ingest", () => {
     expect(src).toContain("partitionModerationHidden(");
     expect(src).toContain(".upsert(legacySplit.writable, { onConflict: 'source,source_job_id' })");
     // the identity lookup has to read status, or nothing can tell a hidden row apart
-    expect(readFileSync("scripts/utils/canonicalJobWrite.ts", "utf8")).toContain("source_job_id, status");
+    const canonical = readFileSync("scripts/utils/canonicalJobWrite.ts", "utf8");
+    expect(canonical).toContain("source_job_id, status");
+    // the canonical writer (board-ingest) consults moderation state before it upserts a full row
+    expect(canonical).toContain("if (isModerationHidden(hit)) { preservedHidden++; return; }");
   });
 });
