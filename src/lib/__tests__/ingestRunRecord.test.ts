@@ -119,6 +119,24 @@ describe("recordIngestRun", () => {
     expect(inserted[0].error).toBeUndefined();
   });
 
+  it("does not claim success when a feature degraded, and names it", async () => {
+    // A swallowed exception used to leave a feature off and the run green. Anything in the collector has
+    // to reach the record, or the same bug simply moves house.
+    const mod = await load();
+    mod.__setIngestRunsCapabilityForTests(true);
+    mod.__setSchemaDetectionErrorForTests(null);
+    mod.__setDegradedFeatureForTests("job locations", "writeJobLocations returned 503");
+    const { supabase, inserted } = makeSupabase();
+    await mod.recordIngestRun(supabase as any, summary() as any, {
+      isDryRun: false,
+      isShardedRun: true,
+      isScheduledRun: true,
+    });
+    expect(inserted[0].status).toBe("warning");
+    expect(inserted[0].error).toContain("job locations: writeJobLocations returned 503");
+    mod.__setDegradedFeatureForTests("job locations", null);
+  });
+
   it("does not write anything on a dry run", async () => {
     const mod = await load();
     mod.__setIngestRunsCapabilityForTests(true);

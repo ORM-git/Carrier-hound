@@ -43,14 +43,14 @@ async function recordSourceEvidence(supabase: SupabaseClient, input: SourceRunEv
       if (rpcTimer !== undefined) clearTimeout(rpcTimer); // never hold process exit open for the timeout
     }
     if (!persisted.ok) {
-      console.warn(`   [Fetch Evidence] persist failed (non-fatal): ${persisted.error}`);
+      recordDegradation('fetch evidence', persisted.error);
       if (/does not exist|PGRST202|42883|function not found/i.test(persisted.error)) {
         fetchEvidenceDisabled = true;
         console.warn('   [Fetch Evidence] record_job_fetch_evidence missing on this database; evidence persistence disabled for the rest of this run');
       }
     }
   } catch (e) {
-    console.warn(`   [Fetch Evidence] evidence build failed (non-fatal): ${e instanceof Error ? e.message : String(e)}`);
+    recordDegradation('fetch evidence', e);
   }
 }
 
@@ -306,6 +306,21 @@ let activeRunRecord: (() => Promise<void>) | null = null;
  * read when the record is written so the run cannot claim success while its capabilities are unknown.
  */
 let schemaDetectionError: string | null = null;
+
+/**
+ * Features that turned themselves off during this run, and why. A swallowed exception used to leave the
+ * feature disabled and the run green; anything recorded here makes the run record report 'warning' at
+ * minimum, never 'success'. Deliberate fallbacks are NOT recorded - see the four named exceptions in
+ * main() (kill switch, empty runs, keep all sources, ANALYZE).
+ */
+const degradedFeatures = new Map<string, string>();
+
+/** Record a feature that degraded, and log it once. Never throws: a reporting path must not fail a run. */
+function recordDegradation(feature: string, err: unknown): void {
+  const reason = err instanceof Error ? err.message : String(err);
+  degradedFeatures.set(feature, reason);
+  console.warn(`   \u26a0\ufe0f [Degraded] ${feature}: ${reason}`);
+}
 /** Test seam: the real capability probe needs a live Supabase client. */
 export function __setIngestRunsCapabilityForTests(value: boolean): void {
   hasIngestRunsTable = value;
@@ -314,6 +329,12 @@ export function __setIngestRunsCapabilityForTests(value: boolean): void {
 /** Test seam: the real detection needs a live client that throws. */
 export function __setSchemaDetectionErrorForTests(value: string | null): void {
   schemaDetectionError = value;
+}
+
+/** Test seam: the degraded-feature collector is module-level state. */
+export function __setDegradedFeatureForTests(feature: string, reason: string | null): void {
+  if (reason === null) degradedFeatures.delete(feature);
+  else degradedFeatures.set(feature, reason);
 }
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
@@ -469,7 +490,7 @@ function descriptionSectionsFields(description: string, source?: string | null, 
     });
     return { sections: persistedSectionsForStorage(model), sections_version: model.contractVersion };
   } catch (err) {
-    console.warn(`   ⚠️ description sections extraction failed (non-fatal): ${(err as Error)?.message || err}`);
+    recordDegradation('description sections', err);
     return {};
   }
 }
@@ -559,8 +580,9 @@ export async function getOrCreateCompany(
       logoRepairQueue.add(inserted.id);
       return inserted.id;
     }
-  } catch {
-    // Ignore error
+  } catch (err) {
+    // A board with no company row loses its company_id and its logo: degraded, not silent.
+    recordDegradation('company resolution', err);
   }
   return null;
 }
@@ -829,7 +851,7 @@ export async function expireDisappearedLegacy(
         .in('id', disappeared);
       if (!error) expired += disappeared.length;
     } catch (err: any) {
-      console.warn(`   \u26a0\ufe0f Board closure warning: ${err.message}`);
+      recordDegradation('expiry', err);
     }
   }
   return expired;
@@ -1152,11 +1174,15 @@ export async function recordIngestRun(
         : summary.writeErrorBudgetExceeded
           ? (summary.totalInserted > 0 ? 'warning' : 'failed')
           : (summary.totalFailed > 0 || (summary.totalWarnings || 0) > 0 || schemaDetectionError
+            || degradedFeatures.size > 0
             ? 'warning'
             : 'success'),
     };
-    if (schemaDetectionError) {
-      runRecord.error = `schema detection failed: ${schemaDetectionError}`.slice(0, 500);
+    const degradedNotes: string[] = [];
+    if (schemaDetectionError) degradedNotes.push(`schema detection failed: ${schemaDetectionError}`);
+    for (const [feature, reason] of degradedFeatures) degradedNotes.push(`${feature}: ${reason}`);
+    if (degradedNotes.length > 0) {
+      runRecord.error = `degraded: ${degradedNotes.join('; ')}`.slice(0, 500);
     }
     if (hasCoverageColumn) {
       runRecord.coverage = coverageData;
@@ -1181,7 +1207,8 @@ async function main() {
       return;
     }
   } catch {
-    // run ingest
+    // ALLOWLISTED: the kill switch failing open means run ingest. Silence is the correct behaviour,
+    // not a degraded feature - there is nothing a reader would act on.
   }
 
   const startTime = Date.now();
@@ -1226,7 +1253,8 @@ async function main() {
           .limit(50);
         if (data && !error) recentRuns = data;
       } catch {
-        // Fall back to empty runs
+        // ALLOWLISTED: no recent-run history means every source runs. That is the safe direction and it
+        // costs nothing but duplicate work.
       }
     }
 
@@ -1290,7 +1318,8 @@ async function main() {
       sources = split.run;
     }
   } catch {
-    // keep all sources
+    // ALLOWLISTED: if the admin pause list cannot be read, run every source. Running a paused source is
+    // recoverable; silently skipping a live one is not.
   }
 
   console.log(`Found ${sources.length} active sources to process.\n`);
@@ -1324,7 +1353,7 @@ async function main() {
     try {
       if (health.length > 0) await flushBoardHealth(supabase, health, companyState);
     } catch (err: any) {
-      console.warn(`   \u26a0\ufe0f Board tracking warning: ${err.message}`);
+      recordDegradation('board tracking', err);
     }
     for (const c of checks) {
       if (c.skipReason === 'empty') {
@@ -1339,7 +1368,7 @@ async function main() {
         : await expireDisappearedLegacy(supabase, checks);
       summary.cleanup.markedExpired += expired;
     } catch (err: any) {
-      console.warn(`   \u26a0\ufe0f Board closure warning: ${err.message}`);
+      recordDegradation('expiry', err);
     }
   }
 
@@ -1650,7 +1679,7 @@ async function main() {
                 row.remote_eligibility = remoteDecision.remote_eligibility;
                 if (hasEligibleCountriesColumn) row.eligible_countries = remoteDecision.eligible_countries;
                 if (hasRemoteTimezoneColumn) {
-                  try { Object.assign(row, remoteTimezoneIngestColumns(j as never)); } catch (tzErr) { console.warn(`   ⚠️ timezone constraint extraction failed (non-fatal): ${(tzErr as Error)?.message || tzErr}`); }
+                  try { Object.assign(row, remoteTimezoneIngestColumns(j as never)); } catch (tzErr) { recordDegradation('timezone constraints', tzErr); }
                 }
                 row.seniority = j.seniority || 'unknown';
                 row.salary_period = j.salary_period || null;
@@ -1674,7 +1703,7 @@ async function main() {
                 try {
                   Object.assign(row, educationLanguageIngestColumns(j));
                 } catch (eduErr) {
-                  console.warn(`   ⚠️ education/language extraction failed (non-fatal): ${(eduErr as Error)?.message || eduErr}`);
+                  recordDegradation('education/language', eduErr);
                 }
               }
               if (hasEmployerIdentityColumn) {
@@ -1682,7 +1711,7 @@ async function main() {
                 try {
                   Object.assign(row, employerIdentityIngestColumns(j));
                 } catch (empErr) {
-                  console.warn(`   ⚠️ employer identity evidence failed (non-fatal): ${(empErr as Error)?.message || empErr}`);
+                  recordDegradation('employer identity', empErr);
                 }
               }
               if (hasSeniorityExperienceColumns) {
@@ -1690,7 +1719,7 @@ async function main() {
                 try {
                   Object.assign(row, seniorityExperienceIngestColumns(j));
                 } catch (senErr) {
-                  console.warn(`   ⚠️ seniority/experience extraction failed (non-fatal): ${(senErr as Error)?.message || senErr}`);
+                  recordDegradation('seniority/experience', senErr);
                 }
               }
               if (hasSupplementalColumns) Object.assign(row, supplementalIngestColumns(j as never, process.env[SUPPLEMENTAL_FLAG]));
@@ -1836,9 +1865,9 @@ async function main() {
                 const ids = await findExistingJobs(supabase, jobsPayload, { canonical: hasSourceIdColumn });
                 const items = jobsPayload.flatMap((_p, k) => (ids[k] ? [{ jobId: ids[k]!.id, job: batchChunk[k] as never }] : []));
                 const lr = await writeJobLocations(supabase, items);
-                if (lr.error) console.warn(`   ⚠️ job_locations write failed (non-fatal): ${lr.error}`);
+                if (lr.error) recordDegradation('job locations', lr.error);
               } catch (jlWriteErr) {
-                console.warn(`   ⚠️ job_locations write failed (non-fatal): ${(jlWriteErr as Error)?.message || jlWriteErr}`);
+                recordDegradation('job locations', jlWriteErr);
               }
             }
           }
@@ -2028,6 +2057,8 @@ async function main() {
         console.log('Post-ingest ANALYZE: jobs, job_descriptions, companies refreshed.');
       }
     } catch (analyzeEx) {
+      // ALLOWLISTED: ANALYZE only refreshes planner statistics after the writes are done. Its failure
+      // changes no row and no count.
       console.warn(`- Post-ingest ANALYZE failed (non-fatal): ${analyzeEx}`);
     }
   }
