@@ -119,6 +119,10 @@ export interface IngestionRunSummary {
   totalUpdated: number;
   totalSkipped: number;
   totalFailed: number;
+  /** True when one source's failed writes crossed its write-error budget (1% of its rows, floor of one row). */
+  writeErrorBudgetExceeded?: boolean;
+  /** Failed writes recorded inside the budget: the source kept ingesting and the shard still succeeds. */
+  toleratedWriteErrors?: number;
   totalWarnings?: number;
   totalDuplicateSkipped?: number;
   sources: SourceStats[];

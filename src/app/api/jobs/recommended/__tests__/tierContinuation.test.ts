@@ -100,7 +100,7 @@ describe("flag off (default)", () => {
       const { status, body } = await call();
       expect(status).toBe(200);
       expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
-      expect(body.totalCount).toBe(2);
+      expect(body.totalCount).toBeNull(); // FEED_NO_COUNT: rows below carry the claim, no total is reported
       expect(state.jobQueries).toBe(1);
       expect(Object.keys(body)).toEqual(["jobs", "totalCount", "personalized", "isPro", "page", "pageSize"]);
       for (const j of body.jobs) expect(j).not.toHaveProperty("tierProvenance");
@@ -121,7 +121,7 @@ describe("flag on", () => {
     // Owner 9 Dec: the other-countries tier is worldwide/open remote only - an on-site US row never widens in.
     expect(ids(body)).not.toContain("t1-us-frontend");
     expect(ids(body)).not.toContain("t2-us-sales");
-    expect(body.totalCount).toBe(3);
+    expect(body.totalCount).toBeNull(); // FEED_NO_COUNT: rows carry the claim
   });
 
   it("explicit filter-bar country relaxes only at the last tier: other countries, worldwide remote only (owner 9 Dec)", async () => {

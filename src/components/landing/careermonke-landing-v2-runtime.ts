@@ -28,6 +28,76 @@ export function initCareerMonkeLandingV2(): () => void {
   const D = document;
   const root = D.documentElement;
   root.classList.add("js");
+  /* The hero reveal must not depend on the rest of this function finishing. `loaded` used to be the very
+     last thing init did, so one throw anywhere below, or a rAF that never landed because the tab was in the
+     background, left the headline, the subtitle and the whole job-card deck at opacity 0 until a reload: an
+     empty blue block above the "We have a job for you" numbers. Owner report, 11 Dec. This fallback reveals
+     the hero (and puts any counter still showing its zeroed placeholder back to its real value) if the
+     honest path has not run; start() below sets `revealed` first, so the honest path always wins. */
+  let revealed = false;
+  const armedAt = Date.now();
+  const fallbackReveal = () => {
+    if (revealed) return;
+    /* Never before the honest path has had its moment (fonts.ready capped at 900ms, then one frame), so this
+       can neither flash the hero in early nor fight start()'s count-up: an early reveal would rewrite the
+       counters that init zeroes, and start() would then animate them back down to 0 and up again. */
+    if (Date.now() - armedAt < 1000) return;
+    revealed = true;
+    root.classList.add("loaded");
+    (Array.from(D.querySelectorAll("[data-to]")) as HTMLElement[]).forEach((el) => {
+      const suf = el.dataset.suf || "";
+      if (el.textContent === "0" + suf) el.textContent = (el.dataset.to || "0") + suf;
+    });
+  };
+  const fallbackTimer = window.setTimeout(fallbackReveal, 1500);
+  let wasHidden = false;
+  const onVisibility = () => {
+    if (D.visibilityState === "hidden") {
+      wasHidden = true;
+      return;
+    }
+    if (wasHidden) fallbackReveal();
+  };
+  D.addEventListener("visibilitychange", onVisibility);
+  /* pageshow fires on every load, so it only acts when the page came back from bfcache, which is the one case
+     a timer cannot cover. On a normal load it would run before start() and cause the flash this exists to stop. */
+  const onPageShow = (e: PageTransitionEvent) => {
+    if (e.persisted) fallbackReveal();
+  };
+  window.addEventListener("pageshow", onPageShow);
+  const disarm = () => {
+    window.clearTimeout(fallbackTimer);
+    D.removeEventListener("visibilitychange", onVisibility);
+    window.removeEventListener("pageshow", onPageShow);
+  };
+  /* Nothing below may take the whole page down with it: a failure inside the runtime reveals the hero and
+     leaves the rest of the page as the server sent it, instead of an effect that throws on mount. */
+  let cleanup: (() => void) | null = null;
+  try {
+    cleanup = runLanding(() => { revealed = true; });
+  } catch (err) {
+    console.warn("landing init failed part-way; revealing the hero instead of leaving it blank", err);
+  }
+  /* Whichever cleanup is returned disarms the fallback: after an unmount nothing may put `loaded` back on
+     <html> or rewrite counters on a page the component has left. */
+  if (cleanup) {
+    const inner = cleanup;
+    return () => {
+      inner();
+      disarm();
+    };
+  }
+  return () => {
+    root.classList.remove("js", "loaded");
+    disarm();
+  };
+}
+
+/** The owner's landing script. Split out of initCareerMonkeLandingV2 so one throw cannot escape it. */
+function runLanding(markRevealed: () => void): () => void {
+  const D = document;
+  const root = D.documentElement;
+  root.classList.add("js");
   /* jsdom-safe: browser-only APIs degrade to no-ops outside real browsers (behavior identical in Chrome/Safari) */
   const mm = typeof matchMedia === "function" ? matchMedia : null;
   const reduce = mm ? mm("(prefers-reduced-motion: reduce)").matches : false;
@@ -905,6 +975,7 @@ export function initCareerMonkeLandingV2(): () => void {
 
   /* load moment */
   const start = () => {
+    markRevealed();
     root.classList.add("loaded");
     statEls.forEach(countUp);
   };
