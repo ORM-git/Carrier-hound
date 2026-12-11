@@ -965,7 +965,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     const buildBaseQuery = () => {
     let query = supabase
       .from("jobs_public")
-      .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
+      // No exact count on the pool read: it is the half that measured 25.7s on jobs directly and, on a
+      // country-plus-type filter, 30s and a 500. The page renders no total from this path.
+      .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
@@ -1124,7 +1126,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (candidatePool.length === 0 && preferences?.categories?.length) {
         let catQuery = supabase
           .from("jobs_public")
-          .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
+          // Same reason as the base builder: no exact count on the pool read.
+          .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
           .eq("is_active", true)
           .eq("status", "active")
           .in("category", preferences.categories);
