@@ -38,6 +38,7 @@ import { createGuestRankedListStore, guestRankedListKey } from "@/lib/jobs/guest
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, normalizeUserCountries, savedCountriesOrClause } from "@/lib/countries";
+import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { applyExperienceLevelQuery, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
@@ -239,17 +240,21 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const queryCountry = searchParams.get("country") || "";
     const queryCountryCode = searchParams.get("countryCode") || searchParams.get("country_code") || "";
 
+    // An explicit clear ("all"/"any", what the filter bar sends when a saved chip is removed) beats the saved
+    // row: without this the saved country or job type came straight back and the chip could not be dismissed.
+    const countryCleared = isExplicitClear(queryCountryCode);
+    const employmentCleared = isExplicitClear(queryEmployment);
     const answers: OnboardingAnswers = {
       roles: queryRoles ? queryRoles.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.roles || []),
       experienceLevel: queryExperience ? queryExperience.trim() : (dbAnswers.experienceLevel || null),
       remotePreference: queryRemote ? queryRemote.trim() : (dbAnswers.remotePreference || null),
-      locations: queryLocations ? queryLocations.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.locations || []),
-      employmentTypes: queryEmployment ? queryEmployment.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.employmentTypes || []),
+      locations: countryCleared ? [] : (queryLocations ? queryLocations.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.locations || [])),
+      employmentTypes: employmentCleared ? [] : (queryEmployment ? queryEmployment.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.employmentTypes || [])),
       categories: dbAnswers.categories || [],
       minSalary: queryMinSalary ? Number(queryMinSalary) : (dbAnswers.minSalary ?? null),
       salaryCurrency: querySalaryCurrency || dbAnswers.salaryCurrency || "USD",
-      country: queryCountry || dbAnswers.country || null,
-      countryCode: queryCountryCode || dbAnswers.countryCode || null,
+      country: countryCleared ? null : (queryCountry || dbAnswers.country || null),
+      countryCode: countryCleared ? null : (queryCountryCode || dbAnswers.countryCode || null),
       resumeProfile: dbAnswers.resumeProfile ?? null,
       preferredSkills: dbAnswers.preferredSkills ?? [],
     };

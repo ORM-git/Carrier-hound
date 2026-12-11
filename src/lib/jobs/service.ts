@@ -18,6 +18,7 @@ import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
+import { savedOrExplicit } from "@/lib/preferences/savedValueOverride";
 import { normalizeUserCountries } from "@/lib/jobs/eligibility";
 import { singleFlight } from "@/lib/cache/singleFlight";
 import { sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
@@ -178,6 +179,13 @@ export interface GetJobsOptions {
   tailCursor?: string | null;
   eligibility?: "on" | "off" | string;
   currency?: string;
+  /**
+   * The country equality rule, as the SERVER resolved it (GET /api/jobs/capabilities). Inside a "use client"
+   * bundle countryEqualityOnly() reads process.env, which cannot see a flag set on the deployment, so the
+   * client pool and the route would silently disagree the day the flag is switched on. Callers that have the
+   * server's answer pass it here; undefined keeps the old read for server-side callers.
+   */
+  countryEqualityOnly?: boolean;
 }
 
 /** Wire total -> client total. An unfiltered DB estimate is never surfaced as a total (count 0 = unknown, scope kept). */
@@ -638,6 +646,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     tailCursor,
   } = options;
 
+  // One value for the whole request: the caller's (the server's own answer), else this environment's.
+  const countryEquality = options.countryEqualityOnly ?? countryEqualityOnly();
+
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
@@ -707,7 +718,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (preferences?.experienceLevel) recParams.set("experienceLevel", preferences.experienceLevel);
         if (preferences?.remotePreference) recParams.set("remotePreference", preferences.remotePreference);
         if (preferences?.locations?.length) recParams.set("locations", preferences.locations.join(","));
-        if (preferences?.employmentTypes?.length) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
+        // jobType === "all" is the reader clearing a saved Job type chip: the saved list must not ride along.
+        if (preferences?.employmentTypes?.length && jobType !== "all") recParams.set("employmentTypes", preferences.employmentTypes.join(","));
         const prefMinSalary = preferences?.minSalary ?? (preferences as any)?.min_salary ?? salaryMin;
         if (prefMinSalary) recParams.set("minSalary", String(prefMinSalary));
         const prefCountry = (preferences as any)?.country ?? (preferences as any)?.countryCode ?? countryCode;
@@ -719,9 +731,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           const normLevel = formatExperienceLevels(parseExperienceLevels(effectiveLevel));
           if (normLevel) recParams.set("level", normLevel);
         }
-        if (jobType && jobType !== "all") recParams.set("jobType", jobType);
+        // An explicit clear travels too: without the parameter the route falls back to the saved value.
+        if (jobType) recParams.set("jobType", jobType);
         if (workModel && workModel !== "all") recParams.set("workModel", workModel);
-        if (countryCode && countryCode !== "all") recParams.set("country_code", countryCode);
+        if (countryCode) recParams.set("country_code", countryCode);
         if (effectiveDatePosted) recParams.set("datePosted", effectiveDatePosted);
         appendFeedConstraintParams(recParams, feedConstraints);
         appendRequiredYearsParams(recParams, requiredYears);
@@ -1010,7 +1023,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
       const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
       if (code) {
-        const countryClause = countryFilter(code, countryEqualityOnly());
+        const countryClause = countryFilter(code, countryEquality);
         if (countryClause.kind === "or") {
           query = query.or(countryClause.expr);
         } else {
@@ -1119,7 +1132,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
           const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
           if (code) {
-            const countryClause = countryFilter(code, countryEqualityOnly());
+            const countryClause = countryFilter(code, countryEquality);
             if (countryClause.kind === "or") {
               catQuery = catQuery.or(countryClause.expr);
             } else {
@@ -1328,17 +1341,20 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // and it is the difference between a pool of their jobs and a pool of everyone's. Same clauses the server
         // route applies, no ranking change.
         let poolBase = relevancePrefilter ? query.or(relevancePrefilter.orClause) : query;
-        const poolCountry = (countryCode && countryCode !== "all" ? String(countryCode) : "") || preferences?.countryCode || preferences?.country || "";
+        // Explicit beats saved, and an explicit clear (countryCode=all, the value the filter bar sends when a
+        // saved chip is removed) means no country clause at all. Without that, removing a saved country sent
+        // nothing, the pool fell back to the saved row, and the chip came back on the next request.
+        const poolCountry = savedOrExplicit(countryCode, preferences?.countryCode || preferences?.country || "");
         if (poolCountry) {
           // Resolve a name the way the eligibility code does ("Germany" -> DE, "United States" -> US). Truncating the
           // first two letters turned Germany into GE, which is Georgia, and the United States into UN, which is
           // nothing (QA, 11 Dec).
           const poolCodes = normalizeUserCountries([String(poolCountry)]).codes;
-          const clause = countryFilter(poolCodes[0] ?? "", countryEqualityOnly());
+          const clause = countryFilter(poolCodes[0] ?? "", countryEquality);
           if (clause.kind === "or") poolBase = poolBase.or(clause.expr);
           else if (clause.code) poolBase = poolBase.eq("country_code", clause.code);
         }
-        const poolJobType = jobTypeOrClause((jobType && jobType !== "all" ? jobType : "") || (preferences?.employmentTypes || []).join(","));
+        const poolJobType = jobTypeOrClause(savedOrExplicit(jobType, (preferences?.employmentTypes || []).join(",")));
         if (poolJobType) poolBase = poolBase.or(poolJobType);
         const poolQuery = poolBase
           .order("posted_at", { ascending: false, nullsFirst: false })
