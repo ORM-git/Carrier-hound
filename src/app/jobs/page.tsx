@@ -1107,6 +1107,25 @@ function JobsPageInner() {
       return;
     }
 
+    // The saved preferences the feed service folds into the request: the saved level, the saved date window,
+    // the saved company/skill/industry/exclusion predicates. They are not page state, so they are not among the
+    // filter fields below, but they narrow or widen the result set exactly like a filter does - a preference
+    // sheet save has to clear the rows. Gated the way the service gates them, so a deployment with the owner
+    // flag off does not clear rows for preferences the server ignores.
+    const savedFeedScope = savedFeedConstraintsEnforced() && effectiveSortBy === "match"
+      ? {
+          level: preferences?.experienceLevel ?? null,
+          datePosted: preferences?.datePosted ?? null,
+          excludedTitles: preferences?.excludedTitles ?? null,
+          includedCompanies: preferences?.includedCompanies ?? null,
+          excludedCompanies: preferences?.excludedCompanies ?? null,
+          excludedSkills: preferences?.excludedSkills ?? null,
+          industriesInclude: preferences?.preferredIndustries ?? null,
+          industriesExclude: preferences?.excludedIndustries ?? null,
+          exclusions: preferences?.preferenceExclusions ?? null,
+        }
+      : null;
+
     const queryFields = {
       retryNonce,
       tab: activeTab,
@@ -1129,6 +1148,7 @@ function JobsPageInner() {
       includedCompanies: selectedIncludedCompanies,
       excludedCompanies: selectedExcludedCompanies,
       requiredYears: effectiveYears,
+      savedFeedScope,
       // Not the billing answer: both routes resolve entitlement on the server and answer with the isPro they
       // used, and the page adopts that answer below. Keying on it refired the feed the moment billing landed,
       // which is the second request (and the race) this key exists to avoid.

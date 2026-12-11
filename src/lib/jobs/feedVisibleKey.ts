@@ -34,6 +34,7 @@ export type FeedKeyFields = {
   excludedCompanies?: unknown;
   requiredYears?: unknown;
   sortBy?: unknown;
+  savedFeedScope?: unknown;
   [key: string]: unknown;
 };
 
@@ -59,6 +60,7 @@ export const FEED_MEMBERSHIP_FIELDS = [
   "excludedCompanies",
   "requiredYears",
   "sortBy",
+  "savedFeedScope",
 ] as const;
 
 export function visibleFeedKey(fields: FeedKeyFields): string {

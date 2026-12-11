@@ -28,6 +28,7 @@ const BASE: FeedKeyFields = {
   excludedCompanies: [],
   requiredYears: { mode: "inherit" },
   sortBy: "match",
+  savedFeedScope: null,
 };
 
 describe("the visible feed key", () => {
@@ -78,6 +79,7 @@ describe("the visible feed key", () => {
       { excludedCompanies: ["Umbrella"] },
       { requiredYears: { mode: "explicit", min: 2, max: 6 } },
       { sortBy: "newest" },
+      { savedFeedScope: { excludedSkills: ["PHP"] } },
     ];
     const base = visibleFeedKey(BASE);
     for (const change of changes) {
@@ -103,6 +105,12 @@ describe("the jobs page derives its visible key from the membership rule", () =>
   it("uses visibleFeedKey and no longer spreads the whole field set into the key", () => {
     const source = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../app/jobs/page.tsx"), "utf8");
     expect(source).toContain("const visibleKey = visibleFeedKey(queryFields);");
+    // The saved preferences the service folds into the request are membership inputs too: a preference sheet
+    // save must clear the rows, so the scope the page hands the key has to be built from all of them.
+    expect(source).toContain("const savedFeedScope = savedFeedConstraintsEnforced()");
+    for (const field of ["experienceLevel", "datePosted", "excludedTitles", "includedCompanies", "excludedCompanies", "excludedSkills", "preferredIndustries", "excludedIndustries", "preferenceExclusions"]) {
+      expect(source, `savedFeedScope must carry preferences.${field}`).toContain(`preferences?.${field} ?? null`);
+    }
     expect(source).not.toMatch(/\.\.\.visibleFields\s*\}/);
     expect(source).not.toContain("const visibleKey = JSON.stringify(visibleFields);");
   });
