@@ -5,6 +5,9 @@ import { createLogger } from "@/lib/observability/logger";
 
 const log = createLogger({ context: { module: "billing/serverEntitlement" } });
 
+/** Flag: an ended plan says so, with its own name and the stored end date. OFF = today's silent Free. */
+const PLAN_EXPIRY_VISIBLE = process.env.NEXT_PUBLIC_PLAN_EXPIRY_VISIBLE === "true";
+
 function resolvePlanName(planId?: string | null): string {
   if (!planId) return "Pro Member";
   const normalized = planId.toLowerCase();
@@ -87,6 +90,18 @@ export async function getServerEntitlement(userId: string): Promise<ProAccessSta
         return {
           isPro: true,
           status: sub.status,
+          planName: resolvePlanName(sub.plan_id),
+          inGracePeriod: false,
+          expirationDate: periodEnd ? periodEnd.toISOString() : undefined,
+        };
+      }
+      // Reached only when a stored end date exists and has passed (the branch above returned otherwise).
+      // Flag on: expired is its own answer, so the caller can name the plan and the date instead of
+      // showing Free with no reason. Flag off: falls through to the same Free default as before.
+      if (PLAN_EXPIRY_VISIBLE) {
+        return {
+          isPro: false,
+          status: "expired",
           planName: resolvePlanName(sub.plan_id),
           inGracePeriod: false,
           expirationDate: periodEnd ? periodEnd.toISOString() : undefined,

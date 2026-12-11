@@ -40,6 +40,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Auto-renew checkout. Uses Razorpay recurring subscriptions and auto-renew lifecycle webhook handling when active." },
   { envVar: "NEXT_PUBLIC_BILLING_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
     description: "Payments. Stays off until the owner activates billing." },
+  { envVar: "NEXT_PUBLIC_PLAN_EXPIRY_VISIBLE", rule: "strict_true", defaultEnabled: false, scope: "public-build",
+    description: "Billing: an active plan whose stored current_period_end has passed is reported as expired - status \"expired\", the plan's own name, and the stored end date - instead of silently Free. OFF = today's shape exactly: status \"canceled\" and \"Free Tier\"." },
   { envVar: "NEXT_PUBLIC_ONBOARDING_FLOW_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
     description: "Enables new mobile-first onboarding flow for new users." },
   { envVar: "NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",

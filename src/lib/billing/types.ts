@@ -7,6 +7,8 @@ export type SubscriptionStatus =
   | "in_grace_period"
   | "past_due"
   | "canceled"
+  /** Flag NEXT_PUBLIC_PLAN_EXPIRY_VISIBLE only: an active plan whose stored end date has passed. */
+  | "expired"
   | "unpaid"
   | "loading"
   | "unknown";
