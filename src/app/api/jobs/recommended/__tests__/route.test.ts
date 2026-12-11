@@ -2353,6 +2353,8 @@ describe("category chips with their own branch: the predicate matches the catego
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.jobs.map((j: any) => j.id)).toEqual(["pr-1"]);
+  });
+});
 /**
  * End to end, through the handler: a saved value the reader cleared on this visit must not be re-applied from the
  * saved row. The saved row here carries ONLY the level, the salary floor and the country, so whether the route treats
@@ -2404,5 +2406,72 @@ describe("clearedSaved: the route does not re-apply what the reader cleared", ()
       )
     ).json();
     expect(body.personalized).toBe(true);
+  });
+
+  /**
+   * The salary clear has to be observable on its own, or the case above would pass with the clear doing nothing:
+   * level and country keep the request personalized either way. Here the saved row carries ONLY the floor, and the
+   * pool carries one job whose maximum pay sits below it - a job the ranker disqualifies when the floor applies
+   * (recommendations.ts "Salary Hard Filter"), so it can only come back if the floor was really cleared.
+   */
+  it("a cleared salary floor lets a below-floor job back into the pool", async () => {
+    state.users["tok-floor"] = { id: "u_floor", email: "floor@example.com", user_metadata: {} };
+    state.tables.user_preferences.push({
+      user_id: "u_floor",
+      roles: [],
+      experience_level: null,
+      remote_preference: null,
+      locations: [],
+      employment_types: [],
+      categories: [],
+      min_salary: 9000000,
+      salary_currency: "USD",
+      country: null,
+      country_code: null,
+      onboarding_completed: true,
+    });
+    const low = {
+      id: "99999999-9999-4999-8999-999999999999",
+      title: "Junior Web Developer",
+      company: "Low Pay Co",
+      company_id: "co_lowpay",
+      location: "Remote",
+      category: "engineering",
+      remote: true,
+      is_remote: true,
+      remote_scope: "remote",
+      country_code: "US",
+      job_type: "full-time",
+      verified: true,
+      posted_at: new Date().toISOString(),
+      created_at: new Date().toISOString(),
+      salary_min: 40000,
+      salary_max: 50000,
+      currency: "USD",
+      salary_period: "year",
+      salary_text: "$40k - $50k",
+      apply_url: "https://careers.lowpay.com/jobs/1",
+      description: "Build web components",
+      skills: ["JavaScript"],
+      status: "active",
+      is_active: true,
+      logo_url: "https://cdn.example.com/logo-lowpay.png",
+    };
+    state.tables.jobs.unshift(low);
+    state.tables.jobs_public.unshift(low);
+
+    const ids = async (query: string) => {
+      const body = await (
+        await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25${query}`, "tok-floor"))
+      ).json();
+      return { personalized: body.personalized as boolean, ids: (body.jobs as Array<{ id: string }>).map((j) => j.id) };
+    };
+
+    const withFloor = await ids("");
+    expect(withFloor.personalized).toBe(true);
+    expect(withFloor.ids).not.toContain(low.id);
+
+    const cleared = await ids("&clearedSaved=minSalary");
+    expect(cleared.ids).toContain(low.id);
   });
 });
