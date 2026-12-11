@@ -11,6 +11,7 @@ import {
   detectRemoteEligibility,
   normalizeDate,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 interface RemoteOKJob {
   id?: string | number;
@@ -51,6 +52,7 @@ export class RemoteOKAdapter implements SourceAdapter {
         const remote = true; // RemoteOK is 100% remote
         const jobType = detectJobType(title);
         const description = cleanAndTruncateDescription(j.description, 4000);
+        const workAuth = classifyDescription(j.description);
 
         const salaryMin = typeof j.salary_min === 'number' && j.salary_min > 0 ? j.salary_min : null;
         const salaryMax = typeof j.salary_max === 'number' && j.salary_max > 0 ? j.salary_max : null;
@@ -82,6 +84,7 @@ export class RemoteOKAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          workAuthorizationRequirements: workAuth,
           apply_url: applyUrl,
           source_url: j.url || applyUrl,
           salary_text: salaryText,

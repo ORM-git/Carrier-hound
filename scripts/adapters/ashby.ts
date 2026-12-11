@@ -16,6 +16,7 @@ import {
   formatSalary,
   formatSalaryUnlessUnknown,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 export interface AshbyCompensationComponent {
   id?: string;
@@ -136,6 +137,7 @@ export class AshbyAdapter implements SourceAdapter {
         const jobType = detectJobType(title);
         const rawDesc = j.descriptionPlain || stripHtml(j.descriptionHtml);
         const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const workAuth = classifyDescription(rawDesc);
 
         // Structured compensation extraction
         let salaryText: string | null = null;
@@ -274,6 +276,7 @@ export class AshbyAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          workAuthorizationRequirements: workAuth,
           apply_url: applyUrl,
           source_url: j.jobUrl || `https://jobs.ashbyhq.com/${slug}`,
           salary_text: salaryText,

@@ -12,6 +12,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 interface BambooHRJob {
   id?: string | number;
@@ -102,6 +103,7 @@ export class BambooHRAdapter implements SourceAdapter {
           job_type: sourceEmploymentType(title, j.employmentStatusLabel),
           seniority: detectSeniority(title),
           description: cleanAndTruncateDescription(j.description, 1500),
+          workAuthorizationRequirements: classifyDescription(j.description),
           apply_url: applyUrl,
           source_url: `https://${slug}.bamboohr.com/careers`,
           category: source.category || detectCategory(title, [j.departmentLabel || '']),

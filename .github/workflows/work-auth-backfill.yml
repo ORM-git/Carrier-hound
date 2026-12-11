@@ -5,6 +5,9 @@ name: Work Authorization Backfill (manual)
 # - Default mode is dry-run: reads and counts, writes nothing.
 # - write mode needs confirm = WRITE, updates only rows where the column is still NULL, and stops itself on a high
 #   error rate or a slow database. Safe to re-run: finished rows are never picked up again.
+# - restamp_stale_version = yes also revisits rows stamped by a superseded classifier version (v1). Those rows are not
+#   NULL, so without it they keep a classification that can hide a job the candidate could do. The write guard covers
+#   both cases, so a row another writer just stamped with the current version is never overwritten. Default: no.
 # - Own concurrency group, so it never holds the ingest-pipeline group. Do not start it while a full ingest is running.
 on:
   workflow_dispatch:
@@ -32,6 +35,14 @@ on:
         required: true
         default: '4'
         type: string
+      restamp_stale_version:
+        description: 'yes also rewrites rows stamped by the superseded v1 classifier; no touches only NULL rows'
+        required: true
+        default: 'no'
+        type: choice
+        options:
+          - 'no'
+          - 'yes'
 
 permissions:
   contents: read
@@ -52,7 +63,9 @@ jobs:
           CONFIRM: ${{ github.event.inputs.confirm }}
           MAX_ROWS: ${{ github.event.inputs.max_rows }}
           CONC: ${{ github.event.inputs.concurrency }}
+          RESTAMP: ${{ github.event.inputs.restamp_stale_version }}
         run: |
+          if [[ "$RESTAMP" != "no" && "$RESTAMP" != "yes" ]]; then echo "::error::restamp_stale_version must be yes or no"; exit 2; fi
           if ! [[ "$MAX_ROWS" =~ ^[0-9]+$ ]] || (( MAX_ROWS < 1 || MAX_ROWS > 2000000 )); then echo "::error::max_rows must be 1..2000000"; exit 2; fi
           if ! [[ "$CONC" =~ ^[0-9]+$ ]] || (( CONC < 1 || CONC > 8 )); then echo "::error::concurrency must be 1..8"; exit 2; fi
           if [[ "$MODE" == "write" && "$CONFIRM" != "WRITE" ]]; then echo "::error::write mode needs confirm = WRITE"; exit 2; fi
@@ -78,7 +91,9 @@ jobs:
           MODE: ${{ github.event.inputs.mode }}
           MAX_ROWS: ${{ github.event.inputs.max_rows }}
           CONC: ${{ github.event.inputs.concurrency }}
+          RESTAMP: ${{ github.event.inputs.restamp_stale_version }}
         run: |
           args=(--max-rows "$MAX_ROWS" --concurrency "$CONC")
           if [[ "$MODE" == "write" ]]; then args+=(--write); fi
+          if [[ "$RESTAMP" == "yes" ]]; then args+=(--restamp-stale-version); fi
           npx tsx scripts/backfill-work-authorization.ts "${args[@]}"

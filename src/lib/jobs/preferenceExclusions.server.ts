@@ -17,12 +17,12 @@ export async function resolvePreferenceExclusionsForQuery(
   supabaseAdmin: Parameters<typeof probeWorkAuthRequirementsColumn>[0],
   x: PreferenceExclusions
 ): Promise<PreferenceExclusions> {
-  if (!x.excludeClearance && !x.excludeCitizenOnly) return x;
+  if (!x.excludeClearance) return x;
   const now = Date.now();
   if (cache && (cache.value === true || now - cache.at < FALSE_RETRY_TTL_MS)) {
-    return cache.value ? x : { ...x, excludeClearance: false, excludeCitizenOnly: false };
+    return cache.value ? x : { ...x, excludeClearance: false };
   }
   const probed = await probeWorkAuthRequirementsColumn(supabaseAdmin);
   cache = { value: probed, at: now };
-  return probed ? x : { ...x, excludeClearance: false, excludeCitizenOnly: false };
+  return probed ? x : { ...x, excludeClearance: false };
 }

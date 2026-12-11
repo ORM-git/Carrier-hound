@@ -1,13 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { parseArgs, classifyRow, emptyTally, tallyResult, shouldAbort, rowsToWrite, type WorkItem } from "../../../../scripts/backfill-work-authorization";
-import { extractWorkAuthorizationRequirements } from "../workAuthorizationRequirements";
+import { parseArgs, classifyRow, emptyTally, tallyResult, shouldAbort, rowsToWrite, staleVersionOrNullFilter, type WorkItem } from "../../../../scripts/backfill-work-authorization";
+import { extractWorkAuthorizationRequirements, STALE_WORK_AUTH_VERSIONS, WORK_AUTH_REQUIREMENTS_VERSION } from "../workAuthorizationRequirements";
 
 describe("work authorization backfill", () => {
   it("uses the same extractor as ingest", () => {
-    const d = "We are unable to sponsor visas. Applicants must be a US citizen.";
+    const d = "We are unable to sponsor visas. Active TS/SCI clearance required.";
     expect(classifyRow(d)).toEqual(extractWorkAuthorizationRequirements({ description: d }));
     expect(classifyRow(d)!.sponsorship.status).toBe("stated_no");
-    expect(classifyRow(d)!.citizenship.status).toBe("requirement_stated");
+    expect(classifyRow(d)!.clearance.status).toBe("requirement_stated");
   });
   it("a row with no description text returns null, so it is never stamped as not stated", () => {
     expect(classifyRow(null)).toBeNull();
@@ -30,6 +30,20 @@ describe("work authorization backfill", () => {
     expect(o.concurrency).toBeLessThanOrEqual(8);
     expect(() => parseArgs(["--batch", "5000"])).toThrow();
     expect(parseArgs(["--write", "--max-rows", "10"]).write).toBe(true);
+  });
+  it("stamps the current classifier version, and knows which versions are stale", () => {
+    expect(WORK_AUTH_REQUIREMENTS_VERSION).toBe("work-authorization-requirements-v2");
+    expect(classifyRow("Active TS/SCI clearance required.")!.version).toBe(WORK_AUTH_REQUIREMENTS_VERSION);
+    expect(STALE_WORK_AUTH_VERSIONS).toContain("work-authorization-requirements-v1");
+    expect(STALE_WORK_AUTH_VERSIONS).not.toContain(WORK_AUTH_REQUIREMENTS_VERSION);
+  });
+  it("restamping is off by default, and its filter covers NULL rows and every stale version", () => {
+    expect(parseArgs([]).restampStaleVersion).toBe(false);
+    expect(parseArgs(["--restamp-stale-version"]).restampStaleVersion).toBe(true);
+    const f = staleVersionOrNullFilter();
+    expect(f).toContain("work_authorization_requirements.is.null");
+    for (const v of STALE_WORK_AUTH_VERSIONS) expect(f).toContain(`work_authorization_requirements->>version.eq.${v}`);
+    expect(f).not.toContain(WORK_AUTH_REQUIREMENTS_VERSION);
   });
   it("tallies and aborts on a high error rate or repeated slow batches", () => {
     const t = emptyTally();

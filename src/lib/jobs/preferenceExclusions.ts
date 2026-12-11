@@ -117,7 +117,6 @@ export const PREFERENCE_EXCLUSIONS_FLAG = "PREFERENCE_EXCLUSIONS_ENABLED";
 
 export interface PreferenceExclusions {
   excludeClearance?: boolean;
-  excludeCitizenOnly?: boolean;
   /** "manager" hides clear-IC titles; "ic" hides clear-manager titles; anything else is no filter. */
   roleTrack?: string | null;
   excludeStaffingAgencies?: boolean;
@@ -128,21 +127,19 @@ export function parsePreferenceExclusionParams(params: URLSearchParams): Prefere
   const track = params.get("roleTrack");
   return {
     excludeClearance: on("excludeClearance"),
-    excludeCitizenOnly: on("excludeCitizenOnly"),
     roleTrack: track === "manager" || track === "ic" ? track : null,
     excludeStaffingAgencies: on("excludeStaffing"),
   };
 }
 
 export function preferenceExclusionsActive(x: PreferenceExclusions): boolean {
-  return Boolean(x.excludeClearance || x.excludeCitizenOnly || x.roleTrack || x.excludeStaffingAgencies);
+  return Boolean(x.excludeClearance || x.roleTrack || x.excludeStaffingAgencies);
 }
 
 /** Client-side serializer: saved exclusions to request params (server ignores them while the flag is off). */
 export function appendPreferenceExclusionParams(params: URLSearchParams, x: PreferenceExclusions | undefined | null): void {
   if (!x) return;
   if (x.excludeClearance) params.set("excludeClearance", "true");
-  if (x.excludeCitizenOnly) params.set("excludeCitizenOnly", "true");
   if (x.roleTrack === "ic" || x.roleTrack === "manager") params.set("roleTrack", x.roleTrack);
   if (x.excludeStaffingAgencies) params.set("excludeStaffing", "true");
 }
@@ -166,9 +163,6 @@ export function applyPreferenceExclusions<Q extends { or: (f: string) => Q; not:
     // or the sub-status is anything but requirement_stated. A bare `neq` against a NULL sub-status is NULL in SQL
     // three-valued logic and would hide unknown rows - the owner's honesty rule forbids that.
     out = out.or(`${WAR}.is.null,${WAR}->clearance->>status.is.null,${WAR}->clearance->>status.neq.requirement_stated`);
-  }
-  if (x.excludeCitizenOnly) {
-    out = out.or(`${WAR}.is.null,${WAR}->citizenship->>status.is.null,${WAR}->citizenship->>status.neq.requirement_stated`);
   }
   if (x.roleTrack === "manager") {
     // Keep: NOT any clear-IC signal, or a manager signal (a title with both signals is manager-led).

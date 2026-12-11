@@ -20,6 +20,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { extractWorkAuthorizationRequirements, WORK_AUTH_REQUIREMENTS_VERSION } from '../src/lib/jobs/workAuthorizationRequirements';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.join(here, '..');
 
@@ -48,7 +50,11 @@ const STUBS = `
 `;
 
 type Variant = 'legacy' | 'legacy-no-verified' | 'canonical';
-type Scenario = { name: string; variant: Variant; jobs: number; existing: number; datedEvery: 1 | 2; lookupFail?: boolean };
+type Scenario = {
+  name: string; variant: Variant; jobs: number; existing: number; datedEvery: 1 | 2; lookupFail?: boolean;
+  /** Add the owner-applied 20261204e column to the throwaway database and turn the ingest flag on. */
+  workAuth?: boolean;
+};
 
 const TARGET = 'example-co';
 const OLD_DISCOVERED = '2026-01-01T00:00:00.000Z';
@@ -56,6 +62,10 @@ const OLD_SEEN = '2026-01-02T00:00:00.000Z';
 const KNOWN_POSTED = '2025-12-01T00:00:00.000Z';
 const DATED_MS = 1760000000000;
 const DATED_ISO = new Date(DATED_MS).toISOString();
+// A posting longer than the 4,000-character cap, with its requirement line at the end: exactly the shape that made the
+// work-authorization field look empty when ingest classified the stored copy instead of the full text.
+const LONG_FILLER = 'We build products for customers around the world. '.repeat(120); // ~6,000 chars
+const LONG_POSTING = `${LONG_FILLER}<p>This role requires an active TS/SCI clearance with polygraph.</p>`;
 const sjid = (i: number) => `${TARGET}-j${String(i).padStart(2, '0')}`;
 const applyUrl = (i: number) => `https://jobs.example/${TARGET}/j${String(i).padStart(2, '0')}`;
 
@@ -197,6 +207,9 @@ async function child() {
   const root = process.env.CM_PG_DIR!;
   const sc: Scenario = JSON.parse(process.env.CM_PG_SCENARIO!);
   const db = await buildDb(sc.variant);
+  // TEST-ONLY DDL, not a production migration: 20261204e lives in docs/proposed/executable and the owner applies it, so
+  // the replayed migration chain has no such column. This adds the shape ingest probes for, nothing else.
+  if (sc.workAuth) await db.exec('ALTER TABLE public.jobs ADD COLUMN work_authorization_requirements jsonb;');
   const { buildSourceId } = await import('../src/lib/jobs/highVolumeEnrichment');
   const SOURCE_ID = buildSourceId('lever', TARGET);
   const canonical = sc.variant === 'canonical';
@@ -229,6 +242,7 @@ async function child() {
     if (url.hostname === 'api.lever.co' && url.pathname === `/v0/postings/${TARGET}`) {
       return new Response(JSON.stringify(Array.from({ length: sc.jobs }, (_, i) => ({
         id: `j${String(i).padStart(2, '0')}`, text: `Engineer ${i}`, hostedUrl: applyUrl(i),
+        ...(sc.workAuth ? { descriptionPlain: LONG_POSTING } : {}),
         ...(i % sc.datedEvery === 0 ? { createdAt: DATED_MS } : {}) }))), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (url.hostname !== 'db.example') throw new Error(`Blocked network destination ${url.hostname}`);
@@ -238,6 +252,7 @@ async function child() {
   fs.writeFileSync(path.join(root, 'sources.json'), JSON.stringify([{ id: TARGET, name: 'Example Co', type: 'lever', target: TARGET, enabled: true }]));
   process.env.NEXT_PUBLIC_SUPABASE_URL = process.env.SUPABASE_URL = 'http://db.example';
   process.env.SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_KEY = 'synthetic-not-a-key';
+  if (sc.workAuth) process.env.WORK_AUTH_REQUIREMENTS_ENABLED = 'true';
   process.argv = [process.execPath, path.join(here, 'ingest.ts'), '--config', path.join(root, 'sources.json'), '--skip-cleanup', '--per-source', String(sc.jobs)];
 
   // ingest.ts runs main() on import and may call process.exit; read the database back before the process ends.
@@ -247,7 +262,8 @@ async function child() {
     if (done) return;
     done = true;
     const after = (await db.query(`SELECT row_to_json(j) AS r FROM public.jobs j ORDER BY source, source_job_id`)).rows.map((x: any) => x.r);
-    fs.writeFileSync(path.join(root, 'out.json'), JSON.stringify({ before, after, shimLog, runStart, sourceId: SOURCE_ID, code }));
+    const descriptions = (await db.query(`SELECT job_id, description_text FROM public.job_descriptions`)).rows as any[];
+    fs.writeFileSync(path.join(root, 'out.json'), JSON.stringify({ before, after, descriptions, shimLog, runStart, sourceId: SOURCE_ID, code }));
     realExit(code);
   };
   (process as any).exit = (code?: number) => { void finish(code ?? 0); };
@@ -350,6 +366,29 @@ function parent() {
     check(`${sc.name}: no INSERT/UPSERT/UPDATE reached public.jobs`, r.jobsWrites.length === 0, r.jobsWrites);
     check(`${sc.name}: every stored row is byte-identical (no guessed inserts, no updates)`, JSON.stringify(r.out.after) === JSON.stringify(r.out.before));
     check(`${sc.name}: failure is logged`, /jobs identity lookup failed/.test(r.proc.stdout + r.proc.stderr), r.log);
+    // P6: the work-authorization wiring. The stored description is capped at 4,000 characters and the requirement line
+    // sits past the cap, so the stored text alone classifies as "not stated". The row must still carry the adapter's
+    // full-text classification. Delete the preference branch in workAuthorizationIngestColumns (or stop passing the
+    // adapter's job into it) and this scenario fails: the column would come back from the truncated copy.
+    sc = { name: 'P6 work authorization: full-text classification reaches the stored row', variant: 'legacy', jobs: 20, existing: 0, datedEvery: 2, workAuth: true };
+    r = run(sc);
+    check(`${sc.name}: exit 0`, r.out.code === 0, r.log);
+    const ourRows = r.out.after.filter((x: any) => x.source === 'lever' && x.source_job_id.startsWith(`${TARGET}-`));
+    const descById = new Map<string, string>((r.out.descriptions ?? []).map((d: any) => [d.job_id, d.description_text]));
+    const storedText = ourRows.map((x: any) => descById.get(x.id) ?? '');
+    check(`${sc.name}: every row stored a truncated description that does not contain the requirement line`,
+      storedText.length === sc.jobs && storedText.every((t) => t.length > 0 && t.length <= 4000 && !/TS\/SCI/i.test(t)),
+      storedText.map((t) => [t.length, /TS\/SCI/i.test(t)]));
+    check(`${sc.name}: the stored text alone would classify clearance as not stated (so a fallback cannot pass)`,
+      storedText.every((t) => extractWorkAuthorizationRequirements({ description: t }).clearance.status === null));
+    check(`${sc.name}: every stored row carries the adapter's full-text classification (clearance requirement_stated)`,
+      ourRows.length === sc.jobs && ourRows.every((x: any) => x.work_authorization_requirements?.clearance?.status === 'requirement_stated'),
+      ourRows.slice(0, 2).map((x: any) => x.work_authorization_requirements));
+    check(`${sc.name}: the stored object is the extractor's shape and version`,
+      ourRows.every((x: any) => x.work_authorization_requirements?.version === WORK_AUTH_REQUIREMENTS_VERSION &&
+        ['sponsorship', 'clearance', 'workAuthorization'].every((f) => x.work_authorization_requirements[f] &&
+          Array.isArray(x.work_authorization_requirements[f].quotes))),
+      ourRows.slice(0, 1).map((x: any) => Object.keys(x.work_authorization_requirements ?? {})));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 
   console.log('\n| scenario | rows before | rows after | jobs insert | jobs upsert (target:status:rows) | jobs update | jobs write errors | exit |\n|---|---|---|---|---|---|---|---|');

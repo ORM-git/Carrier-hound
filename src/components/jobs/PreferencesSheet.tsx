@@ -1114,10 +1114,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 <CheckOption checked={draft.excludeClearance} disabled={!exclusionsAvailable} onChange={() => set("excludeClearance", !draft.excludeClearance)}>
                   Exclude jobs requiring security clearance{exclusionsAvailable && (!exclusionsServerApplied || !workAuthReady) ? " (saved, not applied)" : ""}
                 </CheckOption>
-                <CheckOption checked={draft.excludeCitizenOnly} disabled={!exclusionsAvailable} onChange={() => set("excludeCitizenOnly", !draft.excludeCitizenOnly)}>
-                  {isUS ? "Exclude US-citizen-only jobs" : "Exclude citizen-only jobs"}{exclusionsAvailable && (!exclusionsServerApplied || !workAuthReady) ? " (saved, not applied)" : ""}
-                </CheckOption>
-                {exclusionsAvailable && exclusionsServerApplied && workAuthReady && (draft.excludeClearance || draft.excludeCitizenOnly) && (
+                {exclusionsAvailable && exclusionsServerApplied && workAuthReady && draft.excludeClearance && (
                   <p className="text-[12px] text-[#8A94AE]">Only jobs whose description explicitly states the requirement are hidden. Unknown stays visible.</p>
                 )}
               </>

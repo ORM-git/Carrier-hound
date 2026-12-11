@@ -13,6 +13,7 @@ import {
   detectRemoteEligibility,
   normalizeDate,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 // schema.org JobPosting JSON-LD on an employer's own careers page. target = "host/path" with no scheme and no query,
 // e.g. "example.com/careers". One GET per run. Nothing is invented: salary is not read, dates come only from datePosted,
@@ -135,6 +136,7 @@ export class JsonLdAdapter implements SourceAdapter {
         job_type: detectJobType(title, empType),
         seniority: detectSeniority(title),
         description: cleanAndTruncateDescription(str(p.description), 4000),
+        workAuthorizationRequirements: classifyDescription(str(p.description)),
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,

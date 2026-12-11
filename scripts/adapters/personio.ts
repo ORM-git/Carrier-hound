@@ -13,6 +13,7 @@ import {
   detectRemoteEligibility,
   normalizeDate,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 function parseXmlTag(xml: string, tag: string): string {
   const regex = new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, 'i');
@@ -73,6 +74,7 @@ export class PersonioAdapter implements SourceAdapter {
         const remote = detectRemote(title, location);
         const jobType = detectJobType(title, `${schedule} ${employmentType}`);
         const description = cleanAndTruncateDescription(combinedDesc, 4000);
+        const workAuth = classifyDescription(combinedDesc);
         const postedAt = normalizeDate(createdAt);
         const category = source.category || detectCategory(title, [department]);
         const seniority = detectSeniority(title);
@@ -95,6 +97,7 @@ export class PersonioAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          workAuthorizationRequirements: workAuth,
           apply_url: applyUrl,
           source_url: applyUrl,
           salary_text: null,

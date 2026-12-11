@@ -11,6 +11,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 // DRAFT, flag OFF, no board rows. iCIMS public career-site job search, server-rendered HTML (no JSON API):
 //   GET https://{tenant}.icims.com/jobs/search?ss=1&in_iframe=1&pr={page, 0-based}   (20 cards per page, empty page ends the walk)
@@ -113,6 +114,7 @@ export class IcimsAdapter implements SourceAdapter {
         job_type: sourceEmploymentType(j.title, undefined),
         seniority: detectSeniority(j.title),
         description: cleanAndTruncateDescription(j.snippet, 4000),
+        workAuthorizationRequirements: classifyDescription(j.snippet),
         apply_url: j.url,
         source_url: j.url,
         salary_text: null,

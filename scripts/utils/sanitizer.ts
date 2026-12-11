@@ -55,18 +55,29 @@ export function cleanText(input: string | null | undefined, maxLength?: number):
  * Prevents bloated database storage for 100k jobs scale.
  */
 export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = 4000): string | null {
-  if (!raw || !raw.trim()) return null;
-  // Remove script and style tags completely
-  let text = raw.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
-  text = text.replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '');
-  // Strip HTML
-  text = stripHtml(text);
+  const text = stripDescriptionText(raw);
   if (!text) return null;
   if (text.length > maxChars) {
     const cut = Math.max(0, maxChars - 3);
     return text.substring(0, cut).trim() + '...';
   }
   return text;
+}
+
+/**
+ * The full description with scripts, styles and HTML removed and nothing truncated. Exported because the
+ * work-authorization classifier must read the whole posting: the stored description is capped at 4,000
+ * characters (1,500 for some sources), and requirement lines usually sit at the bottom of a long posting.
+ * cleanAndTruncateDescription is this function plus the cap, so the two can never disagree about the text.
+ */
+export function stripDescriptionText(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) return null;
+  // Remove script and style tags completely
+  let text = raw.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
+  text = text.replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '');
+  // Strip HTML
+  text = stripHtml(text);
+  return text ? text : null;
 }
 
 /**

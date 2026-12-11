@@ -12,6 +12,7 @@ import {
   detectRemoteEligibility,
   normalizeDate,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 interface WorkableJob {
   id?: string;
@@ -60,6 +61,7 @@ export class WorkableAdapter implements SourceAdapter {
         const remote = Boolean(j.telecommuting) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type);
         const description = cleanAndTruncateDescription(j.description, 4000);
+        const workAuth = classifyDescription(j.description);
         const postedAt = normalizeDate(j.publishedOn || j.published);
         const category = source.category || detectCategory(title, [j.department || '']);
         const seniority = detectSeniority(title);
@@ -83,6 +85,7 @@ export class WorkableAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          workAuthorizationRequirements: workAuth,
           apply_url: applyUrl,
           source_url: applyUrl,
           salary_text: null,

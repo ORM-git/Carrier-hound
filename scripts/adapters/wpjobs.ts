@@ -14,6 +14,7 @@ import {
   detectRemoteEligibility,
   normalizeDate,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 // Public WordPress REST list of an employer's own job posts (WP Job Openings plugin "awsm_job_openings", WP Job Manager
 // "job-listings"/"job_listing", plus a fixed list of the employer-specific job post types seen in the wild). target = "host/<rest_base>", e.g. "example.com/awsm_job_openings". ONE GET per run:
@@ -88,6 +89,7 @@ export class WpJobsAdapter implements SourceAdapter {
         job_type: detectJobType(title, typeNames.join(' ')),
         seniority: detectSeniority(title),
         description: cleanAndTruncateDescription(str(p.content && p.content.rendered), 4000),
+        workAuthorizationRequirements: classifyDescription(str(p.content && p.content.rendered)),
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,

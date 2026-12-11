@@ -584,7 +584,7 @@ export default function PhoneVideoFilters({
                             </label>
                             {salaryError && <p role="alert">{salaryError}</p>}
                             {unavailable(
-                              "Visa sponsorship, clearance and citizenship restrictions."
+                              "Visa sponsorship and clearance restrictions."
                             )}
                           </>
                         )}

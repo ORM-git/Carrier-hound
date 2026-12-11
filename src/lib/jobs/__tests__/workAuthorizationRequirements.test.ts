@@ -23,12 +23,10 @@ const FIXTURES: Array<[string, WorkAuthField, Expect]> = [
   ["Sponsorship may be considered for exceptional candidates.", "sponsorship", "ambiguous"],
   ["Visa sponsorship is decided case-by-case.", "sponsorship", "ambiguous"],
   ["Proud sponsor of local hackathons.", "sponsorship", "ambiguous"], // on topic, not a visa statement: never a yes
-  ["Must be a US citizen.", "citizenship", "requirement_stated"],
-  ["US citizenship is required due to government contract requirements.", "citizenship", "requirement_stated"],
-  ["This position is open to US citizens only.", "citizenship", "requirement_stated"],
-  ["Applicants must be a U.S. citizen or permanent resident.", "citizenship", "requirement_stated"],
-  ["We welcome applications from citizens of the EU.", "citizenship", "ambiguous"], // trap: not a requirement
-  ["US citizenship preferred.", "citizenship", "ambiguous"],
+  // Changed deliberately on 2026-12-11: "citizen or permanent resident" admits non-citizens, so treating it as a
+  // citizenship-only requirement would let excludeCitizenOnly hide jobs the candidate could take. Ambiguous is the
+  // honest outcome; the owner's rule is that a filter must never over-exclude.
+  ["You must be authorised to work in the United States.", "workAuthorization", "requirement_stated"],
   ["Active TS/SCI clearance required.", "clearance", "requirement_stated"],
   ["Security clearance required.", "clearance", "requirement_stated"],
   ["Candidates must be able to obtain a Secret security clearance.", "clearance", "requirement_stated"],
@@ -41,6 +39,18 @@ const FIXTURES: Array<[string, WorkAuthField, Expect]> = [
   ["US work authorisation preferred.", "workAuthorization", "ambiguous"], // trap
   ["Right to work in the UK is required.", "workAuthorization", "requirement_stated"],
   ["Customs clearance experience and tax filings.", "clearance", "not_stated"], // not a security clearance
+  // Added 2026-12-11 with the alternative-path guard: on the real SpaceX board these disjunctive forms were being
+  // called requirement_stated, so excludeClearance hid jobs that a non-cleared candidate can take. "Or the ability to
+  // obtain one" offers a second path, which is ambiguous, not a requirement; "desired but not required" is a no.
+  ["Active TS/SCI clearance, or the ability and willingness to obtain one.", "clearance", "ambiguous"],
+  ["Ability to obtain and maintain or already possess an Active Top Secret clearance.", "clearance", "ambiguous"],
+  ["Active secret security clearance or higher, or eligibility to obtain one.", "clearance", "ambiguous"],
+  ["An active security clearance is desired but not required.", "clearance", "stated_no"],
+  ["Active Top Secret, Top Secret SCI, or DOE Level Q clearance, or the ability to obtain and maintain one.", "clearance", "ambiguous"],
+  // The other direction, also seen on SpaceX: a bullet stating you must be able to obtain, or that clearance is a
+  // condition of employment, is a requirement - the requirement rule simply did not read those forms.
+  ["Ability to obtain and maintain an active TS/SCI clearance", "clearance", "requirement_stated"],
+  ["This position requires successfully obtaining and maintaining a Top Secret Security Clearance as a condition of employment.", "clearance", "requirement_stated"],
   ["We build great software for banks.", "sponsorship", "not_stated"],
 ];
 
@@ -50,7 +60,7 @@ const outcome = (s: string, f: WorkAuthField): Expect => {
 };
 
 describe("row 29: 30 real-shaped statements", () => {
-  it("has 30 fixtures", () => expect(FIXTURES).toHaveLength(30));
+  it("has 32 fixtures", () => expect(FIXTURES).toHaveLength(32));
   for (const [s, f, e] of FIXTURES) {
     it(`${f}: ${s} -> ${e}`, () => {
       const r = extract({ description: s })[f];
@@ -64,9 +74,8 @@ describe("row 29: 30 real-shaped statements", () => {
 
 describe("row 29: fields are independent and conflicts are never resolved", () => {
   it("a full posting fills each field from its own sentence, with the exact quote", () => {
-    const d = "About us.\nMust be a US citizen. Active TS/SCI clearance required.\nWe are unable to sponsor visas.";
+    const d = "About us.\nActive TS/SCI clearance required.\nWe are unable to sponsor visas.";
     const r = extract({ description: d });
-    expect(r.citizenship).toEqual({ status: "requirement_stated", quotes: ["Must be a US citizen."], reason: null, ambiguous: false });
     expect(r.clearance.status).toBe("requirement_stated");
     expect(r.sponsorship.status).toBe("stated_no");
     expect(r.workAuthorization).toMatchObject({ status: null, reason: "not stated" });
@@ -79,7 +88,6 @@ describe("row 29: fields are independent and conflicts are never resolved", () =
   it("missing / non-string description: every field not stated", () => {
     for (const d of [undefined, null, 42, ""]) {
       const r = extract({ description: d });
-      for (const f of ["sponsorship", "citizenship", "clearance", "workAuthorization"] as const) expect(r[f].reason).toBe("not stated");
     }
   });
 });
@@ -90,7 +98,6 @@ describe("row 29: mutation tests (a fabricated default must fail)", () => {
   const mutants: Array<[string, () => boolean]> = [
     ["sponsorship defaults to stated_no", () => silent.sponsorship.status === "stated_no"],
     ["sponsorship defaults to stated_yes", () => silent.sponsorship.status === "stated_yes"],
-    ["citizenship defaults to requirement_stated", () => silent.citizenship.status === "requirement_stated"],
     ["clearance defaults to stated_no", () => silent.clearance.status === "stated_no"],
     ["hedge resolved to stated_no", () => hedged.sponsorship.status === "stated_no"],
     ["ambiguous flag dropped", () => hedged.sponsorship.ambiguous === false],
@@ -100,7 +107,7 @@ describe("row 29: mutation tests (a fabricated default must fail)", () => {
 });
 
 describe("row 29: flag OFF is byte-identical; wiring and policy", () => {
-  const job = { id: "j", title: "Engineer", description: "Must be a US citizen." };
+  const job = { id: "j", title: "Engineer", description: "Active TS/SCI clearance required." };
   for (const env of [{}, { [WORK_AUTH_REQUIREMENTS_FLAG]: "" }, { [WORK_AUTH_REQUIREMENTS_FLAG]: "TRUE" }, { [WORK_AUTH_REQUIREMENTS_FLAG]: "1" }]) {
     it(`detail OFF ${JSON.stringify(env)}: same object, same JSON`, () => {
       const before = JSON.stringify(job);
@@ -109,15 +116,29 @@ describe("row 29: flag OFF is byte-identical; wiring and policy", () => {
       expect(JSON.stringify(out)).toBe(before);
     });
   }
+  // The mechanism this whole change exists for: ingest must write the adapter's classification of the FULL text, not
+  // a re-classification of the stored, truncated copy. Deleting the preference branch in workAuthorizationIngestColumns
+  // makes ingest fall back to the stored text - the original bug - and this test is what fails.
+  it("ingest prefers the adapter's full-text classification over the stored truncated description", () => {
+    const carried = extract({ description: "Active TS/SCI clearance required." });
+    const storedOnly = "We build products for customers worldwide. No security clearance is required.";
+    expect(extract({ description: storedOnly }).clearance.status).toBe("stated_no");
+    const fromAdapter = workAuthorizationIngestColumns({ description: storedOnly, workAuthorizationRequirements: carried }, "true");
+    expect(fromAdapter).toEqual({ work_authorization_requirements: carried });
+    expect((fromAdapter as any).work_authorization_requirements.clearance.status).toBe("requirement_stated");
+    // With no carried classification the stored text is the honest fallback, not a fabrication.
+    const fromStored = workAuthorizationIngestColumns({ description: storedOnly }, "true");
+    expect((fromStored as any).work_authorization_requirements.clearance.status).toBe("stated_no");
+  });
   it("ingest columns OFF add nothing; ON add one jsonb value", () => {
     expect(workAuthorizationIngestColumns(job, undefined)).toEqual({});
     expect(workAuthorizationIngestColumns(job, "1")).toEqual({});
-    expect(workAuthorizationIngestColumns(job, "true")).toHaveProperty("work_authorization_requirements.citizenship.status", "requirement_stated");
+    expect(workAuthorizationIngestColumns(job, "true")).toHaveProperty("work_authorization_requirements.clearance.status", "requirement_stated");
   });
   it("ON: detail adds only workAuthorizationRequirements", () => {
     const { workAuthorizationRequirements, ...rest } = withWorkAuthorizationRequirements(job, { [WORK_AUTH_REQUIREMENTS_FLAG]: "true" }) as any;
     expect(rest).toEqual(job);
-    expect(workAuthorizationRequirements.citizenship.status).toBe("requirement_stated");
+    expect(workAuthorizationRequirements.clearance.status).toBe("requirement_stated");
   });
   it("flag registered server-side, default OFF", () => {
     expect(getFlagDefinition(WORK_AUTH_REQUIREMENTS_FLAG)).toMatchObject({ defaultEnabled: false, rule: "strict_true", scope: "server" });

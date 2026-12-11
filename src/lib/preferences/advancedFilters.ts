@@ -114,7 +114,7 @@ export interface AdvancedCapabilities {
    */
   requiredYearsFilter: boolean;
   /**
-   * Owner 9 Dec preference exclusions (clearance, citizen-only, IC/manager, staffing agencies) are applied:
+   * Owner 9 Dec preference exclusions (clearance, IC/manager, staffing agencies) are applied:
    * owner gate + service key + PREFERENCE_EXCLUSIONS_ENABLED=true. Same for Free and Pro.
    */
   preferenceExclusions: boolean;

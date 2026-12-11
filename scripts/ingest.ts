@@ -421,6 +421,11 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     const { error: verErr } = await supabase.from('jobs').select('verified').limit(1);
     hasVerifiedColumn = !verErr;
 
+    // Row 29: the column the clearance and citizen-only exclusions read. When it is absent those filters
+    // degrade to no-ops, so the write is gated on the probe rather than assumed.
+    const { error: warErr } = await supabase.from('jobs').select('work_authorization_requirements').limit(1);
+    hasWorkAuthColumn = !warErr;
+
     const { error: hvJobErr } = await supabase
       .from('jobs')
       .select('role_category, top_keywords, dedupe_hash, is_remote, source_priority')

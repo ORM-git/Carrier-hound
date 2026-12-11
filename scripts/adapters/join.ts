@@ -12,6 +12,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 interface JoinJob {
   id?: string | number;
@@ -78,6 +79,7 @@ export class JoinAdapter implements SourceAdapter {
           job_type: sourceEmploymentType(title, j.employmentType),
           seniority: detectSeniority(title),
           description: cleanAndTruncateDescription(j.description, 1500),
+          workAuthorizationRequirements: classifyDescription(j.description),
           apply_url: applyUrl,
           source_url: `https://join.com/companies/${slug}`,
           category: detectCategory(title),

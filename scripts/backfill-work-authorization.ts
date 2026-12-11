@@ -1,6 +1,7 @@
 /**
  * One-off backfill of jobs.work_authorization_requirements (row 29) with the SAME extractor ingest uses
- * (src/lib/jobs/workAuthorizationRequirements.ts, work-authorization-requirements-v1).
+ * (src/lib/jobs/workAuthorizationRequirements.ts, currently work-authorization-requirements-v2; v1 rows are stale
+ * and are only revisited with --restamp-stale-version).
  *
  * - Default is a dry run: it reads and classifies and prints coverage counts, and writes nothing.
  * - --write updates ONLY the work_authorization_requirements column, only on rows where it is still NULL.
@@ -19,14 +20,24 @@
  * - Keyset pagination on id (no OFFSET).
  * - Bounded: --max-rows, --concurrency (default 4), --pause-ms between batches, and it stops on a high error rate
  *   or a slow database (abort threshold) instead of pushing harder.
- * Usage: npx tsx scripts/backfill-work-authorization.ts [--write] [--max-rows N] [--batch 200] [--concurrency 4] [--pause-ms 250]
+ * - --restamp-stale-version also revisits rows stamped by a superseded classifier version (STALE_WORK_AUTH_VERSIONS).
+ *   Those rows are NOT null, so without it they keep a classification that can hide a job the candidate could do. The
+ *   stored object carries its version, so this is decidable per row, and the same guarded update means a concurrent
+ *   write of the current version is never overwritten. Off by default: the owner's instruction was that existing
+ *   values stay, so a rewrite is a separate, explicit run.
+ * Usage: npx tsx scripts/backfill-work-authorization.ts [--write] [--max-rows N] [--batch 200] [--concurrency 4] [--pause-ms 250] [--restamp-stale-version]
  */
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
-import { extractWorkAuthorizationRequirements, type WorkAuthRequirements } from '../src/lib/jobs/workAuthorizationRequirements';
+import {
+  extractWorkAuthorizationRequirements,
+  STALE_WORK_AUTH_VERSIONS,
+  WORK_AUTH_REQUIREMENTS_VERSION,
+  type WorkAuthRequirements,
+} from '../src/lib/jobs/workAuthorizationRequirements';
 
 dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -42,6 +53,8 @@ export interface BackfillOptions {
   maxErrorRate: number;
   slowBatchMs: number;
   maxSlowBatches: number;
+  /** Also revisit rows stamped by a superseded classifier version, not only NULL rows. */
+  restampStaleVersion: boolean;
 }
 
 export function parseArgs(argv: string[]): BackfillOptions {
@@ -61,8 +74,17 @@ export function parseArgs(argv: string[]): BackfillOptions {
     maxErrorRate: 0.05,
     slowBatchMs: num('--slow-batch-ms', 60_000, 1_000, 600_000),
     maxSlowBatches: 5,
+    restampStaleVersion: argv.includes('--restamp-stale-version'),
   };
 }
+
+/**
+ * The PostgREST filter that decides which rows this run may touch. NULL rows always qualify; with restamping on, so
+ * do rows stamped by a stale version. The same expression guards the write, so a row another writer just stamped with
+ * the current version fails both terms and is never overwritten.
+ */
+export const staleVersionOrNullFilter = (): string =>
+  ['work_authorization_requirements.is.null', ...STALE_WORK_AUTH_VERSIONS.map((v) => `work_authorization_requirements->>version.eq.${v}`)].join(',');
 
 export interface Tally {
   scanned: number;
@@ -72,7 +94,7 @@ export interface Tally {
   noDescription: number;
   /** Rows a concurrent writer classified first: the guarded update matched no row. */
   raced: number;
-  byField: Record<'sponsorship' | 'citizenship' | 'clearance' | 'workAuthorization', Record<string, number>>;
+  byField: Record<'sponsorship' | 'clearance' | 'workAuthorization', Record<string, number>>;
 }
 
 export const emptyTally = (): Tally => ({
@@ -81,11 +103,11 @@ export const emptyTally = (): Tally => ({
   failed: 0,
   noDescription: 0,
   raced: 0,
-  byField: { sponsorship: {}, citizenship: {}, clearance: {}, workAuthorization: {} },
+  byField: { sponsorship: {}, clearance: {}, workAuthorization: {} },
 });
 
 export function tallyResult(t: Tally, r: WorkAuthRequirements): void {
-  for (const f of ['sponsorship', 'citizenship', 'clearance', 'workAuthorization'] as const) {
+  for (const f of ['sponsorship', 'clearance', 'workAuthorization'] as const) {
     const key = r[f].status ?? (r[f].ambiguous ? 'ambiguous' : 'not_stated');
     t.byField[f][key] = (t.byField[f][key] ?? 0) + 1;
   }
@@ -141,7 +163,8 @@ export async function run(supabase: SupabaseClient, o: BackfillOptions): Promise
 
   while (t.scanned < o.maxRows) {
     const started = Date.now();
-    let q = supabase.from('jobs').select(hasDescTable ? 'id' : 'id, description').is('work_authorization_requirements', null).eq('is_active', true).order('id', { ascending: true }).limit(Math.min(o.batch, o.maxRows - t.scanned));
+    let q = supabase.from('jobs').select(hasDescTable ? 'id' : 'id, description').eq('is_active', true).order('id', { ascending: true }).limit(Math.min(o.batch, o.maxRows - t.scanned));
+    q = o.restampStaleVersion ? q.or(staleVersionOrNullFilter()) : q.is('work_authorization_requirements', null);
     if (cursor) q = q.gt('id', cursor);
     const { data: jobs, error } = await q;
     if (error) throw new Error(`read failed: ${error.message}`);
@@ -172,12 +195,12 @@ export async function run(supabase: SupabaseClient, o: BackfillOptions): Promise
             // Only touches rows still NULL: a concurrent ingest write (same extractor) is never overwritten.
             // .select('id') is what makes the counter honest: no returned row means the guarded update matched
             // nothing (another writer got there first), which is not an update.
-            const { data: changed, error: uErr } = await supabase
+            let u = supabase
               .from('jobs')
               .update({ work_authorization_requirements: w.result })
-              .eq('id', w.id)
-              .is('work_authorization_requirements', null)
-              .select('id');
+              .eq('id', w.id);
+            u = o.restampStaleVersion ? u.or(staleVersionOrNullFilter()) : u.is('work_authorization_requirements', null);
+            const { data: changed, error: uErr } = await u.select('id');
             if (uErr) t.failed++;
             else if (changed && changed.length > 0) t.updated++;
             else t.raced++;
@@ -197,7 +220,7 @@ export async function run(supabase: SupabaseClient, o: BackfillOptions): Promise
 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
-  console.log(`Work-authorization backfill: ${o.write ? 'WRITE' : 'DRY RUN (nothing is written)'} maxRows=${o.maxRows} batch=${o.batch} concurrency=${o.concurrency}`);
+  console.log(`Work-authorization backfill: ${o.write ? 'WRITE' : 'DRY RUN (nothing is written)'} maxRows=${o.maxRows} batch=${o.batch} concurrency=${o.concurrency} classifier=${WORK_AUTH_REQUIREMENTS_VERSION} restampStaleVersion=${o.restampStaleVersion}`);
   const { tally, abortedReason } = await run(client(), o);
   console.log(JSON.stringify({ mode: o.write ? 'write' : 'dry-run', ...tally, abortedReason }, null, 2));
   if (abortedReason) { console.error(`Aborted: ${abortedReason}`); process.exit(3); }

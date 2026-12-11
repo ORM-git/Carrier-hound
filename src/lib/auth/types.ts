@@ -33,7 +33,7 @@ export interface UserPreferences {
   preferredIndustries?: string[];
   excludedIndustries?: string[];
   /** Owner 9 Dec exclusions (jsonb column preference_exclusions, migration drafted separately). undefined = not read / not touched by a save. */
-  preferenceExclusions?: { excludeClearance?: boolean; excludeCitizenOnly?: boolean; roleTrack?: "ic" | "manager" | null; excludeStaffingAgencies?: boolean };
+  preferenceExclusions?: { excludeClearance?: boolean; roleTrack?: "ic" | "manager" | null; excludeStaffingAgencies?: boolean };
   /** false when the preference_exclusions column is not migrated yet: the exclusion controls are shown unavailable. */
   preferenceExclusionsAvailable?: boolean;
   /** false when the advanced columns are not migrated yet: those controls are shown unavailable. */

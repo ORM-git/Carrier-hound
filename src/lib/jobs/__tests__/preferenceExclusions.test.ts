@@ -67,10 +67,8 @@ describe("work auth classification drives the clearance/citizen exclusions", () 
     const required = extractWorkAuthorizationRequirements({ description: "Active TS/SCI clearance required for this role." });
     expect(required.clearance.status).toBe("requirement_stated");
     const citizen = extractWorkAuthorizationRequirements({ description: "Must be a US citizen." });
-    expect(citizen.citizenship.status).toBe("requirement_stated");
     const silent = extractWorkAuthorizationRequirements({ description: "Great role, flexible hours." });
     expect(silent.clearance.status).toBeNull();
-    expect(silent.citizenship.status).toBeNull();
     const noNeed = extractWorkAuthorizationRequirements({ description: "No security clearance is required." });
     expect(noNeed.clearance.status).toBe("stated_no");
   });
@@ -78,10 +76,9 @@ describe("work auth classification drives the clearance/citizen exclusions", () 
 
 describe("parsePreferenceExclusionParams", () => {
   it("parses strict true and the two role tracks only", () => {
-    const p = new URLSearchParams("excludeClearance=true&excludeCitizenOnly=1&roleTrack=manager&excludeStaffing=true");
+    const p = new URLSearchParams("excludeClearance=true&excludeStaffing=true&roleTrack=manager");
     expect(parsePreferenceExclusionParams(p)).toEqual({
       excludeClearance: true,
-      excludeCitizenOnly: false, // strict "true" only
       roleTrack: "manager",
       excludeStaffingAgencies: true,
     });
@@ -112,12 +109,6 @@ describe("applyPreferenceExclusions", () => {
     expect(f).toContain("clearance->>status.neq.requirement_stated");
   });
 
-  it("citizen-only exclusion mirrors clearance", () => {
-    const { q, calls } = capture();
-    applyPreferenceExclusions(q, { excludeCitizenOnly: true });
-    const f = String(calls[0].args[0]);
-    expect(f).toContain("citizenship->>status.neq.requirement_stated");
-  });
 
   it("roleTrack=manager keeps titles with no IC signal or a manager signal", () => {
     const { q, calls } = capture();
@@ -157,12 +148,10 @@ describe("resolvePreferenceExclusionsForQuery degrade guard (QA2 r397)", () => {
     const broken = { from: () => { throw new Error("column does not exist"); } };
     const out = await resolvePreferenceExclusionsForQuery(broken as any, {
       excludeClearance: true,
-      excludeCitizenOnly: true,
       roleTrack: "manager",
       excludeStaffingAgencies: true,
     });
     expect(out.excludeClearance).toBe(false);
-    expect(out.excludeCitizenOnly).toBe(false);
     expect(out.roleTrack).toBe("manager");
     expect(out.excludeStaffingAgencies).toBe(true);
   });

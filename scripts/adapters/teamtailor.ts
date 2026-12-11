@@ -13,6 +13,7 @@ import {
   detectRemoteEligibility,
   normalizeDate,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 function parseXmlTag(xml: string, tag: string): string {
   const regex = new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, 'i');
@@ -73,6 +74,7 @@ export class TeamtailorAdapter implements SourceAdapter {
         const remote = status.toLowerCase() === 'remote' || detectRemote(title, location);
         const jobType = detectJobType(title);
         const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const workAuth = classifyDescription(rawDesc);
         const postedAt = normalizeDate(pubDate);
         const category = source.category || detectCategory(title, [department]);
         const seniority = detectSeniority(title);
@@ -98,6 +100,7 @@ export class TeamtailorAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          workAuthorizationRequirements: workAuth,
           apply_url: link,
           source_url: link,
           salary_text: null,

@@ -66,6 +66,8 @@ export interface NormalizedJob {
   job_type: 'job' | 'internship' | 'full-time' | 'part-time' | 'contract' | 'other';
   seniority?: 'entry' | 'mid' | 'senior' | 'staff' | 'lead' | 'director' | 'unknown';
   description?: string | null;
+  /** What the posting states about work authorization, classified from the FULL description before truncation. */
+  workAuthorizationRequirements?: import('../src/lib/jobs/workAuthorizationRequirements').WorkAuthRequirements | null;
   skills?: string[];
   apply_url: string;
   source_url?: string | null;
