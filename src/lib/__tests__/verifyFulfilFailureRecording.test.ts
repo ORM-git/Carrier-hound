@@ -169,12 +169,19 @@ describe.each(MIRRORS)("verify fulfil failure recording (%s mirror)", (_name, ru
     expect(recordFailedEvent).not.toHaveBeenCalled();
   });
 
-  it("pre-fulfilment rejection (bad signature): 400 INVALID_SIGNATURE, recorder never reached", async () => {
+  it("pre-fulfilment rejection (bad signature): 400 INVALID_SIGNATURE, never a fulfilment record", async () => {
     const client = makeClient({ ...ORDER_ROW }, vi.fn(async () => ({ data: { success: true }, error: null })));
     const res = await run(client, RZP_PAYMENT, "deadbeef".repeat(8));
     expect(res.status).toBe(400);
     expect(res.body.code).toBe("INVALID_SIGNATURE");
-    expect(recordFailedEvent).not.toHaveBeenCalled();
+    // This test used to pin "the recorder is never reached". The intent behind that pin is that a pre-fulfilment
+    // rejection is never written as a FULFILMENT failure, and that still holds. Since the verify route started
+    // recording its own refusals, a bad signature also leaves one incident row under a separate source, which is
+    // the record a stuck buyer needs. Pinned by source here so neither half can regress silently.
+    const sources = recordFailedEvent.mock.calls.map((c: any[]) => c[0]?.source);
+    expect(sources).not.toContain("razorpay_verify");
+    expect(sources.filter((src: any) => src !== "razorpay_verify_rejected")).toEqual([]);
+    expect(sources.length).toBeLessThanOrEqual(1);
   });
 
   it("pre-fulfilment rejection (amount mismatch): 400 AMOUNT_MISMATCH, recorder never reached", async () => {

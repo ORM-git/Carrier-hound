@@ -297,6 +297,26 @@ describe("replay: razorpay_payment_incident and razorpay_verify are record-only"
     ]);
   });
 
+  it("a rejected-verify record is record-only too: broad replay skips it and it never dead-letters", async () => {
+    // The record exists so a stuck buyer is readable. Routine replay must not kill it, and it must not take a
+    // slot ahead of a real webhook fulfilment in the oldest-first batch.
+    const store = makeStore({ orders: [order()] });
+    await recordFailedEvent({
+      source: "razorpay_verify_rejected",
+      eventId: "verify-reject:no_auth_header:bucket-1",
+      payload: { reason: "no_auth_header" },
+      error: "verify rejected: no_auth_header",
+      supabaseClient: store.client,
+    });
+    const before = JSON.stringify(store.tables.failed_events);
+    for (let i = 0; i < 6; i++) {
+      const out = await replayFailedEvents({ supabaseClient: store.client, force: true });
+      expect(out.total).toBe(0);
+    }
+    // Byte-identical: status, attempts and next_retry_at are all untouched by routine replay.
+    expect(JSON.stringify(store.tables.failed_events)).toBe(before);
+  });
+
   it.each(["razorpay_payment_incident", "razorpay_verify"])("explicit source=%s: reported as record-only skip, row untouched", async (source) => {
     const store = await seed();
     const before = JSON.stringify(store.tables.failed_events);
@@ -365,7 +385,10 @@ describe("negative controls", () => {
   });
 
   it("removing the replay record-only guards: the incident row dead-letters", async () => {
-    let src = "export const RECORD_ONLY_SOURCES: readonly string[] = [\"razorpay_verify\", \"razorpay_payment_incident\"];";
+    // Read the real declaration instead of retyping it: a hardcoded copy stops matching as soon as the list
+    // grows, and then this mutation silently stops mutating anything.
+    const failedSrc = fs.readFileSync(FAILED_EVENTS_FILE, "utf8");
+    const src = failedSrc.match(/export const RECORD_ONLY_SOURCES: readonly string\[\] = \[[^\]]*\];/)![0];
     const mod = await mutant(FAILED_EVENTS_FILE, src, "export const RECORD_ONLY_SOURCES: readonly string[] = [];");
     const store = makeStore({ orders: [order()] });
     await mod.recordFailedEvent({ source: "razorpay_payment_incident", eventId: "refund.processed:rfnd_1", payload: {}, error: "x", supabaseClient: store.client });

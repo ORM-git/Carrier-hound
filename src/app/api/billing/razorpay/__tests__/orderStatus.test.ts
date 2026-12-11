@@ -10,22 +10,44 @@ const CF_ENV = {
   SUPABASE_SERVICE_ROLE_KEY: "fixture-service-key",
 };
 
+// The mock enforces ownership the way the database does: a row is only visible when the query actually
+// filtered on user_id and that filter matches the row's owner. A no-op eq chain would keep every test green
+// with the user_id filter deleted from the route, which is exactly the mistake this file exists to catch.
 function admin(opts: { user?: any; order?: any; sub?: any; subError?: any } = {}) {
+  const eqs: Record<string, Array<{ column: string; value: any }>> = {};
   const from = (table: string) => {
+    eqs[table] = eqs[table] || [];
     const chain: any = {
       select: () => chain,
-      eq: () => chain,
+      eq: (column: string, value: any) => {
+        eqs[table].push({ column, value });
+        return chain;
+      },
       order: () => chain,
       limit: () => chain,
       maybeSingle: async () => {
-        if (table === "payment_orders") return { data: opts.order ?? null, error: null };
-        if (table === "subscriptions") return { data: opts.sub ?? null, error: opts.subError ?? null };
+        const sessionUser = "user" in opts ? opts.user : { id: "u-1" };
+        const scopedTo = eqs[table].filter((e) => e.column === "user_id").map((e) => e.value);
+        // No user_id filter, or a filter for someone else: the row is not this caller's to read.
+        if (scopedTo.length === 0) return { data: null, error: { message: "query is not scoped to a user" } };
+        if (scopedTo.some((v) => v !== sessionUser?.id)) return { data: null, error: null };
+        if (table === "payment_orders") {
+          const row = opts.order ?? null;
+          if (row && row.user_id && row.user_id !== sessionUser?.id) return { data: null, error: null };
+          return { data: row, error: null };
+        }
+        if (table === "subscriptions") {
+          const row = opts.sub ?? null;
+          if (row && row.user_id && row.user_id !== sessionUser?.id) return { data: null, error: null };
+          return { data: row, error: opts.subError ?? null };
+        }
         return { data: null, error: null };
       },
     };
     return chain;
   };
   return {
+    eqs,
     auth: { getUser: async () => ({ data: { user: "user" in opts ? opts.user : { id: "u-1" } }, error: null }) },
     from,
   };
@@ -60,10 +82,34 @@ describe("GET /api/billing/razorpay/order-status", () => {
     expect((await res.json()).code).toBe("INVALID_ORDER_ID");
   });
 
-  it("is scoped to the caller: someone else's order is not found", async () => {
-    const res = await GET(req({ id: "order_other", auth: "Bearer tok", admin: admin({ order: null }) }));
+  it("is scoped to the caller: someone else's paid order is not found", async () => {
+    const res = await GET(
+      req({
+        id: "order_other",
+        auth: "Bearer tok",
+        admin: admin({ order: { user_id: "u-2", status: "paid", plan_code: "monthly" } }),
+      })
+    );
     expect(res.status).toBe(404);
     expect((await res.json()).code).toBe("ORDER_NOT_FOUND");
+  });
+
+  it("reads the order by the session user's id, not by the provider order id alone", async () => {
+    const a = admin({ order: { status: "created", plan_code: "monthly" } });
+    await GET(req({ id: "order_f", auth: "Bearer tok", admin: a }));
+    expect(a.eqs.payment_orders).toContainEqual({ column: "provider_order_id", value: "order_f" });
+    expect(a.eqs.payment_orders).toContainEqual({ column: "user_id", value: "u-1" });
+  });
+
+  it("a different session user does not get another user's row even with the right order id", async () => {
+    const res = await GET(
+      req({
+        id: "order_g",
+        auth: "Bearer tok",
+        admin: admin({ user: { id: "u-2" }, order: { user_id: "u-1", status: "paid", plan_code: "monthly" } }),
+      })
+    );
+    expect(res.status).toBe(404);
   });
 
   it("reports an unpaid order as not paid, without a plan", async () => {

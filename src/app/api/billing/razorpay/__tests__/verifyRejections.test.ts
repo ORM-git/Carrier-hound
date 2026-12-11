@@ -132,6 +132,42 @@ describe("rejected verify calls are recorded", () => {
     expect(lastRecord().payload).toMatchObject({ reason: "billing_disabled", order_id: "order_b" });
   });
 
+  it("pre-auth rejections share one row per reason, so an unauthenticated caller cannot mint rows", async () => {
+    // No session, no rate limit on this route: the ids in the body are whatever the caller sent. Two floods with
+    // different ids in the same window must land on ONE row, or anyone can write rows in a loop.
+    await POST(verifyReq({ order_id: "order_flood_1", payment_id: "pay_1", razorpay_signature: "sig" }));
+    await POST(verifyReq({ order_id: "order_flood_2", payment_id: "pay_2", razorpay_signature: "sig" }));
+    expect(recorded.map((r) => r.eventId)).toEqual([recorded[0].eventId, recorded[0].eventId]);
+    expect(recorded[0].eventId).toMatch(/^verify-reject:no_auth_header:bucket-\d+$/);
+    // The caller-supplied id never becomes the key.
+    expect(recorded[0].eventId).not.toContain("order_flood");
+  });
+
+  it("the pre-auth bucket rolls over, so a later incident is still a separate row", async () => {
+    const spy = vi.spyOn(Date, "now");
+    try {
+      spy.mockReturnValue(Date.UTC(2026, 11, 11, 4, 0, 0));
+      await POST(verifyReq({ order_id: "order_b1" }));
+      spy.mockReturnValue(Date.UTC(2026, 11, 11, 4, 20, 0));
+      await POST(verifyReq({ order_id: "order_b2" }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(recorded).toHaveLength(2);
+    expect(recorded[0].eventId).not.toBe(recorded[1].eventId);
+    expect(recorded[1].eventId).toMatch(/^verify-reject:no_auth_header:bucket-\d+$/);
+  });
+
+  it("an invalid session is pre-auth too: bucketed, not keyed on the body id", async () => {
+    await POST(
+      verifyReq(
+        { order_id: "order_iv", payment_id: "pay_iv", razorpay_signature: "sig" },
+        { auth: "Bearer stale-token", admin: admin({ user: null }) }
+      )
+    );
+    expect(lastRecord().eventId).toMatch(/^verify-reject:invalid_session:bucket-\d+$/);
+  });
+
   it("each reason is its own idempotency key, so a retry does not overwrite a different failure", async () => {
     await POST(verifyReq({ order_id: "order_k", payment_id: "pay_k" }, { auth: "Bearer tok" }));
     await POST(verifyReq({ order_id: "order_k", payment_id: "pay_k", razorpay_signature: "bad" }, { auth: "Bearer tok" }));

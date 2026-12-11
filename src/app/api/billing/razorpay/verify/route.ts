@@ -103,6 +103,15 @@ async function verifySignature(
   }
 }
 
+/**
+ * A rejection recorded before a valid session has no order this server can vouch for: every id in the body is
+ * whatever the caller sent, and the route has no rate limit, so keying those rows on the body id would let an
+ * unauthenticated caller mint one row per request. They share one row per reason per coarse bucket instead, so a
+ * flood refreshes a single row. Post-auth reasons keep the per-order key, where the order id is the handle
+ * support actually needs.
+ */
+const PRE_AUTH_REJECTION_BUCKET_MS = 15 * 60 * 1000;
+
 export async function POST(req: Request) {
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
   const deps = (req as any).__testDeps || {};
@@ -127,9 +136,13 @@ export async function POST(req: Request) {
     extra?: Record<string, any>;
   }) => {
     try {
+      const authenticated = input.sessionValid === true;
       await recordFailedEvent({
         source: "razorpay_verify_rejected",
-        eventId: `verify-reject:${input.reason}:${bodyOrderId || bodyPaymentId || "no-ids"}`,
+        // Post-auth: one row per order. Pre-auth: one row per reason per bucket, never per caller-supplied id.
+        eventId: authenticated
+          ? `verify-reject:${input.reason}:${bodyOrderId || bodyPaymentId || "no-ids"}`
+          : `verify-reject:${input.reason}:bucket-${Math.floor(Date.now() / PRE_AUTH_REJECTION_BUCKET_MS)}`,
         payload: {
           order_id: bodyOrderId || null,
           payment_id: bodyPaymentId || null,

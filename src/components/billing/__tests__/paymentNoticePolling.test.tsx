@@ -100,6 +100,54 @@ describe("pending panel order check", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it("pauses the 60 second budget while hidden, so a buyer who backgrounds the tab still gets checked", async () => {
+    const fetcher = vi.fn(async (_url: string, _init?: any) => statusResponse({ status: "created", paid: false }));
+    vi.stubGlobal("fetch", fetcher);
+    render(<Notice payment={PAYMENT} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    // Backgrounded for two minutes: no requests, and the budget is not spent.
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(120000); });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("payment-not-received")).toBeNull();
+
+    // Back in view: it checks again straight away rather than reporting nothing was received.
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId("payment-not-received")).toBeNull();
+
+    // And it keeps its remaining budget instead of expiring on the wall clock.
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it("hidden time never counts: 60 seconds of visible time is still required to give up", async () => {
+    const fetcher = vi.fn(async (_url: string, _init?: any) => statusResponse({ status: "created", paid: false }));
+    vi.stubGlobal("fetch", fetcher);
+    render(<Notice payment={PAYMENT} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600000); });
+    expect(screen.queryByTestId("payment-not-received")).toBeNull();
+
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    // Back in view with budget left: it must not have given up on the wall clock alone.
+    expect(screen.queryByTestId("payment-not-received")).toBeNull();
+    // Visible again: the remaining ~54s of budget runs, then it gives up honestly.
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(screen.getByTestId("payment-not-received").textContent).toContain("We have not received confirmation");
+  });
+
   it("stops when the panel unmounts", async () => {
     const fetcher = vi.fn(async (_url: string, _init?: any) => statusResponse({ status: "created", paid: false }));
     vi.stubGlobal("fetch", fetcher);
