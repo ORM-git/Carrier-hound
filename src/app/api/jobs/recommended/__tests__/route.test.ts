@@ -1840,7 +1840,9 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     } finally { spy.mockRestore(); }
   });
 
-  it("a hydration miss (row deleted after ranking) leaves out only that row", async () => {
+  // Owner, 11 Dec: the page used to shrink to 24 here. A row that genuinely went away still leaves the page, but the
+  // pool refills its slot, so a Pro page is the same size as a Free page on the same filters.
+  it("a hydration miss (row deleted after ranking) drops that row and refills the page from the pool", async () => {
     const before = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
     const victim = before.jobs[7].id;
     state.queries = [];
@@ -1851,7 +1853,10 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
       return origPush(q);
     }) as any;
     const after = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
-    expect(after.jobs.map((j: any) => j.id)).toEqual(before.jobs.map((j: any) => j.id).filter((id: string) => id !== victim));
+    const ids = after.jobs.map((j: any) => j.id);
+    expect(ids).not.toContain(victim);
+    expect(ids.length).toBe(before.jobs.length);
+    expect(ids.slice(0, 7)).toEqual(before.jobs.map((j: any) => j.id).filter((id: string) => id !== victim).slice(0, 7));
     expect(after.jobs.every((j: any) => j.lean === true && j.description === "" && j.applyUrl)).toBe(true);
   });
 
@@ -1879,10 +1884,13 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
       return origPush(q);
     }) as any;
     const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
-    expect(res.status).toBe(200);
     const after = await res.json();
+    if (res.status !== 200) console.log("PROBEERR", res.status, JSON.stringify(after).slice(0, 300));
+    expect(res.status).toBe(200);
     expect(changed).toBe(true);
-    expect(after.jobs.map((j: any) => j.id)).toEqual(before.jobs.map((j: any) => j.id).filter((id: string) => !victims.includes(id)));
+    const ids = after.jobs.map((j: any) => j.id);
+    for (const victim of victims) expect(ids).not.toContain(victim);
+    expect(ids.length).toBe(before.jobs.length);
     expect(after.jobs.every((j: any) => j.lean === true && j.description === "" && j.applyUrl && j.company !== "Verified Employer")).toBe(true);
     // The candidate query did see them: only hydration's recheck removed them.
     const candidate = state.queries.find((q: any) => !isHydrate(q))!;
