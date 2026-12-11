@@ -2168,9 +2168,11 @@ describe("guest cache with tier continuation ON (owner, 6 Dec, option b)", () =>
     const q2 = await (await recommendedRoute(req(U(2)))).json();
     expect([...q1.jobs, ...q2.jobs].map((j: any) => j.id)).toEqual(cachedIds);
 
-    // Flag-state keying: a list cached under flag-on is not served when the flag flips off.
+    // Flag-state keying: a list cached under flag-on is not served when the flag flips off. Off is an explicit
+    // value now (owner, 11 Dec: the ladder is on by default), so deleting the variable would mean ON and this
+    // assertion would test nothing.
     process.env.__CAREERMONKE_GUEST_FEED_CACHE = "true";
-    delete process.env.TIER_CONTINUATION_ENABLED;
+    process.env.TIER_CONTINUATION_ENABLED = "false";
     state.queries = [];
     const r3 = await recommendedRoute(req(U(2)));
     expect(r3.headers.get("X-CM-Guest-Cache")).toBe("miss");
