@@ -7,6 +7,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
 import { getLiveJobs, getLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
+import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/client";
@@ -332,6 +333,14 @@ function JobsPageInner() {
   const [selectedJobType, setSelectedJobType] = useState("");
   const [selectedDatePosted, setSelectedDatePosted] = useState("");
   const [selectedCountryCode, setSelectedCountryCode] = useState("");
+  // The server's country equality rule, so this bundle's own jobs_public pool applies the same one the route
+  // does. A ref, not state: it must not re-run the feed effect when the answer lands.
+  const countryEqualityRef = useRef<boolean | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    void countryEqualityFromCapabilities().then((v) => { if (alive && typeof v === "boolean") countryEqualityRef.current = v; });
+    return () => { alive = false; };
+  }, []);
   const [selectedExperience, setSelectedExperience] = useState("");
   const [selectedWorkModel, setSelectedWorkModel] = useState("");
   const [selectedIndustry, setSelectedIndustry] = useState("");
@@ -373,6 +382,18 @@ function JobsPageInner() {
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   // Saved-preference values the user has cleared or replaced on the controls this visit.
   const [dismissedSaved, setDismissedSaved] = useState<SavedControlKey[]>([]);
+  // A saved value the reader removed has to reach the query as an explicit clear. With the parameter absent
+  // the route and the pool fall back to the saved row, so the chip came back on the next request: a dismiss
+  // control with extra steps. "all" is the value both already read as "no constraint" (savedValueOverride).
+  // Declared here because the feed effects below read it; dismissedSaved is their only input.
+  const clearedSavedCountry = dismissedSaved.includes("countryCode") && !selectedCountryCode;
+  const clearedSavedJobType = dismissedSaved.includes("jobType") && !selectedJobType;
+  // Work model is the third key: not a hard filter, but a saved remote preference is a ranking input, so a
+  // dismissed one has to stop being used too.
+  const clearedSavedWorkModel = dismissedSaved.includes("workModel") && !selectedWorkModel;
+  const queryCountryCode = clearedSavedCountry ? "all" : selectedCountryCode;
+  const queryJobType = clearedSavedJobType ? "all" : selectedJobType;
+  const queryWorkModel = clearedSavedWorkModel ? "all" : selectedWorkModel;
   const preferencesTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [_openDropdown, setOpenDropdown] = useState<string | null>(null);
 
@@ -1179,9 +1200,9 @@ function JobsPageInner() {
       remoteOnly,
       location: selectedLocation,
       level: selectedLevel,
-      jobType: selectedJobType,
-      countryCode: selectedCountryCode,
-      workModel: selectedWorkModel,
+      jobType: queryJobType,
+      countryCode: queryCountryCode,
+      workModel: queryWorkModel,
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
@@ -1287,9 +1308,9 @@ function JobsPageInner() {
       remoteOnly,
       location: selectedLocation,
       level: selectedLevel,
-      jobType: selectedJobType,
-      countryCode: selectedCountryCode,
-      workModel: selectedWorkModel,
+      jobType: queryJobType,
+      countryCode: queryCountryCode,
+      workModel: queryWorkModel,
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
@@ -1305,6 +1326,7 @@ function JobsPageInner() {
       sortBy: effectiveSortBy,
       candidate: effectiveCandidate,
       preferences: effectivePreferences,
+      countryEqualityOnly: countryEqualityRef.current,
       signal: firstPage.signal,
     })
       .then((res) => {
@@ -1349,9 +1371,9 @@ function JobsPageInner() {
             remoteOnly,
             location: selectedLocation,
             level: selectedLevel,
-            jobType: selectedJobType,
-            countryCode: selectedCountryCode,
-            workModel: selectedWorkModel,
+            jobType: queryJobType,
+            countryCode: queryCountryCode,
+            workModel: queryWorkModel,
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
@@ -1412,6 +1434,7 @@ function JobsPageInner() {
     selectedLevel,
     selectedJobType,
     selectedCountryCode,
+    dismissedSaved,
     selectedWorkModel,
     selectedDatePosted,
     selectedExperience,
@@ -1472,9 +1495,9 @@ function JobsPageInner() {
             remoteOnly,
             location: selectedLocation,
             level: selectedLevel,
-            jobType: selectedJobType,
-            countryCode: selectedCountryCode,
-            workModel: selectedWorkModel,
+            jobType: queryJobType,
+            countryCode: queryCountryCode,
+            workModel: queryWorkModel,
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
@@ -1490,6 +1513,7 @@ function JobsPageInner() {
             sortBy: effectiveSortBy,
             candidate: effectiveCandidate,
             preferences: effectivePreferences,
+            countryEqualityOnly: countryEqualityRef.current,
             signal,
           }),
         (res) => {
@@ -2476,6 +2500,19 @@ function JobsPageInner() {
     return out;
   }, [user, preferences, activeTab, dismissedSaved]);
 
+  // Saved preferences are filters now (owner, 11 Dec 15:16), so an empty list can be their doing. When it is,
+  // the page must name what narrowed it instead of saying "No positions currently found": that sentence tells
+  // the reader nothing exists when the truth is that nothing matched a preference they never set on this screen.
+  const savedNarrowing = useMemo(() => {
+    if (activeTab !== "recommended" || !user || !preferences) return [] as string[];
+    const out: string[] = [];
+    if (!selectedCountryCode && savedDisplay?.countryCode) out.push(`country ${savedDisplay.countryCode}`);
+    if (!selectedJobType && savedDisplay?.jobType) out.push(`job type ${filterValuesLabel(JOB_TYPE_FILTER_LABELS, savedDisplay.jobType)}`);
+    return out;
+  }, [activeTab, user, preferences, selectedCountryCode, selectedJobType, savedDisplay]);
+  const savedNarrowingActive = savedNarrowing.length > 0;
+  const clearSavedNarrowing = () => dismissSaved(["countryCode", "jobType"]);
+
   // Saved onboarding priorities shown dashed on the filter bar are display-only (they rank, never filter),
   // but the panel must not claim "No filters applied" while the bar shows them: list them, labelled as saved.
   // A control with its own explicit value is already listed above; never list the same control twice.
@@ -2953,6 +2990,8 @@ function JobsPageInner() {
                             : "No applied jobs match your active filters"
                           : hasActiveFilters
                           ? "No positions match your active filters"
+                          : savedNarrowingActive
+                          ? "No positions match your saved preferences"
                           : "No positions currently found"}
                       </h3>
                       <p className="text-xs text-[#475569] max-w-sm mx-auto">
@@ -2968,17 +3007,19 @@ function JobsPageInner() {
                             : "Try clearing or broadening your filters to view all your applied positions."
                           : hasActiveFilters
                           ? "Try adjusting your search keyword, work model, or level filters to view more opportunities."
+                          : savedNarrowingActive
+                          ? `Your saved ${savedNarrowing.join(" and ")} narrows this list. Clear it to see the roles outside it.`
                           : "We refresh verified career site postings regularly. Try checking back shortly."}
                       </p>
-                      {hasActiveFilters && (
+                      {(hasActiveFilters || savedNarrowingActive) && (
                         <div className="pt-2">
                           <button
                             type="button"
-                            onClick={handleResetFilters}
+                            onClick={savedNarrowingActive && !hasActiveFilters ? clearSavedNarrowing : handleResetFilters}
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
                           >
                             <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
-                            <span>Reset active filters</span>
+                            <span>{savedNarrowingActive && !hasActiveFilters ? "Clear saved preferences" : "Reset active filters"}</span>
                           </button>
                         </div>
                       )}
