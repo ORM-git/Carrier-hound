@@ -386,8 +386,12 @@ function JobsPageInner() {
   // Declared here because the feed effects below read it; dismissedSaved is their only input.
   const clearedSavedCountry = dismissedSaved.includes("countryCode") && !selectedCountryCode;
   const clearedSavedJobType = dismissedSaved.includes("jobType") && !selectedJobType;
+  // Work model is the third key: not a hard filter, but a saved remote preference is a ranking input, so a
+  // dismissed one has to stop being used too.
+  const clearedSavedWorkModel = dismissedSaved.includes("workModel") && !selectedWorkModel;
   const queryCountryCode = clearedSavedCountry ? "all" : selectedCountryCode;
   const queryJobType = clearedSavedJobType ? "all" : selectedJobType;
+  const queryWorkModel = clearedSavedWorkModel ? "all" : selectedWorkModel;
   const preferencesTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [_openDropdown, setOpenDropdown] = useState<string | null>(null);
 
@@ -1196,7 +1200,7 @@ function JobsPageInner() {
       level: selectedLevel,
       jobType: queryJobType,
       countryCode: queryCountryCode,
-      workModel: selectedWorkModel,
+      workModel: queryWorkModel,
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
@@ -1304,7 +1308,7 @@ function JobsPageInner() {
       level: selectedLevel,
       jobType: queryJobType,
       countryCode: queryCountryCode,
-      workModel: selectedWorkModel,
+      workModel: queryWorkModel,
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
@@ -1367,7 +1371,7 @@ function JobsPageInner() {
             level: selectedLevel,
             jobType: queryJobType,
             countryCode: queryCountryCode,
-            workModel: selectedWorkModel,
+            workModel: queryWorkModel,
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
@@ -1491,7 +1495,7 @@ function JobsPageInner() {
             level: selectedLevel,
             jobType: queryJobType,
             countryCode: queryCountryCode,
-            workModel: selectedWorkModel,
+            workModel: queryWorkModel,
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
