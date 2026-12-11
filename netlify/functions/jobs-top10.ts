@@ -385,18 +385,13 @@ export async function handler(event: any) {
 
     const topRanked = dedupedScoredJobs.slice(0, limit);
 
-    // Query exact active count for totalCorpus (same source as /api/stats)
-    const { count: totalActiveCount } = await supabaseAdmin
-      .from("jobs_public")
-      .select("id", { count: "exact", head: true }).or(VISIBLE_SOURCE_FILTER)
-      .eq("is_active", true)
-      .eq("status", "active");
-    const totalCorpus = totalActiveCount ?? dedupedScoredJobs.length;
-
+    // No corpus count here. The only client of this route (`getTopRankedJobsForCandidate`)
+    // reads `jobs`; `totalCorpus` had no consumer and cost an exact count over the masked
+    // view on every cache miss. Removed from both this handler and the Next route, because
+    // netlify.toml force-redirects /api/jobs/top10 to this function.
     const responsePayload = {
       jobs: topRanked,
       totalScored: dedupedScoredJobs.length,
-      totalCorpus,
       isPro: true,
     };
 

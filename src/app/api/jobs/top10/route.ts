@@ -343,18 +343,12 @@ export async function POST(req: Request) {
 
     const topRanked = dedupedScoredJobs.slice(0, limit);
 
-    // Query exact active count for totalCorpus (same source as /api/stats)
-    const { count: totalActiveCount } = await supabaseAdmin
-      .from("jobs_public")
-      .select("id", { count: "exact", head: true }).or(VISIBLE_SOURCE_FILTER)
-      .eq("is_active", true)
-      .eq("status", "active");
-    const totalCorpus = totalActiveCount ?? dedupedScoredJobs.length;
-
+    // No corpus total here. The exact count over 634,000 rows cost a full scan on every request and
+    // nothing renders it: `totalCorpus` had no consumer in src, and the feed already stopped asking for
+    // a total (FEED_NO_COUNT). `totalScored` stays: it is this request's own work and it is exact.
     const responsePayload = {
       jobs: topRanked,
       totalScored: dedupedScoredJobs.length,
-      totalCorpus,
       isPro: true,
     };
 
