@@ -16,7 +16,15 @@
 import { isFlagEnabled } from "@/lib/flags/flags";
 import { jobDescriptionText } from "@/lib/jobs/descriptionText";
 
-export const WORK_AUTH_REQUIREMENTS_VERSION = "work-authorization-requirements-v1";
+/**
+ * v2 (11 Dec 2026): v1 rows were stamped by rules that called an offered alternative a clearance requirement
+ * ("Active TS/SCI, or the ability to obtain one") and that read citizenship at all. A v1 row can therefore hide a job
+ * the candidate could do, so the version in the stored object is what lets the backfill decide which rows are stale
+ * and restamp only those. Bump this whenever a change can move a status, never for a cosmetic change.
+ */
+export const WORK_AUTH_REQUIREMENTS_VERSION = "work-authorization-requirements-v2";
+/** Versions whose stored classification is no longer trustworthy; the backfill may restamp these rows. */
+export const STALE_WORK_AUTH_VERSIONS = ["work-authorization-requirements-v1"] as const;
 export const WORK_AUTH_REQUIREMENTS_FLAG = "WORK_AUTH_REQUIREMENTS_ENABLED";
 
 export type WorkAuthStatus = "stated_yes" | "stated_no" | "requirement_stated";
