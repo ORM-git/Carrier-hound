@@ -85,7 +85,9 @@ describe("mobile jobs states (item 12)", () => {
   });
 
   it("filter with zero results: specific empty copy and a 44px Reset that clears the filter and refetches", async () => {
-    h.transport = async ({ workModel }) => (workModel ? page([], false, 0) : page([fixtureJob(1)], false, 1));
+    // "all" is the explicit clear the page now sends when a filter is reset, so it is not a filter here either.
+    h.transport = async ({ workModel }) =>
+      workModel && workModel !== "all" ? page([], false, 0) : page([fixtureJob(1)], false, 1);
     await mount("/jobs?workModel=hybrid");
     await flush(30);
     expect(screen.getByText("No positions match your active filters")).toBeTruthy();

@@ -310,7 +310,7 @@ export interface WhyMatchPanelProps {
 export default function WhyMatchPanel({
   job,
   candidate,
-  isPro = false,
+  isPro,
   userId = null,
   isSaved = false,
   onToggleSave,
@@ -318,6 +318,11 @@ export default function WhyMatchPanel({
   onOpenFitAnalysis,
   className = "",
 }: WhyMatchPanelProps) {
+  // undefined means the plan answer is not definitive. Unknown is not Free: while it is unknown the
+  // panel shows the Pro shape rather than the free chrome, the same fail-open answer the jobs feed
+  // gives (#1660), and the diagnostics modal is handed no plan at all so it can resolve the question
+  // itself. Only a definitive Free answer renders the locks and the pricing links.
+  const isProView = isPro === true || isPro === undefined;
   const [isFitModalOpen, setIsFitModalOpen] = useState(false);
 
   // AI explanation state
@@ -367,7 +372,7 @@ export default function WhyMatchPanel({
   }, [userId, job.id, resumeHash]);
 
   const handleExplainWithAi = async (bypassCache = false) => {
-    if (!candidate || !candidate.confirmedAt || !isPro) return;
+    if (!candidate || !candidate.confirmedAt || !isProView) return;
 
     // Rate-limit regenerate calls: 5-second cooldown
     const now = Date.now();
@@ -471,7 +476,7 @@ export default function WhyMatchPanel({
             </div>
 
             {/* AI Action Button (Pro + Confirmed Resume ONLY) */}
-            {!isPro && candidate?.confirmedAt && (
+            {!isProView && candidate?.confirmedAt && (
               <Link
                 href="/pricing"
                 data-testid="why-match-explain-pro-lock"
@@ -483,7 +488,7 @@ export default function WhyMatchPanel({
               </Link>
             )}
 
-            {isPro && candidate?.confirmedAt && (
+            {isProView && candidate?.confirmedAt && (
               <div className="flex items-center gap-2">
                 {isAiGenerated ? (
                   <div className="flex items-center gap-2">
@@ -696,9 +701,9 @@ export default function WhyMatchPanel({
               onClick={(e) => e.stopPropagation()}
               className="px-5 h-9 min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold tracking-wide transition shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] cursor-pointer"
             >
-              {!isPro && <Lock className="w-3.5 h-3.5 text-white" />}
+              {!isProView && <Lock className="w-3.5 h-3.5 text-white" />}
               <span>Apply</span>
-              {isPro && <ArrowRight className="w-3.5 h-3.5 text-white" />}
+              {isProView && <ArrowRight className="w-3.5 h-3.5 text-white" />}
             </Link>
           </div>
         </div>
