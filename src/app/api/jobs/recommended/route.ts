@@ -45,6 +45,8 @@ import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
+import { tierContinuationEnabled } from "@/lib/jobs/feedLadder";
+
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
@@ -622,7 +624,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let cachedIds: string[] | null = null;
     const rankingPoolVersion = getRuntimeEnv("RANKING_POOL_VERSION", cfEnv);
     if (!dbPaging && !dbTail && getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
-      && getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) !== "true"
+      && !tierContinuationEnabled(getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv))
       && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
       const filters: Record<string, string | string[]> = {};
       for (const k of Array.from(new Set(Array.from(searchParams.keys())))) {
@@ -658,7 +660,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // empty and the block below is a pass-through over the strict pool. So non-personal guests use
     // the cache with the flag ON, keyed by the flag state (a flip never serves the other mode's
     // list); personal requesters keep bypassing it, since their per-request tier composition is real.
-    const tierContinuationOn = getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true";
+    const tierContinuationOn = tierContinuationEnabled(getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv));
     let guestCacheOutcome: "hit" | "miss" | "off" = "off";
     let guestCacheKey: string | null = null;
     if (guestCacheOn && !dbPaging && !dbTail && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0
@@ -889,7 +891,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
     const ladderDeadline = strictSlow ? Date.now() + CHEAP_FALLBACK_BUDGET_MS : tierDeadline;
     const tierStart = Date.now();
-    if (getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true" && !skipTierContinuation) {
+    if (tierContinuationEnabled(getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv)) && !skipTierContinuation) {
       // Owner 9 Dec (reading B): each tier relaxes ONLY its own filter on top of the strict list; every other
       // filter stays strict, and the feed steps down one filter at a time. Approved ladder: role, salary,
       // seniority, place, work model, date, job type, then other countries last. Explicit filter-bar choices
@@ -914,6 +916,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             resumeProfile: a.resumeProfile ? { ...a.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] } : a.resumeProfile,
           }),
         },
+        // Owner, 9 Dec (and again 11 Dec): the last rung widens country to worldwide-remote only. An on-site job in a
+        // country he cannot work from never widens in; worldwideOnly keeps restricted-region rows out.
+        other_countries: { filters: { countryCode: "", location: "" }, answers: (a) => ({ ...a, locations: [], country: null, countryCode: null }), worldwideOnly: true },
       };
       const personal = isPersonalized || hasResume;
       const hasLevelFilter = Boolean(levelParam && levelParam.trim().toLowerCase() !== "all");
@@ -926,6 +931,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       if (jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all") declaredOrder.push("job_type");
       if (hasLevelFilter || hasExperienceFilter) declaredOrder.push("seniority");
       if ((categoryParam && categoryParam !== "all") || (personal && Boolean(buildRelevancePrefilter(answers)))) declaredOrder.push("role");
+      if (countryCodeParam || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))) declaredOrder.push("other_countries");
       const rowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
       const tierAnswersFor = (relaxation: string) => {
