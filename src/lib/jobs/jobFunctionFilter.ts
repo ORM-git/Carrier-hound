@@ -34,7 +34,28 @@ const HINTS: Record<string, Hints> = {
   "cyber-security": { like: ["security", "cyber"] },
   "mobile-dev": { like: ["android", "mobile"], word: ["ios"] },
   "qa-testing": { like: ["quality assurance", "test engineer"], word: ["qa", "sdet"] },
-  "customer-support": { like: ["support", "customer"] },
+  "customer-support": {
+    // Phrases only, never the bare words "support" and "customer". Measured live on 11 Dec: with the bare words this
+    // value returned 25 rows of which 7 were customer support (8 "other", 5 sales, 2 ai) because "customer" matched
+    // "Large Customer Sales" and "Customer Success Manager". With the phrases below the same page is 20 of 25, and
+    // every remaining off-category row is a support role filed elsewhere ("Junior IT Support Specialist",
+    // "Support Engineer - APAC Risk", "Director, Customer Services").
+    like: [
+      "customer support",
+      "customer service",
+      "technical support",
+      "support engineer",
+      "support specialist",
+      "support agent",
+      "support representative",
+      "help desk",
+      "helpdesk",
+      "call center",
+      "contact center",
+      "customer care",
+      "service desk",
+    ],
+  },
   legal: { like: ["legal", "compliance", "counsel"] },
   healthcare: { like: ["health", "clinical"] },
   writing: { like: ["writer", "copywriter", "technical writing"] },
