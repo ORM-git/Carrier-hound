@@ -24,6 +24,7 @@
     "format:check": "prettier --check .",
     "test:unit": "vitest run",
     "check:budget": "node scripts/check-bundle-budget.mjs",
+    "check:admin-bundle": "node scripts/check-admin-identity-in-bundle.mjs",
     "analyze:bundle": "node scripts/analyze-bundle.js",
     "check:perf": "node scripts/check-perf-budget.mjs",
     "audit:quality": "node scripts/advisory-quality.mjs"

@@ -44,6 +44,7 @@ This catalog inventories every API route and serverless function in CareerMonke,
 | `src/app/api/account/export/route.ts` | POST | User Auth (`Bearer`) | `"no-store"` (via handler) | `private/no-store` | ✅ **Compliant**: Sends `no-store` with `attachment` disposition for personal data export. |
 | `src/app/api/account/signout-all/route.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Authenticated global session invalidation lacks explicit `no-store`. |
 | `src/app/api/account/status/route.ts` | GET | User Auth (`Bearer`) | `"private, no-cache, no-store, must-revalidate"` | `private/no-store` | ✅ **Compliant**: Authenticated account status check enforces `private, no-cache, no-store, must-revalidate`. |
+| `src/app/api/admin/me/route.ts` | GET | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Per-admin verdict for the admin shell; no-store so no shared cache holds it. |
 | `src/app/api/admin/ai-usage/route.ts` | GET | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin AI usage counters and runtime limits send `private, no-store`. |
 | `src/app/api/admin/audit-log/route.ts` | GET | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin audit-log read (sensitive action history) sends `private, no-store`. |
 | `src/app/api/admin/billing/route.ts` | GET | Admin Auth (`Bearer`) | `"private, no-store"` | `private/no-store` | ✅ **Compliant**: Admin billing overview (financial PII, audited) sends `private, no-store`. |
@@ -102,6 +103,7 @@ This catalog inventories every API route and serverless function in CareerMonke,
 | `src/app/api/ticker/route.ts` | GET | Public | `"public, s-maxage=60, stale-while-revalidate=300"` (200) / `"no-store"` (err) | `public cacheable` | ✅ **Compliant**: Public recent job feed edge-cached 60s with SWR and weak ETag; errors `no-store`. |
 | `src/app/api/events/route.ts` | POST | User Auth (`Bearer`; anonymous requests are dropped) | `none set` | `intentionally uncached` | ✅ **Aligned**: Consent-gated per-user event ingest POST. |
 | `src/app/api/track/route.ts` | POST | Public / Optional `Bearer` | `none set` | `intentionally uncached` | ✅ **Aligned**: Analytics funnel ingest POST. |
+| `src/app/api/version/route.ts` | GET, HEAD | Public | `"no-store, no-cache, must-revalidate"` | `private/no-store` | ✅ **Compliant**: Build identity (commit sha and build time) must never be cached - a cached answer would report a stale build. |
 | `netlify/functions/account-delete.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Authed account deletion serverless endpoint lacks explicit `no-store`. |
 | `netlify/functions/ai.ts` | POST | User Auth (`Bearer`) / Quota | `none set` | `intentionally uncached` | ℹ️ **POST RPC**: Serverless AI completion POST (`no-store` recommended for defense in depth). |
 | `netlify/functions/billing-razorpay-order.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Financial order creation serverless endpoint lacks explicit `no-store`. |

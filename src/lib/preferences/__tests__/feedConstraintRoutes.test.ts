@@ -36,7 +36,9 @@ vi.mock("@supabase/supabase-js", () => {
     const orders: Array<{ col: string; asc: boolean }> = [];
     const run = async () => {
       if (method !== "select") return { data: [], error: null, count: 0 };
-      if (table === "user_preferences" && selectedCols === "preferred_skills") {
+      // The Pro batch unlock reads the preferences row ONCE and takes the preferred skills out of that same row,
+      // so a preferred read is any user_preferences select that carries the column, not only the column on its own.
+      if (table === "user_preferences" && selectedCols.includes("preferred_skills")) {
         db.preferredReads++;
         if (db.failPreferredRead) return { data: null, error: { code: "40001", message: "transient" }, count: 0 };
       }

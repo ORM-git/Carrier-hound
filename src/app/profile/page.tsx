@@ -37,6 +37,9 @@ export default function ProfilePage() {
   const [user, setUser] = useState<User | null>(null);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   const [isPro, setIsPro] = useState(false);
+  // False while the billing answer is not definitive. Downstream surfaces must not read an unknown
+  // answer as Free, so they get no plan at all until this is true.
+  const [isProDefinitive, setIsProDefinitive] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Active section tab & scroll spy state
@@ -48,25 +51,6 @@ export default function ProfilePage() {
   const [activeDrawer, setActiveDrawer] = useState<ProfileSection | null>(null);
   const [openerElement, setOpenerElement] = useState<HTMLElement | null>(null);
 
-  // The browser's plan read is the RLS read: it is the fast answer, but it cannot see a row RLS
-  // withholds and it is the only source this page used to have. The server reader sees every row,
-  // so when it answers, it wins. That is what stops this page rendering Free while the server says Pro.
-  const readServerEntitlement = useCallback(async (): Promise<boolean | null> => {
-    try {
-      const { data: { session } } = await createClient().auth.getSession();
-      if (!session?.access_token) return null;
-      const res = await fetch("/api/billing/entitlement", {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-        cache: "no-store",
-      });
-      if (!res.ok) return null;
-      const body = await res.json();
-      if (body?.isDefinitive === false) return null;
-      return typeof body?.isPro === "boolean" ? body.isPro : null;
-    } catch {
-      return null;
-    }
-  }, []);
 
   // Load user session and candidate profile
   const loadProfileData = useCallback(async (userId?: string) => {
@@ -75,8 +59,8 @@ export default function ProfilePage() {
         getProAccessStatus(userId),
         getCandidateProfile(userId),
       ]);
-      const serverAnswer = await readServerEntitlement();
-      setIsPro(serverAnswer !== null ? serverAnswer : Boolean(proRes.isPro));
+      setIsPro(Boolean(proRes.isPro));
+      setIsProDefinitive(Boolean(proRes.isDefinitive));
       if (cp && cp.confirmedAt) {
         setCandidate(cp);
       } else {
@@ -231,7 +215,7 @@ export default function ProfilePage() {
       isPro={isPro}
     >
       <div className="sm:hidden bg-[#F4F5F7] px-3 py-3">
-        {user && <MobileProfileSources key={user.id} email={user.email} initialLinkedinUrl={typeof user.user_metadata?.linkedin_url === "string" ? user.user_metadata.linkedin_url : ""} candidate={candidate} isPro={isPro} onProfileConfirmed={profile => {setCandidate(profile);}} />}
+        {user && <MobileProfileSources key={user.id} email={user.email} initialLinkedinUrl={typeof user.user_metadata?.linkedin_url === "string" ? user.user_metadata.linkedin_url : ""} candidate={candidate} isPro={isProDefinitive ? isPro : undefined} onProfileConfirmed={profile => {setCandidate(profile);}} />}
       </div>
       <div data-testid="desktop-profile-details" className="hidden sm:block max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-5 space-y-6 sm:space-y-4">
         {/* ================================================================= */}

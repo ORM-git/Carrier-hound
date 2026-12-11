@@ -7,6 +7,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
 import { getLiveJobs, getLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
+import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/client";
 import { getCandidateProfile } from "@/lib/resume/storage";
@@ -71,9 +72,11 @@ import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import {
   DATE_POSTED_FILTER_LABELS,
   JOB_TYPE_FILTER_LABELS,
+  SOURCE_TYPE_FILTER_LABELS,
   WORK_MODEL_FILTER_LABELS,
   filterValueLabel,
   filterValuesLabel,
+  salaryFloorLabel,
 } from "@/lib/jobs/filterValueLabels";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
@@ -412,6 +415,14 @@ function JobsPageInner() {
 
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
+  // Unknown is not Free. Until the billing answer is definitive, the feed and the detail render the
+  // Pro shape (no locks, no upgrade CTA) instead of telling a paying user they are on the Free plan.
+  // That shape is safe for company, applyUrl, description and skills: the job routes gate those on the
+  // session's own entitlement, so an unknown read can only render what the server already sent. It is
+  // NOT a withhold for salary or location: /api/jobs/search sends both to any signed-in user, and
+  // LOCK_LOCATION_SALARY_ENABLED defaults off. An unknown read can therefore show a paying user's
+  // salary and location to someone whose plan we could not confirm.
+  const proFieldsVisible = isPro || !isProDefinitive;
   const [accessContextReady, setAccessContextReady] = useState(false);
   // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
   // (the resume profile, the preferences) is what the request carries, and it is bounded by FEED_BOOTSTRAP_GATE_MS.
@@ -452,6 +463,21 @@ function JobsPageInner() {
   useEffect(() => {
     liveJobsRef.current = liveJobs;
   }, [liveJobs]);
+  // Row 38: the cold load leaves before billing answers and the feed's queryKey deliberately excludes isPro, so the
+  // feed never re-runs and the Pro unlock never fires. Unlock the rows already on screen once, in place.
+  // A failed unlock is reported once and then left alone; the detail's Retry is withdrawn rather than offered and
+  // refused, because the rows deliberately keep their proUnlockError (the rail's lock signal).
+  const [proUnlockFailed, setProUnlockFailed] = useState(false);
+  useProUnlockOnEntitlement({
+    isPro,
+    userId: user?.id ?? null,
+    rows: liveJobs,
+    onUnlocked: (rows) => setLiveJobs(rows),
+    onFailure: () => {
+      setProUnlockFailed(true);
+      console.warn("[jobs] Pro unlock after the entitlement landed failed; the cards stay masked");
+    },
+  });
   // null = unknown (a degraded answer reported no total). Never a row count in place of it.
   const [totalCount, setTotalCount] = useState<number | null>(0);
   const [totalCountScope, setTotalCountScope] = useState<"matched" | "unfiltered_estimate">("matched");
@@ -2376,7 +2402,12 @@ function JobsPageInner() {
     ["Job type", filterValuesLabel(JOB_TYPE_FILTER_LABELS, selectedJobType)],
     ["Work model", filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : ""))],
     ["Posted", selectedDatePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, selectedDatePosted) : ""],
+    ["Experience", selectedExperience],
+    ["Salary", salaryFloorLabel(selectedSalaryMin, preferences?.salaryCurrency)],
+    ["Source", selectedSourceType ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, selectedSourceType) : ""],
+    ["Excluded titles", selectedExcludedTitles.join(", ")],
     ["Company", selectedCompany],
+    ["Hidden jobs", effectiveViewHiddenJobs ? "Shown" : ""],
   ].filter((row): row is [string, string] => Boolean(row[1]));
 
   // One score per job + candidate snapshot + scoring version: remember what each card showed, and give the
@@ -2703,7 +2734,7 @@ function JobsPageInner() {
                 candidate={candidate}
                 resumeState={resumeState}
                 user={user}
-                isPro={isPro}
+                isPro={proFieldsVisible}
                 isSaved={savedJobIds.includes(selectedJob.id)}
                 isApplied={Boolean(selectedJobTrackedApp && selectedJobTrackedApp.stage !== "saved")}
                 trackedStage={selectedJobTrackedApp?.stage || null}
@@ -2713,7 +2744,15 @@ function JobsPageInner() {
                 onApply={(e) => {
                   trackFunnelEvent("apply_started", { path: "/jobs" });
                   phCapture("job_apply_clicked", { jobId: selectedJob?.id });
-                  if (!isPro || selectedJob?.proUnlockError) {
+                  if (
+                    shouldShowUpgradeOnTap({
+                      contextReady: accessContextReady,
+                      isPro,
+                      isProDefinitive,
+                      signedIn: Boolean(user),
+                    }) ||
+                    selectedJob?.proUnlockError
+                  ) {
                     handleLockedAction(e);
                   }
                 }}
@@ -2722,7 +2761,7 @@ function JobsPageInner() {
                   handleHideJob(e || ({ stopPropagation: () => {} } as any), selectedJob.id);
                   handleBackToList();
                 }}
-                onRetryUnlock={() => handleRetryUnlock(selectedJob.id)}
+                onRetryUnlock={proUnlockFailed ? undefined : () => handleRetryUnlock(selectedJob.id)}
                 isRetryingUnlock={isRetryingUnlock}
                 similarJobs={similarJobs}
                 onSelectJob={(job) => {
@@ -2761,6 +2800,8 @@ function JobsPageInner() {
                 {/* Contract assertions: sticky top-[64px] z-tk-sticky Active: Clear all mobileFiltersOpen SlidersHorizontal aria-label="Sort by" */}
                 <JobFilterBar
                   filters={filterValues}
+                  search={search}
+                  onClearSearch={() => setSearch("")}
                   onChange={handleFilterChange}
                   onClearAll={handleResetFilters}
                   activeCount={phoneSavedFilters ? savedPreferenceCount : activeFiltersCount}
@@ -2996,9 +3037,9 @@ function JobsPageInner() {
                             <JobCardContent
                               job={job}
                               index={index}
-                              isPro={isPro}
-                              locationVisible={isPro}
-                              salaryVisible={isPro}
+                              isPro={proFieldsVisible}
+                              locationVisible={proFieldsVisible}
+                              salaryVisible={proFieldsVisible}
                               isSaved={isSaved}
                               matchScore={matchScore}
                               cardZeroSkills={cardZeroSkills}

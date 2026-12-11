@@ -9,8 +9,10 @@ describe("rows 45/74 recommended route timing wrapper (offline)", () => {
 
   it("wraps the handler in withRouteSpan + measureRouteBudget like /api/jobs/search", () => {
     expect(route).toContain('withRouteSpan("/api/jobs/recommended", req, () =>');
-    expect(route).toContain('measureRouteBudget("/api/jobs/recommended", () => getHandler(req))');
-    expect(route).toContain("async function getHandler(req: Request)");
+    // 11 Dec: the handler now receives the timing the deadline wrapper created, so the two can share one request id.
+    expect(route).toContain('measureRouteBudget("/api/jobs/recommended", () =>');
+    expect(route).toContain("async function getHandler(req: Request, timing: ReturnType<typeof recommendationTiming>)");
+    expect(route).toContain("withResponseDeadline<");
     expect(route).toContain("export async function GET(req: Request)");
   });
 

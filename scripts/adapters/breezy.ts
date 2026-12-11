@@ -12,6 +12,7 @@ import {
   detectRemoteEligibility,
   normalizeDate,
 } from '../utils/sanitizer';
+import { parseSalary } from '../../src/lib/salary/parser';
 
 export interface BreezyJob {
   id: string;
@@ -33,9 +34,45 @@ export interface BreezyJob {
     };
   };
   department?: string;
+  /** Formatted pay as the board publishes it, e.g. "$90,000 - $135,000 / year". */
+  salary?: string;
   published_at?: string;
   updated_at?: string;
   description?: string;
+}
+
+
+/**
+ * Row 22: Breezy publishes pay as one formatted string on the list response, and the adapter used to
+ * drop it and assert salary_period 'yearly' regardless. Parse the published field when it holds an
+ * amount; when it does not (or is absent) leave the salary columns empty and the period unknown, so a
+ * source that says nothing is recorded as saying nothing rather than as a yearly figure.
+ */
+export function breezySalaryColumns(
+  rawSalary: string | undefined,
+  title: string,
+  location: string,
+): Pick<NormalizedJob, 'salary_text' | 'salary_min' | 'salary_max' | 'currency' | 'salary_period' | 'salary_period_stated'> {
+  const parsed = rawSalary ? parseSalary(rawSalary, { title, location, isExplicitSalaryField: true }) : null;
+  const hasSalary = parsed != null && (parsed.salary_min != null || parsed.salary_max != null);
+  if (!hasSalary) {
+    return {
+      salary_text: null,
+      salary_min: null,
+      salary_max: null,
+      currency: 'USD',
+      salary_period: undefined,
+      salary_period_stated: undefined,
+    };
+  }
+  return {
+    salary_text: parsed!.salary_text,
+    salary_min: parsed!.salary_min,
+    salary_max: parsed!.salary_max,
+    currency: parsed!.currency || 'USD',
+    salary_period: parsed!.salary_period ?? undefined,
+    salary_period_stated: parsed!.salary_period_stated,
+  };
 }
 
 export class BreezyAdapter implements SourceAdapter {
@@ -95,11 +132,7 @@ export class BreezyAdapter implements SourceAdapter {
           description,
           apply_url: applyUrl,
           source_url: applyUrl,
-          salary_text: null,
-          salary_min: null,
-          salary_max: null,
-          currency: 'USD',
-          salary_period: 'yearly',
+          ...breezySalaryColumns(j.salary, title, location),
           category,
           posted_at: postedAt,
           discovered_at: nowIso,
