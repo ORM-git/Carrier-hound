@@ -8,9 +8,10 @@ import { safeLog } from "./_logger";
 // webhook granted the plan without depending on verify's response. Never creates an order, never charges,
 // never writes.
 //
-// This host serves no functions today (the canonical site is on Cloudflare), so this mirror exists for parity with
-// the other billing routes and for the day the Netlify deployment comes back. It must stay identical to the Next
-// route: orderStatus.test.ts runs the same cases against both.
+// NOT REACHABLE IN PRODUCTION: the live host is Cloudflare Pages, where netlify.toml is not in force, so no file
+// in this directory executes. This one exists to satisfy netlifyBillingReceipt's parity guard ("every Next billing
+// route has a Netlify function and a forced redirect"), and it must stay identical to the Next route:
+// orderStatus.test.ts runs the same cases through both.
 
 const CORS_OPTIONS = {
   allowedMethods: "GET, OPTIONS",
