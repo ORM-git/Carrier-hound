@@ -149,7 +149,7 @@ type GlobeMapStyle = "dots" | "night" | "satellite" | "minimal";
 
 const GLOBE_MAP_TEXTURES: Record<GlobeMapStyle, string> = {
   // Light geography is rendered from the repository Natural Earth land polygons.
-  dots: "/globe/earth-radar-boundaries.png",
+  dots: "/globe/earth-radar-boundaries.webp",
   night: "/globe/earth-night.jpg",
   satellite: "/globe/earth-blue-marble.jpg",
   minimal: "/globe/earth-dark.jpg",
@@ -310,6 +310,10 @@ export default function JobRadarGlobe() {
   // Free vs Pro Gating State
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [isPro, setIsPro] = useState<boolean>(false);
+  // Unknown is not Free. A read that failed or came back non-definitive must not lock a paying user's
+  // Radar behind the Free View chip and the blurred fields, so it renders the Pro shape instead.
+  const applyProStatus = (res: { isPro: boolean; isDefinitive?: boolean }) =>
+    setIsPro(res.isDefinitive === false ? true : res.isPro);
   const [isPaywallOpen, setIsPaywallOpen] = useState<boolean>(false);
 
   // Selection & UI State
@@ -351,10 +355,10 @@ export default function JobRadarGlobe() {
       }
     });
 
-    getProAccessStatus().then((res) => setIsPro(res.isPro));
+    getProAccessStatus().then(applyProStatus).catch(() => setIsPro(true));
 
     const handleSubUpdate = () => {
-      getProAccessStatus().then((res) => setIsPro(res.isPro));
+      getProAccessStatus().then(applyProStatus).catch(() => setIsPro(true));
     };
     window.addEventListener("careermonke_pro_updated", handleSubUpdate);
     window.addEventListener("careermonke_auth_updated", handleSubUpdate);
@@ -1073,7 +1077,7 @@ export default function JobRadarGlobe() {
           earthMat.needsUpdate = true;
         } else {
           textureLoader.load(
-            "/globe/earth-topology.png",
+            "/globe/earth-topology.webp",
             (bumpTex) => {
               if (isCancelled) {
                 bumpTex.dispose();

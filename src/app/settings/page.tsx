@@ -11,7 +11,7 @@ import { getAuthUser, getUserPreferences, saveUserPreferences, signOutUser } fro
 import { UserPreferences } from "@/lib/auth/types";
 import { categoriesForRoles } from "@/lib/onboarding/roleCategories";
 import { workModelsFromLegacy } from "@/lib/preferences/feedConstraints";
-import { getUserSubscription, cancelAutoRenewSubscription } from "@/lib/billing/subscription";
+import { readUserSubscription, cancelAutoRenewSubscription } from "@/lib/billing/subscription";
 import BillingAccessSummary from "@/components/billing/BillingAccessSummary";
 import { UserSubscription } from "@/lib/billing/types";
 import { getCandidateProfile, deleteCandidateProfile } from "@/lib/resume/storage";
@@ -71,8 +71,24 @@ function SettingsPageInner() {
 
   // Billing state
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
+  // Whether the subscription read has answered. "ready" with a null subscription means
+  // this account really has none; "error" means nothing is known, so the plan block must
+  // stay neutral instead of telling a paying user they are on the Free plan.
+  const [subscriptionRead, setSubscriptionRead] = useState<"loading" | "ready" | "error">("loading");
   const [isPaywallOpen, setIsPaywallOpen] = useState(false);
   const [isCancellingAutoRenew, setIsCancellingAutoRenew] = useState(false);
+
+  const loadSubscription = React.useCallback(() => {
+    setSubscriptionRead("loading");
+    readUserSubscription()
+      .then((result) => {
+        setSubscription(result.subscription);
+        setSubscriptionRead(result.status);
+      })
+      .catch(() => {
+        setSubscriptionRead("error");
+      });
+  }, []);
 
   const handleCancelAutoRenew = async () => {
     if (isCancellingAutoRenew) return;
@@ -113,9 +129,7 @@ function SettingsPageInner() {
         setDailyDigestOptIn(p.dailyDigestOptIn ?? false);
       });
 
-      getUserSubscription().then((sub: UserSubscription | null) => {
-        setSubscription(sub);
-      });
+      loadSubscription();
 
       // Check server account status for interrupted deletion
       createClient().auth.getSession().then((sessionRes: any) => {
@@ -137,7 +151,7 @@ function SettingsPageInner() {
 
       setLoading(false);
     });
-  }, [router]);
+  }, [router, loadSubscription]);
 
   const handleSavePreferences = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -321,6 +335,8 @@ function SettingsPageInner() {
     isExpired && subscription?.currentPeriodEnd
       ? new Date(subscription.currentPeriodEnd).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
       : "";
+  const planKnown = subscriptionRead === "ready";
+  const planPending = subscriptionRead === "loading";
 
   return (
     <LoggedInAppShell pageLabel="SETTINGS" user={user} isPro={isPro}>
@@ -600,14 +616,22 @@ function SettingsPageInner() {
 
               <span
                 className={`text-xs font-bold px-3 py-1 rounded-full ${
-                  isPro
+                  planKnown && isPro
                     ? "bg-emerald-100 text-emerald-800"
                     : isExpired
                       ? "bg-amber-100 text-amber-800"
                       : "bg-slate-100 text-slate-700"
                 }`}
               >
-                {isPro ? "Pro Active" : isExpired ? "Expired" : "Free Plan"}
+                {!planKnown
+                  ? planPending
+                    ? "Checking plan"
+                    : "Plan unknown"
+                  : isPro
+                    ? "Pro Active"
+                    : isExpired
+                      ? "Expired"
+                      : "Free Plan"}
               </span>
             </div>
 
@@ -615,7 +639,13 @@ function SettingsPageInner() {
               <div className="flex items-start justify-between">
                 <div>
                   <h3 className="font-bold text-sm text-slate-900">
-                    {isPro ? (
+                    {!planKnown ? (
+                      planPending ? (
+                        "Checking your plan"
+                      ) : (
+                        "Could not load your plan"
+                      )
+                    ) : isPro ? (
                       "Career Monke Pro Plan"
                     ) : isExpired ? (
                       <span data-testid="plan-expired-line">
@@ -626,10 +656,28 @@ function SettingsPageInner() {
                       "Career Monke Free Tier"
                     )}
                   </h3>
-                  <BillingAccessSummary isPro={isPro} />
+                  {planKnown ? (
+                    <BillingAccessSummary isPro={isPro} />
+                  ) : (
+                    <p className="text-xs text-slate-500">
+                      {planPending
+                        ? "Looking up your subscription."
+                        : "We could not reach billing, so this account's plan is unknown. Your access is unchanged."}
+                    </p>
+                  )}
                 </div>
 
-                {!isPro && (
+                {!planKnown && !planPending && (
+                  <button
+                    type="button"
+                    onClick={loadSubscription}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 hover:bg-white text-xs font-semibold transition cursor-pointer"
+                  >
+                    Try again
+                  </button>
+                )}
+
+                {planKnown && !isPro && (
                   <button
                     type="button"
                     onClick={() => setIsPaywallOpen(true)}

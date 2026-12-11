@@ -2,7 +2,7 @@
 // The three plan states on /settings, in the Billing pane, with the expiry flag off and on.
 //
 // Flag off must be pixel-identical to today: never-subscribed and expired both read "Career Monke Free Tier"
-// (an expired row arrives from getUserSubscription as status "canceled" when the flag is off). Flag on adds a
+// (an expired row arrives from readUserSubscription as status "canceled" when the flag is off). Flag on adds a
 // fourth-looking state for expired only, and it must name the plan and the STORED end date, never a countdown.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -33,7 +33,9 @@ vi.mock("@/lib/auth/session", async () => {
   return { ...actual, getAuthUser: async () => user };
 });
 vi.mock("@/lib/billing/subscription", () => ({
-  getUserSubscription: async () => state.subscription,
+  // main replaced getUserSubscription with readUserSubscription, which also reports whether the
+  // read finished; these cases are all about a finished read, so status is "ready".
+  readUserSubscription: async () => ({ subscription: state.subscription, status: "ready" }),
   cancelAutoRenewSubscription: vi.fn(),
 }));
 vi.mock("@/lib/resume/storage", () => ({ getCandidateProfile: async () => null, deleteCandidateProfile: vi.fn() }));
@@ -71,7 +73,7 @@ const billingSubscription = (over: Record<string, any>) => ({
   userId: "u-1",
   provider: "razorpay",
   planId: "monthly",
-  // getUserSubscription resolves the display name where the plan catalogue lives; settings only renders it.
+  // The subscription reader resolves the display name where the plan catalogue lives; settings only renders it.
   planName: "Monthly",
   currency: "INR",
   amount: 799,
@@ -116,7 +118,7 @@ describe("settings billing pane: the three plan states", () => {
   });
 
   it("expired plan, flag off: reads exactly like Free, as today", async () => {
-    // With the flag off, getUserSubscription reports the same row as "canceled".
+    // With the flag off, the subscription reader reports the same row as "canceled".
     state.subscription = billingSubscription({ status: "canceled", currentPeriodEnd: PAST });
     await renderBilling(false);
     expect(screen.getByText("Career Monke Free Tier")).toBeTruthy();

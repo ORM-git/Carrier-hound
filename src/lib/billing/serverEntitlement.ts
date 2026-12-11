@@ -22,7 +22,7 @@ function resolvePlanName(planId?: string | null): string {
  * Reads ONLY from the server-managed Supabase `subscriptions` table.
  * Strictly ignores user_metadata, localStorage, or any client-editable fields.
  */
-export async function getServerEntitlement(userId: string): Promise<ProAccessStatus> {
+export async function getServerEntitlement(userId: string, existingClient?: any): Promise<ProAccessStatus> {
   const freeDefault: ProAccessStatus = {
     isPro: false,
     status: "none",
@@ -47,7 +47,9 @@ export async function getServerEntitlement(userId: string): Promise<ProAccessSta
       return freeDefault;
     }
 
-    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
+    // A caller that already holds a service-role client passes it in: constructing another one per request pays a
+    // second connection setup on the response path for a read that caller could do itself.
+    const supabaseAdmin = existingClient ?? createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false },
     });
 

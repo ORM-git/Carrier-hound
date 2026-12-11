@@ -349,13 +349,28 @@ export function setLocalProActive(_active: boolean = false) {
   // Pro status is strictly managed on the server (Supabase subscriptions).
 }
 
+export type SubscriptionReadStatus = "ready" | "error";
+
+export interface SubscriptionReadResult {
+  /** The newest subscription row for the account, or null when it has none. */
+  subscription: UserSubscription | null;
+  /**
+   * "ready": the read finished, so a null subscription is a real answer (the
+   * account has no subscription row). "error": the read failed, or no signed-in
+   * user could be resolved, so nothing is known about the account's plan.
+   */
+  status: SubscriptionReadStatus;
+}
+
 /**
- * Retrieves the full user subscription object if one exists
+ * Reads the user's subscription and says whether the answer can be trusted.
+ * getUserSubscription() collapses a failed read into null, so a caller that
+ * renders a plan from it cannot tell "free" from "unknown".
  */
-export async function getUserSubscription(
+export async function readUserSubscription(
   userId?: string,
   client?: any
-): Promise<UserSubscription | null> {
+): Promise<SubscriptionReadResult> {
   try {
     const supabase = client || createClient();
     let resolvedUserId = userId;
@@ -365,71 +380,86 @@ export async function getUserSubscription(
       resolvedUserId = user?.id;
     }
 
-    if (resolvedUserId) {
-      const { data: sub, error } = await supabase
-        .from("subscriptions")
-        .select("id, user_id, provider, subscription_id, plan_id, currency, amount, status, current_period_start, current_period_end, grace_period_end, cancel_at_period_end, metadata")
-        .eq("user_id", resolvedUserId)
-        .order("created_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+    if (!resolvedUserId) return { subscription: null, status: "error" };
 
-      if (!error && sub) {
-        const now = new Date();
-        const periodEnd = sub.current_period_end ? new Date(sub.current_period_end) : null;
-        let resolvedStatus: SubscriptionStatus = sub.status || "active";
+    const { data: sub, error } = await supabase
+      .from("subscriptions")
+      .select("id, user_id, provider, subscription_id, plan_id, currency, amount, status, current_period_start, current_period_end, grace_period_end, cancel_at_period_end, metadata")
+      .eq("user_id", resolvedUserId)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-        // Expiry check: if active/trialing but past current_period_end, treat as expired
-        if ((resolvedStatus === "active" || resolvedStatus === "trialing") && periodEnd && periodEnd <= now) {
-          resolvedStatus = PLAN_EXPIRY_VISIBLE ? "expired" : "canceled";
-        }
+    if (error) return { subscription: null, status: "error" };
+    if (!sub) return { subscription: null, status: "ready" };
 
-        const normalizedPlan = normalizePlanCode(sub.plan_id);
+    const now = new Date();
+    const periodEnd = sub.current_period_end ? new Date(sub.current_period_end) : null;
+    let resolvedStatus: SubscriptionStatus = sub.status || "active";
 
-        // Convert subscriptions.amount explicitly from integer paise to standard units.
-        // If amount is missing/null/undefined:
-        // Do not combine the INR catalog price with a non-INR currency (USD quarterly must not show $3,999).
-        // Either keep catalog amount and its INR currency together, or hide the price when currency is not INR.
-        let resolvedAmount: number | undefined;
-        const rawCurrency = sub.currency ? String(sub.currency).trim().toUpperCase() : "INR";
-        const isINR = rawCurrency === "INR";
-
-        if (typeof sub.amount === "number" && !Number.isNaN(sub.amount)) {
-          resolvedAmount = Math.round(sub.amount / 100);
-        } else if (normalizedPlan) {
-          const catalogPlan = PLAN_DEFINITIONS[normalizedPlan];
-          if (isINR) {
-            resolvedAmount = Math.round(catalogPlan.price_paise / 100);
-          } else {
-            resolvedAmount = undefined;
-          }
-        } else {
-          resolvedAmount = undefined;
-        }
-
-        return {
-          id: sub.id,
-          userId: sub.user_id,
-          provider: sub.provider || "manual",
-          subscriptionId: sub.subscription_id || sub.metadata?.razorpay_subscription_id,
-          planId: normalizedPlan || sub.plan_id || undefined,
-          planName: resolvePlanName(sub.plan_id),
-          currency: rawCurrency,
-          amount: resolvedAmount,
-          status: resolvedStatus,
-          currentPeriodStart: sub.current_period_start || new Date().toISOString(),
-          currentPeriodEnd: sub.current_period_end ? new Date(sub.current_period_end).toISOString() : undefined,
-          gracePeriodEnd: sub.grace_period_end,
-          cancelAtPeriodEnd: sub.cancel_at_period_end ?? false,
-          metadata: sub.metadata,
-        };
-      }
+    // Expiry check: if active/trialing but past current_period_end, treat as expired
+    if ((resolvedStatus === "active" || resolvedStatus === "trialing") && periodEnd && periodEnd <= now) {
+      resolvedStatus = PLAN_EXPIRY_VISIBLE ? "expired" : "canceled";
     }
+
+    const normalizedPlan = normalizePlanCode(sub.plan_id);
+
+    // Convert subscriptions.amount explicitly from integer paise to standard units.
+    // If amount is missing/null/undefined:
+    // Do not combine the INR catalog price with a non-INR currency (USD quarterly must not show $3,999).
+    // Either keep catalog amount and its INR currency together, or hide the price when currency is not INR.
+    let resolvedAmount: number | undefined;
+    const rawCurrency = sub.currency ? String(sub.currency).trim().toUpperCase() : "INR";
+    const isINR = rawCurrency === "INR";
+
+    if (typeof sub.amount === "number" && !Number.isNaN(sub.amount)) {
+      resolvedAmount = Math.round(sub.amount / 100);
+    } else if (normalizedPlan) {
+      const catalogPlan = PLAN_DEFINITIONS[normalizedPlan];
+      if (isINR) {
+        resolvedAmount = Math.round(catalogPlan.price_paise / 100);
+      } else {
+        resolvedAmount = undefined;
+      }
+    } else {
+      resolvedAmount = undefined;
+    }
+
+    return {
+      subscription: {
+        id: sub.id,
+        userId: sub.user_id,
+        provider: sub.provider || "manual",
+        subscriptionId: sub.subscription_id || sub.metadata?.razorpay_subscription_id,
+        planId: normalizedPlan || sub.plan_id || undefined,
+        currency: rawCurrency,
+        amount: resolvedAmount,
+        status: resolvedStatus,
+        currentPeriodStart: sub.current_period_start || new Date().toISOString(),
+        currentPeriodEnd: sub.current_period_end ? new Date(sub.current_period_end).toISOString() : undefined,
+        gracePeriodEnd: sub.grace_period_end,
+        cancelAtPeriodEnd: sub.cancel_at_period_end ?? false,
+        metadata: sub.metadata,
+      },
+      status: "ready",
+    };
   } catch (e) {
     log.warn("Could not fetch user subscription", { error: e });
+    return { subscription: null, status: "error" };
   }
+}
 
-  return null;
+/**
+ * Retrieves the full user subscription object if one exists.
+ * Returns null both when the account has no subscription and when the read
+ * failed; use readUserSubscription() where the difference matters.
+ */
+export async function getUserSubscription(
+  userId?: string,
+  client?: any
+): Promise<UserSubscription | null> {
+  const { subscription } = await readUserSubscription(userId, client);
+  return subscription;
 }
 
 /**

@@ -56,14 +56,15 @@ const CASES: Case[] = [
     vars: ["sub"],
   },
   {
-    label: "subscription.ts getUserSubscription",
+    // The select lives in readUserSubscription; getUserSubscription is a wrapper over it.
+    label: "subscription.ts readUserSubscription",
     selectFile: "src/lib/billing/subscription.ts",
-    selectStart: "export async function getUserSubscription",
-    selectEnd: "export async function cancelSubscription",
+    selectStart: "export async function readUserSubscription",
+    selectEnd: "export async function getUserSubscription",
     table: "subscriptions",
     readFile: "src/lib/billing/subscription.ts",
-    readStart: "export async function getUserSubscription",
-    readEnd: "export async function cancelSubscription",
+    readStart: "export async function readUserSubscription",
+    readEnd: "export async function getUserSubscription",
     vars: ["sub"],
   },
   {
@@ -142,5 +143,87 @@ describe("billing narrowed select lists (DB sheet rank 72)", () => {
       .map((l) => l.trim())
       .filter((l) => /^GRANT\s+/i.test(l));
     expect(grantLines).toEqual(["GRANT EXECUTE ON FUNCTION public.fulfil_payment_order(text, uuid, text) TO service_role;"]);
+  });
+});
+
+// The behavioural form of the case above: no source slicing. The fake client returns ONLY the columns the
+// read asked for, the way a real database does, so a field the code consumes but the select omits arrives
+// undefined and the mapping assertion below fails. A column selected and never consumed fails the reverse
+// check. This survives refactors; the marker window does not.
+const SELECTED_TO_FIELD: Record<string, string> = {
+  id: "id",
+  user_id: "userId",
+  provider: "provider",
+  subscription_id: "subscriptionId",
+  plan_id: "planId",
+  currency: "currency",
+  amount: "amount",
+  status: "status",
+  current_period_start: "currentPeriodStart",
+  current_period_end: "currentPeriodEnd",
+  grace_period_end: "gracePeriodEnd",
+  cancel_at_period_end: "cancelAtPeriodEnd",
+  metadata: "metadata",
+};
+
+describe("readUserSubscription reads exactly the columns it consumes", () => {
+  it("every selected column reaches the returned subscription, and nothing it reads is missing", async () => {
+    const { readUserSubscription } = await import("@/lib/billing/subscription");
+    const periodStart = "2026-12-01T00:00:00.000Z";
+    const periodEnd = "2027-01-01T00:00:00.000Z"; // future, so an active row stays active
+    const row: Record<string, unknown> = {
+      id: "sub-1",
+      user_id: "u-1",
+      provider: "razorpay",
+      subscription_id: "rzp-1",
+      plan_id: "pro",
+      currency: "INR",
+      amount: 49900,
+      status: "active",
+      current_period_start: periodStart,
+      current_period_end: periodEnd,
+      grace_period_end: null,
+      cancel_at_period_end: false,
+      metadata: { razorpay_subscription_id: "rzp-1" },
+    };
+    let asked: string[] = [];
+    const client = {
+      auth: { getSession: async () => ({ data: { session: { user: { id: "u-1" } } } }) },
+      from: () => ({
+        select: (cols: string) => {
+          asked = cols.split(",").map((c) => c.trim());
+          // A real database returns the requested columns only.
+          const projected = Object.fromEntries(asked.filter((c) => c in row).map((c) => [c, row[c]]));
+          const result = { data: projected, error: null };
+          return {
+            eq: () => ({ order: () => ({ limit: () => ({ maybeSingle: async () => result }) }) }),
+          };
+        },
+      }),
+    };
+
+    const { subscription, status } = await readUserSubscription("u-1", client);
+    expect(status).toBe("ready");
+    expect(subscription).not.toBeNull();
+    expect(asked).not.toContain("*");
+
+    // Reverse direction: nothing selected that the code never consumes.
+    expect(asked.slice().sort()).toEqual(Object.keys(SELECTED_TO_FIELD).sort());
+
+    // Forward direction: every consumed field survived the projection, so nothing it reads was left out.
+    const sub = subscription as unknown as Record<string, unknown>;
+    expect(sub.id).toBe("sub-1");
+    expect(sub.userId).toBe("u-1");
+    expect(sub.provider).toBe("razorpay");
+    expect(sub.subscriptionId).toBe("rzp-1");
+    expect(sub.currency).toBe("INR");
+    expect(sub.amount).toBe(499); // paise to rupees
+    expect(sub.status).toBe("active");
+    expect(sub.currentPeriodStart).toBe(periodStart);
+    expect(sub.currentPeriodEnd).toBe(periodEnd);
+    expect(sub.gracePeriodEnd ?? null).toBeNull();
+    expect(sub.cancelAtPeriodEnd).toBe(false);
+    expect(sub.metadata).toEqual({ razorpay_subscription_id: "rzp-1" });
+    expect(sub.planId).toBeTruthy();
   });
 });
