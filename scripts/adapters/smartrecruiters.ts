@@ -290,6 +290,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
 
       // Real description from jobAd sections
       let description: string | null;
+      let workAuthClassification: ReturnType<typeof classifyDescription> = null;
       if (detail?.jobAd?.sections) {
         const sec = detail.jobAd.sections;
         const sectionsText = [
@@ -299,6 +300,8 @@ export class SmartRecruitersAdapter implements SourceAdapter {
           sec.additionalInformation?.text,
         ].filter(Boolean).join('\n\n');
         description = sectionsText ? cleanAndTruncateDescription(sectionsText, 4000) : `${title} at ${companyName}`;
+        // Classified from the full sections text, before the 4,000-character cap applied above.
+        workAuthClassification = sectionsText ? classifyDescription(sectionsText) : null;
       } else {
         description = `${title} at ${companyName}`;
       }
@@ -389,6 +392,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
         job_type: jobType,
         seniority,
         description,
+        workAuthorizationRequirements: workAuthClassification,
         apply_url: applyUrl,
         source_url: sourceUrl,
         salary_text: salaryText,

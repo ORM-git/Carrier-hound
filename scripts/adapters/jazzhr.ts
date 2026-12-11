@@ -11,6 +11,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 // JazzHR keyless XML export, one request per company, descriptions included:
 //   GET https://app.jazz.co/feeds/export/jobs/{company}
@@ -83,6 +84,7 @@ export class JazzHRAdapter implements SourceAdapter {
         job_type: sourceEmploymentType(title, j.type || undefined),
         seniority: detectSeniority(title),
         description: cleanAndTruncateDescription(j.description, 4000),
+        workAuthorizationRequirements: classifyDescription(j.description),
         apply_url: j.url,
         source_url: j.url,
         salary_text: null,

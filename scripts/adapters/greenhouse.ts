@@ -15,6 +15,7 @@ import {
   formatSalary,
   formatSalaryUnlessUnknown,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 export interface GreenhousePayInputRange {
   min_cents?: number | null;
@@ -72,6 +73,7 @@ export class GreenhouseAdapter implements SourceAdapter {
         const remote = detectRemote(title, location);
         const jobType = detectJobType(title);
         const description = cleanAndTruncateDescription(j.content, 4000);
+        const workAuth = classifyDescription(j.content);
 
         // Structured pay transparency extraction
         let salaryText: string | null = null;
@@ -163,6 +165,7 @@ export class GreenhouseAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          workAuthorizationRequirements: workAuth,
           apply_url: j.absolute_url,
           source_url: `https://boards.greenhouse.io/${slug}`,
           salary_text: salaryText,

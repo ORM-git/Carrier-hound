@@ -12,6 +12,7 @@ import {
   normalizeDate,
   parseSalary,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 interface RemotiveJob {
   id: number | string;
@@ -53,6 +54,7 @@ export class RemotiveAdapter implements SourceAdapter {
         const remote = true; // Remotive is 100% remote
         const jobType = sourceEmploymentType(title, j.job_type);
         const description = cleanAndTruncateDescription(j.description, 4000);
+        const workAuth = classifyDescription(j.description);
         const salary = j.salary
           ? parseSalary(j.salary, { title, location, isExplicitSalaryField: true })
           : parseSalary(description, { title, location });
@@ -76,6 +78,7 @@ export class RemotiveAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          workAuthorizationRequirements: workAuth,
           apply_url: j.url,
           source_url: j.url,
           salary_text: salary.salary_text,

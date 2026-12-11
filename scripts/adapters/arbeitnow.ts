@@ -13,6 +13,7 @@ import {
   normalizeDate,
   parseSalary,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 interface ArbeitnowJob {
   slug: string;
@@ -53,6 +54,7 @@ export class ArbeitnowAdapter implements SourceAdapter {
         const remote = detectRemote(title, location, j.remote);
         const jobType = detectJobType(title, (j.job_types || []).join(' '));
         const description = cleanAndTruncateDescription(j.description, 4000);
+        const workAuth = classifyDescription(j.description);
         const salary = parseSalary(description, { title, location });
         const postedAt = normalizeDate(j.created_at == null ? null : j.created_at * 1000);
         const category = source.category || detectCategory(title, j.tags || []);
@@ -75,6 +77,7 @@ export class ArbeitnowAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          workAuthorizationRequirements: workAuth,
           apply_url: applyUrl,
           source_url: applyUrl,
           salary_text: salary.salary_text,

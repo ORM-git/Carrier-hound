@@ -11,6 +11,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 // Pinpoint public postings feed: GET https://{slug}.pinpointhq.com/postings.json -> { data: [ ...postings ] }
 // Shape confirmed live on 2026-12-01 against cfra (5 postings) and infor (238 postings). No pagination and no
@@ -83,6 +84,7 @@ export class PinpointAdapter implements SourceAdapter {
           job_type: sourceEmploymentType(title, j.employment_type_text ?? j.employment_type),
           seniority: detectSeniority(title),
           description: cleanAndTruncateDescription(j.description, 4000),
+          workAuthorizationRequirements: classifyDescription(j.description),
           apply_url: applyUrl,
           source_url: applyUrl,
           salary_text: stated ? j.compensation || null : null,

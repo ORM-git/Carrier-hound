@@ -110,6 +110,14 @@ export function withWorkAuthorizationRequirements<J extends object>(job: J, env:
 }
 
 /** Ingestion output. OFF: {} (row unchanged). ON: one jsonb column, written only when 20261204e is applied (probed). */
-export function workAuthorizationIngestColumns(job: { description?: unknown }, flagValue: string | undefined | null): Record<string, unknown> {
-  return flagValue === "true" ? { work_authorization_requirements: extractWorkAuthorizationRequirements(job) } : {};
+export function workAuthorizationIngestColumns(
+  job: { description?: unknown; workAuthorizationRequirements?: WorkAuthRequirements | null },
+  flagValue: string | undefined | null
+): Record<string, unknown> {
+  if (flagValue !== "true") return {};
+  // The adapters classify from the FULL description before it is truncated for storage (the cap is 4,000
+  // characters for most sources, 1,500 for a few, and requirement lines usually sit at the bottom of a long
+  // posting). Prefer that classification; fall back to the stored text for callers that have only that.
+  if (job.workAuthorizationRequirements) return { work_authorization_requirements: job.workAuthorizationRequirements };
+  return { work_authorization_requirements: extractWorkAuthorizationRequirements(job) };
 }

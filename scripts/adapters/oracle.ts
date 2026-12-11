@@ -11,6 +11,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 // Oracle Cloud HCM (Recruiting Cloud) candidate-experience REST, confirmed live 2026-12-01 on jpmc.fa.oraclecloud.com:
 //   GET https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations
@@ -102,7 +103,8 @@ export class OracleCloudAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, r.ContractType || undefined),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(r.ShortDescriptionStr || undefined, 1500), // list gives a short snippet only
+        description: cleanAndTruncateDescription(r.ShortDescriptionStr || undefined, 1500),
+        workAuthorizationRequirements: classifyDescription(r.ShortDescriptionStr || undefined), // list gives a short snippet only
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,

@@ -10,6 +10,7 @@ import {
   normalizeDate,
   parseSalary,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 
 export class WeWorkRemotelyAdapter implements SourceAdapter {
   readonly type = 'weworkremotely';
@@ -59,6 +60,7 @@ export class WeWorkRemotelyAdapter implements SourceAdapter {
         }
 
         const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const workAuth = classifyDescription(rawDesc);
         const salary = parseSalary(description, { title, location: 'Remote' });
         const jobType = detectJobType(title);
         const seniority = detectSeniority(title);
@@ -83,6 +85,7 @@ export class WeWorkRemotelyAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          workAuthorizationRequirements: workAuth,
           apply_url: link,
           source_url: link,
           salary_text: salary.salary_text,

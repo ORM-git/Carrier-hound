@@ -12,6 +12,7 @@ import {
   detectRemoteEligibility,
   normalizeDate,
 } from '../utils/sanitizer';
+import { classifyDescription } from '../utils/descriptionClassification';
 import { parseSalary } from '../../src/lib/salary/parser';
 
 export interface BreezyJob {
@@ -106,6 +107,7 @@ export class BreezyAdapter implements SourceAdapter {
         const remote = Boolean(j.location?.is_remote) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type?.name ?? j.type?.id);
         const description = cleanAndTruncateDescription(j.description, 4000);
+        const workAuth = classifyDescription(j.description);
         const postedAt = normalizeDate(j.published_at || j.updated_at);
         const category = source.category || detectCategory(title, [j.department || '']);
         const seniority = detectSeniority(title);
@@ -130,6 +132,7 @@ export class BreezyAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          workAuthorizationRequirements: workAuth,
           apply_url: applyUrl,
           source_url: applyUrl,
           ...breezySalaryColumns(j.salary, title, location),
