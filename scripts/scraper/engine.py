@@ -243,6 +243,56 @@ def compute_content_fingerprint(row: dict[str, Any]) -> str:
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
 
 
+def diff_writes_enabled() -> bool:
+    """INGEST_DIFF_WRITES: send only the columns whose stored value actually changed.
+
+    Off by default. When on, an update that changes no indexed column becomes a HOT update, which is
+    the difference between a new index entry per row and none. Flipped on only after a measured
+    n_tup_hot_upd comparison on the same ingest volume.
+    """
+    return str(os.environ.get("INGEST_DIFF_WRITES", "")).strip().lower() in {"1", "true", "on", "yes"}
+
+
+def _normalise_for_compare(value: Any) -> tuple[str, Any]:
+    if isinstance(value, bool):
+        return ("bool", value)
+    if isinstance(value, (int, float)):
+        return ("num", float(value))
+    if isinstance(value, (list, tuple)):
+        return ("list", [str(v) for v in value])
+    if isinstance(value, dict):
+        return ("dict", json.dumps(value, sort_keys=True, default=str))
+    if isinstance(value, str):
+        return ("str", value)
+    if value is None:
+        return ("none", None)
+    return ("other", str(value))
+
+
+def values_equal(existing_value: Any, incoming_value: Any) -> bool:
+    """Type-aware equality: 1, 1.0 and a JSON number from PostgREST are the same value; a list is compared
+    element by element as strings so a keyword list that did not change does not force a write."""
+    return _normalise_for_compare(existing_value) == _normalise_for_compare(incoming_value)
+
+
+def changed_columns_only(payload: dict[str, Any], existing: dict[str, Any]) -> dict[str, Any]:
+    """Keep only the columns whose stored value differs from the payload.
+
+    last_seen_at is always kept: it is the freshness mark the run exists to refresh, and it is not an
+    indexed column, so writing it alone leaves the update HOT. A column the select did not return is
+    kept, because "not known" is not "unchanged".
+    """
+    changed: dict[str, Any] = {}
+    for key, value in payload.items():
+        if key == "last_seen_at":
+            changed[key] = value
+        elif key not in existing:
+            changed[key] = value
+        elif not values_equal(existing.get(key), value):
+            changed[key] = value
+    return changed
+
+
 def partition_set_diff(
     incoming_jobs: list[dict[str, Any]],
     existing_rows: list[dict[str, Any]],
@@ -764,6 +814,8 @@ class SupabaseSetDiffWriter:
         inserted_keys: set[tuple[str, str]] = set()
         updated_keys: set[tuple[str, str]] = set()
         batch_size = 50
+        diff_writes = diff_writes_enabled()
+        stats.setdefault("diff_columns_dropped", 0)
         # Shared CHECK-constraint validator: invalid rows are reported individually, valid rows continue.
         jobs, stats["salary_sanitized"] = sanitize_salaries(jobs)
         jobs, stats["rejected"] = prevalidate_jobs(jobs)
@@ -859,6 +911,7 @@ class SupabaseSetDiffWriter:
                                    if str(r.get("source_id") or "") not in self.stopped_sources]
                 to_update = [(eid, r) for eid, r in to_update
                              if str(r.get("source_id") or "") not in self.stopped_sources]
+            existing_by_id = {str(r.get("id")): r for r in existing_by_start.get(i, []) if isinstance(r, dict) and r.get("id")}
             to_insert: list[dict[str, Any]] = []
             next_candidates: list[dict[str, Any]] = []  # same URL as an earlier row of this batch: tried after it
             batch_urls: set[str] = set()
@@ -944,6 +997,10 @@ class SupabaseSetDiffWriter:
                 if str(row.get("source_id") or "") in self.stopped_sources:
                     continue  # this source is over its budget: its remaining rows are not written
                 clean_upd = {k: v for k, v in row.items() if k in db_columns}
+                if diff_writes:
+                    full_upd = clean_upd
+                    clean_upd = changed_columns_only(full_upd, existing_by_id.get(str(ex_id), {}))
+                    stats["diff_columns_dropped"] += len(full_upd) - len(clean_upd)
                 try:
                     upd_resp = await client.patch(
                         f"{self.base_url}/jobs?id=eq.{ex_id}",

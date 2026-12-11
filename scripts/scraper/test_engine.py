@@ -17,10 +17,12 @@ import httpx
 
 from scripts.scraper.engine import (
     SupabaseSetDiffWriter,
+    changed_columns_only,
     compute_content_fingerprint,
     ingestion_has_errors,
     load_company_seeds,
     partition_set_diff,
+    values_equal,
 )
 from scripts.scraper.enrichment import (
     assign_company_category,
@@ -668,6 +670,85 @@ class HighVolumeIngestionEngineTests(unittest.TestCase):
         self.assertFalse(result["persistence_failed"])
         self.assertEqual(patches["row-preserve"]["posted_at"], preserved_date)
         self.assertEqual(patches["row-correct"]["posted_at"], corrected_date)
+
+    def _diff_base(self) -> dict[str, Any]:
+        return {
+            "source_type": "greenhouse", "source_id": "greenhouse:stripe", "source_priority": 1,
+            "company": "Stripe", "company_slug": "stripe", "title": "Engineer", "location": "Remote US",
+            "country": "United States", "country_code": "US", "remote": True, "is_remote": True,
+            "remote_scope": "remote", "remote_eligibility": "country_restricted", "job_type": "full-time",
+            "category": "engineering", "role_category": "SDE", "status": "active", "is_active": True,
+            "verified": False, "salary_text": None, "salary_min": None, "salary_max": None,
+            "salary_period": None, "currency": None, "source": "greenhouse", "dedupe_hash": "hash",
+            "source_url": "https://example.test/job", "logo_url": None, "canonical_domain": "stripe.com",
+            "top_keywords": [], "skills": [], "posted_at": "2026-10-01T00:00:00+00:00",
+            "last_seen_at": "2026-12-10T15:00:00+00:00",
+        }
+
+    def _run_diff_sync(self, incoming: list[dict[str, Any]], existing_rows: list[dict[str, Any]], bodies: list[dict[str, Any]]) -> dict[str, Any]:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "GET" and "/jobs" in request.url.path:
+                return httpx.Response(200, json=existing_rows)
+            if request.method == "PATCH" and "/jobs" in request.url.path:
+                bodies.append(json.loads(request.content))
+                return httpx.Response(200, json=[{"id": existing_rows[0]["id"]}])
+            raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+        async def run():
+            writer = SupabaseSetDiffWriter("https://unit-test-project.supabase.co", "fake-key")
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await writer.sync_jobs_set_diff(client, incoming, {})
+        return asyncio.run(run())
+
+    def test_diff_writes_off_by_default_sends_every_column(self) -> None:
+        base = self._diff_base()
+        incoming = [{**base, "source_job_id": "s-1", "description": "New description", "apply_url": "https://example.test/s1"}]
+        existing_rows = [{**incoming[0], "id": "row-1", "description": "Old description"}]
+        bodies: list[dict[str, Any]] = []
+
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("INGEST_DIFF_WRITES", None)
+            result = self._run_diff_sync(incoming, existing_rows, bodies)
+
+        self.assertFalse(result["persistence_failed"])
+        self.assertEqual(result["updated"], 1)
+        self.assertEqual(len(bodies), 1)
+        self.assertIn("title", bodies[0])
+        self.assertIn("status", bodies[0])
+        self.assertIn("description", bodies[0])
+
+    def test_diff_writes_sends_only_the_columns_that_changed(self) -> None:
+        base = self._diff_base()
+        incoming = [{**base, "source_job_id": "s-1", "description": "New description", "apply_url": "https://example.test/s1"}]
+        existing_rows = [{**incoming[0], "id": "row-1", "description": "Old description"}]
+        bodies: list[dict[str, Any]] = []
+
+        with patch.dict(os.environ, {"INGEST_DIFF_WRITES": "1"}):
+            result = self._run_diff_sync(incoming, existing_rows, bodies)
+
+        self.assertFalse(result["persistence_failed"])
+        self.assertEqual(result["updated"], 1)
+        self.assertEqual(bodies[0]["description"], "New description")
+        for unchanged in ("title", "location", "status", "is_active", "verified", "category", "role_category"):
+            self.assertNotIn(unchanged, bodies[0], unchanged)
+        self.assertIn("last_seen_at", bodies[0])
+        self.assertGreater(result["diff_columns_dropped"], 10)
+
+    def test_changed_columns_only_keeps_last_seen_at_and_unknown_columns(self) -> None:
+        payload = {"title": "Engineer", "salary_min": 100.0, "skills": ["python"], "last_seen_at": "2026-12-10T15:00:00+00:00", "seniority": "mid"}
+        existing = {"title": "Engineer", "salary_min": 100, "skills": ["python"]}
+        self.assertEqual(
+            changed_columns_only(payload, existing),
+            {"last_seen_at": "2026-12-10T15:00:00+00:00", "seniority": "mid"},
+        )
+
+    def test_values_equal_normalises_json_numbers_and_lists(self) -> None:
+        self.assertTrue(values_equal(100, 100.0))
+        self.assertTrue(values_equal(["a", "b"], ("a", "b")))
+        self.assertTrue(values_equal(None, None))
+        self.assertFalse(values_equal("100", 100))
+        self.assertFalse(values_equal(None, False))
+        self.assertFalse(values_equal("Remote US", "remote us"))
 
     def test_company_patch_failure_stops_before_next_company_insert(self) -> None:
         calls: list[tuple[str, str]] = []
