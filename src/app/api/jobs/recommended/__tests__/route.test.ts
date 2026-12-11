@@ -2295,3 +2295,48 @@ describe("an explicit category is not narrowed by the profile pre-filter", () =>
     for (const job of body.jobs) expect(job.category).toBe("engineering");
   });
 });
+
+// Owner, 11 Dec: six live chips (marketing, sales, finance, product, design, hr) had no branch in any filter chain,
+// so they fell to `category.ilike.%slug%,title.ilike.%slug%` - a raw substring with no word boundary. "Christian"
+// was an hr job and "production" was a product job. These assert the feed now answers with the chip's own category
+// or a whole-word title term, and nothing else.
+describe("category chips with their own branch: the predicate matches the category, not a substring", () => {
+  const row = (id: string, title: string, category: string, postedAt: string) => ({
+    id, title, category, company: "Co " + id, company_id: "co_" + id, location: "Remote", remote: true,
+    remote_scope: "worldwide", country_code: "US", job_type: "full-time", verified: true,
+    posted_at: postedAt, created_at: postedAt, first_seen_at: postedAt,
+    apply_url: "https://example.com/apply", source_type: "direct", source: "direct",
+    description: "x", skills: [], status: "active", is_active: true, logo_url: null,
+  });
+
+  it("category=hr excludes a Christian school teacher and an hourly warehouse role", async () => {
+    state.tables.jobs = [
+      row("hr-1", "HR Manager", "hr", "2026-12-10T10:00:00Z"),
+      row("hr-2", "Christian School Teacher", "education", "2026-12-10T09:00:00Z"),
+      row("hr-3", "Warehouse Hourly Associate", "logistics", "2026-12-10T08:00:00Z"),
+      row("hr-4", "Recruiter, Talent Acquisition", "other", "2026-12-10T07:00:00Z"),
+      // The mirror of the exclusion above: a row the ingest filed elsewhere but whose title is unambiguously hr must
+      // still be reachable. Without this, deleting "human resources" from the term list leaves every test green.
+      row("hr-5", "Human Resources Manager", "other", "2026-12-10T06:00:00Z"),
+    ];
+    state.tables.jobs_public = state.tables.jobs;
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?category=hr&pageSize=25", "tok-user-no-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const ids = body.jobs.map((j: any) => j.id).sort();
+    expect(ids).toEqual(["hr-1", "hr-4", "hr-5"]);
+  });
+
+  it("category=product excludes production roles", async () => {
+    state.tables.jobs = [
+      row("pr-1", "Product Manager", "product", "2026-12-10T10:00:00Z"),
+      row("pr-2", "Production Operator", "manufacturing", "2026-12-10T09:00:00Z"),
+      row("pr-3", "Food Production Supervisor", "other", "2026-12-10T08:00:00Z"),
+    ];
+    state.tables.jobs_public = state.tables.jobs;
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?category=product&pageSize=25", "tok-user-no-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.map((j: any) => j.id)).toEqual(["pr-1"]);
+  });
+});
