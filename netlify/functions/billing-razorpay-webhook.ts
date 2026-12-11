@@ -6,11 +6,13 @@ import { retireUnentitledMandate } from "../../src/lib/billing/retireMandate";
 import { verifyUserNotBanned } from "../../src/lib/admin/auth";
 import {
   PAYMENT_INCIDENT_EVENTS,
+  PAYMENT_FAILED_EVENT,
   PAYMENT_INCIDENT_SOURCE,
   describePaymentIncident,
   paymentIncidentKey,
   summarizePaymentIncident,
 } from "../../src/lib/billing/paymentIncident";
+import { capturePaymentEvent, paymentPersonProperties } from "../../src/lib/analytics/posthogServer";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
 
@@ -539,6 +541,23 @@ export function createHandler(deps: BillingWebhookDeps = {}) {
           { onConflict: "event_id" }
         );
 
+        // Billing fact, server-side: a subscription cycle the provider has charged. already_processed means this
+        // exact payment was granted before (provider retry), so it must not be counted twice.
+        if (!(renewalRes as any).already_processed) {
+          const renewalPlan = dbOrder?.plan_code || (renewalRes as any)?.plan_code || null;
+          await capturePaymentEvent({
+            distinctId: (renewalRes as any)?.user_id || dbOrder?.user_id || null,
+            event: "payment_completed",
+            plan: renewalPlan,
+            kind: eventType === "subscription.activated" ? "subscription" : "renewal",
+            mode: serverMode,
+            amountPaise: amountPaise ?? dbOrder?.amount_paise ?? null,
+            currency: cleanCurrency,
+            transactionKey: cleanPaymentId,
+            personProperties: paymentPersonProperties(renewalPlan, new Date()),
+          });
+        }
+
         return {
           statusCode: 200,
           headers,
@@ -920,6 +939,25 @@ export function createHandler(deps: BillingWebhookDeps = {}) {
           };
         }
 
+        // Billing fact, server-side: the provider confirmed this order and this delivery flipped it to paid. The
+        // already_paid / ORDER_INVALID_STATE paths above return before this, so a webhook retry (or the client
+        // verify arriving first) cannot report the same order twice.
+        if (!(fulfilRes as any).already_paid) {
+          const payEntity = payload.payload?.payment?.entity;
+          const paidPlan = orderRow?.addon_code || orderRow?.plan_code || null;
+          await capturePaymentEvent({
+            distinctId: userId,
+            event: "payment_completed",
+            plan: paidPlan,
+            kind: orderRow?.addon_code ? "addon" : "plan",
+            mode: serverMode,
+            amountPaise: typeof payEntity?.amount === "number" ? payEntity.amount : orderRow?.amount_paise ?? null,
+            currency: typeof payEntity?.currency === "string" ? payEntity.currency : orderRow?.currency ?? null,
+            transactionKey: orderId,
+            personProperties: paymentPersonProperties(paidPlan, new Date()),
+          });
+        }
+
         return {
           statusCode: 200,
           headers,
@@ -957,10 +995,11 @@ export function createHandler(deps: BillingWebhookDeps = {}) {
 
         try {
           let paymentOrderId: string | null = null;
+          let incidentUserId: string | null = null;
           if (summary.provider_order_id) {
             const { data: row, error: rowErr } = await supabaseAdmin
               .from("payment_orders")
-              .select("id, provider, mode, provider_order_id")
+              .select("id, provider, mode, provider_order_id, user_id")
               .eq("provider_order_id", summary.provider_order_id)
               .maybeSingle();
             if (rowErr) return fail(500, "INCIDENT_LOOKUP_FAILED", "Payment incident could not be recorded");
@@ -972,6 +1011,7 @@ export function createHandler(deps: BillingWebhookDeps = {}) {
                 return fail(400, "MODE_MISMATCH", "Webhook mode does not match the order mode");
               }
               paymentOrderId = row.id ?? null;
+              incidentUserId = row.user_id ?? null;
             }
           }
 
@@ -996,6 +1036,23 @@ export function createHandler(deps: BillingWebhookDeps = {}) {
           if (!recorded?.ok) {
             safeLog.error(`[Razorpay Webhook] Payment incident not recorded for ${eventType}; no dedupe receipt written`);
             return fail(500, "INCIDENT_RECORD_FAILED", "Payment incident could not be recorded");
+          }
+
+          // Billing fact, server-side: the provider says this attempt failed. Only payment.failed becomes an
+          // analytics event - refunds and disputes are not payment attempts and stay record-only. The person is
+          // known only when the failed attempt matches an order row we created; otherwise it is skipped rather
+          // than sent against a guessed id.
+          if (summary.event === PAYMENT_FAILED_EVENT && incidentUserId) {
+            await capturePaymentEvent({
+              distinctId: incidentUserId,
+              event: "payment_failed",
+              plan: null,
+              mode: serverMode,
+              amountPaise: summary.amount,
+              currency: summary.currency,
+              transactionKey: summary.provider_payment_id || summary.provider_order_id,
+              reason: summary.reason_code || summary.status || "payment_failed",
+            });
           }
 
           const { error: receiptErr } = await supabaseAdmin
