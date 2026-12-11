@@ -2353,5 +2353,56 @@ describe("category chips with their own branch: the predicate matches the catego
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.jobs.map((j: any) => j.id)).toEqual(["pr-1"]);
+/**
+ * End to end, through the handler: a saved value the reader cleared on this visit must not be re-applied from the
+ * saved row. The saved row here carries ONLY the level, the salary floor and the country, so whether the route treats
+ * the request as personalized is decided entirely by those three - which makes it the response-level signal that the
+ * route actually applied the clear, rather than a test of the helper that computes it.
+ */
+describe("clearedSaved: the route does not re-apply what the reader cleared", () => {
+  const seed = () => {
+    state.users["tok-cleared"] = { id: "u_cleared", email: "cleared@example.com", user_metadata: {} };
+    state.tables.user_preferences.push({
+      user_id: "u_cleared",
+      roles: [],
+      experience_level: "senior",
+      remote_preference: null,
+      locations: [],
+      employment_types: [],
+      categories: [],
+      min_salary: 1200000,
+      salary_currency: "INR",
+      country: null,
+      country_code: "IN",
+      onboarding_completed: true,
+    });
+  };
+
+  it("uses the saved level, floor and country when nothing was cleared", async () => {
+    seed();
+    const body = await (
+      await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-cleared"))
+    ).json();
+    expect(body.personalized).toBe(true);
+  });
+
+  it("drops all three when clearedSaved names them", async () => {
+    seed();
+    const body = await (
+      await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=5&clearedSaved=minSalary,level,countryCode", "tok-cleared")
+      )
+    ).json();
+    expect(body.personalized).toBe(false);
+  });
+
+  it("clears only the named value, so the rest of the saved profile still applies", async () => {
+    seed();
+    const body = await (
+      await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=5&clearedSaved=minSalary", "tok-cleared")
+      )
+    ).json();
+    expect(body.personalized).toBe(true);
   });
 });
