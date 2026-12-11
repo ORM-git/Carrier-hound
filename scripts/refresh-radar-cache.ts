@@ -1,15 +1,21 @@
 /**
- * Rebuild the single-row Radar snapshot (public.radar_aggregate_cache) from one grouped SQL read.
- * Run at the end of each ingest run with the service role key in the environment; no time limit here, unlike the edge
- * route, which only ever reads the stored row.
- *   NEXT_PUBLIC_SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... npx tsx scripts/refresh-radar-cache.ts
+ * Rebuild the single-row Radar snapshot (public.radar_snapshot) from one grouped SQL read.
  *
- * The read time is taken before the query and stored as captured_at, so a slow rebuild reports its real age.
- * If the read fails the previous row is left exactly as it was: a stale snapshot with an old captured_at is usable,
- * a half-computed one with a fresh timestamp is not. Exits 1 on any failure.
+ * Run at the end of each ingest run. Two read paths, chosen by environment:
+ *
+ *  - SUPABASE_ACCESS_TOKEN set: the Supabase Management API query endpoint. No statement_timeout, so the ~12-15s
+ *    aggregate cannot brush the authenticator role's 15s limit. This is the path the ingest job uses.
+ *  - otherwise: rpc('radar_location_groups') over PostgREST, as any ordinary client would.
+ *
+ *   NEXT_PUBLIC_SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... SUPABASE_ACCESS_TOKEN=sbp_... npx tsx scripts/refresh-radar-cache.ts
+ *
+ * captured_at is the read time, taken before the query. If the read fails the previous row and its captured_at are
+ * left exactly as they were: a stale snapshot with an old timestamp is usable, a half-computed one with a fresh
+ * timestamp is not. Exits 1 on any failure, including a 401 from the Management API.
  */
 import { createClient } from "@supabase/supabase-js";
-import { buildRadarPayload } from "../src/lib/jobs/radarAggregate";
+import { fetchRadarGroups } from "../src/lib/jobs/radarAggregate";
+import { fetchRadarGroupsViaManagementApi, projectRefFromUrl, runRadarRefresh } from "../src/lib/jobs/radarRefresh";
 import { writeRadarCacheRow } from "../src/lib/cache/radarAggregateRow";
 
 async function main() {
@@ -19,28 +25,48 @@ async function main() {
     console.error("Missing NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY");
     process.exit(1);
   }
-  const supabase = createClient(url, key, { auth: { persistSession: false } });
-  const started = Date.now();
 
-  // Read time, not write time.
-  const capturedAt = new Date();
-  const payload = await buildRadarPayload(supabase, { capturedAt });
-
-  if (!payload || !payload.header || !Array.isArray(payload.cities) || !(payload.header.totalActive > 0)) {
-    console.error("Refusing to write an empty radar snapshot; the previous row is untouched");
+  const token = process.env.SUPABASE_ACCESS_TOKEN;
+  const projectRef = process.env.SUPABASE_PROJECT_REF || projectRefFromUrl(url);
+  if (token && !projectRef) {
+    console.error("SUPABASE_ACCESS_TOKEN is set but the project ref could not be resolved; set SUPABASE_PROJECT_REF");
     process.exit(1);
   }
 
-  const ok = await writeRadarCacheRow(supabase, payload, capturedAt);
+  const supabase = createClient(url, key, { auth: { persistSession: false } });
+  const source = token ? "management-api" : "postgrest";
+  const started = Date.now();
+
+  const result = await runRadarRefresh({
+    readGroups: () =>
+      token
+        ? fetchRadarGroupsViaManagementApi({ token, projectRef: projectRef as string })
+        : fetchRadarGroups(supabase),
+    readDataAsOf: async () => {
+      const { data } = await supabase
+        .from("ingest_runs")
+        .select("finished_at")
+        .order("started_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      return data?.finished_at ?? null;
+    },
+    write: (payload, capturedAt) => writeRadarCacheRow(supabase, payload, capturedAt),
+  });
+
+  if (!result.ok) {
+    // No write happened: the previous snapshot is untouched.
+    console.error(`radar snapshot rebuild failed via ${source}, previous snapshot left in place: ${result.reason}`);
+    process.exit(1);
+  }
+
   console.log(
-    `radar snapshot: totalActive=${payload.header.totalActive} cities=${payload.cities.length} ` +
-      `captured_at=${capturedAt.toISOString()} built in ${Math.round((Date.now() - started) / 1000)}s, row written=${ok}`
+    `radar snapshot via ${source}: totalActive=${result.totalActive} cities=${result.cities} ` +
+      `captured_at=${result.capturedAt.toISOString()} built in ${Math.round((Date.now() - started) / 1000)}s, row written=true`
   );
-  if (!ok) process.exit(1);
 }
 
 main().catch((err) => {
-  // The previous row stays as it was: no write happened.
   console.error(`radar snapshot rebuild failed, previous snapshot left in place: ${err?.message || err}`);
   process.exit(1);
 });
