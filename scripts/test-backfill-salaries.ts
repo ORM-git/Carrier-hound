@@ -11,6 +11,8 @@ import {
   getUpdateShapeDocumentation,
   restoreFromCsv,
   runSalaryBackfill,
+  loadSourcesForBackfill,
+  extractSlug,
   ExistingJobRecord,
   SalaryUpdateCandidate,
 } from './backfill-salaries';
@@ -472,6 +474,32 @@ rec-2,ashby,ramp-20,45,65,"$45 - $65 / hr",USD,hourly`;
   assert.strictEqual(e2eReport.totalLargeSalaryMax, 1);
   assert.strictEqual(e2eReport.candidatesToUpdate.length, 6);
   console.log('  -> [PASS-LOCAL] End-to-end dry-run orchestrator verified successfully.');
+
+  // ---------------------------------------------------------------------------
+  // TEST 7b: Board URL slug extraction
+  // ---------------------------------------------------------------------------
+  console.log('\nTest 7b: Board URLs resolve to the board slug, not to the URL scheme...');
+  const slugCases: Array<[string, string]> = [
+    ['https://boards-api.greenhouse.io/v1/boards/stabilityai/jobs?content=true', 'stabilityai'],
+    ['https://boards-api.greenhouse.io/v1/boards/voxel51/jobs', 'voxel51'],
+    ['https://boards.greenhouse.io/doctolib', 'doctolib'],
+    ['https://api.ashbyhq.com/posting-api/job-board/cursor?includeCompensation=true', 'cursor'],
+    ['https://jobs.ashbyhq.com/ramp', 'ramp'],
+    ['https://api.lever.co/v0/postings/twingate?mode=json', 'twingate'],
+    ['https://jobs.lever.co/swile', 'swile'],
+    ['  ACME  ', 'acme'],
+    ['acme', 'acme'],
+  ];
+  for (const [target, expected] of slugCases) {
+    assert.strictEqual(extractSlug(target), expected, `extractSlug(${JSON.stringify(target)}) must be ${expected}`);
+  }
+  const resolved = loadSourcesForBackfill();
+  const slugs = new Set(resolved.map((s) => `${s.type.toLowerCase()}:${s.target}`));
+  assert.ok(!resolved.some((s) => s.target.includes(':') || s.target.includes('/')), 'no board may resolve to a URL fragment as its slug');
+  for (const slug of ['stabilityai', 'snorkelai', 'voxel51', 'dataiku']) {
+    assert.ok(slugs.has(`greenhouse:${slug}`), `greenhouse board ${slug} must survive de-duplication as its own board`);
+  }
+  console.log(`  -> [PASS-LOCAL] URL targets resolve to slugs; ${resolved.length} backfill boards load with no scheme fragments.`);
 
   // ---------------------------------------------------------------------------
   // TEST 8: Subprocess Negative Control

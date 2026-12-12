@@ -221,7 +221,8 @@
     "name": "Cursor",
     "type": "ashby",
     "target": "cursor",
-    "enabled": true
+    "enabled": false,
+    "disabledReason": "board 404 on 2026-12-10 (checked directly, not a rate limit)"
   },
   {
     "id": "vanta",
@@ -767,7 +768,8 @@
     "name": "Udemy",
     "type": "greenhouse",
     "target": "udemy",
-    "enabled": true
+    "enabled": false,
+    "disabledReason": "board 404 on 2026-12-10 (checked directly, not a rate limit)"
   },
   {
     "id": "twitch",
@@ -968,7 +970,7 @@
   {
     "id": "axiom",
     "name": "Axiom",
-    "type": "ashby",
+    "type": "greenhouse",
     "target": "axiom",
     "enabled": true
   },
@@ -1005,7 +1007,8 @@
     "name": "Abnormal Security",
     "type": "greenhouse",
     "target": "abnormalsecurity",
-    "enabled": true
+    "enabled": false,
+    "disabledReason": "board 404 on 2026-12-10 (checked directly, not a rate limit)"
   },
   {
     "id": "huntress",
@@ -1404,7 +1407,8 @@
     "name": "Doctolib",
     "type": "greenhouse",
     "target": "doctolib",
-    "enabled": true
+    "enabled": false,
+    "disabledReason": "board 404 on 2026-12-10 (checked directly, not a rate limit)"
   },
   {
     "id": "emarketer",
@@ -1705,7 +1709,8 @@
     "name": "Noyo",
     "type": "ashby",
     "target": "noyo",
-    "enabled": true
+    "enabled": false,
+    "disabledReason": "board 404 on 2026-12-10 (checked directly, not a rate limit)"
   },
   {
     "id": "nubank",
@@ -1866,7 +1871,8 @@
     "name": "Sixt",
     "type": "greenhouse",
     "target": "sixt",
-    "enabled": true
+    "enabled": false,
+    "disabledReason": "board 404 on 2026-12-10 (checked directly, not a rate limit)"
   },
   {
     "id": "signoz",
@@ -1950,7 +1956,8 @@
     "name": "ThoughtWorks",
     "type": "greenhouse",
     "target": "thoughtworks",
-    "enabled": true
+    "enabled": false,
+    "disabledReason": "board 404 on 2026-12-10 (checked directly, not a rate limit)"
   },
   {
     "id": "tooploox",
@@ -2207,7 +2214,7 @@
   {
     "id": "comet",
     "name": "Comet",
-    "type": "greenhouse",
+    "type": "ashby",
     "target": "comet",
     "enabled": true
   },

@@ -1194,7 +1194,8 @@
     "name": "Abnormal Security",
     "type": "greenhouse",
     "target": "abnormalsecurity",
-    "enabled": true
+    "enabled": false,
+    "disabledReason": "board 404 on 2026-12-10 (checked directly, not a rate limit)"
   },
   {
     "id": "greenhouse-acquia",
@@ -140235,6 +140236,13 @@
     "name": "Kleva",
     "type": "workable",
     "target": "kleva-tech",
+    "enabled": true
+  },
+  {
+    "id": "ashby-comet",
+    "name": "Comet",
+    "type": "ashby",
+    "target": "comet",
     "enabled": true
   }
 ]
