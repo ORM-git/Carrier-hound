@@ -6,7 +6,7 @@ import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useR
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
-import { getLiveJobs, getLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
+import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
 import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
@@ -628,25 +628,31 @@ function JobsPageInner() {
       pendingJobIdRef.current = restoreId;
       setDetailLoading(true);
       setDetailStatus(null);
-      getLiveJobById(restoreId, isPro)
-        .then((job) => {
+      readLiveJobById(restoreId, isPro)
+        .then((result) => {
           if (attempt !== detailReadAttemptRef.current) return;
-          pendingJobIdRef.current = null;
           setDetailLoading(false);
-          if (job) {
-            if (job.isExpired || job.status === "expired" || job.status === "closed") {
+          if (result.status === "found") {
+            pendingJobIdRef.current = null;
+            if (result.job.isExpired || result.job.status === "expired" || result.job.status === "closed") {
               setDetailStatus("expired");
             }
-            setSelectedJob(job);
-          } else {
+            setSelectedJob(result.job);
+          } else if (result.status === "missing") {
+            // The server said there is no such job: this is the only answer that may clear the id.
+            pendingJobIdRef.current = null;
             setDetailStatus("not-found");
+          } else {
+            // Withheld, not absent. Keep the id so the reader does not lose their place, and do not claim the
+            // job is missing; whatever this state renders today, it is not a 404.
+            setDetailStatus(null);
           }
         })
         .catch(() => {
           if (attempt !== detailReadAttemptRef.current) return;
-          pendingJobIdRef.current = null;
           setDetailLoading(false);
-          setDetailStatus("not-found");
+          // A failed read is not an absent job either.
+          setDetailStatus(null);
         });
     }
 
@@ -840,25 +846,28 @@ function JobsPageInner() {
         } else {
           setDetailLoading(true);
           setDetailStatus(null);
-          getLiveJobById(qId, isPro)
-            .then((job) => {
+          readLiveJobById(qId, isPro)
+            .then((result) => {
               if (!popStillCurrent()) return;
-              pendingJobIdRef.current = null;
               setDetailLoading(false);
-              if (job) {
-                if (job.isExpired || job.status === "expired" || job.status === "closed") {
+              if (result.status === "found") {
+                pendingJobIdRef.current = null;
+                if (result.job.isExpired || result.job.status === "expired" || result.job.status === "closed") {
                   setDetailStatus("expired");
                 }
-                setSelectedJob(job);
-              } else {
+                setSelectedJob(result.job);
+              } else if (result.status === "missing") {
+                pendingJobIdRef.current = null;
                 setDetailStatus("not-found");
+              } else {
+                // Same rule on Back/Forward: a withheld read keeps the id and is never called missing.
+                setDetailStatus(null);
               }
             })
             .catch(() => {
               if (!popStillCurrent()) return;
-              pendingJobIdRef.current = null;
               setDetailLoading(false);
-              setDetailStatus("not-found");
+              setDetailStatus(null);
             });
         }
       } else {
