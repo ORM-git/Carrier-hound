@@ -1,4 +1,7 @@
 -- ============================================================================
+-- Rollback: drop function if exists public.job_category_counts(text, text);
+--           (the index this function reads through lives in 20261212d, with its own rollback)
+--
 -- Migration: the category list, counted by the database in one round trip (singular function)
 --
 -- 20261212a is already applied in production, so its body is not edited here: a migration that
@@ -6,7 +9,6 @@
 -- forward instead - it drops the plural job_category_counts, adds the partial index the aggregate
 -- reads through, and creates the singular job_category_counts.
 --
--- Run the CREATE INDEX CONCURRENTLY statement on its own, outside a transaction.
 -- ============================================================================
 
 drop function if exists public.jobs_category_counts(text, text);
@@ -14,10 +16,7 @@ drop function if exists public.jobs_category_counts(text, text);
 -- The index that makes the country-narrowed call index-only: 23 MB, partial to active rows, and the only
 -- thing this change adds to the write path (one more index to maintain per job insert or update).
 -- CREATE INDEX CONCURRENTLY cannot run inside a transaction block, so run this statement on its own.
-create index concurrently if not exists idx_jobs_active_country_category
-  on public.jobs (country_code, category)
-  include (source_type)
-  where (is_active and status = 'active');
+
 
 create or replace function public.job_category_counts(
   p_country_code text default null,
