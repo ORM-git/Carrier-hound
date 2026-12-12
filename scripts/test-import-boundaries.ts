@@ -60,6 +60,19 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 /**
+ * A literal specifier, quoted or not. A dynamic import is often written with
+ * backticks even when nothing is interpolated, so a plain StringLiteral check
+ * would let `import(`@/components/jobs/JobDetailView`)` walk straight past.
+ */
+function literalText(node: ts.Node | undefined): string | null {
+  if (!node) return null;
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+    return node.text;
+  }
+  return null;
+}
+
+/**
  * Every module specifier in the file that points at project code: static
  * imports, re-exports, dynamic import() and require().
  */
@@ -71,15 +84,15 @@ function moduleSpecifiersOf(file: string, source?: string): string[] {
 
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      const spec = node.moduleSpecifier;
-      if (spec && ts.isStringLiteral(spec)) specifiers.push(spec.text);
+      const literal = literalText(node.moduleSpecifier);
+      if (literal !== null) specifiers.push(literal);
     } else if (ts.isCallExpression(node)) {
       const isDynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
       const isRequire =
         ts.isIdentifier(node.expression) && node.expression.text === "require";
-      const first = node.arguments[0];
-      if ((isDynamicImport || isRequire) && first && ts.isStringLiteral(first)) {
-        specifiers.push(first.text);
+      if (isDynamicImport || isRequire) {
+        const literal = literalText(node.arguments[0]);
+        if (literal !== null) specifiers.push(literal);
       }
     }
     ts.forEachChild(node, visit);
@@ -212,6 +225,30 @@ function main() {
     pass("negative control: a relative import of the detail module is reported");
   } else {
     fail(`negative control: expected 1 relative violation, got ${caughtRelative.length}`);
+  }
+
+  // A dynamic import written with backticks and no interpolation is still a
+  // static path. Checking only quoted strings let this walk past the guard.
+  const templateFixture = path.resolve(SRC, "components/jobs/__boundary_fixture_template__.tsx");
+  const templateSource = [
+    "export const Fixture = import(`@/components/jobs/JobDetailView`);",
+  ].join("\n");
+  const caughtTemplate = detailImporters([{ file: templateFixture, source: templateSource }]);
+  if (caughtTemplate.length === 1) {
+    pass("negative control: a backtick dynamic import of the detail module is reported");
+  } else {
+    fail(`negative control: expected 1 backtick violation, got ${caughtTemplate.length}`);
+  }
+
+  const barrelFixture = path.resolve(SRC, "components/jobs/__boundary_fixture_barrel__.tsx");
+  const barrelSource = [
+    'export { default as JobDetailView } from "@/components/jobs/JobDetailView";',
+  ].join("\n");
+  const caughtBarrel = detailImporters([{ file: barrelFixture, source: barrelSource }]);
+  if (caughtBarrel.length === 1) {
+    pass("negative control: a re-export of the detail module is reported");
+  } else {
+    fail(`negative control: expected 1 barrel violation, got ${caughtBarrel.length}`);
   }
 
   console.log(`\nSUMMARY: ${passed} passed, ${failed} failed`);
