@@ -82,6 +82,18 @@ async function countByCategory(supabase: any): Promise<Record<string, number>> {
   return out;
 }
 
+/**
+ * A title as a CSV cell. Three things a raw title breaks: a quote ends the cell early, a newline ends the row, and a
+ * leading = + - or @ is a formula when the file is opened in a spreadsheet. The file exists to be audited by a person,
+ * so it is escaped for the reader rather than for a parser: quotes doubled, whitespace runs folded to one space, and a
+ * leading apostrophe on the formula characters, which Sheets and Excel both treat as text.
+ */
+function csvTitle(title: string | null | undefined): string {
+  const flat = String(title || "").replace(/\s+/g, " ").trim();
+  const safe = /^[=+\-@]/.test(flat) ? `'${flat}` : flat;
+  return safe.replace(/"/g, '""');
+}
+
 const pct = (n: number, d: number) => (d ? ((100 * n) / d).toFixed(2) : "0.00") + "%";
 
 async function main() {
@@ -150,7 +162,7 @@ async function main() {
       const g = groups.get(key) || { category: next, roleCategory, ids: [] };
       g.ids.push(String(row.id));
       groups.set(key, g);
-      if (APPLY) lines.push(`${row.id},other,${next},${next},"${String(row.title || "").replace(/"/g, '""')}"`);
+      if (APPLY) lines.push(`${row.id},other,${next},${next},"${csvTitle(row.title)}"`);
     }
 
     if (APPLY && lines.length) {
