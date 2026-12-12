@@ -5,7 +5,7 @@ import { MoreHorizontal, Ban, CheckCircle2, Share2, Flag } from "lucide-react";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { toast } from "react-toastify";
 import type { LiveJob } from "@/lib/jobs/service";
-import { getCanonicalJobUrl, getReportJobMailto } from "@/components/jobs/JobDetailView";
+import { getCanonicalJobUrl, getReportJobMailto } from "@/components/jobs/jobDetailLinks";
 
 export interface JobCardMenuProps {
   job: LiveJob;

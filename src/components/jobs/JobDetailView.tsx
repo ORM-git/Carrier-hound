@@ -21,7 +21,8 @@ import { barsHaveEvidence } from "@/lib/matcher/prefPartsEvidence";
 import { companySourceLabel } from "@/lib/company-profile/industryTags";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { jobDescriptionText } from "@/lib/jobs/descriptionText";
-import { getSiteUrl } from "@/lib/siteUrl";
+import { getCanonicalJobUrl, getReportJobMailto, VERIFIED_SUPPORT_EMAIL } from "@/components/jobs/jobDetailLinks";
+export { getCanonicalJobUrl, getReportJobMailto, VERIFIED_SUPPORT_EMAIL };
 import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import { useCookieNoticeHeight } from "@/components/CookieNotice";
@@ -61,27 +62,6 @@ import {
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
-
-export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
-
-export function getCanonicalJobUrl(jobId: string): string {
-  const base =
-    typeof window !== "undefined" && window.location.origin && window.location.origin !== "null"
-      ? window.location.origin
-      : getSiteUrl();
-  return `${base}/jobs?id=${encodeURIComponent(jobId)}`;
-}
-
-/** `locked`: the employer is hidden from this viewer, so it never goes into the link (support resolves it from the Job ID). */
-export function getReportJobMailto(job: { id: string; title: string; company?: string }, locked = false): string {
-  const canonicalUrl = getCanonicalJobUrl(job.id);
-  const subject = encodeURIComponent(`[Job Issue] ${job.title} (${job.id})`);
-  const company = locked ? "Locked" : job.company || "N/A";
-  const body = encodeURIComponent(
-    `Job ID: ${job.id}\nJob Title: ${job.title}\nCompany: ${company}\nURL: ${canonicalUrl}\n\nPlease describe the issue with this job posting:`
-  );
-  return `mailto:${VERIFIED_SUPPORT_EMAIL}?subject=${subject}&body=${body}`;
-}
 
 export function formatRelativeTime(dateStr?: string | null): string {
   // One renderer, and the future clamp with it: a posted_at in the future used to render as
