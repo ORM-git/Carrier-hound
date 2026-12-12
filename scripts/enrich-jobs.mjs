@@ -73,7 +73,16 @@ export function parseJsonLoose(text) {
   return null;
 }
 
-const SENIORITY = new Set(["intern", "entry", "junior", "mid", "senior", "lead", "principal", "director", "executive"]);
+// jobs_seniority_check allows exactly ('entry','mid','senior','staff','lead','director','unknown'). The model is
+// asked for a wider vocabulary, so two clear equivalents are mapped and anything with no equivalent is skipped with
+// a reason rather than written as a guess: "principal" sits between staff and director on the ladders we see, and a
+// wrong seniority is worse than an empty one for the same reason a wrong salary is.
+const SENIORITY_MAP = new Map([
+  ["entry", "entry"], ["intern", "entry"], ["junior", "entry"],
+  ["mid", "mid"], ["senior", "senior"], ["staff", "staff"], ["lead", "lead"],
+  ["director", "director"], ["executive", "director"],
+]);
+const SENIORITY = new Set(SENIORITY_MAP.keys());
 
 /**
  * Keep only what the text states. Returns the update payload plus what was skipped and why.
@@ -105,7 +114,7 @@ export function acceptedFields(payload, description) {
       else {
         out.update.salary_min = Math.round(min);
         out.update.salary_max = Math.round(max);
-        out.update.salary_currency = cur;
+        out.update.currency = cur;
       }
     }
   }
@@ -114,8 +123,8 @@ export function acceptedFields(payload, description) {
   if (se && typeof se === "object") {
     const level = norm(se.level);
     if (!evidenceOk(description, se.evidence)) out.skipped.push("seniority:no-evidence");
-    else if (!SENIORITY.has(level)) out.skipped.push("seniority:unmapped");
-    else out.update.seniority = level;
+    else if (!SENIORITY_MAP.has(level)) out.skipped.push("seniority:not-in-db-vocabulary");
+    else out.update.seniority = SENIORITY_MAP.get(level);
   }
 
   return out;
@@ -226,8 +235,23 @@ async function sb(path, init = {}) {
   return text ? JSON.parse(text) : null;
 }
 
+/**
+ * The column list this script reads. Checked against the table's own OpenAPI description before the first query, so a
+ * wrong column name fails as "jobs.salary_currency does not exist" rather than as a 400 in the middle of a run - which
+ * is how the first dispatch died, after the self test had passed, because pure functions cannot know a schema.
+ */
+const SELECT_COLUMNS = ["id", "title", "company", "location", "country_code", "salary_min", "salary_max", "currency", "seniority", "description"];
+
+export async function assertColumns(sbFetch, table, columns) {
+  const spec = await sbFetch("", { headers: { Accept: "application/openapi+json" } }).catch(() => null);
+  const props = spec?.definitions?.[table]?.properties || spec?.components?.schemas?.[table]?.properties;
+  if (!props) return { checked: false, missing: [] };
+  const missing = columns.filter((c) => !(c in props));
+  return { checked: true, missing };
+}
+
 async function loadRows({ scope, field, limit, afterId }) {
-  const select = "id,title,company,location,country_code,salary_min,salary_max,salary_currency,seniority,description";
+  const select = SELECT_COLUMNS.join(",");
   const filters = [
     "is_active=eq.true",
     "status=eq.active",
@@ -277,6 +301,14 @@ async function run() {
   const report = { scope, field, dryRun, model: MODEL, rowsSeen: 0, filled: 0, skipped: 0, failed: 0, alreadyTried: 0, tokens: { in: 0, out: 0 }, perKey: {}, skipReasons: {}, startedAt: new Date().toISOString() };
   const fs = await import("node:fs");
   const ledger = fs.createWriteStream(ledgerPath, { flags: "a" });
+
+  // Fail before a single model call is paid for if the table does not have the columns this script reads. The first
+  // dispatch died on a 400 halfway in because a wrong column name is invisible to a pure-function self test.
+  const cols = await assertColumns(sb, "jobs", SELECT_COLUMNS);
+  if (cols.checked && cols.missing.length) {
+    throw new Error(`jobs is missing column(s): ${cols.missing.join(", ")} - fix SELECT_COLUMNS before running`);
+  }
+  if (!cols.checked) console.log("Column preflight skipped: the OpenAPI description was not readable.");
 
   let cursor = args.after || null;
   let processed = 0;
@@ -380,7 +412,7 @@ function selfTest() {
   assert(p && p.salary.min === 1200000, "fenced json parsed");
 
   const acc = acceptedFields(p, "Compensation: 12-18 LPA depending on experience");
-  assert(acc.update.salary_min === 1200000 && acc.update.salary_currency === "INR", "stated salary accepted");
+  assert(acc.update.salary_min === 1200000 && acc.update.currency === "INR", "stated salary accepted under the column the table actually has");
 
   const bad = acceptedFields({ salary: { min: 900000, max: 1200000, currency: "INR", period: "year", evidence: "competitive" } }, "We pay competitively");
   assert(Object.keys(bad.update).length === 0, "salary with no evidence dropped");
@@ -393,6 +425,21 @@ function selfTest() {
 
   const senBad = acceptedFields({ seniority: { level: "senior", evidence: "5+ years" } }, "You are a rockstar");
   assert(Object.keys(senBad.update).length === 0, "seniority without evidence dropped");
+
+  // jobs_seniority_check allows ('entry','mid','senior','staff','lead','director','unknown') and nothing else, so a
+  // value outside it would fail the write after the model had been paid for. Clear equivalents are mapped, and
+  // "principal" is skipped with a reason rather than guessed onto staff or director.
+  const DBC = new Set(["entry", "mid", "senior", "staff", "lead", "director", "unknown"]);
+  for (const [level, expected] of [["intern", "entry"], ["junior", "entry"], ["mid", "mid"], ["senior", "senior"], ["staff", "staff"], ["lead", "lead"], ["director", "director"], ["executive", "director"]]) {
+    const got = acceptedFields({ seniority: { level, evidence: "5+ years" } }, "You have 5+ years of experience");
+    assert(got.update.seniority === expected, `${level} maps to ${expected} (got ${got.update.seniority})`);
+    assert(DBC.has(got.update.seniority), `${level} maps inside the check constraint`);
+  }
+  const principal = acceptedFields({ seniority: { level: "principal", evidence: "5+ years" } }, "You have 5+ years of experience");
+  assert(Object.keys(principal.update).length === 0 && principal.skipped.includes("seniority:not-in-db-vocabulary"),
+    "a level with no DB equivalent is skipped with a reason, not guessed");
+  assert(SELECT_COLUMNS.includes("currency") && !SELECT_COLUMNS.includes("salary_currency"),
+    "the select reads the column the table has");
   const senUnmapped = acceptedFields({ seniority: { level: "ninja", evidence: "ninja" } }, "We want a ninja");
   assert(Object.keys(senUnmapped.update).length === 0, "unmapped seniority dropped");
 
