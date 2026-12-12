@@ -30,6 +30,18 @@ export function extractZohoRows(html: string): any[] | null {
 }
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
+/**
+ * A Date_Opened more than a day ahead of the fetch is a placeholder or a scheduled opening, not a posting
+ * time: newest-sort would pin the row to the top of the guest feed until that date arrives. Keep the fetch
+ * time (the row's first seen) instead. A date in the past, midnight or not, is returned unchanged.
+ */
+export function clampFutureDate(iso: string | null, firstSeenIso: string): string | null {
+  if (!iso) return iso;
+  const posted = Date.parse(iso);
+  if (Number.isNaN(posted)) return iso;
+  return posted > Date.parse(firstSeenIso) + 24 * 60 * 60 * 1000 ? firstSeenIso : iso;
+}
+
 export class ZohoRecruitAdapter implements SourceAdapter {
   readonly type = 'zoho_recruit';
 
@@ -77,7 +89,7 @@ export class ZohoRecruitAdapter implements SourceAdapter {
         currency: null as any,
         salary_period: null as any,
         category: source.category || detectCategory(title, []), // Industry (e.g. Automotive) is not a department; not used
-        posted_at: normalizeDate(j.Date_Opened),
+        posted_at: clampFutureDate(normalizeDate(j.Date_Opened), nowIso),
         discovered_at: nowIso,
         last_seen_at: nowIso,
         verified: true,
