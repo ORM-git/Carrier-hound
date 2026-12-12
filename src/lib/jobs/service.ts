@@ -943,6 +943,20 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             bodyUnreadable = true;
           }
         }
+        if (res.status === 503) {
+          // Still degraded after one retry: the route really is down. Answer the degraded state directly instead
+          // of dropping to the public-preview fallback - a narrower, staler feed served silently is worse than an
+          // honest "try again", and the page's own Retry is the recovery.
+          await res.json().catch(() => ({}));
+          return {
+            jobs: [],
+            totalCount: null,
+            nextCursor: null,
+            hasNextPage: false,
+            isDegraded: true,
+            error: "degraded",
+          };
+        }
       }
       if (res.status === 403) {
         return {
