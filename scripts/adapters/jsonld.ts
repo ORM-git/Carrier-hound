@@ -134,7 +134,7 @@ export class JsonLdAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: detectJobType(title, empType),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(str(p.description), 4000),
+        description: cleanAndTruncateDescription(str(p.description)),
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,

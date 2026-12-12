@@ -62,7 +62,7 @@ export class WorkableAdapter implements SourceAdapter {
         const location = locParts.length > 0 ? cleanText(locParts.join(', ')) : 'Unspecified';
         const remote = Boolean(j.telecommuting) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type);
-        const description = cleanAndTruncateDescription(j.description, 4000);
+        const description = cleanAndTruncateDescription(j.description);
         // published_on / created_at are what the live widget endpoint actually returns; without them every
         // Workable row stored posted_at null and sorted to the bottom of the feed (found 11 Dec 2026 on 64 boards).
         const postedAt = normalizeDate(j.publishedOn || j.published || j.published_on || j.created_at);

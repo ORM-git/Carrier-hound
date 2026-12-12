@@ -51,10 +51,12 @@ export function cleanText(input: string | null | undefined, maxLength?: number):
 }
 
 /**
- * Strips HTML, scripts, and extra whitespace, strictly capping at maxChars (default 4000).
- * Prevents bloated database storage for 100k jobs scale.
+ * Strips HTML, scripts, and extra whitespace, strictly capping at maxChars (default 8000).
+ * The cap is a storage decision, not a parsing one: at 4,000 the live greenhouse board stored exactly half of an
+ * 8,004-character posting (measured 2026-12-12), and the requirements section - where skills live - was the half lost.
+ * Callers that want a shorter snippet (list-only sources) still pass their own maxChars.
  */
-export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = 4000): string | null {
+export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = 8000): string | null {
   if (!raw || !raw.trim()) return null;
   // Remove script and style tags completely
   let text = raw.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');

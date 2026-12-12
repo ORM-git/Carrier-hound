@@ -298,7 +298,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
           sec.qualifications?.text,
           sec.additionalInformation?.text,
         ].filter(Boolean).join('\n\n');
-        description = sectionsText ? cleanAndTruncateDescription(sectionsText, 4000) : `${title} at ${companyName}`;
+        description = sectionsText ? cleanAndTruncateDescription(sectionsText) : `${title} at ${companyName}`;
       } else {
         description = `${title} at ${companyName}`;
       }

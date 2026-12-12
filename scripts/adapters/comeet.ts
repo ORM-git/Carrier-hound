@@ -90,7 +90,7 @@ export class ComeetAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: detectJobType(title, p.employment_type || ''),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(rawDesc, 4000),
+        description: cleanAndTruncateDescription(rawDesc),
         apply_url: url,
         source_url: url,
         salary_text: null,

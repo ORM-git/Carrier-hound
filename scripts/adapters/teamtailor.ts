@@ -72,7 +72,7 @@ export class TeamtailorAdapter implements SourceAdapter {
         const location = locParts.length > 0 ? cleanText(locParts.join(', ')) : 'Unspecified';
         const remote = status.toLowerCase() === 'remote' || detectRemote(title, location);
         const jobType = detectJobType(title);
-        const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const description = cleanAndTruncateDescription(rawDesc);
         const postedAt = normalizeDate(pubDate);
         const category = source.category || detectCategory(title, [department]);
         const seniority = detectSeniority(title);

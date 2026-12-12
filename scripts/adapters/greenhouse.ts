@@ -71,7 +71,7 @@ export class GreenhouseAdapter implements SourceAdapter {
         const location = cleanText(j.location?.name || 'Unspecified');
         const remote = detectRemote(title, location);
         const jobType = detectJobType(title);
-        const description = cleanAndTruncateDescription(j.content, 4000);
+        const description = cleanAndTruncateDescription(j.content);
 
         // Structured pay transparency extraction
         let salaryText: string | null = null;

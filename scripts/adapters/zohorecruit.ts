@@ -80,7 +80,7 @@ export class ZohoRecruitAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, j.Job_Type),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(j.Job_Description, 4000),
+        description: cleanAndTruncateDescription(j.Job_Description),
         apply_url: url,
         source_url: url,
         salary_text: null,

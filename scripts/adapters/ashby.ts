@@ -135,7 +135,7 @@ export class AshbyAdapter implements SourceAdapter {
 
         const jobType = detectJobType(title);
         const rawDesc = j.descriptionPlain || stripHtml(j.descriptionHtml);
-        const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const description = cleanAndTruncateDescription(rawDesc);
 
         // Structured compensation extraction
         let salaryText: string | null = null;

@@ -179,9 +179,13 @@ const PERSONIO_FIXTURE = `<?xml version="1.0" encoding="UTF-8"?>
   </position>
 </workzag-jobs>`;
 
+// Every URL the mocked fetch was asked for, so a test can assert what the adapter actually requested.
+const requestedUrls: string[] = [];
+
 function setupMockFetch() {
   globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+    requestedUrls.push(urlStr);
 
     if (urlStr.endsWith('/robots.txt')) {
       return new Response('User-agent: *\nAllow: /\n', {
