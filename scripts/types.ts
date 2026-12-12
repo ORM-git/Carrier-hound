@@ -123,6 +123,8 @@ export interface IngestionRunSummary {
   writeErrorBudgetExceeded?: boolean;
   /** Failed writes recorded inside the budget: the source kept ingesting and the shard still succeeds. */
   toleratedWriteErrors?: number;
+  /** Set when the run stopped early for a budget: 'time-budget'. An incomplete run never expires jobs. */
+  deferredReason?: string;
   totalWarnings?: number;
   totalDuplicateSkipped?: number;
   sources: SourceStats[];

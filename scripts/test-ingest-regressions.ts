@@ -14,6 +14,8 @@ import {
   isFullRunForExpiry,
   shouldFailShard,
   writeErrorBudget,
+  budgetExhausted,
+  coverageWithDeferredReason,
   updateExistingJobs,
   ABSOLUTE_MAX_SOURCE_TIMEOUT_MS,
   DEFAULT_SOURCE_TIMEOUT_MS,
@@ -416,6 +418,23 @@ async function runRegressionTests() {
   );
   assert(firstErr === 'canceling statement due to statement timeout', 'First write error message is returned for logging (not swallowed)');
   assert(descUpserts.sort().join(',') === 'flaky,good', 'Descriptions are written only for successfully updated rows');
+
+  // Time budget: a runaway guard at a source boundary (see ingest.ts BUDGET_MINUTES). 80 minutes is the default,
+  // and the predicate must not fire one millisecond early - a budget that cuts a healthy run is worse than none.
+  assert(budgetExhausted(79 * 60_000, 0, 80) === false, 'Budget at 79 minutes does not stop the run');
+  assert(budgetExhausted(80 * 60_000, 0, 80) === true, 'Budget at 80 minutes stops the run');
+  assert(budgetExhausted(60_000, 0, 0.0166) === true, 'A sub-minute budget is honoured, not rounded away');
+
+  // A deferred run records why, inside the coverage jsonb, with no schema change.
+  const coverageWithReason = coverageWithDeferredReason({ cycle_id: 'c1', shard_id: 1 }, 'time-budget');
+  assert(
+    coverageWithReason.deferred_reason === 'time-budget' && coverageWithReason.cycle_id === 'c1',
+    'Deferral reason lands in the coverage payload beside the cycle fields it already carries',
+  );
+  assert(
+    !('deferred_reason' in coverageWithDeferredReason({ cycle_id: 'c1' })),
+    'A run that was not deferred carries no deferral key at all',
+  );
 
   // Shard exit decision: warnings alone never fail a shard, and neither does a failed row inside
   // the budget; only a source crossing its budget fails the shard.
