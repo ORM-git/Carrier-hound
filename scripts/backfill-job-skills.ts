@@ -76,6 +76,9 @@ async function main() {
   let emptyText = 0;
   let noMatch = 0;
   let lastId: string | null = null;
+  // The keyset cursor must follow the last row PROCESSED, not the last row read: when --limit stops us mid-batch the
+  // rest of that batch has not been looked at, and advancing past it would skip those rows on the next run.
+  let lastProcessedId: string | null = null;
 
   for (;;) {
     let q = supabase
@@ -108,6 +111,7 @@ async function main() {
     for (const d of descs || []) if (d?.description_text) descByJob.set(String(d.job_id), String(d.description_text));
 
     for (const row of rows) {
+      lastProcessedId = String(row.id);
       scanned++;
       const text = descByJob.get(String(row.id)) || row.description || "";
       if (!text.trim()) {
@@ -130,7 +134,7 @@ async function main() {
       if (scanned >= LIMIT) break;
     }
 
-    lastId = String(rows[rows.length - 1].id);
+    lastId = lastProcessedId;
     console.log(`  scanned ${scanned}: filled ${filled}, no text ${emptyText}, no match ${noMatch}`);
     if (scanned >= LIMIT) break;
   }
