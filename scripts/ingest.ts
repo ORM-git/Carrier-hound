@@ -1356,6 +1356,8 @@ export async function recordIngestRun(
       totalShards: TOTAL_SHARDS,
       isScheduledRun: opts.isScheduledRun,
       coveredShards: COVERED_SHARDS,
+      // The fire's own start, so the cycle's completion estimate is anchored to a time the record can show.
+      shardStartedAt: summary.startedAt,
     });
     const runRecord: Record<string, any> = {
       started_at: summary.startedAt,
