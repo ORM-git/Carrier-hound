@@ -460,6 +460,9 @@ function JobsPageInner() {
   // never a stale hardcoded list).
   const [suggestedSearches, setSuggestedSearches] = useState<SavedFilterPreset[] | null>(null);
   const [trackedApplications, setTrackedApplications] = useState<TrackedApplication[]>([]);
+  // Whether the tracker read failed. An empty Applied tab because nothing was read is not the same answer as an
+  // empty one because the user has applied to nothing, and telling them the latter invites a second application.
+  const [trackerDegraded, setTrackerDegraded] = useState(false);
   const [resolvedJobsMap, setResolvedJobsMap] = useState<Record<string, LiveJob>>({});
   const [savedJobIds, setSavedJobIds] = useState<string[]>([]);
   const [_appliedJobIds, setAppliedJobIds] = useState<string[]>([]);
@@ -920,6 +923,9 @@ function JobsPageInner() {
         if (cancelled) return;
         const u = authResult.status === "fulfilled" ? authResult.value : null;
         const cp = candidateResult.status === "fulfilled" ? candidateResult.value : null;
+        // A rejected profile read is not "this user has no resume": it is a question that went unanswered. Setting
+        // the resume state to none there re-ranks the whole feed as if the reader had no resume, silently.
+        const profileReadFailed = candidateResult.status === "rejected";
         hasUser = Boolean(u);
         if (!cancelled) setSessionResolved(true);
 
@@ -940,8 +946,10 @@ function JobsPageInner() {
 
         setUser(u);
         setAccessContextReady(true);
-        setCandidate(cp && cp.confirmedAt ? cp : null);
-        setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
+        if (!profileReadFailed) {
+          setCandidate(cp && cp.confirmedAt ? cp : null);
+          setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
+        }
         if (u) setPreferences(prefs);
 
         const proRes = await proRead;
@@ -952,6 +960,7 @@ function JobsPageInner() {
         const trackerResult = await trackerRead;
         if (cancelled) return;
         const apps = trackerResult.apps;
+        setTrackerDegraded(Boolean(trackerResult.degraded));
         setTrackedApplications(apps);
         const savedApps = apps.filter((a) => a.stage === "saved");
         setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
@@ -3051,8 +3060,10 @@ function JobsPageInner() {
                             ? "No saved jobs yet"
                             : "No saved jobs match your active filters"
                           : activeTab === "applied"
-                          ? appliedCount === 0
-                            ? "No tracked applications yet"
+                          ? trackerDegraded
+                            ? "Couldn't load your applications"
+                            : appliedCount === 0
+                              ? "No tracked applications yet"
                             : "No applied jobs match your active filters"
                           : hasActiveFilters
                           ? "No positions match your active filters"
