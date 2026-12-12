@@ -54,12 +54,27 @@ const output = runTsc();
 const lines = output.split("\n");
 const errors = [];
 const ERROR_LINE = /^(.+?)\((\d+),(\d+)\): error (TS\d+): (.*)$/;
+/**
+ * tsc puts absolute paths inside some messages ("Cannot find module '/tmp/ch/node_modules/x'"), and the prefix
+ * differs on every checkout. Hashing the message as written makes a pre-existing error look new on any machine but
+ * the one that captured the baseline, which would block every PR from a different clone. Normalise the directory
+ * part of any absolute path to a placeholder and keep the last segment, so the key is about the error and still
+ * separates two different modules.
+ */
+function normaliseMessage(message) {
+  return message
+    .replace(/(?:[A-Za-z]:)?(?:[\\/][^\s"'`()]+)+/g, (match) => `<path>/${match.split(/[\\/]/).pop()}`)
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 for (const line of lines) {
   const m = line.match(ERROR_LINE);
   if (!m) continue;
   const [, file, , , code, message] = m;
-  const key = `${file}|${code}|${createHash("sha256").update(message.trim()).digest("hex").slice(0, 12)}`;
-  errors.push({ key, file, code, message: message.trim() });
+  const normalised = normaliseMessage(message);
+  const key = `${file}|${code}|${createHash("sha256").update(normalised).digest("hex").slice(0, 12)}`;
+  errors.push({ key, file, code, message: message.trim(), normalised });
 }
 
 if (errors.length === 0 && !/error TS\d+/.test(output) && output.trim().length > 0 && !/^$/.test(output.trim())) {

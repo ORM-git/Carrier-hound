@@ -106,7 +106,7 @@
       "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
     },
     {
-      "key": "scripts/merge-coverage.ts|TS7016|99d2e76cd333#1",
+      "key": "scripts/merge-coverage.ts|TS7016|58b215cde44c#1",
       "file": "scripts/merge-coverage.ts",
       "code": "TS7016",
       "message": "Could not find a declaration file for module 'istanbul-lib-coverage'. '/tmp/ch/node_modules/istanbul-lib-coverage/index.js' implicitly has an 'any' type."
@@ -1018,7 +1018,7 @@
       "message": "Type '{ id: string; title: string; company: string; location: string; date: string; salary: string; category: string; remote: true; directSource: true; applyUrl: string; }' is missing the following properties from type 'Job': country, type"
     },
     {
-      "key": "scripts/test-incremental-ingestion.ts|TS2724|37522133e48e#1",
+      "key": "scripts/test-incremental-ingestion.ts|TS2724|0612424b8cdb#1",
       "file": "scripts/test-incremental-ingestion.ts",
       "code": "TS2724",
       "message": "'\"./board-ingest\"' has no exported member named 'NormalizedJob'. Did you mean 'normalizeAtsJob'?"
