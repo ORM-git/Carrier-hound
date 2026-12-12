@@ -267,7 +267,16 @@ export async function saveConfirmedCandidateProfile(profile: CandidateProfile): 
 
   saveCandidateProfileLocally(updatedProfile, true, user?.id);
 
-  if (user) {
+  // A save with no session used to fall through this whole block and resolve as if it had written the row: the
+  // profile was in localStorage only, the page looked empty on the next load, and nothing said why. A save that
+  // cannot reach the server is a failure, not a no-op.
+  if (!user) {
+    throw new Error(
+      "Your session expired before your resume could be saved. Sign in again and press Confirm & save."
+    );
+  }
+
+  {
     const payload: any = {
       user_id: user.id,
       name: updatedProfile.name,
@@ -299,8 +308,85 @@ export async function saveConfirmedCandidateProfile(profile: CandidateProfile): 
 
     if (error) {
       log.error("Failed to sync candidate profile to Supabase:", { error: error });
-      throw new Error(`Failed to save candidate profile to database: ${error.message}`);
+      // Owner report 11 Dec: the browser write failed for a signed-in user and the only trace was this
+      // log line, so the page went back to its empty state with the file already in storage and no error
+      // on screen. Retry once through the server route, which writes with the service role from the
+      // verified session: a policy or column the deployed schema does not carry can no longer swallow the
+      // save, and when the route also fails its message is the one the user is shown.
+      const serverError = await saveCandidateProfileViaServer(
+        payload,
+        session?.access_token
+      );
+      if (serverError) {
+        throw new Error(serverError);
+      }
     }
+  }
+}
+
+/**
+ * Server-side fallback for the confirmed-profile write.
+ *
+ * The browser upsert runs under the caller's own JWT and RLS. When that fails, this posts the same row to
+ * /api/resume/profile, which re-reads the session server-side and writes with the service role. Returns null
+ * on success, or the message to show the user on failure.
+ */
+async function saveCandidateProfileViaServer(
+  payload: Record<string, unknown>,
+  accessToken?: string
+): Promise<string | null> {
+  if (!accessToken) {
+    return "Your session expired before your resume could be saved. Sign in again and press Confirm & save.";
+  }
+  try {
+    const res = await fetch("/api/resume/profile", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ profile: payload }),
+    });
+    if (res.ok) return null;
+    let message = "";
+    try {
+      const body = await res.json();
+      message = typeof body?.error === "string" ? body.error : "";
+    } catch {
+      message = "";
+    }
+    return message || `Your resume could not be saved (HTTP ${res.status}).`;
+  } catch (err: any) {
+    return err?.message
+      ? `Your resume could not be saved: ${err.message}`
+      : "Your resume could not be saved. Check your connection and try again.";
+  }
+}
+
+/**
+ * Newest resume file already in the private bucket for this user, or null.
+ *
+ * Upload writes the bytes before any profile row exists, so a user whose save failed has a file and no row.
+ * The page uses this to tell those two states apart instead of painting the empty card over a stored resume.
+ * Never throws: a storage read failure means "unknown", which reads as no file.
+ */
+export async function getLatestResumeFile(userId?: string): Promise<string | null> {
+  try {
+    const supabase = createClient();
+    let resolvedUserId = userId;
+    if (!resolvedUserId) {
+      const { data: { session } } = await supabase.auth.getSession();
+      resolvedUserId = session?.user?.id;
+    }
+    if (!resolvedUserId) return null;
+    const { data, error } = await supabase.storage
+      .from(RESUME_STORAGE_BUCKET)
+      .list(resolvedUserId, { limit: 1, sortBy: { column: "created_at", order: "desc" } });
+    if (error || !Array.isArray(data) || data.length === 0) return null;
+    const newest = data[0];
+    return newest?.name ? `${resolvedUserId}/${newest.name}` : null;
+  } catch {
+    return null;
   }
 }
 

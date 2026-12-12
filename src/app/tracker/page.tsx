@@ -291,7 +291,7 @@ export default function TrackerPage() {
 
   if (isLoading || (!isPro && !isProDefinitive)) {
     return (
-      <LoggedInAppShell pageLabel="TRACKER" user={user} isPro={isPro}>
+      <LoggedInAppShell pageLabel="TRACKER" user={user} isPro={isProDefinitive ? isPro : undefined}>
         <div className="max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
           <div className="h-8 w-64 bg-[#E2E8F0] animate-pulse rounded-full" />
           <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">

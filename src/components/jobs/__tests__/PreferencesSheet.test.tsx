@@ -44,8 +44,14 @@ function setup(over: Partial<UserPreferences> = {}, onSave = vi.fn(async () => {
   const utils = render(<PreferencesSheet isOpen ownerId="user-a" onClose={onClose} committed={prefs} onSave={onSave} />);
   return { ...utils, onClose, onSave, prefs };
 }
-const GROUP_TITLES: Record<string, string> = { Basic: "Basic Job Criteria", Compensation: "Compensation & Sponsorship", Interests: "Areas of Interests", Company: "Company Insights" };
-const openGroup = (name: string) => fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${(GROUP_TITLES[name] ?? name).replace(/[&]/g, "\\$&")}`) }));
+const GROUP_TITLES: Record<string, string> = { Basic: "Basic Job Criteria", Compensation: "Salary and work authorization", Interests: "Areas of Interests", Company: "Company Insights" };
+// Every section starts open (owner, 12 Dec), so this taps a heading only when it is actually closed; a blind
+// click would close the section the caller is about to use.
+const openGroup = (name: string) => {
+  const button = screen.getByRole("button", { name: new RegExp(`^${(GROUP_TITLES[name] ?? name).replace(/[&]/g, "\\$&")}`) });
+  if (button.getAttribute("aria-expanded") === "false") fireEvent.click(button);
+  return button;
+};
 const update = () => fireEvent.click(screen.getByRole("button", { name: /^(Update|Saving…)$/ }));
 const lastSaved = (onSave: any): UserPreferences => onSave.mock.calls.at(-1)[0];
 
@@ -211,7 +217,15 @@ describe("PreferencesSheet", () => {
     const skillsOn = { advancedPreferencesAvailable: true } as any;
     const ready = () => !screen.queryByText(/Saved, but not applied to your feed yet\. Jobs with no skill data/);
     let calls = 0;
-    vi.stubGlobal("fetch", vi.fn(() => (++calls === 1 ? Promise.resolve({ ok: true, json: async () => ({ excludedSkillsFilter: true, preferredSkillsRanking: false }) }) : Promise.reject(new Error("x")))));
+    // Every section is open by default now (owner, 12 Dec), so the skill-suggestions fetch fires alongside the
+    // capabilities one on the first open. Answer by endpoint rather than by call order: the capability answers
+    // are what this test is about, and counting calls made the two requests compete for the same slot.
+    vi.stubGlobal("fetch", vi.fn((url: any) => {
+      if (String(url).includes("skill-suggestions")) return Promise.resolve({ ok: true, json: async () => ({ skills: [] }) });
+      return ++calls === 1
+        ? Promise.resolve({ ok: true, json: async () => ({ excludedSkillsFilter: true, preferredSkillsRanking: false }) })
+        : Promise.reject(new Error("x"));
+    }));
     const props = { ownerId: "user-a", onClose: vi.fn(), committed: committed(skillsOn), onSave: vi.fn(async () => {}) };
     const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     const { rerender } = render(<PreferencesSheet isOpen {...props} />);
@@ -319,13 +333,20 @@ describe("PreferencesSheet", () => {
     expect(pill.className).toContain("py-[3px]");
   });
 
-  it("collapsed cards use the four reference headings with one-line truncated descriptors; no Update-saves line is visible", () => {
+  it("every section starts open (owner, 12 Dec) and shows its collapsed descriptor only once closed", () => {
     setup({});
-    for (const [id, title, sub] of [["basic", "Basic Job Criteria", "Job Function / Job Type / Work Model..."], ["compensation", "Compensation & Sponsorship", "Annual Salary / H1B Sponsorship"], ["interests", "Areas of Interests", "Industry / Skill / Role(IC/Manager)..."], ["company", "Company Insights", "Company Search / Exclude Staffing Agency..."]]) {
-      expect(screen.getByRole("button", { name: new RegExp(`^${title.replace("&", "\\&")}`) })).toBeTruthy();
+    for (const [id, title, sub] of [["basic", "Basic Job Criteria", "Job Function / Job Type / Work Model..."], ["compensation", "Salary and work authorization", "Minimum salary / work authorization"], ["interests", "Areas of Interests", "Industry / Skill / Role(IC/Manager)..."], ["company", "Company Insights", "Company Search / Exclude Staffing Agency..."]]) {
+      const heading = screen.getByRole("button", { name: new RegExp(`^${title.replace("&", "\\&")}`) });
+      expect(heading.getAttribute("aria-expanded"), `${id} starts open`).toBe("true");
+      // No descriptor while open: the summary is an affordance for a closed section, not a subtitle.
+      expect(screen.queryByTestId(`pref-group-sub-${id}`)).toBeNull();
+      fireEvent.click(heading);
+      expect(heading.getAttribute("aria-expanded"), `${id} closes on tap`).toBe("false");
       const el = screen.getByTestId(`pref-group-sub-${id}`);
       expect(el.textContent).toBe(sub);
       expect(el.className).toContain("truncate");
+      fireEvent.click(heading);
+      expect(heading.getAttribute("aria-expanded"), `${id} reopens on tap`).toBe("true");
     }
     expect(screen.getByText(/Update saves these/).className).toContain("sr-only");
   });

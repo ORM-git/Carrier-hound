@@ -5,7 +5,8 @@ import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { RECOMMENDED_DEADLINE_ENV, resolveResponseDeadlineMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
-import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
+import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
@@ -27,6 +28,7 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
+import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -36,7 +38,9 @@ import { withRecommendedGuestCache } from "@/lib/cache/recommendedGuestSharedCac
 import { createGuestRankedListStore, guestRankedListKey } from "@/lib/jobs/guestRankedListCache";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
-import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, normalizeUserCountries, savedCountriesOrClause } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, normalizeUserCountries, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
+import { mergePoolArms } from "@/lib/jobs/poolArms";
+import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { applyExperienceLevelQuery, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
@@ -44,6 +48,7 @@ import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
+import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
@@ -55,6 +60,12 @@ const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 export const runtime = "edge";
 
 const RECOMMENDED_POOL_SIZE = 1000;
+
+/** Largest possible uuid: the starting anchor for the null-posted segment, so `id.lt` covers every row in it. */
+const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+
+/** Cards a signed-in feed may serve past its matches, the same budget the browser tail used. */
+const FEED_TAIL_CARD_BUDGET = 200;
 /**
  * Owner, 11 Dec: how long the degraded page waits for its one cheap read. It runs after a budget has already been
  * spent, so it gets a hard cap of its own - a fallback that can hang is not a fallback.
@@ -236,17 +247,21 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const queryCountry = searchParams.get("country") || "";
     const queryCountryCode = searchParams.get("countryCode") || searchParams.get("country_code") || "";
 
+    // An explicit clear ("all"/"any", what the filter bar sends when a saved chip is removed) beats the saved
+    // row: without this the saved country or job type came straight back and the chip could not be dismissed.
+    const countryCleared = isExplicitClear(queryCountryCode);
+    const employmentCleared = isExplicitClear(queryEmployment);
     const answers: OnboardingAnswers = {
       roles: queryRoles ? queryRoles.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.roles || []),
       experienceLevel: queryExperience ? queryExperience.trim() : (dbAnswers.experienceLevel || null),
       remotePreference: queryRemote ? queryRemote.trim() : (dbAnswers.remotePreference || null),
-      locations: queryLocations ? queryLocations.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.locations || []),
-      employmentTypes: queryEmployment ? queryEmployment.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.employmentTypes || []),
+      locations: countryCleared ? [] : (queryLocations ? queryLocations.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.locations || [])),
+      employmentTypes: employmentCleared ? [] : (queryEmployment ? queryEmployment.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.employmentTypes || [])),
       categories: dbAnswers.categories || [],
       minSalary: queryMinSalary ? Number(queryMinSalary) : (dbAnswers.minSalary ?? null),
       salaryCurrency: querySalaryCurrency || dbAnswers.salaryCurrency || "USD",
-      country: queryCountry || dbAnswers.country || null,
-      countryCode: queryCountryCode || dbAnswers.countryCode || null,
+      country: countryCleared ? null : (queryCountry || dbAnswers.country || null),
+      countryCode: countryCleared ? null : (queryCountryCode || dbAnswers.countryCode || null),
       resumeProfile: dbAnswers.resumeProfile ?? null,
       preferredSkills: dbAnswers.preferredSkills ?? [],
     };
@@ -257,6 +272,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // preferences (experienceLevel, remotePreference, countryCode, locations) arrive under their own
     // names and only rank; they never activate a hard filter.
     const categoryParam = searchParams.get("category") || "";
+    // The UI sends slugified DISPLAY names ("marketing-and-growth" for "Marketing & Growth"); the taxonomy slug is
+    // "marketing". Resolve by slug, name and alias before any query is built, and answer an unrecognised value with an
+    // explicit 400 instead of a wildcard ILIKE that quietly returns nothing (owner, 11 Dec).
+    const categoryResolution = resolveCategoryParam(sanitizeSearchQuery(categoryParam));
+    if (categoryResolution.kind === "unknown") {
+      return respond({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: null }, { status: 400 });
+    }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const countryCodeParam = searchParams.get("country_code") || "";
     const locationParam = searchParams.get("location") || "";
@@ -289,6 +311,22 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
     const excludedSkillKeys =
       hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
+    // Industry include/exclude: real companies.category ids, decided in the database by jobs_matching_industry_filter
+    // BEFORE paging. This route used to ignore the params the client already sends for the For-you tab, so the saved
+    // industry filter was silently decorative on the tab most readers land on (owner report, 12 Dec). Same contract as
+    // /api/jobs/search: a malformed param is a 400, and an unready flag ignores the filter rather than failing the feed.
+    const industryParse = parseIndustryParams(searchParams);
+    if (!industryParse.ok) {
+      return respond({ error: "Invalid industries", jobs: [], totalCount: 0 }, { status: 400 });
+    }
+    const industryReady = hasServiceKey && industryFilterRpcReady(getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv));
+    const industryInclude = industryReady ? industryParse.include : [];
+    const industryExclude = industryReady ? industryParse.exclude : [];
+    const industryActive = industryInclude.length > 0 || industryExclude.length > 0;
+    // Two relation RPCs cannot be combined: industry together with excluded skills fails closed (retryable).
+    if (industryActive && excludedSkillKeys.length > 0) {
+      return respond({ error: "Filters unavailable", jobs: [], totalCount: null, degraded: true }, { status: 503 });
+    }
     // Owner 9 Dec preference exclusions: same contract as search (SQL filters before paging, unknown/unclear rows stay
     // visible, flag OFF ignores the params, service key required since jobs_public lacks the columns).
     const prefExclusionsRaw =
@@ -305,16 +343,28 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // FEED_NO_COUNT: no count is requested at all, and totalCount is answered as null rather than 0.
     const feedNoCount = feedNoCountEnabled();
     const pageFrom = (page - 1) * pageSize;
+    // Owner, 11 Dec: a deep page must not walk everything above it. With a cursor the db-paged feed reads the rows
+    // after that anchor instead of OFFSETting into the list: same (posted_at DESC, id DESC) order, same rows, but the
+    // cost stops growing with depth. The page param stays for a first request and for any caller without a cursor.
+    const dbCursor = dbPaging ? parseFeedTailCursor(searchParams.get("cursor")) : null;
     // Unfiltered For You with the same flag: the ranked pool (top ~RECOMMENDED_POOL_SIZE newest relevant rows) stays,
     // then the list continues with DB-paged newest-first rows older than the pool, so it ends with inventory, not the pool.
+    // Owner, 11 Dec: a signed-in reader keeps a tail past the ranked pool, filtered or not, because that is what the
+    // browser path served them before it is retired - the feed must not start ending early as a side effect of a
+    // latency fix. Guests are untouched: they already come through this route and a tail would change their results.
+    // Owner, 11 Dec (answer B): when the strict matches run out the feed continues with rows that relaxed one filter -
+    // the ladder - and says nothing about it. So the corpus tail stays behind its flag: the continuation for a
+    // signed-in reader is the ladder, which is on by default, not a newest-first block of unrelated jobs.
     const dbTail = getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && !hasExplicitFilterParams(searchParams)
       && excludedSkillKeys.length === 0;
+    const tailOn = dbTail;
     // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
     // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
-    // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it is
-    // paid-only. For guests and Free the server drops it; the UI shows a lock. Paid is unchanged.
-    if (!isPro) feedConstraints.includedCompanies = [];
+    // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it is paid-only.
+    // COMPANY_FILTER_REQUIRES_PRO is ON, so a Free account's include-company list is dropped here and the client
+    // shows the lock: one gate both routes and both clients read, not dead code.
+    if (!companyFilterAllowed(isPro)) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
       return respond({ error: "Company preferences unavailable", jobs: [], totalCount: null }, { status: 503 });
     }
@@ -338,11 +388,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // (the pool pre-filter and the profile's role/field gate) must not narrow it.
     const explicitCategory = Boolean(strictFilters.category && strictFilters.category !== "all");
 
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote") => {
+    const relationRpc = excludedSkillKeys.length > 0 || industryActive;
     let query = (excludedSkillKeys.length
-      ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
-      : supabaseAdmin.from(targetTable))
-      .select(selectCols, dbPaging && !excludedSkillKeys.length && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
+      ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
+      : industryActive
+        ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
+        : supabaseAdmin.from(targetTable))
+      .select(selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
 
     if (hasServiceKey) {
@@ -353,7 +406,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Apply HARD filters before ranking:
     // 1. Category hard filter
     if (filters.category && filters.category !== "all") {
-      const c = sanitizeSearchQuery(filters.category).toLowerCase().trim();
+      const c = resolveCategoryParam(sanitizeSearchQuery(filters.category)).key;
       if (c === "trending") {
         query = query.in("category", ["ai", "engineering", "devops"]);
       } else if (c === "tech") {
@@ -398,7 +451,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
       } else {
-        query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
+        // Resolved category: exact values only. The wildcard ILIKE on category was the accidental match (a location
+        // "Mobile, AL" for the mobile chip, "Production" for product) and the reason the plan walked 98% of the rows it
+        // read. Title bridges stay where a category deliberately declares one, above.
+        query = categoryResolution.kind === "resolved"
+          ? query.in("category", categoryResolution.values)
+          : query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
     }
 
@@ -439,11 +497,19 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const savedCodes = normalizeEligibleCountries(
         [...(tierAnswers.locations || []), tierAnswers.country || "", tierAnswers.countryCode || ""].filter(Boolean)
       ).codes;
-      const savedClause = savedCountriesOrClause(
-        savedCodes,
-        countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
-      );
-      if (savedClause) query = query.or(savedClause);
+      const equalityOnly = countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) });
+      // The strict pool reads this superset as two arms, each served by an index, and merges them (see the
+      // strict pool read below). Every other caller - a tier, the tail, the paged read - passes no arm and
+      // keeps the single or(), which the planner answers with a seq scan.
+      const splitArms = countryArm ? savedCountriesSplitArms(savedCodes, equalityOnly) : null;
+      if (splitArms) {
+        query = countryArm === "country"
+          ? query.in("country_code", splitArms.countryCodes)
+          : query.or(splitArms.remoteClause);
+      } else {
+        const savedClause = savedCountriesOrClause(savedCodes, equalityOnly);
+        if (savedClause) query = query.or(savedClause);
+      }
     }
 
     // 4. Location hard filter
@@ -506,13 +572,15 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
 
-    // 10. Company hard filter (server-side, jobs table only). Paid-only (owner, 6 Dec): for guests
-    // and Free the param is ignored - filtering by employer would unmask the locked company.
-    if (isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
+    // 10. Company hard filter (server-side, jobs table only). Paid-only (owner, 6 Dec): COMPANY_FILTER_REQUIRES_PRO
+    // is ON, so a Free account's company param is dropped here. Matched on `company`, the column `jobs` actually has:
+    // the old clause also asked for `company_slug`, which only exists on job_postings, and PostgREST
+    // rejected the whole request as an unknown column (the search route carried the same bug).
+    if (companyFilterAllowed(isPro) && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
       if (hasServiceKey) {
         const cleanComp = sanitizeSearchQuery(companyParam).trim();
         if (cleanComp) {
-          query = query.or(`company.ilike.%${cleanComp}%,company_slug.ilike.%${cleanComp.toLowerCase()}%`);
+          query = query.ilike("company", `%${cleanComp}%`);
         }
       }
     }
@@ -589,11 +657,23 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     if (tail) {
       // Quoted timestamp (colons, a +offset). Rows with no posted_at sort last (nullsFirst false), so they belong to the tail too.
       query = query.or(`posted_at.lt."${tail.cursor.postedAt}",and(posted_at.eq."${tail.cursor.postedAt}",id.lt.${tail.cursor.id}),posted_at.is.null`);
+    } else if (dbCursor) {
+      // Strictly after the anchor in the list's own order (posted_at DESC NULLS LAST, id DESC). The null-posted rows
+      // are a separate terminal segment: a dated anchor never includes them, so they cannot be re-served page after
+      // page, and a null anchor walks only within them.
+      query = query.or(
+        dbCursor.at
+          ? `posted_at.lt."${dbCursor.at}",and(posted_at.eq."${dbCursor.at}",id.lt.${dbCursor.id})`
+          : `and(posted_at.is.null,id.lt.${dbCursor.id})`
+      );
     }
     return query
       .order("posted_at", { ascending: false, nullsFirst: false })
       .order("id", { ascending: false })
-      .range(tail ? tail.from : dbPaging ? pageFrom : 0, tail ? tail.to : dbPaging ? pageFrom + pageSize : RECOMMENDED_POOL_SIZE - 1);
+      .range(
+        tail ? tail.from : dbPaging ? (dbCursor ? 0 : pageFrom) : 0,
+        tail ? tail.to : dbPaging ? (dbCursor ? pageSize : pageFrom + pageSize) : RECOMMENDED_POOL_SIZE - 1
+      );
     };
 
     const from = (page - 1) * pageSize;
@@ -648,7 +728,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const tierContinuationOn = getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true";
     let guestCacheOutcome: "hit" | "miss" | "off" = "off";
     let guestCacheKey: string | null = null;
-    if (guestCacheOn && !dbPaging && !dbTail && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0
+    if (guestCacheOn && !dbPaging && !dbTail && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0 && !industryActive
       && (!tierContinuationOn || !(isPersonalized || hasResume))
       && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
       const paramsSignature = Array.from(searchParams.entries())
@@ -743,7 +823,30 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // buildPoolQuery returns a raw PostgrestBuilder: a thenable with ONLY .then (no .catch/.finally).
     // Promise.resolve assimilates it into a real promise so the watchdog paths below are safe.
     const strictStart = Date.now();
-    let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : buildPoolQuery(answers, dbPaging), dbPaging ? undefined : STRICT_SLOW_MS);
+    // Saved-country superset, read as two ordered arms when the equality rule is on. The country arm is
+    // served by jobs_active_country_type_posted_idx in list order and the remote arm by the covering index;
+    // the single or() over the same superset has no index for either half and seq-scans the visible table
+    // (measured on jobs_public 12 Dec: 873-1613 ms, 642,459 rows removed, for this 1,000-row pool, against
+    // 75 ms for the two arms). The arms overlap - a remote job with a saved country code satisfies both -
+    // so the merge dedupes by id before it cuts to the pool size. The paged read keeps the or(): its range
+    // is one page, not the pool.
+    const strictPoolArms = !dbPaging
+      ? savedCountriesSplitArms(
+          normalizeEligibleCountries([...(answers.locations || []), answers.country || "", answers.countryCode || ""].filter(Boolean)).codes,
+          countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
+        )
+      : null;
+    const readStrictPool = () => {
+      if (!strictPoolArms) return buildPoolQuery(answers, dbPaging);
+      const readArm = (arm: "country" | "remote") =>
+        Promise.resolve(buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, arm));
+      return Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
+        const error = countryRes?.error || remoteRes?.error;
+        if (error) return { data: null, error };
+        return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], RECOMMENDED_POOL_SIZE), error: null };
+      });
+    };
+    let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), dbPaging ? undefined : STRICT_SLOW_MS);
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
       // Strict pool over budget: fall back to the plain pool (no prefilter, no saved-country superset -
       // the guest-shaped query) with whatever time is left, so the feed still renders (QA, owner P0).
@@ -986,20 +1089,36 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let tailPageRows: any[] = [];
     const poolRaw: any[] = rawJobs || [];
     const lastPoolRow = poolRaw[poolRaw.length - 1];
-    if (dbTail && !dbPaging && !cachedIds && !poolDegraded && poolRaw.length >= RECOMMENDED_POOL_SIZE && lastPoolRow?.posted_at) {
+    // A signed-in tail fires on a short page as well as a full pool: the client's version served the tail whenever the
+    // page came up short, and a reader whose filters match six jobs still had recent inventory under them.
+    const tailPoolReady = poolRaw.length >= RECOMMENDED_POOL_SIZE;
+    if (tailOn && !dbPaging && !cachedIds && !poolDegraded && tailPoolReady && lastPoolRow?.posted_at) {
       tailActive = true;
       const matched = cappedJobs.length;
       // Fetch the tail whenever this page reaches the end of the pool, plus one probe row, so hasNextPage is exact
       // (no empty trailing page): take = rows this page needs from the tail (0 when the page ends exactly at the pool end).
-      if (to + 1 >= matched) {
+      // Owner, 11 Dec: the tail is the browser's tail, served here instead - same 200-card budget, and a cursor that
+      // survives across pages so page 3 continues the walk instead of re-reading from the pool's last row.
+      const tailServed = Math.max(0, from - matched);
+      const tailRemaining = Math.max(0, FEED_TAIL_CARD_BUDGET - tailServed);
+      // The tail advances by OFFSET within itself (tailFrom), anchored at the pool's last row. It deliberately does
+      // NOT take a cursor yet: advancing the anchor and the offset together would skip a page of rows. The keyset
+      // version is parked in /downloads/keyset-paging-state.md.
+      const tailAnchor = { at: lastPoolRow.posted_at as string, id: String(lastPoolRow.id) };
+      if (to + 1 >= matched && tailRemaining > 0) {
         const tailFrom = Math.max(0, from - matched);
-        const take = Math.max(0, to + 1 - Math.max(from, matched));
-        const tailOutcome = await withQueryBudget(buildPoolQuery(answers, true, false, { cursor: { postedAt: lastPoolRow.posted_at, id: lastPoolRow.id }, from: tailFrom, to: tailFrom + take }));
+        const take = Math.min(tailRemaining, Math.max(0, to + 1 - Math.max(from, matched)));
+        const tailOutcome = await withQueryBudget(buildPoolQuery(answers, true, false, { cursor: { postedAt: tailAnchor.at as string, id: tailAnchor.id }, from: tailFrom, to: tailFrom + take }));
         if (tailOutcome.kind === "ok" && !tailOutcome.result?.error) {
           const seenIds = new Set<string>(cappedJobs.map((j: any) => j.id)); // tier widening can add rows outside the pool
-          const data: any[] = (tailOutcome.result?.data || []).filter((j: any) => !seenIds.has(j.id));
+          const rawTail: any[] = tailOutcome.result?.data || [];
+          // The probe row is counted BEFORE any id filtering: a probe that happens to be a row this page already
+          // shows is still proof that the query had more rows, and filtering first reported the end of the list early
+          // (QA, 11 Dec). The wrong side to be wrong on, because a lying end is what he photographed twice.
+          tailHasNext = rawTail.length > take;
+          const data: any[] = rawTail.filter((j: any) => !seenIds.has(j.id));
           tailRows = data.slice(0, take);
-          tailHasNext = data.length > take;
+
         } else {
           log.warn("Unfiltered tail query failed; serving the ranked pool only");
           tailActive = false;
@@ -1207,7 +1326,43 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
       totalCount: feedNoCount ? null : totalCount,
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
+      // The anchor for the next request. A dated page hands back its last dated row; when the dated segment runs out
+      // it hands back a null anchor, so the next request reads the null-posted segment once instead of re-walking it.
+      // A null-anchored page advances within that segment by id, so a full page of nulls cannot loop either.
+      ...(dbPaging
+        ? (() => {
+            const pageRows = dbPageRows.slice(0, pageSize);
+            const lastRow = pageRows[pageRows.length - 1];
+            // No probe row past this page means nothing follows it, so there is no cursor to hand back. Without this
+            // a list that ends exactly at a page boundary (or ends on its dated segment with no null-posted rows)
+            // still returned a cursor, and the next request walked into an empty page to find that out.
+            if (!dbHasNext) return {};
+            if (dbCursor && dbCursor.at === null) {
+              return lastRow ? { nextCursor: encodeFeedTailCursor({ at: null, id: String(lastRow.id) }) } : {};
+            }
+            if (lastRow?.posted_at) {
+              return pageRows.length < pageSize
+                ? { nextCursor: encodeFeedTailCursor({ at: null, id: NULL_SEGMENT_HEAD }) }
+                : { nextCursor: encodeFeedTailCursor({ at: lastRow.posted_at, id: String(lastRow.id) }) };
+            }
+            return {};
+          })()
+        : {}),
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
+      // Always present, always a boolean, on every path (QA live, 11 Dec). It used to be omitted unless one of three
+      // branches set it, and the feed page reads it as `Boolean(res.hasNextPage)` (page.tsx:1357): an omitted field is
+      // undefined, which is falsy, so a client that had a full page in hand concluded the list had ended. Derived from
+      // the rows this response is actually returning - a full page means there may be more, a short page means there
+      // is not - rather than from a flag being set. One extra empty request on a full last page is the price; an
+      // absent field is not. Independent of the cursor above: the cursor is which rows the next tail request returns,
+      // this is whether the client is told a tail exists, and a page can honestly have one without the other.
+      hasNextPage: dbPaging
+        ? dbHasNext
+        : tailActive
+          ? tailHasNext || (to + 1 < cappedJobs.length)
+          : cachedIds
+            ? page * pageSize < cachedIds.length
+            : formattedJobs.length >= pageSize,
       personalized: isPersonalized || hasResume,
       isPro,
       page,

@@ -107,6 +107,91 @@ describe("Ingest Watchdog Worker", () => {
     });
   });
 
+  describe("A failed attempt resets dispatcher freshness", () => {
+    const at = (iso: string) => new Date(iso).getTime();
+
+    function historyFetch(runs: any[], jobsByRun: Record<string, any[]>) {
+      return vi.fn(async (url: string) => {
+        if (url.includes("/runs?")) {
+          return new Response(JSON.stringify({ total_count: runs.length, workflow_runs: runs }), { status: 200 });
+        }
+        const m = url.match(/\/runs\/(\d+)\/jobs/);
+        if (m) {
+          return new Response(JSON.stringify({ jobs: jobsByRun[m[1]] ?? [] }), { status: 200 });
+        }
+        return new Response("not found", { status: 404 });
+      });
+    }
+
+    const prodJob = (cohort: string, jobConclusion: string, ingestStep: string) => ({
+      name: `Python ingestion [${cohort}] (write-production-expire)`,
+      status: "completed",
+      conclusion: jobConclusion,
+      steps: [
+        { name: "Run ingestion", conclusion: ingestStep },
+        { name: "Cohort summary", conclusion: "success" },
+      ],
+    });
+
+    it("dispatches when the last attempt failed even though the last success is inside the threshold", async () => {
+      // 2026-12-11: non-workday failed at 10:25Z, 82 minutes after a 07:47Z success. At 10:47Z the worker
+      // called it healthy and dispatched nothing; the cohort stayed stale until 12:32Z.
+      const now = at("2026-12-11T10:47:00Z");
+      const mockFetch = historyFetch(
+        [
+          { id: 2, head_branch: "main", status: "completed", conclusion: "failure", updated_at: "2026-12-11T10:25:00Z" },
+          { id: 1, head_branch: "main", status: "completed", conclusion: "success", updated_at: "2026-12-11T07:47:00Z" },
+        ],
+        {
+          "2": [prodJob("non-workday", "failure", "failure"), prodJob("workday", "success", "success")],
+          "1": [prodJob("non-workday", "success", "success"), prodJob("workday", "success", "success")],
+        }
+      );
+
+      const report = await inspectIngestionStatus(baseEnv, mockFetch as any, now);
+      expect(report.staleCohorts).toContain("non-workday");
+      expect(report.actionRecommended).toBe("dispatch");
+    });
+
+    it("a later step failing does not make the cohort stale", async () => {
+      const now = at("2026-12-11T10:47:00Z");
+      const mockFetch = historyFetch(
+        [
+          { id: 2, head_branch: "main", status: "completed", conclusion: "failure", updated_at: "2026-12-11T10:25:00Z" },
+          { id: 1, head_branch: "main", status: "completed", conclusion: "success", updated_at: "2026-12-11T07:47:00Z" },
+        ],
+        {
+          // The ingest step succeeded, so the data is fresh; the report step is what failed.
+          "2": [prodJob("non-workday", "failure", "success"), prodJob("workday", "success", "success")],
+          "1": [prodJob("non-workday", "success", "success"), prodJob("workday", "success", "success")],
+        }
+      );
+
+      const report = await inspectIngestionStatus(baseEnv, mockFetch as any, now);
+      expect(report.staleCohorts).not.toContain("non-workday");
+      expect(report.actionRecommended).toBe("none");
+    });
+
+    it("two failures in a row still wait out the attempt cooldown", async () => {
+      const now = at("2026-12-11T10:47:00Z");
+      const mockFetch = historyFetch(
+        [
+          { id: 3, head_branch: "main", status: "completed", conclusion: "failure", updated_at: "2026-12-11T10:35:00Z" },
+          { id: 2, head_branch: "main", status: "completed", conclusion: "failure", updated_at: "2026-12-11T10:25:00Z" },
+          { id: 1, head_branch: "main", status: "completed", conclusion: "success", updated_at: "2026-12-11T07:47:00Z" },
+        ],
+        {
+          "3": [prodJob("non-workday", "failure", "failure"), prodJob("workday", "success", "success")],
+          "2": [prodJob("non-workday", "failure", "failure"), prodJob("workday", "success", "success")],
+          "1": [prodJob("non-workday", "success", "success"), prodJob("workday", "success", "success")],
+        }
+      );
+
+      const report = await inspectIngestionStatus(baseEnv, mockFetch as any, now);
+      expect(report.actionRecommended).toBe("cooldown_wait");
+    });
+  });
+
   describe("Schema Validation & Pagination in inspectIngestionStatus", () => {
     const now = new Date("2026-11-24T06:00:00Z").getTime();
 

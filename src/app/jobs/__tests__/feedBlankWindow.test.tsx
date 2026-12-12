@@ -24,8 +24,10 @@ const skeletons = () => screen.queryByTestId("jobs-skeleton-list");
 const cardIds = () => screen.queryAllByTestId("job-card").map((c) => c.getAttribute("data-job-id"));
 const loadingLine = () => screen.queryByText("Loading Positions...");
 const emptyState = () => screen.queryByText(/^No positions/i);
-/** A job the #44 policy hides: Pro feed, no logo source at all. */
-const hiddenJob = (i: number) => fixtureJob(i, { companyDomain: null, applyUrl: "" });
+/** Rows that used to be withheld by the #44 logo policy. The policy is gone (owner call, 12 Dec), so these now
+ *  render like any other row; the tests that used them to reach "rows in hand, none on screen" went with it, and
+ *  the same state is reached through a filter change (see feedStallWatchdog's filter-change test). */
+const plainJob = (i: number) => fixtureJob(i);
 
 beforeAll(installBrowserStandIns);
 beforeEach(() => {
@@ -40,36 +42,11 @@ afterEach(() => {
 });
 
 describe("the feed with nothing on screen", () => {
-  it("keeps the skeleton up while a hidden page still has a page behind it", async () => {
-    const page2 = deferred<any>();
-    h.transport = async (opts: any) => {
-      const pg = Number(opts?.page ?? 1);
-      if (pg === 1) return page([hiddenJob(1), hiddenJob(2)], true, 4);
-      return page2.promise;
-    };
-    render(<JobsPage />);
-    await flush();
-
-    expect(cardIds()).toEqual([]);
-    // The column is not empty and does not read as "nothing here": it is loading.
-    expect(skeletons()).not.toBeNull();
-    expect(loadingLine()).toBeNull();
-    expect(emptyState()).toBeNull();
-
-    await act(async () => {
-      page2.resolve(page([fixtureJob(3), fixtureJob(4)], false, 4));
-    });
-    await flush();
-
-    expect(skeletons()).toBeNull();
-    expect(cardIds()).toEqual(["fx-3", "fx-4"]);
-  });
-
   it("keeps the Retry recovery under an empty page when the continuation fails", async () => {
     const page2 = deferred<any>();
     h.transport = async (opts: any) => {
       const pg = Number(opts?.page ?? 1);
-      if (pg === 1) return page([hiddenJob(1), hiddenJob(2)], true, 4);
+      if (pg === 1) return page([plainJob(1), plainJob(2)], true, 4);
       return page2.promise;
     };
     render(<JobsPage />);

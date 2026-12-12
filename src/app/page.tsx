@@ -75,7 +75,7 @@ export default function HomePage() {
 <p className="kicker">Scanning 2.8 million jobs everyday</p>
 <h1 className="h1"><span className="w w1">Start</span> <span className="w w2">jobma<span className="xs">x</span><span className="xb" id="bigX">X</span>ing</span> <span className="w w3">with AI</span></h1>
 </div>
-<p className="sub">Find verified employer jobs and tailor your resume to clear their ATS in seconds.</p>
+<p className="sub">Find AI-matched jobs from verified employers, tailored to fit your actual skills</p>
 
 <div className="deck-zone">
 <div className="jobs">
@@ -172,7 +172,7 @@ export default function HomePage() {
 <article className="demo demo-globe" id="globeDemo">
 <h3 className="h3">Find jobs globally &amp; locally</h3>
 <p className="d-p">Spin the globe, zoom into any city, and tap to see every live open role there.</p>
-<div className="slot"><div className="slot-in cm-gl"><div className="cm-globe" id="cmGlobe"><canvas id="cmCv" tabIndex={0} role="img" aria-label="Globe with job hubs in tech, marketing, HR and analysis. Drag or use the arrow keys to spin."></canvas><div className="cm-pins" id="cmPins" aria-hidden="true"></div></div></div></div>
+<div className="slot"><div className="slot-in cm-gl"><div className="cm-globe" id="cmGlobe"><canvas id="cmCv" tabIndex={0} role="img" aria-label="Globe with job hubs in tech, marketing, HR and analysis. Drag or use the arrow keys to spin."></canvas><div className="cm-pins" id="cmPins" aria-hidden="true"></div></div></div></div><a className="btn btn-ghost d-cta" href="/pricing">View Job Radar <span className="ar">→</span></a>
 </article>
 
 <article className="demo" id="scanDemo" data-in>
@@ -247,7 +247,6 @@ export default function HomePage() {
 <p>No commitment. Just window shopping for your dream job. Job maxxing starts here.</p>
 <div className="cta-btns">
 <a className="btn btn-white" href={VIEW_JOBS_AUTH_HREF}>View Jobs <span className="ar">→</span></a>
-<a className="btn btn-ghost" href="/signup">See my Ideal Match <span className="ar">→</span></a>
 </div>
 </div>
 </section>

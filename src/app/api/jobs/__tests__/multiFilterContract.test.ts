@@ -407,6 +407,45 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
     expect([...dates].sort().reverse()).toEqual(dates);
     expect((await get(FT + 1)).jobs).toHaveLength(0);
   });
+  it("cursor paging returns the same rows in the same order as page-number paging", async () => {
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    const byPage: string[] = [];
+    const byCursor: string[] = [];
+    let cursor: string | null = null;
+    for (let p = 1; p <= 8; p++) {
+      const numbered = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?jobType=full-time&page=${p}&pageSize=3`, auth("tok-pro")));
+      expect(numbered.status).toBe(200);
+      const nb = await numbered.json();
+      byPage.push(...nb.jobs.map((j: any) => j.id));
+
+      const qs = cursor
+        ? `http://localhost/api/jobs/recommended?jobType=full-time&pageSize=3&cursor=${encodeURIComponent(cursor)}`
+        : `http://localhost/api/jobs/recommended?jobType=full-time&page=1&pageSize=3`;
+      // Walking continues until the cursor runs out, which includes the null-posted segment at the end of the list.
+      const keyed = await nextRecommended(new Request(qs, auth("tok-pro")));
+      expect(keyed.status).toBe(200);
+      const kb = await keyed.json();
+      byCursor.push(...kb.jobs.map((j: any) => j.id));
+      cursor = kb.nextCursor ?? null;
+      expect(kb.jobs.map((j: any) => j.id), `page ${p}`).toEqual(nb.jobs.map((j: any) => j.id));
+      // The walk is over when the cursor is: asking again would re-request page 1 and compare the list's start with
+      // the page-number walk's empty tail.
+      if (!cursor) break;
+    }
+    // Same rows, same order, both ways - the cursor is a page-number substitute, not a different list.
+    expect(byCursor).toEqual(byPage);
+    expect(new Set(byCursor).size).toBe(byCursor.length);
+  });
+  it("a page with nothing after it hands back no cursor", async () => {
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    // Every full-time row fits on one page, so the list ends here: a cursor would send the reader into an empty page.
+    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?jobType=full-time&page=1&pageSize=50`, auth("tok-pro")));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.hasNextPage).toBe(false);
+    expect(body.nextCursor).toBeUndefined();
+  });
+
   it("guest and Free rows are formatted exactly as on the ranked path (same lock rules)", async () => {
     const off = [await page(1, 50), await page(1, 50, "tok-free")];
     process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
@@ -455,9 +494,59 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     expect(new Set(ids).size).toBe(TOTAL);
     expect(last.hasNextPage).toBe(false);
   });
+
+  // QA, 11 Dec: the probe row is counted BEFORE the id filter. A tail probe that happens to be a row this list
+  // already served is still proof that the query had more rows; filtering first and then comparing reported the end of
+  // the list one page early - the lying end the owner photographed. This seed makes that probe a duplicate on purpose:
+  // 1000 dated rows fill the pool, one more row carries an id the pool already holds (the duplicate a join or an
+  // upsert race leaves behind) and is older than the pool's last row, so the tail query returns it, and 50 genuinely
+  // older rows follow it. Counted first, the 51 raw rows keep the list open; filtered first, the page sees 50 fresh
+  // rows against take=50 and calls that the end.
+  it("a tail probe row that duplicates a served row still proves there is more (count before filter)", async () => {
+    const rows = Array.from({ length: 1000 }, (_, k) => job(2000 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null } as any));
+    // Same id as the pool's oldest row (2000 + 999), dated older: the tail query returns it, the page already has it.
+    rows.push(job(2999, { title: "Engineer 999", job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, posted_at: day(1200), created_at: day(1200) } as any));
+    for (let k = 0; k < 50; k++) {
+      rows.push(job(5000 + k, { title: `Older Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, posted_at: day(1000 + k), created_at: day(1000 + k) } as any));
+    }
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+
+    const served = new Set<string>();
+    for (let p = 1; p <= 20; p++) for (const j of (await getPage(p)).jobs) served.add(j.id);
+    expect(served.size).toBe(1000); // the pool
+
+    const tail = await getPage(21);
+    expect(tail.hasNextPage).toBe(true); // the probe was a row page 20 already served, and there is still one more
+    expect(tail.jobs).toHaveLength(50);
+    for (const j of tail.jobs) expect(served.has(j.id)).toBe(false); // the page serves fresh rows, never the duplicate
+  });
 });
 
 // Combination matrix (owner, 8 Dec): every job type value x each other filter, on every server path, for guest/Free/Pro.
+describe("the paging fields are always present on /api/jobs/recommended", () => {
+  // QA live, 11 Dec: with saved filters the response carried no hasNextPage at all, the feed page read it as
+  // Boolean(undefined) and stopped after its first batch of 10 cards while the server had 25 rows and more pages.
+  const seed = (n: number) => {
+    const rows = Array.from({ length: n }, (_, k) => job(7000 + k, { title: `FT ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null } as any));
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+  };
+  it("a full page says there may be more, a short page says there is not", async () => {
+    seed(30);
+    const full = await (await nextRecommended(new Request("http://localhost/api/jobs/recommended?jobType=full-time&pageSize=25"))).json();
+    expect(full.jobs).toHaveLength(25);
+    expect(full.hasNextPage).toBe(true); // a boolean, not an absent field
+
+    seed(2);
+    const short = await nextRecommended(new Request("http://localhost/api/jobs/recommended?jobType=full-time&pageSize=25"));
+    const sb = await short.json();
+    expect(sb.jobs).toHaveLength(2);
+    expect(sb.hasNextPage).toBe(false); // present and false, so the client stops on evidence, not on undefined
+  });
+});
+
 describe("Filter combination matrix: job type x work model / country / category on search, recommended (flag off) and recommended (DB-paging)", () => {
   const TYPES: Array<string | null> = ["full-time", "part-time", "contract", "internship", "other", "job", null];
   const MODELS = [

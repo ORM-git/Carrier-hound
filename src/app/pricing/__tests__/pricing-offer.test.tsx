@@ -111,6 +111,37 @@ describe("pricing offer + mobile per-day design", () => {
     expect(document.body.style.overflow).toBe("");
   });
 
+  it("the offer sheets centre on the pricing column, not the viewport, and keep the slide-up", async () => {
+    // jsdom has no layout, so stand in the real desktop geometry: a 1440 viewport with the
+    // column laid out inside the shell's rail offset (left 244, width 1024 => centre 756).
+    const column = container.querySelector("[data-cm-align='pricing-column']")!;
+    const rectSpy = vi.spyOn(column, "getBoundingClientRect").mockReturnValue({
+      left: 244, right: 1268, width: 1024, top: 0, bottom: 0, height: 0, x: 244, y: 0, toJSON: () => ({}),
+    } as DOMRect);
+    const widthSpy = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1440);
+    const shiftOf = (id: string) => container.querySelector<HTMLElement>(`#${id}`)!.style.getPropertyValue("--cm-sheet-shift");
+
+    await act(async () => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    // 756 - 720 = 36px right of where a viewport-centred fixed sheet sits.
+    for (const id of ["cmChoiceSheet", "cmWheelSheet", "cmResultSheet"]) expect(shiftOf(id)).toBe("36px");
+
+    // Mobile: the column spans the viewport, so nothing moves.
+    widthSpy.mockReturnValue(390);
+    rectSpy.mockReturnValue({ left: 0, right: 390, width: 390, top: 0, bottom: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+    await act(async () => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    for (const id of ["cmChoiceSheet", "cmWheelSheet", "cmResultSheet"]) expect(shiftOf(id)).toBe("0px");
+
+    // The horizontal alignment rides on `translate`, so the slide-up transform is untouched.
+    const css = container.querySelector("style")!.textContent!;
+    expect(css).toContain("translate: var(--cm-sheet-shift, 0px) 0;");
+    expect(css).toContain("transform: translateY(105%);");
+    expect(css).toContain(".cm-sheet.show { transform: translateY(0); }");
+  });
+
   it("mobile tabs show per-day price and total derived from plan config", () => {
     const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
     const text = picker.textContent!;

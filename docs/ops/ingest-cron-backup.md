@@ -1,4 +1,4 @@
-# Ingest cron backup (ingest.yml)
+# Cron fallback (all workflows that must fire)
 
 GitHub's `schedule:` trigger is best effort. Between 30 Nov and 3 Dec 2026 it fired `ingest.yml` only 4 times in about 3 days
 instead of every 4 hours. From 5 Dec 2026 the owner wants an hourly run (a run takes about 45 minutes). Two backups keep the cadence near 1 hour without double runs.
@@ -10,7 +10,20 @@ instead of every 4 hours. From 5 Dec 2026 the owner wants an hourly run (a run t
 - The concurrency group `ingest-pipeline` is unchanged, so two runs never write at once.
 - A skipped fire ends green with no ingest jobs and no cleanup.
 
-## 2. Cloudflare Worker `workers/ingest-ts-trigger`
+## 2. Cloudflare Worker `workers/ingest-ts-trigger` (covers every workflow in FALLBACK_WORKFLOWS)
+
+On 11 Dec 2026 GitHub's scheduler stopped delivering for **every** workflow in this repo at 11:28:33Z, after already
+skipping fires intermittently (a 7-hour gap on 10 Dec and a 6h45 gap on 11 Dec on a two-hourly schedule). The worker
+therefore covers a list rather than one workflow. `FALLBACK_WORKFLOWS` in `workers/ingest-ts-trigger/src/index.ts` is
+that list; `ON_GITHUB_SCHEDULER` names the scheduled workflows deliberately left alone, with the reason. A test fails
+if a scheduled workflow in `.github/workflows` is in neither list.
+
+Per workflow the tick checks: is it enabled (a `disabled_manually` workflow is skipped and logged, never dispatched),
+is any run queued or running, and how old is the newest run. It dispatches only when the newest run is older than
+that workflow's cadence plus its slack. The slack is the double-fire guard, and it is widest for anything that
+deletes and next for anything that sends mail, because a few hours late is cheaper than running twice.
+
+### The ingest half, unchanged
 - Cron `7,37 * * * *`. Reads recent runs of `ingest.yml` on `main`; if nothing is queued or running and the newest real run is
   older than `STALE_MINUTES` (1440 = backstop only, since the nightly schedule in ingest.yml is primary; set in wrangler.toml, or override the variable in the Cloudflare dashboard without redeploying code), it calls `workflow_dispatch` once with `ref: main` and no inputs (same behaviour as the cron).
 - No HTTP surface (404). Never retries a failed dispatch inside a tick. The token is never logged.

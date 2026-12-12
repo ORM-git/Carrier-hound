@@ -395,3 +395,40 @@ describe("intermittent failures: a flap the consecutive rule cannot see", () => 
     expect(result.status).toBe("healthy");
   });
 });
+
+describe("a light run declares what it set out to cover", () => {
+  const lightRun = (shardId: number, coveredShards?: number[]) => ({
+    finished_at: "2026-11-06T10:00:00Z",
+    status: "success",
+    per_source_counts: {
+      coverage: buildRunCoverage({
+        cycleId: "cycle-light",
+        shardId,
+        totalShards: 4,
+        isScheduledRun: true,
+        ...(coveredShards ? { coveredShards } : {}),
+      }),
+    },
+  });
+
+  it("declares the two shards a light run covers, not the whole set", () => {
+    const coverage = buildRunCoverage({
+      cycleId: "cycle-light",
+      shardId: 0,
+      totalShards: 4,
+      isScheduledRun: true,
+      coveredShards: [0, 1],
+    });
+    expect(coverage.expected_shards).toBe(2);
+  });
+
+  it("reads as healthy to the gate when the light run recorded both of its shards", () => {
+    const result = evaluateSourceHealth([lightRun(0, [0, 1]), lightRun(1, [0, 1])], policy, now);
+    expect(result.status).toBe("healthy");
+  });
+
+  it("is the bug we are fixing: an undeclared light run reads as an incomplete cycle", () => {
+    const result = evaluateSourceHealth([lightRun(0), lightRun(1)], policy, now);
+    expect(result.status).not.toBe("healthy");
+  });
+});

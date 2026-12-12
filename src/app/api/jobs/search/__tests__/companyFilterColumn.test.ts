@@ -1,3 +1,4 @@
+import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 
 // A paying user's company filter returned 503 with "Couldn't load jobs" for every company, real or invented. The
@@ -79,10 +80,12 @@ describe("the Pro company filter", () => {
   });
 
   it("a guest request carrying a company param is answered, never 503", async () => {
+    // Owner, 12 Dec: with COMPANY_FILTER_REQUIRES_PRO off the param is APPLIED for a guest rather than ignored;
+    // either way the request is answered, never a 503.
     const res = await search(new Request("https://x.test/api/jobs/search?company=Particle41&pageSize=5"));
     expect(res.status).toBe(200);
-    // The paid gate: a guest's company param is ignored rather than applied, because filtering by employer would
-    // unmask the locked company. What the page offers a guest is a separate decision, reported, not changed here.
-    expect(seen.ilikes.some(([col]) => col === "company")).toBe(false);
+    // Owner, 12 Dec: COMPANY_FILTER_REQUIRES_PRO is off, so a guest's company param IS applied (and on `company`,
+    // never company_slug). While the gate is on it was ignored instead. Both are answered, never a 503.
+    expect(seen.ilikes.some(([col]) => col === "company")).toBe(!COMPANY_FILTER_REQUIRES_PRO);
   });
 });

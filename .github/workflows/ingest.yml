@@ -2,16 +2,15 @@ name: Scaled Job Ingestion & Cleanup Pipeline
 
 on:
   schedule:
-    # Owner 7 Dec 2026 (WhatsApp 19:51 IST): one big full run at night (about 01:30 IST), smaller runs through the day,
-    # and skip when DB connections are high. GitHub cron is UTC and best effort.
-    # FULL: 20:00 UTC = 01:30 IST, all 12 shards plus corpus cleanup.
-    - cron: '0 20 * * *'
-    # FULL RETRY: 22:00 UTC = 03:30 IST. Runs only if no real run started in the last 150 minutes (the 20:00 UTC full run counts, the 17:17 UTC light run does not) (so only when the 01:30
-    # fire was skipped for high DB connections or dropped by GitHub), and it passes the same DB pre-flight.
-    - cron: '0 22 * * *'
-    # LIGHT: hourly at :17 UTC from 01:17 to 17:17 UTC (06:47 to 22:47 IST). Each fire runs 2 of the 12 shards,
-    # rotating, so every shard is refreshed about every 6 hours in the daytime. No cleanup on light runs.
-    - cron: '17 1-17 * * *'
+    # One wave per fire: every fire runs exactly one shard, and the rotation covers all twelve across a day.
+    # 12 Dec 2026: the full fires are gone. A full fire meant twelve shard jobs; at 1,620 sources per shard and
+    # 2.6 s per source a shard is ~70 minutes, so twelve waves is ~14 hours and no version of a full fire fits
+    # inside the 120-minute job timeout. The 4-shard split that replaced it was worse: 4,861 sources per job is
+    # 211 minutes against that same timeout, which is why no 4-of-4 fire ever completed.
+    # Two concurrent shards also took the database to 99 percent CPU while readers were live, and one shard alone
+    # measured 0.07-0.15 of a core against 1.38 for two, so concurrency is the expensive dimension: one shard per
+    # fire, every 2 hours, 12 fires a day, every source visited once a day.
+    - cron: '17 0-23/2 * * *'
   workflow_dispatch:
     inputs:
       fire:
@@ -28,7 +27,7 @@ on:
         description: 'Maximum jobs to ingest in this run'
         required: false
         type: string
-        default: '50000'
+        default: '15000'
       mode:
         description: 'Ingestion mode: scheduled (438 validated boards sharded) or seed (52 tech companies)'
         required: false
@@ -63,7 +62,10 @@ jobs:
       profile: ${{ steps.profile.outputs.profile }}
       light_shards: ${{ steps.profile.outputs.light_shards }}
     steps:
-      - name: Pick run profile (full at night, light by day)
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Pick run profile (one shard per fire)
         id: profile
         env:
           # A dispatch that names the fire it replaces is that fire: same profile, same pre-flight, same
@@ -72,14 +74,14 @@ jobs:
           CRON: ${{ github.event.inputs.fire || github.event.schedule }}
         run: |
           set -euo pipefail
-          PROFILE=full
-          LIGHT=""
-          if [ "$EVENT" = "schedule" ] && [ "$CRON" != "0 20 * * *" ] && [ "$CRON" != "0 22 * * *" ]; then
-            PROFILE=light
-            H=$(date -u +%-H)
-            A=$(( (H * 2) % 12 ))
-            LIGHT=",${A},$(( A + 1 )),"
-          fi
+          # Every fire is one wave, scheduled or dispatched: a fire that runs all twelve shards is fourteen
+          # hours of work and cannot finish, so there is no "full" profile left to choose.
+          PROFILE=light
+          # One shard per fire, rotating through all twelve. The index comes from the run number, which counts
+          # fires; deriving it from the hour steps by two on an even-hour cadence and would visit only the even
+          # shards, leaving the odd ones unfetched for as long as nobody looked.
+          A=$(node scripts/ingest-shard-rotation.mjs "${{ github.run_number }}" 12)
+          LIGHT=",${A},"
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
           echo "light_shards=${LIGHT}" >> "$GITHUB_OUTPUT"
           echo "Profile: ${PROFILE} ${LIGHT}"
@@ -91,7 +93,8 @@ jobs:
           SB_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SB_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
           # Skip a scheduled fire when connections in use are at or above this percent of max_connections.
-          MAX_CONN_PCT: '70'
+          # Owner 11 Dec 2026: 70 -> 45, so the ingest yields to the app well before the database is saturated.
+          MAX_CONN_PCT: '45'
         run: |
           set -uo pipefail
           echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -158,8 +161,11 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      # max-parallel is kept at 2 to avoid exhausting Supabase connection pool limits and prevent database lock contention during concurrent bulk job upserts.
-      max-parallel: 2
+      # One shard at a time. Two concurrent ingest jobs took the instance to 99 percent CPU and exhausted its disk
+      # IO budget on 12 Dec while a reader's feed was live, on a two-core shared instance, and one shard alone
+      # measured 0.07-0.15 of a core of statement time against 1.38 for two: the second shard buys wall-clock time
+      # with the headroom the site needs. A fire is one wave, so this is also the whole of a fire.
+      max-parallel: 1
       matrix:
         include:
           - shard: 0
@@ -188,7 +194,7 @@ jobs:
             label: "12-of-12"
 
     steps:
-      - name: Select (light runs cover only 2 rotating shards)
+      - name: Select (light runs cover only 1 rotating shard)
         id: sel
         env:
           PROFILE: ${{ needs.guard.outputs.profile }}
@@ -236,7 +242,18 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
           CYCLE_ID="${{ github.run_id }}-${{ github.run_attempt }}"
-          ARGS="--skip-cleanup --cycle-id $CYCLE_ID"
+          # 11 Dec 2026: --concurrency 2 (was the code default of 4) so sources inside a shard stop competing, and a
+          # per-run cap of 15000 (was the code default of 50000) so one run cannot rewrite the whole corpus while the
+          # database is under pressure. Both are scheduling values, not app behaviour.
+          ARGS="--skip-cleanup --cycle-id $CYCLE_ID --concurrency 2"
+          # The shards this run set out to cover. A light fire runs one rotating shard, and without this the
+          # run declares the full shard count instead: ingest_runs then says 1 of 4 shards reported and the
+          # source-health gate reads a light cycle as incomplete when it did exactly what it intended.
+          COVERED="${{ needs.guard.outputs.light_shards }}"
+          if [ -n "$COVERED" ]; then
+            COVERED=$(echo "$COVERED" | tr -d ' ' | sed 's/^,//; s/,$//')
+            ARGS="$ARGS --covered-shards $COVERED"
+          fi
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "scheduled" ] || [ -z "${{ github.event.inputs.mode }}" ]; then
             ARGS="$ARGS --scheduled --shard ${{ matrix.shard }} --total-shards 12"
           elif [ "${{ github.event.inputs.mode }}" = "seed" ]; then
@@ -247,6 +264,9 @@ jobs:
           fi
           if [ -n "${{ github.event.inputs.cap }}" ]; then
             ARGS="$ARGS --cap ${{ github.event.inputs.cap }}"
+          else
+            # Scheduled fires have no dispatch input: they take the reduced cap rather than the code default of 50000.
+            ARGS="$ARGS --cap 15000"
           fi
           if [ -n "${{ github.event.inputs.source }}" ]; then
             ARGS="$ARGS --source ${{ github.event.inputs.source }}"
@@ -281,64 +301,3 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  cleanup:
-    name: Run Corpus Cleanup
-    needs: [guard, ingest]
-    # Corpus cleanup only after a FULL run (light daytime runs skip it).
-    if: ${{ needs.guard.outputs.profile == 'full' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: 'npm'
-
-      - name: Install Dependencies
-        run: npm ci
-
-      - name: Run Global Job Cleanup
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
-          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
-          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
-        run: |
-          CYCLE_ID="${{ github.run_id }}-${{ github.run_attempt }}"
-          ARGS="--cleanup-only --cycle-id $CYCLE_ID"
-          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "scheduled" ] || [ -z "${{ github.event.inputs.mode }}" ]; then
-            ARGS="$ARGS --scheduled --total-shards 12"
-          elif [ "${{ github.event.inputs.mode }}" = "seed" ]; then
-            ARGS="$ARGS --seed"
-          fi
-
-          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
-            ARGS="$ARGS --dry"
-          fi
-
-          if [ -n "${{ github.event.inputs.cap }}" ]; then
-            ARGS="$ARGS --cap ${{ github.event.inputs.cap }}"
-          fi
-
-          if [ -n "${{ github.event.inputs.source }}" ]; then
-            ARGS="$ARGS --source ${{ github.event.inputs.source }}"
-          fi
-
-          HAS_URL=0
-          HAS_KEY=0
-          if [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] || [ -n "$SUPABASE_URL" ]; then HAS_URL=1; fi
-          if [ -n "$SUPABASE_SERVICE_ROLE_KEY" ] || [ -n "$SUPABASE_SERVICE_KEY" ]; then HAS_KEY=1; fi
-
-          if [ "$HAS_URL" -eq 0 ] || [ "$HAS_KEY" -eq 0 ]; then
-            if [[ "$ARGS" == *"--dry"* ]]; then
-              echo "⚠️ [CI Notice] Supabase secrets not configured. Proceeding in offline DRY-RUN mode."
-            else
-              echo "::error title=Missing GitHub Repository Secrets::Live job cleanup requires Supabase credentials."
-            fi
-          fi
-
-          npx tsx scripts/ingest.ts $ARGS
