@@ -1,0 +1,40 @@
+{
+  "_note": "SYNTHETIC edge cases (Pack 4 A-2): malformed, future, swapped (min > max), timezone-less and non-string dates. Reference now is in each case.",
+  "cases": [
+    {"id": "d38-malformed", "evaluator": "row38", "probe": "month 13, words, Feb 30 (V8 rolls it to Mar 2), space separator, no timezone",
+     "input": {"rows": [
+       {"id": "m13", "first_seen_at": "2026-13-45T00:00:00Z"},
+       {"id": "words", "first_seen_at": "yesterday"},
+       {"id": "feb30", "first_seen_at": "2026-02-30T00:00:00Z", "last_seen_at": "2026-03-01T00:00:00Z"},
+       {"id": "space-sep", "first_seen_at": "2026-12-01 10:00:00"},
+       {"id": "no-tz", "first_seen_at": "2026-12-01T10:00:00"},
+       {"id": "date-only", "first_seen_at": "2026-12-01"},
+       {"id": "legacy", "first_seen_at": "Tue, 01 Dec 2026 10:00:00 GMT"}],
+       "params": {"now": "2026-12-03T00:00:00Z", "staleAfterHours": 72, "stampToleranceSeconds": 5}}},
+    {"id": "d38-future-and-swapped", "evaluator": "row38", "probe": "future first_seen; last_seen before first_seen; created after last_seen",
+     "input": {"rows": [
+       {"id": "future", "is_active": true, "status": "active", "first_seen_at": "2027-01-01T00:00:00Z", "last_seen_at": "2027-01-02T00:00:00Z"},
+       {"id": "swapped", "is_active": true, "status": "active", "first_seen_at": "2026-12-02T00:00:00Z", "last_seen_at": "2026-11-01T00:00:00Z", "created_at": "2026-12-02T00:00:00Z"},
+       {"id": "extreme", "first_seen_at": "+275760-09-13T00:00:00Z"}],
+       "params": {"now": "2026-12-03T00:00:00Z", "staleAfterHours": 72, "stampToleranceSeconds": 5}}},
+    {"id": "d38-non-string", "evaluator": "row38", "probe": "epoch number and boolean instead of ISO strings",
+     "input": {"rows": [{"id": "epoch", "first_seen_at": 1796256000000, "last_seen_at": true}],
+       "params": {"now": "2026-12-03T00:00:00Z", "staleAfterHours": 72, "stampToleranceSeconds": 5}}},
+    {"id": "d38-bad-now", "evaluator": "row38", "probe": "now not ISO: refuse", "input": {"rows": [], "params": {"now": "now", "staleAfterHours": 72, "stampToleranceSeconds": 5}}},
+    {"id": "d82-run-dates", "evaluator": "row82", "probe": "finished_at malformed, future, timezone-less; duplicate-free runs",
+     "input": {"doc": {"contractVersion": "alerts-sources-input-v1", "runs": [
+       {"run_id": "bad", "finished_at": "2026-13-01T00:00:00Z", "sources": [{"source": "greenhouse:acme", "fetched": 10, "duplicate_skipped": 0}]},
+       {"run_id": "naive", "finished_at": "2026-12-01T00:00:00", "sources": [{"source": "greenhouse:acme", "fetched": 10, "duplicate_skipped": 0}]},
+       {"run_id": "future", "finished_at": "2027-01-01T00:00:00Z", "sources": [{"source": "greenhouse:acme", "fetched": 10, "duplicate_skipped": 0}]},
+       {"run_id": "ok", "finished_at": "2026-12-02T00:00:00Z", "sources": [{"source": "greenhouse:acme", "fetched": 10, "duplicate_skipped": 0}]}],
+       "listed_jobs": [{"id": "fut", "source": "greenhouse:acme", "last_seen_at": "2027-01-01T00:00:00Z"}]}, "now": "2026-12-03T06:00:00Z"}},
+    {"id": "d82-naive-now", "evaluator": "row82", "probe": "now without timezone: must refuse", "input": {"doc": {"contractVersion": "alerts-sources-input-v1"}, "now": "2026-12-03T06:00:00"}},
+    {"id": "d30-malformed-retrieved-at", "evaluator": "row30", "probe": "retrievedAt not a date: only presence is checked today",
+     "input": {"employers": [{"employerId": "e-d", "facts": {"website": {"value": "https://d.example"}},
+       "provenance": [{"factKey": "website", "sourceField": "wikidata:P856", "sourceUrl": "https://www.wikidata.org/wiki/Q1", "sourceKind": "wikidata", "retrievedAt": "not-a-date"}]}]}},
+    {"id": "d30-founded-year-prefix", "evaluator": "row30", "probe": "founded_year '20' prefix-matches foundingDate '2012-05-01'",
+     "input": {"employers": [{"employerId": "e-f", "facts": {"founded_year": {"value": "20"}},
+       "provenance": [{"factKey": "founded_year", "sourceField": "jsonld:Organization.foundingDate", "sourceUrl": "https://f.example/", "sourceKind": "official_site", "retrievedAt": "2026-11-22T10:00:00Z"}],
+       "snapshot": {"url": "https://f.example/", "jsonld": [{"@type": "Organization", "foundingDate": "2012-05-01"}]}}]}}
+  ]
+}

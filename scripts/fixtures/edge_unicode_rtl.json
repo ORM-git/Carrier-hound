@@ -1,0 +1,37 @@
+{
+  "_note": "SYNTHETIC edge cases (Pack 4 A-2): unicode / RTL employer names and text. 'probe' says what the case tests; the evaluators never read it.",
+  "cases": [
+    {"id": "u20-arabic-same-vacancy", "evaluator": "row20", "probe": "Arabic employer + title, identical descriptions: should merge, nothing fabricated",
+     "input": {"rows": [
+       {"id": "a1", "source": "greenhouse", "source_job_id": "1", "title": "مهندس برمجيات", "company": "شركة النور للتقنية", "country_code": "AE", "description": "نبحث عن مهندس برمجيات لبناء أنظمة الدفع الحديثة في دبي مع فريق عالمي"},
+       {"id": "a2", "source": "lever", "source_job_id": "9", "title": "مهندس برمجيات", "company": "شركة النور للتقنية", "country_code": "AE", "description": "نبحث عن مهندس برمجيات لبناء أنظمة الدفع الحديثة في دبي مع فريق عالمي"}]}},
+    {"id": "u20-rlo-wrapped-employer", "evaluator": "row20", "probe": "U+202E/U+202C bidi controls around an employer name: same employer or not?",
+     "input": {"rows": [
+       {"id": "b1", "source": "greenhouse", "source_job_id": "1", "title": "Data Analyst", "company": "Acme", "country_code": "US", "description": "Analyze product metrics and build dashboards for the growth team every week"},
+       {"id": "b2", "source": "ashby", "source_job_id": "2", "title": "Data Analyst", "company": "‮Acme‬", "country_code": "US", "description": "Analyze product metrics and build dashboards for the growth team every week"}]}},
+    {"id": "u37-vendor-next-to-arabic", "evaluator": "row37", "probe": "vendor token directly after Arabic letters and a fullwidth vendor name",
+     "input": {"rows": [
+       {"id": "c1", "source": "greenhouse", "board": "acme", "title": "مهندس – Greenhouse", "company": "شركة", "location": "دبي", "description": "قدّم عبر ｇｒｅｅｎｈｏｕｓｅ أو عبر الموقع"},
+       {"id": "c2", "source": "greenhouse", "board": "acme", "title": "مهندسgreenhouse", "company": "גרינהאוס בע\"מ", "location": "תל אביב", "description": "שלום"}]}},
+    {"id": "u24-arabic-title", "evaluator": "row24", "probe": "Arabic title: unmapped with reason, no code guessed", "input": {"title": "مهندس برمجيات أول"}},
+    {"id": "u24-arabic-location-suffix", "evaluator": "row24", "probe": "Latin title with an Arabic city suffix", "input": {"title": "Senior Software Engineer – القاهرة"}},
+    {"id": "u24-fullwidth-seniority", "evaluator": "row24", "probe": "fullwidth SENIOR folds via NFKC", "input": {"title": "ＳＥＮＩＯＲ Software Engineer"}},
+    {"id": "u24-emoji-title", "evaluator": "row24", "probe": "emoji (astral, ZWJ sequence) in a title", "input": {"title": "Software Engineer 👩‍💻"}},
+    {"id": "u24-spanish-mwd", "evaluator": "row24", "probe": "non-English title with bracket noise", "input": {"title": "Ingeniero de Software Sr. (m/w/d)"}},
+    {"id": "u34-arabic-staffing-word", "evaluator": "row34", "probe": "Arabic for 'recruitment company': rules are English-only, so not flagged", "input": {"name": "شركة التوظيف"}},
+    {"id": "u34-fullwidth-staffing", "evaluator": "row34", "probe": "fullwidth STAFFING folds via NFKC", "input": {"name": "ＳＴＡＦＦＩＮＧ Partners"}},
+    {"id": "u34-zwj-inside-name", "evaluator": "row34", "probe": "zero-width joiner splitting a word", "input": {"name": "Ac‍me Staf‍fing Group"}},
+    {"id": "u34-rlo-recruitment", "evaluator": "row34", "probe": "bidi override before an agency term", "input": {"name": "‮Acme Recruitment"}},
+    {"id": "u30-arabic-nfd-vs-nfc", "evaluator": "row30", "probe": "fact value NFC, snapshot NFD/compatibility form: NFKC should still verify",
+     "input": {"employers": [{"employerId": "e-ar", "facts": {"overview": {"value": "Café Ｎｏｏｒ للتقنية"}},
+       "provenance": [{"factKey": "overview", "sourceField": "jsonld:Organization.description", "sourceUrl": "https://noor.example/", "sourceKind": "official_site", "retrievedAt": "2026-11-22T10:00:00Z"}],
+       "snapshot": {"url": "https://noor.example/", "jsonld": [{"@type": "Organization", "description": "Café Noor للتقنية"}]}}]}},
+    {"id": "u26-rtl-marks-around-heading", "evaluator": "row26", "probe": "U+200F marks around an English heading; Arabic heading", "input": {"description": "‏Requirements‏\n- Python\n\nالمتطلبات\n- خبرة ٣ سنوات"}},
+    {"id": "u27-fullwidth-skill", "evaluator": "row27", "probe": "fullwidth ＰＹＴＨＯＮ inside a Requirements list", "input": {"job": {"description": "Requirements\n- ＰＹＴＨＯＮ و SQL\n- خبرة في Docker"}}},
+    {"id": "u28-arabic-language-names", "evaluator": "row28", "probe": "Arabic-script language name vs English name", "input": {"description": "Languages\n- العربية بطلاقة\n- Fluent Arabic"}},
+    {"id": "u84-arabic-benefits", "evaluator": "row84", "probe": "English heading, Arabic bullets", "input": {"job": {"id": "u84", "source": "greenhouse", "description": "Benefits\n- تأمين صحي\n- إجازة مدفوعة"}, "mapping": {}}},
+    {"id": "u38-unicode-id", "evaluator": "row38", "probe": "unicode row id passes through unchanged",
+     "input": {"rows": [{"id": "وظيفة-١", "is_active": true, "status": "active", "first_seen_at": "2026-12-01T00:00:00Z", "last_seen_at": "2026-12-02T00:00:00Z"}],
+       "params": {"now": "2026-12-03T00:00:00Z", "staleAfterHours": 72, "stampToleranceSeconds": 5}}}
+  ]
+}
