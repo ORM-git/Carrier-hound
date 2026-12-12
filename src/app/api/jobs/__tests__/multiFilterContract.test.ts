@@ -521,6 +521,39 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     expect(last.hasNextPage).toBe(false);
   });
 
+  // 12 Dec: the continuation has two shapes and they must agree. By page number the tail is walked by OFFSET
+  // inside itself, which costs more the deeper it goes (40th page 1,274 ms against 24 ms for the first, measured on
+  // jobs_public); by cursor it reads after the anchor (45 ms at the same depth). The seed gives the null-posted
+  // segment 60 rows, so it needs two pages of 50: that is the only place the two walks can disagree, and the place
+  // a pager repeats instead of advancing.
+  it("the continuation walks by cursor to the same rows, in the same order, as by page number", async () => {
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    const N = 1090; // 1,000 pool + 30 dated tail + 60 null-posted
+    const rows = Array.from({ length: N }, (_, k) =>
+      job(100 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, ...(k >= N - 60 ? { posted_at: null, created_at: day(k) } : {}) } as any)
+    );
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+
+    const byPage: string[] = [];
+    for (let p = 21; p <= 24; p++) byPage.push(...(await getPage(p)).jobs.map((j: any) => j.id));
+
+    let body: any = await getPage(20);
+    let cursor: string | null = body.nextCursor ?? null;
+    expect(cursor, "the last pool page hands back a cursor").toBeTruthy();
+    const byCursor: string[] = [];
+    for (let guard = 0; cursor && guard < 10; guard++) {
+      const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?pageSize=50&cursor=${encodeURIComponent(cursor)}`));
+      expect(res.status).toBe(200);
+      body = await res.json();
+      byCursor.push(...body.jobs.map((j: any) => j.id));
+      cursor = body.nextCursor ?? null;
+    }
+    expect(new Set(byCursor).size, "no row served twice").toBe(byCursor.length);
+    expect(byCursor).toHaveLength(N - 1000); // the 30 dated + 60 null-posted rows
+    expect(byCursor).toEqual(byPage);
+  });
+
   // QA, 11 Dec: the probe row is counted BEFORE the id filter. A tail probe that happens to be a row this list
   // already served is still proof that the query had more rows; filtering first and then comparing reported the end of
   // the list one page early - the lying end the owner photographed. This seed makes that probe a duplicate on purpose:
