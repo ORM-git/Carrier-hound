@@ -121,6 +121,25 @@ describe("smartrecruiters adapter fetch report (row 78)", () => {
     expect(pagesOut[pagesOut.length - 1].status).toBe("error");
     expect(pagesOut.filter((p) => p.status === "ok")).toHaveLength(500);
   });
+  it("a board that runs out of wall clock before its total reports a timeout page, not an error page", async () => {
+    const total = 5937;
+    const pages: Record<string, unknown> = {};
+    for (let off = 0; off < total; off += 100) {
+      const n = Math.min(100, total - off);
+      pages[String(off)] = { totalFound: total, content: Array.from({ length: n }, (_, i) => posting(off + i)) };
+    }
+    route(pages);
+    const a = new SmartRecruitersAdapter();
+    a.maxDetailFetchesPerBoard = 0;
+    // A clock that jumps past 90% of the budget after ten pages: the deadline cuts the run, not the ceiling.
+    let calls = 0;
+    const ctx: FetchContext = { timeoutMs: 60_000, now: () => (calls++ < 10 ? 0 : 100_000) };
+    const jobs = await a.fetchJobs(sr, ctx);
+    expect(jobs.length).toBeLessThan(total);
+    const pagesOut = ctx.report?.pages ?? [];
+    expect(pagesOut[pagesOut.length - 1].status).toBe("timeout");
+    expect(pagesOut.some((p) => p.status === "error")).toBe(false);
+  });
   it("no numeric totalFound reports nothing", async () => {
     const { ctx } = await run({ "0": { content: [posting(1)] } });
     expect(ctx.report).toBeUndefined();

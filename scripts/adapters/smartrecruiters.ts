@@ -148,8 +148,9 @@ export class SmartRecruitersAdapter implements SourceAdapter {
     const MAX_PAGES_CEILING = 500; // 50,000 postings at limit 100
     let maxPages = MAX_PAGES_CEILING;
     let ceilingHit = false;
+    let deadlineHit = false;
     let pageCount = 0;
-    const pageLog: { index: number; status: 'ok' | 'error'; httpStatus: null; jobsReturned: number }[] = [];
+    const pageLog: { index: number; status: 'ok' | 'error' | 'timeout'; httpStatus: null; jobsReturned: number }[] = [];
     let reachedTotal = false;
     let pagingConsistent = true; // false if any page echoed a different offset than requested
 
@@ -160,7 +161,10 @@ export class SmartRecruitersAdapter implements SourceAdapter {
         break;
       }
       // The wall-clock budget is the other bound; a run that stops here is not a page-cap hit.
-      if (now() >= hardDeadline) break;
+      if (now() >= hardDeadline) {
+        deadlineHit = true;
+        break;
+      }
       pageCount++;
       const listUrl = `https://api.smartrecruiters.com/v1/companies/${slug}/postings?limit=${limit}&offset=${offset}`;
       const data = await politeFetchJson<SmartRecruitersResponse>(listUrl);
@@ -203,8 +207,10 @@ export class SmartRecruitersAdapter implements SourceAdapter {
     // requests, a removed posting replaced by a new one still passes; completeness is "per this paging pass".
     // A run that stopped at the absolute ceiling is not complete, and it has to be visible rather than
     // silently declining to certify: record an error page so source health shows the board truncated.
-    if (ceilingHit) {
-      pageLog.push({ index: pageLog.length, status: 'error', httpStatus: null, jobsReturned: 0 });
+    // The deadline case is recorded as a timeout page instead of an error page, so a health report can
+    // tell "the page ceiling cut this board" apart from "the wall clock cut this board".
+    if (ceilingHit || deadlineHit) {
+      pageLog.push({ index: pageLog.length, status: deadlineHit ? 'timeout' : 'error', httpStatus: null, jobsReturned: 0 });
       if (ctx) ctx.report = { pages: pageLog, reportedTotal: totalFound };
     }
 
