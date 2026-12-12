@@ -719,11 +719,15 @@ def new_workday_metrics() -> dict[str, Any]:
       count), else None.
     pagination_complete: True only when a page was short/empty or the trusted total was reached; False when the page
       cap stopped it or the fetch failed.
+    truncated / truncated_reason: True when the page cap stopped a fetch that still had postings to read. That is a
+      coverage cut, not a completion: the board wrote what it fetched and left the rest unseen. A run that reports
+      such a board as plain success is the bug this field exists to make impossible.
     """
     return {"request_host": None, "http_requests": 0, "status_counts": {}, "network_errors": 0,
             "retry_after_seconds_seen": [], "pages_requested": 0, "jobs_fetched": 0, "elapsed_seconds": None,
             "last_status": None, "trigger_status": None, "error_class": None,
-            "source_total": None, "pagination_complete": False}
+            "source_total": None, "pagination_complete": False,
+            "truncated": False, "truncated_reason": None}
 
 
 def _workday_fallback_delay(attempt: int) -> float:
@@ -918,6 +922,13 @@ async def fetch_workday_cxs(
 
         if metrics is not None:
             metrics["pagination_complete"] = complete  # only reached on success; a raise leaves False
+            if not complete and results:  # the cap stopped a board that still had postings to read
+                metrics["truncated"] = True
+                metrics["truncated_reason"] = (
+                    f"page cap {max_pages} reached with {source_total} postings available"
+                    if source_total is not None
+                    else f"page cap {max_pages} reached; the board's total was not stated, so more may be unseen"
+                )
         return results
 
 
