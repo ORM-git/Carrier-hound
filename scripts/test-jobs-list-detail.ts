@@ -21,6 +21,10 @@ function run() {
   let cardCode = fs.readFileSync(path.resolve(process.cwd(), "src/components/jobs/JobCardContent.tsx"), "utf-8");
   if (!jobsCode.includes('import JobCardContent from "@/components/jobs/JobCardContent"') || !/<JobCardContent\b[\s\S]*?matchScore=\{matchScore\}/.test(jobsCode)) throw new Error("Jobs must adopt shared card with computed score");
   let detailCode = fs.readFileSync(detailViewPath, "utf-8");
+  // The share/report builders live in their own module so a feed component can
+  // import them without pulling the whole detail view into the route chunk.
+  const linksPath = path.resolve(process.cwd(), "src/components/jobs/jobDetailLinks.ts");
+  let linksCode = fs.readFileSync(linksPath, "utf-8");
 
   if (isNegativeControl) {
     // Inject corruptions to verify negative control
@@ -34,6 +38,8 @@ function run() {
     detailCode = detailCode.replace(/leading-\[24px\]/g, "leading-none");
     detailCode = detailCode.replace(/getCanonicalJobUrl/g, "getBadUrl");
     detailCode = detailCode.replace(/support@careermonke.com/g, "invented@unknown.com");
+    linksCode = linksCode.replace(/getCanonicalJobUrl/g, "getBadUrl");
+    linksCode = linksCode.replace(/support@careermonke.com/g, "invented@unknown.com");
     jobsCode = jobsCode.replace(/w-\[54px\]|sm:hidden pt-2/g, "");
     jobsCode = jobsCode + '\n<div className="jobright-mascot">Jobright Coaching Agent Autofill</div>';
   }
@@ -247,21 +253,23 @@ function run() {
   // -------------------------------------------------------------------------
   // 6. JOB DETAIL ACTIONS: SHARE & REPORT ISSUE SPECIFICATIONS
   // -------------------------------------------------------------------------
+  // Share and report are implemented across the detail view and jobDetailLinks.ts.
+  const detailActionsCode = detailCode + "\n" + linksCode;
   const hasCanonicalShare =
-    detailCode.includes("getCanonicalJobUrl") &&
-    detailCode.includes("/jobs?id=") &&
-    detailCode.includes("copyTextToClipboard") &&
-    detailCode.includes("data-testid=\"share-job-button\"") &&
-    detailCode.includes("data-testid=\"mobile-header-share-button\"");
+    detailActionsCode.includes("getCanonicalJobUrl") &&
+    detailActionsCode.includes("/jobs?id=") &&
+    detailActionsCode.includes("copyTextToClipboard") &&
+    detailActionsCode.includes("data-testid=\"share-job-button\"") &&
+    detailActionsCode.includes("data-testid=\"mobile-header-share-button\"");
 
   const hasCopiedSuccessCondition =
-    detailCode.includes('shareStatus === "success"') &&
-    detailCode.includes("Link copied");
+    detailActionsCode.includes('shareStatus === "success"') &&
+    detailActionsCode.includes("Link copied");
 
   const hasUsableFallbackOnError =
-    detailCode.includes('shareStatus === "error"') &&
-    detailCode.includes('data-testid="share-fallback-container"') &&
-    detailCode.includes('data-testid="share-fallback-input"');
+    detailActionsCode.includes('shareStatus === "error"') &&
+    detailActionsCode.includes('data-testid="share-fallback-container"') &&
+    detailActionsCode.includes('data-testid="share-fallback-input"');
 
   if (!hasCanonicalShare || !hasCopiedSuccessCondition || !hasUsableFallbackOnError) {
     failures.push("SHARE CONTROL FAIL: Job detail must have desktop & mobile Share controls, copy canonical URL without session params, show 'Link copied' only on success, and provide usable fallback container on failure.");
@@ -270,16 +278,16 @@ function run() {
   }
 
   const hasVerifiedSupportDestination =
-    detailCode.includes("support@careermonke.com") &&
-    detailCode.includes("getReportJobMailto") &&
-    detailCode.includes("data-testid=\"report-issue-link\"") &&
-    detailCode.includes("data-testid=\"report-issue-detail-link\"");
+    detailActionsCode.includes("support@careermonke.com") &&
+    detailActionsCode.includes("getReportJobMailto") &&
+    detailActionsCode.includes("data-testid=\"report-issue-link\"") &&
+    detailActionsCode.includes("data-testid=\"report-issue-detail-link\"");
 
   const hasNoPrivateCandidateDataInReport =
-    !detailCode.includes("candidate.email") &&
-    !detailCode.includes("user.email") &&
-    !detailCode.includes("candidate.skills") &&
-    !detailCode.includes("candidate.name");
+    !detailActionsCode.includes("candidate.email") &&
+    !detailActionsCode.includes("user.email") &&
+    !detailActionsCode.includes("candidate.skills") &&
+    !detailActionsCode.includes("candidate.name");
 
   if (!hasVerifiedSupportDestination || !hasNoPrivateCandidateDataInReport) {
     failures.push("REPORT ISSUE FAIL: Report Issue must reuse verified support@careermonke.com with job id/title context, accessible links, and zero private candidate data.");
