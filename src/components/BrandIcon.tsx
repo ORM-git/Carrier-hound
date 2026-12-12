@@ -1,5 +1,6 @@
 import React from "react";
 import Image from "next/image";
+import { BRAND_ICON_SRC } from "@/lib/brand/icon";
 
 export interface BrandIconProps {
   className?: string;
@@ -46,7 +47,7 @@ export default function BrandIcon({
 
   return (
     <Image
-      src="/icon.png"
+      src={BRAND_ICON_SRC}
       alt="Career Monke"
       width={w}
       height={h}

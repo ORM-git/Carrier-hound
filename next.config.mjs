@@ -1,4 +1,5 @@
 import { withSentryConfig } from "@sentry/nextjs/config";
+import { computeBrandIconVersion } from "./scripts/brand-icon-version.mjs";
 
 // On Cloudflare Pages (@cloudflare/next-on-pages / Vercel CLI), omit `output: "export"`
 // so Next.js builds the Edge server route handlers into .vercel/output/functions.
@@ -40,6 +41,14 @@ const nextConfig = {
   env: {
     NEXT_PUBLIC_CM_COMMIT: process.env.CF_PAGES_COMMIT_SHA || "",
     NEXT_PUBLIC_CM_BUILT_AT: new Date().toISOString(),
+    // Content-derived version for the brand icon URL (owner asked for a build-derived
+    // version rather than a hand-bumped one, 12 Dec): the first 10 hex characters of
+    // src/app/icon.png's SHA-256, read here at build time. A fixed /icon.png path is
+    // cached immutable for a year at the edge, so new artwork behind it stays invisible;
+    // a hash in the query string makes a changed icon a changed URL. Inlined into the
+    // client bundle by next.config `env`, which is why it must be computed here and not
+    // read at request time.
+    NEXT_PUBLIC_BRAND_ICON_VERSION: computeBrandIconVersion(),
   },
   productionBrowserSourceMaps: false,
   images: {

@@ -2,6 +2,7 @@ import type { AutoRenewConsent } from "./types";
 
 
 import { createLogger } from "@/lib/observability/logger";
+import { BRAND_ICON_SRC } from "@/lib/brand/icon";
 
 const log = createLogger({ context: { module: "billing/razorpay" } });
 /**
@@ -155,7 +156,7 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
     currency: orderData.currency || "INR",
     name: "CareerMonke",
     description: options.addonCode ? "Pro Add-on Pack" : "CareerMonke Pro Pass",
-    image: "/icon.png",
+    image: BRAND_ICON_SRC,
     prefill: {
       name: options.userName || "Candidate",
       email: options.userEmail || "",
@@ -350,7 +351,7 @@ export async function openRazorpaySubscription(
     subscription_id: subData.subscriptionId,
     name: "CareerMonke",
     description: "CareerMonke Pro Auto-Renew",
-    image: "/icon.png",
+    image: BRAND_ICON_SRC,
     prefill: {
       name: options.userName || "Candidate",
       email: options.userEmail || "",
