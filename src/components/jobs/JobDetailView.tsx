@@ -61,7 +61,8 @@ import {
 
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
-import { postedAgeLabel } from "@/lib/jobs/cardAge";
+import { arrivalAgeLabel, postedAgeLabel } from "@/lib/jobs/cardAge";
+import { cmArrivalAt } from "@/components/jobs/JobCardContent";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
 
@@ -429,9 +430,19 @@ export default function JobDetailView({
   const matchTierValue = matchTier(matchScore);
   const matchLabel = matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : "";
 
-  // One posted-age label, computed once. A date that exists but does not parse (a literal "recently"
-  // from a feed) renders nothing at all: no dangling "· " in the header and no empty pill on mobile.
-  const postedAge = formatRelativeTime(job.postedAt || job.date);
+  // One age label, computed once, from the same clock the card reads: the CM arrival (first_seen_at), never the
+  // employer's posted_at. posted_at is re-dated by the adapters on every re-crawl (greenhouse wrote updated_at into
+  // it until #1498), so this header and the card disagreed about the same job: the card said "3 days ago" from the
+  // arrival while this said "2 hours ago" from the re-dated posted_at (owner report, 11 Dec). Agreement between the
+  // two surfaces is the requirement, so both go through arrivalAgeLabel(cmArrivalAt(job)).
+  // An unknown, unparseable or future arrival renders nothing at all: no dangling separator in the header and no
+  // empty pill on mobile, the same rule the card follows.
+  // An arrival is authoritative where the row has one. Where it has none - a fixture, an older row, a source that
+  // does not carry first_seen_at - fall back to the feed date rather than rendering nothing: the header's age label
+  // and main's wording for a feed literal ("Posted recently", never a bare "Today") are contracts this header already
+  // had, and absent arrival data is not a reason to drop them.
+  const arrivalAt = cmArrivalAt(job);
+  const postedAge = arrivalAt ? arrivalAgeLabel(arrivalAt) : formatRelativeTime(job.postedAt || job.date);
 
   const sections = useMemo(() => {
     const derived = extendedDescriptionSections(job.description);
