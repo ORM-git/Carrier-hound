@@ -85,6 +85,7 @@ import { writeJobLocations } from './utils/jobLocationsWrite';
 import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
+import { postedAtWriteColumns } from '../src/lib/jobs/postedAtWrite';
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
 import { seniorityExperienceIngestColumns } from '../src/lib/jobs/seniorityExperience';
 import { remoteTimezoneIngestColumns } from '../src/lib/jobs/remoteTimezoneConstraint';
@@ -1688,7 +1689,10 @@ async function main() {
                 salary_max: orderSalaryRange({ min: j.salary_min, max: j.salary_max }).max,
                 currency: j.currency || 'USD',
                 category: titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title),
-                posted_at: normalizeDate(j.posted_at),
+                // A job flagged posted_at_from_first_seen has no source date; omitting the key lets the
+                // row's DEFAULT now() fill it from the same insert that defaults the discovery column
+                // (see postedAtWrite). No writer sets that column itself - the guard in row 38 stays true.
+                ...postedAtWriteColumns({ postedAt: normalizeDate(j.posted_at), fromFirstSeen: j.posted_at_from_first_seen }),
                 // Row 38: persist the timezone assumption beside the instant (probe-gated, 20261206i).
                 ...(hasDateProvenanceColumn ? { posted_at_tz_provenance: normalizeDateWithProvenance(j.posted_at).tzProvenance } : {}),
                 last_seen_at: new Date().toISOString(),
