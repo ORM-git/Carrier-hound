@@ -151,6 +151,8 @@ export interface GetJobsOptions {
   page?: number;
   pageSize?: number;
   category?: string;
+  /** The category values the reader's list represents, so "other" can be the remainder rather than one column value. */
+  representedCategories?: string[];
   search?: string;
   remoteOnly?: boolean;
   isPro?: boolean;
@@ -585,6 +587,7 @@ export interface FeedTailCursor {
 // The cursor lives in src/lib/pagination/feedTailCursor.ts so the route that serves the tail server-side uses the
 // same encoding rather than a second one. Re-exported here for the browser path that still reads it.
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 export { encodeFeedTailCursor, parseFeedTailCursor };
 
 /** The row the next page continues after: the oldest row this page actually served. */
@@ -622,6 +625,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     page = 1,
     pageSize = 25,
     category,
+    representedCategories,
     search,
     remoteOnly,
     isPro = false,
@@ -1060,8 +1064,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // "production" was product). Exact category value, or a whole-word term from the shared list.
         query = applyCategoryFallback(query, c);
       } else if (c === "other") {
-        // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
-        query = query.eq("category", "other");
+        // A title ilike '%other%' would match 'Mother'/'Brother', so this never matches on the title. It is the
+        // REMAINDER, not one column value: a null category, an empty one, or a value the list does not represent all
+        // belong here (owner report, 12 Dec - Other held exactly one job). Falls back to the exact value when the
+        // catalog could not be read.
+        const otherClause = otherCategoryClause(representedCategories);
+        query = otherClause ? query.or(otherClause) : query.eq("category", "other");
       } else {
         query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
