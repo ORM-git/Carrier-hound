@@ -47,6 +47,7 @@
     "jspdf": "^4.2.1",
     "lucide-react": "^0.453.0",
     "mammoth": "^1.13.0",
+    "mapbox-gl": "^3.37.0",
     "motion": "^13.4.4",
     "next": "^14.2.15",
     "posthog-js": "^1.456.6",

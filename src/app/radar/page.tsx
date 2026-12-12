@@ -9,8 +9,8 @@ import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import type { User } from "@supabase/supabase-js";
 
-// Dynamically import JobRadarGlobe with SSR disabled for Mapbox GL JS
-const JobRadarGlobe = dynamic(() => import("@/components/JobRadarGlobe"), {
+// Mapbox GL needs the browser, so no SSR
+const RadarMapGlobe = dynamic(() => import("@/components/RadarMapGlobe"), {
   ssr: false,
   loading: () => (
     <div className="w-full h-[calc(100vh-56px)] min-h-[540px] bg-[#040610] flex flex-col items-center justify-center text-cyan-400 gap-4">
@@ -124,7 +124,7 @@ export default function RadarPage() {
       hideFooter
       mainClassName="flex-1 w-full relative bg-[#f2f3f5] overflow-hidden flex flex-col"
     >
-      <JobRadarGlobe />
+      <RadarMapGlobe />
     </LoggedInAppShell>
   );
 }
