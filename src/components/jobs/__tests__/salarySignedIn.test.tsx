@@ -14,7 +14,7 @@ const unsigned={...base,salary:'',salary_original:''} as LiveJob;
 afterEach(cleanup);
 const sheet = { id: 'u1', email: 'a@b.test' } as any;
 function detail(job: LiveJob, isPro: boolean, user: any) { return render(<JobDetailView job={job} candidate={null} user={user} isPro={isPro} isSaved={false} onSave={() => {}} onApply={() => {}} onBack={() => {}} />); }
-function card(job: LiveJob, isPro: boolean, salaryVisible?: boolean) { return render(<JobCardContent job={job} index={0} isPro={isPro} salaryVisible={salaryVisible} isSaved={false} matchScore={null} cardZeroSkills={false} isRecent={false} postedRelative={null} companyPills={[]} locInfo={{ primary: job.location, extraCount: 0, all: [job.location] }} jobLevel='' formattedJobType='Full-time' getTagColorClass={() => ''} formatRelativeTime={() => ''} handleHideJob={() => {}} handleToggleApplied={() => {}} handleSaveJob={() => {}} handleSelectJob={() => {}} handleLockedAction={() => {}} />); }
+function card(job: LiveJob, isPro: boolean, salaryVisible?: boolean) { return render(<JobCardContent job={job} index={0} isPro={isPro} salaryVisible={salaryVisible} isSaved={false} matchScore={null} cardZeroSkills={false} isRecent={false} postedRelative={null} companyPills={[]} getTagColorClass={() => ''} formatRelativeTime={() => ''} handleHideJob={() => {}} handleToggleApplied={() => {}} handleSaveJob={() => {}} handleSelectJob={() => {}} handleLockedAction={() => {}} />); }
 // Owner, 5 Dec: the salary shows on cards and on the detail page for every audience, but only
 // Pro sees the real value. Guest and Free get a blurred placeholder, and the real value never
 // enters their DOM. (Reverses the 4 Dec hide-entirely rule.)

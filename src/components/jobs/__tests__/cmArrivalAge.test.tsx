@@ -11,7 +11,7 @@ const base = { id: "j1", title: "Analyst", company: "Acme", location: "Remote", 
 const fmt = (d?: string) => `age(${d})`;
 const card = (job: Partial<LiveJob>) =>
   render(
-    <JobCardContent job={{ ...base, ...job } as LiveJob} index={0} isPro isSaved={false} matchScore={null as any} cardZeroSkills={false} isRecent={false} postedRelative={null} companyPills={[]} locInfo={{ primary: "Remote", extraCount: 0, all: ["Remote"] }} jobLevel="" formattedJobType={null} getTagColorClass={() => ""} formatRelativeTime={fmt} handleHideJob={noop as any} handleToggleApplied={noop} handleSaveJob={noop as any} handleSelectJob={noop as any} handleLockedAction={noop as any} />
+    <JobCardContent job={{ ...base, ...job } as LiveJob} index={0} isPro isSaved={false} matchScore={null as any} cardZeroSkills={false} isRecent={false} postedRelative={null} companyPills={[]} getTagColorClass={() => ""} formatRelativeTime={fmt} handleHideJob={noop as any} handleToggleApplied={noop} handleSaveJob={noop as any} handleSelectJob={noop as any} handleLockedAction={noop as any} />
   );
 afterEach(cleanup);
 

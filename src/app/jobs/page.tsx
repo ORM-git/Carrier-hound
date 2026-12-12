@@ -33,7 +33,6 @@ import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView
 import ProUpgradeScreen from "@/components/billing/ProUpgradeScreen";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
 import { formatJobType } from "@/lib/jobs/formatJobType";
-import { inferJobLevel } from "@/lib/jobs/jobLevel";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
 import { matchCountryWithStrictFallback } from "@/lib/countries";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
@@ -257,30 +256,6 @@ function getJobDiagnostics(job: LiveJob, candidate: CandidateProfile | null): Fi
   }
   return null;
 }
-
-function parseJobLocation(locationStr?: string | null): { primary: string; extraCount: number; all: string[] } {
-  if (!locationStr || !locationStr.trim()) {
-    return { primary: "Location unlisted", extraCount: 0, all: [] };
-  }
-  const raw = locationStr.trim();
-  let parts: string[] = [];
-  if (raw.includes(";")) {
-    parts = raw.split(";").map((p) => p.trim()).filter(Boolean);
-  } else if (raw.includes(" | ")) {
-    parts = raw.split(" | ").map((p) => p.trim()).filter(Boolean);
-  } else if (raw.includes(" / ")) {
-    parts = raw.split(" / ").map((p) => p.trim()).filter(Boolean);
-  } else {
-    parts = [raw];
-  }
-
-  return {
-    primary: parts[0] || raw,
-    extraCount: Math.max(0, parts.length - 1),
-    all: parts,
-  };
-}
-
 
 /** The first laid-out job card still on screen and its viewport offset, or null when none is. */
 function readScrollAnchor(): { id: string; top: number } | null {
@@ -3026,8 +3001,6 @@ function JobsPageInner() {
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
-                        const locInfo = parseJobLocation(job.location);
-                        const jobLevel = inferJobLevel(job.title);
                         const formattedJobType = formatJobType(job.type);
 
                         return (
@@ -3064,9 +3037,6 @@ function JobsPageInner() {
                               isRecent={isRecent}
                               postedRelative={postedRelative}
                               companyPills={companyPills}
-                              locInfo={locInfo}
-                              jobLevel={jobLevel}
-                              formattedJobType={formattedJobType}
                               getTagColorClass={getTagColorClass}
                               formatRelativeTime={arrivalAgeLabel}
                               handleHideJob={handleHideJob}

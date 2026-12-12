@@ -51,12 +51,16 @@ describe("there is only one copy", () => {
     return out;
   }
 
-  it("the two surfaces import it and define nothing of their own", () => {
-    for (const path of ["src/app/jobs/page.tsx", "src/components/jobs/JobDetailView.tsx"]) {
-      const src = read(path);
-      expect(src).toContain('from "@/lib/jobs/jobLevel"');
-      expect(DEFINITIONS.some((r) => r.test(src))).toBe(false);
+  it("neither surface defines its own inferJobLevel, and both read the shared facts", () => {
+    for (const path of ["src/app/jobs/page.tsx", "src/components/jobs/JobDetailView.tsx", "src/components/jobs/JobCardContent.tsx"]) {
+      expect(DEFINITIONS.some((r) => r.test(read(path)))).toBe(false);
     }
+    // The detail no longer imports the level directly: it takes all six facts from one call.
+    expect(read("src/components/jobs/JobDetailView.tsx")).toContain('from "@/lib/jobs/jobFacts"');
+    expect(read("src/components/jobs/JobCardContent.tsx")).toContain('from "@/lib/jobs/jobFacts"');
+    // The page computes no facts of its own any more.
+    expect(read("src/app/jobs/page.tsx")).not.toContain("inferJobLevel");
+    expect(read("src/app/jobs/page.tsx")).not.toContain("parseJobLocation");
   });
 
   it("no other file in src defines inferJobLevel either", () => {
