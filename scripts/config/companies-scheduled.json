@@ -3220,10 +3220,38 @@
     "enabled": true
   },
   {
+    "id": "keka-abcoffee",
+    "name": "abCoffee",
+    "type": "keka",
+    "target": "abcoffee",
+    "enabled": true
+  },
+  {
+    "id": "keka-aceblend",
+    "name": "Ace Blend",
+    "type": "keka",
+    "target": "aceblend",
+    "enabled": true
+  },
+  {
     "id": "keka-adaan",
     "name": "Adaan Digital Solutions",
     "type": "keka",
     "target": "adaan",
+    "enabled": true
+  },
+  {
+    "id": "keka-adda247",
+    "name": "Adda247",
+    "type": "keka",
+    "target": "adda247",
+    "enabled": true
+  },
+  {
+    "id": "keka-agrim",
+    "name": "Agrim",
+    "type": "keka",
+    "target": "agrim",
     "enabled": true
   },
   {
@@ -3234,6 +3262,20 @@
     "enabled": true
   },
   {
+    "id": "keka-airpay",
+    "name": "Airpay",
+    "type": "keka",
+    "target": "airpay",
+    "enabled": true
+  },
+  {
+    "id": "keka-ajnalens",
+    "name": "AjnaLens",
+    "type": "keka",
+    "target": "ajnalens",
+    "enabled": true
+  },
+  {
     "id": "keka-algoworks",
     "name": "Algoworks",
     "type": "keka",
@@ -3241,10 +3283,80 @@
     "enabled": true
   },
   {
+    "id": "keka-ambak",
+    "name": "Ambak",
+    "type": "keka",
+    "target": "ambak",
+    "enabled": true
+  },
+  {
+    "id": "keka-amberstudent",
+    "name": "AmberStudent",
+    "type": "keka",
+    "target": "amberstudent",
+    "enabled": true
+  },
+  {
+    "id": "keka-amura",
+    "name": "Amura",
+    "type": "keka",
+    "target": "amura",
+    "enabled": true
+  },
+  {
+    "id": "keka-anarock",
+    "name": "Anarock",
+    "type": "keka",
+    "target": "anarock",
+    "enabled": true
+  },
+  {
+    "id": "keka-andesinfra",
+    "name": "AndesInfra Solutions",
+    "type": "keka",
+    "target": "andesinfra",
+    "enabled": true
+  },
+  {
     "id": "keka-applify",
     "name": "Applify",
     "type": "keka",
     "target": "applify",
+    "enabled": true
+  },
+  {
+    "id": "keka-aquaairx",
+    "name": "AQUAAIRX AUTONOMOUS SYSTEMS",
+    "type": "keka",
+    "target": "aquaairx",
+    "enabled": true
+  },
+  {
+    "id": "keka-aquaconnect",
+    "name": "AquaConnect",
+    "type": "keka",
+    "target": "aquaconnect",
+    "enabled": true
+  },
+  {
+    "id": "keka-aquaexchange",
+    "name": "AquaExchange",
+    "type": "keka",
+    "target": "aquaexchange",
+    "enabled": true
+  },
+  {
+    "id": "keka-arisinfra",
+    "name": "ArisInfra Solutions Ltd",
+    "type": "keka",
+    "target": "arisinfra",
+    "enabled": true
+  },
+  {
+    "id": "keka-assetplus",
+    "name": "AssetPlus",
+    "type": "keka",
+    "target": "assetplus",
     "enabled": true
   },
   {
@@ -3283,10 +3395,52 @@
     "enabled": true
   },
   {
+    "id": "keka-babyorgano",
+    "name": "BabyOrgano",
+    "type": "keka",
+    "target": "babyorgano",
+    "enabled": true
+  },
+  {
+    "id": "keka-bakingo",
+    "name": "Bakingo",
+    "type": "keka",
+    "target": "bakingo",
+    "enabled": true
+  },
+  {
+    "id": "keka-basilicflystudio",
+    "name": "Basilic Fly Studio",
+    "type": "keka",
+    "target": "basilicflystudio",
+    "enabled": true
+  },
+  {
     "id": "keka-benison",
     "name": "Benison Technologies",
     "type": "keka",
     "target": "benison",
+    "enabled": true
+  },
+  {
+    "id": "keka-bharatnxt",
+    "name": "BharatNXT",
+    "type": "keka",
+    "target": "bharatnxt",
+    "enabled": true
+  },
+  {
+    "id": "keka-bharatrohan",
+    "name": "BharatRohan",
+    "type": "keka",
+    "target": "bharatrohan",
+    "enabled": true
+  },
+  {
+    "id": "keka-bitespeed",
+    "name": "BiteSpeed",
+    "type": "keka",
+    "target": "bitespeed",
     "enabled": true
   },
   {
@@ -3304,6 +3458,20 @@
     "enabled": true
   },
   {
+    "id": "keka-bluetea",
+    "name": "BLUE TEA INDIA",
+    "type": "keka",
+    "target": "bluetea",
+    "enabled": true
+  },
+  {
+    "id": "keka-brick2wall",
+    "name": "Brick2wall",
+    "type": "keka",
+    "target": "brick2wall",
+    "enabled": true
+  },
+  {
     "id": "keka-brilworks",
     "name": "Brilworks Software",
     "type": "keka",
@@ -3311,10 +3479,52 @@
     "enabled": true
   },
   {
+    "id": "keka-buddy4study",
+    "name": "Buddy4Study",
+    "type": "keka",
+    "target": "buddy4study",
+    "enabled": true
+  },
+  {
     "id": "keka-capgrid",
     "name": "CapGrid Solutions",
     "type": "keka",
     "target": "capgrid",
+    "enabled": true
+  },
+  {
+    "id": "keka-cashinvoice",
+    "name": "Cashinvoice",
+    "type": "keka",
+    "target": "cashinvoice",
+    "enabled": true
+  },
+  {
+    "id": "keka-cautio",
+    "name": "Cautio",
+    "type": "keka",
+    "target": "cautio",
+    "enabled": true
+  },
+  {
+    "id": "keka-chalo",
+    "name": "Chalo",
+    "type": "keka",
+    "target": "chalo",
+    "enabled": true
+  },
+  {
+    "id": "keka-cityflo",
+    "name": "Cityflo",
+    "type": "keka",
+    "target": "cityflo",
+    "enabled": true
+  },
+  {
+    "id": "keka-clickpost",
+    "name": "ClickPost",
+    "type": "keka",
+    "target": "clickpost",
     "enabled": true
   },
   {
@@ -3343,6 +3553,13 @@
     "name": "FiftyFive Technologies",
     "type": "keka",
     "target": "fiftyfive",
+    "enabled": true
+  },
+  {
+    "id": "keka-getambee",
+    "name": "Ambee",
+    "type": "keka",
+    "target": "getambee",
     "enabled": true
   },
   {

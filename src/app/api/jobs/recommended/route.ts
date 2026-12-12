@@ -15,6 +15,7 @@ import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayS
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
+import type { ProAccessStatus } from "@/lib/billing/types";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
 import {
@@ -29,6 +30,7 @@ import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields 
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
+import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -179,6 +181,36 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let dbAnswers: OnboardingAnswers = {};
     let displayAnswers: OnboardingAnswers | null = null;
 
+    // Every Supabase and Redis client in this route is created with a url and a key and nothing else: no global
+    // fetch, no AbortSignal, no db timeout. A read is therefore bounded only by the database's 30s statement
+    // timeout, which is the shape of the 29.8s stall measured on 12 Dec. This settles a read within a budget and
+    // hands back the caller's fallback when it misses - the same discipline the query stages already use, applied
+    // to the reads that run outside them.
+    const settleWithin = async <T>(work: Promise<T> | PromiseLike<T>, ms: number, fallback: T): Promise<T> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      // Assimilated first: a Supabase builder is a thenable with only .then (no .catch), so calling .catch on the
+      // argument directly would throw and reject the whole group - which is how a wrapped read used to fail closed
+      // on every request that reached it.
+      const settled = Promise.resolve(work);
+      try {
+        return await Promise.race([
+          // A late rejection after the budget won must not surface as an unhandled rejection.
+          settled.catch(() => fallback),
+          new Promise<T>((resolve) => {
+            timer = setTimeout(() => resolve(fallback), ms);
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    };
+    // Long enough for a warm read, short enough that a stalled one cannot hold the feed. Decoration reads (display
+    // answers, preferences, resume profile) simply arrive empty; entitlement fails closed.
+    const PREPOOL_READ_BUDGET_MS = Math.max(200, parseInt(getRuntimeEnv("RECOMMENDED_PREPOOL_BUDGET_MS", cfEnv) || "1500", 10) || 1500);
+    // The Pro hydration read runs after the query budget has been spent, so it needs its own deadline rather than
+    // the tier one. It is the only unbudgeted await in this route whose failure becomes a 503.
+    const HYDRATE_BUDGET_MS = Math.max(200, parseInt(getRuntimeEnv("RECOMMENDED_HYDRATE_BUDGET_MS", cfEnv) || "2000", 10) || 2000);
+
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     if (authHeader && authHeader.startsWith("Bearer ") && hasServiceKey) {
       const token = authHeader.replace("Bearer ", "").trim();
@@ -191,15 +223,31 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           // 16.9s vs 0.65-1.09s plain). Entitlement, the display-score profile, the onboarding
           // preferences and the flag-gated resume profile used to be 3-5 sequential round trips
           // before the pool query could even start.
+          // None of the clients in this route carries a client-side timeout, so every read here is bounded only
+          // by the database's 30s statement timeout - and this group runs before the query budget is even set,
+          // which is why a signed-in load can spend seconds here with nothing else in flight. Each read gets the
+          // same deadline; a read that misses it falls back to its decoration-free value and the feed proceeds.
           const [entitlement, loadedDisplayAnswers, prefsResult, resumeProfile] = await Promise.all([
-            getServerEntitlement(user.id),
-            loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv),
-            supabaseAdmin
-              .from("user_preferences")
-              .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency")
-              .eq("user_id", user.id)
-              .maybeSingle(),
-            isOnboardingStep2EnabledServer(cfEnv) ? loadResumeProfileForRanking(supabaseAdmin, user.id) : Promise.resolve(null),
+            settleWithin(getServerEntitlement(user.id), PREPOOL_READ_BUDGET_MS, {
+              // Fails closed: a missed entitlement read must never render Pro data as if the reader were Free.
+              isPro: false,
+              status: "none",
+              planName: "Free Tier",
+              inGracePeriod: false,
+            } as ProAccessStatus),
+            settleWithin(loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv), PREPOOL_READ_BUDGET_MS, null),
+            settleWithin(
+              supabaseAdmin
+                .from("user_preferences")
+                .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency")
+                .eq("user_id", user.id)
+                .maybeSingle(),
+              PREPOOL_READ_BUDGET_MS,
+              { data: null, error: null } as { data: any; error: any }
+            ),
+            isOnboardingStep2EnabledServer(cfEnv)
+              ? settleWithin(loadResumeProfileForRanking(supabaseAdmin, user.id), PREPOOL_READ_BUDGET_MS, null)
+              : Promise.resolve(null),
           ]);
           isPro = Boolean(entitlement.isPro);
           displayAnswers = loadedDisplayAnswers;
@@ -605,18 +653,20 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
 
     // 12. Source type hard filter (server-side, jobs table only)
-    if (sourceTypeParam && sourceTypeParam.trim() && sourceTypeParam.toLowerCase() !== "all") {
-      if (hasServiceKey) {
-        const st = sanitizeSearchQuery(sourceTypeParam).toLowerCase().trim();
-        if (st === "ats") {
-          query = query.or("source_type.eq.ats,source.ilike.%board%,source.ilike.%greenhouse%,source.ilike.%lever%,source.ilike.%ashby%");
-        } else if (st === "direct") {
-          query = query.or("source_type.eq.direct,source_type.eq.ats");
-        } else if (st === "aggregator") {
-          query = query.or("source_type.eq.aggregator,source_type.eq.feed,source_type.eq.api");
-        } else if (st) {
-          query = query.eq("source_type", st);
-        }
+    const sourceTypeParse = parseSourceTypeParam(sourceTypeParam);
+    if (sourceTypeParse.kind === "unknown") {
+      // A value outside the three the UI offers is a caller's mistake, not a search: answer it, do not return an
+      // empty list that reads as "nothing matches".
+      return respond({ error: `Unknown source type: ${sourceTypeParse.raw}`, code: "UNKNOWN_SOURCE_TYPE" }, { status: 400 });
+    }
+    if (sourceTypeParse.kind === "ok" && hasServiceKey) {
+      const st = sourceTypeParse.value;
+      if (st === "ats") {
+        query = query.or("source_type.eq.ats,source.ilike.%board%,source.ilike.%greenhouse%,source.ilike.%lever%,source.ilike.%ashby%");
+      } else if (st === "direct") {
+        query = query.or("source_type.eq.direct,source_type.eq.ats");
+      } else {
+        query = query.or("source_type.eq.aggregator,source_type.eq.feed,source_type.eq.api");
       }
     }
 
@@ -1202,14 +1252,23 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const pageRowsForHydration = tailPageRows.length > 0 ? paginatedJobs.slice(0, paginatedJobs.length - tailPageRows.length) : paginatedJobs;
     if (isPro && hasServiceKey && pageRowsForHydration.length > 0) {
       timing.begin("hydrate");
+      // One deadline for the whole hydration, not one per call: hydrateProPage may ask more than once (the page,
+      // then refills), and a stalled database must not get a fresh budget for each ask.
+      const hydrateDeadline = Date.now() + HYDRATE_BUDGET_MS;
       const hydrate = async (ids: string[]) => {
-        const { data: details, error: detailError } = await supabaseAdmin
-          .from("jobs")
-          .select(PRO_HYDRATE_COLS).or(VISIBLE_SOURCE_FILTER)
-          .in("id", ids)
-          // Same eligibility as the candidate query: a job that went inactive after it was ranked is not returned.
-          .eq("status", "active")
-          .eq("is_active", true);
+        const outcome = await withQueryBudget(
+          supabaseAdmin
+            .from("jobs")
+            .select(PRO_HYDRATE_COLS).or(VISIBLE_SOURCE_FILTER)
+            .in("id", ids)
+            // Same eligibility as the candidate query: a job that went inactive after it was ranked is not returned.
+            .eq("status", "active")
+            .eq("is_active", true),
+          undefined,
+          hydrateDeadline
+        );
+        if (outcome.kind === "timeout") throw new Error(`Pro hydration exceeded its ${HYDRATE_BUDGET_MS}ms budget`);
+        const { data: details, error: detailError } = outcome.result;
         if (detailError) throw detailError;
         // Narrow detail rows only: hydrateProPage merges each onto the row the page was built from, which for a tail
         // row is the row on the page rather than anything in the ranked pool.
@@ -1231,11 +1290,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           log.warn("Pro page refilled after hydration misses", { dropped: hydrated.dropped, refilled: hydrated.refilled, returned: paginatedJobs.length });
         }
       } catch (detailError: any) {
-        log.error("Failed to load details for recommended jobs", { error: detailError?.message || detailError });
-        return respond(
-          { error: "Database service unavailable", jobs: [], totalCount: null },
-          { status: 503 }
-        );
+        // A hydration read must not be able to hold the feed for 30 seconds, and it must not turn a page that is
+        // already ranked and in hand into "Couldn't load jobs". The rows go out as they were built - without the
+        // Pro detail columns or the display score - which is a thinner card, never an error page. paginatedJobs is
+        // untouched here on purpose: hydrateProPage returns a new array, so the unhydrated one is still the page.
+        log.warn("Pro hydration failed or missed its budget; serving the page unhydrated", {
+          error: detailError?.message || String(detailError),
+          budgetMs: HYDRATE_BUDGET_MS,
+        });
       }
     }
 

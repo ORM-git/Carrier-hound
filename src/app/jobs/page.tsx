@@ -45,7 +45,7 @@ import { phCapture } from "@/lib/analytics/posthog";
 
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { computeFitDiagnostics, FitDiagnosticsResult, compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
-import { jobMatchScore } from "@/lib/matcher/displayScore";
+import { cardMatchScore } from "@/lib/matcher/displayScore";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
 // Rows 12/43 (default OFF): a card row replaced by a newer detail revision records the stale revision it superseded. No screen change.
 const SCORE_REVISION_CHECK_ENABLED = process.env.NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED === "true";
@@ -162,14 +162,6 @@ function trackedAppToLiveJob(app: TrackedApplication, fullJob?: LiveJob): LiveJo
   };
 }
 
-function inferJobLevel(title: string): string {
-  const t = (title || "").toLowerCase();
-  if (t.includes("staff") || t.includes("principal") || t.includes("lead")) return "Staff / Lead";
-  if (t.includes("senior") || t.includes("sr.")) return "Senior Level";
-  if (t.includes("junior") || t.includes("entry") || t.includes("associate")) return "Entry Level";
-  return "";
-}
-
 function isPostedUnder24Hours(dateStr?: string): boolean {
   if (!dateStr) return false;
   const s = dateStr.trim().toLowerCase();
@@ -246,11 +238,15 @@ function getCompanyTagPills(category?: string | null): string[] {
 // Card score: the same displayMatchScore contract as the detail header and Match Insights.
 /**
  * The card's gates live in jobMatchScore (src/lib/matcher/displayScore.ts), shared with the tracker badge so the two
- * surfaces cannot print different numbers for the same job. The card is the surface that may compute a local fit
- * fallback, because it holds the full row; that is the only difference, and it is the flag below.
+ * surfaces cannot print different numbers for the same job.
+ *
+ * Owner decision, 12 Dec: the card prints only a server score. It used to fall back to a browser-computed fit estimate
+ * when a row carried none, which is a different formula from the one the feed is ordered by, so a card could print a
+ * number the sort never used and sit below a lower-scored one. No number is the honest answer there, and it is also the
+ * prompt a signed-in user without a resume needs. The detail view keeps its fallback.
  */
 function getJobMatchScore(job: LiveJob, candidate: CandidateProfile | null, isPro: boolean, signedIn = true): number | null {
-  return jobMatchScore(job, candidate, isPro, signedIn, { allowLocalFit: true });
+  return cardMatchScore(job, candidate, isPro, signedIn);
 }
 
 function getJobDiagnostics(job: LiveJob, candidate: CandidateProfile | null): FitDiagnosticsResult | null {
@@ -264,30 +260,6 @@ function getJobDiagnostics(job: LiveJob, candidate: CandidateProfile | null): Fi
   }
   return null;
 }
-
-function parseJobLocation(locationStr?: string | null): { primary: string; extraCount: number; all: string[] } {
-  if (!locationStr || !locationStr.trim()) {
-    return { primary: "Location unlisted", extraCount: 0, all: [] };
-  }
-  const raw = locationStr.trim();
-  let parts: string[] = [];
-  if (raw.includes(";")) {
-    parts = raw.split(";").map((p) => p.trim()).filter(Boolean);
-  } else if (raw.includes(" | ")) {
-    parts = raw.split(" | ").map((p) => p.trim()).filter(Boolean);
-  } else if (raw.includes(" / ")) {
-    parts = raw.split(" / ").map((p) => p.trim()).filter(Boolean);
-  } else {
-    parts = [raw];
-  }
-
-  return {
-    primary: parts[0] || raw,
-    extraCount: Math.max(0, parts.length - 1),
-    all: parts,
-  };
-}
-
 
 /** The first laid-out job card still on screen and its viewport offset, or null when none is. */
 function readScrollAnchor(): { id: string; top: number } | null {
@@ -917,15 +889,37 @@ function JobsPageInner() {
         // allSettled: a slow or failing Pro/profile read must never strand the signed-in state.
         // On a cold hard navigation the cookie session restore is the slowest read here, and one
         // rejection used to drop every setState below it (permanent guest render until remount).
-        const [authResult, candidateResult] = await Promise.allSettled([
-          getAuthUser(),
-          getCandidateProfile(),
-        ]);
+        // Started together, but only the session gates a guest's first page: a guest has no resume profile and no
+        // saved preferences, so those reads can only return null and the feed must not wait for them. Measured
+        // 12 Dec on a phone-sized guest load: the profile read held the first page request to 1.2s warm and 4.8s
+        // cold, and it could not have changed the request either way.
+        const candidatePromise = getCandidateProfile();
+        const [authResult] = await Promise.allSettled([getAuthUser()]);
         if (cancelled) return;
         const u = authResult.status === "fulfilled" ? authResult.value : null;
-        const cp = candidateResult.status === "fulfilled" ? candidateResult.value : null;
         hasUser = Boolean(u);
         if (!cancelled) setSessionResolved(true);
+        if (!u) {
+          // Nothing the request carries is still in flight. Open the gate now and let the profile read settle on
+          // its own (it is drained so a rejection cannot surface as unhandled).
+          candidatePromise.catch(() => null);
+          setUser(null);
+          setResumeState("none");
+          setAccessContextReady(true);
+          // The billing answer still decorates the page for a guest - the Pro badge and the paid filter boxes -
+          // it just must not gate the feed. Awaited by nothing, so a slow read costs the card nothing.
+          void getProAccessStatus(undefined)
+            .then((proRes) => {
+              if (cancelled || !proRes) return;
+              setIsPro(Boolean(proRes.isPro));
+              setIsProDefinitive(Boolean(proRes.isDefinitive));
+            })
+            .catch(() => null);
+          return;
+        }
+        const candidateResult = await Promise.allSettled([candidatePromise]);
+        if (cancelled) return;
+        const cp = candidateResult[0].status === "fulfilled" ? candidateResult[0].value : null;
 
         // Only the auth read and the profile gate the first page. Billing and the tracker are what the page
         // DRAWS (the Pro badge, the saved/applied counts), not what it asks the server for: both job routes
@@ -2866,6 +2860,7 @@ function JobsPageInner() {
                   onResetAll={handleResetFilters}
                   activeCount={activeFiltersCount}
                   triggerRef={allFiltersTriggerRef}
+                  savedFallback={{ countryCode: queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || "") }}
                   yearsControl={{
                     ready: yearsFilterReady === true,
                     // Both feeds apply required years: the search route calls applyRequiredYears on the same
@@ -3066,8 +3061,6 @@ function JobsPageInner() {
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
-                        const locInfo = parseJobLocation(job.location);
-                        const jobLevel = inferJobLevel(job.title);
                         const formattedJobType = formatJobType(job.type);
 
                         return (
@@ -3104,9 +3097,6 @@ function JobsPageInner() {
                               isRecent={isRecent}
                               postedRelative={postedRelative}
                               companyPills={companyPills}
-                              locInfo={locInfo}
-                              jobLevel={jobLevel}
-                              formattedJobType={formattedJobType}
                               getTagColorClass={getTagColorClass}
                               formatRelativeTime={arrivalAgeLabel}
                               handleHideJob={handleHideJob}

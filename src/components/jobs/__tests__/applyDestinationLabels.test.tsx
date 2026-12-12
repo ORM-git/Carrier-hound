@@ -6,7 +6,7 @@ import JobCardContent from "../JobCardContent";
 import { classifyApplyDestination, applyDestinationLabel } from "@/lib/jobs/applyDestination";
 vi.mock("next/link", () => ({default: ({children,...p}:any)=><a {...p}>{children}</a>}));
 afterEach(cleanup);
-const props:any={index:0,isPro:true,isSaved:false,matchScore:75,cardZeroSkills:false,isRecent:false,postedRelative:null,companyPills:[],locInfo:{primary:"London",extraCount:0,all:[]},jobLevel:"",formattedJobType:"Full-time",getTagColorClass:()=>"",formatRelativeTime:()=>"",handleHideJob:vi.fn(),handleToggleApplied:vi.fn(),handleSaveJob:vi.fn(),handleSelectJob:vi.fn(),handleLockedAction:vi.fn()};
+const props:any={index:0,isPro:true,isSaved:false,matchScore:75,cardZeroSkills:false,isRecent:false,postedRelative:null,companyPills:[],getTagColorClass:()=>"",formatRelativeTime:()=>"",handleHideJob:vi.fn(),handleToggleApplied:vi.fn(),handleSaveJob:vi.fn(),handleSelectJob:vi.fn(),handleLockedAction:vi.fn()};
 const base:any={id:"a",title:"Engineer",company:"Company",location:"London",date:"",salary:"",category:"engineering",remote:false,country:"GB",type:"Full-time",directSource:true};
 describe("source provenance never becomes verified apply-destination claims",()=>{
  it.each([

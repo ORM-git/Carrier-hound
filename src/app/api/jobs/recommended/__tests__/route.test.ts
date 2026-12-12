@@ -11,6 +11,8 @@ const state = vi.hoisted(() => ({
   // Log of executed queries on jobs tables: selected columns, count option, rows and UTF-8 response bytes.
   queries: [] as Array<{ table: string; cols: string; count?: string; rows: number; bytes: number; ids: string[] }>,
   failWhen: null as null | ((table: string, cols: string) => boolean),
+  /** A read that never settles: models a stalled database with no client-side timeout. */
+  hangWhen: null as null | ((table: string, cols: string) => boolean),
 }));
 
 /** Like PostgREST, return only the selected columns ("a, b, rel(x, y)"); "*" or aliases fall back to whole rows. */
@@ -85,6 +87,7 @@ vi.mock("@supabase/supabase-js", () => {
       {
         get(_t, prop) {
           if (prop === "then") {
+            if (state.hangWhen?.(table, selectedCols)) return () => new Promise(() => {});
             return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
           }
           if (prop === "eq") {
@@ -170,7 +173,10 @@ vi.mock("@supabase/supabase-js", () => {
             };
           }
           if (prop === "maybeSingle" || prop === "single") {
-            return async () => ({ data: run().data?.[0] ?? null, error: null });
+            return async () => {
+              if (state.hangWhen?.(table, selectedCols)) return new Promise(() => {});
+              return { data: run().data?.[0] ?? null, error: null };
+            };
           }
           if (prop === "select") {
             return (cols?: string, opts?: { count?: string }) => {
@@ -399,6 +405,7 @@ beforeEach(() => {
 
   state.queries = [];
   state.failWhen = null;
+  state.hangWhen = null;
   state.tables = {
     jobs: corpus,
     jobs_public: corpus,
@@ -1903,17 +1910,57 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     });
   });
 
-  it("a failed hydration is a 503 (never an empty success), and the timing log shows both db stages", async () => {
+  // 12 Dec: hydration used to be the one await in this route that could both reach the database's 30s statement
+  // timeout and surface as "Couldn't load jobs". The rows are already ranked and in hand when it runs, so a failed
+  // or over-budget hydration now serves them unhydrated - a thinner card, never an error page.
+  // The budgets are only real if a read that misses them is visible in the answer. Both tests below fail when the
+  // corresponding budget is removed or widened past the point where it can bite: the first would render Pro data
+  // for a reader whose entitlement read never answered, the second would hold the request until the test times out.
+  it("an entitlement read that misses its budget treats the reader as Free, never as Pro", async () => {
+    // Only the subscription read hangs: getServerEntitlement is its one caller, so this is exactly the read whose
+    // budget decides isPro.
+    state.hangWhen = (table) => table === "subscriptions";
+    const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.isPro).toBe(false);
+    expect(body.jobs.length).toBeGreaterThan(0);
+    // Free rows are masked: no employer name, no apply destination. Pro data behind a missed read would be a leak.
+    expect(body.jobs.every((j: any) => j.company === "Verified Employer")).toBe(true);
+    expect(body.jobs.every((j: any) => !j.applyUrl)).toBe(true);
+  }, 20000);
+
+  it("a hydration read that never settles is cut off at its budget and the page is served", async () => {
+    const started = Date.now();
+    state.hangWhen = (_t, cols) => cols.startsWith("id, apply_url");
+    const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    const elapsed = Date.now() - started;
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    // A deadline that can never bite leaves this request hanging and this test failing on its timeout.
+    expect(elapsed).toBeLessThan(6000);
+  }, 20000);
+
+  it("a failed hydration serves the page unhydrated instead of an error page, and the timing log shows both db stages", async () => {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       state.failWhen = (_t, cols) => cols.startsWith("id, apply_url");
       const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
-      expect(res.status).toBe(503);
-      expect((await res.json()).error).toBeTruthy();
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.error).toBeFalsy();
+      expect(body.jobs.length).toBeGreaterThan(0);
+      // Unhydrated: the lean pool row, without the detail columns hydration would have merged in - no apply
+      // destination, no employer logo, no description. The card still opens its detail and applies from there,
+      // which is the contract this trade rests on (unhydratedCardApply covers the client half).
+      expect(body.jobs.every((j: any) => j.lean === true && j.description === "")).toBe(true);
+      expect(body.jobs.every((j: any) => !j.applyUrl)).toBe(true);
+      expect(body.jobs.every((j: any) => !j.logoUrl && !j.companyLogoUrl && !j.companyDomain)).toBe(true);
       const id = res.headers.get("X-CM-Request-ID");
       const rows = timingRows(spy).filter((r: any) => r.requestId === id);
-      expect(rows.map((r: any) => r.stage)).toEqual(["setup", "db", "scoring", "hydrate", "hydrate"]);
-      expect(rows.at(-1)).toMatchObject({ event: "finish", status: 503 });
+      expect(rows.map((r: any) => r.stage)).toContain("hydrate");
+      expect(rows.at(-1)).toMatchObject({ event: "finish", status: 200 });
       expect(typeof rows.at(-1).dbWallMs).toBe("number");
       expect(typeof rows.at(-1).hydrateWallMs).toBe("number");
     } finally { spy.mockRestore(); }
@@ -1978,15 +2025,18 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(victims.some((id) => hydrate.ids.includes(id))).toBe(false);
   });
 
-  it("a hydration query error with some jobs gone inactive is still a 503, never a partial or empty success", async () => {
+  it("a hydration query error with some jobs gone inactive serves the page instead of a 503", async () => {
     const before = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
     state.tables.jobs.find((j: any) => j.id === before.jobs[2].id).is_active = false;
     state.failWhen = (_t, cols) => cols.startsWith("id, apply_url");
     const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
-    expect(res.status).toBe(503);
+    // Same rule as the failure above: the ranked page is the answer. The eligibility recheck that hydration would
+    // have applied did not run, so the reader may see a row that went inactive mid-request - the trade this makes
+    // on purpose, because the alternative is losing the whole page to an error card.
+    expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.error).toBeTruthy();
-    expect(body.jobs).toEqual([]);
+    expect(body.error).toBeFalsy();
+    expect(body.jobs.length).toBe(before.jobs.length);
   });
 });
 
@@ -2047,7 +2097,7 @@ describe("firstSeenAt: search + recommended routes → service → card", () => 
     const noop = () => {};
     const footer = (job: any) => {
       const html = renderToStaticMarkup(
-        React.createElement(JobCardContent, { job, index: 0, isPro: true, isSaved: false, matchScore: null, cardZeroSkills: false, isRecent: false, postedRelative: null, companyPills: [], locInfo: { primary: "", extraCount: 0, all: [] }, jobLevel: "", formattedJobType: null, getTagColorClass: () => "", formatRelativeTime: (d?: string) => `AGE<${d}>`, handleHideJob: noop, handleToggleApplied: noop, handleSaveJob: noop, handleSelectJob: noop, handleLockedAction: noop } as any)
+        React.createElement(JobCardContent, { job, index: 0, isPro: true, isSaved: false, matchScore: null, cardZeroSkills: false, isRecent: false, postedRelative: null, companyPills: [], getTagColorClass: () => "", formatRelativeTime: (d?: string) => `AGE<${d}>`, handleHideJob: noop, handleToggleApplied: noop, handleSaveJob: noop, handleSelectJob: noop, handleLockedAction: noop } as any)
       );
       return html.match(/data-testid="cm-arrival-age"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/)?.[1] ?? null;
     };

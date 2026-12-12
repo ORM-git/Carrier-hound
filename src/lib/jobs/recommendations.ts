@@ -1024,6 +1024,9 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // seeker are scaled after the cap (entry seekers are already hard-filtered above).
   const seniorityFactor = userExp === "mid" ? seniorityFactorForMid(title) : 1;
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
+  // The five parts below are 40/30/20/10/5 points, so this sum runs on a 105-point scale before the cap. The UI
+  // shows each part as a percentage of its own maximum and the ring as remapMatchScore(totalScore), which is why
+  // a zero part and a high ring coexist. See the note on remapMatchScore.
   const totalScore =
     Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) * seniorityFactor;
 

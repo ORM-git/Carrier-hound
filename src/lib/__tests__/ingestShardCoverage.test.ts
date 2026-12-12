@@ -1,0 +1,113 @@
+import { describe, expect, it } from "vitest";
+import {
+  effectiveRunJobCap,
+  resumeIndexForSlice,
+  resumeIndexFromCursor,
+  pickShardCursor,
+  WORKFLOW_DEFAULT_RUN_CAP,
+  JOBS_PER_SOURCE_MEASURED,
+  SLOW_DAY_HEADROOM,
+} from "../../../scripts/ingest";
+
+/**
+ * Coverage across runs (12 Dec 2026).
+ *
+ * The slice a fire walks comes from a fixed config file, so a cap that cuts the work list costs the tail in every
+ * future cycle, not once. Measured on four shards under the 15,000 cap: 4,269 sources left, 4,057 of them holding
+ * live jobs, 143,243 active jobs never re-fetched. These are the numbers that keep that from happening silently.
+ */
+describe("effectiveRunJobCap", () => {
+  it("raises the workflow's own cap, from the measured jobs per source", () => {
+    // 1,669 sources is a real shard: 33.1 jobs per source is 55,244, and 1.2 headroom takes it to 66,293.
+    const raised = effectiveRunJobCap(WORKFLOW_DEFAULT_RUN_CAP, 1669, { capArgPresent: true });
+    expect(raised).toBe(Math.ceil(1669 * JOBS_PER_SOURCE_MEASURED * SLOW_DAY_HEADROOM));
+    expect(raised).toBe(66293);
+  });
+
+  it("leaves an operator's explicit cap exactly as given, even when it cannot cover the slice", () => {
+    // A human asking for 300 rows gets 300 rows. Before this, a --cap 300 over 20,063 sources became 796,902.
+    expect(effectiveRunJobCap(300, 20063, { capArgPresent: true })).toBe(300);
+    expect(effectiveRunJobCap(300, 1669, { capArgPresent: true })).toBe(300);
+    expect(effectiveRunJobCap(15001, 1669, { capArgPresent: true })).toBe(15001);
+  });
+
+  it("keeps a cap that is already large enough, and keeps it exactly", () => {
+    expect(effectiveRunJobCap(80000, 1669, { capArgPresent: true })).toBe(80000);
+    expect(effectiveRunJobCap(80000, 1669)).toBe(80000);
+  });
+
+  it("derives for a run with no cap argument, and for the workflow's own default value", () => {
+    expect(effectiveRunJobCap(WORKFLOW_DEFAULT_RUN_CAP, 1669)).toBe(66293);
+    expect(effectiveRunJobCap(50000, 1669)).toBe(66293); // the code default is below what the slice needs
+  });
+
+  it("changes nothing when there is no slice to cover", () => {
+    expect(effectiveRunJobCap(15000, null)).toBe(15000);
+    expect(effectiveRunJobCap(15000, 0)).toBe(15000);
+    expect(effectiveRunJobCap(15000, undefined)).toBe(15000);
+  });
+});
+
+describe("resumeIndexForSlice", () => {
+  const slice = ["a", "b", "c", "d", "e"];
+
+  it("resumes after the last source actually attempted", () => {
+    expect(resumeIndexForSlice(slice, ["a", "b", "c"])).toBe(3);
+  });
+
+  it("resumes after the last attempted source even when the run skipped one in the middle", () => {
+    // A paused source is dropped from the list; the cursor must still point past everything already covered.
+    expect(resumeIndexForSlice(slice, ["a", "c"])).toBe(3);
+  });
+
+  it("returns 0 when nothing was attempted, and stays in range when the whole slice was", () => {
+    expect(resumeIndexForSlice(slice, [])).toBe(0);
+    expect(resumeIndexForSlice(slice, slice)).toBe(5);
+  });
+});
+
+describe("resumeIndexFromCursor", () => {
+  const slice = ["a", "b", "c", "d", "e"];
+
+  it("resumes after the source the last visit stopped at", () => {
+    expect(resumeIndexFromCursor(slice, "c")).toBe(3);
+  });
+
+  it("follows the id when a config change shifts the slice", () => {
+    // A source was inserted above the old resume point: a stored count of 3 would now land on "c" and skip nothing,
+    // but a count of 4 stored before the insert would land on "d" and skip "c" forever. The id follows its source.
+    const shifted = ["x", "a", "b", "c", "d", "e"];
+    expect(resumeIndexFromCursor(shifted, "c")).toBe(4);
+  });
+
+  it("starts at the top when the source is gone, and when there is no cursor", () => {
+    expect(resumeIndexFromCursor(slice, "gone")).toBe(0);
+    expect(resumeIndexFromCursor(slice, null)).toBe(0);
+    expect(resumeIndexFromCursor(slice, "")).toBe(0);
+    expect(resumeIndexFromCursor([], "a")).toBe(0);
+  });
+});
+
+describe("pickShardCursor", () => {
+  const row = (finished_at: string, shard_id: number, last_source_id: string | null, slice_size = 1669) => ({
+    finished_at,
+    per_source_counts: { coverage: { shard_id, shard_progress: { last_source_id, slice_size } } },
+  });
+
+  it("takes the newest progress for this shard only", () => {
+    const rows = [row("2026-12-12T10:00:00Z", 5, "lever:acme"), row("2026-12-12T08:00:00Z", 4, "lever:other"), row("2026-12-11T10:00:00Z", 5, "lever:older")];
+    expect(pickShardCursor(rows, 5)).toEqual({ lastSourceId: "lever:acme", sliceSize: 1669, from: "2026-12-12T10:00:00Z" });
+  });
+
+  it("starts at the top when there is no progress for this shard, or no shard", () => {
+    expect(pickShardCursor([row("2026-12-12T10:00:00Z", 4, "lever:other")], 5)).toEqual({ lastSourceId: null, sliceSize: null, from: null });
+    expect(pickShardCursor([], 5)).toEqual({ lastSourceId: null, sliceSize: null, from: null });
+    expect(pickShardCursor([row("2026-12-12T10:00:00Z", 5, "lever:acme")], null)).toEqual({ lastSourceId: null, sliceSize: null, from: null });
+  });
+
+  it("starts at the top rather than trusting a corrupt cursor", () => {
+    const rows = [{ finished_at: "2026-12-12T10:00:00Z", per_source_counts: { coverage: { shard_id: 5, shard_progress: { last_source_id: 42, slice_size: -1 } } } }];
+    expect(pickShardCursor(rows, 5)).toEqual({ lastSourceId: null, sliceSize: null, from: "2026-12-12T10:00:00Z" });
+    expect(pickShardCursor([{ finished_at: "x", per_source_counts: null }], 5)).toEqual({ lastSourceId: null, sliceSize: null, from: null });
+  });
+});
