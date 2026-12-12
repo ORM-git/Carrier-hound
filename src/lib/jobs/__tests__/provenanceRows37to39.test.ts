@@ -77,7 +77,7 @@ describe("row 38: first_seen_at is set once by the database, never by a writer",
     expect(PY_DB_COLUMNS).toContain("last_seen_at");
     expect(TS_ROW_BLOCK).not.toMatch(/first_seen_at/);
     expect(TS_ROW_BLOCK).toContain("last_seen_at: new Date().toISOString(),");
-    expect(read("scripts/ingest.ts")).toContain(".upsert(jobsPayload, { onConflict: 'source,source_job_id' })");
+    expect(read("scripts/ingest.ts")).toContain(".upsert(legacySplit.writable, { onConflict: 'source,source_job_id' })");
   });
 
   let db: PGlite | undefined;

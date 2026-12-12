@@ -383,13 +383,16 @@ async function runRegressionTests() {
         };
       }
       return {
+        // .or(NOT_MODERATION_HIDDEN) follows .eq in the real chain; this fake has no hidden rows.
         update: () => ({
-          eq: async (_col: string, id: string) => {
-            attempts[id] = (attempts[id] || 0) + 1;
-            if (id === 'permanent') return { error: { message: 'canceling statement due to statement timeout' } };
-            if (id === 'flaky' && attempts[id] === 1) return { error: { message: 'transient' } };
-            return { error: null };
-          },
+          eq: (_col: string, id: string) => ({
+            or: async () => {
+              attempts[id] = (attempts[id] || 0) + 1;
+              if (id === 'permanent') return { error: { message: 'canceling statement due to statement timeout' } };
+              if (id === 'flaky' && attempts[id] === 1) return { error: { message: 'transient' } };
+              return { error: null };
+            },
+          }),
         }),
       };
     },

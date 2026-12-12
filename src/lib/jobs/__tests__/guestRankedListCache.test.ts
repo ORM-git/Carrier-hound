@@ -63,6 +63,8 @@ describe("createGuestRankedListStore (Redis tier for guest continuation pages)",
       async set(key, value, opts) { calls.push({ op: "set", key, exSeconds: opts?.exSeconds }); data.set(key, value); return true; },
       async del() { return true; },
       async incr() { return null; },
+      async scan() { return { cursor: "0", keys: [] }; },
+      async delMany() { return 0; },
       isEnabled() { return true; },
     };
     return { adapter, data, calls };
@@ -105,6 +107,8 @@ describe("createGuestRankedListStore (Redis tier for guest continuation pages)",
       async set() { return false; },
       async del() { return false; },
       async incr() { return null; },
+      async scan() { return { cursor: "0", keys: [] }; },
+      async delMany() { return 0; },
       isEnabled() { return true; },
     };
     const store = createGuestRankedListStore({ redis: failing, memory });

@@ -79,6 +79,39 @@ export function isSharedSafeBody(body: string): boolean {
   } catch { return false; }
 }
 
+/**
+ * Drop cached search responses so the next request for any of them is a miss.
+ *
+ * Moderation needs this. A hidden job leaves public.jobs_public, but a page cached before the hide still
+ * contains it, and a cached body cannot be filtered after the fact. Response keys are the filter, not the job,
+ * so the entries do not index their member jobs and the namespace is the only unit that can be dropped - the
+ * same conclusion the invalidation planner reaches for ranking entries under job_expiry
+ * (src/lib/checklist/sharedCacheContract.ts, "do not index member jobs, so ... can only be removed by
+ * dropping them"). Cost is paid only when an admin changes a job's visibility: each dropped page refills on
+ * its next read. Bounded by maxKeys so one click cannot turn into an unbounded scan.
+ */
+export async function purgeSharedResponseCache(
+  redis: RedisAdapter,
+  opts: { pattern?: string; maxKeys?: number; pageSize?: number } = {},
+): Promise<{ deleted: number; scanned: number; complete: boolean }> {
+  const pattern = opts.pattern ?? `${KEY_PREFIX}:resp:*`;
+  const maxKeys = opts.maxKeys ?? 5000;
+  const pageSize = opts.pageSize ?? 200;
+  if (!redis.isEnabled()) return { deleted: 0, scanned: 0, complete: false };
+  let cursor = "0";
+  let scanned = 0;
+  let deleted = 0;
+  for (let pages = 0; pages < 200; pages++) {
+    const page = await redis.scan(pattern, cursor, pageSize);
+    cursor = page.cursor;
+    scanned += page.keys.length;
+    if (page.keys.length > 0) deleted += await redis.delMany(page.keys);
+    if (!cursor || cursor === "0") return { deleted, scanned, complete: true };
+    if (scanned >= maxKeys) break;
+  }
+  return { deleted, scanned, complete: false };
+}
+
 export interface SharedSearchCache {
   hit: Response | null;
   /** Only with opts.allowStale: a past-max-age guest body to serve now, while the caller refreshes it. */

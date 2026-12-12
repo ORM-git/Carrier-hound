@@ -83,6 +83,7 @@ import {
 } from '../src/lib/jobs/atsSourceTypes';
 import { writeJobLocations } from './utils/jobLocationsWrite';
 import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
+import { isModerationHidden, partitionModerationHidden, NOT_MODERATION_HIDDEN } from '../src/lib/jobs/moderationWrite';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
@@ -1116,6 +1117,8 @@ export async function updateExistingJobs(
         else updateItem.posted_at = sourcePostedAt;
         // discovered_at is insert-only: the daily digest treats it as "new job" time (dailyDigestCron.ts).
         delete updateItem.discovered_at;
+        // A moderation-hidden row stays hidden: the update is filtered to rows that are not hidden, so a hide
+        // that lands between the identity lookup and this write still wins. The row is untouched, not an error.
         const doUpdate = () =>
           supabase
             .from('jobs')
@@ -1125,7 +1128,8 @@ export async function updateExistingJobs(
               is_active: true,
               status: 'active',
             })
-            .eq('id', id);
+            .eq('id', id)
+            .or(NOT_MODERATION_HIDDEN);
 
         let { error: updErr } = await doUpdate();
         if (updErr) {
@@ -1776,6 +1780,7 @@ async function main() {
             // partial canonical index cannot be an ON CONFLICT target, so the identity lookup below is the write key.
             let upsertedRows: Array<{ id: string; source_job_id: string }> | null = null;
             let upsertErr: any = null;
+            let legacyWritten = jobsPayload.length;
             // A legacy conflict upsert cannot express "keep OLD date when incoming date is unknown".
             // Route such batches through identity lookup + separate insert/update so inserts send explicit null
             // while updates omit the date. Fully dated legacy batches retain their existing bulk path.
@@ -1783,14 +1788,28 @@ async function main() {
             const useLegacyUpsert = !hasSourceIdColumn && !hasVerifiedColumn && jobsPayload.every(item => item.posted_at !== null)
               && applicantKeysUniform(jobsPayload);
             if (useLegacyUpsert) {
-              ({ data: upsertedRows, error: upsertErr } = await supabase
-                .from('jobs')
-                .upsert(jobsPayload, { onConflict: 'source,source_job_id' })
-                .select('id, source_job_id'));
+              // ON CONFLICT DO UPDATE rewrites is_active and status from the payload, so a row moderation hid would
+              // come back on the next run of its source. Drop those identities from the batch instead. The lookup
+              // uses the same key as the conflict target, and jobsPayload keeps its full length so the
+              // job_locations write below still pairs with batchChunk by index.
+              const legacySplit = partitionModerationHidden(
+                jobsPayload,
+                await findExistingJobs(supabase, jobsPayload, { canonical: false }),
+              );
+              if (legacySplit.hidden.length > 0) {
+                console.warn(`   ⚠️ [Moderation] ${source.name}: kept ${legacySplit.hidden.length} hidden job(s) hidden (not rewritten to active).`);
+              }
+              if (legacySplit.writable.length > 0) {
+                ({ data: upsertedRows, error: upsertErr } = await supabase
+                  .from('jobs')
+                  .upsert(legacySplit.writable, { onConflict: 'source,source_job_id' })
+                  .select('id, source_job_id'));
+              }
+              legacyWritten = legacySplit.writable.length;
             }
 
             if (useLegacyUpsert && !upsertErr) {
-              stats.inserted += jobsPayload.length;
+              stats.inserted += legacyWritten;
 
               // If job_descriptions table exists, insert/upsert descriptions
               if (hasJobDescriptionsTable && upsertedRows && upsertedRows.length > 0) {
@@ -1818,6 +1837,7 @@ async function main() {
 
               const toInsert: any[] = [];
               const toUpdate: Array<{ id: string; item: any; original: NormalizedJob }> = [];
+              let preservedHidden = 0;
 
               for (let jIdx = 0; jIdx < jobsPayload.length; jIdx++) {
                 const item = jobsPayload[jIdx];
@@ -1825,11 +1845,21 @@ async function main() {
                 const hit = existing[jIdx];
 
                 if (hit) {
+                  // A moderation-hidden row is never written back to active by ingest. Counted and logged so a
+                  // source whose jobs keep vanishing from the feed is visible in the run log.
+                  if (isModerationHidden(hit)) {
+                    preservedHidden++;
+                    continue;
+                  }
                   // Keep the existing row's source so the legacy (source, source_job_id) key never collides.
                   toUpdate.push({ id: hit.id, item: { ...item, source: hit.source }, original: originalJob });
                 } else {
                   toInsert.push(item);
                 }
+              }
+
+              if (preservedHidden > 0) {
+                console.warn(`   ⚠️ [Moderation] ${source.name}: kept ${preservedHidden} hidden job(s) hidden (not rewritten to active).`);
               }
 
               // 1. Batch Insert ALL new items at once

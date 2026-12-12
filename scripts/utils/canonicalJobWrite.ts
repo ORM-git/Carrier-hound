@@ -10,6 +10,7 @@
  */
 
 import { assertCanonicalSourceIds } from "../../src/lib/jobs/highVolumeEnrichment";
+import { isModerationHidden } from "../../src/lib/jobs/moderationWrite";
 
 /** True only for "column does not exist" (Postgres 42703 / PostgREST PGRST204), not for transient errors. */
 export function isMissingColumnError(err: any): boolean {
@@ -50,6 +51,8 @@ export interface ExistingJobRef {
   id: string;
   /** The existing row's source; kept on update so the legacy (source, source_job_id) key never collides. */
   source: string;
+  /** The existing row's moderation state: 'hidden' means ingest must not write it back to active. */
+  status?: string | null;
 }
 
 const LOOKUP_CHUNK = 100;
@@ -98,12 +101,12 @@ export async function findExistingJobs<T extends JobIdentityRow>(
 
   if (opts.canonical) {
     for (const [sourceId, ids] of groupIds(rows, (r) => r.source_id)) {
-      for (const row of await selectIn(supabase, "id, source, source_id, source_job_id", "source_id", sourceId, ids)) {
-        byCanonical.set(`${row.source_id}\u0000${row.source_job_id}`, { id: row.id, source: row.source });
+      for (const row of await selectIn(supabase, "id, source, source_id, source_job_id, status", "source_id", sourceId, ids)) {
+        byCanonical.set(`${row.source_id}\u0000${row.source_job_id}`, { id: row.id, source: row.source, status: row.status ?? null });
       }
     }
   }
-  const legacyCols = opts.canonical ? "id, source, source_id, source_job_id" : "id, source, source_job_id";
+  const legacyCols = opts.canonical ? "id, source, source_id, source_job_id, status" : "id, source, source_job_id, status";
   for (const [source, ids] of groupIds(rows, (r) => r.source)) {
     for (const row of await selectIn(supabase, legacyCols, "source", source, ids)) {
       byLegacy.set(`${row.source}\u0000${row.source_job_id}`, row);
@@ -118,7 +121,7 @@ export async function findExistingJobs<T extends JobIdentityRow>(
     const legacy = byLegacy.get(`${r.source}\u0000${r.source_job_id}`);
     if (!legacy) return undefined;
     if (opts.canonical && legacy.source_id && legacy.source_id !== r.source_id) return undefined;
-    return { id: legacy.id, source: legacy.source };
+    return { id: legacy.id, source: legacy.source, status: legacy.status ?? null };
   });
 }
 
@@ -131,16 +134,21 @@ export async function writeJobsByCanonicalIdentity<T extends JobIdentityRow & Re
   supabase: any,
   rows: T[],
   opts: { allowUpdates: boolean }
-): Promise<{ inserted: number; updated: number; skippedExisting: number }> {
+): Promise<{ inserted: number; updated: number; skippedExisting: number; preservedHidden: number }> {
   assertCanonicalSourceIds(rows);
   const existing = await findExistingJobs(supabase, rows, { canonical: true });
 
   const updates: Array<Record<string, any>> = [];
   const inserts: T[] = [];
+  let preservedHidden = 0;
   rows.forEach((r, i) => {
     const hit = existing[i];
-    if (hit) updates.push({ ...r, id: hit.id, source: hit.source });
-    else inserts.push(r);
+    if (hit) {
+      // A moderation-hidden row is never written back to live, whatever the caller's payload says: the upsert
+      // below carries the whole row, including is_active true / status 'active'.
+      if (isModerationHidden(hit)) { preservedHidden++; return; }
+      updates.push({ ...r, id: hit.id, source: hit.source });
+    } else inserts.push(r);
   });
 
   if (opts.allowUpdates && updates.length > 0) {
@@ -155,5 +163,6 @@ export async function writeJobsByCanonicalIdentity<T extends JobIdentityRow & Re
     inserted: inserts.length,
     updated: opts.allowUpdates ? updates.length : 0,
     skippedExisting: opts.allowUpdates ? 0 : updates.length,
+    preservedHidden,
   };
 }

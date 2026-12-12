@@ -30,7 +30,20 @@ function fakeClient(payloads: Record<string, unknown>[]): any {
   return {
     from: (table: string) =>
       table === 'jobs'
-        ? { update: (p: Record<string, unknown>) => ({ eq: async () => { payloads.push(p); return { error: null }; } }) }
+        ? {
+            // The update is filtered by .eq(id).or(NOT_MODERATION_HIDDEN): both members belong to the same
+            // statement, so the fake answers both and stays awaitable.
+            update: (p: Record<string, unknown>) => {
+              payloads.push(p);
+              const result = { error: null };
+              const chain: any = {
+                eq: () => chain,
+                or: () => chain,
+                then: (resolve: (value: unknown) => unknown) => resolve(result),
+              };
+              return chain;
+            },
+          }
         : { upsert: async () => ({ error: null }) },
   };
 }
@@ -225,8 +238,11 @@ function cli() {
     sc = { name: 'S3 legacy no verified, 25 existing + 35 new, dated', verified: false, canonical: false, existing: 25, dated: true };
     r = run(sc);
     check(`${sc.name}: exit 0`, r.proc.status === 0, r.log);
-    check(`${sc.name}: bulk upsert kept (2, 1 per batch), 0 lookup/insert/update`,
-      r.count.upsert === 2 && r.count.lookup === 0 && r.count.insert === 0 && r.count.update === 0, r.count);
+    // The bulk upsert now reads the batch's identities first so a moderation-hidden row can be dropped from the
+    // payload: ON CONFLICT DO UPDATE cannot carry a "not hidden" filter, so the exclusion has to happen before
+    // the write. One lookup per batch, and the upsert itself is unchanged.
+    check(`${sc.name}: bulk upsert kept (2, 1 per batch), one identity lookup per batch, no insert/update`,
+      r.count.upsert === 2 && r.count.lookup === 2 && r.count.insert === 0 && r.count.update === 0, r.count);
     check(`${sc.name}: upsert targets (source, source_job_id)`,
       r.out.requests.filter((x: any) => x.kind === 'upsert').every((x: any) => x.query.includes('on_conflict=source%2Csource_job_id')));
     check(`${sc.name}: existing rows get the dated posted_at, new rows inserted`,

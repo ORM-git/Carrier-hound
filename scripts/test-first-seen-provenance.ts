@@ -50,7 +50,8 @@ function fakeJobsTable() {
       return {
         from: (table: string) =>
           table === 'jobs'
-            ? { update: (payload: Record<string, unknown>) => ({ eq: async (_c: string, id: string) => { this.merge(id, payload); return { error: null }; } }) }
+            // .or(NOT_MODERATION_HIDDEN) follows .eq in the real chain; this fake has no hidden rows.
+            ? { update: (payload: Record<string, unknown>) => ({ eq: (_c: string, id: string) => ({ or: async () => { this.merge(id, payload); return { error: null }; } }) }) }
             : { upsert: async () => ({ error: null }) },
       };
     },
