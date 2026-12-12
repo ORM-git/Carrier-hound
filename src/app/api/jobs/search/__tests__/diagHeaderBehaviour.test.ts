@@ -58,6 +58,14 @@ vi.mock("@supabase/supabase-js", () => {
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 
+// The diag line answers only to the signed-in owner (src/lib/admin/auth), so the round-trip tests below run as the
+// owner and the anonymous case runs without it. Mocked rather than driven through a real session: this file is about
+// what the route emits, not about admin auth, which has its own tests.
+const admin = vi.hoisted(() => ({ isAdmin: false }));
+vi.mock("@/lib/admin/auth", () => ({
+  verifyAdminSession: async () => ({ isAdmin: admin.isAdmin, user: admin.isAdmin ? { id: "owner-1" } : null }),
+}));
+
 const ID = "22222222-2222-4222-8222-222222222222";
 const mk = (n: number, verified: boolean) => ({
   id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`, title: `Role ${n}`, company: "Acme", location: "Remote", category: "engineering",
@@ -106,6 +114,7 @@ const get = (qs: string) => search(req(`http://localhost/api/jobs/search?${qs}`)
 const titles = async (res: Response) => ((await res.json()).jobs as any[]).map((j) => j.title);
 
 describe("?diag=1 header behaviour", () => {
+  beforeEach(() => { admin.isAdmin = true; });
   // QA2 caught this by hand: the header threw on a non-Latin1 query, because a Response header must be Latin-1 and
   // JSON.stringify leaves those characters raw. The source pin in diagLogContract.test.ts only proves the code says
   // encodeURIComponent; this proves the route actually answers 200 and returns a header that decodes back. Same class
@@ -134,5 +143,14 @@ describe("?diag=1 header behaviour", () => {
     const res = await get("q=engineer");
     expect(res.status).toBe(200);
     expect(res.headers.get("X-Jobs-Diag")).toBeNull();
+  });
+
+  it("answers an anonymous ?diag=1 with the ordinary response: no header at all", async () => {
+    admin.isAdmin = false;
+    const res = await get("q=engineer&diag=1");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("X-Jobs-Diag")).toBeNull();
+    // The ordinary response is still a real feed, not a refusal: the leak is closed without breaking the load.
+    expect((await titles(res)).length).toBeGreaterThan(0);
   });
 });
