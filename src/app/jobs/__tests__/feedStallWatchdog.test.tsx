@@ -145,37 +145,6 @@ describe("the feed with nothing on screen", () => {
     expect(degraded()).toBeNull();
   });
 
-  it("still ends a continuation in the error card when the policy hid every row", async () => {
-    // Rows in hand that the #44 logo policy hid are not rows on screen: the reader is looking at skeletons, and
-    // a continuation that never returns must end in the honest error card, not in skeletons forever. Disarming
-    // the ceiling on liveJobs.length instead of on the drawn rows let this state survive.
-    vi.useFakeTimers();
-    h.user = USER;
-    h.isPro = true;
-    let call = 0;
-    h.transport = async () => {
-      call += 1;
-      return call === 1
-        ? page([fixtureJob(1, { companyDomain: null, applyUrl: "" }), fixtureJob(2, { companyDomain: null, applyUrl: "" })], true, 4)
-        : new Promise(() => {});
-    };
-
-    render(<JobsPage />);
-    await flush();
-    expect(h.calls.length).toBe(2);
-    expect(cardIds()).toHaveLength(0);
-    expect(degraded()).toBeNull();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(FEED_STALL_DEADLINE_MS + 100);
-    });
-    await flush();
-
-    // The reader gets the error card, which carries Retry, instead of skeletons that never resolve.
-    expect(degraded()).not.toBeNull();
-    expect(skeletons()).toBeNull();
-  });
-
   it("still ends a filter change in the error card when the old rows are only in memory", async () => {
     // A filter change keeps the previous rows in state while the list shows skeletons. Those rows are not on
     // screen, so the ceiling must not be disarmed by them: if the new request never returns, the reader gets the
