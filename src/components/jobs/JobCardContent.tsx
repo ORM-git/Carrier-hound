@@ -9,6 +9,7 @@ import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
 import { workModelLabel, isDuplicateWorkModelLocation } from "@/lib/jobs/workModel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import { widenedCardMarker } from "@/lib/jobs/feedProvenance";
 
 export interface JobCardContentProps {
   /** Optional landing preview slots. Default Jobs presentation/actions are unchanged. */
@@ -32,6 +33,8 @@ export interface JobCardContentProps {
   isRecent: boolean;
   postedRelative: string | null;
   companyPills: string[];
+  /** Marker for a row that came from the client's saved-category fallback (no per-row provenance exists). */
+  feedFallbackMarker?: { label: string; title: string } | null;
   locInfo: { primary: string; extraCount: number; all: string[] };
   jobLevel: string;
   formattedJobType: string | null;
@@ -81,8 +84,10 @@ export function cardExperienceFact(job: { min_experience_years?: unknown; max_ex
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, cardZeroSkills, isRecent, postedRelative, companyPills, locInfo, jobLevel, formattedJobType, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, cardZeroSkills, isRecent, postedRelative, companyPills, locInfo, jobLevel, formattedJobType, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved, feedFallbackMarker }: JobCardContentProps) {
   const mode = workModelLabel(job);
+  // A row the ladder widened carries its provenance from the server; the marker below says so on screen.
+  const widened = widenedCardMarker(job) ?? feedFallbackMarker ?? null;
   // Card facts (owner 9 Dec): experience from the job's years bounds. Unknown renders nothing:
   // a card that omits data is honest, a card that prints "0+" for a five-year role invents it.
   const experienceFact = cardExperienceFact(job);
@@ -160,6 +165,16 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                             </span>
                                           ))}
                                         </div>
+                                      )}
+                                      {/* A widened row must not look like an exact match (owner report, 12 Dec). */}
+                                      {widened && (
+                                        <span
+                                          data-testid="job-card-widened"
+                                          title={widened.title}
+                                          className="inline-flex items-center h-5 px-1.5 py-0.5 rounded text-[11px] font-semibold border border-[#FDE68A] bg-[#FFFBEB] text-[#92400E] leading-none whitespace-nowrap"
+                                        >
+                                          {widened.label}
+                                        </span>
                                       )}
                                     </div>
                                   </div>
@@ -455,6 +470,15 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                               <h2 className="text-[16px] font-bold text-[#0F172A] leading-snug line-clamp-2 mt-1">
                                 {mobilePreviewTitle || job.title}
                               </h2>
+                              {widened && (
+                                <span
+                                  data-testid="job-card-widened"
+                                  title={widened.title}
+                                  className="inline-flex items-center h-6 px-2 rounded-md text-[11px] font-semibold border border-[#FDE68A] bg-[#FFFBEB] text-[#92400E] leading-none whitespace-nowrap mt-1"
+                                >
+                                  {widened.label}
+                                </span>
+                              )}
 
                               {isPro && job.applyUrl && showDestinationLabel && <p data-testid="mobile-apply-destination" className="text-[11px] text-[#64748B]" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</p>}
 

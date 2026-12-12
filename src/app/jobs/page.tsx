@@ -64,6 +64,12 @@ import { toast } from "react-toastify";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import { markFirstFeedCardPainted } from "@/lib/analytics/feedPaint";
 import {
+  feedRelaxationNotice,
+  savedCategoriesCardMarker,
+  savedCategoriesNotice,
+  type SavedCategoriesFallback,
+} from "@/lib/jobs/feedProvenance";
+import {
   EXPERIENCE_LEVEL_LABELS,
   formatExperienceLevels,
   matchesExperienceLevelFilter,
@@ -506,6 +512,8 @@ function JobsPageInner() {
   const [totalCount, setTotalCount] = useState<number | null>(0);
   const [totalCountScope, setTotalCountScope] = useState<"matched" | "unfiltered_estimate">("matched");
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
+  // The client's saved-category fallback, when the exact pool came up empty (see lib/jobs/feedProvenance.ts).
+  const [feedFallback, setFeedFallback] = useState<SavedCategoriesFallback | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
   const [retryNonce, setRetryNonce] = useState<number>(0);
@@ -1172,6 +1180,7 @@ function JobsPageInner() {
       setLoadingMore(false);
       setLoadMoreError(false);
       setAppliedEligibility(null);
+      setFeedFallback(null);
       setLoadingJobs(false);
       return;
     }
@@ -1383,6 +1392,7 @@ function JobsPageInner() {
             }
           }
           setAppliedEligibility(res.appliedEligibility || null);
+          setFeedFallback((res.fallback as SavedCategoriesFallback | undefined) || null);
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
           if (isRecommended && res.hasNextPage && !res.isDegraded && !res.error) {
@@ -1445,6 +1455,7 @@ function JobsPageInner() {
                 if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
                 hasNextPageRef.current = Boolean(res.hasNextPage);
                 setAppliedEligibility(res.appliedEligibility || null);
+                setFeedFallback((res.fallback as SavedCategoriesFallback | undefined) || null);
                 setIsDegraded(false);
                 setLoadingJobs(false);
               } else if (isCurrentAttempt()) {
@@ -1958,6 +1969,17 @@ function JobsPageInner() {
   ]);
 
   const displayedJobs = filteredJobs;
+  // A widened page must say so: on 12 Dec a reader with the Hospitality chip got a page of Engineering cards and
+  // no notice, because the relaxed rows looked exactly like exact matches (owner report).
+  const categoryLabel = selectedCategory ? jobFunctionLabel(selectedCategory) : null;
+  const relaxationNotice = useMemo(() => {
+    // The client fallback wins when both apply: it is the stronger statement (the exact set was empty), and it is
+    // the one the reader would otherwise have no way of knowing about.
+    return (
+      savedCategoriesNotice(feedFallback, { categoryLabel }) ||
+      feedRelaxationNotice(displayedJobs, { categoryLabel })
+    );
+  }, [displayedJobs, feedFallback, categoryLabel]);
   // Analytics beacons wait for this instead of racing the feed for connections (measured 12 Dec: three
   // /api/track calls held connections for 2.4-3.0 s each while the first page was still loading).
   // Two frames after the first card mounts, it is on screen.
@@ -3109,6 +3131,16 @@ function JobsPageInner() {
                   ) : (
                     /* Job Cards List (Single column, 12px gap) */
                     <div className="space-y-3">
+                      {relaxationNotice && (
+                        <div
+                          data-testid="feed-relaxation-notice"
+                          role="status"
+                          className="rounded-[12px] border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-3"
+                        >
+                          <p className="text-[13px] font-bold text-[#92400E] leading-snug">{relaxationNotice.title}</p>
+                          <p className="text-[12px] text-[#92400E]/90 leading-snug mt-0.5">{relaxationNotice.detail}</p>
+                        </div>
+                      )}
                       {appliedEligibility && appliedEligibility.countries && appliedEligibility.countries.length > 0 && (
                         <div className="text-xs text-[#64748B] px-1 py-0.5" data-testid="eligibility-banner">
                           {/* No number: appliedEligibility.filteredOut is a page or scan drop, not a corpus count
@@ -3154,6 +3186,7 @@ function JobsPageInner() {
                           >
                             <JobCardContent
                               job={job}
+                              feedFallbackMarker={savedCategoriesCardMarker(feedFallback)}
                               index={index}
                               isPro={proFieldsVisible}
                               locationVisible={proFieldsVisible}

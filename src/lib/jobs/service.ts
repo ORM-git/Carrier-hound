@@ -50,6 +50,11 @@ import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/cate
 
 export interface LiveJob {
   id: string;
+  /**
+   * The ladder's provenance for this row: absent or empty relaxations means an exact match. Rendered as the
+   * card marker and the page notice (see lib/jobs/feedProvenance.ts) so a widened row never looks exact.
+   */
+  tierProvenance?: { tier: number; relaxations: string[] } | null;
   isExpired?: boolean;
   status?: string;
   title: string;
@@ -202,6 +207,12 @@ export function resolveSearchTotal(json: { totalCount?: number | null; totalCoun
 
 export interface GetJobsResult {
   jobs: LiveJob[];
+  /**
+   * How this page was widened when the exact set came up empty. The server ladder reports it per row
+   * (`tierProvenance`); this is the client's own fallback, which has no per-row provenance at all, so the page
+   * needs the reason here to say what happened instead of swapping the list silently (owner report, 12 Dec).
+   */
+  fallback?: { kind: "saved_categories"; categories: string[] } | null;
   /** null means unknown (a degraded answer reported no total); never substitute a row count for it. */
   totalCount: number | null;
   /** "unfiltered_estimate": the server total ignores the country eligibility filter; totalCount is then 0 (unknown) rather than shown as a filtered total. */
@@ -1159,6 +1170,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     let moreAfterMatches: boolean | null = null;
     let nextTailCursor: string | null = null;
 
+    // Set when the exact title-match pool is empty and the saved-category pool stands in for it. It is the only
+    // record that the rows below are a substitution, because they carry no per-row provenance.
+    let savedCategoryFallback: { categories: string[] } | null = null;
+
     if (isMatchSort && candidate && relevanceTerms.length > 0) {
       // 1. Corpus-wide matching for candidate profile
       const matchClause = relevanceTerms.map((t) => `title.ilike.%${t}%`).join(",");
@@ -1245,6 +1260,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           return DEGRADED_JOBS_RESULT;
         }
         candidatePool = catRes.data || [];
+        if (candidatePool.length > 0) {
+          savedCategoryFallback = { categories: [...preferences.categories] };
+        }
         count = catRes.count;
       }
 
@@ -1544,6 +1562,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
       return {
         jobs: filteredJobs,
+        ...(savedCategoryFallback ? { fallback: { kind: "saved_categories" as const, categories: savedCategoryFallback.categories } } : {}),
         // A count we did not ask for is unknown, not zero: reporting 0 claims there are no more jobs.
         totalCount: count,
         nextCursor: null,
