@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
-import { TRUSTED_CITIES } from "@/lib/geo/cities";
+import { radarCityBucket } from "@/lib/geo/radarCityBucket";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
@@ -29,6 +29,8 @@ import { createLogger } from "@/lib/observability/logger";
  * drawer shows the pin's own count for the unfiltered bucket and the loaded row count once a
  * filter is applied; hasNextPage comes from the extra row.
  */
+// A route file may only export the handler and the route fields, so the city helper lives in
+// @/lib/geo/radarCityBucket and is imported here.
 export const runtime = "edge";
 
 const baseLog = createLogger({ context: { route: "/api/radar/jobs" } });
@@ -73,35 +75,6 @@ function getSupabaseAdmin() {
   if (missing) throw new Error(JSON.stringify(missing));
 
   return createClient(supabaseUrl, serviceKey!, { auth: { persistSession: false } });
-}
-
-export interface RadarCityBucket {
-  id: string;
-  name: string;
-  orFilter: string;
-}
-
-/**
- * The PostgREST `.or()` argument for one trusted city, mirroring what /api/radar counts:
- * the display name as a substring, plus every alias on a word boundary (so "sf" cannot match
- * Mansfield). Returns null for an id/name that is not in the registry.
- */
-export function radarCityBucket(rawCity: string): RadarCityBucket | null {
-  const wanted = (rawCity || "").trim().toLowerCase();
-  if (!wanted) return null;
-
-  const city = TRUSTED_CITIES.find(
-    (c) => c.id.toLowerCase() === wanted || c.name.toLowerCase() === wanted
-  );
-  if (!city) return null;
-
-  const parts = [`location.ilike.%${city.name}%`];
-  for (const alias of city.aliases || []) {
-    if (alias.toLowerCase() === city.name.toLowerCase()) continue;
-    parts.push(`location.imatch.\\y${alias}\\y`);
-  }
-
-  return { id: city.id, name: city.name, orFilter: parts.join(",") };
 }
 
 function twoLetterCountry(raw: string | null): string | null {

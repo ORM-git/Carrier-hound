@@ -50,7 +50,8 @@ vi.mock("@/lib/billing/serverEntitlement", () => ({
   getServerEntitlement: async () => ({ isPro: h.isPro }),
 }));
 
-import { GET, radarCityBucket } from "../jobs/route";
+import { GET } from "../jobs/route";
+import { radarCityBucket } from "@/lib/geo/radarCityBucket";
 
 const row = {
   id: "job-1",

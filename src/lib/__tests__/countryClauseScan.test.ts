@@ -24,7 +24,7 @@ const DIRECT_EQUALITY_ALLOWED: Record<string, string> = {
   "src/lib/jobs/service.ts": "consumes countryFilter() at both call sites",
   "src/lib/jobs/searchFilters.ts": "consumes countryFilter() for the live query and the capture recorder",
   "src/lib/api/jobs.ts": "consumes countryFilter(); script-only searchJobs path",
-  "src/components/JobRadarGlobe.tsx": "client-side radar query: one picker code, equality on country_code is the intended shape, no clause is built",
+  "src/app/api/radar/jobs/route.ts": "radar city drawer: one country picker, equality on country_code is the intended shape, no clause is built",
 };
 
 function walk(dir: string, out: string[] = []): string[] {
