@@ -945,6 +945,21 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       // status got the public-preview fallback below. One bounded re-request first: a single blip must not turn
       // into "Couldn't load jobs", and the second answer, whatever it is, then follows the ordinary path.
       if (res.status === 503) {
+        // The route stamps `retryable` on its 503 body: true only for the transient upstream classes it would itself
+        // have retried (a gateway 5xx, a dropped connection). A 57014 or a PostgREST client error is a bug or a spent
+        // budget, and a blind retry of it just spends the reader's second round trip on the same answer. Absent or
+        // false means this answer is final.
+        const firstDegradedBody: any = await res.json().catch(() => ({}));
+        if (firstDegradedBody?.retryable !== true) {
+          return {
+            jobs: [],
+            totalCount: null,
+            nextCursor: null,
+            hasNextPage: false,
+            isDegraded: true,
+            error: "degraded",
+          };
+        }
         res = await requestSearch();
         if (res.ok) {
           try {

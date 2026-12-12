@@ -298,7 +298,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (singleError) {
         log.error("single query error", { error: singleError.message || singleError });
         return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null, retryable: isTransientUpstreamError(singleError) },
           { status: 503 }
         );
       }
@@ -995,7 +995,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           if (isFirst) {
             log.error("query error", { error: queryResult.error.message || queryResult.error });
             return NextResponse.json(
-              { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+              { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null, retryable: isTransientUpstreamError(queryResult.error) },
               { status: 503 }
             );
           }
@@ -1156,7 +1156,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (error) {
         log.error("query error", { error: error.message || error });
         return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null, retryable: isTransientUpstreamError(error) },
           { status: 503 }
         );
       }
