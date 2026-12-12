@@ -848,8 +848,8 @@ async function runSuite() {
       }
       assert.ok(seen.size > 50, `AI CTA scan must reach nested components (reached ${seen.size} files)`);
       assert.ok(
-        Array.from(seen).some((f) => f.endsWith("ResumeUploadAndConfirm.tsx")) && Array.from(seen).some((f) => f.endsWith("ProUpgradeScreen.tsx")),
-        "AI CTA scan must cover modals/nested components (ResumeUploadAndConfirm, ProUpgradeScreen)"
+        Array.from(seen).some((f) => f.endsWith("ResumeUploadAndConfirm.tsx")) && Array.from(seen).some((f) => f.endsWith("ProLockScreen.tsx")),
+        "AI CTA scan must cover modals/nested components (ResumeUploadAndConfirm, ProLockScreen)"
       );
       assert.deepStrictEqual(hits, [], `No AI CTA may appear outside the landing page:\n${hits.join("\n")}`);
       console.log(`  [PASS] 5.7 No AI CTA in any product page or nested component/modal (${seen.size} files scanned)`);

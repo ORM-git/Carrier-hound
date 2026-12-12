@@ -198,10 +198,12 @@ async function runSuite() {
     assert(!modal.includes("₹199"), "PaywallModal must NOT mention ₹199");
     assert(!modal.includes("PLAN_DOMESTIC"), "PaywallModal must NOT reference PLAN_DOMESTIC");
 
-    const screen = fs.readFileSync(path.resolve("src/components/billing/ProUpgradeScreen.tsx"), "utf8");
-    assert(screen.includes('href="/pricing"'), "ProUpgradeScreen must link to /pricing");
-    assert(!screen.includes("₹199"), "ProUpgradeScreen must NOT mention ₹199");
-    assert(!screen.includes("PLAN_DOMESTIC"), "ProUpgradeScreen must NOT reference PLAN_DOMESTIC");
+    // The one paywall component since 10 Dec 2026 (Radar, Tracker and the Jobs tap); ProUpgradeScreen
+    // was deleted with it. The same three checks apply to it unchanged.
+    const screen = fs.readFileSync(path.resolve("src/components/billing/ProLockScreen.tsx"), "utf8");
+    assert(screen.includes('href="/pricing"'), "ProLockScreen must link to /pricing");
+    assert(!screen.includes("₹199"), "ProLockScreen must NOT mention ₹199");
+    assert(!screen.includes("PLAN_DOMESTIC"), "ProLockScreen must NOT reference PLAN_DOMESTIC");
   });
 
   // 7. Negative Control logic verification

@@ -77,6 +77,19 @@ async function injectSession(page, session) {
   }, session);
 }
 
+// The non-Pro paywall is identified by the component's own testid, never by its heading text.
+// The copy has changed twice already (Radar/Tracker lock screen #1231, 6 Dec 2026; the jobs variant,
+// 10 Dec 2026) and a heading-string matcher reported a false FAIL both times. The testid and the
+// data-kind attribute are the component's contract, so they survive any copy edit.
+const PAYWALL_SELECTOR = '[data-testid="pro-lock-screen"]';
+async function paywallShown(page, kind) {
+  return page.evaluate(
+    (selector, k) => Boolean(document.querySelector(k ? `${selector}[data-kind="${k}"]` : selector)),
+    PAYWALL_SELECTOR,
+    kind || null
+  );
+}
+
 async function clearSession(page) {
   const cookies = await page.cookies();
   if (cookies.length > 0) {
@@ -434,8 +447,7 @@ async function runRegression() {
 
     const trackerUnlocked = await page.evaluate(() => {
       const text = document.body.innerText;
-      return !text.includes('Unlock Application Tracker') &&
-             !text.includes('Unlock CareerMonke Pro') &&
+      return !document.querySelector('[data-testid="pro-lock-screen"]') &&
              (text.includes('Application Pipeline') || text.includes('Saved') || text.includes('Add Application'));
     });
 
@@ -492,8 +504,7 @@ async function runRegression() {
 
     const radarUnlocked = await page.evaluate(() => {
       const text = document.body.innerText;
-      const isPaywalled = text.includes('Unlock 3D Job Radar') || text.includes('Unlock CareerMonke Pro');
-      return !isPaywalled;
+      return !document.querySelector('[data-testid="pro-lock-screen"]');
     });
 
     recordResult('3D Radar Page (Pro Access)', radarUnlocked ? 'PASS' : 'FAIL', `Radar page loaded without paywall modal (unlocked=${radarUnlocked}).`);
@@ -513,7 +524,7 @@ async function runRegression() {
 
     const reloginPersisted = await page.evaluate(() => {
       return document.body.innerText.includes('PRO MEMBER') &&
-             !document.body.innerText.includes('Unlock CareerMonke Pro');
+             !document.querySelector('[data-testid="pro-lock-screen"]');
     });
     recordResult('Re-login Data Persistence', reloginPersisted ? 'PASS' : 'FAIL', 'Pro status and profile data fully persisted upon re-login.');
 
@@ -525,25 +536,18 @@ async function runRegression() {
     // /dashboard: Must show paywall
     await page.goto('http://localhost:3000/dashboard', { waitUntil: 'domcontentloaded', timeout: 15000 });
     await new Promise(r => setTimeout(r, 2500));
-    const freeDashboardPaywalled = await page.evaluate(() => {
-      return document.body.innerText.includes('Unlock CareerMonke Pro');
-    });
+    // The dashboard was retired, so /dashboard is a legacy redirect to /jobs rather than a paywall.
+    const freeDashboardRedirected = page.url().includes('/jobs');
 
     // /tracker: Must show paywall
     await page.goto('http://localhost:3000/tracker', { waitUntil: 'domcontentloaded', timeout: 15000 });
     await new Promise(r => setTimeout(r, 2000));
-    const freeTrackerPaywalled = await page.evaluate(() => {
-      return document.body.innerText.includes('Unlock Application Tracker') ||
-             document.body.innerText.includes('Unlock CareerMonke Pro');
-    });
+    const freeTrackerPaywalled = await paywallShown(page, 'tracker');
 
     // /radar: Must show paywall
     await page.goto('http://localhost:3000/radar', { waitUntil: 'domcontentloaded', timeout: 15000 });
     await new Promise(r => setTimeout(r, 2000));
-    const freeRadarPaywalled = await page.evaluate(() => {
-      return document.body.innerText.includes('Unlock 3D Job Radar') ||
-             document.body.innerText.includes('Unlock CareerMonke Pro');
-    });
+    const freeRadarPaywalled = await paywallShown(page, 'radar');
 
     // /jobs: Must have locked/blurred company names
     await page.goto('http://localhost:3000/jobs', { waitUntil: 'domcontentloaded', timeout: 15000 });
@@ -566,9 +570,9 @@ async function runRegression() {
       return { status: res.status, ok: res.ok };
     }, freeSession.access_token);
 
-    recordResult('Non-Pro Dashboard Paywall', freeDashboardPaywalled ? 'PASS' : 'FAIL', 'Non-Pro user blocked by ProUpgradeScreen on /dashboard');
-    recordResult('Non-Pro Tracker Paywall', freeTrackerPaywalled ? 'PASS' : 'FAIL', 'Non-Pro user blocked by ProUpgradeScreen on /tracker');
-    recordResult('Non-Pro Radar Paywall', freeRadarPaywalled ? 'PASS' : 'FAIL', 'Non-Pro user blocked by ProUpgradeScreen on /radar');
+    recordResult('Non-Pro Dashboard Redirect', freeDashboardRedirected ? 'PASS' : 'FAIL', 'Legacy /dashboard sends a Free user to /jobs (dashboard retired)');
+    recordResult('Non-Pro Tracker Paywall', freeTrackerPaywalled ? 'PASS' : 'FAIL', 'Free user gets the ProLockScreen tracker paywall on /tracker');
+    recordResult('Non-Pro Radar Paywall', freeRadarPaywalled ? 'PASS' : 'FAIL', 'Free user gets the ProLockScreen radar paywall on /radar');
     recordResult('Non-Pro Jobs Data Blur/Gating', freeJobsGated ? 'PASS' : 'FAIL', 'Non-Pro user sees masked company names on /jobs');
     recordResult('Non-Pro API Endpoint Lock (/api/jobs/pro)', freeApiCheck.status === 403 ? 'PASS' : 'FAIL', `Free token rejected by server with HTTP ${freeApiCheck.status} Forbidden`);
 

@@ -29,7 +29,7 @@ import { useSidebarMode } from "@/lib/sidebar";
 import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
 import "./mobile-reference.css";
 import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
-import ProUpgradeScreen from "@/components/billing/ProUpgradeScreen";
+import ProLockScreen from "@/components/billing/ProLockScreen";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
 import { formatJobType } from "@/lib/jobs/formatJobType";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
@@ -2195,8 +2195,8 @@ function JobsPageInner() {
   };
 
   const handleSelectJob = async (job: LiveJob) => {
-    // Owner, 5 Dec: guests and known-Free who tap a job see the same full-page upgrade screen that
-    // the Radar/Tracker nav taps show (ProUpgradeScreen); Pro opens the detail. While the plan is
+    // Owner, 5 Dec: guests and known-Free who tap a job see the same full-page lock screen that
+    // the Radar/Tracker nav taps show (ProLockScreen, one component since 10 Dec); Pro opens the detail. While the plan is
     // still unknown (initial load, or signed in with no definitive answer) fall through to the detail path.
     if (shouldShowUpgradeOnTap({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
       // Capture the list offset so "Back to all jobs" returns to the same scroll position,
@@ -2704,22 +2704,11 @@ function JobsPageInner() {
               </div>
             </div>
           ) : jobTapUpgradeOpen ? (
-            /* Same full-page upgrade screen as the Radar/Tracker nav tap (owner, 5 Dec) */
-            <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto" data-testid="job-tap-upgrade-screen">
-              <div className="mb-3">
-                <button
-                  type="button"
-                  onClick={handleUpgradeBackToList}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white ring-1 ring-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] hover:bg-[#F1F5F9]"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back to all jobs</span>
-                </button>
-              </div>
-              <ProUpgradeScreen
-                title="Unlock Full Job Details"
-                subtitle="Upgrade to Career Monke Pro to see verified employer names, locations, salary ranges, match scores and official apply links."
-              />
+            /* The same lock screen the Radar/Tracker nav taps show (ProLockScreen; owner, 6 Dec), so the
+               job tap uses one paywall component instead of a second hand-rolled one. The in-card back
+               link restores the list and the tab in place, exactly like the old pill button (owner, 10 Dec). */
+            <div className="w-full mx-auto" data-testid="job-tap-upgrade-screen">
+              <ProLockScreen kind="jobs" onBack={handleUpgradeBackToList} />
             </div>
           ) : selectedJob ? (
             /* In-place job detail swap inside the same shell */

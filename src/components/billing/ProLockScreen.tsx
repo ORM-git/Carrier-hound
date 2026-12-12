@@ -1,6 +1,6 @@
 "use client";
 
-// Non-Pro upsell for Radar and Tracker. Exact port of the owner's HTML (6 Dec 2026, v-lock view).
+// Non-Pro upsell for Radar, Tracker and the job tap on Jobs. Exact port of the owner's HTML (6 Dec 2026, v-lock view).
 // Prices come from PLAN_PRICING (live source of truth), not hardcoded.
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -8,8 +8,28 @@ import { PLAN_PRICING } from "@/config/plans";
 import "@/styles/sora-local.css";
 import "@/styles/pro-lock-screen.css";
 
-type Kind = "radar" | "tracker";
+type Kind = "radar" | "tracker" | "jobs";
 type PlanId = "weekly" | "monthly" | "quarterly";
+
+// Per-surface copy. The layout, plan chips, perks and CTA are shared; only the words differ, so a
+// new surface adds a row here instead of a second component (owner, 10 Dec: one paywall, not two).
+const COPY: Record<Kind, { title: string; subtitle: string; back: string }> = {
+  radar: {
+    title: "Unlock the 3D job radar",
+    subtitle: "The interactive 3D globe radar is for Career Monke Pro members.",
+    back: "Back to jobs",
+  },
+  tracker: {
+    title: "Unlock application tracker",
+    subtitle: "Upgrade to Career Monke Pro to save jobs, track interview stages and manage your pipeline.",
+    back: "Back to jobs",
+  },
+  jobs: {
+    title: "Unlock full job details",
+    subtitle: "Upgrade to Career Monke Pro to see verified employer names, salaries, remote scope and direct apply links.",
+    back: "Back to all jobs",
+  },
+};
 
 const PLAN_IDS: PlanId[] = ["weekly", "monthly", "quarterly"];
 const KB_COLUMNS = ["Saved", "Applied", "Interview", "Offer"];
@@ -38,8 +58,9 @@ function Icon({ d, size, sw = 2 }: { d: React.ReactNode; size?: number; sw?: num
   );
 }
 
-export default function ProLockScreen({ kind }: { kind: Kind }) {
+export default function ProLockScreen({ kind, onBack }: { kind: Kind; onBack?: () => void }) {
   const radar = kind === "radar";
+  const copy = COPY[kind];
   const [plan, setPlan] = useState<PlanId>("monthly");
 
   useEffect(() => {
@@ -139,12 +160,8 @@ export default function ProLockScreen({ kind }: { kind: Kind }) {
             }
           />
         </span>
-        <h2 id="cmLockTitle">{radar ? "Unlock the 3D job radar" : "Unlock application tracker"}</h2>
-        <p>
-          {radar
-            ? "The interactive 3D globe radar is for Career Monke Pro members."
-            : "Upgrade to Career Monke Pro to save jobs, track interview stages and manage your pipeline."}
-        </p>
+        <h2 id="cmLockTitle">{copy.title}</h2>
+        <p>{copy.subtitle}</p>
         <div className="pp">
           {PLAN_IDS.map((id) => (
             <button type="button" key={id} aria-pressed={plan === id} onClick={() => setPlan(id)}>
@@ -173,10 +190,17 @@ export default function ProLockScreen({ kind }: { kind: Kind }) {
           View Pro plans
         </Link>
         <p className="pay">UPI, RuPay, NetBanking and cards · no auto-renewal</p>
-        <Link className="back" href="/jobs">
-          <Icon size={16} sw={2.2} d={<path d="m6 9 6 6 6-6" />} />
-          Back to jobs
-        </Link>
+        {onBack ? (
+          <button type="button" className="back" onClick={onBack}>
+            <Icon size={16} sw={2.2} d={<path d="m6 9 6 6 6-6" />} />
+            {copy.back}
+          </button>
+        ) : (
+          <Link className="back" href="/jobs">
+            <Icon size={16} sw={2.2} d={<path d="m6 9 6 6 6-6" />} />
+            {copy.back}
+          </Link>
+        )}
       </div>
     </section>
   );

@@ -241,8 +241,10 @@ function runAudit() {
   }
 
   // Own resume access is Free + Pro. This changes no paid AI entitlement or owner/auth boundary.
-  const hasOwnResumeAccess = !resumeCode.includes("ProUpgradeScreen") &&
-    !manualCode.includes("ProUpgradeScreen") &&
+  // Neither paywall component may gate the resume pages (ProLockScreen replaced ProUpgradeScreen on
+  // 10 Dec 2026; both names are checked so the guard cannot go vacuous again).
+  const hasOwnResumeAccess = !resumeCode.includes("ProUpgradeScreen") && !resumeCode.includes("ProLockScreen") &&
+    !manualCode.includes("ProUpgradeScreen") && !manualCode.includes("ProLockScreen") &&
     !/if\s*\(\s*!isPro(?:Definitive)?\s*\)/.test(resumeCode) &&
     resumeCode.includes("getAuthUser()") && resumeCode.includes('router.replace("/login?returnTo=/resume")') &&
     manualCode.includes("getAuthUser()") && manualCode.includes('router.replace("/login?returnTo=/resume/manual")') &&
