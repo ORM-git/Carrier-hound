@@ -1,5 +1,5 @@
 # CareerMonke HTTP API surface.
-# Generated from the actual route files under src/app/api (27 routes).
+# Generated from the actual route files under src/app/api (28 routes).
 # Coverage is enforced in CI by scripts/test-openapi-spec.ts: any route added
 # or removed without updating this file fails the suite.
 openapi: 3.0.3
@@ -324,6 +324,14 @@ paths:
       responses:
         "200": { description: Grouped error events }
         "403": { description: Not an admin }
+  /api/admin/me:
+    get:
+      tags: [admin]
+      summary: Current caller's admin verdict (isAdmin + the caller's own email; never the allow-list)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: "{ isAdmin: true, email: string | null }" }
+        "403": { description: Not an admin }
   /api/admin/stats:
     get:
       tags: [admin]
@@ -560,6 +568,13 @@ paths:
       responses:
         "200": { description: Ready }
         "503": { description: Not ready }
+  /api/version:
+    get:
+      tags: [public]
+      summary: Build identity
+      description: The commit sha and build timestamp this deployment was built from. Edge route, no-store, never cached.
+      responses:
+        "200": { description: Build identity; commit and builtAt are null when the build carried neither }
   /api/jobs/capabilities:
     get:
       tags: [jobs]
@@ -656,6 +671,22 @@ paths:
         "429": { description: Rate limit exceeded (per user and per IP) }
         "500": { description: Storage or database failure }
         "503": { description: Feature coming soon or service unavailable }
+  /api/resume/profile:
+    post:
+      tags: [account]
+      summary: Write the caller's confirmed resume profile with the service role
+      description: >-
+        The write path of last resort for a confirmed profile. Re-reads the session from the Bearer token, so the
+        row owner is always the verified user and never a client-supplied id, then writes with the service role,
+        so a policy or a column the deployed schema does not carry cannot turn a save into silence. Only the
+        columns the profile owns are written (allowlisted; a body field outside that list is ignored). A deployed
+        schema without the location column drops it and retries once. Responses are private, no-store.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Profile written }
+        "400": { description: Missing profile payload }
+        "401": { description: Missing, invalid or expired session }
+        "500": { description: The row could not be written; the message is shown to the user }
   /api/radar:
     get:
       tags: [public]

@@ -306,7 +306,7 @@ export default function AdminUsersPage() {
                 </tr>
               ) : (
                 filteredUsers.map((user) => {
-                  const isAdminUser = user.email === "xbsuryakant@gmail.com";
+                  const isAdminUser = user.isAdmin;
                   const isProcessing = actionLoadingId === user.id;
 
                   return (

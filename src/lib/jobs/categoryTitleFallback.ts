@@ -11,7 +11,31 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   "construction-trades": ["construction", "electrician", "plumber"],
   hospitality: ["hospitality", "hotel", "restaurant"],
   retail: ["retail", "cashier", "store manager"],
+  // Owner, 11 Dec: six live chips had no branch in any of the four filter chains, so they fell to the accidental
+  // else - a raw `category.ilike.%slug%,title.ilike.%slug%` substring with no term list and no word boundary. That
+  // made "Christian" an hr job and "production" a product job. These lists are whole-word matched and the slug's own
+  // category value is kept exactly, the same shape as the five bridged slugs above.
+  // Measured before this (11 Dec): product 52.4% of its matches wrong, hr 25.5%, design 5.3%, sales 5.1%,
+  // finance 5.0%, marketing 2.7%.
+  marketing: ["marketing", "seo", "demand generation", "social media", "brand manager", "content marketing", "growth marketing", "email marketing"],
+  sales: ["sales", "account executive", "business development", "sales representative", "sales manager", "inside sales", "account manager", "bdr", "sdr"],
+  finance: ["finance", "financial", "accountant", "accounting", "controller", "treasury", "fp&a", "financial analyst", "bookkeeper"],
+  // Phrases only: a bare "product" is what turned "production" into a product job.
+  product: ["product manager", "product owner", "product management", "product lead", "product analyst", "product designer", "head of product", "product operations", "product marketing", "director of product", "vp product"],
+  design: ["designer", "design", "ux", "ui", "graphic design", "product design", "visual design", "interaction design", "design lead", "design system"],
+  hr: ["human resources", "human resource", "recruiter", "recruiting", "recruitment", "talent acquisition", "people operations", "people ops", "people partner", "head of people", "talent partner", "hr", "hrbp", "hr manager", "hr generalist", "payroll", "compensation", "employee relations", "learning and development", "hris"],
+  // Owner, 11 Dec: mobile-dev was the last live chip with no branch anywhere, so it fell to the same raw
+  // `category.ilike.%mobile-dev%,title.ilike.%mobile-dev%` substring. That unindexed OR is what made
+  // /api/jobs/recommended?category=mobile-dev burn its pool budget and answer 503 while the search path found 50
+  // rows for the same slug in 1.2s. Terms are platform phrases, never a bare "mobile": "Mobile, AL" is a place.
+  "mobile-dev": ["mobile developer", "mobile engineer", "mobile app", "mobile application", "ios", "android", "react native", "flutter"],
 };
+
+/**
+ * The slugs that get a term-list branch because they are live chips. Every filter chain checks this before its
+ * accidental else, so a chip can never fall through to a raw substring again.
+ */
+export const TERM_LIST_CATEGORY_SLUGS: ReadonlySet<string> = new Set(Object.keys(CATEGORY_TITLE_FALLBACK_TERMS));
 
 /** The or() clause string, or null when the slug has no fallback or the fallback is off (caller then uses eq). */
 export function categoryFallbackOrClause(slug: string, enabled: boolean = CATEGORY_TITLE_FALLBACK_ENABLED): string | null {

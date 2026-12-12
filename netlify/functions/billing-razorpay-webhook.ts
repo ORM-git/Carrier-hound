@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import crypto from "crypto";
 import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
 import { recordFailedEvent } from "../../src/lib/events/failedEvents";
+import { recordProviderPayment } from "../../src/lib/billing/paymentOrderPaymentId";
 import { retireUnentitledMandate } from "../../src/lib/billing/retireMandate";
 import { verifyUserNotBanned } from "../../src/lib/admin/auth";
 import {
@@ -854,6 +855,19 @@ export function createHandler(deps: BillingWebhookDeps = {}) {
             }),
           };
         }
+
+        // The payment reference lands here, after the RPC error check and before the success check, so it also runs when
+        // the RPC reports success = false: the already_paid and ORDER_INVALID_STATE replays, where the row is paid and
+        // the id is still missing. What protects it is not this position but the guard inside recordProviderPayment,
+        // which only writes onto a row that is status = 'paid' with no payment id yet, and never throws. Moving this
+        // call is safe for an unpaid row only because of that guard, so do not replace it with an unguarded write.
+        const paymentEntity = payload.payload?.payment?.entity;
+        await recordProviderPayment(supabaseAdmin, {
+          providerOrderId: orderId,
+          paymentId: paymentEntity?.id,
+          method: paymentEntity?.method,
+          amountPaise: paymentEntity?.amount,
+        });
 
         if (!fulfilRes || !fulfilRes.success) {
           const isGenuinelyPaid =

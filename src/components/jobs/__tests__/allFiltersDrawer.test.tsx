@@ -13,13 +13,20 @@ const open = (over: Partial<JobFilterValues> = {}, onApply = vi.fn(), onClose = 
 const applied = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls[0][0] as JobFilterValues;
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
-describe("All Filters drawer (desktop, five sections)", () => {
-  it("shows the five sections in the rail and one scrolling form with a heading for each", () => {
+describe("All Filters drawer (desktop, four sections)", () => {
+  it("shows the four sections in the rail and one scrolling form with a heading for each", () => {
     open();
     const nav = screen.getByRole("navigation", { name: "Filter sections" });
-    for (const t of ["Basic Job Criteria", "Compensation & Sponsorship", "Areas of Interests", "Company Insights", "Preferences & Hidden"]) expect(within(nav).getByText(t)).toBeTruthy();
-    for (const t of ["Basic Job Criteria", "Compensation & Sponsorship", "Areas of Interests", "Company Insights", "Preferences & Hidden"]) expect(screen.getAllByRole("heading", { name: t }).length).toBe(1);
+    for (const t of ["Basic Job Criteria", "Areas of Interests", "Company Insights", "Preferences & Hidden"]) expect(within(nav).getByText(t)).toBeTruthy();
+    for (const t of ["Basic Job Criteria", "Areas of Interests", "Company Insights", "Preferences & Hidden"]) expect(screen.getAllByRole("heading", { name: t }).length).toBe(1);
     expect(within(nav).getByText(/Applying for Intern\/New Grad\?/)).toBeTruthy();
+    // Owner, 12 Dec: the Compensation & Sponsorship section is gone from the drawer, not hidden behind a flag.
+    expect(within(nav).queryByText(/Compensation/)).toBeNull();
+    expect(screen.queryByText(/Compensation & Sponsorship/)).toBeNull();
+    expect(screen.queryByLabelText("Minimum annual salary")).toBeNull();
+    expect(screen.queryByText(/H1B sponsorship/)).toBeNull();
+    expect(screen.queryByText(/security clearance/)).toBeNull();
+    expect(screen.queryByText(/US-citizen-only/)).toBeNull();
   });
 
   it("Confirm applies exactly what was picked; closing without Confirm applies nothing", () => {
@@ -47,20 +54,6 @@ describe("All Filters drawer (desktop, five sections)", () => {
     expect(onApply).not.toHaveBeenCalled();
   });
 
-  it("salary slider and Open to all drive salaryMin with the same preset values as before", () => {
-    const { onApply } = open();
-    const slider = screen.getByLabelText("Minimum annual salary") as HTMLInputElement;
-    fireEvent.change(slider, { target: { value: "3" } });
-    expect(screen.getAllByText(/\$100k\+/).length).toBeGreaterThan(0);
-    const toggle = screen.getByRole("switch", { name: "Open to all salaries" });
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    fireEvent.change(slider, { target: { value: "5" } });
-    fireEvent.click(screen.getByText("Confirm"));
-    expect(applied(onApply).salaryMin).toBe("150000");
-  });
-
   it("date posted Clear All empties the window; Reset All clears every control", () => {
     const { onApply } = open({ datePosted: "7d", jobType: "contract", salaryMin: "80000", company: "Acme", hidden: true });
     fireEvent.click(screen.getByLabelText("Clear date posted"));
@@ -80,20 +73,66 @@ describe("All Filters drawer (desktop, five sections)", () => {
     expect(applied(onApply).hidden).toBe(true);
   });
 
-  it("controls without a data backing are honest notes, not enabled controls", () => {
-    open();
-    // Phone-sheet parity: one disabled "Unavailable" row per item, never an enabled control.
-    for (const label of [
-      /^H1B sponsorship/, /Exclude jobs requiring security clearance/, /Exclude US-citizen-only jobs/,
-      /Industries to include \/ exclude/, /^Skills/, /Individual contributor or manager/,
-      /Company stage \(Early, Growth, Late, Public\)/, /Exclude staffing agencies/,
-    ]) {
-      const row = screen.getByText(label).closest('[aria-disabled="true"]');
-      expect(row).toBeTruthy();
-      expect(row!.textContent).toContain("Unavailable");
-    }
-    expect(screen.queryByLabelText(/H1B/i)).toBeNull();
-    expect(screen.queryByLabelText(/Add Excluded Title/)).toBeNull();
+  it("Areas of Interests and Company Insights are real controls, saved to the profile on Confirm", async () => {
+    const prefs = { roles: [], preferredIndustries: [], excludedIndustries: [], preferredSkills: [], excludedSkills: [], preferenceExclusions: {} } as any;
+    const onSavePreferences = vi.fn(async (_next: any) => {});
+    const { onApply } = open({}, vi.fn(), vi.fn(), {
+      preferences: prefs,
+      onSavePreferences,
+      accountPlan: "pro",
+      capabilities: { industryFilter: true, titleExclusions: true, preferredSkillsRanking: true, excludedSkillsFilter: false },
+    });
+    // Industry include/exclude and the role rule are the same saved preferences the Preferences sheet writes.
+    fireEvent.click(screen.getByLabelText("Include MNC / Big Tech"));
+    fireEvent.click(screen.getByLabelText("Exclude Startups"));
+    fireEvent.click(screen.getByLabelText("Individual contributor"));
+    fireEvent.click(screen.getByLabelText("Exclude staffing agencies"));
+    fireEvent.click(screen.getByText("Confirm"));
+    await screen.findByRole("dialog");
+    expect(onSavePreferences).toHaveBeenCalledTimes(1);
+    const saved = onSavePreferences.mock.calls[0][0] as any;
+    expect(saved.preferredIndustries).toEqual(["MNC_BIGTECH"]);
+    expect(saved.excludedIndustries).toEqual(["OTHER_STARTUPS"]);
+    expect(saved.preferenceExclusions.roleTrack).toBe("ic");
+    expect(saved.preferenceExclusions.excludeStaffingAgencies).toBe(true);
+    expect(onApply).toHaveBeenCalledTimes(1);
+    // Nothing in these sections is an "Unavailable" stub any more.
+    expect(screen.queryByText("Unavailable")).toBeNull();
+  });
+
+  it("excluded skills are stored but say so honestly while the database function is missing", async () => {
+    const prefs = { roles: [], preferredIndustries: [], excludedIndustries: [], preferredSkills: [], excludedSkills: [], preferenceExclusions: {} } as any;
+    const onSavePreferences = vi.fn(async (_next: any) => {});
+    open({}, vi.fn(), vi.fn(), {
+      preferences: prefs,
+      onSavePreferences,
+      accountPlan: "pro",
+      capabilities: { industryFilter: true, titleExclusions: true, preferredSkillsRanking: true, excludedSkillsFilter: false },
+    });
+    expect(screen.getByText(/Saved, but not applied to your feed yet: filtering by excluded skill/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Add Excluded skills"), { target: { value: "Salesforce" } });
+    fireEvent.submit(screen.getByLabelText("Add Excluded skills").closest("form")!);
+    fireEvent.click(screen.getByText("Confirm"));
+    await screen.findByRole("dialog");
+    expect((onSavePreferences.mock.calls[0][0] as any).excludedSkills).toEqual(["Salesforce"]);
+  });
+
+  it("a failed preference save keeps the drawer open and applies nothing", async () => {
+    const prefs = { roles: [], preferredIndustries: [], excludedIndustries: [], preferredSkills: [], excludedSkills: [], preferenceExclusions: {} } as any;
+    const onSavePreferences = vi.fn(async () => { throw new Error("nope"); });
+    const onApply = vi.fn();
+    const onClose = vi.fn();
+    open({}, onApply, onClose, {
+      preferences: prefs,
+      onSavePreferences,
+      accountPlan: "pro",
+      capabilities: { industryFilter: true, titleExclusions: true, preferredSkillsRanking: true, excludedSkillsFilter: false },
+    });
+    fireEvent.click(screen.getByLabelText("Include MNC / Big Tech"));
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(onApply).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("title and company lists appear only when the owner flag is on, and Confirm carries them", () => {

@@ -3,14 +3,14 @@ import type { User } from "@supabase/supabase-js";
 import { noteAdminAuthFailure } from "../security/authMonitor";
 import { isLockedOut, recordFailureAndMaybeLock } from "../security/progressiveLockout";
 import { getRequestIp } from "../security/authMonitor";
+import { isUserEmailVerified } from "./constants";
 import {
   ADMIN_EMAIL,
   ADMIN_EMAIL_LIST,
   getAdminEmailSet,
   isEmailInAdminList,
-  isUserEmailVerified,
   isVerifiedAdminUser,
-} from "./constants";
+} from "./allowList.server";
 
 import { createLogger } from "@/lib/observability/logger";
 

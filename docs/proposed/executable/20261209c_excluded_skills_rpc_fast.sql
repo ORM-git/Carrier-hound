@@ -1,4 +1,9 @@
--- PROPOSED, NOT APPLIED. Owner-run. Performance redesign of jobs_without_excluded_skills (load finding 9 Dec:
+-- APPLIED (verified 12 Dec 2026: the live objects match this file part for part).
+-- When, as tightly as Postgres allows: all four statements appear once each in pg_stat_statements, whose
+-- window opens 8 Dec 10:02 UTC, executed as the postgres role, the CREATE INDEX CONCURRENTLY taking 16.7 s.
+-- So it landed between 8 Dec 10:02 and 12 Dec 02:30 UTC. Postgres keeps no DDL timestamp; that window is the
+-- tightest bound available. A re-run is a no-op (CREATE OR REPLACE, CREATE INDEX IF NOT EXISTS).
+-- Owner-run. Performance redesign of jobs_without_excluded_skills (load finding 9 Dec:
 -- plpgsql SETOF materializes the whole relation before PostgREST filters/limit, and per-row unnest +
 -- advanced_skill_key over every skill element; cmtest1 shape 9.7s vs 3.3s without, pool-timeout empty feed).
 -- Design (QA2 r403): (1) IMMUTABLE array wrapper so skills can be indexed, (2) GIN expression index,
@@ -20,6 +25,9 @@
 -- Invalid input through the API is impossible; direct SQL callers get normalization, never a broadened result.
 -- PRE-CHECK: SELECT proname, prolang::regproc FROM pg_proc WHERE proname IN ('advanced_skill_key','advanced_skill_keys','jobs_without_excluded_skills');
 --   expect advanced_skill_key + jobs_without_excluded_skills present (20261126c), advanced_skill_keys absent.
+--   NOTE (12 Dec 2026): on this project all three are now present, because this migration is applied. The
+--   expectation above is left as written for a fresh database; on this one, seeing all three means nothing
+--   is missing, so go straight to the POST-CHECKs.
 
 -- PART 0 (pre-step, owner checks): a failed CREATE INDEX CONCURRENTLY leaves an INVALID index that
 -- CREATE INDEX CONCURRENTLY IF NOT EXISTS would keep. Check and drop it before PART 2:
@@ -72,9 +80,19 @@ COMMIT;
 -- POST-CHECK 3 (the PostgREST-shaped query, NOT the bare function):
 --   EXPLAIN (ANALYZE, TIMING OFF)
 --   SELECT j.id, j.title, j.posted_at FROM public.jobs_without_excluded_skills(ARRAY['PHP']) j
---   WHERE j.country_code='IN' AND j.job_type='full-time' ORDER BY j.posted_at DESC, j.id DESC LIMIT 25;
---   expect: Limit -> Nested Loop Anti Join -> Index Scan on jobs_posted (tens of index probes, no Function
---   Scan, no full-relation sort), execution well under the old plan; if it is not, keep the flag OFF and report.
+--   WHERE j.country_code='IN' AND j.job_type='full-time' ORDER BY j.posted_at DESC NULLS LAST, j.id DESC LIMIT 25;
+--   NULLS LAST is required, and it is what the product sends: both API routes order with
+--   .order("posted_at", { ascending: false, nullsFirst: false }) (src/app/api/jobs/search/route.ts lines 839,
+--   849, 856, 863; src/app/api/jobs/recommended/route.ts lines 639, 772). Without it, ORDER BY posted_at DESC
+--   means NULLS FIRST, and about 202,573 jobs have posted_at NULL (measured 12 Dec 2026 08:45 IST). Those rows
+--   sit at the head of idx_jobs_active_posted_at_desc (posted_at DESC, WHERE is_active), so the plan walks the
+--   whole NULL block: 196,265 index entries read, 194,500 rows removed by filter, 2,647 ms, and the shape is
+--   Limit -> Incremental Sort -> Nested Loop Anti Join, which is NOT the shape below. The index this migration
+--   depends on, jobs_active_country_type_posted_idx, is (country_code, job_type, posted_at DESC NULLS LAST,
+--   id DESC) and cannot satisfy a NULLS FIRST ordering, so the planner will not choose it for that shape.
+--   expect: Limit -> Nested Loop Anti Join -> Index Scan on jobs_active_country_type_posted_idx (25 index
+--   probes for 25 rows, no Function Scan, no sort at all). Measured with NULLS LAST on 12 Dec 2026: 14.0 ms
+--   against 2,647 ms for the NULLS FIRST shape. If the plan is not this, keep the flag OFF and report.
 
 -- ROLLBACK (flag stays OFF while rolling back). Step 1 (one transaction, restores the 20261126c body exactly):
 -- BEGIN;
@@ -106,3 +124,4 @@ COMMIT;
 -- Step 2 (alone): DROP INDEX CONCURRENTLY IF EXISTS public.jobs_skill_keys_gin;
 -- Step 3 (one transaction): BEGIN; SET LOCAL lock_timeout = '3s';
 --   DROP FUNCTION IF EXISTS public.advanced_skill_keys(text[]); COMMIT;
+
