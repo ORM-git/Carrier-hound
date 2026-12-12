@@ -1484,6 +1484,47 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     return 'operations';
   }
 
+  // --- Families that were landing in 'other' (12 Dec) ------------------------------------------------------
+  // Measured on a 30,000-row random sample of the 'other' bucket (239,130 of 669,053 active rows): the branches
+  // above moved 0.14% of it, so 'other' is not a near-miss pile, it is unclassified. These five families are the
+  // largest unambiguous ones in it - behavioral health and the social-care family, grocery and store crew, field and
+  // maintenance trades, travel and food service, and account management.
+  //
+  // Every branch here sits AFTER every existing one and only runs where the classifier was about to return 'other',
+  // so no row that already has a category can move. Role nouns only, whole words only, and no bare seniority word
+  // ("Manager", "Analyst", "Executive") - a title with no domain stays 'other' rather than guessing, because a wrong
+  // category is worse than an honest one. Fitness ("Personal Trainer", 5,515 rows) is the biggest family left: there
+  // is no wellness slug in the taxonomy, so it stays 'other' until the owner decides whether one should exist.
+  {
+    if (
+      /\b(behaviou?ral?\s+(technician|analyst|therapist|interventionist|health)|rbt|bcba|bcaba|registered\s+behaviou?r|applied\s+behaviou?r\s+analysis|social\s+work(er)?|case\s+manage?r|care\s?giver|home\s+health\s+aide|direct\s+support\s+professional|speech[- ]language\s+pathologist|speech\s+therapist|physical\s+therap(y|ist)|occupational\s+therap(y|ist)|respiratory\s+therapist|pharmacy\s+technician|medical\s+assistant|medical\s+billing|dental\s+(assistant|hygienist)|radiologic\s+technologist|sonographer|phlebotomist|paramedic|hospice|patient\s+(care|access)|aide\s+(à|a)\s+domicile|auxiliaire\s+de\s+vie)\b/i.test(titleOnly)
+    ) {
+      return 'healthcare';
+    }
+    if (
+      /\b(deli|bakery|meat\s+(cutter|clerk|wrapper)|seafood\s+(clerk|cutter)|produce\s+(clerk|associate)|grocery\s+(clerk|associate)|in[- ]store\s+shopper|personal\s+shopper|retail\s+(clerk|associate|assistant)|customer\s+service\s+(clerk|associate)|sales\s+(associate|advisor)|shift\s+(leader|supervisor)|team\s+member|crew\s+member|front\s+end\s+(associate|supervisor)|checkout\s+associate|stock\s+associate|receiving\s+(clerk|associate))\b/i.test(titleOnly)
+    ) {
+      return 'retail';
+    }
+    if (
+      !/\b(software|cloud|data\s+center|network|it\s+support)\b/i.test(titleOnly) &&
+      /\b(field\s+service\s+technician|service\s+technician|maintenance\s+(technician|supervisor|worker)|hvac|welder|welding|carpenter|roof(er|ing\s+(technician|installer))|estimator|quantity\s+surveyor|superintendent|heavy\s+equipment\s+operator|construction\s+(worker|labou?rer)|electrician|plumber|pipefitter|millwright|landscap(er|ing)|groundskeeper|janitor|custodian)\b/i.test(titleOnly) &&
+      !/\b(school|district|academic)\b/i.test(titleOnly)
+    ) {
+      return 'construction-trades';
+    }
+    if (
+      /\b(travel\s+(agent|consultant|specialist|advisor|customer\s+representative)|tour\s+(guide|operator)|front\s+desk|concierge|housekeep(er|ing)|barista|waiter|waitress|bartender|line\s+cook|prep\s+cook|dishwasher|catering|food\s+service\s+worker)\b/i.test(titleOnly)
+    ) {
+      return 'hospitality';
+    }
+    if (
+      /\b(account\s+manager|key\s+account|territory\s+(manager|sales)|channel\s+(manager|sales)|sales\s+(representative|rep|consultant|specialist|executive|manager)|inside\s+sales|outside\s+sales|business\s+development\s+(representative|rep|manager|executive))\b/i.test(titleOnly)
+    ) {
+      return 'sales';
+    }
+  }
+
   // Neutral fallback: unmatched titles are 'other', never 'engineering'.
   return 'other';
 }
