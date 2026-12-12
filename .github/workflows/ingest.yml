@@ -61,6 +61,7 @@ jobs:
       skip: ${{ steps.check.outputs.skip }}
       profile: ${{ steps.profile.outputs.profile }}
       light_shards: ${{ steps.profile.outputs.light_shards }}
+      cleanup: ${{ steps.profile.outputs.cleanup }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -82,6 +83,13 @@ jobs:
           # shards, leaving the odd ones unfetched for as long as nobody looked.
           A=$(node scripts/ingest-shard-rotation.mjs "${{ github.run_number }}" 12)
           LIGHT=",${A},"
+          # Corpus cleanup rides the shard-0 fire, which the rotation reaches once every twelve fires - once a
+          # day. It used to be gated on the profile being "full", and with no full fires left that gate would
+          # never open again: nothing would mark a job expired or purge anything, and the write pressure would
+          # climb with nothing to relieve it.
+          CLEANUP=false
+          if [ "$A" = "0" ]; then CLEANUP=true; fi
+          echo "cleanup=${CLEANUP}" >> "$GITHUB_OUTPUT"
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
           echo "light_shards=${LIGHT}" >> "$GITHUB_OUTPUT"
           echo "Profile: ${PROFILE} ${LIGHT}"
@@ -298,8 +306,10 @@ jobs:
   cleanup:
     name: Run Corpus Cleanup
     needs: [guard, ingest]
-    # Corpus cleanup only after a FULL run (light daytime runs skip it).
-    if: ${{ needs.guard.outputs.profile == 'full' }}
+    # Corpus cleanup rides the shard-0 fire: once every twelve fires, once a day. It is a corpus-wide pass with
+    # its own --cleanup-only entry point and it reads nothing the shard produced, so a single-shard fire is
+    # enough to carry it.
+    if: ${{ needs.guard.outputs.cleanup == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
