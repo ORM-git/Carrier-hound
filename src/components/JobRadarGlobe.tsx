@@ -550,6 +550,28 @@ export default function JobRadarGlobe() {
     generation: 0, controller: null,
   });
 
+  // Exact drawer total, served from the shared count cache (/api/jobs/count). Non-blocking: the rows
+  // are already on screen when this runs, and a null answer leaves the city aggregate in place.
+  const fetchDrawerTotal = useCallback(async (target: ActiveSelection, isCurrent: () => boolean) => {
+    try {
+      const sp = new URLSearchParams();
+      if (target.isWorldwideRemote || target.id === "worldwide-remote") sp.set("worldwide", "1");
+      else sp.set("city", target.name);
+      if (countryFilter !== "all") sp.set("country", countryFilter);
+      if (categoryFilter !== "all") sp.set("category", categoryFilter);
+      if (remoteFilter) sp.set("remote", "1");
+      if (internshipFilter) sp.set("internship", "1");
+      if (verifiedOnly) sp.set("verified", "1");
+      const res = await fetch(`/api/jobs/count?${sp.toString()}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const body = await res.json();
+      if (!isCurrent()) return;
+      if (typeof body?.n === "number" && Number.isFinite(body.n)) setJobsTotal(body.n);
+    } catch {
+      /* keep the city aggregate */
+    }
+  }, [countryFilter, categoryFilter, remoteFilter, internshipFilter, verifiedOnly]);
+
   // 6. Fetch jobs for the selected city / worldwide remote drawer with 4 Light Filters
   const fetchCityJobs = useCallback(
     async (target: ActiveSelection, page: number = 1, append: boolean = false) => {
@@ -570,8 +592,7 @@ export default function JobRadarGlobe() {
         let query = supabase
           .from("jobs_public")
           .select(
-            "id, title, company, location, country_code, remote_scope, remote_eligibility, job_type, salary_text, verified, source_type, apply_url, posted_at, discovered_at, last_seen_at, seniority, category",
-            { count: "exact" }
+            "id, title, company, location, country_code, remote_scope, remote_eligibility, job_type, salary_text, verified, source_type, apply_url, posted_at, discovered_at, last_seen_at, seniority, category"
           )
           .or(VISIBLE_SOURCE_FILTER)
           .eq("status", "active");
@@ -615,7 +636,7 @@ export default function JobRadarGlobe() {
           query = query.eq("verified", true);
         }
 
-        const { data, count, error } = await query
+        const { data, error } = await query
           .order("discovered_at", { ascending: false, nullsFirst: false })
           .range(offset, offset + pageSize - 1)
           .abortSignal(controller.signal);
@@ -712,10 +733,13 @@ export default function JobRadarGlobe() {
           setDrawerJobs(cards);
         }
 
-        const total = count ?? cards.length;
-        setJobsTotal(total);
-        setJobsHasMore(offset + pageSize < total);
+        // The exact total comes from /api/jobs/count, which is shared and cached, not from an inline
+        // count: an exact count on this predicate measured 1,342 ms for Bangalore and 10,070 ms for
+        // London on 2026-12-11. Until it arrives the drawer shows the city's aggregate count from the
+        // radar telemetry, which is already loaded, so nothing is invented in the meantime.
+        setJobsHasMore(cards.length === pageSize);
         setJobsPage(page);
+        if (!append) void fetchDrawerTotal(target, isCurrent);
       } catch (err: any) {
         if (!isCurrent()) return;
         console.error("Error fetching jobs for city:", err);

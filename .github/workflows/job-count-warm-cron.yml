@@ -1,0 +1,47 @@
+name: Job Count Warm
+
+# Keeps the Radar globe drawer's exact counts hot in the shared count cache.
+# The drawer's count predicate is an unindexed `location ILIKE '%city%'` on top of the base one:
+# measured 1,342 ms for Bangalore and 10,070 ms for London on 2026-12-11. The route never blocks on
+# that (a miss answers "not counted" and computes in the background), so this job is what stops a
+# visitor being the one who pays. It warms the signatures real traffic asked for, most-requested first.
+#
+# No-ops when JOB_COUNT_CACHE_ENABLED is off or Upstash is not configured.
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: job-count-warm
+  cancel-in-progress: false
+
+jobs:
+  warm:
+    name: Warm job count cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Warm counts
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          UPSTASH_REDIS_REST_URL: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+          UPSTASH_REDIS_REST_TOKEN: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+        run: npx tsx scripts/warm-job-count-cache.ts
