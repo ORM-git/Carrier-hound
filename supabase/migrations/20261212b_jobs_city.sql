@@ -1,36 +1,52 @@
 -- ==============================================================================
--- Migration: a resolved city on jobs, with the field it came from and its metro
+-- Migration: a resolved city on jobs, with the field it came from, its metro and its status
 -- Date: 2026-12-12
 --
--- Why: place lives only in the free-text `location` today, and is turned into a city at read time by
--- src/lib/geo/cities.ts - 44 trusted cities, six in India, with Gurgaon and Gurugram both folded into a
--- single "Delhi NCR" bucket. Measured live 12 Dec: a search for "Gurgaon" returns 517 India rows and
--- "Gurugram" returns 1,504, with no row carrying both spellings, while the Radar reports one combined
--- "Delhi NCR" figure of 4,003. One place, two names, three numbers, and no way to browse it.
+-- Why: place lives only in the free-text `location` today and is resolved at read time by
+-- src/lib/geo/cities.ts. Measured live 12 Dec: a Gurgaon search returns 444 India rows and Gurugram
+-- 1,459, no row carries both spellings, and the Radar reports one combined Delhi NCR figure.
 --
--- What this adds:
---   city         the resolved city id from the trusted map ("gurugram", "bengaluru", "mumbai", ...)
+-- What this adds to public.jobs:
+--   city         the resolved city id ("gurugram", "bengaluru", "mumbai", ...)
 --   city_source  which field produced it: 'location' | 'title' | 'description'. NULL = unresolved.
---                Recorded so a wrong city can be traced to the field that produced it.
---   city_metro   the metro a city belongs to ("delhi-ncr"), so Delhi, New Delhi, Noida, Greater Noida,
---                Gurugram, Faridabad and Ghaziabad stay distinct cities inside one metro rather than being
---                collapsed into a single NCR bucket.
---   city_status  'resolved' | 'unresolved' | 'remote' | 'multi'. The owner's rule is that every active job is
---                either classified to a verified city or explicitly marked unresolved, remote or multi-location -
---                a null city alone cannot say which of the three it is, and the browse has to tell them apart.
+--   city_metro   the metro it belongs to ("delhi-ncr"), so the NCR cities stay distinct
+--   city_status  'resolved' | 'unresolved' | 'remote' | 'multi'
 --
--- Nothing is overwritten: existing values are only ever filled where city IS NULL, and the read-time map
--- in src/lib/geo/cities.ts stays in place until the column is backfilled and verified.
+-- Three parts, and the split is deliberate:
+--   PART 1  columns and checks, one transaction. Additive, fast, safe.
+--   PART 2  the index, CONCURRENTLY, OUTSIDE any transaction. CREATE INDEX CONCURRENTLY cannot run
+--           inside a transaction block, and the SQL editor wraps everything in one, which is the
+--           error this migration hit. A plain CREATE INDEX here would take a SHARE lock and block
+--           every write to jobs (ingest, cleanup, counters) for the whole build.
+--   PART 3  the view, one transaction, rebuilt from the LIVE definition rather than from
+--           20261203a_jobs_public_signed_in_salary.sql.
 --
--- city is exposed to guests on jobs_public on purpose: a city is not identifying, and masking it means a
--- visitor who is not signed in can never use place-wise discovery. The full `location` string stays masked
--- exactly as it is today. Only these three columns are added to the unmasked set.
+-- PART 3 IS THE DANGEROUS ONE AND IT IS REBUILT, NOT COPIED. Production's jobs_public is not the
+-- 20261203a body: 20261206b (masking, applied in production from an unmerged branch) replaced the
+-- salary gate with a subscription check and masked `location` behind the same check. Replaying the
+-- 20261203a body would show the free-text location to every anonymous visitor and give salary to
+-- every signed-in Free user. The SELECT below is production's own pg_get_viewdef output with the four
+-- city columns appended, so the masking survives and the column order is unchanged.
 --
--- PRE-CHECK (owner or DB agent, before running): SELECT pg_get_viewdef('public.jobs_public'::regclass, true);
--- must match the SELECT below up to salary_period, in this order. If production differs, stop: CREATE OR
--- REPLACE VIEW cannot reorder or drop columns, and the view change must be rebuilt from the live body first.
+-- PRE-CHECK before PART 3 (must still hold at apply time; if it does not, rebuild from the live body):
+--   SELECT pg_get_viewdef('public.jobs_public'::regclass, true) ILIKE '%viewer.is_paid THEN jobs.location%';  -- true
+--   SELECT count(*) FROM information_schema.columns
+--    WHERE table_schema='public' AND table_name='jobs_public';                                                -- 32 before this
+--
+-- ROLLBACK (manual):
+--   -- PART 3: restore the previous view body (production's own pg_get_viewdef before this migration)
+--   DROP INDEX CONCURRENTLY IF EXISTS public.jobs_city_active_idx;
+--   ALTER TABLE public.jobs DROP CONSTRAINT IF EXISTS jobs_city_status_check;
+--   ALTER TABLE public.jobs DROP CONSTRAINT IF EXISTS jobs_city_source_check;
+--   ALTER TABLE public.jobs DROP COLUMN IF EXISTS city_status;
+--   ALTER TABLE public.jobs DROP COLUMN IF EXISTS city_metro;
+--   ALTER TABLE public.jobs DROP COLUMN IF EXISTS city_source;
+--   ALTER TABLE public.jobs DROP COLUMN IF EXISTS city;
 -- ==============================================================================
 
+-- ---------------------------------------------------------------------------
+-- PART 1 - columns and checks. One transaction.
+-- ---------------------------------------------------------------------------
 BEGIN;
 
 ALTER TABLE public.jobs
@@ -53,76 +69,92 @@ BEGIN
   END IF;
 END $$;
 
--- The browse reads by country and city, and only rows that have a city are ever filtered on it.
-CREATE INDEX IF NOT EXISTS jobs_city_active_idx
+COMMIT;
+
+-- ---------------------------------------------------------------------------
+-- PART 2 - the index. NOT in a transaction, and NOT with a lock.
+--
+-- Run this statement on its own (SQL editor: statement by statement, or a direct psql connection).
+-- If it fails it leaves an INVALID index behind: it does not serve queries but it does cost writes.
+-- Detect with:
+--   SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+--    WHERE NOT i.indisvalid AND c.relname = 'jobs_city_active_idx';
+-- Recover with DROP INDEX CONCURRENTLY IF EXISTS public.jobs_city_active_idx; then run it again.
+-- ---------------------------------------------------------------------------
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_city_active_idx
   ON public.jobs (country_code, city)
   WHERE city IS NOT NULL AND is_active;
 
+-- Verify it built and is valid:
+--   SELECT c.relname, i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+--    WHERE c.relname = 'jobs_city_active_idx';
+
+-- ---------------------------------------------------------------------------
+-- PART 3 - the view, rebuilt from production's live definition. One transaction.
+-- ---------------------------------------------------------------------------
+BEGIN;
+
 CREATE OR REPLACE VIEW public.jobs_public AS
-SELECT
-  id,
-  title,
-  location,
-  remote,
-  remote_scope,
-  remote_eligibility,
-  job_type,
-  category,
-  country,
-  country_code,
-  seniority,
-  verified,
-  source_type,
-  first_seen_at,
-  last_seen_at,
-  discovered_at,
-  posted_at,
-  created_at,
-  status,
-  is_active,
-  -- Locked fields: Strictly masked from anon and authenticated non-Pro users
-  'Verified Employer'::text AS company,
-  -- Salary: signed-in users only. (select ...) is evaluated once per query, not per row.
-  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
-       THEN salary_text END::text AS salary_text,
-  NULL::text AS description,
-  NULL::text AS apply_url,
-  '{}'::text[] AS skills,
-  -- Appended Phase 3 high-volume fields (non-breaking column order)
-  role_category,
-  COALESCE(top_keywords, '{}'::text[]) AS top_keywords,
-  COALESCE(is_remote, remote, false) AS is_remote,
-  -- Appended 2026-12-03: structured salary, same signed-in gate as salary_text
-  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
-       THEN salary_min END AS salary_min,
-  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
-       THEN salary_max END AS salary_max,
-  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
-       THEN currency END AS currency,
-  CASE WHEN (SELECT auth.uid()) IS NOT NULL AND (SELECT auth.jwt() ->> 'is_anonymous') IS DISTINCT FROM 'true'
-       THEN salary_period END AS salary_period,
-  -- Appended 2026-12-12: the resolved city. Deliberately NOT masked - a city is what makes the filter work
-  -- and is not identifying. The free-text location above stays masked.
-  city,
-  city_source,
-  city_metro,
-  city_status
-FROM public.jobs
-WHERE is_active = true OR status = 'active';
+ SELECT jobs.id,
+    jobs.title,
+        CASE
+            WHEN viewer.is_paid THEN jobs.location
+            ELSE ''::text
+        END AS location,
+    jobs.remote,
+    jobs.remote_scope,
+    jobs.remote_eligibility,
+    jobs.job_type,
+    jobs.category,
+    jobs.country,
+    jobs.country_code,
+    jobs.seniority,
+    jobs.verified,
+    jobs.source_type,
+    jobs.first_seen_at,
+    jobs.last_seen_at,
+    jobs.discovered_at,
+    jobs.posted_at,
+    jobs.created_at,
+    jobs.status,
+    jobs.is_active,
+    'Verified Employer'::text AS company,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_text
+            ELSE NULL::text
+        END AS salary_text,
+    NULL::text AS description,
+    NULL::text AS apply_url,
+    '{}'::text[] AS skills,
+    jobs.role_category,
+    COALESCE(jobs.top_keywords, '{}'::text[]) AS top_keywords,
+    COALESCE(jobs.is_remote, jobs.remote, false) AS is_remote,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_min
+            ELSE NULL::numeric
+        END AS salary_min,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_max
+            ELSE NULL::numeric
+        END AS salary_max,
+        CASE
+            WHEN viewer.is_paid THEN jobs.currency
+            ELSE NULL::text
+        END AS currency,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_period
+            ELSE NULL::text
+        END AS salary_period,
+    jobs.city,
+    jobs.city_source,
+    jobs.city_metro,
+    jobs.city_status
+   FROM jobs
+     CROSS JOIN LATERAL ( SELECT COALESCE(( SELECT auth.role() AS role), ''::text) = 'service_role'::text OR COALESCE(( SELECT s.status = 'in_grace_period'::text AND s.grace_period_end > now() OR (s.status = ANY (ARRAY['active'::text, 'trialing'::text])) AND (s.current_period_end IS NULL OR s.current_period_end > now())
+                   FROM subscriptions s
+                  WHERE s.user_id = (( SELECT auth.uid() AS uid))
+                  ORDER BY s.created_at DESC
+                 LIMIT 1), false) AS is_paid) viewer
+  WHERE jobs.is_active = true;;
 
 COMMIT;
-
--- ============================================================================
--- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
---   -- restore the view without the three city columns first (the column list must match the view body
---   -- exactly, so re-run the previous CREATE OR REPLACE VIEW from 20261203a_jobs_public_signed_in_salary.sql)
---   DROP INDEX IF EXISTS public.jobs_city_active_idx;
---   ALTER TABLE public.jobs DROP CONSTRAINT IF EXISTS jobs_city_source_check;
---   ALTER TABLE public.jobs DROP CONSTRAINT IF EXISTS jobs_city_status_check;
---   ALTER TABLE public.jobs DROP COLUMN IF EXISTS city_status;
---   ALTER TABLE public.jobs DROP COLUMN IF EXISTS city_metro;
---   ALTER TABLE public.jobs DROP COLUMN IF EXISTS city_source;
---   ALTER TABLE public.jobs DROP COLUMN IF EXISTS city;
--- The backfilled values go with the columns. They are derived, not user data: nothing a reader wrote is lost,
--- and the read-time resolver in src/lib/geo/cities.ts still answers without them.
--- ============================================================================
