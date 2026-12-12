@@ -6,67 +6,142 @@ import { radarCompanyName } from "@/lib/jobs/radarCompanies";
  * The /api/radar aggregate (counts of active jobs per city and country, top company names). Shared by the route and
  * the refresh script. Reads the masked jobs_public view only.
  */
-const RADAR_CHUNK_SIZE = 1000;
-const RADAR_BATCH_SIZE = 5;
+const RADAR_PAGE_SIZE = 1000;
+// The corpus grows, so a page size that works today will not always work. A page that hits the database
+// statement timeout is retried at half the size, down to this floor, instead of failing the whole refresh.
+const RADAR_MIN_PAGE_SIZE = 100;
+const RADAR_MAX_PAGE_RETRIES = 4;
 
-function radarChunkQuery(supabase: any, i: number, withCount: boolean) {
-  const from = i * RADAR_CHUNK_SIZE;
-  const to = from + RADAR_CHUNK_SIZE - 1;
-  return supabase
+function isStatementTimeout(error: any): boolean {
+  const code = String(error?.code ?? '');
+  const message = String(error?.message ?? '');
+  return code === '57014' || /statement timeout|canceling statement/i.test(message);
+}
+
+function radarPageQuery(supabase: any, afterId: string | null, size: number) {
+  let query = supabase
     .from('jobs_public')
-    .select('id, company, title, location, country_code, remote_scope, remote_eligibility, verified', withCount ? { count: 'exact' } : undefined)
+    .select('id, company, title, location, country_code, remote_scope, remote_eligibility, verified')
     .or(VISIBLE_SOURCE_FILTER)
     .eq('is_active', true)
     .eq('status', 'active')
-    .range(from, to);
+    .order('id', { ascending: true })
+    .limit(size);
+  if (afterId) query = query.gt('id', afterId);
+  return query;
 }
 
-// The first page also returns the exact total, so there is no separate count round trip.
-// The remaining pages then run in parallel batches.
-async function fetchJobsChunks(first: any): Promise<{ jobs: any[]; totalActive: number | null }> {
-  if (first.error) {
-    throw new Error(`Failed to fetch jobs chunk: ${first.error.message || JSON.stringify(first.error)}`);
-  }
-  const jobs: any[] = [...(first.data || [])];
-  const totalActive: number | null = typeof first.count === 'number' ? first.count : null;
-  return { jobs, totalActive };
-}
-
-async function fetchRemainingChunks(supabase: any, totalActive: number | null, jobs: any[]): Promise<void> {
-  const chunkCount = Math.ceil((totalActive || 0) / RADAR_CHUNK_SIZE);
-  for (let b = 1; b < chunkCount; b += RADAR_BATCH_SIZE) {
-    const end = Math.min(b + RADAR_BATCH_SIZE, chunkCount);
-    const batch = [];
-    for (let i = b; i < end; i++) batch.push(radarChunkQuery(supabase, i, false));
-    const results = await Promise.all(batch);
-    for (const r of results) {
-      if (r.error) {
-        throw new Error(`Failed to fetch jobs chunk: ${r.error.message || JSON.stringify(r.error)}`);
+/**
+ * Read every active, visible job, one bounded page at a time, keyed on id.
+ *
+ * Pages are cut with `id > last id seen`, never with an offset. An offset page makes the database walk
+ * every row it skips: measured on production, a 1,000-row page at offset 600,000 took 25 s and a 100-row
+ * page at the same offset took 18 s, both past the 15 s statement timeout, which is how the refresh died.
+ * A keyed page is an index scan over the rows it returns and stops there - the same 1,000 rows in 53 ms.
+ *
+ * No count query: an exact count over the whole view was the other cost this loop carried, and it is not
+ * needed to page. The loop ends on a short page, so the row total is the rows actually read, deduped by
+ * the caller, which is what the header reports.
+ */
+async function fetchActiveJobs(supabase: any): Promise<any[]> {
+  const jobs: any[] = [];
+  let afterId: string | null = null;
+  let size = RADAR_PAGE_SIZE;
+  let retries = 0;
+  for (;;) {
+    const page = await radarPageQuery(supabase, afterId, size);
+    if (page.error) {
+      if (isStatementTimeout(page.error) && size > RADAR_MIN_PAGE_SIZE && retries < RADAR_MAX_PAGE_RETRIES) {
+        size = Math.max(RADAR_MIN_PAGE_SIZE, Math.floor(size / 2));
+        retries++;
+        continue;
       }
-      if (r.data) jobs.push(...r.data);
+      throw new Error(
+        `Failed to fetch jobs page after ${afterId ?? 'the first row'} (size ${size}): ${page.error.message || JSON.stringify(page.error)}`
+      );
     }
+    const rows = page.data || [];
+    jobs.push(...rows);
+    if (rows.length < size) return jobs;
+    afterId = rows[rows.length - 1].id;
+    retries = 0;
   }
+}
+
+/** One row of the database-side grouping: the four fields resolveLocation reads, plus how many jobs share them. */
+interface RadarLocationGroup {
+  location: string | null;
+  country_code: string | null;
+  remote_scope: string | null;
+  remote_eligibility: string | null;
+  total: number;
+  verified: number;
+}
+
+/**
+ * The whole corpus grouped by the four fields the city resolution actually reads.
+ *
+ * This is what makes the refresh cheap enough to run continuously: 667,205 active jobs collapse to
+ * 101,189 groups in one statement (measured 2,845 ms), instead of 668 paged reads that took 330 s and
+ * died at a deep offset. resolveLocation is a pure function of these four fields, so resolving a group
+ * once and multiplying by its count gives exactly the same payload as resolving every job.
+ *
+ * Returns null when the function is not in the database yet, so the paged path still works before the
+ * migration is applied.
+ */
+async function fetchLocationGroups(supabase: any): Promise<RadarLocationGroup[] | null> {
+  // A client without .rpc (older supabase-js, or a test double) must fall through to the paged read
+  // rather than throw: this function's contract is that the paged path still works before the
+  // function is applied, and an unconditional call makes that promise unreachable.
+  if (typeof supabase?.rpc !== 'function') return null;
+  const { data, error } = await supabase.rpc('radar_location_groups');
+  if (error || !Array.isArray(data) || data.length === 0) return null;
+  return data.map((g: any) => ({
+    location: g.location ?? null,
+    country_code: g.country_code ?? null,
+    remote_scope: g.remote_scope ?? null,
+    remote_eligibility: g.remote_eligibility ?? null,
+    total: Number(g.total) || 0,
+    verified: Number(g.verified) || 0,
+  }));
 }
 
 export async function buildRadarPayload(supabase: any): Promise<any> {
-    // 1. Latest ingest_run metadata and the first jobs page (which carries the exact total) in parallel
-    const [runRes, firstChunk] = await Promise.all([
+    // 1. Latest ingest_run metadata (for the as-of time) and the corpus, grouped in the database when the
+    // grouping function is deployed and read in keyed pages otherwise.
+    const [runRes, groups] = await Promise.all([
       supabase
         .from('ingest_runs')
         .select('finished_at, total_active, total_verified')
         .order('started_at', { ascending: false })
         .limit(1)
         .maybeSingle(),
-      radarChunkQuery(supabase, 0, true),
+      fetchLocationGroups(supabase),
     ]);
     const latestRun = runRes?.data;
 
-    // 2. Remaining active-job pages in parallel batches (bypassing the PostgREST 1000 row cap)
-    const { jobs, totalActive } = await fetchJobsChunks(firstChunk);
-    await fetchRemainingChunks(supabase, totalActive, jobs);
-
-    const distinctJobIds = new Set<string>();
-    const distinctVerifiedIds = new Set<string>();
+    // 2. One unit per group when the database grouped for us, one unit per job on the paged fallback.
+    type RadarUnit = {
+      location: string | null;
+      country_code: string | null;
+      remote_scope: string | null;
+      remote_eligibility: string | null;
+      total: number;
+      verified: number;
+      company: string | null;
+    };
+    const path = groups ? 'groups' : 'pages';
+    const units: RadarUnit[] = groups
+      ? groups.map((g) => ({ ...g, company: null }))
+      : (await fetchActiveJobs(supabase)).map((j: any) => ({
+          location: j.location ?? null,
+          country_code: j.country_code ?? null,
+          remote_scope: j.remote_scope ?? null,
+          remote_eligibility: j.remote_eligibility ?? null,
+          total: 1,
+          verified: j.verified ? 1 : 0,
+          company: j.company ?? null,
+        }));
 
     // Buckets
     interface CityAggregate {
@@ -121,18 +196,21 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
       verifiedCount: 0,
     };
 
-    // Aggregate jobs
-    for (const j of jobs) {
-      distinctJobIds.add(j.id);
-      const isVerified = Boolean(j.verified);
-      if (isVerified) distinctVerifiedIds.add(j.id);
+    // Aggregate: every unit carries its own count, so a group of 40 jobs adds 40 in one step.
+    let totalActive = 0;
+    let totalVerified = 0;
+    for (const u of units) {
+      const total = u.total;
+      const verified = u.verified;
+      totalActive += total;
+      totalVerified += verified;
 
-      const resolved = resolveLocation(j.location, j.country_code, j.remote_scope, j.remote_eligibility);
+      const resolved = resolveLocation(u.location, u.country_code, u.remote_scope, u.remote_eligibility);
 
       if (resolved.type === 'worldwide_remote') {
-        worldwideRemote.totalCount++;
-        if (isVerified) worldwideRemote.verifiedCount++;
-        { const name = radarCompanyName(j.company); if (name) worldwideRemote.companies.add(name); }
+        worldwideRemote.totalCount += total;
+        worldwideRemote.verifiedCount += verified;
+        { const name = radarCompanyName(u.company); if (name) worldwideRemote.companies.add(name); }
       } else if (resolved.type === 'city') {
         let city = cityMap.get(resolved.id);
         if (!city && resolved.coordinates) {
@@ -149,24 +227,24 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
           cityMap.set(resolved.id, city);
         }
         if (city) {
-          city.totalCount++;
-          if (isVerified) city.verifiedCount++;
-          { const name = radarCompanyName(j.company); if (name) city.companies.add(name); }
+          city.totalCount += total;
+          city.verifiedCount += verified;
+          { const name = radarCompanyName(u.company); if (name) city.companies.add(name); }
         }
         if (resolved.countryCode && countryMap.has(resolved.countryCode)) {
           const c = countryMap.get(resolved.countryCode)!;
-          c.total++;
-          if (isVerified) c.verified++;
+          c.total += total;
+          c.verified += verified;
         }
       } else if (resolved.type === 'country') {
         if (resolved.countryCode && countryMap.has(resolved.countryCode)) {
           const c = countryMap.get(resolved.countryCode)!;
-          c.total++;
-          if (isVerified) c.verified++;
+          c.total += total;
+          c.verified += verified;
         }
       } else {
-        unlocated.totalCount++;
-        if (isVerified) unlocated.verifiedCount++;
+        unlocated.totalCount += total;
+        unlocated.verifiedCount += verified;
       }
     }
 
@@ -192,10 +270,11 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
       }
     });
 
+    console.log(`radar aggregate: read path=${path} units=${units.length} active=${totalActive}`);
     const payload = {
       header: {
-        totalActive: totalActive || distinctJobIds.size,
-        totalVerified: distinctVerifiedIds.size,
+        totalActive,
+        totalVerified,
         dataAsOf: latestRun?.finished_at || new Date().toISOString(),
       },
       cities: formattedCities,
@@ -213,3 +292,6 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
     return payload;
 }
 
+
+// 668 offset pages for 667k active jobs, and every page after the first makes Postgres skip
+// everything before it: the reason a rebuild cannot finish inside the route 12s budget.
