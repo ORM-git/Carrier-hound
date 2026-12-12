@@ -21,7 +21,9 @@ import {
 // The older v1 endpoint (api.rippling.com/platform/api/ats/v1/board/{slug}/jobs, bare array keyed by `uuid`) also answers
 // but has less data (no workplaceType); this adapter uses v2 only.
 const PAGE_SIZE = 100;
-const MAX_PAGES = 50; // 5,000 rows ceiling per board; hitting it is reported as an error page
+// The provider's own totalPages is the real bound; this is the backstop so a broken totalPages cannot spin
+// the loop. 500 pages is 50,000 rows, and hitting it is reported as an error page.
+const MAX_PAGES = 500;
 
 export interface RipplingLocation {
   name?: string;

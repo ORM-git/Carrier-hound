@@ -97,6 +97,30 @@ describe("smartrecruiters adapter fetch report (row 78)", () => {
     const { ctx } = await run({ "0": { totalFound: 101, offset: 0, content: full }, "100": { totalFound: 101, offset: 99, content: [posting(100)] } });
     expect(ctx.report).toBeUndefined();
   });
+  it("a board larger than 5,000 is paged to its total instead of stopping at the old 50-page cap", async () => {
+    const total = 5937; // AECOM2's totalFound on 12 Dec 2026
+    const pages: Record<string, unknown> = {};
+    for (let off = 0; off < total; off += 100) {
+      const n = Math.min(100, total - off);
+      pages[String(off)] = { totalFound: total, content: Array.from({ length: n }, (_, i) => posting(off + i)) };
+    }
+    const { jobs, ctx } = await run(pages);
+    expect(jobs).toHaveLength(total);
+    expect(ctx.report?.reportedTotal).toBe(total);
+    expect(ctx.report?.pages).toHaveLength(60); // 59 full pages and a 37-row tail, not 50
+    expect(ctx.report?.pages.every((p) => p.status === "ok")).toBe(true);
+  });
+  it("a totalFound that cannot be reached stops at the absolute ceiling and reports an error page", async () => {
+    const pages: Record<string, unknown> = {};
+    for (let i = 0; i < 600; i++) {
+      pages[String(i * 100)] = { totalFound: 1_000_000, content: Array.from({ length: 100 }, (_, k) => posting(i * 100 + k)) };
+    }
+    const { jobs, ctx } = await run(pages);
+    expect(jobs).toHaveLength(50_000); // 500 pages, the ceiling
+    const pagesOut = ctx.report?.pages ?? [];
+    expect(pagesOut[pagesOut.length - 1].status).toBe("error");
+    expect(pagesOut.filter((p) => p.status === "ok")).toHaveLength(500);
+  });
   it("no numeric totalFound reports nothing", async () => {
     const { ctx } = await run({ "0": { content: [posting(1)] } });
     expect(ctx.report).toBeUndefined();

@@ -1,5 +1,5 @@
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { SourceAdapter } from './types';
+import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
@@ -48,14 +48,19 @@ export interface LeverJob {
 export class LeverAdapter implements SourceAdapter {
   readonly type = 'lever';
 
-  async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     // Lever company slugs are case-sensitive (e.g. CesiumAstro 200, cesiumastro 404): keep the configured case.
     const slug = source.target.trim();
     const limit = 100;
     let skip = 0;
     const allJobs: LeverJob[] = [];
-    const MAX_PAGES = 50; // Safety cap: max 5,000 jobs per board
+    // Lever reports no total, so the board's own end (a short or empty page) is the real bound; the old fixed
+    // 50-page cap silently trimmed every board above 5,000. Only an absolute ceiling is kept, and hitting it
+    // is reported as an error page instead of letting the completeness logic quietly decline to certify.
+    const MAX_PAGES_CEILING = 500; // 50,000 postings at limit 100
     let pageCount = 0;
+    const pageLog: { index: number; status: 'ok' | 'error'; httpStatus: null; jobsReturned: number }[] = [];
+    let ceilingHit = false;
 
     // Check global host first; fallback to EU host (api.eu.lever.co) if global returns non-array/404
     let activeHost = 'https://api.lever.co';
@@ -85,8 +90,13 @@ export class LeverAdapter implements SourceAdapter {
     }
 
     // Paginate through postings: do not assume boards are capped at 100
-    while (Array.isArray(pageData) && pageData.length > 0 && pageCount < MAX_PAGES) {
+    while (Array.isArray(pageData) && pageData.length > 0) {
+      if (pageCount >= MAX_PAGES_CEILING) {
+        ceilingHit = true;
+        break;
+      }
       pageCount++;
+      pageLog.push({ index: pageLog.length, status: 'ok', httpStatus: null, jobsReturned: pageData.length });
       allJobs.push(...pageData);
 
       if (pageData.length < limit) {
@@ -96,6 +106,11 @@ export class LeverAdapter implements SourceAdapter {
       skip += pageData.length;
       const nextUrl = `${activeHost}/v0/postings/${slug}?mode=json&limit=${limit}&skip=${skip}`;
       pageData = await politeFetchJson<LeverJob[]>(nextUrl);
+    }
+
+    if (ceilingHit) {
+      pageLog.push({ index: pageLog.length, status: 'error', httpStatus: null, jobsReturned: 0 });
+      if (ctx) ctx.report = { pages: pageLog, reportedTotal: null };
     }
 
     if (allJobs.length === 0) {

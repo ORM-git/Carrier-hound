@@ -139,14 +139,28 @@ export class SmartRecruitersAdapter implements SourceAdapter {
     let offset = 0;
     let totalFound: number | null = null;
     const allListJobs: SmartRecruitersJob[] = [];
-    const MAX_PAGES = 50; // Safety cap: max 5,000 jobs per company board
+    // The provider serves every posting past 5,000: measured live on AECOM2 on 12 Dec 2026 - totalFound
+    // 5,937, offset=5000 and offset=5800 both answer 100 rows, offset=5900 answers 37. A fixed 50-page cap
+    // therefore dropped 937 postings on that board and trims every board above 5,000. The page bound is now
+    // derived from the provider's own totalFound, with a margin for a board that grows between pages, under
+    // an absolute ceiling so a broken totalFound cannot spin the loop.
+    const PAGE_MARGIN = 2;
+    const MAX_PAGES_CEILING = 500; // 50,000 postings at limit 100
+    let maxPages = MAX_PAGES_CEILING;
+    let ceilingHit = false;
     let pageCount = 0;
-    const pageLog: { index: number; status: 'ok'; httpStatus: null; jobsReturned: number }[] = [];
+    const pageLog: { index: number; status: 'ok' | 'error'; httpStatus: null; jobsReturned: number }[] = [];
     let reachedTotal = false;
     let pagingConsistent = true; // false if any page echoed a different offset than requested
 
     // Paginate through listings using offset and totalFound
-    while (pageCount < MAX_PAGES && now() < hardDeadline) {
+    while (true) {
+      if (pageCount >= maxPages) {
+        ceilingHit = true;
+        break;
+      }
+      // The wall-clock budget is the other bound; a run that stops here is not a page-cap hit.
+      if (now() >= hardDeadline) break;
       pageCount++;
       const listUrl = `https://api.smartrecruiters.com/v1/companies/${slug}/postings?limit=${limit}&offset=${offset}`;
       const data = await politeFetchJson<SmartRecruitersResponse>(listUrl);
@@ -161,6 +175,9 @@ export class SmartRecruitersAdapter implements SourceAdapter {
 
       if (typeof data.totalFound === 'number') {
         totalFound = data.totalFound;
+        if (Number.isInteger(totalFound) && totalFound > 0) {
+          maxPages = Math.min(MAX_PAGES_CEILING, Math.ceil(totalFound / limit) + PAGE_MARGIN);
+        }
       }
 
       offset += data.content.length;
@@ -184,6 +201,13 @@ export class SmartRecruitersAdapter implements SourceAdapter {
     // Count equality alone can hide a duplicate plus an omission (offset paging is not a snapshot), so the
     // posting ids must also be present and unique. Residual limit: if the board changes between page
     // requests, a removed posting replaced by a new one still passes; completeness is "per this paging pass".
+    // A run that stopped at the absolute ceiling is not complete, and it has to be visible rather than
+    // silently declining to certify: record an error page so source health shows the board truncated.
+    if (ceilingHit) {
+      pageLog.push({ index: pageLog.length, status: 'error', httpStatus: null, jobsReturned: 0 });
+      if (ctx) ctx.report = { pages: pageLog, reportedTotal: totalFound };
+    }
+
     const idsPresentAndUnique =
       allListJobs.every((j) => j && typeof j.id === 'string' && j.id.length > 0) &&
       new Set(allListJobs.map((j) => j.id)).size === allListJobs.length;
