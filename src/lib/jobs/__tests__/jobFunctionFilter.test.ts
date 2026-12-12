@@ -32,8 +32,11 @@ describe("job function v2", () => {
     expect(m("Data Scientist", "ai-data-science", "data")).toBe(true);
     expect(m("Data Scientist", "ai-data-science", "sales")).toBe(false);
   });
-  it("the six extra functions exist and match by title phrase", () => {
-    expect(EXTRA_FUNCTION_SLUGS.sort()).toEqual(["client-success", "consulting", "electrical-engineering", "executive-admin", "hardware-embedded", "strategy-management"]);
+  it("the phrase-only functions exist and match by title phrase", () => {
+    // Eight, not six: cyber-security and mobile-dev are canonical slugs whose values are not stored yet, so a title
+    // phrase is the only way to answer them. Without that, the Cyber Security pill and every category=mobile-dev
+    // link would return nothing after the hints came off the other slugs.
+    expect(EXTRA_FUNCTION_SLUGS.sort()).toEqual(["client-success", "consulting", "cyber-security", "electrical-engineering", "executive-admin", "hardware-embedded", "mobile-dev", "strategy-management"]);
     expect(m("Management Consultant", "consulting")).toBe(true);
     expect(m("Embedded Firmware Engineer", "hardware-embedded")).toBe(true);
     expect(m("Electrical Design Engineer", "electrical-engineering")).toBe(true);
@@ -41,6 +44,19 @@ describe("job function v2", () => {
     expect(m("Client Success Associate", "client-success")).toBe(true);
     expect(m("Strategy Lead", "strategy-management")).toBe(true);
     expect(m("Pastry Chef", "consulting")).toBe(false);
+    // The two canonical slugs with no stored value keep their chips populated by phrase.
+    expect(m("Security Operations Engineer", "cyber-security")).toBe(true);
+    expect(m("Cyber Security Analyst", "cyber-security")).toBe(true);
+    expect(m("iOS Engineer", "mobile-dev")).toBe(true);
+    expect(m("Android Developer", "mobile-dev")).toBe(true);
+    expect(m("Pastry Chef", "cyber-security")).toBe(false);
+    expect(m("Pastry Chef", "mobile-dev")).toBe(false);
+    // And they are phrase-only: no stored category value exists for either, so no category clause is built.
+    for (const slug of ["cyber-security", "mobile-dev"]) {
+      const expr = jobFunctionOrExpression(slug)!;
+      expect(expr, slug).toContain("title.");
+      expect(expr, slug).not.toContain("category.in.(");
+    }
   });
   it("a title word no longer decides the chip; the stored category does", () => {
     // This test used to prove the short hints were whole-word ("AI" yes, "Maintenance" no). The hints are gone from
@@ -78,16 +94,21 @@ describe("job function v2", () => {
   });
   it("every value the filters-parity picker submits resolves to category values plus hints (no unknown-token fallback)", () => {
     // Values from JOB_FUNCTION_VALUES and JOB_FUNCTION_VALUE_LABELS in src/lib/jobs/jobFunctions.ts (filters-parity patch, 5 Dec).
-    const submitted = ["engineering", "ai", "data", "cyber-security", "marketing", "finance", "product", "design", "healthcare", "hr", "legal", "sales", "operations", "customer-support", "devops", "qa-testing"];
+    // cyber-security is deliberately not in this list: it has no stored value, so it is answered by its phrase list
+    // (asserted above and again below) and cannot resolve to category values until the data has them.
+    const submitted = ["engineering", "ai", "data", "marketing", "finance", "product", "design", "healthcare", "hr", "legal", "sales", "operations", "customer-support", "devops", "qa-testing"];
     for (const v of submitted) {
       const expr = jobFunctionOrExpression(v)!;
       expect(expr, v).toContain("category.in.(");
       expect(expr, v).not.toContain(`category.eq.${v}`);
     }
+    const phraseOnly = jobFunctionOrExpression("cyber-security")!;
+    expect(phraseOnly).toContain("title.ilike.%security%");
+    expect(phraseOnly).not.toContain("category.eq.cyber-security");
     expect(m("Backend Engineer", "engineering", "software")).toBe(true);
     expect(m("Machine Learning Engineer", "ai", "ai")).toBe(true);
     expect(m("Account Executive", "sales", "sales")).toBe(true);
-    expect(m("Security Engineer", "cyber-security", "devops")).toBe(false); // no stored security value exists
+    expect(m("Security Engineer", "cyber-security")).toBe(true); // by phrase: no stored security value exists yet
     expect(m("Warehouse Operations Lead", "operations", "operations")).toBe(true);
   });
   it("the owner's six extra categories resolve in both paths, never through the unknown-token fallback", () => {

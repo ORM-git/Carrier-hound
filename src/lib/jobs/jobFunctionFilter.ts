@@ -22,8 +22,11 @@ export const jobFunctionFilterEnabled = (v: string | undefined | null): boolean 
 
 interface Hints { cats?: string[]; like?: string[]; word?: string[] }
 
-/** Title hints per function slug. `word` = whole-word regex, `like` = substring (>= 5 letters or a multi-word phrase). */
-const HINTS: Record<string, Hints> = {
+/** Title hints per function slug. `word` = whole-word regex, `like` = substring (>= 5 letters or a multi-word phrase).
+ *  Nothing reads this table on the query path any more: a slug with a stored category value is answered by
+ *  `category.in.(...)` alone. It is kept as the record of which words a slug's titles use, and because turning the
+ *  bridge back on is a one-line change. Exported so the unused-variable gate stays honest without a disable. */
+export const HINTS: Record<string, Hints> = {
   software: { like: ["software"], word: ["developer", "programmer"] },
   devops: { like: ["devops", "site reliability"], word: ["sre"] },
   "ai-ml": { like: ["machine learning", "deep learning", "llm"], word: ["ai", "ml", "nlp"] },
@@ -35,8 +38,6 @@ const HINTS: Record<string, Hints> = {
   finance: { like: ["finance", "accountant", "accounting"] },
   hr: { like: ["human resources", "recruiter", "recruiting", "talent acquisition", "people operations"], word: ["hr"] },
   operations: { like: ["operation"], word: ["ops"] },
-  "cyber-security": { like: ["security", "cyber"] },
-  "mobile-dev": { like: ["android", "mobile"], word: ["ios"] },
   "qa-testing": { like: ["quality assurance", "test engineer"], word: ["qa", "sdet"] },
   "customer-support": { like: ["support", "customer"] },
   legal: { like: ["legal", "compliance", "counsel"] },
@@ -44,7 +45,17 @@ const HINTS: Record<string, Hints> = {
   writing: { like: ["writer", "copywriter", "technical writing"] },
 };
 
-/** Functions with no canonical DB category: title phrases only. */
+/** Functions with no stored category value: title phrases are the only way to express them.
+ *
+ *  The first six have no canonical DB category at all. `cyber-security` and `mobile-dev` are canonical slugs
+ *  whose values do not appear in the data yet - `/api/jobs/categories` returns 23 stored values and neither slug
+ *  is among them - so they live here for the same reason. Without their phrase lists the "Cyber Security" pill in
+ *  CategoryPillBar and every `category=mobile-dev` link would answer with zero rows.
+ *
+ *  RECONCILE IF THE DATA ARRIVES: if a real category value for either slug is ever stored, the phrase list stops
+ *  being the only source and the two must be reconciled - the slug moves out of this map and is answered by
+ *  `category.in.(...)` alone, the same as every other canonical slug. Leaving both in place is the defect where
+ *  one fact lives in two places. */
 const EXTRA_FUNCTIONS: Record<string, Hints> = {
   consulting: { like: ["consultant", "consulting", "advisory"] },
   "strategy-management": { like: ["strategy", "strategic", "management consultant"] },
@@ -52,6 +63,8 @@ const EXTRA_FUNCTIONS: Record<string, Hints> = {
   "hardware-embedded": { like: ["embedded", "firmware", "hardware", "fpga", "vlsi"], word: ["asic", "pcb", "rtl"] },
   "executive-admin": { like: ["executive assistant", "administrative", "office manager", "chief of staff", "personal assistant", "receptionist"] },
   "client-success": { like: ["customer success", "client success", "client services", "customer onboarding"] },
+  "cyber-security": { like: ["security", "cyber"] },
+  "mobile-dev": { like: ["android", "mobile"], word: ["ios"] },
 };
 export const EXTRA_FUNCTION_SLUGS = Object.keys(EXTRA_FUNCTIONS);
 
@@ -143,7 +156,8 @@ export function jobFunctionOrExpression(raw: string | null | undefined): string 
       // does not, and the ingest classifier now puts those rows in their real category instead (#1955).
       //
       // HINTS stays in the file because it records which words a slug's titles use, and because turning the bridge
-      // back on is a one-line change here if a chip ever needs it again. Nothing reads it on this path.
+      // back on is a one-line change here if a chip ever needs it again. Nothing reads it on this path: a slug with
+      // no stored category value is answered by its phrase list in EXTRA_FUNCTIONS instead.
       const cats = expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c));
       parts.add(`category.in.(${cats.join(",")})`);
     }
