@@ -1,6 +1,11 @@
-import * as Sentry from "@sentry/nextjs";
 import { readCookieConsent } from "@/lib/analytics/cookieConsent";
 import { recordErrorEvent } from "@/lib/monitoring/errorEvents";
+import {
+  bufferSentryError,
+  captureSentryError,
+  ensureSentryClient,
+  getSentryClient,
+} from "@/lib/monitoring/sentryClient";
 
 /**
  * Checks whether error reporting to Sentry is permitted under current DSN configuration
@@ -60,16 +65,15 @@ export function reportErrorToSentry(error: unknown, options?: ReportErrorOptions
       return;
     }
 
-    if (typeof Sentry?.captureException === "function") {
-      if (requestId && typeof Sentry?.withScope === "function") {
-        Sentry.withScope((scope) => {
-          scope.setTag("request_id", requestId);
-          Sentry.captureException(error);
-        });
-        return;
-      }
-      Sentry.captureException(error);
+    // The SDK is loaded lazily now (see sentryClient.ts): use it when it is up, otherwise keep the
+    // error and make sure the load is under way so the error is flushed into Sentry once it is.
+    const client = getSentryClient();
+    if (client) {
+      captureSentryError(client, error, requestId);
+      return;
     }
+    bufferSentryError(error, requestId);
+    void ensureSentryClient();
   } catch {
     // Safe no-op on any monitoring dispatch failure
   }
