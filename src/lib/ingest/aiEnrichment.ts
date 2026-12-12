@@ -72,6 +72,14 @@ export type IngestAiCategory = (typeof INGEST_AI_CATEGORIES)[number];
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const MAX_TITLE_CHARS = 200;
 const MAX_DESCRIPTION_CHARS = 2_000;
+/**
+ * The answer is one small JSON object, but gpt-oss-20b is a reasoning model and its thinking comes out of the same
+ * budget. At 80 tokens the whole budget went to reasoning: finish_reason "length", content "", and every row came
+ * back "unparsable" - a 0% fill rate that looked like a parser bug and was a token ceiling. Low effort keeps the
+ * thinking short (8-36 tokens on real rows) and 512 leaves room for the object behind it.
+ */
+export const MAX_ANSWER_TOKENS = 512;
+export const REASONING_EFFORT = "low";
 
 export interface AiClassifiableJob {
   title?: string | null;
@@ -100,7 +108,13 @@ export type AiStopReason =
   | "failing";
 
 /** Why an answer was not written. Every one of these leaves the row on its rules category. */
-export type AiRejectReason = "unparsable" | "not-in-list" | "weak-evidence" | "no-evidence" | "empty-answer";
+export type AiRejectReason =
+  | "unparsable"
+  | "no-content"
+  | "not-in-list"
+  | "weak-evidence"
+  | "no-evidence"
+  | "empty-answer";
 
 /**
  * A quote is evidence only if it is a phrase, not a word. Three words is the floor the prompt asks for, and the
@@ -169,6 +183,7 @@ export interface AiEnrichmentRunner {
 
 const emptyRejected = (): Record<AiRejectReason, number> => ({
   unparsable: 0,
+  "no-content": 0,
   "not-in-list": 0,
   "weak-evidence": 0,
   "no-evidence": 0,
@@ -238,6 +253,10 @@ export function readAnswer(
   raw: string | null | undefined,
   posting: string
 ): { ok: true; category: IngestAiCategory; evidence: string } | { ok: false; reason: AiRejectReason } {
+  // No content at all is a different failure from content we could not read: the first is usually the model's whole
+  // budget going to reasoning, the second is a shape the parser missed. Counting them together hid the first for a
+  // night, so they get separate buckets.
+  if (!raw || !String(raw).trim()) return { ok: false, reason: "no-content" };
   const parsed = parseJsonLoose(raw);
   if (!parsed) return { ok: false, reason: "unparsable" };
   const category = normalize(parsed.category);
@@ -295,7 +314,13 @@ export function createAiEnrichmentRunner(options: AiEnrichmentOptions): AiEnrich
       const res = await fetchImpl(GROQ_URL, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model, messages: buildMessages(job), temperature: 0, max_tokens: 80 }),
+        body: JSON.stringify({
+          model,
+          messages: buildMessages(job),
+          temperature: 0,
+          max_tokens: MAX_ANSWER_TOKENS,
+          reasoning_effort: REASONING_EFFORT,
+        }),
         signal: AbortSignal.timeout(perCallTimeoutMs),
       });
       if (!res.ok) {
@@ -377,9 +402,12 @@ export function createAiEnrichmentRunner(options: AiEnrichmentOptions): AiEnrich
           if (rejected) {
             summary.rejected++;
             summary.rejectedBy[rejected]++;
-          } else {
-            summary.failed++;
+            // A rejection is the model answering and this code refusing the answer. The call worked, so it must
+            // not count toward the stop that exists for a broken provider. Counting it did: five "empty-answer"
+            // rows in a row ended a real pass, and empty answers are 37% of the 'other' bucket.
+            continue;
           }
+          summary.failed++;
           consecutiveFailures++;
           if (consecutiveFailures >= maxConsecutiveFailures) {
             stopReason = "failing";

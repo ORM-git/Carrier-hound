@@ -24,10 +24,19 @@
  * classify the title here, exactly as ingest does). Build one from the database with this read-only query, run
  * by whoever holds the service key - this script never opens the database itself:
  *
- *   SELECT json_agg(json_build_object('title', title, 'description', description, 'company', company))
- *   FROM (SELECT title, description, company FROM jobs
- *         WHERE is_active AND (category IS NULL OR category = 'other')
- *         ORDER BY random() LIMIT 50) s;
+ *   WITH s AS (
+ *     SELECT id, title, company FROM jobs
+ *     WHERE is_active AND status = 'active' AND (category IS NULL OR category = 'other')
+ *     ORDER BY random() LIMIT 2500
+ *   )
+ *   SELECT json_agg(json_build_object('title', s.title, 'description', d.description_text, 'company', s.company))
+ *   FROM s JOIN job_descriptions d ON d.job_id = s.id
+ *   WHERE length(trim(d.description_text)) > 500;
+ *
+ * Read `job_descriptions.description_text`, never `jobs.description`. Since the descriptions table exists, ingest
+ * offloads the posting there and leaves jobs.description empty by design ("offload description; otherwise retain
+ * for backward compatibility", scripts/ingest.ts). A fixture built from jobs.description has no postings in it at
+ * all - 207,556 of 208,117 'other' rows are empty there - and a run on it measures nothing but empty answers.
  *
  * A sample of postings that the rules already call 'other' is the honest population for this pass, because
  * nothing else is ever sent.
