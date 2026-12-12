@@ -96,6 +96,11 @@ export function matchesWorkModelFilter(
 }
 
 /** Only a Remote-only selection may also apply the strict remoteOnly flag; Remote + Hybrid/Onsite must not. */
+/** True when the work-model selection names remote, using the same tokens the filter itself matches on. */
+export function hasRemoteWorkModel(value?: string | null): boolean {
+  return workModelKeys(value).includes("remote");
+}
+
 export function isRemoteOnlyWorkModel(value?: string | null): boolean {
   const keys = filterTokens(value);
   return keys.length > 0 && keys.every((t) => t === "remote");

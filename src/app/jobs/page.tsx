@@ -81,7 +81,8 @@ import {
   salaryFloorLabel,
 } from "@/lib/jobs/filterValueLabels";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
-import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
+import { hasRemoteWorkModel, isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
+import { sortRemoteConfirmedFirst } from "@/lib/jobs/remoteOrdering";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
@@ -330,6 +331,10 @@ function JobsPageInner() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
   const [remoteOnly, setRemoteOnly] = useState(false);
+  // Remote ordering composes per batch: rows already on screen keep their positions and only the tail a new
+  // page appended is partitioned, so a later page cannot push a rendered card down. The previous batch is kept
+  // by identity to find that tail.
+  const remoteOrderBatchRef = useRef<{ jobs: LiveJob[]; newIds: Set<string> }>({ jobs: [], newIds: new Set<string>() });
   const [selectedLocation, setSelectedLocation] = useState("");
   const [selectedLevel, setSelectedLevel] = useState("");
   const [selectedJobType, setSelectedJobType] = useState("");
@@ -1932,6 +1937,33 @@ function JobsPageInner() {
       result = capJobsPerCompany(result, 3, 30);
     }
 
+    // Remote filter ordering (owner's spec, 11 Dec): one list, confirmed remote data first, rows whose remote
+    // information is unknown after them. Nothing is hidden and the partition is stable, so the ranking and the
+    // per-company cap above both survive inside each group. It runs last so neither of them can undo it.
+    //
+    // Per batch, not over the whole accumulated list: when a later page brings confirmed rows they order
+    // themselves at the end, where they were appended, and never above rows already rendered. A fresh query or
+    // a new sort orders the whole list, because nothing on screen survives it.
+    if (remoteOnly || hasRemoteWorkModel(selectedWorkModel)) {
+      const prevBatch = remoteOrderBatchRef.current;
+      if (prevBatch.jobs !== liveJobs) {
+        const appended =
+          prevBatch.jobs.length > 0 &&
+          liveJobs.length > prevBatch.jobs.length &&
+          prevBatch.jobs.every((job, i) => liveJobs[i] === job);
+        remoteOrderBatchRef.current = {
+          jobs: liveJobs,
+          newIds: new Set((appended ? liveJobs.slice(prevBatch.jobs.length) : liveJobs).map((job) => job.id)),
+        };
+      }
+      const { newIds } = remoteOrderBatchRef.current;
+      if (newIds.size > 0) {
+        const alreadyOnScreen = result.filter((job) => !newIds.has(job.id));
+        const appendedRows = result.filter((job) => newIds.has(job.id));
+        result = [...alreadyOnScreen, ...sortRemoteConfirmedFirst(appendedRows)];
+      }
+    }
+
     return result;
   }, [
     liveJobs,
@@ -1954,6 +1986,7 @@ function JobsPageInner() {
     sortBy,
     candidate,
     preferences,
+    remoteOnly,
   ]);
 
   const displayedJobs = filteredJobs;
