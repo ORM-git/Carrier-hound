@@ -2062,9 +2062,11 @@ function JobsPageInner() {
     }
   };
 
+  // Everything: the session's filters and the saved preferences behind them. This is the action labelled
+  // "Clear saved preferences" in the empty state, and the drawer's Reset All. The comment sits above the
+  // arrow body on purpose: savedPreselectContract asserts that dismissSaved(SAVED_CONTROL_KEYS) is the
+  // first statement, so a comment between the brace and the call reads as a missing dismissal.
   const handleResetFilters = () => {
-    // Everything: the session's filters and the saved preferences behind them. This is the action labelled
-    // "Clear saved preferences" in the empty state, and the drawer's Reset All.
     dismissSaved(SAVED_CONTROL_KEYS);
     resetSessionFilters();
   };
