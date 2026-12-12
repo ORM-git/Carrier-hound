@@ -219,6 +219,9 @@ jobs:
           # and the clearance/citizen exclusions have nothing to read. The extractor is deterministic and the
           # column rides on the row payload, so turning it on costs one regex pass per job, no extra round trip.
           WORK_AUTH_REQUIREMENTS_ENABLED: 'true'
+          # Which shards this run actually covers, so ingest_runs records a two-shard light cycle instead of
+          # claiming all twelve and looking permanently incomplete. A full night run covers all twelve.
+          COVERED_SHARDS: ${{ needs.guard.outputs.profile == 'full' && '0,1,2,3,4,5,6,7,8,9,10,11' || needs.guard.outputs.light_shards }}
         run: |
           CYCLE_ID="${{ github.run_id }}-${{ github.run_attempt }}"
           # 11 Dec 2026: --concurrency 2 (was the code default of 4) so sources inside a shard stop competing, and a
@@ -241,6 +244,9 @@ jobs:
           fi
           if [ -n "${{ github.event.inputs.source }}" ]; then
             ARGS="$ARGS --source ${{ github.event.inputs.source }}"
+          fi
+          if [ -n "$COVERED_SHARDS" ]; then
+            ARGS="$ARGS --covered-shards $COVERED_SHARDS"
           fi
 
           # Safe pre-flight credential presence check (never prints secrets)
