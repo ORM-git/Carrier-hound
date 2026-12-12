@@ -1,0 +1,381 @@
+{
+ "captured_at": "2026-12-11T03:49:55Z",
+ "statements": {
+  "A0": {
+   "where": "(source_type IS NULL OR source_type <> 'jobspy')   AND status = 'active'",
+   "top_node": "Limit",
+   "top_cost": 193627.37,
+   "jobs": [
+    {
+     "type": "Seq Scan",
+     "index": null,
+     "rows": 372220,
+     "cost": 172103.94
+    }
+   ],
+   "sort_above": [
+    "Sort"
+   ],
+   "subs_scans": 0,
+   "node_types": [
+    "Limit",
+    "Gather Merge",
+    "Sort",
+    "Seq Scan"
+   ]
+  },
+  "A1": {
+   "where": "status = 'active'",
+   "top_node": "Limit",
+   "top_cost": 192693.28,
+   "jobs": [
+    {
+     "type": "Seq Scan",
+     "index": null,
+     "rows": 372966,
+     "cost": 171128.95
+    }
+   ],
+   "sort_above": [
+    "Sort"
+   ],
+   "subs_scans": 0,
+   "node_types": [
+    "Limit",
+    "Gather Merge",
+    "Sort",
+    "Seq Scan"
+   ]
+  },
+  "A2": {
+   "where": "source_type IS DISTINCT FROM 'jobspy'   AND status = 'active'",
+   "top_node": "Limit",
+   "top_cost": 193627.37,
+   "jobs": [
+    {
+     "type": "Seq Scan",
+     "index": null,
+     "rows": 372220,
+     "cost": 172103.94
+    }
+   ],
+   "sort_above": [
+    "Sort"
+   ],
+   "subs_scans": 0,
+   "node_types": [
+    "Limit",
+    "Gather Merge",
+    "Sort",
+    "Seq Scan"
+   ]
+  },
+  "A3": {
+   "where": "source_type = 'jobspy'   AND status = 'active'",
+   "top_node": "Limit",
+   "top_cost": 173225.33,
+   "jobs": [
+    {
+     "type": "Seq Scan",
+     "index": null,
+     "rows": 746,
+     "cost": 172103.94
+    }
+   ],
+   "sort_above": [
+    "Sort"
+   ],
+   "subs_scans": 0,
+   "node_types": [
+    "Limit",
+    "Gather Merge",
+    "Sort",
+    "Seq Scan"
+   ]
+  },
+  "B0": {
+   "where": "(source_type IS NULL OR source_type <> 'jobspy')   AND is_active = true AND status = 'active'",
+   "top_node": "Limit",
+   "top_cost": 222406.9,
+   "jobs": [
+    {
+     "type": "Seq Scan",
+     "index": null,
+     "rows": 578719,
+     "cost": 184886.67
+    }
+   ],
+   "sort_above": [
+    "Sort"
+   ],
+   "subs_scans": 6,
+   "node_types": [
+    "Limit",
+    "Sort",
+    "Subquery Scan",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan"
+   ]
+  },
+  "B1": {
+   "where": "is_active = true AND status = 'active'",
+   "top_node": "Limit",
+   "top_cost": 220841.94,
+   "jobs": [
+    {
+     "type": "Seq Scan",
+     "index": null,
+     "rows": 579878,
+     "cost": 183246.57
+    }
+   ],
+   "sort_above": [
+    "Sort"
+   ],
+   "subs_scans": 6,
+   "node_types": [
+    "Limit",
+    "Sort",
+    "Subquery Scan",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan"
+   ]
+  },
+  "B2": {
+   "where": "source_type IS DISTINCT FROM 'jobspy'   AND is_active = true AND status = 'active'",
+   "top_node": "Limit",
+   "top_cost": 222406.9,
+   "jobs": [
+    {
+     "type": "Seq Scan",
+     "index": null,
+     "rows": 578719,
+     "cost": 184886.67
+    }
+   ],
+   "sort_above": [
+    "Sort"
+   ],
+   "subs_scans": 6,
+   "node_types": [
+    "Limit",
+    "Sort",
+    "Subquery Scan",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan"
+   ]
+  },
+  "B3": {
+   "where": "source_type = 'jobspy'   AND is_active = true AND status = 'active'",
+   "top_node": "Limit",
+   "top_cost": 176269.96,
+   "jobs": [
+    {
+     "type": "Seq Scan",
+     "index": null,
+     "rows": 1157,
+     "cost": 176197.02
+    }
+   ],
+   "sort_above": [
+    "Sort"
+   ],
+   "subs_scans": 6,
+   "node_types": [
+    "Limit",
+    "Sort",
+    "Subquery Scan",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan"
+   ]
+  }
+ },
+ "probes": {
+  "signed-in pool with is_active added": {
+   "top_node": "Limit",
+   "top_cost": 326.54,
+   "jobs": [
+    {
+     "type": "Index Scan",
+     "index": "jobs_active_posted_at_id_idx",
+     "rows": 604757,
+     "cost": 197219.31
+    }
+   ],
+   "sort_above": [],
+   "subs_scans": 0,
+   "node_types": [
+    "Limit",
+    "Index Scan"
+   ]
+  },
+  "guest feed through the view, id only": {
+   "top_node": "Limit",
+   "top_cost": 55316.08,
+   "jobs": [
+    {
+     "type": "Index Only Scan",
+     "index": "jobs_active_posted_at_id_idx",
+     "rows": 578349,
+     "cost": 17819.83
+    }
+   ],
+   "sort_above": [
+    "Sort"
+   ],
+   "subs_scans": 0,
+   "node_types": [
+    "Limit",
+    "Sort",
+    "Subquery Scan",
+    "Index Only Scan"
+   ]
+  },
+  "same predicate direct on jobs, id only": {
+   "top_node": "Limit",
+   "top_cost": 29.89,
+   "jobs": [
+    {
+     "type": "Index Only Scan",
+     "index": "jobs_active_posted_at_id_idx",
+     "rows": 604757,
+     "cost": 17819.83
+    }
+   ],
+   "sort_above": [],
+   "subs_scans": 0,
+   "node_types": [
+    "Limit",
+    "Index Only Scan"
+   ]
+  },
+  "status and is_active agreement": [
+   {
+    "is_active": true,
+    "status": "active",
+    "n": 632816
+   },
+   {
+    "is_active": false,
+    "status": "expired",
+    "n": 29813
+   }
+  ]
+ }
+}
