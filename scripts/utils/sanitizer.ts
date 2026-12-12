@@ -1234,6 +1234,13 @@ export function normalizeDate(input: string | number | Date | null | undefined):
 export function detectCategory(title: string = '', tags: string[] = []): string {
   const combined = `${title} ${tags.join(' ')}`.toLowerCase();
   const titleOnly = (title || '').toLowerCase();
+  // Owner report, 12 Dec: "Enterprise Security Sales Specialist" and "Platform Partnerships Manager" were coming
+  // back under the devops chip, because the devops branch below matches a bare 'platform' or 'security' anywhere in
+  // the title. A title that names a sales, partnerships or channel role IS that role, whatever domain word it also
+  // contains, so this decides before any domain keyword. Whole words only: "Salesforce" is not "sales".
+  if (/\b(partnerships?|business development|account executive|account manager|channel (?:manager|sales|partner|account)|pre-?sales|sales)\b/i.test(titleOnly)) {
+    return 'sales';
+  }
   // Short guard per QA2: technician/technical/scientist are NOT technical words here, so
   // HVAC/Maintenance/Lab/Pharmacy/Veterinary Technician classify by domain.
   const hasTechnicalWord = /engineer|developer|programmer|software|architect|devops|reliability/i.test(titleOnly);
@@ -1346,7 +1353,8 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     return 'hr';
   }
   if (
-    combined.includes('sales') ||
+    // Whole word: the substring form made every Salesforce role a sales role.
+    /\bsales\b/i.test(combined) ||
     combined.includes('account executive') ||
     combined.includes('business development') ||
     (combined.includes('real estate') && !hasTechnicalWord) ||
