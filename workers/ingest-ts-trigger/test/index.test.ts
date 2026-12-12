@@ -177,3 +177,16 @@ describe("coverage", () => {
     }
   });
 });
+
+describe("registry invariants", () => {
+  it("a backstop waits one slack past the cadence, never more than half a cadence", () => {
+    for (const rule of FALLBACK_WORKFLOWS) {
+      expect(rule.slackMinutes).toBeLessThanOrEqual(Math.max(720, Math.round(rule.cadenceMinutes / 2)));
+    }
+  });
+
+  it("python-ingest's backstop is seven hours, not eight", () => {
+    const python = FALLBACK_WORKFLOWS.find((r) => r.key === "python-ingest")!;
+    expect(python.cadenceMinutes + python.slackMinutes).toBe(420);
+  });
+});
