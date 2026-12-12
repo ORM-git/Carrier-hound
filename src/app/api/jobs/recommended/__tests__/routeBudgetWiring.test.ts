@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getRouteBudgetMs, ROUTE_TIME_BUDGETS_MS } from "@/lib/api/routeBudget";
 
 // The wrappers are the thing under test, so they are the thing that is observed. A previous version of this file
@@ -28,6 +28,17 @@ vi.mock("@/lib/api/routeBudget", async () => {
   };
 });
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+
+// This file is about the wiring, not the data path. With no database here the handler would otherwise reach for a
+// real network path, and in CI that await never settled before vitest's 5s per-test limit - the test timed out
+// rather than failing, which tells a reader nothing. A fetch that rejects at once gives the handler the failure it
+// already handles, so the assertions are about the wrappers and the run is deterministic.
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("no network in the route-wiring test"))));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 // Rows 45/74: the recommended route carries the same route-level timing wrapper
 // (span + time budget) the search route already had, closing the inspected-source gap.
