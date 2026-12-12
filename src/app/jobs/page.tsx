@@ -2025,8 +2025,11 @@ function JobsPageInner() {
     );
   }, [selectedJob, trackedApplications]);
 
-  const handleResetFilters = () => {
-    dismissSaved(SAVED_CONTROL_KEYS);
+  // The controls on this screen only. Saved (onboarding) preferences are a separate thing the reader has to
+  // dismiss deliberately: pressing "Reset active filters" to widen a search must not also throw away the saved
+  // country and job type that were narrowing it, and doing so silently was invisible in a single session because
+  // the dismissal is state only - a reload brought the saved values straight back.
+  const resetSessionFilters = () => {
     setSearch("");
     setSelectedCategory("");
     setSelectedCountryCode("");
@@ -2079,6 +2082,15 @@ function JobsPageInner() {
       const newUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
       router.replace(newUrl, { scroll: false });
     }
+  };
+
+  // Everything: the session's filters and the saved preferences behind them. This is the action labelled
+  // "Clear saved preferences" in the empty state, and the drawer's Reset All. The comment sits above the
+  // arrow body on purpose: savedPreselectContract asserts that dismissSaved(SAVED_CONTROL_KEYS) is the
+  // first statement, so a comment between the brace and the call reads as a missing dismissal.
+  const handleResetFilters = () => {
+    dismissSaved(SAVED_CONTROL_KEYS);
+    resetSessionFilters();
   };
 
   const handleToggleApplied = async (job: LiveJob) => {
@@ -2507,7 +2519,6 @@ function JobsPageInner() {
     return out;
   }, [activeTab, user, preferences, selectedCountryCode, selectedJobType, savedDisplay]);
   const savedNarrowingActive = savedNarrowing.length > 0;
-  const clearSavedNarrowing = () => dismissSaved(["countryCode", "jobType"]);
 
   // Saved onboarding priorities shown dashed on the filter bar are display-only (they rank, never filter),
   // but the panel must not claim "No filters applied" while the bar shows them: list them, labelled as saved.
@@ -3024,7 +3035,9 @@ function JobsPageInner() {
                         <div className="pt-2">
                           <button
                             type="button"
-                            onClick={savedNarrowingActive && !hasActiveFilters ? clearSavedNarrowing : handleResetFilters}
+                            /* Each label does what it says: resetting the session's filters leaves the saved
+                               preferences alone, and only "Clear saved preferences" dismisses them too. */
+                            onClick={savedNarrowingActive && !hasActiveFilters ? handleResetFilters : resetSessionFilters}
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
                           >
                             <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -3134,7 +3147,7 @@ function JobsPageInner() {
                       {/* Only claim the end when we know it: with an unknown count a short page is not proof of
                           the end, and "You've reached the end of this list" over a truncated feed is a lie the
                           reader cannot check. */}
-                      {activeTab === "recommended" && !canLoadMore && totalCount !== null && (isPhone ? (!loadingJobs && !isDegraded && displayedJobs.length > 0) : page > 1) && (
+                      {activeTab === "recommended" && !canLoadMore && totalCount !== null && displayedJobs.length > 0 && (isPhone ? !loadingJobs && !isDegraded : page > 1) && (
                         <p data-testid="jobs-list-end" className="pt-4 text-center text-xs text-[#475569]">
                           {isPhone ? "You've reached the end of this recommended list for your current search and filters." : "You've reached the end of this list."}
                         </p>

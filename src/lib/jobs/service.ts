@@ -929,6 +929,35 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           }
         }
       }
+      // A 503 is the search route's own degraded answer - which is exactly what one transient upstream blip
+      // becomes (a gateway 5xx, a dropped connection) - and it used to be final here while every other non-ok
+      // status got the public-preview fallback below. One bounded re-request first: a single blip must not turn
+      // into "Couldn't load jobs", and the second answer, whatever it is, then follows the ordinary path.
+      if (res.status === 503) {
+        res = await requestSearch();
+        if (res.ok) {
+          try {
+            json = await res.json();
+          } catch (retryReadErr) {
+            if (options.signal?.aborted) throw retryReadErr;
+            bodyUnreadable = true;
+          }
+        }
+        if (res.status === 503) {
+          // Still degraded after one retry: the route really is down. Answer the degraded state directly instead
+          // of dropping to the public-preview fallback - a narrower, staler feed served silently is worse than an
+          // honest "try again", and the page's own Retry is the recovery.
+          await res.json().catch(() => ({}));
+          return {
+            jobs: [],
+            totalCount: null,
+            nextCursor: null,
+            hasNextPage: false,
+            isDegraded: true,
+            error: "degraded",
+          };
+        }
+      }
       if (res.status === 403) {
         return {
           jobs: [],
@@ -937,17 +966,6 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           hasNextPage: false,
           error: "forbidden",
           forbiddenSurface: await readForbiddenSurface(res),
-        };
-      }
-      if (res.status === 503) {
-        await res.json().catch(() => ({}));
-        return {
-          jobs: [],
-          totalCount: null,
-          nextCursor: null,
-          hasNextPage: false,
-          isDegraded: true,
-          error: "degraded",
         };
       }
       if (res.ok && !bodyUnreadable) {
