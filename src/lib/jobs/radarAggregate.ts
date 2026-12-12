@@ -113,7 +113,12 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
       supabase
         .from('ingest_runs')
         .select('finished_at, total_active, total_verified')
-        .order('started_at', { ascending: false })
+        // The newest COMPLETED ingest. Rows are written when a shard finishes (scripts/ingest.ts:1617), so
+        // started_at and finished_at diverge whenever a long run starts before a short one and ends after it;
+        // ordering by started_at records the older instant and the site claims to be fresher than its data.
+        // nullsFirst: false is load-bearing, not style: Postgres sorts NULLs first on DESC, so without it a
+        // row still in flight (finished_at null) becomes the "newest completed" ingest.
+        .order('finished_at', { ascending: false, nullsFirst: false })
         .limit(1)
         .maybeSingle(),
       fetchLocationGroups(supabase),
