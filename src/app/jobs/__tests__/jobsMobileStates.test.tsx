@@ -85,7 +85,9 @@ describe("mobile jobs states (item 12)", () => {
   });
 
   it("filter with zero results: specific empty copy and a 44px Reset that clears the filter and refetches", async () => {
-    h.transport = async ({ workModel }) => (workModel ? page([], false, 0) : page([fixtureJob(1)], false, 1));
+    // "all" is the explicit clear the page now sends when a filter is reset, so it is not a filter here either.
+    h.transport = async ({ workModel }) =>
+      workModel && workModel !== "all" ? page([], false, 0) : page([fixtureJob(1)], false, 1);
     await mount("/jobs?workModel=hybrid");
     await flush(30);
     expect(screen.getByText("No positions match your active filters")).toBeTruthy();
@@ -130,6 +132,47 @@ describe("mobile jobs states (item 12)", () => {
     await flush(20);
     expect(titlesShown()).toEqual(["Fixture Analyst 2"]);
     expect(screen.queryByText("No tracked applications yet")).toBeNull();
+  });
+
+  it("Applied tab renders from stored applications without running the feed (issue 1492)", async () => {
+    h.user = USER;
+    h.isPro = true;
+    h.apps = [app("fx-2", "applied")];
+    // A feed that never answers: the Applied tab must not wait on it, or even call it.
+    h.transport = () => new Promise(() => {});
+    h.byId = async (id) => fixtureJob(Number(id.replace("fx-", "")));
+    await mount("/jobs?tab=applied");
+    await flush(20);
+    expect(titlesShown()).toEqual(["Fixture Analyst 2"]);
+    expect(screen.queryByTestId("jobs-skeleton-list")).toBeNull();
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it("Saved tab renders from stored saves without running the feed (issue 1492)", async () => {
+    h.user = USER;
+    h.isPro = true;
+    h.apps = [app("fx-3", "saved")];
+    // A feed that never answers: the Saved tab must not wait on it, or even call it.
+    h.transport = () => new Promise(() => {});
+    h.byId = async (id) => fixtureJob(Number(id.replace("fx-", "")));
+    await mount("/jobs?tab=saved");
+    await flush(20);
+    expect(titlesShown()).toEqual(["Fixture Analyst 3"]);
+    expect(screen.queryByTestId("jobs-skeleton-list")).toBeNull();
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it("Liked tab renders from stored saves without running the feed (issue 1492)", async () => {
+    h.user = USER;
+    h.isPro = true;
+    h.apps = [app("fx-4", "saved")];
+    h.transport = () => new Promise(() => {});
+    h.byId = async (id) => fixtureJob(Number(id.replace("fx-", "")));
+    await mount("/jobs?tab=liked");
+    await flush(20);
+    expect(titlesShown()).toEqual(["Fixture Analyst 4"]);
+    expect(screen.queryByTestId("jobs-skeleton-list")).toBeNull();
+    expect(h.calls).toHaveLength(0);
   });
 
   it("end of list: after the last page, an end line and no further requests", async () => {

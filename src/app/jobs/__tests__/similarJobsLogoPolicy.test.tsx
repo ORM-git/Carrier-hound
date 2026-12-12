@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// Row 44 rollout: the detail's Similar rail applies the same settled logo hide policy as the jobs list
-// (Pro, employer shown); Free/masked rows are untouched. The page owns the filtering, so the detail is
-// mocked down to a prop capture and the card rendering itself is covered in similarJobsLogoCard.test.tsx.
+// Owner call, 12 Dec: the row-44 logo hide policy is gone. A job with no employer logo source renders the letter
+// block instead of disappearing, and a logo that fails to load no longer changes how many jobs exist. These tests
+// fail if any of that hiding comes back - on the feed list or on the detail's Similar rail.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -34,7 +34,7 @@ vi.mock("@/components/jobs/JobDetailView", () => ({
 import JobsPage from "@/app/jobs/page";
 
 const USER = { id: "sim-logo-user", email: "fixture@example.invalid" };
-const noSource = { logoUrl: null, companyLogoUrl: null, companyDomain: null };
+const noSource = { logoUrl: null, companyLogoUrl: null, companyDomain: null, applyUrl: "" };
 
 beforeAll(installBrowserStandIns);
 beforeEach(() => { resetHarness(); localStorage.clear(); sessionStorage.clear(); captured = null; h.user = USER; });
@@ -56,16 +56,25 @@ async function openFirstByLink() {
 }
 
 const simIds = () => Array.from(document.querySelectorAll('[data-testid="sim-item"]')).map((el) => el.getAttribute("data-job-id"));
+const cardIds = () => Array.from(document.querySelectorAll('[data-testid="job-card"]')).map((el) => el.getAttribute("data-job-id"));
 
-describe("row 44 rollout: Similar jobs rail hide policy", () => {
-  it("Pro: a similar job with no logo source is not listed; logoed ones still are", async () => {
+describe("no employer logo never removes a job (owner call, 12 Dec)", () => {
+  it("Pro feed: every row renders, including rows with no logo source at all", async () => {
+    h.isPro = true;
+    h.transport = async () => page([fixtureJob(1), fixtureJob(2, noSource), fixtureJob(3, noSource)], false, 3);
+    render(<JobsPage />);
+    await flush();
+    await waitFor(() => expect(cardIds().length).toBe(3));
+    expect(cardIds()).toEqual(["fx-1", "fx-2", "fx-3"]);
+  });
+
+  it("Pro Similar rail: a similar job with no logo source is still listed", async () => {
     h.isPro = true;
     h.transport = async () => page([fixtureJob(1), fixtureJob(2), fixtureJob(3, noSource), fixtureJob(4, { category: "design" })], false, 4);
     render(<JobsPage />);
     await flush();
     await openFirst();
-    // fx-2 same category (logoed): shown. fx-3 same category but no logo source: hidden. fx-4 country fallback: shown.
-    expect(simIds()).toEqual(["fx-2", "fx-4"]);
+    expect(simIds()).toEqual(["fx-2", "fx-3", "fx-4"]);
   });
 
   it("Free (masked): similar rows carry no logo and all stay listed", async () => {
@@ -77,7 +86,7 @@ describe("row 44 rollout: Similar jobs rail hide policy", () => {
     expect(simIds()).toEqual(["fx-2", "fx-3"]);
   });
 
-  it("Pro unlock failure (locked detail): no filtering, masked similar rows stay listed", async () => {
+  it("Pro unlock failure (locked detail): masked similar rows stay listed", async () => {
     h.isPro = true;
     h.transport = async () => page([fixtureJob(1, { proUnlockError: true } as any), fixtureJob(2, noSource), fixtureJob(3)], false, 3);
     render(<JobsPage />);
@@ -86,16 +95,15 @@ describe("row 44 rollout: Similar jobs rail hide policy", () => {
     expect(simIds()).toEqual(["fx-2", "fx-3"]);
   });
 
-  it("a render-time logo failure reported from a Similar card hides that job (shared unresolved memory)", async () => {
+  it("a render-time logo failure no longer hides the job, and the page no longer wires the callback", async () => {
     h.isPro = true;
     h.transport = async () => page([fixtureJob(1), fixtureJob(2), fixtureJob(3)], false, 3);
     render(<JobsPage />);
     await flush();
     await openFirst();
     expect(simIds()).toEqual(["fx-2", "fx-3"]);
-    expect(typeof captured.onSimilarLogoUnresolved).toBe("function");
-    act(() => captured.onSimilarLogoUnresolved("fx-2"));
-    await flush();
-    expect(simIds()).toEqual(["fx-3"]);
+    // The failed-load path was deleted with the policy: there is no callback left for a card to report into.
+    expect(captured.onSimilarLogoUnresolved).toBeUndefined();
+    expect(simIds()).toEqual(["fx-2", "fx-3"]);
   });
 });

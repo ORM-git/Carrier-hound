@@ -5,6 +5,7 @@ import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, should
 import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/idFirstPage";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
+import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -12,15 +13,19 @@ import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { NextResponse } from "next/server";
+import { isTransientUpstreamError } from "@/lib/jobs/transientUpstreamError";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
+import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
+import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly } from "@/lib/salary/minFilter";
+import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -39,7 +44,7 @@ import {
   detectRoleCategory,
   extractTopKeywords,
 } from "@/lib/jobs/highVolumeEnrichment";
-import { isContradictoryLevelExperience } from "@/lib/jobs/contradictoryFilters";
+import { isContradictoryLevelExperience, isContradictoryLevelSearch } from "@/lib/jobs/contradictoryFilters";
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
@@ -53,7 +58,9 @@ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/sponsorshipFilter";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
-import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
+import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { otherCategoryClause } from "@/lib/jobs/otherCategory";
+import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
@@ -151,6 +158,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const rawInput = searchParams.get("q") || searchParams.get("search") || "";
     const rawQuery = isLegacy ? rawInput : rawInput.slice(0, 100);
     const category = searchParams.get("category") || "";
+    // The UI sends slugified DISPLAY names ("marketing-and-growth" for "Marketing & Growth"); the taxonomy slug is
+    // "marketing". Resolve by slug, name and alias, and answer an unrecognised value with an explicit 400 rather than a
+    // wildcard ILIKE that quietly returns nothing (owner, 11 Dec).
+    const categoryResolution = resolveCategoryParam(sanitizeSearchQuery(category));
+    if (categoryResolution.kind === "unknown") {
+      return NextResponse.json({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }, { status: 400 });
+    }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const locationParam = searchParams.get("location") || "";
     const countryCodeParam = searchParams.get("country_code") || searchParams.get("country") || "";
@@ -283,13 +297,21 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (singleError) {
         log.error("single query error", { error: singleError.message || singleError });
         return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
           { status: 503 }
         );
       }
 
       if (!rawJobRow) {
-        return NextResponse.json({ jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null });
+        // A definitive answer when the route can give one. With the service key this reads the base jobs table
+        // (targetTable === "jobs"), so "no row" means the job does not exist for any reader: inactive and expired
+        // rows live in that table, and the client's own fallback queries cannot see them anyway (anon holds no grant
+        // on public.jobs). Without the key the read is the jobs_public view, which filters to active rows, so an
+        // empty answer there may still be an inactive job and the marker stays null.
+        return NextResponse.json({
+          jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null,
+          jobLookup: hasServiceKey ? "not-found" : null,
+        });
       }
 
       const jobRow: any = rawJobRow;
@@ -303,7 +325,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         } catch (groupErr: any) {
           log.error("company group secret unavailable; refusing non-Pro response", { error: groupErr?.message || String(groupErr) });
           return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
           { status: 503 }
         );
         }
@@ -410,14 +432,27 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       });
     }
 
+    // A search term naming a level the facet excludes is the same kind of contradiction: "Senior Software Engineer"
+    // with level=entry has no row that satisfies both. Answer the empty page and say which conflict emptied it, rather
+    // than serving the rows that satisfied only the level half.
+    if (isContradictoryLevelSearch(levelParam, rawQuery)) {
+      return NextResponse.json({
+        ...occupationSearchFields([], getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
+        totalCount: 0, totalCountScope: "matched", nextCursor: null, hasNextPage: false, hasMore: false,
+        page, pageSize, isPro: Boolean(isPro && hasServiceKey), appliedEligibility: null,
+        emptyReason: "level-search-conflict",
+      });
+    }
+
     // Saved feed constraints (Preferences sheet). Company ones need jobs.company: fail rather than broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
-    // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it is
-    // paid-only. For guests and Free the server drops it; the UI shows a lock. Paid is unchanged.
-    if (!isPro) feedConstraints.includedCompanies = [];
+    // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it is paid-only.
+    // For guests and Free the server drops it and the UI shows a lock. COMPANY_FILTER_REQUIRES_PRO is the one
+    // gate both routes and both clients read, and it is ON: do not read this branch as dead code.
+    if (!companyFilterAllowed(isPro)) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
       return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+        { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
         { status: 503 }
       );
     }
@@ -429,7 +464,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       : null;
     if (yearsBandsExpr && !hasServiceKey) {
       return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+        { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
         { status: 503 }
       );
     }
@@ -439,7 +474,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       : null;
     if (isRequiredYearsRangeActive(requiredYears) && !hasServiceKey) {
       return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+        { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
         { status: 503 }
       );
     }
@@ -478,7 +513,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const industryActive = industryInclude.length > 0 || industryExclude.length > 0;
     if (industryActive && excludedSkillKeys.length > 0) {
       return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+        { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
         { status: 503 }
       );
     }
@@ -525,7 +560,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       industryActive ||
       excludedSkillKeys.length > 0
     );
-    const initialCountMode: "exact" | "estimated" = searchCountMode(
+    // FEED_NO_COUNT: no count is requested at all, and totalCount is answered as null rather than 0.
+    const feedNoCount = feedNoCountEnabled();
+    const initialCountMode: "exact" | "estimated" | null = feedNoCount ? null : searchCountMode(
       { hasActiveFilter, eligibilityActive: isEligibilityFilterActive, hasQuery: Boolean(cleanQuery), hasUnindexedFilter },
       estimatedCountFlagOn
     );
@@ -537,6 +574,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Timeout-only fallback (guest/Free list path): set when the verified-first query hit a statement timeout (57014) and the
     // query is re-issued in plain date order. Never set on a normal search, so normal ordering and cursors are unchanged.
     let verifiedOrderDropped = false;
+    // Statement-timeout ladder: the number of days the retry window used, or null when no retry happened.
+    let windowDaysApplied: number | null = null;
     const matchLeadsWithVerified = () => sortByParam === "match" && !verifiedOrderDropped;
     const cursorKeyOpts = (r: { verified?: boolean | null }) => (matchLeadsWithVerified() ? { verified: r.verified ?? null } : undefined);
     // Stable pagination (#1147 decision), flag OFF by default: OFF leaves every key and query below unchanged.
@@ -558,7 +597,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       activeFrom?: number,
       activeLimit?: number,
       selectOverride?: string,
-      titleOnlyOr?: string
+      titleOnlyOr?: string,
+      postedAfter?: string | null
     ) => {
       const relationRpc = excludedSkillKeys.length > 0 || industryActive;
       let query = (excludedSkillKeys.length
@@ -576,7 +616,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (jobFunctionExpr) {
         query = query.or(jobFunctionExpr);
       } else if (category && category !== "all") {
-        const c = sanitizeSearchQuery(category).toLowerCase().trim();
+        const c = resolveCategoryParam(sanitizeSearchQuery(category)).key;
         if (c === "trending") {
           query = query.in("category", ["ai", "engineering", "devops"]);
         } else if (c === "tech") {
@@ -613,11 +653,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         query = applyCategoryFallback(query, "hospitality");
       } else if (c === "retail") {
         query = applyCategoryFallback(query, "retail");
+      } else if (TERM_LIST_CATEGORY_SLUGS.has(c)) {
+        // Owner, 11 Dec: a live chip with no branch used to fall to the raw substring below ("Christian" was hr,
+        // "production" was product). Exact category value, or a whole-word term from the shared list.
+        query = applyCategoryFallback(query, c);
       } else if (c === "other") {
-        // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
-        query = query.eq("category", "other");
+        // A title ilike '%other%' would match 'Mother'/'Brother', so this never matches on the title. It is the
+        // REMAINDER: a null category, an empty one, or a value the list does not represent (owner report, 12 Dec -
+        // Other held exactly one job). Falls back to the exact value when the catalog could not be read.
+        const otherClause = otherCategoryClause(null);
+        query = otherClause ? query.or(otherClause) : query.eq("category", "other");
       } else {
-        query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
+        // Resolved category: exact values only. The wildcard on the category column was the accidental match
+        // ("Mobile, AL" for the mobile chip, "Production" for product) and the expensive plan.
+        query = categoryResolution.kind === "resolved"
+          ? query.in("category", categoryResolution.values)
+          : query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
     }
 
@@ -688,20 +739,30 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     // 24h / 3d / 7d / 30d. A NULL posted_at (unknown source date) never passes an active window.
     const postedCutoff = datePostedCutoff(dateParam);
+    // Statement-timeout retry window (see the ladder below). Only ever set on a retry after a 57014.
+
     if (postedCutoff) query = query.gte("posted_at", postedCutoff);
+    // Retry-only window floor: set by the statement-timeout ladder, never on a normal search.
+    if (postedAfter) query = query.gte("posted_at", postedAfter);
 
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
     // Owner 9 Dec preference exclusions: SQL-side so paging/counts stay exact; unknown rows stay visible.
     if (preferenceExclusionsActive(prefExclusions)) query = applyPreferenceExclusions(query, prefExclusions);
 
-    // Company filter (server-side). Paid-only (owner, 6 Dec): for guests and Free the param is
-    // ignored - filtering by employer would unmask the locked company.
-    if (isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
+    // Company filter (server-side). Paid-only (owner, 6 Dec): COMPANY_FILTER_REQUIRES_PRO is ON, so a guest or
+    // Free account's company param is dropped here and the drawer shows a lock instead of a control that
+    // cannot change the feed. One gate, one line to change the policy.
+    if (companyFilterAllowed(isPro) && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
       if (hasServiceKey) {
         const cleanComp = sanitizeSearchQuery(companyParam).trim();
         if (cleanComp) {
-          query = query.or(`company.ilike.%${cleanComp}%,company_slug.ilike.%${cleanComp.toLowerCase()}%`);
+          // Filter on `company`, the column `jobs` actually has. The old clause also asked for `company_slug`, which
+          // lives on job_postings (and the jobs_public view exposes it as a NULL literal), so PostgREST rejected the
+          // whole request as an unknown column and the catch below turned it into the degraded 503 - every Pro company
+          // filter came back as "Couldn't load jobs" with zero rows. Callers pass the company's display name
+          // (?company=Ensono), so matching the name is the whole filter; nothing in the app sends a slug.
+          query = query.ilike("company", `%${cleanComp}%`);
         }
       }
     }
@@ -829,7 +890,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     let hasNextPage = false;
     let nextCursor: string | null = null;
     let appliedEligibility: { countries: string[]; filteredOut: number } | null = null;
-    let approximateTotalCount = 0;
+    // With FEED_NO_COUNT there is no total to report: null, never 0. The response line keeps its shape.
+    let approximateTotalCount: number | null = feedNoCount ? null : 0;
     let totalCountScope: "matched" | "unfiltered_estimate" = "matched";
 
     // Session page k: only the ids its signed continuation holds, under every current filter, in frozen order.
@@ -870,6 +932,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     } else if (rowsCache.hit) {
       rows = rowsCache.hit.rows as any[];
       ({ hasNextPage, nextCursor, approximateTotalCount } = rowsCache.hit);
+      if (feedNoCount) approximateTotalCount = null;
       totalCountScope = rowsCache.hit.totalCountScope as typeof totalCountScope;
     } else if (isEligibilityFilterActive && !isMultiWord) {
       // (1) Search windowed fetching: keep fetching windows until pageSize eligible rows or a 5-window cap
@@ -884,17 +947,41 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // Bounded scan: each window reads at least 100 raw rows (not just pageSize), 5 windows max.
       // A small page after many ineligible rows no longer comes back empty.
       const scanSize = isEligibilityFilterActive ? Math.max(pageSize, 100) : pageSize; // this branch only runs when eligibility is active; the guard keeps any other caller at pageSize
+      // A total budget for this branch, not a per-query one. The window loop below can stack a first window, an
+      // estimated-count fallback and up to three narrower retries, and each of those is a round trip to a slow
+      // query. Without a deadline the worst case is unbounded and the caller gets no status code at all. 8000ms
+      // and the same degraded body the recommended route already proves in production.
+      const searchBudgetMs = Math.max(
+        500,
+        parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000
+      );
+      const searchDeadline = Date.now() + searchBudgetMs;
+      // A signal as well as a deadline. The deadline alone stops the route waiting and starting more queries, but
+      // the slow query itself would run to the statement timeout (48-54s measured on the salary path) and keep
+      // holding a connection that everything else shares. AbortSignal.timeout fires the abort at the same moment,
+      // so the query is cancelled rather than abandoned.
+      const searchBudgetSignal = AbortSignal.timeout(searchBudgetMs);
+      const budgetExpired = () => Date.now() >= searchDeadline;
+      const budgetQuery = (q: any) => (typeof q?.abortSignal === "function" ? q.abortSignal(searchBudgetSignal) : q);
+
       while (windowCount < 5 && accumulatedEligible.length < pageSize) {
+        if (budgetExpired()) {
+          log.warn("search window budget expired; serving the degraded body instead of waiting");
+          return NextResponse.json(
+            { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+            { status: 503 }
+          );
+        }
         windowCount++;
         const isFirst = windowCount === 1;
         const countMode = isFirst ? initialCountMode : null;
         const winLimit = scanSize + 1; // +1 to determine if raw rows have more
 
-        let queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+        let queryResult = await budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit));
         if (isFirst && queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
           log.warn("search_vector FTS unavailable; falling back to substring matching");
           ftsDisabled = true;
-          queryResult = await buildSearchQuery(countMode, curCursor, curFrom, winLimit);
+          queryResult = await budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit));
         }
         if (
           isFirst &&
@@ -904,17 +991,36 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             (typeof queryResult.error.message === "string" && queryResult.error.message.includes("57014")))
         ) {
           log.warn("count query timed out (57014); falling back to estimated");
-          queryResult = await buildSearchQuery("estimated", curCursor, curFrom, winLimit);
+          queryResult = await budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit));
         }
 
         if (queryResult.error && isRangePastEndError(queryResult.error)) {
           queryResult = { ...queryResult, data: [], count: 0, error: null } as typeof queryResult;
         }
+
+        // Same ladder on the eligibility (Pro country/location) path, which otherwise answers 503 when its first window
+        // query times out: one narrower window before giving up, flagged in the payload.
+        if (queryResult.error && isFirst && isStatementTimeout(queryResult.error)) {
+          for (const days of TIMEOUT_RETRY_WINDOW_DAYS) {
+            if (budgetExpired()) {
+              log.warn("search window budget expired inside the timeout ladder; serving the degraded body");
+              return NextResponse.json(
+                { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+                { status: 503 }
+              );
+            }
+            const after = new Date(Date.now() - days * 86_400_000).toISOString();
+            log.warn("eligibility window query timed out (57014); retrying with a posted_at window", { days });
+            queryResult = await budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after));
+            if (!queryResult.error) { windowDaysApplied = days; break; }
+            if (!isStatementTimeout(queryResult.error)) break;
+          }
+        }
         if (queryResult.error) {
           if (isFirst) {
             log.error("query error", { error: queryResult.error.message || queryResult.error });
             return NextResponse.json(
-              { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+              { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
               { status: 503 }
             );
           }
@@ -982,20 +1088,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       };
 
       // Never show an exact total when filtered; use estimated count from PostgreSQL
-      approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+      if (!feedNoCount) approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
       // The DB count ignores the country filter, so say so instead of presenting it as the filtered total.
       totalCountScope = "unfiltered_estimate";
     } else {
-      let usedCountMode: "exact" | "estimated" = initialCountMode;
+      let usedCountMode: "exact" | "estimated" | null = initialCountMode;
       // SEARCH_ID_FIRST_PAGE_ENABLED: sparse filter shapes heap-fetch every candidate when 26 columns are selected.
       // Pass 1 runs the identical filtered/ordered query selecting only id (index-only); pass 2 fetches those rows
       // by id with the full column list and re-sorts into the id order. Rows, order, cursor and count are unchanged.
       const idFirstPage =
         searchIdFirstPageEnabled(getRuntimeEnv(SEARCH_ID_FIRST_PAGE_FLAG, cfEnv)) &&
         !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead;
-      const fetchPageRows = async (mode: "exact" | "estimated") => {
-        if (!idFirstPage) return buildSearchQuery(mode);
-        const idResult = await buildSearchQuery(mode, undefined, undefined, undefined, "id");
+      const fetchPageRows = async (mode: "exact" | "estimated" | null, postedAfter?: string | null) => {
+        if (!idFirstPage) return buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter);
+        const idResult = await buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter);
         if (idResult.error || !Array.isArray(idResult.data) || idResult.data.length === 0) return idResult;
         const ids = idResult.data.map((r: any) => r.id);
         const rowResult = await buildSearchQuery(null, null, 0, ids.length).in("id", ids);
@@ -1076,16 +1182,47 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         usedCountMode = "estimated";
       }
 
+      // Statement-timeout ladder (reported 10 Dec: country IN + category Logistics + sortBy=match answered 503 on
+      // the live site). A filtered page that ranks a large candidate set can exceed the 15s statement timeout even after
+      // the count fallbacks above (measured 12.7s cold and 29.5s on a repeat, because the scattered heap pages do not stay
+      // in shared buffers). Each rung runs ONLY after a 57014 and narrows posted_at, so the worst case is a page of recent
+      // jobs flagged as windowed instead of an error screen. A normal search never reaches this code.
+      if (queryResult.error && isStatementTimeout(queryResult.error)) {
+        for (const days of TIMEOUT_RETRY_WINDOW_DAYS) {
+          const after = new Date(Date.now() - days * 86_400_000).toISOString();
+          log.warn("page query timed out (57014); retrying with a posted_at window", { days });
+          queryResult = await fetchPageRows("estimated", after);
+          usedCountMode = "estimated";
+          if (!queryResult.error) { windowDaysApplied = days; break; }
+          if (!isStatementTimeout(queryResult.error)) break;
+        }
+      }
+
       // Offset past the end of the result set: PostgREST answers 416 / PGRST103. That is an empty page, not a failure.
       if (queryResult.error && isRangePastEndError(queryResult.error)) {
         queryResult = { ...queryResult, data: [], count: 0, error: null } as typeof queryResult;
       }
+      // One bounded retry for a transient upstream failure on the first page. Everything with a better answer
+      // than a retry is handled above (the 57014 ladder, the FTS fallback, 416 as an empty page); this is the
+      // gateway/socket blip that otherwise turns a single bad answer into "Couldn't load jobs". Page 1 only:
+      // a continuation has its own recovery on the client, and a retry must not change a cursor's shape.
+      if (queryResult.error && page === 1 && !cursorParam && isTransientUpstreamError(queryResult.error)) {
+        log.warn("page query failed with a transient upstream error; one retry before the degraded answer", {
+          error: (queryResult.error as { message?: string })?.message || String(queryResult.error),
+        });
+        queryResult = await fetchPageRows(
+          "estimated",
+          windowDaysApplied ? new Date(Date.now() - windowDaysApplied * 86_400_000).toISOString() : undefined
+        );
+        usedCountMode = "estimated";
+      }
+
       const { data, count, error } = queryResult;
 
       if (error) {
         log.error("query error", { error: error.message || error });
         return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
           { status: 503 }
         );
       }
@@ -1196,12 +1333,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         rows = [...rows].sort((x: any, y: any) => Number(Boolean(y.verified)) - Number(Boolean(x.verified)));
       }
 
-      approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+      if (!feedNoCount) approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
       // A topped-up short page: the total is what we show, never the exact-match estimate.
-      if (relatedAppended) approximateTotalCount = rows.length;
+      if (relatedAppended && !feedNoCount) approximateTotalCount = rows.length;
     }
 
-    if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount, totalCountScope });
+    if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope });
 
     // Session page 1: freeze the membership (page 1's rows as served, then the rest of the same query).
     let sessionOpened: OpenedSearchSession | null = null;
@@ -1277,7 +1414,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       } catch (groupErr: any) {
         log.error("company group secret unavailable; refusing non-Pro response", { error: groupErr?.message || String(groupErr) });
         return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null },
+          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
           { status: 503 }
         );
       }
@@ -1404,6 +1541,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
       totalCount: approximateTotalCount,
       totalCountScope,
+      // Only present when a statement timeout forced a narrower posted_at window: the client can say so.
+      ...(windowDaysApplied !== null ? { windowed: true, windowDays: windowDaysApplied } : {}),
       nextCursor,
       hasNextPage,
       hasMore: hasNextPage,
@@ -1416,28 +1555,39 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       headers: {
         ...(sessionOpened || sessionServed !== null ? { "Cache-Control": "no-store" } : {}),
         ...(diagHeader ? { "X-Jobs-Diag": diagHeader } : {}),
+        // Same header the recommended route emits for a windowed page (#1573): one signal for both routes.
+        ...(windowDaysApplied !== null ? { "x-cm-windowed": String(windowDaysApplied) } : {}),
       },
     }));
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);
       if (parsed.missingVariable) {
-        return NextResponse.json({ ...parsed, jobs: [], totalCount: 0 }, { status: 500 });
+        return NextResponse.json({ ...parsed, jobs: [], totalCount: null }, { status: 500 });
       }
     } catch {}
     log.error("fatal error", { error: err?.message || String(err) });
     reportRequestErrorToSentry(req, err);
     return NextResponse.json(
-      { error: "Internal server error", jobs: [], totalCount: 0 },
+      { error: "Internal server error", jobs: [], totalCount: null },
       { status: 500 }
     );
   }
 }
 
+// Posted_at windows tried, in order, when a page query hits the 15s statement timeout. Narrowing the candidate set is
+// the only lever a code-only change has: the timeout itself is a database setting. Kept short so the retry cannot itself
+// run past the route budget.
+// One rung only: the existing posted_at retry runs first, then this narrows the same page to the last 30 days. Two rungs
+// would mean four page queries on a persistently slow database, each of which can burn the full 15s statement timeout.
+const TIMEOUT_RETRY_WINDOW_DAYS = [30] as const;
+
 const isStatementTimeout = (e: any) =>
   e?.code === "57014" || String(e?.code) === "57014" || (typeof e?.message === "string" && (e.message.includes("57014") || e.message.toLowerCase().includes("statement timeout")));
 
 export async function GET(req: Request) {
+  // Platform kill switch (admin, runtime). Fail-open: a flag read problem leaves search serving.
+  if (await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")) return platformPausedResponse("PLATFORM_JOBS_API_PAUSED");
   const res = await withRouteSpan("/api/jobs/search", req, () =>
     measureRouteBudget("/api/jobs/search", () => getHandler(req))
   );

@@ -12,6 +12,7 @@ import { GET as auditGet } from "../audit-log/route";
 import { GET as billingGet } from "../billing/route";
 import { GET as scrapersGet } from "../scrapers/route";
 import { GET as aiGet } from "../ai-usage/route";
+import { GET as meGet } from "../me/route";
 import { GET as exportGet } from "../users/export/route";
 import { POST as logoutPost } from "../users/force-logout/route";
 import { POST as deletePost } from "../users/delete/route";
@@ -24,7 +25,7 @@ import { GET as jobsGet } from "../jobs/route";
 import { GET as promoGet, POST as promoPost, PATCH as promoPatch } from "../promo-codes/route";
 import { GET as usageGet } from "../usage-abuse/route";
 import { GET as companiesGet } from "../companies/route";
-import { GET as flagsGet } from "../flags/route";
+import { GET as flagsGet, PUT as flagsPut } from "../flags/route";
 import { GET as srcGet, PUT as srcPut } from "../sources/route";
 
 describe("new admin APIs deny non-admins before touching any data", () => {
@@ -33,7 +34,9 @@ describe("new admin APIs deny non-admins before touching any data", () => {
     ["billing", () => billingGet(get("/api/admin/billing"))],
     ["scrapers", () => scrapersGet(get("/api/admin/scrapers"))],
     ["ai-usage", () => aiGet(get("/api/admin/ai-usage"))],
-    ["flags", () => flagsGet(get("/api/admin/flags"))],
+    ["me", () => meGet(get("/api/admin/me"))],
+    ["flags GET", () => flagsGet(get("/api/admin/flags"))],
+    ["flags PUT", () => flagsPut(new Request("https://x.test/api/admin/flags", { method: "PUT", body: "{}" }))],
     ["jobs", () => jobsGet(get("/api/admin/jobs"))],
     ["promo-codes GET", () => promoGet(get("/api/admin/promo-codes"))],
     ["promo-codes POST", () => promoPost(post("/api/admin/promo-codes"))],

@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
+import { profileFromCandidateRow, EMPTY_RESUME_PROFILE } from "@/lib/onboarding/resumeProfile";
+import { scoreJobRecommendation, type OnboardingAnswers } from "@/lib/jobs/recommendations";
+
+const UID = "11111111-2222-3333-4444-555555555555";
+const PATH = `${UID}/onboarding/1.pdf`;
+
+const answers: OnboardingAnswers = {
+  roles: ["Product Analyst"],
+  experienceLevel: "mid",
+  remotePreference: "any",
+  employmentTypes: ["full-time"],
+  locations: ["India"],
+  country: "India",
+  countryCode: "IN",
+};
+
+const job: any = {
+  id: "rank-1",
+  title: "Data Analyst",
+  company: "Fixture",
+  location: "Bengaluru, India",
+  country: "India",
+  country_code: "IN",
+  remote: false,
+  job_type: "full-time",
+  category: "data",
+  posted_at: new Date().toISOString(),
+  skills: ["SQL", "Python", "Tableau"],
+  description: "We need SQL, Python and Tableau to build dashboards.",
+};
+
+function fakeAdmin(opts: {
+  candidate?: Record<string, any> | null;
+  onboardingProfile?: Record<string, any> | null;
+  pointer?: Record<string, any> | null;
+  failTables?: string[];
+}) {
+  const fail = new Set(opts.failTables ?? []);
+  return {
+    from: (table: string) => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => {
+            if (fail.has(table)) return { data: null, error: { code: "42P01", message: `relation "${table}" does not exist` } };
+            if (table === "onboarding_resume_profiles") return { data: opts.onboardingProfile ?? null, error: null };
+            if (table === "onboarding_resume_uploads") return { data: opts.pointer ?? null, error: null };
+            if (table === "candidate_profiles") return { data: opts.candidate ?? null, error: null };
+            return { data: null, error: null };
+          },
+        }),
+      }),
+    }),
+  } as any;
+}
+
+const candidateRow = (over: Record<string, any> = {}) => ({
+  confirmed_at: "2026-11-20T00:00:00Z",
+  headline: "Data Analyst",
+  location: "Bengaluru",
+  skills: ["SQL", "Python", "Tableau"],
+  experience_json: [{ role: "Data Analyst", startDate: "2020-01", endDate: "2024-01" }],
+  education_json: [],
+  ...over,
+});
+
+describe("profileFromCandidateRow maps the Resume-page door onto the ranking signals", () => {
+  it("takes skills, headline and experience roles, and derives years from the dates", () => {
+    const profile = profileFromCandidateRow(candidateRow());
+    expect(profile.skills).toEqual(["SQL", "Python", "Tableau"]);
+    expect(profile.jobTitles).toEqual(["Data Analyst"]);
+    expect(profile.preferredRoles).toContain("Data Analyst");
+    expect(profile.yearsOfExperience).toBeGreaterThan(3.5);
+    expect(profile.location).toBe("Bengaluru");
+  });
+
+  it("is empty for a row with nothing usable", () => {
+    expect(profileFromCandidateRow({})).toEqual(EMPTY_RESUME_PROFILE);
+    expect(profileFromCandidateRow(null)).toEqual(EMPTY_RESUME_PROFILE);
+  });
+});
+
+describe("loadResumeProfileForRanking reads both doors", () => {
+  it("ranks a resume confirmed on the Resume page: same job, same preferences, before and after", async () => {
+    const admin = fakeAdmin({ candidate: candidateRow() });
+    const profile = await loadResumeProfileForRanking(admin, UID);
+    expect(profile).not.toBeNull();
+
+    const before = scoreJobRecommendation(job, answers);
+    const after = scoreJobRecommendation(job, { ...answers, resumeProfile: profile! });
+
+    // Printed so the numbers travel with the change: this is the Resume-page door, which ranked nothing before.
+    console.log(`RESUME_PAGE_DOOR before raw=${before.score} reasons=${JSON.stringify(before.reasons)}`);
+    console.log(`RESUME_PAGE_DOOR after  raw=${after.score} reasons=${JSON.stringify(after.reasons)}`);
+
+    expect(after.score).toBeGreaterThan(before.score);
+    expect(after.reasons.join(" | ")).toMatch(/Matches your resume/);
+  });
+
+  it("onboarding wins when both doors hold a resume", async () => {
+    const admin = fakeAdmin({
+      candidate: candidateRow({ skills: ["SQL"] }),
+      pointer: { storage_path: PATH },
+      onboardingProfile: {
+        parse_status: "parsed",
+        source_storage_path: PATH,
+        profile: { ...EMPTY_RESUME_PROFILE, skills: ["COBOL"], jobTitles: ["Mainframe Developer"], preferredRoles: [], yearsOfExperience: 9 },
+      },
+    });
+    const profile = await loadResumeProfileForRanking(admin, UID);
+    expect(profile?.skills).toEqual(["COBOL"]);
+    expect(profile?.yearsOfExperience).toBe(9);
+  });
+
+  it("ignores an unconfirmed candidate row and a resume parsed from an older upload", async () => {
+    expect(await loadResumeProfileForRanking(fakeAdmin({ candidate: candidateRow({ confirmed_at: null }) }), UID)).toBeNull();
+    const stale = fakeAdmin({
+      pointer: { storage_path: `${UID}/onboarding/new.pdf` },
+      onboardingProfile: {
+        parse_status: "parsed",
+        source_storage_path: PATH,
+        profile: { ...EMPTY_RESUME_PROFILE, skills: ["COBOL"] },
+      },
+    });
+    expect(await loadResumeProfileForRanking(stale, UID)).toBeNull();
+  });
+
+  it("still reaches the Resume-page row when the onboarding tables do not exist", async () => {
+    const admin = fakeAdmin({
+      candidate: candidateRow(),
+      failTables: ["onboarding_resume_profiles", "onboarding_resume_uploads"],
+    });
+    const profile = await loadResumeProfileForRanking(admin, UID);
+    expect(profile?.skills).toEqual(["SQL", "Python", "Tableau"]);
+  });
+});

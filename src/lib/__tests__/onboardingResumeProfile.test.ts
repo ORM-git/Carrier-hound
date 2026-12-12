@@ -412,7 +412,7 @@ describe("summarizeOutcome (response to Step 2)", () => {
       topSkills: ["SQL"],
       yearsOfExperience: null,
     });
-    expect(summarizeOutcome(parsed, false)).toEqual({ status: "unavailable" });
+    expect(summarizeOutcome(parsed, false)).toEqual({ status: "unavailable", reason: "not_stored" });
     expect(summarizeOutcome({ status: "failed", source: null, failureReason: "no_text", profile: EMPTY_RESUME_PROFILE }, true)).toEqual({
       status: "failed",
       reason: "no_text",

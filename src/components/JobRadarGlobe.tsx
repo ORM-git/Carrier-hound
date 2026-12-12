@@ -149,7 +149,7 @@ type GlobeMapStyle = "dots" | "night" | "satellite" | "minimal";
 
 const GLOBE_MAP_TEXTURES: Record<GlobeMapStyle, string> = {
   // Light geography is rendered from the repository Natural Earth land polygons.
-  dots: "/globe/earth-radar-boundaries.png",
+  dots: "/globe/earth-radar-boundaries.webp",
   night: "/globe/earth-night.jpg",
   satellite: "/globe/earth-blue-marble.jpg",
   minimal: "/globe/earth-dark.jpg",
@@ -269,7 +269,9 @@ export default function JobRadarGlobe() {
   searchQueryRef.current = searchQuery;
 
   // State
-  const [webglSupported, setWebglSupported] = useState<boolean>(true);
+  // First render already knows: starting at true meant the renderer effect ran before the check
+  // landed and a browser without WebGL threw out of `new THREE.WebGLRenderer`.
+  const [webglSupported, setWebglSupported] = useState<boolean>(() => checkWebGLSupport());
   const [telemetry, setTelemetry] = useState<RadarTelemetryPayload | null>(null);
   const [isLoadingTelemetry, setIsLoadingTelemetry] = useState<boolean>(true);
   const [telemetryError, setTelemetryError] = useState<string | null>(null);
@@ -310,6 +312,10 @@ export default function JobRadarGlobe() {
   // Free vs Pro Gating State
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [isPro, setIsPro] = useState<boolean>(false);
+  // Unknown is not Free. A read that failed or came back non-definitive must not lock a paying user's
+  // Radar behind the Free View chip and the blurred fields, so it renders the Pro shape instead.
+  const applyProStatus = (res: { isPro: boolean; isDefinitive?: boolean }) =>
+    setIsPro(res.isDefinitive === false ? true : res.isPro);
   const [isPaywallOpen, setIsPaywallOpen] = useState<boolean>(false);
 
   // Selection & UI State
@@ -351,10 +357,10 @@ export default function JobRadarGlobe() {
       }
     });
 
-    getProAccessStatus().then((res) => setIsPro(res.isPro));
+    getProAccessStatus().then(applyProStatus).catch(() => setIsPro(true));
 
     const handleSubUpdate = () => {
-      getProAccessStatus().then((res) => setIsPro(res.isPro));
+      getProAccessStatus().then(applyProStatus).catch(() => setIsPro(true));
     };
     window.addEventListener("careermonke_pro_updated", handleSubUpdate);
     window.addEventListener("careermonke_auth_updated", handleSubUpdate);
@@ -910,11 +916,21 @@ export default function JobRadarGlobe() {
     camera.position.set(0, isMobile ? 1.8 : 4.8, isMobile ? 22 : 10.6);
     cameraRef.current = camera;
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isMobile,
-      alpha: true,
-      powerPreference: "high-performance",
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isMobile,
+        alpha: true,
+        powerPreference: "high-performance",
+      });
+    } catch (err) {
+      // The context check can pass and creation still throw (GPU blocklist, driver reset, too many live
+      // contexts). Fall back to the no-WebGL view rather than letting the throw reach the route error
+      // boundary, whose "Try again" only re-mounts this effect and throws again.
+      console.warn("[radar] WebGL renderer could not be created", err);
+      setWebglSupported(false);
+      return;
+    }
     renderer.setSize(width, height);
     renderer.setPixelRatio(dpr);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1073,7 +1089,7 @@ export default function JobRadarGlobe() {
           earthMat.needsUpdate = true;
         } else {
           textureLoader.load(
-            "/globe/earth-topology.png",
+            "/globe/earth-topology.webp",
             (bumpTex) => {
               if (isCancelled) {
                 bumpTex.dispose();

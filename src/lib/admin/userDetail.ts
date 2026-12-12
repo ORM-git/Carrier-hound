@@ -6,7 +6,7 @@ export const USER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 
 export const REDACTED_COLUMNS = ["raw_resume_text", "experience_json", "education_json", "tailored_data", "cover_letter_data", "matched_jobs", "storage_path", "response_payload"];
 
-interface SectionSpec { key: string; table: string; userCol: string; orderCol: string | null; limit: number; single?: boolean; columns?: string[] }
+interface SectionSpec { key: string; table: string; userCol: string; orderCol: string | null; limit: number; single?: boolean; columns?: string[]; /** Repo-schema columns this database has never had. */ unavailableColumns?: string[] }
 
 export const SECTION_SPECS: SectionSpec[] = [
   { key: "profile", table: "profiles", userCol: "user_id", orderCol: null, limit: 1, single: true, columns: ["user_id", "full_name", "target_roles", "created_at", "onboarding_completed_at"] },
@@ -19,9 +19,15 @@ export const SECTION_SPECS: SectionSpec[] = [
   { key: "userEvents", table: "user_events", userCol: "user_id", orderCol: "created_at", limit: 1000, columns: ["id", "user_id", "event_type", "path", "session_id", "properties", "client_ts", "created_at"] },
   { key: "funnelEvents", table: "funnel_events", userCol: "user_id", orderCol: "created_at", limit: 200, columns: ["id", "event", "user_id", "anonymous_id", "path", "ip_hash", "metadata", "created_at"] },
   { key: "applications", table: "applications", userCol: "user_id", orderCol: "created_at", limit: 300, columns: ["id", "user_id", "job_id", "company", "title", "location", "salary_text", "apply_url", "stage", "notes", "applied_at", "follow_up_at", "created_at", "updated_at", "deleted_at", "row_version"] },
-  { key: "savedJobs", table: "saved_jobs", userCol: "user_id", orderCol: "created_at", limit: 300, columns: ["id", "user_id", "job_id", "created_at", "deleted_at", "job_posting_id", "notes", "updated_at"] },
+  // Only columns production has. job_posting_id, notes and updated_at come from 20261116b (never applied), so
+  // selecting them made this read fail on every production request; the section now asks for what exists and
+  // reports the rest as unavailable instead of spending four round trips rediscovering the drift.
+  { key: "savedJobs", table: "saved_jobs", userCol: "user_id", orderCol: "created_at", limit: 300, columns: ["id", "user_id", "job_id", "created_at", "deleted_at"], unavailableColumns: ["job_posting_id", "notes", "updated_at"] },
   { key: "resumes", table: "resumes", userCol: "user_id", orderCol: "created_at", limit: 50, columns: ["id", "user_id", "file_name", "mime_type", "size_bytes", "created_at", "updated_at", "deleted_at", "row_version"] },
   { key: "onboardingResume", table: "onboarding_resume_uploads", userCol: "user_id", orderCol: "uploaded_at", limit: 5, columns: ["user_id", "file_name", "mime_type", "size_bytes", "uploaded_at"] },
+  // Status only: the parsed JSON is in REDACTED_COLUMNS, so this section says whether the resume was read and
+  // when, which is what support needs to answer "why does this account look like it has no resume".
+  { key: "onboardingResumeParse", table: "onboarding_resume_profiles", userCol: "user_id", orderCol: null, limit: 1, single: true, columns: ["user_id", "parse_status", "parse_source", "failure_reason", "source_storage_path", "created_at", "updated_at"] },
   { key: "tailoredResumes", table: "tailored_resumes", userCol: "user_id", orderCol: "created_at", limit: 100, columns: ["id", "user_id", "job_id", "job_title", "company", "ats_score", "created_at", "updated_at", "deleted_at"] },
   { key: "aiGenerations", table: "ai_generations", userCol: "user_id", orderCol: "created_at", limit: 200, columns: ["id", "user_id", "feature", "prompt_tokens", "completion_tokens", "total_tokens", "model", "provider", "latency_ms", "status", "error_message", "created_at", "deleted_at"] },
   { key: "planUsage", table: "plan_usage_events", userCol: "user_id", orderCol: "created_at", limit: 200, columns: ["id", "user_id", "kind", "source", "idempotency_key", "created_at", "credit_id"] },
@@ -31,7 +37,7 @@ export const SECTION_SPECS: SectionSpec[] = [
   { key: "blocked", table: "blocked_users", userCol: "user_id", orderCol: null, limit: 1, single: true, columns: ["user_id", "email", "reason", "blocked_by", "blocked_at"] },
 ];
 
-export interface Section { status: "ok" | "unavailable"; count: number; rows: Record<string, unknown>[]; error?: string }
+export interface Section { status: "ok" | "unavailable"; count: number; rows: Record<string, unknown>[]; error?: string; /** Fields this database does not have, so the page can say so instead of looking empty. */ unavailableColumns?: string[] }
 
 export function redact(row: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -56,16 +62,20 @@ async function fetchSection(admin: any, spec: SectionSpec, userId: string): Prom
       return q.limit(spec.limit);
     };
     let res = await run(true);
+    const dropped: string[] = [];
     for (let i = 0; i < 12 && res.error; i++) {
       const missing = missingColumnFrom(String(res.error.message || ""), cols);
       if (!missing || cols.length <= 1) break;
+      dropped.push(missing);
       cols = cols.filter((c) => c !== missing);
       res = await run(true);
     }
     if (res.error && spec.orderCol) res = await run(false); // order column may not exist in this schema
-    if (res.error) return { status: "unavailable", count: 0, rows: [], error: String(res.error.message || res.error.code || "query failed").slice(0, 160) };
+    const unavailableColumns = [...(spec.unavailableColumns ?? []), ...dropped];
+    const note = unavailableColumns.length ? { unavailableColumns } : {};
+    if (res.error) return { status: "unavailable", count: 0, rows: [], error: String(res.error.message || res.error.code || "query failed").slice(0, 160), ...note };
     const rows = ((res.data as Record<string, unknown>[]) || []).map(redact);
-    return { status: "ok", count: rows.length, rows };
+    return { status: "ok", count: rows.length, rows, ...note };
   } catch (e: any) {
     return { status: "unavailable", count: 0, rows: [], error: String(e?.message || "query failed").slice(0, 160) };
   }
@@ -136,6 +146,8 @@ export async function buildJourney(admin: any, certainRows: Record<string, unkno
 export interface UserDetail {
   user: Record<string, unknown> | null;
   sections: Record<string, Section>;
+  /** One line answering "does this account have a resume", across both doors, for the page header. */
+  resumePresence: { state: "confirmed" | "unconfirmed" | "none"; source: "candidate_profile" | "onboarding_upload" | null };
   journey: JourneyStep[];
   jobViews: Array<{ at: string; path: string; jobId: string | null; title: string | null; company: string | null }>;
   notStored: string[];
@@ -147,6 +159,21 @@ export const NOT_STORED = [
   "Page views before the attribution fix (#1044) are mostly stored without a user id and cannot be assigned to a user.",
   "Resume file contents and tailored resume bodies are not shown here by design (metadata only).",
 ];
+
+/**
+ * Same two-door rule the app uses (src/lib/resume/presenceRules.ts), read off the sections already fetched.
+ * Before this, an account whose only resume came from onboarding showed an empty candidate profile and read as
+ * "no resume", which is the answer support would have given the user.
+ */
+export function resolveResumePresence(sections: Record<string, Section>): UserDetail["resumePresence"] {
+  const candidate = sections.candidateProfile?.status === "ok" ? sections.candidateProfile.rows[0] : null;
+  if (candidate && candidate.confirmed_at) return { state: "confirmed", source: "candidate_profile" };
+  const parseRow = sections.onboardingResumeParse?.status === "ok" ? sections.onboardingResumeParse.rows[0] : null;
+  const upload = sections.onboardingResume?.status === "ok" ? sections.onboardingResume.rows[0] : null;
+  if (parseRow && parseRow.parse_status === "parsed") return { state: "confirmed", source: "onboarding_upload" };
+  if (parseRow || upload) return { state: "unconfirmed", source: "onboarding_upload" };
+  return { state: "none", source: null };
+}
 
 export async function getUserDetail(userId: string, admin: any): Promise<UserDetail> {
   let user: Record<string, unknown> | null = null;
@@ -166,5 +193,5 @@ export async function getUserDetail(userId: string, admin: any): Promise<UserDet
   SECTION_SPECS.forEach((s, i) => { sections[s.key] = results[i]; });
   const jobViews = await resolveJobViews(admin, sections.pageViews.rows);
   const journey = await buildJourney(admin, sections.pageViews.rows, sections.userEvents.rows);
-  return { user, sections, journey, jobViews, notStored: NOT_STORED };
+  return { user, sections, journey, jobViews, notStored: NOT_STORED, resumePresence: resolveResumePresence(sections) };
 }

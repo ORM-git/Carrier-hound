@@ -45,7 +45,8 @@ export interface JobCardContentProps {
   handleToggleApplied: (job: LiveJob) => void;
   handleSaveJob: (job: LiveJob) => void;
   handleSelectJob: (job: LiveJob) => void;
-  handleLockedAction: (event: React.MouseEvent<HTMLElement>) => void;
+  /** The card passes the job id so the sign-in return path lands back on this job, not the feed top. */
+  handleLockedAction: (event: React.MouseEvent<HTMLElement>, jobId?: string) => void;
   /** Pro list only: called when this card's company logo has nothing left to show (none or all failed). */
   onLogoUnresolved?: () => void;
 }
@@ -323,7 +324,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        handleLockedAction(e);
+                                        handleLockedAction(e, job.id);
                                       }}
                                       data-tour={index === 0 ? "tour-job-apply" : undefined}
                                       className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
@@ -559,7 +560,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        handleLockedAction(e);
+                                        handleLockedAction(e, job.id);
                                       }}
                                       data-mobile-list-apply="true"
                                       className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition cursor-pointer"

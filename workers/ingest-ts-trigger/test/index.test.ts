@@ -1,5 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
-import worker, { checkAndDispatch, decide, runIsReal, readConfig } from "../src/index";
+import worker, {
+  checkAndDispatch,
+  decide,
+  decideWorkflow,
+  FALLBACK_WORKFLOWS,
+  ON_GITHUB_SCHEDULER,
+  runIsReal,
+  readConfig,
+  type WorkflowRule,
+} from "../src/index";
 
 const NOW = Date.parse("2026-12-03T03:00:00Z");
 const run = (id: number, minAgo: number, status = "completed", conclusion: string | null = "success") => ({
@@ -91,5 +100,93 @@ describe("checkAndDispatch", () => {
   });
   it("has no HTTP surface", async () => {
     expect((await worker.fetch()).status).toBe(404);
+  });
+});
+
+describe("decideWorkflow", () => {
+  const rule = (over: Partial<WorkflowRule> = {}): WorkflowRule => ({
+    key: "digest",
+    workflow: "daily-digest-cron.yml",
+    cadenceMinutes: 1440,
+    slackMinutes: 120,
+    safety: "writes",
+    realRun: "any-completed",
+    ...over,
+  });
+
+  it("does not double-fire when the schedule already produced a run inside the window", () => {
+    const d = decideWorkflow(rule(), [run(1, 600)], new Set([1]), NOW);
+    expect(d.action).toBe("none");
+  });
+
+  it("does not double-fire on a run that failed inside the window: one retry per cadence, not per tick", () => {
+    const d = decideWorkflow(rule(), [run(1, 30, "completed", "failure")], new Set(), NOW);
+    expect(d.action).toBe("none");
+    expect(d.reason).toContain("< 1560");
+  });
+
+  it("dispatches when the newest run is older than cadence plus slack", () => {
+    const d = decideWorkflow(rule(), [run(1, 1600, "completed", "failure")], new Set(), NOW);
+    expect(d.action).toBe("dispatch");
+  });
+
+  it("never dispatches while a run is queued or running", () => {
+    expect(decideWorkflow(rule(), [run(1, 2000, "in_progress", null)], new Set(), NOW).action).toBe("none");
+  });
+
+  it("dispatches when there is no run at all", () => {
+    expect(decideWorkflow(rule(), [], new Set(), NOW).action).toBe("dispatch");
+  });
+
+  it("gives a delete workflow the widest slack: seven hours late is not late for retention", () => {
+    const retention = rule({ key: "retention", workflow: "retention-cron.yml", cadenceMinutes: 10080, slackMinutes: 720, safety: "deletes" });
+    expect(decideWorkflow(retention, [run(1, 7 * 60)], new Set([1]), NOW).action).toBe("none");
+    expect(decideWorkflow(retention, [run(1, 10080 + 721)], new Set([1]), NOW).action).toBe("dispatch");
+  });
+
+  it("keeps the ingest rule: a green run whose ingest jobs were skipped is not fresh", () => {
+    const ingestRule = rule({ key: "ingest", workflow: "ingest.yml", cadenceMinutes: 120, slackMinutes: 30, realRun: "ingest-jobs" });
+    expect(decideWorkflow(ingestRule, [run(2, 30), run(1, 400)], new Set([1]), NOW).action).toBe("dispatch");
+    expect(decideWorkflow(ingestRule, [run(1, 60)], new Set([1]), NOW).action).toBe("none");
+  });
+});
+
+describe("coverage", () => {
+  it("every scheduled workflow in the repo is either covered by the fallback or named as deliberately left alone", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const dir = path.resolve(__dirname, "../../../.github/workflows");
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"));
+    const scheduled = files.filter((f) => /^on:/m.test(fs.readFileSync(path.join(dir, f), "utf8")) && /schedule:/.test(fs.readFileSync(path.join(dir, f), "utf8")));
+    const covered = new Set(FALLBACK_WORKFLOWS.map((r) => r.workflow));
+    // If the detector ever stops finding workflows, this fails instead of the coverage check passing on nothing.
+    expect(scheduled.length).toBeGreaterThanOrEqual(15);
+    const uncovered = scheduled.filter((f) => !covered.has(f) && !(f in ON_GITHUB_SCHEDULER));
+    expect(uncovered).toEqual([]);
+    // And nothing in either list is stale: a workflow deleted from the repo must not linger in the registry.
+    const known = new Set(files);
+    expect(FALLBACK_WORKFLOWS.filter((r) => !known.has(r.workflow)).map((r) => r.workflow)).toEqual([]);
+    expect(Object.keys(ON_GITHUB_SCHEDULER).filter((f) => !known.has(f))).toEqual([]);
+  });
+
+  it("does not cover the same workflow twice", () => {
+    const seen = new Set<string>();
+    for (const r of FALLBACK_WORKFLOWS) {
+      expect(seen.has(r.workflow)).toBe(false);
+      seen.add(r.workflow);
+    }
+  });
+});
+
+describe("registry invariants", () => {
+  it("a backstop waits one slack past the cadence, never more than half a cadence", () => {
+    for (const rule of FALLBACK_WORKFLOWS) {
+      expect(rule.slackMinutes).toBeLessThanOrEqual(Math.max(720, Math.round(rule.cadenceMinutes / 2)));
+    }
+  });
+
+  it("python-ingest's backstop is seven hours, not eight", () => {
+    const python = FALLBACK_WORKFLOWS.find((r) => r.key === "python-ingest")!;
+    expect(python.cadenceMinutes + python.slackMinutes).toBe(420);
   });
 });

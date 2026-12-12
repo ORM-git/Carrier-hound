@@ -10,6 +10,52 @@ import { createFakeSupabase, seedCompletedAccount } from "./fakeSupabase";
 const writes = (db: ReturnType<typeof createFakeSupabase>) =>
   db.calls.filter((c) => !c.startsWith("select:"));
 
+describe("a resume uploaded at onboarding Step 2 counts as onboarding work", () => {
+  it("upload pointer only (parse not saved yet) -> completed", async () => {
+    const db = createFakeSupabase();
+    db.insert("onboarding_resume_uploads", { user_id: "u-res-1", storage_path: "u-res-1/onboarding/1.pdf" });
+    expect(await checkAccountOnboardingCompleted(db.client, "u-res-1")).toBe(true);
+    expect(writes(db)).toEqual([]);
+  });
+
+  it("parsed onboarding profile with its matching pointer -> completed", async () => {
+    const db = createFakeSupabase();
+    db.insert("onboarding_resume_uploads", { user_id: "u-res-2", storage_path: "u-res-2/onboarding/2.pdf" });
+    db.insert("onboarding_resume_profiles", {
+      user_id: "u-res-2",
+      parse_status: "parsed",
+      source_storage_path: "u-res-2/onboarding/2.pdf",
+    });
+    expect(await checkAccountOnboardingCompleted(db.client, "u-res-2")).toBe(true);
+  });
+
+  it("a failed parse is still a file on record -> completed", async () => {
+    const db = createFakeSupabase();
+    db.insert("onboarding_resume_profiles", {
+      user_id: "u-res-3",
+      parse_status: "failed",
+      failure_reason: "scanned_pdf",
+      source_storage_path: "u-res-3/onboarding/3.pdf",
+    });
+    expect(await checkAccountOnboardingCompleted(db.client, "u-res-3")).toBe(true);
+  });
+
+  it("environments without the onboarding tables keep the old answer", async () => {
+    const db = createFakeSupabase({
+      failTables: {
+        onboarding_resume_uploads: { code: "42P01", message: 'relation "onboarding_resume_uploads" does not exist' },
+        onboarding_resume_profiles: { code: "42P01", message: 'relation "onboarding_resume_profiles" does not exist' },
+      },
+    });
+    expect(await checkAccountOnboardingCompleted(db.client, "u-res-4")).toBe(false);
+  });
+
+  it("an account with no resume anywhere is still not completed", async () => {
+    const db = createFakeSupabase();
+    expect(await checkAccountOnboardingCompleted(db.client, "u-res-5")).toBe(false);
+  });
+});
+
 describe("checkAccountOnboardingCompleted", () => {
   it("completed account -> true, without writing anything", async () => {
     const db = createFakeSupabase();

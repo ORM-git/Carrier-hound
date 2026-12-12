@@ -33,7 +33,7 @@ describe("an unknown total is never replaced with a row count", () => {
   });
 
   it("no count is shown when the total is unknown, and the real one still shows", () => {
-    expect(welcomeRecommendedCount({ isDegraded: false, logoHidAny: false, totalCount: null, loaded: 10 })).toBeNull();
-    expect(welcomeRecommendedCount({ isDegraded: false, logoHidAny: false, totalCount: 259, loaded: 10 })).toBe(30);
+    expect(welcomeRecommendedCount({ isDegraded: false, totalCount: null, loaded: 10 })).toBeNull();
+    expect(welcomeRecommendedCount({ isDegraded: false, totalCount: 259, loaded: 10 })).toBe(30);
   });
 });

@@ -276,12 +276,17 @@ class CohortRunTests(unittest.TestCase):
 
         wd = self.run_cohort("workday", wd_writer, handler)
         self.assertGreater(self.workday_requests, 1, "short Retry-After is retried (bounded), not hammered forever")
-        self.assertEqual([f["source"] for f in wd["failed_sources"]], ["workday:nvidia"])
-        wd_writer.return_value.sync_companies.assert_not_called()
-        wd_writer.return_value.sync_jobs_set_diff.assert_not_called()
+        self.assertEqual([f["source"] for f in wd["rate_limited_sources"]], ["workday:nvidia"])
+        self.assertEqual(wd["failed_sources"], [], "a throttle is deferred to its cooldown, not a failure")
+        # Nothing was fetched, so no writer is built at all: a fully deferred cohort makes no database call.
+        wd_writer.assert_not_called()
+        wd_writer.return_value.sync_companies.assert_not_awaited()
+        wd_writer.return_value.sync_jobs_set_diff.assert_not_awaited()
         self.assertEqual(wd["persisted_counts"], {"inserted": 0, "updated": 0, "unchanged": 0})
-        self.assertIn("write_withheld", wd["guard_block_reason"])
-        self.assertTrue(engine.ingestion_has_errors(wd))
+        # Nothing was written, so the run is a no-op and never green: that is the bar a throttle must not cross.
+        self.assertIn("noop_deferred", wd["guard_block_reason"])
+        self.assertEqual(run_ingestion.exit_code_for(wd), run_ingestion.NOOP_EXIT_CODE)
+        self.assertFalse(engine.ingestion_has_errors(wd), "a throttle is not a failure class")
         self.assertFalse(engine.ingestion_has_errors(other))
 
     def test_failed_non_workday_board_blocks_all_non_workday_writes_and_expiry(self):
@@ -414,8 +419,12 @@ class WorkdayPacingTests(unittest.TestCase):
                     client, limiter, "https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/jobs", {}, {}
                 )
 
-        with self.assertRaises(fetchers.WorkdayRateLimited):
-            asyncio.run(run())
+        # A Retry-After inside the ceiling is obeyed now, so the page budget is what must stop the board. Sleeps
+        # are patched: the assertion is about the decision, never about sitting through the wait.
+        with patch.dict(os.environ, {"WORKDAY_PAGE_WAIT_BUDGET_SECONDS": "10"}), \
+                patch.object(fetchers.asyncio, "sleep", AsyncMock()):
+            with self.assertRaises(fetchers.WorkdayRateLimited):
+                asyncio.run(run())
 
 
 class LogoContractTests(unittest.TestCase):
