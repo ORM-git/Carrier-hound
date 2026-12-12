@@ -54,7 +54,11 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
       supabase
         .from('ingest_runs')
         .select('finished_at, total_active, total_verified')
-        .order('started_at', { ascending: false })
+        // Order by when the run FINISHED, not when it started. A shard that starts first and finishes last is the
+        // newest evidence there is, and ordering by started_at let a shorter run that began later and finished
+        // sooner win, which walked dataAsOf backwards. A run still in flight has a null finished_at and is not
+        // evidence yet, so it sorts last rather than first (DESC would otherwise put it first).
+        .order('finished_at', { ascending: false, nullsFirst: false })
         .limit(1)
         .maybeSingle(),
       radarChunkQuery(supabase, 0, true),
