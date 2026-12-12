@@ -9,6 +9,11 @@ export interface WorkExperienceItem {
   location?: string;
   bullets: string[];
   needsReview?: boolean;
+  /**
+   * What to check, in the user's words, when the parser had to guess rather than read. Shown beside the review flag so
+   * a wrong value is visible instead of looking confident (owner, 12 Dec).
+   */
+  reviewNote?: string;
   confidenceScore?: number;
 }
 
