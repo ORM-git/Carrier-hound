@@ -299,6 +299,14 @@ async function runTests() {
   assert(workableJobs[0].country_code === 'DE', 'Workable country code parsed');
   assert(workableJobs[0].remote === true, 'Workable telecommuting mapped to remote');
   assert(workableJobs[0].apply_url.includes('apply.workable.com'), 'Workable apply_url well-formed');
+  // The widget returns no description unless details=true is asked for: on 11 Dec 2026 Workable had 45,278 active rows
+  // with no description, and a live board returned 4,742 of 4,742 empty without the parameter and 4,742 of 4,742 with
+  // it. This fails if the parameter is dropped from the request.
+  assert(
+    requestedUrls.some((u) => u.includes('widget/accounts/') && u.includes('details=true')),
+    'Workable requests the widget with details=true, the only way the payload carries a description',
+    requestedUrls.filter((u) => u.includes('workable')).slice(-2),
+  );
   // The live widget endpoint sends published_on / created_at in snake_case. Without reading them every Workable row
   // stored posted_at null, so it sorted to the bottom of the feed and never reached a reader (found 11 Dec 2026 on 64
   // live boards: 885 postings, 0 dated). This asserts the snake_case shape, so dropping that mapping fails here.

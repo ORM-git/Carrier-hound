@@ -44,7 +44,11 @@ export class WorkableAdapter implements SourceAdapter {
 
   async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
-    const url = `https://apply.workable.com/api/v1/widget/accounts/${slug}`;
+    // ?details=true is what makes the widget return descriptions at all: without it every job in the response has an
+    // empty description (measured 2026-12-12 on kreyco, 4,742 jobs, 4,742 empty), and with it every job carries one
+    // (4,742 of 4,742, up to 3,007 chars, the widget's own cap). Workable's 45,278 rows with no description came from
+    // this missing parameter, not from the source.
+    const url = `https://apply.workable.com/api/v1/widget/accounts/${slug}?details=true`;
     const data = await politeFetchJson<WorkableResponse>(url);
 
     if (!data || !Array.isArray(data.jobs)) {
