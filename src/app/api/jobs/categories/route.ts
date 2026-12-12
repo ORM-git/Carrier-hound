@@ -11,6 +11,16 @@ export const runtime = "edge";
 const SCAN_LIMIT = 60_000;
 
 /**
+ * Rows per request. This is PostgREST's own cap, and it is the whole bug this scan has to respect: asking for
+ * 60,000 rows in one request returns the first 1,000 and no error, so the counts described 1,000 rows while the
+ * list claimed to describe 60,000 (owner report, 12 Dec: two categories on live, one of them empty). Paging with
+ * `range` is the only way to read the set without a database function, which is DDL and the owner's to run.
+ */
+const PAGE = 1000;
+/** Pages fetched together: the scan is one round trip per page, so a handful in flight keeps it to well under a second. */
+const BATCH = 6;
+
+/**
  * The category list both surfaces read, counted from the data under the reader's own filters.
  *
  * Owner report, 12 Dec: the desktop drawer offered 18 categories and none was Data, while the feed's top card was
@@ -39,23 +49,45 @@ export async function GET(request: Request) {
   let approximate = false;
   try {
     const admin = getSupabaseAdminClient(cfEnv, false) as any;
-    let query = admin
-      .from("jobs_public")
-      .select("category")
-      .or(VISIBLE_SOURCE_FILTER)
-      .eq("is_active", true)
-      .eq("status", "active");
-    if (countryCode && countryCode.toLowerCase() !== "all") query = query.eq("country_code", countryCode.toUpperCase());
-    if (jobType && jobType.toLowerCase() !== "all") query = query.eq("job_type", jobType);
-    const { data, error } = await query.limit(SCAN_LIMIT);
-    if (error) throw error;
-    const rows = (data || []) as Array<{ category: string | null }>;
-    for (const row of rows) {
-      const id = (row.category || "").trim().toLowerCase() || "other";
-      counts[id] = (counts[id] || 0) + 1;
+    // A fresh builder per page: a PostgREST builder is single-use, and each page re-applies the same filters.
+    const pageQuery = () => {
+      let query = admin
+        .from("jobs_public")
+        .select("category")
+        .or(VISIBLE_SOURCE_FILTER)
+        .eq("is_active", true)
+        .eq("status", "active");
+      if (countryCode && countryCode.toLowerCase() !== "all") query = query.eq("country_code", countryCode.toUpperCase());
+      if (jobType && jobType.toLowerCase() !== "all") query = query.eq("job_type", jobType);
+      return query;
+    };
+
+    const tally = (rows: Array<{ category: string | null }>) => {
+      for (const row of rows) {
+        const id = (row.category || "").trim().toLowerCase() || "other";
+        counts[id] = (counts[id] || 0) + 1;
+      }
+    };
+
+    let reachedEnd = false;
+    for (let start = 0; start < SCAN_LIMIT && !reachedEnd; start += PAGE * BATCH) {
+      const ranges: Array<[number, number]> = [];
+      for (let i = 0; i < BATCH; i++) {
+        const from = start + i * PAGE;
+        if (from >= SCAN_LIMIT) break;
+        ranges.push([from, Math.min(from + PAGE - 1, SCAN_LIMIT - 1)]);
+      }
+      const pages = await Promise.all(ranges.map(([from, to]) => pageQuery().range(from, to)));
+      for (const { data, error } of pages) {
+        if (error) throw error;
+        const rows = (data || []) as Array<{ category: string | null }>;
+        tally(rows);
+        // A short page is the end of the set: everything after it in this batch is empty too.
+        if (rows.length < PAGE) reachedEnd = true;
+      }
     }
     // A truncated scan is a floor, not a count: say so rather than presenting it as the whole corpus.
-    approximate = rows.length >= SCAN_LIMIT;
+    approximate = !reachedEnd;
   } catch (err) {
     // No count is a reason to offer no category at all, never a reason to show a hand-kept list that may not match
     // the data. The flag lets the surface stay quiet instead of pretending.

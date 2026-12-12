@@ -7,7 +7,17 @@ const builder = () => {
   const b: any = {
     or: (v: string) => { state.calls.push(`or:${v}`); return b; },
     eq: (k: string, v: unknown) => { state.calls.push(`eq:${k}=${v}`); return b; },
-    limit: (n: number) => { state.calls.push(`limit:${n}`); return Promise.resolve({ data: state.error ? null : state.rows, error: state.error }); },
+    // PostgREST caps a single response at 1,000 rows whatever the caller asks for, and says nothing about it. The
+    // stub enforces the same cap so a scan that asks for everything cannot look correct in a test.
+    limit: (n: number) => {
+      state.calls.push(`limit:${n}`);
+      return Promise.resolve({ data: state.error ? null : state.rows.slice(0, Math.min(n, 1000)), error: state.error });
+    },
+    range: (from: number, to: number) => {
+      state.calls.push(`range:${from}-${to}`);
+      const end = Math.min(to + 1, from + 1000);
+      return Promise.resolve({ data: state.error ? null : state.rows.slice(from, end), error: state.error });
+    },
   };
   return b;
 };
@@ -61,5 +71,22 @@ describe("GET /api/jobs/categories", () => {
     state.error = { message: "boom" };
     const { body } = await call();
     expect(body).toEqual({ categories: [], degraded: true, approximate: false });
+  });
+
+  it("counts the whole set, not the first 1,000 rows the database will hand back in one request", async () => {
+    // The live failure: the route asked for 60,000 rows, got 1,000, and described those. Two categories appeared,
+    // one of them empty, while the corpus held many more.
+    state.rows = [
+      ...Array.from({ length: 1200 }, () => ({ category: "engineering" })),
+      ...Array.from({ length: 1300 }, () => ({ category: "data" })),
+    ];
+    const { body } = await call();
+    expect(body.degraded).toBe(false);
+    expect(body.approximate).toBe(false);
+    expect(body.categories.find((c: any) => c.id === "engineering").count).toBe(1200);
+    expect(body.categories.find((c: any) => c.id === "data").count).toBe(1300);
+    // Read by paging, and never by one request for everything.
+    expect(state.calls.some((c) => c.startsWith("range:"))).toBe(true);
+    expect(state.calls).not.toContain("limit:60000");
   });
 });
