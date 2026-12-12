@@ -85,6 +85,7 @@ export function createMockSupabase(
       let filterEq: { field: string; value: any } | null = null;
       let filterOr: string | null = null;
       let filterLt: { field: string; value: any } | null = null;
+      const filterOrder: Array<{ field: string; ascending: boolean }> = [];
       let pendingUpdatePayload: any = null;
       let isDelete = false;
 
@@ -117,6 +118,12 @@ export function createMockSupabase(
           filterLt = { field, value };
           return queryBuilder;
         },
+        // The cleanup orders its expiry candidates oldest-posted first, so the mock has to honour the order rather
+        // than drop the call: a mock that ignores it would pass while the real query returned a different page.
+        order: (field: string, opts?: { ascending?: boolean; nullsFirst?: boolean }) => {
+          filterOrder.push({ field, ascending: opts?.ascending !== false });
+          return queryBuilder;
+        },
         limit: (n: number) => {
           let res = [...dbJobs];
           if (filterIn) {
@@ -134,6 +141,14 @@ export function createMockSupabase(
           }
           if (filterLt) {
             res = res.filter((j) => j[filterLt!.field] && j[filterLt!.field] < filterLt!.value);
+          }
+          for (const { field, ascending } of [...filterOrder].reverse()) {
+            res.sort((a, b) => {
+              const av = a[field] ?? '';
+              const bv = b[field] ?? '';
+              if (av === bv) return 0;
+              return (av < bv ? -1 : 1) * (ascending ? 1 : -1);
+            });
           }
           return Promise.resolve({ data: res.slice(0, n), error: null });
         },
