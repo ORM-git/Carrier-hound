@@ -369,7 +369,10 @@ async function runRegressionTests() {
     'Adapter error records 1 warning and 0 failed jobs'
   );
 
-  // Real write path: updateExistingJobs against a fake Supabase client with permanent and transient update failures
+  // Real write path: updateExistingJobs against a fake Supabase client with permanent and transient update failures.
+  // Group attempts and per-row attempts are counted separately: the batched statement is retried once as a group,
+  // and only then does each row get its own attempt (and, on failure, its own single retry).
+  const groupAttempts: number[] = [];
   const attempts: Record<string, number> = {};
   const descUpserts: string[] = [];
   const fakeSupabase: any = {
@@ -387,7 +390,7 @@ async function runRegressionTests() {
         // which is exactly the path that falls back to one update per row below.
         upsert: async (rows: any) => {
           const list = Array.isArray(rows) ? rows : [rows];
-          for (const row of list) attempts[row.id] = (attempts[row.id] || 0) + 1;
+          groupAttempts.push(list.length);
           const failing = list.find((row: any) => row.id === 'permanent');
           return { error: failing ? { message: 'canceling statement due to statement timeout' } : null };
         },
@@ -419,8 +422,12 @@ async function runRegressionTests() {
     `Transient update failure is retried; only the permanent failure counts (updated=${writeStats.updated}, failed=${writeStats.failed})`
   );
   assert(
+    groupAttempts.length === 2 && groupAttempts.every((n) => n === 3),
+    `The group is attempted twice as one statement of all 3 rows (group attempts: ${JSON.stringify(groupAttempts)})`
+  );
+  assert(
     attempts['good'] === 1 && attempts['flaky'] === 2 && attempts['permanent'] === 2,
-    `Each failing update is retried exactly once (attempts: ${JSON.stringify(attempts)})`
+    `After the group gives up, each row gets one attempt and each failing row exactly one retry (row attempts: ${JSON.stringify(attempts)})`
   );
   assert(firstErr === 'canceling statement due to statement timeout', 'First write error message is returned for logging (not swallowed)');
   assert(descUpserts.sort().join(',') === 'flaky,good', 'Descriptions are written only for successfully updated rows');

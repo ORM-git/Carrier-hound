@@ -77,6 +77,7 @@ type Scenario = {
   dated: boolean | 'even'; // source gives a valid posting date ('even': only even-numbered postings do)
   jobs?: number; // postings from the source (default N_JOBS)
   patchFail?: Record<string, 'transient' | 'permanent'>;
+  groupFail?: number; // fail this many whole-group upsert attempts before any row is written
   lookupFail?: boolean;
   foreignIdentity?: boolean; // canonical: a stored row with the same source_job_id from another board
 };
@@ -161,8 +162,17 @@ async function child() {
     }
     if (method === 'POST') {
       const isUpsert = url.searchParams.has('on_conflict');
+      // A group that fails as a whole: the statement never lands, so nothing in it is written. This is the path
+      // that has to fall back to one update per row, and it cannot be reached by failing a single row.
+      if (isUpsert && (sc.groupFail ?? 0) > 0) {
+        sc.groupFail = (sc.groupFail ?? 0) - 1;
+        return reply({ code: '57014', message: 'fixture statement timeout' }, 500);
+      }
       const results = (Array.isArray(body) ? body : [body]).map((item: any) => {
-        let row = rows.find((r) => sameIdentity(r, item));
+        // The batched update path names the stored row's id and conflicts on it, so Postgres resolves the target by
+        // id - including a legacy row whose source_id is still NULL. The insert path conflicts on
+        // (source, source_job_id) and carries no id, so it is matched on identity.
+        let row = isUpsert && item.id ? rows.find((r) => r.id === item.id) : rows.find((r) => sameIdentity(r, item));
         if (row && !isUpsert) throw new Error(`Fixture duplicate insert ${item.source_job_id}`);
         if (row) Object.assign(row, item);
         else { row = { id: `inserted-${item.source_job_id}`, ...item }; rows.push(row); }
@@ -197,7 +207,10 @@ function cli() {
     const byId = (id: string) => out.rows.find((r: any) => r.id === id);
     const existingRows = Array.from({ length: sc.existing }, (_, i) => byId(`row-${i}`));
     const inserted = out.rows.filter((x: any) => String(x.id).startsWith('inserted-'));
-    const log = (proc.stdout + proc.stderr).slice(-600);
+    // `log` is a readable tail for failure messages; `full` keeps the whole output so the summary table's row
+    // accounting is still assertable when the budget lines push it out of the tail.
+    const full = proc.stdout + proc.stderr;
+    const log = full.slice(-600);
     // Checks every scenario must pass.
     check(`${sc.name}: no update/retry body carries discovered_at`, [...bodies('update'), ...bodies('retry')].every((b: any) => !('discovered_at' in b)));
     check(`${sc.name}: no upsert body carries discovered_at`, bodies('upsert').every((b: any) => !('discovered_at' in b)));
@@ -205,7 +218,7 @@ function cli() {
       existingRows.filter((x: any) => x.discovered_at !== OLD_DISCOVERED).map((x: any) => x.id));
     check(`${sc.name}: at most ${UPDATE_CHUNK} updates in flight at once`, out.maxInFlight <= UPDATE_CHUNK, out.maxInFlight);
     check(`${sc.name}: no identity stored twice`, new Set(out.rows.map((x: any) => `${x.source_id ?? ''}|${x.source_job_id}`)).size === out.rows.length);
-    return { proc, out, count, bodies, byId, existingRows, inserted, log };
+    return { proc, out, count, bodies, byId, existingRows, inserted, log, full };
   };
 
   try {
@@ -213,7 +226,10 @@ function cli() {
     let r = run(sc);
     check(`${sc.name}: exit 0`, r.proc.status === 0, r.log);
     check(`${sc.name}: 2 lookup (1 per batch), 0 insert, one upsert per batch (not one per row), 0 update, 0 retry`,
-      r.count.lookup === 2 && r.count.insert === 0 && r.count.upsert >= 1 && r.count.upsert <= 2 && r.count.update === 0 && r.count.retry === 0, r.count);
+      r.count.lookup === 2 && r.count.insert === 0 && r.count.upsert === 2 && r.count.update === 0 && r.count.retry === 0, r.count);
+    check(`${sc.name}: those 2 upserts carried all 60 existing rows (one row per stored job, not one job per statement)`,
+      r.bodies('upsert').length === 60 && r.existingRows.every((x: any) => x.last_seen_at > OLD_SEEN),
+      { upsertRows: r.bodies('upsert').length });
     check(`${sc.name}: last_seen_at advanced, active/status set, dated posted_at written`,
       r.existingRows.every((x: any) => x.last_seen_at > OLD_SEEN && x.is_active === true && x.status === 'active' && x.posted_at === DATED_ISO));
     // The per-row path ran UPDATE_CHUNK updates at a time; the batched path sends one statement per group, so the
@@ -225,8 +241,11 @@ function cli() {
     sc = { name: 'S2 legacy+verified, 25 existing + 35 new, dated', verified: true, canonical: false, existing: 25, dated: true };
     r = run(sc);
     check(`${sc.name}: exit 0`, r.proc.status === 0, r.log);
-    check(`${sc.name}: 2 lookup, 2 insert (1 per batch with new rows), one upsert per batch, 0 update`,
-      r.count.lookup === 2 && r.count.insert === 2 && r.count.upsert >= 1 && r.count.upsert <= 2 && r.count.update === 0 && r.count.retry === 0, r.count);
+    check(`${sc.name}: 2 lookup, 2 insert (1 per batch with new rows), 1 upsert (only the batch with existing rows), 0 update`,
+      r.count.lookup === 2 && r.count.insert === 2 && r.count.upsert === 1 && r.count.update === 0 && r.count.retry === 0, r.count);
+    check(`${sc.name}: that upsert carried all 25 existing rows`,
+      r.bodies('upsert').length === 25 && r.existingRows.every((x: any) => x.last_seen_at > OLD_SEEN),
+      { upsertRows: r.bodies('upsert').length });
     check(`${sc.name}: 35 new rows inserted, each with a fresh discovered_at`,
       r.inserted.length === 35 && r.inserted.every((x: any) => typeof x.discovered_at === 'string' && x.discovered_at !== OLD_DISCOVERED));
     check(`${sc.name}: inserts carry the dated posted_at and active status`,
@@ -245,50 +264,72 @@ function cli() {
     sc = { name: 'S4 legacy no verified, 25 existing + 35 new, undated', verified: false, canonical: false, existing: 25, dated: false };
     r = run(sc);
     check(`${sc.name}: exit 0`, r.proc.status === 0, r.log);
-    check(`${sc.name}: 2 lookup, 2 insert, one upsert per batch, 0 update`,
-      r.count.lookup === 2 && r.count.insert === 2 && r.count.upsert === 0 && r.count.update === 25, r.count);
+    check(`${sc.name}: 2 lookup, 2 insert, 1 upsert (only the batch with existing rows), 0 update`,
+      r.count.lookup === 2 && r.count.insert === 2 && r.count.upsert === 1 && r.count.update === 0, r.count);
     check(`${sc.name}: update bodies omit posted_at, existing rows keep the known date`,
-      r.bodies('update').every((b: any) => !('posted_at' in b)) && r.existingRows.every((x: any) => x.posted_at === KNOWN_POSTED));
+      [...r.bodies('update'), ...r.bodies('upsert')].every((b: any) => !('posted_at' in b)) &&
+        r.existingRows.every((x: any) => x.posted_at === KNOWN_POSTED));
+    check(`${sc.name}: that upsert carried all 25 existing rows`, r.bodies('upsert').length === 25, { upsertRows: r.bodies('upsert').length });
     check(`${sc.name}: new undated rows insert explicit null posted_at`, r.inserted.length === 35 && r.bodies('insert').every((b: any) => b.posted_at === null));
 
     sc = { name: 'S5 legacy+verified, 25 existing + 35 new, undated', verified: true, canonical: false, existing: 25, dated: false };
     r = run(sc);
     check(`${sc.name}: exit 0`, r.proc.status === 0, r.log);
-    check(`${sc.name}: 2 lookup, 2 insert, 25 update`, r.count.lookup === 2 && r.count.insert === 2 && r.count.update === 25, r.count);
+    check(`${sc.name}: 2 lookup, 2 insert, 1 upsert of the 25 existing rows, 0 per-row update`,
+      r.count.lookup === 2 && r.count.insert === 2 && r.count.upsert === 1 && r.count.update === 0, r.count);
+    check(`${sc.name}: all 25 existing rows were touched by that one upsert`,
+      r.bodies('upsert').length === 25 && r.existingRows.every((x: any) => x.last_seen_at > OLD_SEEN),
+      { upsertRows: r.bodies('upsert').length, stale: r.existingRows.filter((x: any) => !(x.last_seen_at > OLD_SEEN)).map((x: any) => x.id) });
     check(`${sc.name}: existing rows keep the known posted_at`, r.existingRows.every((x: any) => x.posted_at === KNOWN_POSTED));
 
     sc = { name: 'S6 canonical+verified, 25 existing + 35 new, dated, 1 other-board row', verified: true, canonical: true, existing: 25, dated: true, foreignIdentity: true };
     r = run(sc);
     check(`${sc.name}: exit 0`, r.proc.status === 0, r.log);
-    check(`${sc.name}: 4 lookup (source_id + source per batch), 2 insert, one upsert per batch, 0 update`,
-      r.count.lookup === 4 && r.count.insert === 2 && r.count.upsert === 0 && r.count.update === 25, r.count);
-    check(`${sc.name}: every insert/update carries this board's source_id`, [...r.bodies('insert'), ...r.bodies('update')].every((b: any) => b.source_id === SOURCE_ID));
-    check(`${sc.name}: NULL-source_id legacy rows are matched and updated, not re-inserted`,
-      r.existingRows.filter((_: any, i: number) => i % 2 === 0).every((x: any) => x.last_seen_at > OLD_SEEN));
+    check(`${sc.name}: 4 lookup (source_id + source per batch), 2 insert, 1 upsert (only the batch with existing rows), 0 update`,
+      r.count.lookup === 4 && r.count.insert === 2 && r.count.upsert === 1 && r.count.update === 0, r.count);
+    check(`${sc.name}: every insert/upsert row carries this board's source_id`,
+      [...r.bodies('insert'), ...r.bodies('upsert')].every((b: any) => b.source_id === SOURCE_ID));
+    // The legacy rows carry a NULL source_id in the database. The upsert names their id, so they are matched by id and
+    // updated - not inserted a second time under this board's source_id.
+    check(`${sc.name}: NULL-source_id legacy rows are matched by id and updated, not re-inserted`,
+      r.existingRows.filter((_: any, i: number) => i % 2 === 0).every((x: any) => x.last_seen_at > OLD_SEEN) &&
+        r.out.rows.filter((x: any) => x.source_job_id === sjid(0)).length === 1,
+      { stale: r.existingRows.filter((x: any, i: number) => i % 2 === 0 && !(x.last_seen_at > OLD_SEEN)).map((x: any) => x.id) });
     const foreign = r.byId('row-foreign');
     check(`${sc.name}: other board's row untouched (title, source_id, discovered_at)`,
       foreign.title === 'Other board' && foreign.source_id === 'lever:other-board' && foreign.discovered_at === OLD_DISCOVERED && foreign.last_seen_at === OLD_SEEN);
     check(`${sc.name}: that posting is inserted for this board`,
       r.out.rows.some((x: any) => x.source_job_id === sjid(N_JOBS - 1) && x.source_id === SOURCE_ID && String(x.id).startsWith('inserted-')));
 
-    sc = { name: 'S7 legacy+verified, 25 existing, 1 transient + 1 permanent update failure', verified: true, canonical: false, existing: 25, dated: true,
-      patchFail: { 'row-3': 'transient', 'row-7': 'permanent' } };
+    // The group fails twice (both attempts), so the batched statement never lands and the fallback must run. One row
+    // then fails transiently and one permanently, which is the row-level path the old code always took.
+    sc = { name: 'S7 legacy+verified, 25 existing, group fails twice, 1 transient + 1 permanent row failure', verified: true, canonical: false, existing: 25, dated: true,
+      groupFail: 2, patchFail: { 'row-3': 'transient', 'row-7': 'permanent' } };
     r = run(sc);
     // Owner decision 10 Dec 2026: the write-error budget is 1% of the source's rows, floor of one row.
     // 60 rows give a budget of one, so a single permanent failure is recorded and the shard still succeeds.
     check(`${sc.name}: shard exits 0, one failed row is inside the budget of 1 for 60 rows`, r.proc.status === 0, r.log);
     check(`${sc.name}: the failure is recorded and the source kept ingesting`,
       /Write Error Tolerated/.test(r.log) && /Total Errors:\s+1/.test(r.log) && !/Write Error Budget/.test(r.log), r.log);
-    check(`${sc.name}: 25 update + exactly 2 retries (1 per failed row), 2 lookup`,
-      r.count.update === 25 && r.count.retry === 2 && r.count.lookup === 2, r.count);
+    check(`${sc.name}: the failed group was retried once as a group, then fell back to one update per row`,
+      r.count.upsert === 2 && r.count.update === 25 && r.count.lookup === 2, r.count);
+    check(`${sc.name}: exactly 2 row retries (1 per failed row)`,
+      r.count.retry === 2, r.count);
     check(`${sc.name}: transient row updated on retry, permanent row untouched`,
       r.byId('row-3').last_seen_at > OLD_SEEN && r.byId('row-7').last_seen_at === OLD_SEEN);
+    // Row accounting across the whole source: 35 new rows inserted + 24 existing rows updated = 59 written, 1 failed.
+    check(`${sc.name}: row accounting survives the fallback - 59 written (35 inserted + 24 updated), 1 failed`,
+      /Total Written:\s+59\b/.test(r.full) && /Total Errors:\s+1\b/.test(r.full) &&
+        /job update failed after retry: fixture statement timeout/.test(r.full), r.full.slice(-600));
 
     // Two permanent failures in the same 60-row source cross the budget of one: the shard fails.
-    sc = { name: 'S7b legacy+verified, 25 existing, 1 transient + 2 permanent update failures', verified: true, canonical: false, existing: 25, dated: true,
-      patchFail: { 'row-3': 'transient', 'row-7': 'permanent', 'row-9': 'permanent' } };
+    sc = { name: 'S7b legacy+verified, 25 existing, group fails twice, 1 transient + 2 permanent row failures', verified: true, canonical: false, existing: 25, dated: true,
+      groupFail: 2, patchFail: { 'row-3': 'transient', 'row-7': 'permanent', 'row-9': 'permanent' } };
     r = run(sc);
     check(`${sc.name}: shard exits 1 when the source crosses its write-error budget`, r.proc.status === 1, r.log);
+    check(`${sc.name}: fallback ran here too - 58 written (35 inserted + 23 updated), 2 failed, 3 row retries`,
+      r.count.upsert === 2 && r.count.update === 25 && r.count.retry === 3 &&
+        /Total Written:\s+58\b/.test(r.full) && /Total Errors:\s+2\b/.test(r.full), { count: r.count, log: r.full.slice(-600) });
     check(`${sc.name}: crossing the budget is logged as such`,
       /Write Error Budget/.test(r.log) && /exceeds the budget of 1 for 60 rows/.test(r.log), r.log);
 
@@ -303,12 +344,14 @@ function cli() {
     sc = { name: 'S9 canonical, no verified, 25 existing + 35 new, dated', verified: false, canonical: true, existing: 25, dated: true };
     r = run(sc);
     check(`${sc.name}: exit 0`, r.proc.status === 0, r.log);
-    check(`${sc.name}: 4 lookup (source_id + source per batch), 2 insert, one upsert per batch, 0 update, 0 retry`,
-      r.count.lookup === 4 && r.count.insert === 2 && r.count.upsert === 0 && r.count.update === 25 && r.count.retry === 0, r.count);
-    check(`${sc.name}: every insert/update carries this board's source_id`, [...r.bodies('insert'), ...r.bodies('update')].every((b: any) => b.source_id === SOURCE_ID));
-    check(`${sc.name}: without the verified column no write names discovered_at`, [...r.bodies('insert'), ...r.bodies('update')].every((b: any) => !('discovered_at' in b)));
-    check(`${sc.name}: NULL-source_id legacy rows are matched and updated, not re-inserted`,
-      r.existingRows.filter((_: any, i: number) => i % 2 === 0).every((x: any) => x.last_seen_at > OLD_SEEN) && r.inserted.length === 35);
+    check(`${sc.name}: 4 lookup (source_id + source per batch), 2 insert, 1 upsert (only the batch with existing rows), 0 update, 0 retry`,
+      r.count.lookup === 4 && r.count.insert === 2 && r.count.upsert === 1 && r.count.update === 0 && r.count.retry === 0, r.count);
+    check(`${sc.name}: every insert/upsert row carries this board's source_id`,
+      [...r.bodies('insert'), ...r.bodies('upsert')].every((b: any) => b.source_id === SOURCE_ID));
+    check(`${sc.name}: without the verified column no write names discovered_at`, [...r.bodies('insert'), ...r.bodies('upsert')].every((b: any) => !('discovered_at' in b)));
+    check(`${sc.name}: NULL-source_id legacy rows are matched by id and updated, not re-inserted`,
+      r.existingRows.filter((_: any, i: number) => i % 2 === 0).every((x: any) => x.last_seen_at > OLD_SEEN) && r.inserted.length === 35 &&
+        r.out.rows.filter((x: any) => x.source_job_id === sjid(0)).length === 1);
     check(`${sc.name}: dated posted_at written to existing and new rows`,
       r.existingRows.every((x: any) => x.posted_at === DATED_ISO) && r.inserted.every((x: any) => x.posted_at === DATED_ISO));
 
@@ -319,11 +362,15 @@ function cli() {
       r = run(sc);
       const evenOdd = (rows: any[], even: boolean) => rows.filter((x: any) => (Number(x.source_job_id.slice(-2)) % 2 === 0) === even);
       check(`${sc.name}: exit 0`, r.proc.status === 0, r.log);
-      check(`${sc.name}: 1 lookup, 1 insert, 0 upsert, 20 update (undated row forces the lookup path)`,
-        r.count.lookup === 1 && r.count.insert === 1 && r.count.upsert === 0 && r.count.update === 20 && r.count.retry === 0, r.count);
+      // Mixed column sets: the dated and undated payloads cannot travel in one statement, so they are two groups.
+      check(`${sc.name}: 1 lookup, 1 insert, 2 upserts (dated and undated column sets), 0 per-row update, 0 retry`,
+        r.count.lookup === 1 && r.count.insert === 1 && r.count.upsert === 2 && r.count.update === 0 && r.count.retry === 0, r.count);
+      check(`${sc.name}: those 2 upserts carried all 20 existing rows`,
+        r.bodies('upsert').length === 20 && r.existingRows.every((x: any) => x.last_seen_at > OLD_SEEN), { upsertRows: r.bodies('upsert').length });
       check(`${sc.name}: existing dated rows get the source date`, evenOdd(r.existingRows, true).every((x: any) => x.posted_at === DATED_ISO));
-      check(`${sc.name}: existing undated rows keep the known date (update omits posted_at)`,
-        evenOdd(r.existingRows, false).every((x: any) => x.posted_at === KNOWN_POSTED) && evenOdd(r.bodies('update'), false).every((b: any) => !('posted_at' in b)));
+      check(`${sc.name}: existing undated rows keep the known date (no payload names posted_at for them)`,
+        evenOdd(r.existingRows, false).every((x: any) => x.posted_at === KNOWN_POSTED) &&
+          evenOdd(r.bodies('upsert'), false).every((b: any) => !('posted_at' in b)));
       check(`${sc.name}: new dated rows get the source date, new undated rows explicit null`,
         r.inserted.length === 20 && evenOdd(r.inserted, true).every((x: any) => x.posted_at === DATED_ISO) && evenOdd(r.inserted, false).every((x: any) => x.posted_at === null));
       check(`${sc.name}: new rows get discovered_at only when the column exists`,

@@ -1187,7 +1187,8 @@ export async function updateExistingJobs(
         continue;
       }
 
-      // The group failed twice. Keep the old behaviour as the safety net: one update per row, one attempt each.
+      // The group failed twice. Fall back to the old behaviour as the safety net: one update per row, and a row
+      // that fails is retried once before it counts as a failed job.
       noteError(groupErr);
       for (const row of group) {
         const doUpdate = () =>
@@ -1200,7 +1201,11 @@ export async function updateExistingJobs(
               status: 'active',
             })
             .eq('id', row.id);
-        const { error: rowErr } = await doUpdate();
+        let { error: rowErr } = await doUpdate();
+        if (rowErr) {
+          await new Promise((r) => setTimeout(r, retryDelayMs));
+          ({ error: rowErr } = await doUpdate());
+        }
         if (rowErr) {
           stats.failed++;
           noteError(rowErr);
@@ -1218,7 +1223,7 @@ export async function updateExistingJobs(
       const { error: descErr } = (await supabase
         .from('job_descriptions')
         .upsert(Array.from(byJobId.values()), { onConflict: 'job_id' })) ?? { error: null };
-      if (descErr) console.warn(`   \u26a0\ufe0f job_descriptions batch upsert failed (non-fatal): ${descErr.message || descErr}`);
+      if (descErr) console.warn(`   ⚠️ job_descriptions batch upsert failed (non-fatal): ${descErr.message || descErr}`);
     }
   }
   return firstError;
