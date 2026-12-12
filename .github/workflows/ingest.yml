@@ -237,7 +237,9 @@ jobs:
           # AI enrichment (Groq). One secret holds the keys, comma-separated: src/lib/ai/groqKeyPool.ts splits it,
           # trims, dedupes, and falls back to the single GROQ_API_KEY when the list is empty. The pool never logs a
           # key, only its index, because GitHub masks the whole secret value and not each key inside the list.
-          # Nothing reads these yet: the enrichment that uses the pool lands as its own change.
+          # Read by scripts/ingest.ts when INGEST_AI_ENRICHMENT_ENABLED is on: only rows the rules left without a
+          # category are sent, and the run summary states the rules-only count. Flag off (the default) = no model
+          # call at all.
           GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |

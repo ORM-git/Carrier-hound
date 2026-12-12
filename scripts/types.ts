@@ -1,3 +1,4 @@
+import type { AiEnrichmentSummary } from '../src/lib/ingest/aiEnrichment';
 export type SourceType =
   | 'greenhouse'
   | 'lever'
@@ -130,6 +131,8 @@ export interface IngestionRunSummary {
     markedExpired: number;
     permanentlyDeleted: number;
   };
+  /** Ingest-side AI enrichment (category only): rows the model covered, rows left on rules, and why it stopped. */
+  aiEnrichment?: AiEnrichmentSummary;
   /** Company-logo contract: companies handed to the repair loop this run and current coverage counts. */
   logos?: { companiesSeen: number; enqueued: number | null; status: string; affectedIds: string[]; coverage: Record<string, number> | null };
 }
