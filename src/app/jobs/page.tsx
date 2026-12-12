@@ -33,6 +33,7 @@ import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView
 import ProUpgradeScreen from "@/components/billing/ProUpgradeScreen";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
 import { formatJobType } from "@/lib/jobs/formatJobType";
+import { inferJobLevel } from "@/lib/jobs/jobLevel";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
 import { matchCountryWithStrictFallback } from "@/lib/countries";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
@@ -160,14 +161,6 @@ function trackedAppToLiveJob(app: TrackedApplication, fullJob?: LiveJob): LiveJo
     remoteScope: undefined,
     remoteEligibility: undefined,
   };
-}
-
-function inferJobLevel(title: string): string {
-  const t = (title || "").toLowerCase();
-  if (t.includes("staff") || t.includes("principal") || t.includes("lead")) return "Staff / Lead";
-  if (t.includes("senior") || t.includes("sr.")) return "Senior Level";
-  if (t.includes("junior") || t.includes("entry") || t.includes("associate")) return "Entry Level";
-  return "";
 }
 
 function isPostedUnder24Hours(dateStr?: string): boolean {

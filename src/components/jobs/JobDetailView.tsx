@@ -15,6 +15,7 @@ import React, { useMemo, useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { LiveJob, isEarlyApplicant } from "@/lib/jobs/service";
 import { formatJobType } from "@/lib/jobs/formatJobType";
+import { inferJobLevel } from "@/lib/jobs/jobLevel";
 import { CandidateProfile } from "@/lib/resume/types";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, toFitInput } from "@/lib/matcher/scoring";
 import { barsHaveEvidence } from "@/lib/matcher/prefPartsEvidence";
@@ -88,15 +89,6 @@ export function formatRelativeTime(dateStr?: string | null): string {
   // One renderer, and the future clamp with it: a posted_at in the future used to render as
   // "Just now" here too (owner report 9 Dec). The detail page still shows the employer's posted date.
   return postedAgeLabel(dateStr);
-}
-
-function inferJobLevel(title: string): string {
-  const t = (title || "").toLowerCase();
-  if (t.includes("staff") || t.includes("principal") || t.includes("lead")) return "Staff / Lead";
-  if (t.includes("senior") || t.includes("sr.")) return "Senior Level";
-  if (t.includes("junior") || t.includes("entry") || t.includes("associate")) return "Entry Level";
-  if (t.includes("intern")) return "Internship";
-  return "Mid-Senior Level";
 }
 
 interface JobDetailViewProps {
