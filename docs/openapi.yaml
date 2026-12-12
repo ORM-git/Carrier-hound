@@ -673,6 +673,14 @@ paths:
         "400": { description: Invalid parameters }
         "401": { description: Unauthorized }
   /api/onboarding/linkedin:
+    get:
+      tags: [account]
+      summary: Read back the saved LinkedIn profile URL
+      description: Returns the value the POST saved. Answers null when nothing is stored or when the stored value is not a linkedin.com /in/<handle> URL, so a surface cannot render a broken one. no-store.
+      responses:
+        "200": { description: "Stored LinkedIn URL, or null. Body: ok, linkedinUrl" }
+        "401": { description: Unauthorized }
+        "503": { description: Feature coming soon or service unavailable }
     post:
       tags: [account]
       summary: Validate and save LinkedIn profile URL

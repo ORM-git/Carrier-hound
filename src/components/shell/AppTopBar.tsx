@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Search, Menu, X, LogOut, Settings, User as UserIcon, ChevronDown } from "lucide-react";
 import BrandIcon from "@/components/BrandIcon";
-import { NAV_ITEMS } from "./AppIconRail";
+import { NAV_ITEMS, NO_PREFETCH_HREFS } from "./AppIconRail";
 import { signOutUser } from "@/lib/auth/session";
 import type { User } from "@supabase/supabase-js";
 
@@ -184,14 +184,14 @@ export default function AppTopBar({
               becomes the compact tabs row, which hides that cluster below sm and left guests with no way in. */}
           {!user && (
             <>
-              <Link
+              <Link prefetch={false}
                 href="/login"
                 data-testid="app-mobile-guest-login"
                 className="inline-flex items-center justify-center h-9 px-3 rounded-full text-[13px] font-medium text-[#0F172A] hover:bg-[#F1F5F9] transition-colors min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
               >
                 Log in
               </Link>
-              <Link
+              <Link prefetch={false}
                 href="/signup"
                 data-testid="app-mobile-guest-signup"
                 className="inline-flex items-center justify-center h-9 px-3.5 rounded-full text-[13px] font-medium bg-[#2563EB] text-white hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-colors min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
@@ -357,7 +357,7 @@ export default function AppTopBar({
             <div className={`${mobileHide} items-center gap-2.5 sm:gap-3 shrink-0`}>
               {/* Promo pill matching signed-in reference */}
               {isPro === false && (
-                <Link
+                <Link prefetch={false}
                   href="/pricing"
                   aria-label="Upgrade to Pro"
                   className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 text-xs font-bold text-[#1E3A8A] hover:border-blue-300 transition-colors shadow-2xs shrink-0"
@@ -472,13 +472,13 @@ export default function AppTopBar({
               )}
 
               {/* Guest Action Buttons: Log in + Get started */}
-              <Link
+              <Link prefetch={false}
                 href="/login"
                 className="inline-flex items-center justify-center h-9 px-3.5 sm:px-4 rounded-full text-[13px] font-medium text-[#0F172A] hover:bg-[#F1F5F9] transition-all duration-200 min-h-[44px] sm:min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
               >
                 Log in
               </Link>
-              <Link
+              <Link prefetch={false}
                 href="/signup"
                 className="inline-flex items-center justify-center h-9 px-4 sm:px-5 rounded-full text-[13px] font-medium bg-[#2563EB] text-white hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-all duration-200 min-h-[44px] sm:min-h-[36px] shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
               >
@@ -579,6 +579,7 @@ export default function AppTopBar({
                 <Link
                   key={item.id}
                   href={item.href}
+                  prefetch={NO_PREFETCH_HREFS.has(item.href) ? false : undefined}
                   onClick={() => setDrawerOpen(false)}
                   aria-current={active ? "page" : undefined}
                   className={`flex items-center gap-3 px-3 py-2 min-h-[44px] rounded-xl text-[14px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
@@ -644,14 +645,14 @@ export default function AppTopBar({
             </>
           ) : (
             <div className="space-y-2">
-              <Link
+              <Link prefetch={false}
                 href="/login"
                 onClick={() => setDrawerOpen(false)}
                 className="w-full min-h-[44px] rounded-full border border-[#CBD5E1] text-[#0F172A] hover:bg-[#F1F5F9] flex items-center justify-center font-medium text-[14px] transition-colors"
               >
                 Log in
               </Link>
-              <Link
+              <Link prefetch={false}
                 href="/signup"
                 onClick={() => setDrawerOpen(false)}
                 className="w-full min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white flex items-center justify-center font-medium text-[14px] shadow-sm transition-colors"

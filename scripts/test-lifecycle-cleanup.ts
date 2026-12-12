@@ -122,6 +122,13 @@ export const SCANNER_HEURISTICS: readonly string[] = [
  */
 export const LIFECYCLE_ALLOWLIST: LifecycleAllowlistEntry[] = [
   {
+    file: "src/lib/monitoring/sentryClient.ts",
+    kind: "timeout",
+    snippetMatch: "window.setTimeout(cb, ms)",
+    reason:
+      "armTimeout returns the canceller that clearTimeout()s this handle, and scheduleSentryClientLoad stores it in cancelPending, which runs on the first interaction or on fire. One-shot scheduler, so no timer outlives its purpose; the scanner pairs clears by same-scope AST text and does not follow a returned closure.",
+  },
+  {
     file: "src/lib/billing/subscription.ts",
     kind: "eventListener",
     snippetMatch: "window.addEventListener",

@@ -23,7 +23,7 @@ vi.mock("@/lib/ai/serviceHandler", () => ({
     },
   }),
 }));
-vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
+vi.mock("@/lib/monitoring/sentryServerReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
 vi.mock("@/lib/analytics/internalUsers.server", () => ({ isInternalEmail: async () => m.isInternal }));
 
 import { GET } from "../route";

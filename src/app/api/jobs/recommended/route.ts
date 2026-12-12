@@ -53,7 +53,7 @@ import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContin
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
-import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { applyCategoryFallback, categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
 
@@ -84,6 +84,8 @@ const CHEAP_READ_MS = 2000;
 const TIER_QUERY_CONCURRENCY = 3;
 /** Row 73 ranked-list TTL; matches the existing 5-minute in-process pool cache in jobs/service.ts. */
 const RANKED_LIST_TTL_SECONDS = 300;
+/** Room left under the request ceiling for formatting the page and writing the response. */
+const RESPONSE_ASSEMBLY_MARGIN_MS = 300;
 
 function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -105,8 +107,12 @@ function sanitizeSearchQuery(input: string): string {
  * - Detail, company, and apply stay Pro only; salary shows for every signed-in user.
  * - Fallback when a user has no answers: latest jobs.
  */
-async function getHandler(req: Request, timing: ReturnType<typeof recommendationTiming>) {
+async function getHandler(req: Request, timing: ReturnType<typeof recommendationTiming>, deadlineMs: number) {
   let responseStatus = 500;
+  // The request's one wall-clock ceiling, from the deadline the wrapper in GET enforces. Every stage below takes
+  // whichever deadline is sooner - its own budget or the room left under this ceiling - so the stages cannot add up
+  // past the answer the reader waits for. The margin covers formatting and assembling the response.
+  const responseDeadline = Date.now() + deadlineMs - RESPONSE_ASSEMBLY_MARGIN_MS;
   const respond = (body: any, init?: ResponseInit) => {
     responseStatus = init?.status ?? 200;
     const response = NextResponse.json(body, init);
@@ -464,46 +470,20 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // 1. Category hard filter
     if (filters.category && filters.category !== "all") {
       const c = resolveCategoryParam(sanitizeSearchQuery(filters.category)).key;
-      if (c === "trending") {
-        query = query.in("category", ["ai", "engineering", "devops"]);
-      } else if (c === "tech") {
-        query = query.in("category", ["engineering", "devops", "ai", "software"]);
-      } else if (c === "ai" || c === "ai-ml" || c === "ai-machine-learning" || c === "machine-learning") {
-        query = query.or("category.eq.ai,category.eq.ai-ml,title.ilike.%machine learning%,title.ilike.%deep learning%,title.ilike.%llm%,title.ilike.%nlp%,title.imatch.\\yAI\\y,title.ilike.ai %,title.ilike.% ai %,title.ilike.% ai,title.ilike.ai");
-      } else if (c === "data" || c === "data-analytics" || c === "data-science") {
-        query = query.or("category.eq.data,category.eq.data-analytics,title.ilike.%data %,title.ilike.%analytics%,title.ilike.%database%");
-      } else if (c === "engineering" || c === "software") {
-        query = query.in("category", ["engineering", "software"]);
+      const categorySpec = categoryFilterSpec(c);
+      if (categorySpec) {
+        // One definition, shared with the catalog that counts this chip (categoryTitleFallback.categoryFilterSpec):
+        // the stored category values it selects, then the whole-word title terms that also belong to it. The count
+        // and the page cannot drift, because neither has a list of its own.
+        query = categorySpec.terms.length
+          ? query.or(categoryFilterOrClause(categorySpec))
+          : query.in("category", categorySpec.categories);
       } else if (c === "internships") {
         query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
       } else if (c === "remote") {
         query = query.eq("remote", true);
       } else if (c === "fresher") {
         query = query.or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship");
-      } else if (c === "operations") {
-        query = query.or("category.eq.operations,title.ilike.%operation%,title.ilike.%ops%");
-      } else if (c === "cyber-security") {
-        query = query.or("category.eq.cyber-security,title.ilike.%security%,title.ilike.%cyber%");
-      } else if (c === "customer-support") {
-        query = query.or("category.eq.customer-support,title.ilike.%support%,title.ilike.%customer%,title.ilike.%success%");
-      } else if (c === "legal") {
-        query = query.or("category.eq.legal,title.ilike.%legal%,title.ilike.%compliance%");
-      } else if (c === "healthcare") {
-        query = query.or("category.eq.healthcare,title.ilike.%health%,title.ilike.%clinical%");
-      } else if (c === "education") {
-        query = applyCategoryFallback(query, "education");
-      } else if (c === "logistics") {
-        query = applyCategoryFallback(query, "logistics");
-      } else if (c === "construction-trades") {
-        query = applyCategoryFallback(query, "construction-trades");
-      } else if (c === "hospitality") {
-        query = applyCategoryFallback(query, "hospitality");
-      } else if (c === "retail") {
-        query = applyCategoryFallback(query, "retail");
-      } else if (TERM_LIST_CATEGORY_SLUGS.has(c)) {
-        // Owner, 11 Dec: a live chip with no branch used to fall to the raw substring below ("Christian" was hr,
-        // "production" was product). Exact category value, or a whole-word term from the shared list.
-        query = applyCategoryFallback(query, c);
       } else if (c === "other") {
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
@@ -768,7 +748,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           userId: signedInUserId, profileVersion: fnv1aHex(JSON.stringify(answers)), filters, poolVersion: rankingPoolVersion,
           scoreRevision: `${MATCH_SCORE_VERSION}.${isPro ? "p" : "f"}`, salaryAudience: isPro ? "pro" : "free",
         };
-        const decoded = decodeRankedListValue(await getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }).get(buildRankedListKey(cacheKeyInput)));
+        // Bounded by the request ceiling too: a Redis read with no timeout is the same class of stall as a query
+        // with no timeout, and this one runs before the pool, so nothing else would cut it off.
+        const cachedRaw = await settleWithin(
+          getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }).get(buildRankedListKey(cacheKeyInput)),
+          Math.max(200, responseDeadline - Date.now()),
+          null
+        );
+        const decoded = decodeRankedListValue(cachedRaw);
         if (decoded.state === "present" && valueMatchesKey(cacheKeyInput, decoded.value!).state === "present"
           && entryFreshness({ computedAt: decoded.value!.scoredAt, ttlSeconds: decoded.value!.ttlSeconds }, new Date().toISOString()).state === "present") {
           cachedIds = decoded.value!.jobIds;
@@ -844,17 +831,27 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // budget left; a strict pool at/over this also skips tier widening entirely.
     const DESCRIPTION_SEARCH_BUDGET_MS = 3500;
     const STRICT_SLOW_MS = Math.min(4000, Math.floor(TIER_BUDGET_MS / 2));
-    const queryDeadline = Date.now() + TOTAL_QUERY_BUDGET_MS;
-    // Tiers stop here; the remainder belongs to the windowed last resort.
-    const tierDeadline = Date.now() + TIER_BUDGET_MS;
+    // The last resort before an empty page gets its own small budget: the pool budget is already spent by the time
+    // it runs, so it cannot borrow from a deadline that has passed.
+    const CHEAP_FALLBACK_BUDGET_MS = Math.min(2500, Math.max(800, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)));
+    // A ceiling only ever shortens a stage that still has room to run. When less than a stage's own floor is left,
+    // the stage keeps its own budget: the wrapper's expiry path answers that request, and turning the wait into an
+    // instant timeout would race it to a 503 instead of the page of real cards it serves.
+    const cappedBy = (ownDeadline: number, reserveMs = 0) => {
+      const ceiling = responseDeadline - reserveMs;
+      return ceiling - Date.now() >= CONTINUATION_QUERY_FLOOR_MS ? Math.min(ownDeadline, ceiling) : ownDeadline;
+    };
+    // Both pool deadlines are capped by the request ceiling as well as by their own budget. Whichever is sooner wins,
+    // so a stage cannot spend time the reader's deadline has already used up - and the cheap read keeps its slice
+    // under the ceiling instead of being starved by a pool that used all of it.
+    const queryDeadline = cappedBy(Date.now() + TOTAL_QUERY_BUDGET_MS, CHEAP_FALLBACK_BUDGET_MS);
+    // Tiers stop here; the remainder belongs to the windowed last resort, then to the cheap read.
+    const tierDeadline = cappedBy(Date.now() + TIER_BUDGET_MS);
     const serverTiming: string[] = [];
     let poolDegraded = false;
     // Owner, 11 Dec: which path served the rows, or null for a healthy answer. This is the value the response
     // repeats in `degraded` and in x-cm-degraded, so how often each fallback runs is measurable from logs.
     let degradedReason: string | null = null;
-    // The last resort before an empty page gets its own small budget: the pool budget is already spent by the time
-    // it runs, so it cannot borrow from a deadline that has passed.
-    const CHEAP_FALLBACK_BUDGET_MS = Math.min(2500, Math.max(800, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)));
     // Owner, 11 Dec: a request that lost the pool race still has to put cards on the page. This is the cheapest
     // query this route can make: the same visibility/active predicate, the category's own rows (never a title
     // ILIKE, which is what runs long), newest first, one page, no fan-out, no ranking inputs. It is a plain
@@ -957,7 +954,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         log.warn("Recommended pool and windowed pool both exceeded the budget; serving the cheap recent read", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized, windowDays: FALLBACK_WINDOW_DAYS });
         poolDegraded = true;
         const cheapStart = Date.now();
-        const cheapOutcome = await withQueryBudget(buildCheapRecentQuery(true), undefined, Date.now() + CHEAP_FALLBACK_BUDGET_MS);
+        const cheapOutcome = await withQueryBudget(buildCheapRecentQuery(true), undefined, cappedBy(Date.now() + CHEAP_FALLBACK_BUDGET_MS));
         const cheap = cheapOutcome.kind === "ok" && !cheapOutcome.result?.error && Array.isArray(cheapOutcome.result?.data)
           ? cheapOutcome.result.data
           : [];
@@ -1022,7 +1019,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let cappedJobs = dbPaging ? dbPageRows : cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
 
     // Guest cache miss above: freeze this request's composed order for follow-up pages.
-    if (guestCacheKey && !cachedIds) {
+    // Never a degraded answer: a slow request that served one cheap row used to be frozen here for the whole TTL, so
+    // the next request read that single row back and the slug appeared to answer differently seconds apart (QA, 12 Dec:
+    // ai answered 1 row and then 25). Length is deliberately not part of the test. A narrow filter really does have
+    // three matches, and refusing to cache it meant every repeat went back to a pool query for the same three rows.
+    const cacheableList = !degradedReason;
+    if (guestCacheKey && !cachedIds && cacheableList) {
       await createGuestRankedListStore({
         redis: getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }),
       }).set(guestCacheKey, cappedJobs.map((j: any) => j.id));
@@ -1165,7 +1167,6 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // (no empty trailing page): take = rows this page needs from the tail (0 when the page ends exactly at the pool end).
       // Owner, 11 Dec: the tail is the browser's tail, served here instead - same 200-card budget, and a cursor that
       // survives across pages so page 3 continues the walk instead of re-reading from the pool's last row.
-      const tailServed = Math.max(0, from - matched);
       // The tail advances by OFFSET within itself (tailFrom), anchored at the pool's last row. It deliberately does
       // NOT take a cursor yet: advancing the anchor and the offset together would skip a page of rows. The keyset
       // version is parked in /downloads/keyset-paging-state.md.
@@ -1234,14 +1235,19 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Row 73 miss: store the ranked id order (fail-open; the no-op adapter stores nothing).
     // A list filled by the underfill rule is not stored: the ranked-list cache holds matched ids only, so a repeat
     // request would lose the filled rows and differ from the first response.
-    if (cacheKeyInput && !cachedIds && !underfillFilled) {
+    if (cacheKeyInput && !cachedIds && !underfillFilled && cacheableList) {
       try {
         const value = encodeRankedListValue({
           contractVersion: RANKED_LIST_CONTRACT, jobIds: cappedJobs.map((j: any) => j.id), scoredAt: new Date(scoredAt).toISOString(), ttlSeconds: RANKED_LIST_TTL_SECONDS,
           revisions: { profileVersion: cacheKeyInput.profileVersion, filterSignature: filterSignature(cacheKeyInput.filters), poolVersion: cacheKeyInput.poolVersion, scoreRevision: cacheKeyInput.scoreRevision, salaryAudience: cacheKeyInput.salaryAudience },
         });
-        await getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) })
-          .set(buildRankedListKey(cacheKeyInput), value, { exSeconds: RANKED_LIST_TTL_SECONDS });
+        // A cache write is not worth a late page: it gets only what is left of the answer window.
+        await settleWithin(
+          getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) })
+            .set(buildRankedListKey(cacheKeyInput), value, { exSeconds: RANKED_LIST_TTL_SECONDS }),
+          Math.max(200, responseDeadline - Date.now()),
+          null
+        );
       } catch (cacheErr: any) {
         log.warn("Ranked-list cache write skipped", { error: cacheErr?.message || cacheErr });
       }
@@ -1251,10 +1257,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Tail rows are excluded: they carry their own columns already (see tailPageRows above).
     const pageRowsForHydration = tailPageRows.length > 0 ? paginatedJobs.slice(0, paginatedJobs.length - tailPageRows.length) : paginatedJobs;
     if (isPro && hasServiceKey && pageRowsForHydration.length > 0) {
+      const hydrateStart = Date.now();
       timing.begin("hydrate");
       // One deadline for the whole hydration, not one per call: hydrateProPage may ask more than once (the page,
-      // then refills), and a stalled database must not get a fresh budget for each ask.
-      const hydrateDeadline = Date.now() + HYDRATE_BUDGET_MS;
+      // then refills), and a stalled database must not get a fresh budget for each ask. The request ceiling is the
+      // last word: hydration is decoration on rows already in hand, so it gets whatever is left of the answer window
+      // and the page goes out unhydrated rather than late.
+      const hydrateDeadline = cappedBy(Date.now() + HYDRATE_BUDGET_MS);
       const hydrate = async (ids: string[]) => {
         const outcome = await withQueryBudget(
           supabaseAdmin
@@ -1297,8 +1306,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         log.warn("Pro hydration failed or missed its budget; serving the page unhydrated", {
           error: detailError?.message || String(detailError),
           budgetMs: HYDRATE_BUDGET_MS,
+          remainingMs: Math.max(0, responseDeadline - Date.now()),
         });
       }
+      // Always emitted, whichever way hydration went: without it the hydration slice can only be inferred as
+      // total minus strict minus tier, and that residual also holds the pre-pool reads and formatting.
+      serverTiming.push(`hydrate;dur=${Date.now() - hydrateStart}`);
     }
 
     timing.rows("rankedRows", cappedJobs.length);
@@ -1602,7 +1615,7 @@ export async function GET(req: Request) {
         // The race resolves with which side won; the fallback is async, so it runs after the race rather than
         // inside onExpire (which must return the same type the handler does).
         return withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired"; elapsedMs: number }>(
-          async () => ({ kind: "handler", res: await getHandler(req, timing) }),
+          async () => ({ kind: "handler", res: await getHandler(req, timing, deadlineMs) }),
           deadlineMs,
           (elapsedMs) => ({ kind: "expired", elapsedMs }),
         ).then((outcome) => outcome.kind === "handler"
