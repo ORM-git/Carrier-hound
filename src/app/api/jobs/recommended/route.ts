@@ -6,7 +6,7 @@ import { RECOMMENDED_DEADLINE_ENV, resolveResponseDeadlineMs, withResponseDeadli
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
-import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
@@ -389,14 +389,32 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const explicitCategory = Boolean(strictFilters.category && strictFilters.category !== "all");
 
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote") => {
-    const relationRpc = excludedSkillKeys.length > 0 || industryActive;
+    // Industry include/exclude used to run as jobs_matching_industry_filter(...), a plpgsql set-returning function over
+    // jobs LEFT JOIN companies. The ORDER BY was applied to the function's output, so no index could supply the feed
+    // order and every filtered page scanned and sorted the whole active corpus: measured live 12 Dec at 8.4s for an
+    // exclusion against a 3s budget, and flat whether one category or four were excluded (the scan, not the values).
+    // The filter is now part of the same query as the ORDER BY: an inner embed for include, a left embed with a
+    // null-or-not-in predicate for exclude, so the planner can walk the feed index and stop at the LIMIT.
+    const industryEmbed = industryActive
+      ? industryInclude.length > 0
+        ? "companies!inner(category)"
+        : "companies!left(category)"
+      : "";
+    const relationRpc = excludedSkillKeys.length > 0;
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
-      : industryActive
-        ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
-        : supabaseAdmin.from(targetTable))
-      .select(selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
+      : supabaseAdmin.from(targetTable))
+      .select(industryActive ? `${selectCols}, ${industryEmbed}` : selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
+
+    // The industry predicate itself. Include narrows to the embedded rows; exclude keeps a job whose company has no
+    // category (NULL) as well as one outside the list, which is the same rule the function encoded.
+    if (industryInclude.length > 0) {
+      query = query.in("companies.category", industryInclude);
+    }
+    if (industryExclude.length > 0) {
+      query = query.or(`companies.category.is.null,companies.category.not.in.(${industryExclude.join(",")})`);
+    }
 
     if (hasServiceKey) {
       query = query.eq("is_active", true);
