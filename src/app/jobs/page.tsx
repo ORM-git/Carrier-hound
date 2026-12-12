@@ -2822,6 +2822,7 @@ function JobsPageInner() {
                   onResetAll={handleResetFilters}
                   activeCount={activeFiltersCount}
                   triggerRef={allFiltersTriggerRef}
+                  savedFallback={{ countryCode: queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || "") }}
                   yearsControl={{
                     ready: yearsFilterReady === true,
                     // Both feeds apply required years: the search route calls applyRequiredYears on the same
