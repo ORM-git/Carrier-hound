@@ -183,6 +183,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
 
     // Check optional Pro entitlement and user preferences via Bearer token
     let isPro = false;
+    let entitlementUnknown = false;
     let isSignedIn = false;
     let signedInUserId: string | null = null;
     let dbAnswers: OnboardingAnswers = {};
@@ -255,6 +256,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           ]);
           // Unknown is not Free. When both reads failed the page keeps its own entitlement answer (the client already
           // resolved one) and the rows stay unscored, rather than being reported as a Free verdict.
+          entitlementUnknown = entitlement === null;
           isPro = entitlement ? Boolean(entitlement.isPro) : false;
           displayAnswers = loadedDisplayAnswers;
           const prefs = prefsResult.data;
@@ -1472,6 +1474,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             : formattedJobs.length >= pageSize,
       personalized: isPersonalized || hasResume,
       isPro,
+      // Unknown entitlement is its own state, not a Free verdict (owner, 12 Dec): both reads failed, so the rows are
+      // unscored and the client says so in one line rather than offering a Free "add a resume" prompt to a Pro reader.
+      ...(entitlementUnknown ? { entitlementUnknown: true } : {}),
       page,
       pageSize,
       // Same windowed signal the search route emits (#1571): windowed + windowDays, one vocabulary for both routes.
