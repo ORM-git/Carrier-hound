@@ -17,13 +17,21 @@
 /** "truthy_words": true, 1, yes or on, case-insensitive after trim (AI_GLOBAL_DISABLE). */
 /** "strict_one": only the exact string "1" (CM_EXCLUDED_SKILLS_RPC, CM_PREFERRED_SKILLS_RANKING). */
 /** "one_or_true": exactly "1" or "true" (the AI streaming flags). */
-export type FlagRule = "strict_true" | "truthy_words" | "strict_one" | "one_or_true";
+/** "off_set": ON unless the value is one of false / 0 / off / no / disabled (an emergency kill switch, not a switch-on). */
+export type FlagRule = "strict_true" | "truthy_words" | "strict_one" | "one_or_true" | "off_set";
+
+/** The values that turn an "off_set" flag off. Must stay in step with TIER_CONTINUATION_OFF in lib/jobs/feedLadder.ts. */
+export const OFF_SET_WORDS: readonly string[] = ["false", "0", "off", "no", "disabled"];
 
 export interface FlagDefinition {
   envVar: string;
   rule: FlagRule;
-  /** Value when the variable is unset. Always false today. */
-  defaultEnabled: false;
+  /**
+   * Value when the variable is unset. False for every flag except the ones whose shipped behaviour is ON and whose
+   * variable exists only to switch them off; those say so here, and scripts/test-flags-registry.ts keeps a list of
+   * them so a new on-by-default flag cannot slip in unnoticed.
+   */
+  defaultEnabled: boolean;
   /** Where the flag is read. Public flags are inlined at build time. */
   scope: "server" | "public-build";
   description: string;
@@ -117,8 +125,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/ai/stream asks the provider for a streamed completion and assembles it server-side before sanitizing." },
   { envVar: "SHARED_RANKING_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Row 73: shared ranked-list cache on /api/jobs/recommended for signed-in users; needs RANKING_POOL_VERSION and is skipped while either continuation flag is on." },
-  { envVar: "TIER_CONTINUATION_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "/api/jobs/recommended widens through later tiers when the first pool runs short." },
+  { envVar: "TIER_CONTINUATION_ENABLED", rule: "off_set", defaultEnabled: true, scope: "server",
+    description: "The feed ladder: /api/jobs/recommended widens through later tiers when the first pool runs short, and says which rung it relaxed. ON by default (owner, 11 Dec). To turn it OFF, set TIER_CONTINUATION_ENABLED to false, 0, off, no or disabled; unset or any other value means on." },
   { envVar: "CONTINUATION_POOL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended builds a continuation pool when no cached ids exist." },
   { envVar: "CM_EXCLUDED_SKILLS_RPC", rule: "strict_one", defaultEnabled: false, scope: "server",
@@ -156,6 +164,7 @@ export function isFlagEnabled(
   const raw = env[envVar];
   if (typeof raw !== "string") return def.defaultEnabled;
   if (def.rule === "strict_true") return raw === "true";
+  if (def.rule === "off_set") return !OFF_SET_WORDS.includes(raw.trim().toLowerCase());
   if (def.rule === "strict_one") return raw === "1";
   if (def.rule === "one_or_true") return raw === "1" || raw === "true";
   const v = raw.trim().toLowerCase();

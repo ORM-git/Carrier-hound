@@ -58,7 +58,17 @@ const stale = FLAGS.filter((f) => !allText.includes(f.envVar)).map((f) => f.envV
 check("every registered flag is still referenced in the code" + (stale.length ? ` (stale: ${stale.join(", ")})` : ""), stale.length === 0);
 
 check("no duplicate env var names", registered.size === FLAGS.length);
-check("every default is off (current behavior)", FLAGS.every((f) => f.defaultEnabled === false));
+// Defaults are off unless a flag's shipped behaviour is ON and its variable exists only to switch it off. Those are
+// listed here by name, so a new on-by-default flag has to be argued for rather than slipping in with the rest.
+const ON_BY_DEFAULT = ["TIER_CONTINUATION_ENABLED"];
+check(
+  "every default is off, except the documented kill-switch flags",
+  FLAGS.every((f) => (f.defaultEnabled === false) !== ON_BY_DEFAULT.includes(f.envVar))
+);
+check(
+  "an on-by-default flag is registered as an off_set kill switch",
+  FLAGS.filter((f) => f.defaultEnabled).every((f) => f.rule === "off_set")
+);
 check("every entry has a description", FLAGS.every((f) => f.description.trim().length > 0));
 check("billing flag is registered, public, strict and off by default",
   getFlagDefinition("NEXT_PUBLIC_BILLING_ENABLED")?.rule === "strict_true" && isFlagEnabled("NEXT_PUBLIC_BILLING_ENABLED", {}) === false);
