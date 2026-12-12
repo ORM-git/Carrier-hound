@@ -374,23 +374,22 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                   </div>
                                 </div>
                               ) : (
-                                <Link
-                                  href="/resume"
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] border border-emerald-950/40 text-center p-3 transition-all duration-200 group/cta space-y-2.5 self-stretch my-0.5 mr-0.5 focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 text-white min-h-[196px] flex flex-col items-center justify-between"
-                                >
-                                  <div className="flex flex-col items-center justify-center flex-1 w-full space-y-2">
-                                    <div className="w-11 h-11 rounded-full bg-blue-500/10 border border-blue-400/30 flex items-center justify-center transition-colors">
-                                      <Sparkles className="w-5 h-5 text-blue-400" />
-                                    </div>
-                                    <span className="text-xs font-bold text-white uppercase tracking-wider">
-                                      Match Score
-                                    </span>
-                                    <span className="text-[11px] text-slate-300 group-hover/cta:text-blue-300 transition-colors leading-tight px-1">
-                                      Scored on your preferences.
-                                    </span>
-                                  </div>
-                                </Link>
+                                /* Bug 25: with no score the desktop column rendered a dark panel that read as an
+                                   empty box - no score, no lock, nothing that looked clickable - while the 390px
+                                   layout showed a "+Score" pill for the same state. Desktop now shows the same
+                                   pill in the same column, so both layouts say the same thing. */
+                                <div className="w-[164px] sm:w-44 shrink-0 flex items-start justify-center pt-3">
+                                  <Link
+                                    href="/resume"
+                                    onClick={(e) => e.stopPropagation()}
+                                    data-testid="desktop-card-score-cta"
+                                    title="Fit Match: Upload resume"
+                                    aria-label="Fit Match: upload a resume to see your score"
+                                    className="h-[30px] px-3 rounded-full border border-blue-500/30 bg-blue-500/10 flex items-center justify-center text-[11px] font-bold text-blue-600 hover:bg-blue-500/20 transition focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1"
+                                  >
+                                    +Score
+                                  </Link>
+                                </div>
                               )}
                             </div>
 
