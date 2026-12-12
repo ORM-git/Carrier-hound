@@ -34,6 +34,21 @@ describe("resolveCity: the evidence order and the honest null", () => {
     expect(metroOf("gurugram")).toBe("delhi-ncr");
   });
 
+  it("does not read a metro qualifier as a second city - the shape most Indian location strings take", () => {
+    // QA, 12 Dec: "Gurugram, Delhi NCR" came back multi with no city, so a Gurugram job dropped out of a Gurugram
+    // filter. The word Delhi inside "Delhi NCR" names the region; it is not competing with the city beside it.
+    expect(resolveCity({ ...IN, location: "Gurugram, Delhi NCR" })).toEqual({ city: "gurugram", source: "location", metro: "delhi-ncr", status: "resolved" });
+    expect(resolveCity({ ...IN, location: "Gurgaon, Delhi NCR" }).city).toBe("gurugram");
+    expect(resolveCity({ ...IN, location: "Noida, Delhi NCR" }).city).toBe("noida");
+    expect(resolveCity({ ...IN, location: "Faridabad, Delhi NCR, India" }).city).toBe("faridabad");
+    expect(resolveCity({ ...IN, location: "New Delhi, Delhi NCR" }).city).toBe("delhi");
+    // The qualifier rule must not swallow a genuinely two-city posting.
+    expect(resolveCity({ ...IN, location: "Mumbai / Delhi NCR" })).toEqual({ city: null, source: null, metro: null, status: "multi" });
+    expect(resolveCity({ ...IN, location: "Gurugram, Delhi NCR / Mumbai" }).status).toBe("multi");
+    // And the title path takes the same rule.
+    expect(resolveCity({ ...IN, location: "", title: "Engineer - Gurugram, Delhi NCR" }).city).toBe("gurugram");
+  });
+
   it("refuses to pick one city from a multi-location posting", () => {
     expect(resolveCity({ ...IN, location: "Pune / Bengaluru" })).toEqual({ city: null, source: null, metro: null, status: "multi" });
     expect(resolveCity({ ...IN, location: "Mumbai, Hyderabad, Chennai" }).status).toBe("multi");

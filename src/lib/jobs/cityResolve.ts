@@ -130,6 +130,34 @@ function metroOnly(text: string): string | null {
   return null;
 }
 
+const NCR_METRO_CITIES = new Set(["delhi", "gurugram", "noida", "faridabad", "ghaziabad"]);
+
+/**
+ * City hits where a metro qualifier is not read as a second city.
+ *
+ * "Gurugram, Delhi NCR" is the ordinary shape of an Indian location string, and it used to count two hits -
+ * gurugram, plus delhi from inside "Delhi NCR" - which made it multi-location with no city, so a Gurugram job
+ * dropped out of a Gurugram filter (QA, 12 Dec, on the shipped extractor).
+ *
+ * The rule: when the text carries an NCR qualifier and every city it names is an NCR member, the word "Delhi" in
+ * "Delhi NCR" is naming the region, not competing with the city beside it. "Mumbai / Delhi NCR" is not that case -
+ * Mumbai is outside the metro - so it stays multi-location, which is what it is.
+ */
+/** True when the text names Delhi itself, rather than only the "Delhi NCR" region qualifier. */
+function namesDelhiCity(text: string): boolean {
+  const hay = (text || "").toLowerCase();
+  if (/\bnew\s+delhi\b/.test(hay)) return true;
+  return /\bdelhi\b(?!\s*\/?\s*ncr)/.test(hay);
+}
+
+function citiesInPlace(text: string): string[] {
+  const hits = citiesIn(text);
+  if (hits.length > 1 && hits.includes("delhi") && metroOnly(text) && hits.every((id) => NCR_METRO_CITIES.has(id))) {
+    return hits.filter((id) => id !== "delhi");
+  }
+  return hits;
+}
+
 /**
  * A labelled place phrase in a description: the only way a description is allowed to decide a city.
  * "Location: Pune", "Job location - Gurugram", "the role is based in Bengaluru".
@@ -175,9 +203,9 @@ export function resolveCity(job: CityInput): CityResolution {
 
   // 1. The location field, which is the only field that states the posting place.
   if (location) {
-    const inLocation = citiesIn(location);
+    const inLocation = citiesInPlace(location);
     // "Delhi NCR" names the metro, not Delhi the city: only a city other than Delhi itself makes it specific.
-    if (inLocation.length === 1 && !(inLocation[0] === "delhi" && metroOnly(location))) {
+    if (inLocation.length === 1 && !(inLocation[0] === "delhi" && metroOnly(location) && !namesDelhiCity(location))) {
       const c = cityById(inLocation[0])!;
       return { city: c.id, source: "location", metro: c.metro, status: "resolved" };
     }
@@ -190,7 +218,7 @@ export function resolveCity(job: CityInput): CityResolution {
   }
 
   // 2. The title, same rule.
-  const inTitle = citiesIn(title);
+  const inTitle = citiesInPlace(title);
   if (inTitle.length === 1) {
     const c = cityById(inTitle[0])!;
     return { city: c.id, source: "title", metro: c.metro, status: "resolved" };
