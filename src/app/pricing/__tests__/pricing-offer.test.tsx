@@ -350,6 +350,11 @@ describe("signed-in offer (server API)", () => {
     expect(mockFetch).toHaveBeenCalledWith("/api/billing/offer", expect.objectContaining({ headers: { Authorization: "Bearer tok-1" } }));
     expect(container.querySelector("#cmBar")!.className).toContain("show");
     expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    // A live offer leaves the sheets in the layout: only a spent offer locks them.
+    for (const id of ["cmChoiceSheet", "cmWheelSheet", "cmResultSheet"]) {
+      expect(container.querySelector(`#${id}`)!.hasAttribute("hidden")).toBe(false);
+    }
+    expect(container.querySelector("#cm-offer")!.getAttribute("data-cm-offer-locked")).toBeNull();
     const card = container.querySelector('[data-plan-card="monthly"]')!;
     expect(card.textContent).toContain("40% off applied");
     expect(card.textContent).toContain("then ₹799/month");
@@ -486,6 +491,31 @@ describe("signed-in offer (server API)", () => {
     expect(container.querySelector("#cmResultSheet")!.className).not.toContain("show");
     expect(container.querySelector("#cmBarNote")!.textContent).toContain("has expired");
     expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
+  });
+
+  it("an account with no live offer has no wheel in the layout, and cannot spin one up", async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "expired" }) });
+    await mount();
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    // The bar said "expired" while the wheel stayed laid out underneath it. Both read the same state now.
+    for (const id of ["cmChoiceSheet", "cmWheelSheet", "cmResultSheet"]) {
+      expect(container.querySelector(`#${id}`)!.hasAttribute("hidden")).toBe(true);
+    }
+    expect(container.querySelector("#cm-offer")!.getAttribute("data-cm-offer-locked")).toBe("true");
+    expect(container.querySelector("#cmBar")!.className).toContain("note");
+
+    // A page open from before the state was known must not be able to claim either.
+    (window as any).CareermonkeOffer.open();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.click();
+      vi.advanceTimersByTime(1500);
+      await Promise.resolve();
+    });
+    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmResultSheet")!.className).not.toContain("show");
+    expect(mockFetch.mock.calls.filter((c: any[]) => c[1]?.method === "POST")).toHaveLength(0);
   });
 
   it("buy with an active offer uses the one-time path with offerId, never the subscription path", async () => {
