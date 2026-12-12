@@ -176,10 +176,14 @@ export function shouldPerformUnseenCleanupForRotation(params: RotationGateParams
   }
 
   const fires = Array.from({ length: expected }, (_, shard) => fireLabel(newestByShard.get(shard)));
+  // A couple of warnings is weather; every fire warning is climate. Say which one this is, so a systemic source
+  // problem is not left for the reader to spot in a list of twelve names.
   const warningNote =
-    warnedFires.length > 0
-      ? ` ${warnedFires.length} of them ingested with warnings: ${warnedFires.join(', ')}.`
-      : '';
+    warnedFires.length === 0
+      ? ''
+      : warnedFires.length === expected
+        ? ` Complete, but all ${expected} fires warned - this is systemic, not incidental: ${warnedFires.join(', ')}.`
+        : ` ${warnedFires.length} of them ingested with warnings: ${warnedFires.join(', ')}.`;
   return {
     allowed: true,
     reason: `Complete rotation: ${expected} fires (${fires.join(', ')}) covering shards 0-${expected - 1}, all ingested.${warningNote}`,

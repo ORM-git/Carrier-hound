@@ -405,6 +405,18 @@ async function runTests() {
     'The verdict names the fire that warned'
   );
 
+  const allWarned = rotationRuns.map((r) => ({ ...r, status: 'warning' }));
+  const allWarnedVerdict = shouldPerformUnseenCleanupForRotation({ ...rotationParams, runs: allWarned });
+  assert(allWarnedVerdict.allowed === true, 'A rotation where every fire warned still covers every shard');
+  assert(
+    allWarnedVerdict.reason.includes('systemic') && allWarnedVerdict.reason.includes('all 12 fires warned'),
+    'When every fire warns the verdict calls it systemic instead of listing twelve names and leaving it there'
+  );
+  assert(
+    warnedVerdict.reason.includes('systemic') === false,
+    'A single warning is reported as weather, not as climate'
+  );
+
   const runningRotation = rotationRuns.map((r) => (r.id === 'fire-5' ? { ...r, status: 'running' } : r));
   assert(
     shouldPerformUnseenCleanupForRotation({ ...rotationParams, runs: runningRotation }).allowed === false,
