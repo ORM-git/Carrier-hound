@@ -285,14 +285,34 @@ export async function runJobCleanup(
       expiredJobs = [];
       selectExpiredError = null;
     } else {
-      const fallbackRes = await supabase
-        .from('jobs')
-        .select('id, title, company, source, source_type, last_seen_at')
-        .eq('status', 'active')
-        .lt('last_seen_at', unseenCutoff)
-        .limit(1000);
-      expiredJobs = fallbackRes.data;
-      selectExpiredError = fallbackRes.error;
+      // The legacy path pages too. A cap left here would survive the fix above and look like a working pass that
+      // clears 1,000 rows a day, which is exactly the failure this change exists to remove.
+      const fallbackRows: any[] = [];
+      let fallbackError: any = null;
+      let fallbackPages = 0;
+      let fallbackCeilingHit = false;
+      for (let f = 0; f < CLEANUP_MAX_CANDIDATES_PER_RUN; f += CLEANUP_PAGE_SIZE) {
+        const t = Math.min(f + CLEANUP_PAGE_SIZE, CLEANUP_MAX_CANDIDATES_PER_RUN) - 1;
+        const fb: any = await supabase
+          .from('jobs')
+          .select('id, title, company, source, source_type, last_seen_at')
+          .eq('status', 'active')
+          .lt('last_seen_at', unseenCutoff)
+          .order('id', { ascending: true })
+          .range(f, t);
+        fallbackPages += 1;
+        if (fb?.error) { fallbackError = fb.error; break; }
+        const page = fb?.data || [];
+        fallbackRows.push(...page);
+        if (page.length < CLEANUP_PAGE_SIZE) break;
+        if (f + CLEANUP_PAGE_SIZE >= CLEANUP_MAX_CANDIDATES_PER_RUN) fallbackCeilingHit = true;
+      }
+      expiredJobs = fallbackRows;
+      selectExpiredError = fallbackError;
+      console.log(
+        `   - Legacy fallback candidates: read ${fallbackRows.length} row(s) over ${fallbackPages} page(s)` +
+          (fallbackCeilingHit ? ` - CEILING HIT at ${CLEANUP_MAX_CANDIDATES_PER_RUN}, the rest waits for the next run` : ''),
+      );
     }
   } else {
     expiredJobs = res.data;
