@@ -448,7 +448,6 @@ export default function JobDetailView({
   // All six facts come from src/lib/jobs/jobFacts.ts, the same call the card makes, so the two surfaces cannot
   // drift apart on level, experience, salary or the location/work-model dedup again.
   const facts = jobFacts(job);
-  const showLocation = !canSeeLocation || !facts.locationRepeatsWorkModel;
 
   const companyProfile = job.companyProfile;
   const companyFacts = companyProfile?.facts || {};
@@ -916,38 +915,32 @@ export default function JobDetailView({
             {/* Mobile fact list: one icon row per fact (location, job type, work model, level, salary). Location and salary
                 are listed for everyone; non-Pro sees a blurred placeholder instead of the real value (owner, 5 Dec). Desktop chips/grid match. */}
             <ul data-testid="mobile-job-facts" aria-label="Job details" className="md:hidden flex flex-col gap-2.5">
-              {showLocation && <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+              <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                 <MapPin className="w-4 h-4 text-[#64748B] shrink-0" />
                 {canSeeLocation ? (
                   <span className="truncate">{facts.location}</span>
                 ) : (
                   <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
                 )}
-              </li>}
-              {facts.jobType && (
-                <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
-                  <Briefcase className="w-4 h-4 text-[#64748B] shrink-0" />
-                  <span className="truncate">{facts.jobType}</span>
-                </li>
-              )}
+              </li>
+              <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+                <Briefcase className="w-4 h-4 text-[#64748B] shrink-0" />
+                <span className="truncate">{facts.jobType}</span>
+              </li>
               <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                 <Laptop className="w-4 h-4 text-[#64748B] shrink-0" />
                 <span className="truncate">
                   {facts.workModel}
                 </span>
               </li>
-              {facts.level && (
-                <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
-                  <TrendingUp className="w-4 h-4 text-[#64748B] shrink-0" />
-                  <span className="truncate">{facts.level}</span>
-                </li>
-              )}
-              {facts.experience && (
-                <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
-                  <Calendar className="w-4 h-4 text-[#64748B] shrink-0" />
-                  <span className="truncate">{facts.experience}</span>
-                </li>
-              )}
+              <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+                <TrendingUp className="w-4 h-4 text-[#64748B] shrink-0" />
+                <span className="truncate">{facts.level}</span>
+              </li>
+              <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+                <Calendar className="w-4 h-4 text-[#64748B] shrink-0" />
+                <span className="truncate">{facts.experience}</span>
+              </li>
               <li data-testid="mobile-job-salary" className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                 <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
                 {canSeeSalary ? (
@@ -989,21 +982,19 @@ export default function JobDetailView({
             <div className="max-md:hidden grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-x-8 gap-y-2 pt-1 text-[14px]">
               {/* Col 1: job type, work model */}
               <div className="space-y-2">
-                {showLocation && <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
                   <MapPin className="w-4 h-4 text-[#0F172A] shrink-0" />
                   {canSeeLocation ? (
                     <span className="min-w-0 break-words">{facts.location}</span>
                   ) : (
                     <span className="min-w-0 break-words filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
                   )}
-                </div>}
+                </div>
 
-                {facts.jobType && (
-                  <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
-                    <Briefcase className="w-4 h-4 text-[#0F172A] shrink-0" />
-                    <span className="min-w-0 break-words">{facts.jobType}</span>
-                  </div>
-                )}
+                <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                  <Briefcase className="w-4 h-4 text-[#0F172A] shrink-0" />
+                  <span className="min-w-0 break-words">{facts.jobType}</span>
+                </div>
 
                 <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
                   <Laptop className="w-4 h-4 text-[#0F172A] shrink-0" />
@@ -1013,12 +1004,10 @@ export default function JobDetailView({
 
               {/* Col 2: level, experience */}
               <div className="space-y-2">
-                {facts.level && (
-                  <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
-                    <TrendingUp className="w-4 h-4 text-[#0F172A] shrink-0" />
-                    <span className="min-w-0 break-words">{facts.level}</span>
-                  </div>
-                )}
+                <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                  <TrendingUp className="w-4 h-4 text-[#0F172A] shrink-0" />
+                  <span className="min-w-0 break-words">{facts.level}</span>
+                </div>
 
                 {canSeeSalary && (
                   <div
@@ -1040,12 +1029,10 @@ export default function JobDetailView({
                   </div>
                 )}
 
-                {facts.experience && (
-                  <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
-                    <Calendar className="w-4 h-4 text-[#0F172A] shrink-0" />
-                    <span className="min-w-0 break-words">{facts.experience}</span>
-                  </div>
-                )}
+                <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                  <Calendar className="w-4 h-4 text-[#0F172A] shrink-0" />
+                  <span className="min-w-0 break-words">{facts.experience}</span>
+                </div>
               </div>
             </div>
           </div>
