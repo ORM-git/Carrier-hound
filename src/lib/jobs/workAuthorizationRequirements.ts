@@ -1,7 +1,18 @@
 /**
  * Row 29: what a job posting STATES about visa sponsorship, citizenship, security clearance and work authorisation.
  * Deterministic, explicit statements only. Never reads the candidate's preference (src/lib/onboarding/workAuth.ts),
- * the employer, host, title or country, and is never used by any filter or ranking (policy: it cannot remove a job).
+ * the employer, host, title or country: the extractor reads nothing but the posting text.
+ *
+ * The stored column is not inert, though. It is read by:
+ *   - the Pro job detail payload (withWorkAuthorizationRequirements, /api/jobs/pro), display only, behind
+ *     WORK_AUTH_REQUIREMENTS_ENABLED;
+ *   - the saved clearance and citizen-only exclusions, which drop a job whose stored status is requirement_stated
+ *     (src/lib/jobs/preferenceExclusions.ts, applied in /api/jobs/search and /api/jobs/recommended behind
+ *     PREFERENCE_EXCLUSIONS_ENABLED, strict "true", default off, and only with the service key). Rows with the
+ *     column NULL, a NULL sub-status, or any other status stay visible;
+ *   - the sponsorship exclusion (src/lib/jobs/sponsorshipFilter.ts), behind SEARCH_SPONSORSHIP_FILTER_ENABLED.
+ * So a classification cannot remove a job by itself. It removes one only when a user sets an exclusion and that
+ * exclusion's own flag is on. Keep this list current: it said "never used by any filter" while two did.
  *
  * Per field the result is one of:
  *   stated_yes          e.g. "visa sponsorship available"

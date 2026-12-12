@@ -195,7 +195,7 @@ class IsolationTests(Base):
         self.assertIn("write_withheld: all 3", report["guard_block_reason"])
         s = ingest_report.cohort_summary(report, 1, "workday")
         self.assertEqual(s["status"], "failed")
-        self.assertIn("workday selected / attempted / completed / failed / deferred | 3 / 3 / 0 / 3 / 0", ingest_report.render_cohort(s))
+        self.assertIn("workday selected / attempted / completed / failed / truncated / deferred | 3 / 3 / 0 / 3 / 0 / 0", ingest_report.render_cohort(s))
 
     def test_ambiguous_write_never_records_last_success(self):
         self.seed_state_all_ok()
