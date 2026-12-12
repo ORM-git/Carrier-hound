@@ -186,6 +186,10 @@ export const ON_GITHUB_SCHEDULER: Record<string, string> = {
   "license-guard.yml": "weekly check that also runs on pull requests",
   "plan-regression.yml": "weekly check that also runs on pull requests",
   "security-scan.yml": "weekly scan that also runs on pull requests",
+  // Six fires a day against a shared 950-request cap. A missed fire costs one of six daily passes, not a deadline:
+  // the worker re-reads the day's count before every call, so a catch-up dispatch could not overspend even if it
+  // ran. Enrichment is a slow background fill, not something that must be fresh within the hour.
+  "enrich-jobs.yml": "six daily passes against a shared daily cap; a missed one costs a pass, and a catch-up cannot overspend",
 };
 
 const NON_FRESH_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure"]);

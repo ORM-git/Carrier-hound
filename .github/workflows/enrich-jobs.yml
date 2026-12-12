@@ -1,21 +1,13 @@
-name: Job enrichment
+name: AI job enrichment (manual, dry-run by default)
 
-# Two modes, one concurrency group:
+# Fills missing job fields from the description, stated values only.
+# No schema change, no new secret: it reuses the Supabase service key and GROQ_API_KEY the
+# scheduled workflows already have. GROQ_API_KEYS is optional, for more than one key.
 #
-#   schedule  -> the free-tier worker (scripts/enrichment/worker.py). Counts its own daily
-#                request cap from enrichment_runs, so the six runs a day ('40 */4 * * *')
-#                share 950 requests. Six, not four: a late start on a daily-resetting free
-#                tier would lose a quarter of the day's budget at four.
-#   dispatch  -> the manual dry-run tool (scripts/enrich-jobs.mjs). Reads, calls the model,
-#                validates evidence and reports; writes only when write=true is passed.
-#
-# The Node step is gated to workflow_dispatch, so a scheduled run can never fire it, and
-# the Node script has no schedule of its own. If a schedule is ever added to it, this
-# workflow would spend the free allowance twice; the gate is the thing that stops that.
+# Default is a dry run of 300 rows: it reads, calls the model, validates the evidence and reports,
+# but writes nothing. Turn write on only when the fill rate on a sample has been read.
 
 on:
-  schedule:
-    - cron: '40 */4 * * *'
   workflow_dispatch:
     inputs:
       scope:
@@ -32,10 +24,6 @@ on:
         default: '300'
       write:
         description: 'Write to the database (true/false)'
-        required: false
-        default: 'false'
-      worker:
-        description: 'Also run the scheduled worker on this dispatch'
         required: false
         default: 'false'
 
@@ -57,20 +45,11 @@ jobs:
         with:
           node-version: '22'
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      # Cheap, no network: proves the evidence gate still behaves before anything spends a call.
-      - name: Self test (node)
+      # No npm install: the script uses node builtins and global fetch only.
+      - name: Self test
         run: node scripts/enrich-jobs.mjs --self-test
 
-      - name: Self test (worker)
-        run: python -m py_compile scripts/enrichment/worker.py
-
-      # Manual dry run. Never runs on a schedule.
-      - name: Enrich (manual, dry-run unless write=true)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Enrich
         env:
           SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
@@ -87,19 +66,6 @@ jobs:
             --report=/tmp/enrich-report.json \
             --ledger=/tmp/enrich-ledger.jsonl \
             $FLAG
-
-      # The scheduled pass. One cap shared across runs, read from enrichment_runs.
-      - name: Enrichment worker (free tier, capped)
-        if: github.event_name == 'schedule' || inputs.worker == 'true'
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
-          ENRICH_DAILY_CAP: '950'
-          ENRICH_MAX_MINUTES: '40'
-          ENRICH_FRESH_DAYS: '14'
-        run: python scripts/enrichment/worker.py
 
       - name: Upload report
         if: always()
