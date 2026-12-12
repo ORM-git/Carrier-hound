@@ -421,16 +421,36 @@ async function runSuite() {
   try {
     const page = await browser.newPage();
     await page.setViewport({ width: 1280, height: 800 });
+    // Diagnosis only: a bare Puppeteer timeout says "no card in 15s" and hides why. Collected here and printed on
+    // failure, so the next red run names the cause instead of costing another round trip.
+    const CARD = '[data-testid="job-card"]';
+    const diagnostics: string[] = [];
+    page.on("console", (msg: any) => {
+      if (msg.type() === "error" || msg.type() === "warning") diagnostics.push(`[console.${msg.type()}] ${msg.text()}`);
+    });
+    page.on("pageerror", (err: any) => diagnostics.push(`[pageerror] ${err?.message || String(err)}`));
+    page.on("requestfailed", (req: any) => diagnostics.push(`[requestfailed] ${req.url()} ${req.failure()?.errorText || ""}`));
+    const waitForCard = async () => {
+      try {
+        await page.waitForSelector(CARD, { timeout: 15000 });
+      } catch (err) {
+        const bodyText = await page.evaluate(() => (document.body?.innerText || "").slice(0, 1500)).catch(() => "");
+        console.error(`[diagnosis] no job card after 15s at ${page.url()}`);
+        console.error(`[diagnosis] console and failures:\n${diagnostics.join("\n") || "(nothing)"}`);
+        console.error(`[diagnosis] body text:\n${bodyText || "(empty)"}`);
+        throw err;
+      }
+    };
     await setupPageMocks(page, { isSigned: true, isPro: true, cookieNotice: false });
 
     // Step A: Initial load of recommended jobs feed
     await page.goto(`http://localhost:${PORT}/jobs`, { waitUntil: "domcontentloaded" });
-    await page.waitForSelector('[data-testid="job-card"]', { timeout: 15000 });
+    await waitForCard();
     const initialUrl = page.url();
     assert.ok(initialUrl.includes("/jobs"), "Initial URL is /jobs");
 
     // Step B: Click a job card to open in-place detail view
-    await page.waitForSelector('[data-testid="job-card"]', { timeout: 15000 });
+    await waitForCard();
     await new Promise((r) => setTimeout(r, 500));
     await page.evaluate(() => {
       const card = document.querySelector('[data-testid="job-card"]') as HTMLElement;
