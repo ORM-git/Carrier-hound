@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     phIdentify: vi.fn(),
     phReset: vi.fn(),
     internalTrafficProperties: vi.fn(),
+    internalSessionIsInternal: vi.fn(),
   },
   nav: { pathname: "/jobs", search: "" },
   auth: { cb: null as null | ((event: string, session: any) => void) },
@@ -59,6 +60,8 @@ beforeEach(() => {
   facade.initPostHog.mockResolvedValue({ fake: "client" });
   // A customer by default: the facade returns no marker, so identify carries no properties.
   facade.internalTrafficProperties.mockResolvedValue({});
+  // And the server, which holds the rest of the list, says this session is not one of ours.
+  facade.internalSessionIsInternal.mockResolvedValue(false);
   mocks.unsubscribe.mockReset();
   localStorage.clear();
   __resetSignInOnceForTests();
@@ -190,6 +193,29 @@ describe("PostHogProvider", () => {
     expect(facade.phIdentify).toHaveBeenCalledWith("u-owner2", { $internal_or_test_user: true });
     expect(facade.phCapture).not.toHaveBeenCalledWith("login");
     expect(facade.phCapture).not.toHaveBeenCalledWith("signup_completed");
+  });
+
+  it("asks the server about the addresses the browser cannot know, and marks the person when it says internal", async () => {
+    facade.internalTrafficProperties.mockResolvedValue({});
+    facade.internalSessionIsInternal.mockResolvedValue(true);
+    render(<PostHogProvider />);
+    await flush();
+    const user = { id: "u-team", email: "teammate@example.com", created_at: new Date(Date.now() - 86400_000 * 30).toISOString() };
+    act(() => authCb?.("SIGNED_IN", { user }));
+    await flush();
+    expect(facade.internalSessionIsInternal).toHaveBeenCalledTimes(1);
+    expect(facade.phIdentify).toHaveBeenCalledWith("u-team", { $internal_or_test_user: true });
+    expect(JSON.stringify(facade.phIdentify.mock.calls)).not.toContain(user.email);
+  });
+
+  it("leaves a customer unmarked when the server says the session is not ours", async () => {
+    render(<PostHogProvider />);
+    await flush();
+    const user = { id: "u-buyer", email: "buyer@example.com", created_at: new Date(Date.now() - 86400_000 * 30).toISOString() };
+    act(() => authCb?.("SIGNED_IN", { user }));
+    await flush();
+    expect(facade.internalSessionIsInternal).toHaveBeenCalledTimes(1);
+    expect(facade.phIdentify.mock.calls).toEqual([["u-buyer"]]);
   });
 
   it("sign-out resets the anonymous identity, and unmount unsubscribes", async () => {
