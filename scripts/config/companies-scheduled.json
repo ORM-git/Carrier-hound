@@ -42,6 +42,13 @@
     "enabled": true
   },
   {
+    "id": "ashby-alteon",
+    "name": "Alteon",
+    "type": "ashby",
+    "target": "Alteon",
+    "enabled": true
+  },
+  {
     "id": "ashby-amplitude",
     "name": "Amplitude",
     "type": "ashby",
@@ -3220,6 +3227,27 @@
     "enabled": true
   },
   {
+    "id": "keka-21kschool",
+    "name": "21K School",
+    "type": "keka",
+    "target": "21kschool",
+    "enabled": true
+  },
+  {
+    "id": "keka-3scsolution",
+    "name": "3SC",
+    "type": "keka",
+    "target": "3scsolution",
+    "enabled": true
+  },
+  {
+    "id": "keka-acciojob",
+    "name": "AccioJob",
+    "type": "keka",
+    "target": "acciojob",
+    "enabled": true
+  },
+  {
     "id": "keka-adaan",
     "name": "Adaan Digital Solutions",
     "type": "keka",
@@ -3231,6 +3259,13 @@
     "name": "AidenAI",
     "type": "keka",
     "target": "aidenai",
+    "enabled": true
+  },
+  {
+    "id": "keka-aivarinnovations",
+    "name": "Aivar Innovations",
+    "type": "keka",
+    "target": "aivarinnovations",
     "enabled": true
   },
   {
@@ -3248,10 +3283,38 @@
     "enabled": true
   },
   {
+    "id": "keka-asteria",
+    "name": "Asteria Aerospace",
+    "type": "keka",
+    "target": "asteria",
+    "enabled": true
+  },
+  {
+    "id": "keka-atirobotics",
+    "name": "Ati Motors",
+    "type": "keka",
+    "target": "atirobotics",
+    "enabled": true
+  },
+  {
+    "id": "keka-atmoscare",
+    "name": "QuickShift",
+    "type": "keka",
+    "target": "atmoscare",
+    "enabled": true
+  },
+  {
     "id": "keka-attentiveos",
     "name": "Attentive.ai",
     "type": "keka",
     "target": "attentiveos",
+    "enabled": true
+  },
+  {
+    "id": "keka-attero",
+    "name": "Attero",
+    "type": "keka",
+    "target": "attero",
     "enabled": true
   },
   {
@@ -3276,6 +3339,20 @@
     "enabled": true
   },
   {
+    "id": "keka-avail",
+    "name": "Arcana Network",
+    "type": "keka",
+    "target": "avail",
+    "enabled": true
+  },
+  {
+    "id": "keka-awfis",
+    "name": "Awfis",
+    "type": "keka",
+    "target": "awfis",
+    "enabled": true
+  },
+  {
     "id": "keka-awiros",
     "name": "Awiros",
     "type": "keka",
@@ -3287,6 +3364,20 @@
     "name": "Benison Technologies",
     "type": "keka",
     "target": "benison",
+    "enabled": true
+  },
+  {
+    "id": "keka-bimakavach",
+    "name": "BimaKavach",
+    "type": "keka",
+    "target": "bimakavach",
+    "enabled": true
+  },
+  {
+    "id": "keka-biofuelcircle",
+    "name": "BiofuelCircle",
+    "type": "keka",
+    "target": "biofuelcircle",
     "enabled": true
   },
   {
@@ -3304,6 +3395,13 @@
     "enabled": true
   },
   {
+    "id": "keka-bolt",
+    "name": "Bolt Earth",
+    "type": "keka",
+    "target": "bolt",
+    "enabled": true
+  },
+  {
     "id": "keka-brilworks",
     "name": "Brilworks Software",
     "type": "keka",
@@ -3318,10 +3416,24 @@
     "enabled": true
   },
   {
+    "id": "keka-clirnet",
+    "name": "Clirnet",
+    "type": "keka",
+    "target": "clirnet",
+    "enabled": true
+  },
+  {
     "id": "keka-codingninjas",
     "name": "Coding Ninjas",
     "type": "keka",
     "target": "codingninjas",
+    "enabled": true
+  },
+  {
+    "id": "keka-constelli",
+    "name": "Constelli",
+    "type": "keka",
+    "target": "constelli",
     "enabled": true
   },
   {
@@ -3332,6 +3444,34 @@
     "enabled": true
   },
   {
+    "id": "keka-cygni",
+    "name": "Cygni Energy",
+    "type": "keka",
+    "target": "cygni",
+    "enabled": true
+  },
+  {
+    "id": "keka-deccanaiauto",
+    "name": "Deccan AI",
+    "type": "keka",
+    "target": "deccanaiauto",
+    "enabled": true
+  },
+  {
+    "id": "keka-difinitydigital",
+    "name": "Difinity Digital",
+    "type": "keka",
+    "target": "difinitydigital",
+    "enabled": true
+  },
+  {
+    "id": "keka-disprz",
+    "name": "Disprz",
+    "type": "keka",
+    "target": "disprz",
+    "enabled": true
+  },
+  {
     "id": "keka-ekacare",
     "name": "Eka Care",
     "type": "keka",
@@ -3339,10 +3479,38 @@
     "enabled": true
   },
   {
+    "id": "keka-epaylater",
+    "name": "ePayLater",
+    "type": "keka",
+    "target": "epaylater",
+    "enabled": true
+  },
+  {
+    "id": "keka-etrnlenergy",
+    "name": "e-TRNL Energy",
+    "type": "keka",
+    "target": "etrnlenergy",
+    "enabled": true
+  },
+  {
+    "id": "keka-exponentenergy",
+    "name": "Exponent Energy",
+    "type": "keka",
+    "target": "exponentenergy",
+    "enabled": true
+  },
+  {
     "id": "keka-fiftyfive",
     "name": "FiftyFive Technologies",
     "type": "keka",
     "target": "fiftyfive",
+    "enabled": true
+  },
+  {
+    "id": "keka-flpl",
+    "name": "Faclon Labs",
+    "type": "keka",
+    "target": "flpl",
     "enabled": true
   },
   {
@@ -3360,6 +3528,27 @@
     "enabled": true
   },
   {
+    "id": "keka-gostops",
+    "name": "goSTOPS",
+    "type": "keka",
+    "target": "gostops",
+    "enabled": true
+  },
+  {
+    "id": "keka-grexa",
+    "name": "Grexa AI",
+    "type": "keka",
+    "target": "grexa",
+    "enabled": true
+  },
+  {
+    "id": "keka-halamobility",
+    "name": "Hala Mobility",
+    "type": "keka",
+    "target": "halamobility",
+    "enabled": true
+  },
+  {
     "id": "keka-healthasyst",
     "name": "HealthAsyst",
     "type": "keka",
@@ -3367,10 +3556,31 @@
     "enabled": true
   },
   {
+    "id": "keka-hsquare",
+    "name": "Hudle",
+    "type": "keka",
+    "target": "hsquare",
+    "enabled": true
+  },
+  {
     "id": "keka-ideyalabs",
     "name": "ideyaLabs",
     "type": "keka",
     "target": "ideyalabs",
+    "enabled": true
+  },
+  {
+    "id": "keka-impactanalytics",
+    "name": "Impact Analytics",
+    "type": "keka",
+    "target": "impactanalytics",
+    "enabled": true
+  },
+  {
+    "id": "keka-infilect",
+    "name": "Infilect",
+    "type": "keka",
+    "target": "infilect",
     "enabled": true
   },
   {
@@ -3395,6 +3605,13 @@
     "enabled": true
   },
   {
+    "id": "keka-jodo",
+    "name": "Jodo",
+    "type": "keka",
+    "target": "jodo",
+    "enabled": true
+  },
+  {
     "id": "keka-jupiter",
     "name": "Jupiter",
     "type": "keka",
@@ -3406,6 +3623,13 @@
     "name": "Kapture CRM",
     "type": "keka",
     "target": "kapturecrm",
+    "enabled": true
+  },
+  {
+    "id": "keka-kuhoo",
+    "name": "Kuhoo",
+    "type": "keka",
+    "target": "kuhoo",
     "enabled": true
   },
   {
@@ -3427,6 +3651,13 @@
     "name": "Lumel",
     "type": "keka",
     "target": "lumel",
+    "enabled": true
+  },
+  {
+    "id": "keka-mayhem",
+    "name": "Mayhem Studios",
+    "type": "keka",
+    "target": "mayhem",
     "enabled": true
   },
   {
@@ -3465,10 +3696,24 @@
     "enabled": true
   },
   {
+    "id": "keka-okulo",
+    "name": "Okulo Aerospace",
+    "type": "keka",
+    "target": "okulo",
+    "enabled": true
+  },
+  {
     "id": "keka-opendestinations",
     "name": "Open Destinations",
     "type": "keka",
     "target": "opendestinations",
+    "enabled": true
+  },
+  {
+    "id": "keka-openfinancial",
+    "name": "Open Money",
+    "type": "keka",
+    "target": "openfinancial",
     "enabled": true
   },
   {
@@ -3493,6 +3738,20 @@
     "enabled": true
   },
   {
+    "id": "keka-pointo",
+    "name": "Pointo",
+    "type": "keka",
+    "target": "pointo",
+    "enabled": true
+  },
+  {
+    "id": "keka-primetrace",
+    "name": "Prime Trace",
+    "type": "keka",
+    "target": "primetrace",
+    "enabled": true
+  },
+  {
     "id": "keka-rapidflowapps",
     "name": "Rapidflow",
     "type": "keka",
@@ -3500,10 +3759,31 @@
     "enabled": true
   },
   {
+    "id": "keka-reelo",
+    "name": "Reelo",
+    "type": "keka",
+    "target": "reelo",
+    "enabled": true
+  },
+  {
     "id": "keka-revspottechnologiesprivatelimited",
     "name": "Revspot",
     "type": "keka",
     "target": "revspottechnologiesprivatelimited",
+    "enabled": true
+  },
+  {
+    "id": "keka-ripiktechnologyprivatelimited",
+    "name": "Ripik.AI",
+    "type": "keka",
+    "target": "ripiktechnologyprivatelimited",
+    "enabled": true
+  },
+  {
+    "id": "keka-rozana",
+    "name": "Rozana",
+    "type": "keka",
+    "target": "rozana",
     "enabled": true
   },
   {
@@ -3549,10 +3829,24 @@
     "enabled": true
   },
   {
+    "id": "keka-shopflo",
+    "name": "Shopflo",
+    "type": "keka",
+    "target": "shopflo",
+    "enabled": true
+  },
+  {
     "id": "keka-shopos",
     "name": "ShopOS",
     "type": "keka",
     "target": "shopos",
+    "enabled": true
+  },
+  {
+    "id": "keka-skydo",
+    "name": "Skydo",
+    "type": "keka",
+    "target": "skydo",
     "enabled": true
   },
   {
@@ -3577,10 +3871,24 @@
     "enabled": true
   },
   {
+    "id": "keka-solinas",
+    "name": "Solinas Integrity",
+    "type": "keka",
+    "target": "solinas",
+    "enabled": true
+  },
+  {
     "id": "keka-spyneai",
     "name": "Spyne",
     "type": "keka",
     "target": "spyneai",
+    "enabled": true
+  },
+  {
+    "id": "keka-stayvista",
+    "name": "StayVista",
+    "type": "keka",
+    "target": "stayvista",
     "enabled": true
   },
   {
@@ -3612,6 +3920,20 @@
     "enabled": true
   },
   {
+    "id": "keka-toprankers",
+    "name": "TopRankers",
+    "type": "keka",
+    "target": "toprankers",
+    "enabled": true
+  },
+  {
+    "id": "keka-tradelab",
+    "name": "Tradelab",
+    "type": "keka",
+    "target": "tradelab",
+    "enabled": true
+  },
+  {
     "id": "keka-trulivproperties",
     "name": "Truliv",
     "type": "keka",
@@ -3623,6 +3945,13 @@
     "name": "Turno",
     "type": "keka",
     "target": "turno",
+    "enabled": true
+  },
+  {
+    "id": "keka-uravulabs",
+    "name": "Uravu Labs",
+    "type": "keka",
+    "target": "uravulabs",
     "enabled": true
   },
   {
@@ -3682,10 +4011,52 @@
     "enabled": true
   },
   {
+    "id": "keka-webklipper",
+    "name": "WebEngage",
+    "type": "keka",
+    "target": "webklipper",
+    "enabled": true
+  },
+  {
+    "id": "keka-wishlink",
+    "name": "Wishlink",
+    "type": "keka",
+    "target": "wishlink",
+    "enabled": true
+  },
+  {
+    "id": "keka-wogom",
+    "name": "WOGOM",
+    "type": "keka",
+    "target": "wogom",
+    "enabled": true
+  },
+  {
+    "id": "keka-xeno",
+    "name": "Xeno",
+    "type": "keka",
+    "target": "xeno",
+    "enabled": true
+  },
+  {
+    "id": "keka-zeliot",
+    "name": "Zeliot",
+    "type": "keka",
+    "target": "zeliot",
+    "enabled": true
+  },
+  {
     "id": "keka-zenwork",
     "name": "Zenwork",
     "type": "keka",
     "target": "zenwork",
+    "enabled": true
+  },
+  {
+    "id": "keka-zippee",
+    "name": "Zippee",
+    "type": "keka",
+    "target": "zippee",
     "enabled": true
   },
   {
@@ -3696,10 +4067,31 @@
     "enabled": true
   },
   {
+    "id": "keka-zomint",
+    "name": "Zomint",
+    "type": "keka",
+    "target": "zomint",
+    "enabled": true
+  },
+  {
     "id": "keka-zupersoft",
     "name": "Zuper",
     "type": "keka",
     "target": "zupersoft",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-acciorobotics",
+    "name": "Accio Robotics",
+    "type": "zoho_recruit",
+    "target": "acciorobotics.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-aerobay",
+    "name": "Aviotron Aerospace",
+    "type": "zoho_recruit",
+    "target": "aerobay.zohorecruit.in",
     "enabled": true
   },
   {
@@ -3731,10 +4123,52 @@
     "enabled": true
   },
   {
+    "id": "zoho_recruit-axirium",
+    "name": "Axirium Aerospace",
+    "type": "zoho_recruit",
+    "target": "axirium.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-ayatidevices",
+    "name": "Ayati Devices",
+    "type": "zoho_recruit",
+    "target": "ayatidevices.zohorecruit.in",
+    "enabled": true
+  },
+  {
     "id": "zoho_recruit-barakandbrazos",
     "name": "Barak & Brazos Engineering",
     "type": "zoho_recruit",
     "target": "barakandbrazos.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-botanichealthcare",
+    "name": "Botanic Healthcare",
+    "type": "zoho_recruit",
+    "target": "botanichealthcare.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-brandcrest",
+    "name": "BrandCrest Holdings",
+    "type": "zoho_recruit",
+    "target": "brandcrest.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-careme",
+    "name": "CareMe Health",
+    "type": "zoho_recruit",
+    "target": "careme.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-catalyxspace",
+    "name": "Catalyx",
+    "type": "zoho_recruit",
+    "target": "catalyxspace.zohorecruit.in",
     "enabled": true
   },
   {
@@ -3745,10 +4179,31 @@
     "enabled": true
   },
   {
+    "id": "zoho_recruit-customerlabs",
+    "name": "CustomerLabs Inc",
+    "type": "zoho_recruit",
+    "target": "customerlabs.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-dreamaerospace",
+    "name": "Dream Aerospace",
+    "type": "zoho_recruit",
+    "target": "dreamaerospace.zohorecruit.in",
+    "enabled": true
+  },
+  {
     "id": "zoho_recruit-ecogproducts",
     "name": "ECOG Core Technologies",
     "type": "zoho_recruit",
     "target": "ecogproducts.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-epicurerobotics",
+    "name": "Epicure Robotics",
+    "type": "zoho_recruit",
+    "target": "epicurerobotics.zohorecruit.in",
     "enabled": true
   },
   {
@@ -3770,6 +4225,13 @@
     "name": "F22 Labs",
     "type": "zoho_recruit",
     "target": "f22labs.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-fintellix",
+    "name": "Fintellix",
+    "type": "zoho_recruit",
+    "target": "fintellix.zohorecruit.in",
     "enabled": true
   },
   {
@@ -3822,10 +4284,24 @@
     "enabled": true
   },
   {
+    "id": "zoho_recruit-kratikal",
+    "name": "Kratikal",
+    "type": "zoho_recruit",
+    "target": "kratikal.zohorecruit.com",
+    "enabled": true
+  },
+  {
     "id": "zoho_recruit-lumiq",
     "name": "Lumiq",
     "type": "zoho_recruit",
     "target": "lumiq.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-machstatz",
+    "name": "Machstatz",
+    "type": "zoho_recruit",
+    "target": "machstatz.zohorecruit.com",
     "enabled": true
   },
   {
@@ -3836,10 +4312,31 @@
     "enabled": true
   },
   {
+    "id": "zoho_recruit-mindgrovetech",
+    "name": "Mindgrove Technologies",
+    "type": "zoho_recruit",
+    "target": "mindgrovetech.zohorecruit.in",
+    "enabled": true
+  },
+  {
     "id": "zoho_recruit-mypaisaa",
     "name": "myPaisaa",
     "type": "zoho_recruit",
     "target": "mypaisaa.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-notionpress",
+    "name": "Notion Press",
+    "type": "zoho_recruit",
+    "target": "notionpress.zohorecruit.com",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-novabenefits",
+    "name": "Nova Benefits",
+    "type": "zoho_recruit",
+    "target": "novabenefits.zohorecruit.in",
     "enabled": true
   },
   {
@@ -3850,10 +4347,24 @@
     "enabled": true
   },
   {
+    "id": "zoho_recruit-quickclean",
+    "name": "Quick Clean",
+    "type": "zoho_recruit",
+    "target": "quickclean.zohorecruit.in",
+    "enabled": true
+  },
+  {
     "id": "zoho_recruit-raydeninteractive",
     "name": "Rayden Interactive",
     "type": "zoho_recruit",
     "target": "raydeninteractive.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-rockitbeverages",
+    "name": "Rockit",
+    "type": "zoho_recruit",
+    "target": "rockitbeverages.zohorecruit.in",
     "enabled": true
   },
   {
@@ -3871,10 +4382,31 @@
     "enabled": true
   },
   {
+    "id": "zoho_recruit-simbustech",
+    "name": "Simbus",
+    "type": "zoho_recruit",
+    "target": "simbustech.zohorecruit.com",
+    "enabled": true
+  },
+  {
     "id": "zoho_recruit-skyroot",
     "name": "Skyroot",
     "type": "zoho_recruit",
     "target": "skyroot.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-stage",
+    "name": "Stage",
+    "type": "zoho_recruit",
+    "target": "stage.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-starclinch",
+    "name": "StarClinch",
+    "type": "zoho_recruit",
+    "target": "starclinch.zohorecruit.in",
     "enabled": true
   },
   {
@@ -3945,6 +4477,13 @@
     "name": "Webindia",
     "type": "zoho_recruit",
     "target": "webindiainc.zohorecruit.in",
+    "enabled": true
+  },
+  {
+    "id": "zoho_recruit-wellthytherapeutics",
+    "name": "Wellthy Therapeutics",
+    "type": "zoho_recruit",
+    "target": "wellthytherapeutics.zohorecruit.in",
     "enabled": true
   },
   {
@@ -7903,6 +8442,13 @@
     "enabled": true
   },
   {
+    "id": "workable-agrevolution",
+    "name": "DeHaat",
+    "type": "workable",
+    "target": "agrevolution",
+    "enabled": true
+  },
+  {
     "id": "workable-ajaia",
     "name": "AJAIA",
     "type": "workable",
@@ -7952,6 +8498,13 @@
     "enabled": true
   },
   {
+    "id": "workable-iota-software",
+    "name": "Iota Technologies",
+    "type": "workable",
+    "target": "iota-software",
+    "enabled": true
+  },
+  {
     "id": "workable-lawnstarter",
     "name": "Lawn Love",
     "type": "workable",
@@ -7963,6 +8516,13 @@
     "name": "Living Optics",
     "type": "workable",
     "target": "livingoptics",
+    "enabled": true
+  },
+  {
+    "id": "workable-modifi",
+    "name": "MODIFI",
+    "type": "workable",
+    "target": "modifi",
     "enabled": true
   },
   {
@@ -8026,6 +8586,13 @@
     "name": "Sorting Robotics",
     "type": "workable",
     "target": "sorting-robotics",
+    "enabled": true
+  },
+  {
+    "id": "workable-stackr-labs",
+    "name": "Stackr Labs",
+    "type": "workable",
+    "target": "stackr-labs",
     "enabled": true
   },
   {
@@ -114216,6 +114783,13 @@
     "name": "Starside Drugs",
     "type": "manatal",
     "target": "starside-drugs",
+    "enabled": true
+  },
+  {
+    "id": "manatal-synaptic",
+    "name": "Synaptic",
+    "type": "manatal",
+    "target": "synaptic",
     "enabled": true
   },
   {
