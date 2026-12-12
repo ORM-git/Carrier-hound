@@ -25,6 +25,10 @@ export interface NavItem {
   isActive: (pathname: string) => boolean;
 }
 
+// Routes a signed-out visitor is not about to open: prefetching them costs bytes
+// on the feed's first load for no benefit, so the rail links to them cold.
+export const NO_PREFETCH_HREFS = new Set(["/pricing", "/privacy", "/privacy-policy", "/login", "/signup"]);
+
 export const NAV_ITEMS: NavItem[] = [
   {
     id: "jobs",
@@ -163,6 +167,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
                   <Link
                     key={item.id}
                     href={item.href}
+                    prefetch={NO_PREFETCH_HREFS.has(item.href) ? false : undefined}
                     aria-label={item.label}
                     aria-current={active ? "page" : undefined}
                     className={`w-full h-[46px] flex items-center gap-3 px-3 rounded-[12px] transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 relative group ${
@@ -186,6 +191,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
                 <Link
                   key={item.id}
                   href={item.href}
+                  prefetch={NO_PREFETCH_HREFS.has(item.href) ? false : undefined}
                   aria-label={item.label}
                   aria-current={active ? "page" : undefined}
                   className={`w-[56px] h-[56px] flex flex-col items-center justify-center rounded-[12px] transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 relative group ${

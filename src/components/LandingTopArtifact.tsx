@@ -674,8 +674,8 @@ export default function LandingTopArtifact() {
   <div className="wrap">
     <Link className="brand" href="/" aria-label="Career Monke home"><img src="/careermonke-logo-final.webp" alt="Career Monke" width="40" height="40" className="object-contain" /><span>Career Monke</span></Link>
     <div className="nav-actions">
-      <Link className="nav-link" href="/login">Sign in</Link>
-      <Link className="btn btn-ink btn-sm" href="/signup">Sign up free</Link>
+      <Link prefetch={false} className="nav-link" href="/login">Sign in</Link>
+      <Link prefetch={false} className="btn btn-ink btn-sm" href="/signup">Sign up free</Link>
     </div>
   </div>
 </header>
@@ -688,7 +688,7 @@ export default function LandingTopArtifact() {
       <h1><span className="kicker">Jobs LinkedIn doesn&apos;t show you</span><span className="big">Get there first.</span></h1>
       <p className="lede">We bring you verified jobs, match them to you, and tailor your resume in one tap.</p>
       <div className="hero-cta">
-        <Link className="btn btn-ink" href="/signup">Sign up free</Link>
+        <Link prefetch={false} className="btn btn-ink" href="/signup">Sign up free</Link>
         <a className="try-link" href="#try">or try the demo first<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"></path></svg></a>
       </div>
       <ul className="assure">
@@ -805,7 +805,7 @@ export default function LandingTopArtifact() {
               <div className="medal" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></div>
               <h3 tabIndex={-1}>Applied in <span data-f="secs">14</span> seconds.</h3>
               <p>Found early, tailored for the role, and sent straight to <span data-f="co2">Fernway</span>. That&apos;s the whole hunt.</p>
-              <Link className="btn" href="/signup">Get my real matches</Link>
+              <Link prefetch={false} className="btn" href="/signup">Get my real matches</Link>
               <button className="again" data-f="again">Try another field</button>
             </div>
           </div>
