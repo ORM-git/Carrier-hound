@@ -146,7 +146,15 @@ export function matchesExperienceLevelFilter(
   rawLevel?: string | string[] | null
 ): boolean {
   if (!isExperienceLevelFilterActive(rawLevel)) return true;
-  return parseExperienceLevels(rawLevel).includes(classifyJobExperienceLevel(job.title, job.job_type ?? job.type));
+  const selected = parseExperienceLevels(rawLevel);
+  const tier = classifyJobExperienceLevel(job.title, job.job_type ?? job.type);
+  if (selected.includes(tier)) return true;
+  // Owner, 12 Dec: senior roles are visible at the mid level. The server's mid clause no longer excludes senior
+  // and sr., so the client mirror has to accept a senior title under "mid" too - otherwise the two disagree and
+  // the corpus stops partitioning the way the facet says it does.
+  // ...but only the ones the server clause keeps: a senior title that also carries an entry word ("Senior
+  // Associate") is still excluded, because associate/junior/entry stay in the mid exclusion list.
+  return tier === "senior" && selected.includes("mid") && !hasAny((job.title || "").toLowerCase(), ENTRY_KEYWORDS);
 }
 
 // --- Server clauses (PostgREST logic-tree syntax), built only from the constants above ---------
@@ -166,7 +174,11 @@ const LEVEL_CLAUSES: Record<CanonicalExperienceLevel, string> = {
   lead: `and(${NOT_INTERN},${noDirector},${anyTitle(LEAD_KEYWORDS)})`,
   senior: `and(${NOT_INTERN},${noDirector},${noTitle(LEAD_KEYWORDS)},${anyTitle(SENIOR_KEYWORDS)})`,
   entry: `and(${NOT_INTERN},${noDirector},${noTitle(LEAD_KEYWORDS)},${noTitle(SENIOR_KEYWORDS)},${anyTitle(ENTRY_KEYWORDS)})`,
-  mid: `and(${NOT_INTERN},${noDirector},${noTitle(LEAD_KEYWORDS)},${noTitle(SENIOR_KEYWORDS)},${noTitle(ENTRY_KEYWORDS)})`,
+  // Owner, 12 Dec: senior roles are visible at the mid level. Senior and sr. come out of the exclusion list; the
+  // rest stay, so a mid reader still does not get director, VP, head of, chief, staff, principal, lead, junior,
+  // entry or associate titles. This also resolves the contradiction where a saved title like "Senior Software
+  // Engineer" was a job the page asked for and then removed.
+  mid: `and(${NOT_INTERN},${noDirector},${noTitle(LEAD_KEYWORDS)},${noTitle(ENTRY_KEYWORDS)})`,
 };
 
 /** The single PostgREST `or` expression for a selection, or null when the facet does not filter. */
