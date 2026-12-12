@@ -52,7 +52,7 @@ export class RemotiveAdapter implements SourceAdapter {
         const location = cleanText(j.candidate_required_location || 'Remote');
         const remote = true; // Remotive is 100% remote
         const jobType = sourceEmploymentType(title, j.job_type);
-        const description = cleanAndTruncateDescription(j.description, 4000);
+        const description = cleanAndTruncateDescription(j.description);
         const salary = j.salary
           ? parseSalary(j.salary, { title, location, isExplicitSalaryField: true })
           : parseSalary(description, { title, location });

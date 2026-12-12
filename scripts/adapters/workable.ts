@@ -44,7 +44,11 @@ export class WorkableAdapter implements SourceAdapter {
 
   async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
-    const url = `https://apply.workable.com/api/v1/widget/accounts/${slug}`;
+    // ?details=true is what makes the widget return descriptions at all: without it every job in the response has an
+    // empty description (measured 2026-12-12 on kreyco, 4,742 jobs, 4,742 empty), and with it every job carries one
+    // (4,742 of 4,742, up to 3,007 chars, the widget's own cap). Workable's 45,278 rows with no description came from
+    // this missing parameter, not from the source.
+    const url = `https://apply.workable.com/api/v1/widget/accounts/${slug}?details=true`;
     const data = await politeFetchJson<WorkableResponse>(url);
 
     if (!data || !Array.isArray(data.jobs)) {
@@ -62,7 +66,7 @@ export class WorkableAdapter implements SourceAdapter {
         const location = locParts.length > 0 ? cleanText(locParts.join(', ')) : 'Unspecified';
         const remote = Boolean(j.telecommuting) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type);
-        const description = cleanAndTruncateDescription(j.description, 4000);
+        const description = cleanAndTruncateDescription(j.description);
         // published_on / created_at are what the live widget endpoint actually returns; without them every
         // Workable row stored posted_at null and sorted to the bottom of the feed (found 11 Dec 2026 on 64 boards).
         const postedAt = normalizeDate(j.publishedOn || j.published || j.published_on || j.created_at);

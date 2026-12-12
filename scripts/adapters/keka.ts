@@ -79,7 +79,7 @@ export class KekaAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, undefined), // jobType is an unlabeled integer code
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(j.description, 4000),
+        description: cleanAndTruncateDescription(j.description),
         apply_url: url,
         source_url: url,
         salary_text: j.salaryRangeFormat || null, // formatted text only: period and units are not reliable

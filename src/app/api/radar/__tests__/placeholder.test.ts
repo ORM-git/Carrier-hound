@@ -1,5 +1,8 @@
 import {it,expect,vi} from 'vitest';
-vi.mock('@supabase/supabase-js',()=>({createClient:()=>({from:(table:string)=>{let count=false;const b:any=new Proxy({},{get:(_,key)=>{
+// The aggregate now asks the database for grouped counts (radar_location_groups) and fills topCompanies with a bounded
+// second query, so the mock has to answer both: rpc returns the fixture rows grouped the way the function groups them.
+const groupsFor=(rs:any[])=>Object.values(rs.reduce((acc:any,r:any)=>{const k=[r.country_code,r.location,r.remote_scope,r.remote_eligibility].join('|');acc[k]=acc[k]||{country_code:r.country_code,location:r.location,remote_scope:r.remote_scope,remote_eligibility:r.remote_eligibility,total_count:0,verified_count:0};acc[k].total_count++;if(r.verified)acc[k].verified_count++;return acc},{}));
+vi.mock('@supabase/supabase-js',()=>({createClient:()=>({rpc:async(name:string)=>{if(name!=='radar_location_groups')return {data:null,error:{message:'unexpected rpc'}};return {data:groupsFor(rows),error:null}},from:(table:string)=>{let count=false;const b:any=new Proxy({},{get:(_,key)=>{
 if(key==='then')return (resolve:any)=>resolve({data:count?null:rows,count:rows.length,error:null});
 if(key==='maybeSingle')return async()=>({data:null,error:null});
 if(key==='select')return (_:any,o:any)=>{count=!!o?.head;return b};

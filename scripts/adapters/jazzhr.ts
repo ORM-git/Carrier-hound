@@ -82,7 +82,7 @@ export class JazzHRAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, j.type || undefined),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(j.description, 4000),
+        description: cleanAndTruncateDescription(j.description),
         apply_url: j.url,
         source_url: j.url,
         salary_text: null,
