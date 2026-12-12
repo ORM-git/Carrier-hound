@@ -152,7 +152,10 @@ export async function GET(req: Request) {
       if (searchParams.get("verified") === "true") query = query.eq("verified", true);
 
       const { data, error } = await query
-        .order("discovered_at", { ascending: false, nullsFirst: false })
+        // Ordered on the column the feed's index serves. Ordering by discovered_at made Postgres sort the
+        // whole alias match before the LIMIT and the statement timed out on the unfiltered city.
+        .order("posted_at", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false })
         .range(from, to);
 
       if (error) {
