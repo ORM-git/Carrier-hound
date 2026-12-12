@@ -2586,9 +2586,13 @@ describe("category chips with their own branch: the predicate matches the catego
       row("hr-1", "HR Manager", "hr", "2026-12-10T10:00:00Z"),
       row("hr-2", "Christian School Teacher", "education", "2026-12-10T09:00:00Z"),
       row("hr-3", "Warehouse Hourly Associate", "logistics", "2026-12-10T08:00:00Z"),
-      row("hr-4", "Recruiter, Talent Acquisition", "other", "2026-12-10T07:00:00Z"),
-      // The mirror of the exclusion above: a row the ingest filed elsewhere but whose title is unambiguously hr must
-      // still be reachable. Without this, deleting "human resources" from the term list leaves every test green.
+      // A real hr row whose title also happens to be a term the old fallback listed. It is here so the inclusion half
+      // of this test is a stored category, the way production's 9,896 hr rows are, rather than a title match.
+      row("hr-4", "Recruiter, Talent Acquisition", "hr", "2026-12-10T07:00:00Z"),
+      // The mirror of the exclusion above, kept as evidence of the change: stored as other, titled unambiguously hr.
+      // The title fallback used to pull this row into the chip. The chip is the stored category now, so it is
+      // excluded - the same answer a real title-only row gets - and it stays in the fixture so that answer is pinned
+      // instead of being deleted along with the assertion.
       row("hr-5", "Human Resources Manager", "other", "2026-12-10T06:00:00Z"),
     ];
     state.tables.jobs_public = state.tables.jobs;
@@ -2596,7 +2600,10 @@ describe("category chips with their own branch: the predicate matches the catego
     expect(res.status).toBe(200);
     const body = await res.json();
     const ids = body.jobs.map((j: any) => j.id).sort();
-    expect(ids).toEqual(["hr-1", "hr-4", "hr-5"]);
+    // Both halves, still: real hr rows are returned (hr-1, hr-4) and the two substring false positives (hr-2, hr-3)
+    // plus the title-only row (hr-5) are not. Shrinking this to [hr-1] would have kept the test green while deleting
+    // the half that proves anything is included.
+    expect(ids).toEqual(["hr-1", "hr-4"]);
   });
 
   it("category=product excludes production roles", async () => {
