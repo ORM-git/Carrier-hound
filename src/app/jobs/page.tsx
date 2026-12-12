@@ -304,6 +304,43 @@ function JobsPageInner() {
   }, []);
   const effectiveViewHiddenJobs = viewHiddenJobs && !isPhone;
 
+  // Warm the detail chunk so the first open is not cold. It loads on idle once the
+  // feed has painted, or on the first hover/focus/touch on a job card, whichever
+  // comes first. Same module the dynamic() above resolves, so this only fills the
+  // module cache; nothing renders until a job is actually opened.
+  const detailChunkWarmed = useRef(false);
+  const warmDetailChunk = useCallback(() => {
+    if (detailChunkWarmed.current) return;
+    detailChunkWarmed.current = true;
+    void import("@/components/jobs/JobDetailView").catch(() => {});
+  }, []);
+  useEffect(() => {
+    const onIntent = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target && typeof target.closest === "function" && target.closest('[data-testid="job-card"]')) {
+        warmDetailChunk();
+      }
+    };
+    document.addEventListener("pointerdown", onIntent, { passive: true });
+    document.addEventListener("mouseover", onIntent, { passive: true });
+    document.addEventListener("focusin", onIntent);
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const idleId =
+      typeof w.requestIdleCallback === "function"
+        ? w.requestIdleCallback(() => warmDetailChunk(), { timeout: 4000 })
+        : window.setTimeout(() => warmDetailChunk(), 2500);
+    return () => {
+      document.removeEventListener("pointerdown", onIntent);
+      document.removeEventListener("mouseover", onIntent);
+      document.removeEventListener("focusin", onIntent);
+      if (typeof w.cancelIdleCallback === "function") w.cancelIdleCallback(idleId);
+      else window.clearTimeout(idleId);
+    };
+  }, [warmDetailChunk]);
+
   // Search & Filter state
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
