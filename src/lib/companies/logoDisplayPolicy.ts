@@ -1,15 +1,18 @@
 /**
- * Display-only hide policy (checklist #44, owner-settled 26 Nov): a job with no proper employer logo is not
- * shown in the jobs list. Rows are never deleted or modified; this only filters what the list renders.
+ * Employer logo presence, and the count shown in the first-visit welcome.
  *
- * "Proper" here means a logo source exists for the employer: a stored (resolver-validated) logo URL on the
- * company or job, or a stored company domain. A job with neither can only ever render a letter tile.
- * A logo that fails to load is detected at render time: CompanyLogo reports when every candidate image has failed
- * (onUnresolved) and the page then hides that job too. Invisible-on-tile (white) logos are not detected client-side.
+ * History: checklist #44 (owner-settled 26 Nov) said a job with no proper employer logo is not shown in the
+ * jobs list, and on 12 Dec the owner found the cost of it - a Hospitality filter answered with 75 matching jobs
+ * rendered 4, because hotels have no stored logo or domain. Hiding a row was never the fix for an empty logo
+ * space: CompanyLogo already draws a letter tile for that (W for Wise, A for Anthropic), so the card looks
+ * complete without the employer's mark.
  *
- * Applies only where the employer is shown (Pro). Free/guest rows are masked and carry no logo or domain,
- * so the policy cannot and must not be applied to them. Saved/applied/hidden views are the user's own
- * records and are never thinned.
+ * Owner call, 12 Dec, relayed: the hide policy stops hiding rows anywhere. A job with no logo source renders the
+ * letter block. A logo whose images all fail to load (a slow connection, a blocked host) is the same case and must
+ * not change how many jobs exist, because a network condition is not a fact about the corpus.
+ *
+ * What remains here is the presence predicate, kept because the letter-tile path and the employer-resolution
+ * reporting still ask whether an employer has a logo at all.
  */
 type LogoFields = { logoUrl?: string | null; companyLogoUrl?: string | null; companyDomain?: string | null };
 
@@ -22,33 +25,14 @@ export function hasEmployerLogoSource(job: LogoFields): boolean {
   return usableUrl(job.companyLogoUrl) || usableUrl(job.logoUrl) || Boolean((job.companyDomain || "").trim());
 }
 
-export function shouldApplyLogoHidePolicy(args: { isPro: boolean; activeTab: string; viewingHidden: boolean }): boolean {
-  if (!args.isPro || args.viewingHidden) return false;
-  return !["saved", "liked", "applied"].includes(args.activeTab);
-}
-
-type PolicyArgs = { isPro: boolean; activeTab: string; viewingHidden: boolean; unresolvedIds?: ReadonlySet<string> };
-
 /**
- * Jobs the policy hides: no logo source at all, or the rendered logo could not be loaded (every candidate image
- * failed, reported by CompanyLogo through onUnresolved and held in unresolvedIds).
+ * Count shown in the first-visit welcome ("We found N roles"). Nothing is hidden from the list any more, so the
+ * only reason to withhold a number is an unknown total: a degraded answer, or a server-side filter whose total
+ * counts rows the answer never had.
  */
-export function isLogoHidden<T extends LogoFields & { id: string }>(job: T, args: PolicyArgs): boolean {
-  return !hasEmployerLogoSource(job) || Boolean(args.unresolvedIds?.has(job.id));
-}
-
-export function applyLogoHidePolicy<T extends LogoFields & { id: string }>(jobs: T[], args: PolicyArgs): T[] {
-  return shouldApplyLogoHidePolicy(args) ? jobs.filter((j) => !isLogoHidden(j, args)) : jobs;
-}
-
-/**
- * Count shown in the first-visit welcome ("We found N roles"). The server total counts jobs this policy may
- * hide, and the hidden share of unloaded pages is unknown, so once anything has been hidden no number is
- * claimed (null = generic copy) rather than an overstated or guessed one.
- */
-export function welcomeRecommendedCount(args: { isDegraded: boolean; logoHidAny: boolean; totalCount: number | null; loaded: number; totalCountScope?: "matched" | "unfiltered_estimate" }): number | null {
+export function welcomeRecommendedCount(args: { isDegraded: boolean; totalCount: number | null; loaded: number; totalCountScope?: "matched" | "unfiltered_estimate" }): number | null {
   // Unknown total (country filter applied server-side, or a degraded answer that reported none): the loaded
   // subset is not a total, so claim no number at all.
-  if (args.isDegraded || args.logoHidAny || args.totalCountScope === "unfiltered_estimate" || args.totalCount === null) return null;
+  if (args.isDegraded || args.totalCountScope === "unfiltered_estimate" || args.totalCount === null) return null;
   return Math.min(args.totalCount || args.loaded, 30);
 }
