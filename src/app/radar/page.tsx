@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
 import ProLockScreen from "@/components/billing/ProLockScreen";
+import RadarGlobeBoot from "@/components/radar/RadarGlobeBoot";
 import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import type { User } from "@supabase/supabase-js";
@@ -12,29 +13,15 @@ import type { User } from "@supabase/supabase-js";
 // Dynamically import JobRadarGlobe with SSR disabled for Mapbox GL JS
 const JobRadarGlobe = dynamic(() => import("@/components/JobRadarGlobe"), {
   ssr: false,
-  loading: () => (
-    <div className="w-full h-[calc(100vh-56px)] min-h-[540px] bg-[#040610] flex flex-col items-center justify-center text-cyan-400 gap-4">
-      <div className="relative w-16 h-16">
-        <div className="absolute inset-0 rounded-full border-2 border-cyan-500/20 border-t-cyan-400 animate-spin"></div>
-        <div
-          className="absolute inset-2 rounded-full border-2 border-emerald-500/20 border-b-emerald-400 animate-spin"
-          style={{ animationDirection: "reverse" }}
-        ></div>
-        <div className="absolute inset-0 flex items-center justify-center">
-          <span className="w-3 h-3 rounded-full bg-cyan-400 animate-ping"></span>
-        </div>
-      </div>
-      <div className="text-center space-y-1">
-        <p className="text-sm font-bold tracking-widest uppercase text-cyan-300">
-          INITIALIZING 3D GLOBE RADAR...
-        </p>
-        <p className="text-xs text-slate-400">
-          Calibrating orbital telemetry & scanning verified direct job feeds
-        </p>
-      </div>
-    </div>
-  ),
+  loading: () => <RadarGlobeBoot />,
 });
+
+// The default globe texture is ~640KB, and it used to be requested only after the Pro
+// check had resolved and the globe chunk had run, so a cold visit serialised the page's
+// largest asset behind its slowest check (issue #1598). Warming it at mount downloads it
+// alongside the check instead. Keep in step with GLOBE_MAP_TEXTURES.dots in
+// components/JobRadarGlobe.tsx.
+const DEFAULT_GLOBE_TEXTURE = "/globe/earth-radar-boundaries.png";
 
 type AccessState = "checking" | "error" | "pro" | "free";
 
@@ -60,6 +47,14 @@ export default function RadarPage() {
       setAccess("error");
     }
   }, [router]);
+
+  // Warm the default globe texture in parallel with the access check, so the globe is not
+  // waiting on ~640KB that only starts downloading once the check has resolved.
+  useEffect(() => {
+    const warm = new Image();
+    warm.decoding = "async";
+    warm.src = DEFAULT_GLOBE_TEXTURE;
+  }, []);
 
   useEffect(() => {
     void checkAccess();
