@@ -186,8 +186,6 @@ export const ON_GITHUB_SCHEDULER: Record<string, string> = {
   "security-scan.yml": "weekly scan that also runs on pull requests",
 };
 
-const NON_FRESH_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure"]);
-
 export type WorkflowDecision = Decision & { key: string; workflow: string };
 
 /**
@@ -247,11 +245,18 @@ export function decideWorkflow(
   };
 }
 
-/** Whether a completed run counts as this workflow having done its work. */
+/**
+ * Whether a completed run counts as this workflow having done its work.
+ *
+ * Only ingest.yml needs the question: it has an internal guard, so a green run whose Ingest Jobs matrix was
+ * skipped proves nothing. Every other covered workflow is judged on the age of its newest run alone, because any
+ * run inside the window means the schedule delivered, whatever it concluded. A workflow that keeps failing is
+ * therefore retried once per cadence, which is the rate its own cron would give it.
+ */
 export function runCounts(rule: WorkflowRule, run: RunInfo, jobs: JobInfo[] | null): boolean {
   if (run.status !== "completed") return false;
   if (rule.realRun === "ingest-jobs") return jobs ? runIsReal(jobs) : false;
-  return !NON_FRESH_CONCLUSIONS.has(String(run.conclusion));
+  return true;
 }
 
 export interface WorkflowOutcome {

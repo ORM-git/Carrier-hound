@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import worker, {
+  checkAll,
   checkAndDispatch,
+  checkWorkflow,
   decide,
   decideWorkflow,
   FALLBACK_WORKFLOWS,
@@ -175,5 +177,157 @@ describe("coverage", () => {
       expect(seen.has(r.workflow)).toBe(false);
       seen.add(r.workflow);
     }
+  });
+});
+
+describe("checkWorkflow", () => {
+  type Call = { url: string; method: string; body?: string };
+  const NOW2 = Date.parse("2026-12-12T10:00:00Z");
+  const ago = (min: number) => new Date(NOW2 - min * 60000).toISOString();
+
+  function fakeFetch(opts: {
+    state?: string;
+    runs?: Array<{ id: number; status?: string; conclusion?: string | null; created_at: string }>;
+    jobsByRun?: Record<number, Array<{ name: string; status: string; conclusion: string | null }>>;
+    dispatchStatus?: number;
+    runsStatus?: number;
+  }) {
+    const calls: Call[] = [];
+    const fn = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const u = String(url);
+      calls.push({ url: u, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : undefined });
+      if (/\/actions\/workflows\/[^/]+$/.test(u) && !u.includes("/runs")) {
+        return new Response(JSON.stringify({ state: opts.state ?? "active" }), { status: 200 });
+      }
+      if (u.includes("/runs?per_page=")) {
+        if (opts.runsStatus && opts.runsStatus !== 200) return new Response("nope", { status: opts.runsStatus });
+        return new Response(JSON.stringify({ workflow_runs: opts.runs ?? [] }), { status: 200 });
+      }
+      if (u.includes("/jobs")) {
+        const id = Number(u.match(/runs\/(\d+)\/jobs/)?.[1]);
+        return new Response(JSON.stringify({ jobs: opts.jobsByRun?.[id] ?? [] }), { status: 200 });
+      }
+      if (u.endsWith("/dispatches")) {
+        return new Response(null, { status: opts.dispatchStatus ?? 204 });
+      }
+      return new Response("unexpected", { status: 500 });
+    };
+    return { fn: fn as unknown as typeof fetch, calls };
+  }
+
+  const digestRule: WorkflowRule = {
+    key: "digest",
+    workflow: "daily-digest-cron.yml",
+    cadenceMinutes: 1440,
+    slackMinutes: 120,
+    safety: "writes",
+    realRun: "any-completed",
+  };
+
+  it("dispatches a stale workflow once, with ref main and no inputs", async () => {
+    const f = fakeFetch({ runs: [{ id: 1, created_at: ago(1600) }] });
+    const out = await checkWorkflow(digestRule, { GITHUB_TOKEN: "t" }, f.fn, NOW2);
+    expect(out.dispatched).toBe(true);
+    const posts = f.calls.filter((c) => c.method === "POST");
+    expect(posts).toHaveLength(1);
+    expect(posts[0].url).toContain("/workflows/daily-digest-cron.yml/dispatches");
+    expect(JSON.parse(String(posts[0].body))).toEqual({ ref: "main" });
+  });
+
+  it("does not dispatch a fresh workflow", async () => {
+    const f = fakeFetch({ runs: [{ id: 1, created_at: ago(100) }] });
+    const out = await checkWorkflow(digestRule, { GITHUB_TOKEN: "t" }, f.fn, NOW2);
+    expect(out.dispatched).toBe(false);
+    expect(f.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
+  it("skips a deliberately disabled workflow without even reading its runs", async () => {
+    const f = fakeFetch({ state: "disabled_manually", runs: [{ id: 1, created_at: ago(5000) }] });
+    const out = await checkWorkflow(digestRule, { GITHUB_TOKEN: "t" }, f.fn, NOW2);
+    expect(out.dispatched).toBe(false);
+    expect(out.state).toBe("disabled_manually");
+    expect(f.calls.some((c) => c.url.includes("/runs?per_page="))).toBe(false);
+    expect(f.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+  });
+
+  it("does not dispatch while a run is in progress", async () => {
+    const f = fakeFetch({ runs: [{ id: 1, status: "in_progress", conclusion: null, created_at: ago(3000) }] });
+    const out = await checkWorkflow(digestRule, { GITHUB_TOKEN: "t" }, f.fn, NOW2);
+    expect(out.dispatched).toBe(false);
+  });
+
+  it("surfaces a dispatch failure instead of reporting a dispatch", async () => {
+    const f = fakeFetch({ runs: [{ id: 1, created_at: ago(1600) }], dispatchStatus: 422 });
+    await expect(checkWorkflow(digestRule, { GITHUB_TOKEN: "t" }, f.fn, NOW2)).rejects.toThrow(/HTTP 422/);
+  });
+
+  it("surfaces a runs-listing failure", async () => {
+    const f = fakeFetch({ runsStatus: 500 });
+    await expect(checkWorkflow(digestRule, { GITHUB_TOKEN: "t" }, f.fn, NOW2)).rejects.toThrow(/list runs failed: HTTP 500/);
+  });
+
+  it("ingest: a green run whose Ingest Jobs were skipped is not fresh, so it still dispatches", async () => {
+    const ingestRule = FALLBACK_WORKFLOWS.find((r) => r.key === "ingest")!;
+    const f = fakeFetch({
+      runs: [
+        { id: 2, status: "completed", conclusion: "success", created_at: ago(30) },
+        { id: 1, status: "completed", conclusion: "success", created_at: ago(400) },
+      ],
+      jobsByRun: {
+        2: [{ name: "Ingest Jobs (Shard 1-of-12)", status: "completed", conclusion: "skipped" }],
+        1: [{ name: "Ingest Jobs (Shard 1-of-12)", status: "completed", conclusion: "success" }],
+      },
+    });
+    const out = await checkWorkflow(ingestRule, { GITHUB_TOKEN: "t" }, f.fn, NOW2);
+    expect(out.dispatched).toBe(true);
+  });
+
+  it("ingest: a recent run that did the work blocks the fallback", async () => {
+    const ingestRule = FALLBACK_WORKFLOWS.find((r) => r.key === "ingest")!;
+    const f = fakeFetch({
+      runs: [{ id: 1, status: "completed", conclusion: "success", created_at: ago(60) }],
+      jobsByRun: { 1: [{ name: "Ingest Jobs (Shard 1-of-12)", status: "completed", conclusion: "success" }] },
+    });
+    const out = await checkWorkflow(ingestRule, { GITHUB_TOKEN: "t" }, f.fn, NOW2);
+    expect(out.dispatched).toBe(false);
+  });
+});
+
+describe("checkAll", () => {
+  const NOW3 = Date.parse("2026-12-12T10:00:00Z");
+  const ruleA: WorkflowRule = { key: "a", workflow: "a.yml", cadenceMinutes: 60, slackMinutes: 30, safety: "writes", realRun: "any-completed" };
+  const ruleB: WorkflowRule = { key: "b", workflow: "b.yml", cadenceMinutes: 60, slackMinutes: 30, safety: "writes", realRun: "any-completed" };
+
+  it("one workflow's failure never stops the others, and the failure is reported not swallowed", async () => {
+    const calls: string[] = [];
+    const fn = (async (url: string | URL | Request, init?: RequestInit) => {
+      const u = String(url);
+      calls.push(u);
+      if (u.endsWith("/dispatches")) return new Response(null, { status: init?.method === "POST" ? 204 : 500 });
+      if (u.includes("/workflows/a.yml") && u.includes("/runs?")) return new Response("boom", { status: 500 });
+      if (u.includes("/workflows/a.yml")) return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+      if (u.includes("/workflows/b.yml") && u.includes("/runs?"))
+        return new Response(JSON.stringify({ workflow_runs: [] }), { status: 200 });
+      if (u.includes("/workflows/b.yml")) return new Response(JSON.stringify({ state: "active" }), { status: 200 });
+      return new Response("unexpected", { status: 500 });
+    }) as unknown as typeof fetch;
+
+    const out = await checkAll({ GITHUB_TOKEN: "t" }, fn, NOW3, [ruleA, ruleB]);
+    expect(out).toHaveLength(2);
+    expect(out[0].error).toMatch(/HTTP 500/);
+    expect(out[0].dispatched).toBe(false);
+    expect(out[1].dispatched).toBe(true);
+  });
+
+  it("reports a disabled workflow as skipped rather than as a failed dispatch", async () => {
+    const fn = (async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.includes("/workflows/")) return new Response(JSON.stringify({ state: "disabled_manually" }), { status: 200 });
+      return new Response("unexpected", { status: 500 });
+    }) as unknown as typeof fetch;
+    const out = await checkAll({ GITHUB_TOKEN: "t" }, fn, NOW3, [ruleA]);
+    expect(out[0].dispatched).toBe(false);
+    expect(out[0].error).toBeUndefined();
+    expect(out[0].state).toBe("disabled_manually");
   });
 });
