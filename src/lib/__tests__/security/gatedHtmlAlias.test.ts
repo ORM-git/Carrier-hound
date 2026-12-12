@@ -99,6 +99,14 @@ describe("middleware gates the .html alias exactly like the route", () => {
     expect(alias.headers.get("location") || "").toContain("/login");
   });
 
+  describe("nested .html aliases of protected routes are gated too", () => {
+    it.each([...PROTECTED_ROUTES])("anon %s/<page>.html redirects to login, same as the route", async (route) => {
+      const res = await mw(`${route}/some-page.html`);
+      expect(res.status).toBe(307);
+      expect(res.headers.get("location") || "").toContain("/login");
+    });
+  });
+
   it("a verified admin still gets through /admin.html - the fix is invisible to him", async () => {
     const res = await mw("/admin.html", { authorization: "Bearer tok-admin" });
     expect(res.status).not.toBe(403);
