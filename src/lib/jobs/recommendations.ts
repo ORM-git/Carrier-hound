@@ -515,10 +515,23 @@ export type JobScoringCandidate = {
  * Returns score (0 - 100) and breakdown.
  */
 /** 0 = exclude (executive), 0.5 = strong down-weight (Staff/Principal), 1 = no change. Title is lowercased. */
+/**
+ * The display path's version of seniorityFactorForMid: a far-above-level title costs a real share of the score without
+ * zeroing the row. 0.55 for VP/Director/Head, 0.75 for Staff/Principal, 1 otherwise.
+ */
+export function displaySeniorityFactorForMid(title: string): number {
+  const strict = seniorityFactorForMid(title);
+  if (strict === 0) return 0.55;
+  return strict < 1 ? Math.max(0.75, strict) : 1;
+}
+
 export function seniorityFactorForMid(title: string): number {
-  if (/\b(vp|svp|evp|vice president|director|head|chief)\b/.test(title)) return 0;
+  // Case-insensitive on purpose: callers pass the title as the row carries it ("Director of Engineering"), and a
+  // case-sensitive test here silently let a Director role keep the full factor for a mid-level reader.
+  const t = (title || "").toLowerCase();
+  if (/\b(vp|svp|evp|vice president|director|head|chief)\b/.test(t)) return 0;
   // shortcut: "staff accountant/auditor" are entry/mid finance titles; extend this list if other fields misfire.
-  if (/\bprincipal\b|\bstaff\b(?!\s+(accountant|auditor))/.test(title)) return 0.5;
+  if (/\bprincipal\b|\bstaff\b(?!\s+(accountant|auditor))/.test(t)) return 0.5;
   return 1;
 }
 
@@ -1051,7 +1064,12 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // A display score is a fit number, so the post-cap scaling that exists to push far-above-level titles down the
   // feed does not apply to it: the seniority distance is already carried by the experience part, and the reason
   // above still says so. Ranking keeps the factor.
-  const seniorityFactor = relaxRejectGates ? 1 : userExp === "mid" ? seniorityFactorForMid(title) : 1;
+  // A display score is a fit number, so a title far above the reader's level has to cost real points: a Director role
+  // reading 96% for a mid-level reader is the same lie as the flat 50 at the other end (owner, 12 Dec). It is a gentler
+  // factor than the rank path's - 0.55 rather than 0 - because display must not zero a row that has real overlap.
+  const seniorityFactor = userExp === "mid"
+    ? (relaxRejectGates ? displaySeniorityFactorForMid(title) : seniorityFactorForMid(title))
+    : 1;
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
   // The five parts below are 40/30/20/10/5 points, so this sum runs on a 105-point scale before the cap. The UI
   // shows each part as a percentage of its own maximum and the ring as remapMatchScore(totalScore), which is why
