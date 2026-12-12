@@ -76,8 +76,18 @@ a laptop, and the first list is what he sets up before the phone is ever lost.
 3. **Put the Supabase account's recovery codes and the GitHub account's recovery codes in that same synced
    vault**, not on the phone. Both of those accounts can themselves sit behind a TOTP on the same phone, and
    then a dead phone blocks the recovery path too.
-4. **Know where the two control panels are**: the Supabase project dashboard, and the Netlify site settings for
-   careermonke.com (the build and the functions deploy from Netlify, per `netlify.toml`).
+4. **Know where the two control panels are**: the Supabase project dashboard, and the Cloudflare Pages project
+   for careermonke.com (project `carrier-hound`). The build and the functions deploy from Cloudflare Pages, not
+   Netlify. `netlify.toml` and `netlify/` are still in the repo, but they do not serve the live site - a stale
+   config file, not the deploy. Confirm that from the terminal you already have before you rely on it:
+
+   ```
+   curl -sI https://careermonke.com/api/version | grep -iE '^(server|cf-ray|x-nf-request-id)'
+   curl -s -o /dev/null -w '%{http_code}\n' https://careermonke.com/.netlify/functions/ai
+   ```
+
+   `server: cloudflare` with a `cf-ray` is Cloudflare Pages; an `x-nf-request-id` would be Netlify. The second
+   line answers 404, which is what confirms the Netlify functions are not serving this site either.
 
 ### The literal steps, in the order to try them
 
@@ -98,9 +108,10 @@ authenticator, that is the whole recovery.
 The same key that does this can read every user row in the project, which is why it is step 2 and not step 1.
 
 **Step 3 - the break-glass environment flag (about 3 minutes, needs deploy access, no second factor at all).**
-1. Netlify -> the careermonke site -> Site configuration -> Environment variables.
+1. Cloudflare Pages -> the `carrier-hound` project -> Settings -> Environment variables -> Production.
 2. Set `ADMIN_REQUIRE_AAL2` to `false`, or delete it.
-3. Deploys -> Trigger deploy -> Deploy site. A push to main also redeploys.
+3. Deployments -> Retry deployment, or push to main, which builds production. The variable is read when a
+   deployment is built, so it does not take effect until a new one finishes.
 4. Admin access comes back at `aal1`. Fix the factor with step 2, then set the flag back to `true` and
    redeploy.
 
@@ -108,7 +119,7 @@ This is the only path that needs no second factor of any kind, which is exactly 
 why the flag ships OFF. It is also why the flag is an environment value and not a panel switch: while it is
 off the guard protects nobody, and turning it off costs deploy access rather than a stolen session.
 
-**Step 4 - a second admin address, when Supabase and Netlify are both behind the dead phone (about 10 minutes,
+**Step 4 - a second admin address, when Supabase and Cloudflare are both behind the dead phone (about 10 minutes,
 needs repo access only).** If those accounts have their own TOTP on the phone, steps 2 and 3 are blocked too.
 The allow-list is a static file in the repo, so: add a second address the owner can reach from the laptop (a
 second Google account), deploy it, sign in with Google at that address, land in enrolment-only mode, and enrol
