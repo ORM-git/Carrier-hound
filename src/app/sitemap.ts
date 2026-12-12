@@ -1,6 +1,7 @@
 import { MetadataRoute } from "next";
 import { execFileSync } from "child_process";
 import { GUIDE_ARTICLES } from "@/data/guides/articles";
+import { CATEGORY_LANDINGS } from "@/data/guides/categories";
 import { ROLE_GUIDES } from "@/data/guides/roles";
 
 /**
@@ -104,11 +105,22 @@ export default function sitemap(): MetadataRoute.Sitemap {
       changeFrequency: "monthly",
       priority: 0.7,
     },
-    // The feed itself and its faceted category variants stay out of the sitemap: the guard in
-    // src/lib/__tests__/seoSnapshots.test.ts forbids any /jobs URL, and a filterable list that answers
-    // every combination is exactly what that rule keeps out of the index.
-    // Every guide the app actually serves, taken from the same data the routes build their static params
-    // from, so the sitemap cannot drift from the routes.
+    // The feed is a public page (middleware's PUBLIC_ROUTES), so it belongs here. The guard in
+    // src/lib/__tests__/seoSnapshots.test.ts keeps out only what a guest is redirected away from.
+    {
+      url: `${baseUrl}/jobs`,
+      lastModified: lastContentChange(["src/app/jobs"]),
+      changeFrequency: "hourly",
+      priority: 0.9,
+    },
+    // Every category landing and guide the app actually serves, taken from the same data the routes
+    // build their static params from, so the sitemap cannot drift from the routes.
+    ...Object.keys(CATEGORY_LANDINGS).map((category) => ({
+      url: `${baseUrl}/remote/jobs/${category}`,
+      lastModified: lastContentChange(["src/app/remote/jobs/[category]", "src/data/guides/categories.ts"]),
+      changeFrequency: "daily" as const,
+      priority: 0.7,
+    })),
     ...Object.keys(GUIDE_ARTICLES).map((slug) => ({
       url: `${baseUrl}/remote/${slug}`,
       lastModified: lastContentChange(["src/app/remote/[slug]", "src/data/guides/articles.ts"]),

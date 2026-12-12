@@ -129,6 +129,36 @@ exports[`SEO serialized output snapshots > sitemap route list is stable (volatil
     "url": "https://careermonke.com/contact",
   },
   {
+    "changeFrequency": "hourly",
+    "priority": 0.9,
+    "url": "https://careermonke.com/jobs",
+  },
+  {
+    "changeFrequency": "daily",
+    "priority": 0.7,
+    "url": "https://careermonke.com/remote/jobs/devops",
+  },
+  {
+    "changeFrequency": "daily",
+    "priority": 0.7,
+    "url": "https://careermonke.com/remote/jobs/design",
+  },
+  {
+    "changeFrequency": "daily",
+    "priority": 0.7,
+    "url": "https://careermonke.com/remote/jobs/marketing",
+  },
+  {
+    "changeFrequency": "daily",
+    "priority": 0.7,
+    "url": "https://careermonke.com/remote/jobs/data",
+  },
+  {
+    "changeFrequency": "daily",
+    "priority": 0.7,
+    "url": "https://careermonke.com/remote/jobs/support",
+  },
+  {
     "changeFrequency": "weekly",
     "priority": 0.6,
     "url": "https://careermonke.com/remote/flexjobs-alternative-review",
