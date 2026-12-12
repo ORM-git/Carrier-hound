@@ -289,6 +289,29 @@ export function savedCountriesOrClause(codes: string[], equalityOnly: boolean): 
   return [...countryClauses, ...SAVED_COUNTRY_REMOTE_CLAUSES].join(",");
 }
 
+/**
+ * The same saved-countries superset, as two ordered reads instead of one OR.
+ *
+ * The single or() above cannot be served by an index: its country half is an equality and its remote
+ * half is three boolean columns with no index, so the planner gives up and seq-scans the visible table
+ * (measured on jobs_public 12 Dec: 873-1613 ms, Seq Scan, 642,459 rows removed for a 1,000-row pool).
+ * Split into a country arm the composite index on (country_code, job_type, posted_at, id) serves in list
+ * order, and a remote arm, each read with its own ORDER BY ... LIMIT, the two merge in the caller.
+ *
+ * The arms overlap by construction: a remote job that also carries a saved country code satisfies both.
+ * A caller that merges them must dedupe by id (see mergePoolArms), or the pool carries that card twice.
+ *
+ * Only the equality rule has a country arm worth indexing. With the rule off the country half is a
+ * location ILIKE, no index serves it, and the caller keeps the single or().
+ */
+export function savedCountriesSplitArms(codes: string[], equalityOnly: boolean): { countryCodes: string[]; remoteClause: string } | null {
+  if (!equalityOnly || codes.length === 0) return null;
+  return {
+    countryCodes: [...codes, COUNTRY_REMOTE_ANYWHERE_CODE],
+    remoteClause: SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES.join(","),
+  };
+}
+
 export type ExplicitCountryConstraint =
   | { kind: "or"; expr: string }
   | { kind: "eq"; code: string };
