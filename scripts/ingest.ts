@@ -190,12 +190,47 @@ export const JOBS_PER_SOURCE_MEASURED = 33.1;
 export const SLOW_DAY_HEADROOM = 1.2;
 
 /**
- * The cap this run needs to finish its slice. `--cap` still wins whenever it is already large enough, so an operator
- * bounding a small manual run keeps that bound; it only stops a cap that cannot cover the slice from cutting it.
+ * The cap ingest.yml passes when nobody asked for a specific one. A cap equal to this is the workflow's own bound, not
+ * an operator's, so it is the one the derived floor is allowed to raise. Change it here if the workflow changes it: the
+ * failure mode of a stale value is a cap that is no longer raised, which is the safe direction and is logged.
  */
-export function effectiveRunJobCap(configured: number, sliceSize: number | null | undefined): number {
+export const WORKFLOW_DEFAULT_RUN_CAP = 15000;
+
+export interface RunJobCapOptions {
+  /** True when the command line carried --cap at all. */
+  capArgPresent?: boolean;
+  workflowDefaultCap?: number;
+}
+
+/**
+ * The cap this run needs to finish its slice.
+ *
+ * A human asking for 300 rows gets 300 rows: an explicit `--cap` is left exactly as given, and the caller says in one
+ * line that it will cut the tail. The derived floor exists for the scheduled fire, whose cap is the workflow's own
+ * default and which is the run that has to cover a whole shard, so it applies only when the run is sharded and the cap
+ * was either absent or the workflow's own value.
+ */
+export function effectiveRunJobCap(
+  configured: number,
+  sliceSize: number | null | undefined,
+  options: RunJobCapOptions = {}
+): number {
   if (!sliceSize || !Number.isFinite(sliceSize) || sliceSize <= 0) return configured;
+  const workflowDefault = options.workflowDefaultCap ?? WORKFLOW_DEFAULT_RUN_CAP;
+  const operatorChoseThis = options.capArgPresent === true && configured !== workflowDefault;
+  if (operatorChoseThis) return configured;
   return Math.max(configured, Math.ceil(sliceSize * JOBS_PER_SOURCE_MEASURED * SLOW_DAY_HEADROOM));
+}
+
+/**
+ * Where a slice resumes, from the last source id a previous visit attempted. Ids, not counts: the slice is positional,
+ * so a config insert above the old index shifts every source after it and a stored count would skip sources that were
+ * never fetched. A source that is no longer in today's slice means start at the top rather than guess.
+ */
+export function resumeIndexFromCursor(sliceIds: readonly string[], lastSourceId: string | null | undefined): number {
+  if (!lastSourceId) return 0;
+  const at = sliceIds.indexOf(lastSourceId);
+  return at >= 0 ? at + 1 : 0;
 }
 
 /**
@@ -1467,8 +1502,11 @@ export interface ShardProgress {
   shard_id: number | null;
   /** Sources in the shard slice, the whole work list rather than what was left after a resume. */
   slice_size: number;
-  /** Index into the slice where the next visit starts; 0 once the slice is complete. */
+  /** Index into the slice where the next visit starts; 0 once the slice is complete. Informational only: the next
+   *  visit resumes from last_source_id, because this index shifts when the config gains a source above it. */
   next_index: number;
+  /** The last source this run attempted, in slice order. The resume point is this id's position in today's slice. */
+  last_source_id: string | null;
   sources_attempted: number;
   sources_with_rows: number;
   sources_left: number;
@@ -1480,7 +1518,8 @@ export interface ShardProgress {
 
 /** The cursor a previous visit left for this shard, read back from ingest_runs. */
 export interface ShardCursor {
-  nextIndex: number;
+  /** The last source id that visit attempted; the resume point is its position in today's slice. */
+  lastSourceId: string | null;
   sliceSize: number | null;
   from: string | null;
 }
@@ -1493,17 +1532,17 @@ export interface ShardCursor {
  * old behaviour rather than a wrong resume.
  */
 export function pickShardCursor(rows: readonly any[], shardId: number | null): ShardCursor {
-  if (shardId === null || !Number.isFinite(shardId)) return { nextIndex: 0, sliceSize: null, from: null };
+  if (shardId === null || !Number.isFinite(shardId)) return { lastSourceId: null, sliceSize: null, from: null };
   const withProgress = rows
     .map((row) => ({ row, progress: row?.per_source_counts?.coverage?.shard_progress ?? null, shard: row?.per_source_counts?.coverage?.shard_id }))
     .filter(({ progress, shard }) => progress && Number(shard) === shardId)
     .sort((a, b) => String(b.row?.finished_at ?? '').localeCompare(String(a.row?.finished_at ?? '')));
   const top = withProgress[0];
-  if (!top) return { nextIndex: 0, sliceSize: null, from: null };
-  const next = Number(top.progress.next_index);
+  if (!top) return { lastSourceId: null, sliceSize: null, from: null };
+  const lastId = top.progress.last_source_id;
   const size = Number(top.progress.slice_size);
   return {
-    nextIndex: Number.isSafeInteger(next) && next > 0 ? next : 0,
+    lastSourceId: typeof lastId === 'string' && lastId.length > 0 ? lastId : null,
     sliceSize: Number.isSafeInteger(size) && size > 0 ? size : null,
     from: typeof top.row?.finished_at === 'string' ? top.row.finished_at : null,
   };
@@ -1794,20 +1833,26 @@ async function main() {
   // this code already writes, so it lives in the database and survives a deploy.
   const sliceIds = sources.map((s) => s.id);
   const shardCursor = await loadShardCursor(supabase, SHARD_INDEX, isShardedRun, isDryRun);
-  const resumeAt = Math.min(shardCursor.nextIndex, sliceIds.length);
+  const resumeAt = resumeIndexFromCursor(sliceIds, shardCursor.lastSourceId);
   if (resumeAt > 0) {
     if (shardCursor.sliceSize !== null && shardCursor.sliceSize !== sliceIds.length) {
-      console.warn(`[Shard Cursor] the visit at ${shardCursor.from} saw ${shardCursor.sliceSize} sources in shard ${SHARD_INDEX} and this one has ${sliceIds.length}; resuming at ${resumeAt} anyway.`);
+      console.log(`[Shard Cursor] the visit at ${shardCursor.from} saw ${shardCursor.sliceSize} sources in shard ${SHARD_INDEX} and this one has ${sliceIds.length}; resuming after the last source it attempted, which is at ${resumeAt} today.`);
+    } else {
+      console.log(`[Shard Cursor] shard ${SHARD_INDEX} resumes at source ${resumeAt} of ${sliceIds.length}, where the visit at ${shardCursor.from} stopped.`);
     }
-    console.log(`[Shard Cursor] shard ${SHARD_INDEX} resumes at source ${resumeAt} of ${sliceIds.length}, where the visit at ${shardCursor.from} stopped.`);
     sources = sources.slice(resumeAt);
+  } else if (shardCursor.lastSourceId) {
+    console.warn(`[Shard Cursor] shard ${SHARD_INDEX} stopped last time at ${shardCursor.lastSourceId}, which is not in today's slice; starting at the top rather than resuming at a shifted index.`);
   }
   // The work this run has to do, measured before paused sources are dropped: that is the list the cap must cover.
   const sliceWorkSize = sources.length;
   const workIds = sources.map((s) => s.id);
-  const runJobCap = effectiveRunJobCap(MAX_RUN_JOBS, sliceWorkSize);
+  const capArgPresent = capArgIdx !== -1;
+  const runJobCap = effectiveRunJobCap(MAX_RUN_JOBS, sliceWorkSize, { capArgPresent });
   if (runJobCap > MAX_RUN_JOBS) {
     console.log(`[Run Cap] --cap ${MAX_RUN_JOBS} cannot cover this shard: ${sliceWorkSize} sources at the measured ${JOBS_PER_SOURCE_MEASURED} jobs per source needs ${Math.ceil(sliceWorkSize * JOBS_PER_SOURCE_MEASURED)}. Using ${runJobCap} so the shard can finish instead of dropping its tail.`);
+  } else if (capArgPresent && MAX_RUN_JOBS !== WORKFLOW_DEFAULT_RUN_CAP && sliceWorkSize > 0) {
+    console.warn(`[Run Cap] --cap ${MAX_RUN_JOBS} was asked for explicitly and is kept exactly: this run will stop at ${MAX_RUN_JOBS} jobs and leave the rest of its ${sliceWorkSize}-source slice for the next visit, which resumes from where this one stops.`);
   }
   const deadlineAt = Date.now() + RUN_DEADLINE_MINUTES * 60_000;
   let stoppedBy: 'cap' | 'deadline' | null = null;
@@ -2559,10 +2604,12 @@ async function main() {
   // Coverage in numbers. A run that did not reach the end of its slice says so here, and the next visit to this shard
   // starts where this one stopped instead of at the top.
   const sourcesLeft = Math.max(0, sliceWorkSize - sourcesAttempted);
+  const nextIndex = sourcesLeft > 0 ? resumeAt + resumeIndexForSlice(workIds, attemptedIds) : 0;
   const shardProgress: ShardProgress = {
     shard_id: SHARD_INDEX,
     slice_size: sliceIds.length,
-    next_index: sourcesLeft > 0 ? resumeAt + resumeIndexForSlice(workIds, attemptedIds) : 0,
+    next_index: nextIndex,
+    last_source_id: nextIndex > 0 ? (sliceIds[nextIndex - 1] ?? null) : null,
     sources_attempted: sourcesAttempted,
     sources_with_rows: summary.sources.filter((row) => (row.fetched || 0) > 0).length,
     sources_left: sourcesLeft,
