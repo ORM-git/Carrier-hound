@@ -59,6 +59,7 @@ export async function GET(req: Request) {
   if (memoryCache && now - memoryCache.cachedAt < CACHE_TTL_MS) {
     return radarJsonResponse(req, memoryCache.payload, {
       'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+      'Cloudflare-CDN-Cache-Control': 'max-age=300, stale-while-revalidate=600',
       'X-Cache': 'HIT',
     });
   }
@@ -74,6 +75,7 @@ export async function GET(req: Request) {
       memoryCache = { payload: shared, cachedAt: now };
       return radarJsonResponse(req, shared, {
         'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+        'Cloudflare-CDN-Cache-Control': 'max-age=300, stale-while-revalidate=600',
         'X-Cache': 'EDGE-HIT',
       });
     }
@@ -149,6 +151,7 @@ export async function GET(req: Request) {
     if (memoryCache) {
       return radarJsonResponse(req, memoryCache.payload, {
         'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120',
+        'Cloudflare-CDN-Cache-Control': 'max-age=60, stale-while-revalidate=120',
         'X-Cache': 'STALE',
       });
     }

@@ -66,5 +66,5 @@ export async function GET(request: Request) {
   const body = degraded
     ? { categories: [], degraded, approximate }
     : { categories: buildCategoryCatalog(counts), degraded, approximate };
-  return NextResponse.json(body, { headers: { "cache-control": "public, max-age=300, s-maxage=600" } });
+  return NextResponse.json(body, { headers: { "cache-control": "public, max-age=300, s-maxage=600", "cloudflare-cdn-cache-control": "max-age=600" } });
 }

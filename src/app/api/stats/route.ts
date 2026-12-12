@@ -96,7 +96,7 @@ async function getHandler(req: Request) {
 
     const authHeader = req?.headers?.get("authorization") || req?.headers?.get("Authorization");
 
-    const publicHitHeaders = { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300", Vary: "Authorization" };
+    const publicHitHeaders = { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300", "Cloudflare-CDN-Cache-Control": "max-age=60, stale-while-revalidate=300", Vary: "Authorization" };
     // Anonymous callers only (no Authorization header at all): shared edge cache of the public payload.
     if (req && !authHeader) {
       const cachedPublic = await readPublicPayload<Record<string, unknown>>(req.url, "stats:public:v1");
@@ -182,6 +182,7 @@ async function getHandler(req: Request) {
         "Cache-Control": authHeader
           ? "no-store"
           : "public, s-maxage=60, stale-while-revalidate=300",
+        "Cloudflare-CDN-Cache-Control": authHeader ? "no-store" : "max-age=60, stale-while-revalidate=300",
         Vary: "Authorization",
       };
       if (!authHeader) await writePublicPayload(req.url, "stats:public:v1", publicStats);
