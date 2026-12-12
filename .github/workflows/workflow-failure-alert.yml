@@ -12,7 +12,13 @@ on:
       - "Inbound Reply Poll"
       - "Daily Job Ingestion & Cleanup Pipeline"
       - "Scaled Job Ingestion & Cleanup Pipeline"
+      # The python ingest workflow was renamed to "(every 6 hours)" and this list kept the old name, so its
+      # failures stopped being alerted: a workflow_run trigger matches the workflow NAME exactly. Both are kept
+      # here so a rename cannot silently drop a pipeline out of the alerts again.
+      - "Python Job Ingestion (every 6 hours)"
       - "Python Job Ingestion (every 4 hours)"
+      # Its own daily cron since 12 Dec; without this entry a cleanup that failed would be invisible.
+      - "Corpus Cleanup (daily)"
       - "Plan Regression"
       - "Security & Secret Scanning"
       - "Source Health Monitoring"
