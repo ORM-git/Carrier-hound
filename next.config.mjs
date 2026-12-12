@@ -48,6 +48,11 @@ const nextConfig = {
   },
   experimental: {
     instrumentationHook: false,
+    // Inline the critical CSS into the document and load the rest without
+    // blocking first paint. Lighthouse measures both remaining stylesheets as
+    // render-blocking at 150ms each on mobile (b34199a8.css, fb9a9af3.css);
+    // the CSS text itself is untouched, critters only decides what ships inline.
+    optimizeCss: true,
   },
 };
 
