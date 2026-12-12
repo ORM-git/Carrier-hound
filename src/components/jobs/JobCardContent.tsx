@@ -68,7 +68,8 @@ export function cmArrivalAt(job: { firstSeenAt?: unknown } | null | undefined, n
  * Owner report 9 Dec: the feed payload carries no experience bounds, so the card printed the literal
  * "0+ years exp" on every job while the detail printed "5 years exp" for the same role, derived from
  * the description text. A job with unknown experience says nothing, the same way an unknown salary says
- * "Unlisted" instead of a made-up number.
+ * "Not disclosed" instead of a made-up number. That string is the detail's, not the card's own: the same empty
+ * salary read "Unlisted" here and "Not disclosed" there, which is one fact with two answers (owner, 12 Dec).
  */
 export function cardExperienceFact(job: { min_experience_years?: unknown; max_experience_years?: unknown } | null | undefined): string | null {
   const lo = typeof job?.min_experience_years === "number" ? job.min_experience_years : null;
@@ -211,7 +212,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     {canSeeSalary ? (
                                       <>
                                         <span className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}>
-                                          {job.salary || "Unlisted"}
+                                          {job.salary || "Not disclosed"}
                                         </span>
                                         {job.salary_original && job.salary_original !== job.salary && (
                                           <span className="text-[11px] text-[#64748B] truncate hidden sm:inline">
@@ -481,7 +482,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                   {canSeeSalary && job.salary ? <DollarSign className="w-3 h-3 text-[#475569] shrink-0" /> : canSeeSalary ? null : <DollarSign className="w-3 h-3 text-[#475569] shrink-0" />}
                                   {canSeeSalary ? (
                                     <span className="truncate">
-                                      {job.salary || "Unlisted"}
+                                      {job.salary || "Not disclosed"}
                                       {job.salary_original && job.salary_original !== job.salary && (
                                         <span className="font-normal text-[#64748B]">({job.salary_original})</span>
                                       )}

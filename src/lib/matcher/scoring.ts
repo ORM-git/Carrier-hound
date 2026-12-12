@@ -775,6 +775,18 @@ export function clampMatchScore(score: number): number {
  * wire/display score (sharedDisplayScore, the free card score, the browser fit fallback). A score already remapped goes
  * through clampMatchScore only. Two decimals are kept so ordering by this value matches ordering by raw; display rounds.
  */
+/**
+ * The ring, and why it does not equal the average of the tiles beside it.
+ *
+ * The tiles are each part as a whole percentage of its OWN maximum (role 40, location 30, level 20, job type 10,
+ * recency 5). The ring is the weighted sum of those parts on that 105-point scale (recommendations.ts, totalScore),
+ * capped at 100 and then remapped into the 50-99 display band here. So a job can honestly show Level 0% beside a
+ * 90% ring: level's 20 points are empty and the other four carry the rest.
+ *
+ * This reads as a bug every few weeks (owner report 12 Dec: "5 he andar but bahar 4", and the level-0 question
+ * with it). It is not one. Making the ring the tiles' average would change what the score means for every job, so
+ * that is a scoring decision, not a display fix.
+ */
 export function remapMatchScore(raw: number): number {
   if (typeof raw !== "number" || Number.isNaN(raw)) return MATCH_SCORE_FLOOR;
   const r = Math.max(0, Math.min(100, raw));

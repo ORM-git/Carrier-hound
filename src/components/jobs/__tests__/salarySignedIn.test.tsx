@@ -31,12 +31,12 @@ it('card: only Pro sees the real salary; guest and Free get a blurred placeholde
   expect(screen.getAllByText('$100,000 - $200,000 /yr').length).toBeGreaterThan(0);
   expect(screen.queryByLabelText('Salary locked')).toBeNull();
 });
-it('card: Pro with no salary gets the honest unlisted state; non-Pro still gets the placeholder', () => {
+it('card: Pro with no salary gets the honest Not disclosed state; non-Pro still gets the placeholder', () => {
   card(unsigned, true);
-  expect(screen.getAllByText('Unlisted').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('Not disclosed').length).toBeGreaterThan(0);
   cleanup();
   card(unsigned, false);
-  expect(screen.queryByText('Unlisted')).toBeNull();
+  expect(screen.queryByText('Not disclosed')).toBeNull();
   expect(screen.getAllByLabelText('Salary locked').length).toBeGreaterThan(0);
 });
 it('detail: only Pro sees the real salary; non-Pro gets a blurred placeholder', () => {
@@ -58,9 +58,11 @@ it('detail: Pro with no salary gets the honest Not disclosed state', () => {
 });
 // Owner report 9 Dec: an India job with no salary printed "$ Unlisted", a dollar sign in front of
 // "Unlisted". A currency symbol only belongs next to a real amount.
-it('card: an unlisted salary prints no currency symbol', () => {
+it('card: an unlisted salary prints no currency symbol, and says what the detail says', () => {
   const { container } = card(unsigned, true);
-  expect(screen.getAllByText('Unlisted').length).toBeGreaterThan(0);
+  // Owner, 12 Dec: one fact, one string. The card used to say "Unlisted" while the detail said "Not disclosed".
+  expect(screen.getAllByText('Not disclosed').length).toBeGreaterThan(0);
+  expect(screen.queryByText('Unlisted')).toBeNull();
   expect(container.querySelector('.lucide-dollar-sign')).toBeNull();
   cleanup();
   const locked = card(unsigned, false);
