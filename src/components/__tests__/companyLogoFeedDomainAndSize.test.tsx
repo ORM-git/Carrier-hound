@@ -6,7 +6,7 @@
 import React from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import CompanyLogo, { extractDomainFromUrl, MIN_LOGO_EDGE_PX } from "../CompanyLogo";
+import CompanyLogo, { extractDomainFromUrl, isKnownGoodLogoAsset, MIN_LOGO_EDGE_PX } from "../CompanyLogo";
 import { isAtsImageUrl } from "@/lib/companies/atsImageHosts";
 
 const logo = () => document.querySelector("img");
@@ -130,6 +130,57 @@ describe("an image below the intrinsic-size floor", () => {
     Object.defineProperty(img, "naturalHeight", { value: 256, configurable: true });
     fireEvent.load(img);
     expect(logo()?.getAttribute("src")).toBe("https://cdn.example/full.png");
+  });
+});
+
+describe("the floor is settled before the browser paints", () => {
+  // QA measured the old behaviour at about 2.1s: the card painted the wrong mark, then corrected it once the image
+  // reported its dimensions. The floor is not something the browser should be measuring late - logoResolver already
+  // refuses anything under 32px on either edge before it hosts a file, so for a logo we created the answer is known
+  // before paint. For a URL we merely link to it is unknowable, and the initial is what the reader sees until the
+  // image proves itself.
+  const HOSTED = "https://project.supabase.co/storage/v1/object/public/company-logos/8f14e45f-ceea-467a-9d1a-3bd2b5f9f000/abc123.png";
+
+  it("knows a hosted logo and a mirrored one are already above the floor", () => {
+    expect(isKnownGoodLogoAsset(HOSTED)).toBe(true);
+    expect(isKnownGoodLogoAsset("https://careermonke.com/company-logos-static/microsoft.png")).toBe(true);
+    // A URL we merely link to is not ours, whatever it looks like.
+    expect(isKnownGoodLogoAsset("https://cdn.example/acme.png")).toBe(false);
+    expect(isKnownGoodLogoAsset("https://unavatar.io/nebius.com?fallback=false")).toBe(false);
+    expect(isKnownGoodLogoAsset(null)).toBe(false);
+  });
+
+  it("paints a hosted logo on the first render, with no load event and nothing to correct", () => {
+    render(<CompanyLogo company="Nebius" companyLogoUrl={HOSTED} />);
+    const img = logo()!;
+    expect(img.getAttribute("src")).toBe(HOSTED);
+    expect(img.style.opacity).toBe("1");
+    // The initial is not painted under it, because there is nothing pending.
+    expect(document.body.textContent).not.toContain("N");
+  });
+
+  it("paints the initial for a job logo whose size nobody knows, and never shows it undersized", () => {
+    render(<CompanyLogo company="Nebius" logoUrl="https://cdn.example/unknown-size.png" />);
+    expect(logo()!.style.opacity).toBe("0");
+    expect(document.body.textContent).toContain("N");
+    const img = logo()!;
+    Object.defineProperty(img, "naturalWidth", { value: 15, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 15, configurable: true });
+    fireEvent.load(img);
+    // Rejected: what the reader already saw was the initial, and it stays. No upscaled favicon was ever painted.
+    expect(logo()).toBeNull();
+    expect(document.body.textContent).toContain("N");
+  });
+
+  it("replaces the initial the moment an unknown-size job logo clears the floor", () => {
+    render(<CompanyLogo company="Nebius" logoUrl="https://cdn.example/clears.png" />);
+    expect(document.body.textContent).toContain("N");
+    const img = logo()!;
+    Object.defineProperty(img, "naturalWidth", { value: 256, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 256, configurable: true });
+    fireEvent.load(img);
+    expect(logo()!.style.opacity).toBe("1");
+    expect(document.body.textContent).not.toContain("N");
   });
 });
 
