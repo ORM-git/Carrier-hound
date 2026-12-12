@@ -219,6 +219,20 @@ export const COUNTRY_MAP: Record<string, string> = {
   'northern ireland': 'GB',
   'uk': 'GB',
   'u.k.': 'GB',
+  // Names the map was missing, found by the country_code backfill on 13 Dec: detectCountryCode("China") returned
+  // null, so every Chinese posting in the corpus was invisible to a country filter, and "Shanghai, China" with it.
+  // Hong Kong, Ivory Coast, Kazakhstan, Guatemala and the Dutch endonym were the same gap at smaller counts.
+  'china': 'CN',
+  'mainland china': 'CN',
+  'prc': 'CN',
+  'hong kong': 'HK',
+  'hong kong sar': 'HK',
+  'ivory coast': 'CI',
+  "côte d'ivoire": 'CI',
+  "cote d'ivoire": 'CI',
+  'kazakhstan': 'KZ',
+  'guatemala': 'GT',
+  'nederland': 'NL',
   'canada': 'CA',
   'germany': 'DE',
   'deutschland': 'DE',
