@@ -269,7 +269,9 @@ export default function JobRadarGlobe() {
   searchQueryRef.current = searchQuery;
 
   // State
-  const [webglSupported, setWebglSupported] = useState<boolean>(true);
+  // First render already knows: starting at true meant the renderer effect ran before the check
+  // landed and a browser without WebGL threw out of `new THREE.WebGLRenderer`.
+  const [webglSupported, setWebglSupported] = useState<boolean>(() => checkWebGLSupport());
   const [telemetry, setTelemetry] = useState<RadarTelemetryPayload | null>(null);
   const [isLoadingTelemetry, setIsLoadingTelemetry] = useState<boolean>(true);
   const [telemetryError, setTelemetryError] = useState<string | null>(null);
@@ -914,11 +916,21 @@ export default function JobRadarGlobe() {
     camera.position.set(0, isMobile ? 1.8 : 4.8, isMobile ? 22 : 10.6);
     cameraRef.current = camera;
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isMobile,
-      alpha: true,
-      powerPreference: "high-performance",
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isMobile,
+        alpha: true,
+        powerPreference: "high-performance",
+      });
+    } catch (err) {
+      // The context check can pass and creation still throw (GPU blocklist, driver reset, too many live
+      // contexts). Fall back to the no-WebGL view rather than letting the throw reach the route error
+      // boundary, whose "Try again" only re-mounts this effect and throws again.
+      console.warn("[radar] WebGL renderer could not be created", err);
+      setWebglSupported(false);
+      return;
+    }
     renderer.setSize(width, height);
     renderer.setPixelRatio(dpr);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
