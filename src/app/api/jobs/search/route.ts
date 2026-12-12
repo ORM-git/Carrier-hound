@@ -43,7 +43,7 @@ import {
   detectRoleCategory,
   extractTopKeywords,
 } from "@/lib/jobs/highVolumeEnrichment";
-import { isContradictoryLevelExperience } from "@/lib/jobs/contradictoryFilters";
+import { isContradictoryLevelExperience, isContradictoryLevelSearch } from "@/lib/jobs/contradictoryFilters";
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
@@ -427,6 +427,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         ...occupationSearchFields([], getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
         totalCount: 0, totalCountScope: "matched", nextCursor: null, hasNextPage: false, hasMore: false,
         page, pageSize, isPro: Boolean(isPro && hasServiceKey), appliedEligibility: null,
+      });
+    }
+
+    // A search term naming a level the facet excludes is the same kind of contradiction: "Senior Software Engineer"
+    // with level=entry has no row that satisfies both. Answer the empty page and say which conflict emptied it, rather
+    // than serving the rows that satisfied only the level half.
+    if (isContradictoryLevelSearch(levelParam, rawQuery)) {
+      return NextResponse.json({
+        ...occupationSearchFields([], getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
+        totalCount: 0, totalCountScope: "matched", nextCursor: null, hasNextPage: false, hasMore: false,
+        page, pageSize, isPro: Boolean(isPro && hasServiceKey), appliedEligibility: null,
+        emptyReason: "level-search-conflict",
       });
     }
 
