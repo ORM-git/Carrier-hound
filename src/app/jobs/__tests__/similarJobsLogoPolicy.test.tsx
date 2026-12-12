@@ -74,7 +74,8 @@ describe("no employer logo never removes a job (owner call, 12 Dec)", () => {
     render(<JobsPage />);
     await flush();
     await openFirst();
-    expect(simIds()).toEqual(["fx-2", "fx-3", "fx-4"]);
+    // fx-4 shares only the country, not the category: the country fallback is gone, so it is not in the rail.
+    expect(simIds()).toEqual(["fx-2", "fx-3"]);
   });
 
   it("Free (masked): similar rows carry no logo and all stay listed", async () => {
