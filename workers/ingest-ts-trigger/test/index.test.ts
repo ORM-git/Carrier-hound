@@ -1,12 +1,15 @@
 import { describe, it, expect, vi } from "vitest";
 import worker, {
   checkAndDispatch,
+  checkAll,
+  checkWorkflow,
   decide,
   decideWorkflow,
   FALLBACK_WORKFLOWS,
   ON_GITHUB_SCHEDULER,
   runIsReal,
   readConfig,
+  readWorkerConfig,
   type WorkflowRule,
 } from "../src/index";
 
@@ -125,6 +128,14 @@ describe("decideWorkflow", () => {
     expect(d.reason).toContain("< 1560");
   });
 
+  it("holds the same line when an older successful run is also in the window, which is the production shape", () => {
+    // In production freshRunIds is never empty for these rules: any earlier success is in it. The decision must
+    // still be made on the NEWEST run, or a failing workflow gets dispatched on every tick instead of per cadence.
+    const d = decideWorkflow(rule(), [run(1, 30, "completed", "failure"), run(2, 5000, "completed", "success")], new Set([2]), NOW);
+    expect(d.action).toBe("none");
+    expect(d.reason).toContain("1");
+  });
+
   it("dispatches when the newest run is older than cadence plus slack", () => {
     const d = decideWorkflow(rule(), [run(1, 1600, "completed", "failure")], new Set(), NOW);
     expect(d.action).toBe("dispatch");
@@ -175,5 +186,106 @@ describe("coverage", () => {
       expect(seen.has(r.workflow)).toBe(false);
       seen.add(r.workflow);
     }
+  });
+});
+
+const okBody = (body: unknown, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body }) as any;
+
+describe("checkWorkflow", () => {
+  const env = { GITHUB_TOKEN: "t" };
+  const rule = (): WorkflowRule => ({
+    key: "logo",
+    workflow: "company-logo-repair.yml",
+    cadenceMinutes: 30,
+    slackMinutes: 30,
+    safety: "writes",
+    realRun: "any-completed",
+  });
+
+  it("skips a deliberately disabled workflow without listing runs and without dispatching", async () => {
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (url: any) => {
+      calls.push(String(url));
+      return okBody({ state: "disabled_manually" });
+    });
+    const out = await checkWorkflow(rule(), env, fetchMock as any, NOW);
+    expect(out.state).toBe("disabled_manually");
+    expect(out.dispatched).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("/workflows/company-logo-repair.yml");
+    expect(calls.some((c) => c.includes("/dispatches"))).toBe(false);
+    expect(calls.some((c) => c.includes("/runs"))).toBe(false);
+  });
+
+  it("treats a workflow disabled by inactivity the same way", async () => {
+    const fetchMock = vi.fn(async () => okBody({ state: "disabled_inactivity" }));
+    const out = await checkWorkflow(rule(), env, fetchMock as any, NOW);
+    expect(out.dispatched).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  const dispatchHarness = (opts: { dispatchStatus?: number } = {}) => {
+    const calls: Array<{ url: string; init?: any }> = [];
+    const fetchMock = vi.fn(async (url: any, init?: any) => {
+      calls.push({ url: String(url), init });
+      if (String(url).endsWith("/workflows/company-logo-repair.yml")) return okBody({ state: "active" });
+      if (String(url).includes("/runs?")) {
+        return okBody({ workflow_runs: [{ id: 7, status: "completed", conclusion: "success", created_at: new Date(NOW - 90 * 60000).toISOString() }] });
+      }
+      if (String(url).endsWith("/dispatches")) return okBody({}, opts.dispatchStatus ?? 204);
+      throw new Error(`unexpected request ${url}`);
+    });
+    return { calls, fetchMock };
+  };
+
+  it("dispatches an idle, late workflow with ref main and reports it", async () => {
+    const { calls, fetchMock } = dispatchHarness();
+    const out = await checkWorkflow(rule(), env, fetchMock as any, NOW);
+    expect(out.dispatched).toBe(true);
+    const post = calls.find((c) => c.url.endsWith("/dispatches"))!;
+    expect(post).toBeTruthy();
+    expect(post.init.method).toBe("POST");
+    expect(JSON.parse(post.init.body)).toEqual({ ref: "main" });
+  });
+
+  it("still dispatches when the legacy STALE_MINUTES value is unusable: it no longer gates every workflow", async () => {
+    const { fetchMock } = dispatchHarness();
+    const out = await checkWorkflow(rule(), { GITHUB_TOKEN: "t", STALE_MINUTES: "nonsense" }, fetchMock as any, NOW);
+    expect(out.dispatched).toBe(true);
+  });
+
+  it("raises on a failed dispatch instead of retrying it inside the same tick", async () => {
+    const { calls, fetchMock } = dispatchHarness({ dispatchStatus: 500 });
+    await expect(checkWorkflow(rule(), env, fetchMock as any, NOW)).rejects.toThrow("dispatch failed: HTTP 500");
+    expect(calls.filter((c) => c.url.endsWith("/dispatches"))).toHaveLength(1);
+  });
+});
+
+describe("readWorkerConfig", () => {
+  it("ignores STALE_MINUTES entirely", () => {
+    expect(readWorkerConfig({ GITHUB_TOKEN: "t", STALE_MINUTES: "0" }, "x.yml").workflow).toBe("x.yml");
+  });
+  it("still refuses without a token", () => {
+    expect(() => readWorkerConfig({}, "x.yml")).toThrow("Missing GITHUB_TOKEN secret");
+  });
+});
+
+describe("checkAll", () => {
+  it("one workflow's failure never stops the others", async () => {
+    const good: WorkflowRule = { key: "good", workflow: "company-logo-repair.yml", cadenceMinutes: 30, slackMinutes: 30, safety: "writes", realRun: "any-completed" };
+    const bad: WorkflowRule = { key: "bad", workflow: "broken.yml", cadenceMinutes: 30, slackMinutes: 30, safety: "writes", realRun: "any-completed" };
+    const fetchMock = vi.fn(async (url: any, init?: any) => {
+      const u = String(url);
+      if (u.endsWith("/workflows/broken.yml")) return okBody({ message: "boom" }, 500);
+      if (u.endsWith("/workflows/company-logo-repair.yml")) return okBody({ state: "active" });
+      if (u.includes("/runs?")) return okBody({ workflow_runs: [{ id: 7, status: "completed", conclusion: "success", created_at: new Date(NOW - 90 * 60000).toISOString() }] });
+      if (u.endsWith("/dispatches")) return okBody({}, 204);
+      throw new Error(`unexpected request ${u}`);
+    });
+    const out = await checkAll({ GITHUB_TOKEN: "t" }, fetchMock as any, NOW, [bad, good]);
+    expect(out).toHaveLength(2);
+    expect(out[0].error).toContain("HTTP 500");
+    expect(out[0].dispatched).toBe(false);
+    expect(out[1].dispatched).toBe(true);
   });
 });
