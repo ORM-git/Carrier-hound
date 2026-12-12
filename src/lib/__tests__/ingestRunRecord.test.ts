@@ -249,3 +249,40 @@ describe("recordIngestRun", () => {
     expect(inserted).toHaveLength(0);
   });
 });
+
+describe("a warning row explains itself", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.resetModules();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("writes the counts and the offending sources into error", async () => {
+    const mod = await import("../../../scripts/ingest");
+    mod.__setIngestRunsCapabilityForTests(true);
+    const { supabase, inserted } = makeSupabase();
+    const ok = await mod.recordIngestRun(supabase as any, summary({
+      totalWarnings: 2,
+      sources: [
+        { sourceId: "htmllist:superbar", type: "htmllist", inserted: 0, updated: 0, warnings: 1 },
+        { sourceId: "jsonld:decipher-zone", type: "jsonld", inserted: 0, updated: 0, warnings: 1 },
+      ],
+    }) as any, { isDryRun: false, isShardedRun: true, isScheduledRun: true });
+
+    expect(ok).toBe(true);
+    expect(inserted[0].status).toBe("warning");
+    expect(inserted[0].error).toContain("2 source warning(s)");
+    expect(inserted[0].error).toContain("htmllist:superbar");
+  });
+
+  it("leaves a success row with no error", async () => {
+    const mod = await import("../../../scripts/ingest");
+    mod.__setIngestRunsCapabilityForTests(true);
+    const { supabase, inserted } = makeSupabase();
+    await mod.recordIngestRun(supabase as any, summary() as any, { isDryRun: false, isShardedRun: true, isScheduledRun: true });
+    expect(inserted[0].status).toBe("success");
+    expect(inserted[0].error).toBeUndefined();
+  });
+});
