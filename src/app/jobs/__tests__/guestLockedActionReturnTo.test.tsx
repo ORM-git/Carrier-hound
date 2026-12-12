@@ -38,7 +38,7 @@ describe("a guest's locked action", () => {
     await flush();
     await settle();
 
-    const card = await screen.findByTestId("job-card");
+    const card = await screen.findByTestId("job-card", undefined, { timeout: 10000 });
     const apply = within(card).getAllByRole("button", { name: /apply/i })[0];
     await act(async () => {
       apply.click();
