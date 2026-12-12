@@ -12,6 +12,7 @@
  * client-success) have NO known DB category value: they match by title phrase only. Phrase lists are agent-proposed.
  */
 import { CANONICAL_CATEGORIES, expandCategoryFilter, normalizeCategorySlug } from "@/lib/taxonomy";
+import { CATEGORY_TITLE_FALLBACK_TERMS } from "@/lib/jobs/categoryTitleFallback";
 
 export const JOB_FUNCTION_FILTER_FLAG = "JOB_FUNCTION_FILTER_V2_ENABLED";
 export const jobFunctionFilterEnabled = (v: string | undefined | null): boolean => v === "true";
@@ -134,6 +135,15 @@ export function jobFunctionOrExpression(raw: string | null | undefined): string 
       }
       const cats = expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c));
       parts.add(`category.in.(${cats.join(",")})`);
+      // One vocabulary per slug. Where the category chains have a phrase list, that list governs here too: two
+      // definitions of one word meant whichever path a request took decided what the user got - the category branch
+      // said mobile-dev is "mobile developer, ios, android, react native, flutter", this filter said "title contains
+      // mobile", and a place name and a team name came through on the second. Slugs with no list keep their hints.
+      const shared = CATEGORY_TITLE_FALLBACK_TERMS[slug];
+      if (shared) {
+        shared.forEach((phrase) => parts.add(wordClause(phrase)));
+        continue;
+      }
       const h = HINTS[slug];
       (h?.like ?? []).forEach((p) => parts.add(likeClause(p)));
       (h?.word ?? []).forEach((w) => parts.add(wordClause(w)));

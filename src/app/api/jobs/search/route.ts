@@ -57,7 +57,7 @@ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/sponsorshipFilter";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
-import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { applyCategoryFallback, categoryValuesOrClause, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
@@ -622,7 +622,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         } else if (c === "ai" || c === "ai-ml" || c === "ai-machine-learning" || c === "machine-learning") {
           query = query.or("category.eq.ai,category.eq.ai-ml,title.ilike.%machine learning%,title.ilike.%deep learning%,title.ilike.%llm%,title.ilike.%nlp%,title.imatch.\\yAI\\y,title.ilike.ai %,title.ilike.% ai %,title.ilike.% ai,title.ilike.ai");
         } else if (c === "data" || c === "data-analytics" || c === "data-science") {
-        query = query.or("category.eq.data,category.eq.data-analytics,title.ilike.%data %,title.ilike.%analytics%,title.ilike.%database%");
+        query = query.or(categoryValuesOrClause(c) ?? `category.eq.${c}`);
       } else if (c === "engineering" || c === "software") {
         query = query.in("category", ["engineering", "software"]);
       } else if (c === "internships") {
@@ -632,15 +632,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       } else if (c === "fresher") {
         query = query.or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship");
       } else if (c === "operations") {
-        query = query.or("category.eq.operations,title.ilike.%operation%,title.ilike.%ops%");
+        query = query.or(categoryValuesOrClause("operations") ?? "category.eq.operations");
       } else if (c === "cyber-security") {
-        query = query.or("category.eq.cyber-security,title.ilike.%security%,title.ilike.%cyber%");
+        query = query.or(categoryValuesOrClause("cyber-security") ?? "category.eq.cyber-security");
       } else if (c === "customer-support") {
-        query = query.or("category.eq.customer-support,title.ilike.%support%,title.ilike.%customer%,title.ilike.%success%");
+        query = query.or(categoryValuesOrClause("customer-support") ?? "category.eq.customer-support");
       } else if (c === "legal") {
-        query = query.or("category.eq.legal,title.ilike.%legal%,title.ilike.%compliance%");
+        query = query.or(categoryValuesOrClause("legal") ?? "category.eq.legal");
       } else if (c === "healthcare") {
-        query = query.or("category.eq.healthcare,title.ilike.%health%,title.ilike.%clinical%");
+        query = query.or(categoryValuesOrClause("healthcare") ?? "category.eq.healthcare");
       } else if (c === "education") {
         query = applyCategoryFallback(query, "education");
       } else if (c === "logistics") {
