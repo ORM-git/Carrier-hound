@@ -236,6 +236,23 @@ export async function internalTrafficProperties(
   return digest && INTERNAL_EMAIL_SHA256.includes(digest) ? { $internal_or_test_user: true } : {};
 }
 
+/**
+ * Ask the server whether this session is one of ours, for the addresses the browser cannot know: the rest of the
+ * list is server-side only, so it never enters the bundle. Consent-gated like everything else here, and fail-open:
+ * without consent nothing is sent, and any failure is "not internal" rather than a broken sign-in.
+ */
+export async function internalSessionIsInternal(): Promise<boolean> {
+  try {
+    if (!readCookieConsent()) return false;
+    const res = await fetch("/api/analytics/internal-user", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) return false;
+    const body = await res.json();
+    return body?.internal === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Reset the anonymous identity on logout. */
 export function phReset(): void {
   try {
