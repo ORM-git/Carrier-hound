@@ -1,5 +1,6 @@
 "use client";
 
+import { logoProjectOrigin } from "@/lib/companies/logoEligibility";
 import { staticLogoFor, withStaticCandidate } from "@/lib/companies/staticLogoFallback";
 import React, { useCallback, useEffect, useState } from "react";
 import { isAtsHost, isAtsImageUrl } from "../lib/companies/atsImageHosts";
@@ -60,6 +61,7 @@ const isTooSmall = (width: number, height: number) => width < MIN_LOGO_EDGE_PX |
  * `logoEligibility.PUBLIC_PATH`: a URL under either is a file we created, not one we merely linked to. */
 const HOSTED_LOGO_PATH = "/storage/v1/object/public/company-logos/";
 const MIRROR_LOGO_PATH = "/company-logos-static/";
+const MIRROR_LOGO_ORIGIN = "https://careermonke.com";
 
 /** True for a logo whose size the resolver already settled when it created the file. `logoResolver` refuses
  * anything under 32px on either edge and anything outside a 0.6-1.6 aspect before hosting it, so the floor is a
@@ -69,8 +71,9 @@ const MIRROR_LOGO_PATH = "/company-logos-static/";
 export function isKnownGoodLogoAsset(url: string | null | undefined): boolean {
   if (!url) return false;
   try {
-    const { pathname } = new URL(url, "https://careermonke.com");
-    return pathname.startsWith(HOSTED_LOGO_PATH) || pathname.startsWith(MIRROR_LOGO_PATH);
+    const { origin, pathname } = new URL(url, MIRROR_LOGO_ORIGIN);
+    return (origin === logoProjectOrigin() && pathname.startsWith(HOSTED_LOGO_PATH)) ||
+      (origin === MIRROR_LOGO_ORIGIN && pathname.startsWith(MIRROR_LOGO_PATH));
   } catch {
     return false;
   }

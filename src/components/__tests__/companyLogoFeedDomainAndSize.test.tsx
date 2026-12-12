@@ -4,7 +4,7 @@
 // to crisp marks. Two rules follow: a logo URL that resolves to the source feed's own domain is never accepted, and
 // an image below the intrinsic-size floor falls through to the letter tile instead of being upscaled.
 import React from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import CompanyLogo, { extractDomainFromUrl, isKnownGoodLogoAsset, MIN_LOGO_EDGE_PX } from "../CompanyLogo";
 import { isAtsImageUrl } from "@/lib/companies/atsImageHosts";
@@ -143,9 +143,18 @@ describe("the floor is settled before the browser paints", () => {
   // image proves itself.
   const HOSTED = "https://project.supabase.co/storage/v1/object/public/company-logos/8f14e45f-ceea-467a-9d1a-3bd2b5f9f000/abc123.png";
 
+  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://project.supabase.co"));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("does not trust a hosted or mirrored path on a different origin", () => {
+    expect(isKnownGoodLogoAsset("https://other.example/storage/v1/object/public/company-logos/logo.png")).toBe(false);
+    expect(isKnownGoodLogoAsset("https://other.example/company-logos-static/logo.png")).toBe(false);
+  });
+
   it("knows a hosted logo and a mirrored one are already above the floor", () => {
     expect(isKnownGoodLogoAsset(HOSTED)).toBe(true);
     expect(isKnownGoodLogoAsset("https://careermonke.com/company-logos-static/microsoft.png")).toBe(true);
+    expect(isKnownGoodLogoAsset("/company-logos-static/microsoft.png")).toBe(true);
     // A URL we merely link to is not ours, whatever it looks like.
     expect(isKnownGoodLogoAsset("https://cdn.example/acme.png")).toBe(false);
     expect(isKnownGoodLogoAsset("https://unavatar.io/nebius.com?fallback=false")).toBe(false);
