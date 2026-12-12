@@ -30,3 +30,9 @@ as $$
 $$;
 
 grant execute on function public.jobs_category_counts(text, text) to anon, authenticated, service_role;
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+--   DROP FUNCTION IF EXISTS public.jobs_category_counts(text, text);
+-- The function holds no data and nothing depends on it: dropping it returns the caller to whatever
+-- the category list was built from before, which was a hand-kept list in the client. No rows to restore.

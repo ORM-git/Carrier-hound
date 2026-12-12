@@ -582,6 +582,27 @@ paths:
       description: Returns booleans only (no env values, no account data). Edge route, no-store, never cached.
       responses:
         "200": { description: Capability flags }
+  /api/jobs/categories:
+    get:
+      tags: [jobs]
+      summary: The category list as the data holds it, with live counts
+      description: >
+        Slugs and labels come from the jobs table rather than a hand-kept list, and each count is the
+        number of active jobs behind that category under the same visibility rules the feed applies.
+        Optional country_code and job_type narrow the counts the way the feed narrows rows, so an
+        option's count matches what selecting it would show. Public, cacheable for a short window;
+        no per-reader input.
+      parameters:
+        - name: country_code
+          in: query
+          required: false
+          schema: { type: string }
+        - name: job_type
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: Category rows (slug, label, count) }
   /api/jobs/pro:
     get:
       tags: [jobs]
