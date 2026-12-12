@@ -129,6 +129,14 @@ export interface IngestionRunSummary {
   cleanup: {
     markedExpired: number;
     permanentlyDeleted: number;
+    /** Expiry-candidate paging: pages read, rows seen, and whether the per-run ceiling stopped the pass. */
+    candidatePages?: number;
+    candidatesSeen?: number;
+    candidateCeilingHit?: boolean;
+    /** Purge paging: the purge is the step that frees disk, so it is paged and reported the same way. */
+    purgePages?: number;
+    purgeCandidatesSeen?: number;
+    purgeCeilingHit?: boolean;
   };
   /** Company-logo contract: companies handed to the repair loop this run and current coverage counts. */
   logos?: { companiesSeen: number; enqueued: number | null; status: string; affectedIds: string[]; coverage: Record<string, number> | null };
