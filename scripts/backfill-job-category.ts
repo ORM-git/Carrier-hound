@@ -127,6 +127,12 @@ async function main() {
     }
     if (!rows || rows.length === 0) break;
 
+    // Classify the whole batch first, then write it grouped: one UPDATE per (category, role_category) instead of one
+    // per row. Measured on the first wave, a per-row update managed about 3 rows a second while the classifier reads
+    // 770, so the round trip, not the rules, is what a full pass costs. The CSV lines for the batch are written before
+    // any of its updates, so the record always precedes the change.
+    const groups = new Map<string, { category: string; roleCategory: string | null; ids: string[] }>();
+    const lines: string[] = [];
     for (const row of rows) {
       if (scanned >= LIMIT) break;
       lastId = String(row.id);
@@ -139,14 +145,22 @@ async function main() {
       moved++;
       destination[next] = (destination[next] || 0) + 1;
       if (samples.length < 15) samples.push({ title: row.title || "", to: next });
-      if (APPLY) {
-        fs.appendFileSync(CSV!, `${row.id},other,${next},${next},"${String(row.title || "").replace(/"/g, '""')}"\n`);
-        const roleCategory = detectRoleCategory(row.title || "", next, row.skills || null);
-        const patch: Record<string, unknown> = { category: next };
-        if (roleCategory) patch.role_category = roleCategory;
-        const { error: upErr } = await supabase.from("jobs").update(patch).eq("id", row.id).eq("category", "other");
+      const roleCategory = detectRoleCategory(row.title || "", next, row.skills || null) || null;
+      const key = `${next}\u0000${roleCategory || ""}`;
+      const g = groups.get(key) || { category: next, roleCategory, ids: [] };
+      g.ids.push(String(row.id));
+      groups.set(key, g);
+      if (APPLY) lines.push(`${row.id},other,${next},${next},"${String(row.title || "").replace(/"/g, '""')}"`);
+    }
+
+    if (APPLY && lines.length) {
+      fs.appendFileSync(CSV!, lines.join("\n") + "\n");
+      for (const g of groups.values()) {
+        const patch: Record<string, unknown> = { category: g.category };
+        if (g.roleCategory) patch.role_category = g.roleCategory;
+        const { error: upErr } = await supabase.from("jobs").update(patch).in("id", g.ids).eq("category", "other");
         if (upErr) {
-          console.error(`Update failed for ${row.id}:`, upErr.message);
+          console.error(`Update failed for ${g.category} (${g.ids.length} rows):`, upErr.message);
           process.exit(1);
         }
       }

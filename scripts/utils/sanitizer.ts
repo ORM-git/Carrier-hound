@@ -1501,8 +1501,11 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     ) {
       return 'healthcare';
     }
+    // No "sales associate" here: the sales branch above returns sales for any title containing the word "sales", so
+    // an alternation for it in this block could never fire. A retail store's sales associate is sales by that rule,
+    // which is the existing answer and not something this block changes.
     if (
-      /\b(deli|bakery|meat\s+(cutter|clerk|wrapper)|seafood\s+(clerk|cutter)|produce\s+(clerk|associate)|grocery\s+(clerk|associate)|in[- ]store\s+shopper|personal\s+shopper|retail\s+(clerk|associate|assistant)|customer\s+service\s+(clerk|associate)|sales\s+(associate|advisor)|shift\s+(leader|supervisor)|team\s+member|crew\s+member|front\s+end\s+(associate|supervisor)|checkout\s+associate|stock\s+associate|receiving\s+(clerk|associate))\b/i.test(titleOnly)
+      /\b(deli|bakery|meat\s+(cutter|clerk|wrapper)|seafood\s+(clerk|cutter)|produce\s+(clerk|associate)|grocery\s+(clerk|associate)|in[- ]store\s+shopper|personal\s+shopper|retail\s+(clerk|associate|assistant)|customer\s+service\s+(clerk|associate)|shift\s+(leader|supervisor)|team\s+member|crew\s+member|front\s+end\s+(associate|supervisor)|checkout\s+associate|stock\s+associate|receiving\s+(clerk|associate))\b/i.test(titleOnly)
     ) {
       return 'retail';
     }
