@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import { detectCountryCode } from "../../../../scripts/utils/sanitizer";
+
+/**
+ * Country names the resolver's map was missing (13 Dec).
+ *
+ * Found by the country_code backfill: 78,376 active rows had no country_code, and the largest unresolved tail was
+ * "China" - 1,291 rows - because `detectCountryCode("China")` returned null. Every Chinese posting in the corpus was
+ * therefore invisible to any country filter, and "Shanghai, China" with it. Hong Kong, Ivory Coast, Kazakhstan,
+ * Guatemala and the Dutch endonym were the same defect at smaller counts.
+ *
+ * The second half of this file is the guard rail: the codes that are genuinely ambiguous (IL is Illinois and Israel,
+ * IN is Indiana and India, GA is Georgia twice) must stay null, and a posting that names two countries must stay
+ * null. Null is the honest value there, and the country-equality fast path waits until the nulls are gone.
+ */
+describe("country names the map was missing now resolve", () => {
+  const cases: Array<[string, string]> = [
+    ["China", "CN"],
+    ["Shanghai, China", "CN"],
+    ["Beijing, China", "CN"],
+    ["Shenzhen, Guangdong, China", "CN"],
+    ["Hong Kong", "HK"],
+    ["Hong Kong SAR", "HK"],
+    ["Kowloon, Hong Kong", "HK"],
+    ["Ivory Coast", "CI"],
+    ["Côte d'Ivoire", "CI"],
+    ["Abidjan, Côte d'Ivoire", "CI"],
+    ["Kazakhstan", "KZ"],
+    ["Almaty, Kazakhstan", "KZ"],
+    ["Guatemala", "GT"],
+    ["Guatemala City, Guatemala", "GT"],
+    ["Nederland", "NL"],
+    ["Netherlands", "NL"],
+    ["Amsterdam, Nederland", "NL"],
+  ];
+
+  for (const [location, code] of cases) {
+    it(`${JSON.stringify(location)} resolves to ${code}`, () => {
+      expect(detectCountryCode(location)).toBe(code);
+    });
+  }
+
+  it("a name inside a longer word does not resolve", () => {
+    // The full-name search is word-bounded, so a shop on "Chinatown" is not China.
+    expect(detectCountryCode("Chinatown, San Francisco")).toBe("US");
+  });
+});
+
+describe("the ambiguity classes stay null", () => {
+  it("a bare two-letter code never resolves to the other country", () => {
+    // The resolver's own rule, pinned so a future change cannot quietly make it guess: a bare code that is also a
+    // US state either resolves to US or stays null. It never becomes Israel, India, Georgia-the-country, Canada,
+    // Germany, Norway, Italy, Austria or Belgium.
+    expect(detectCountryCode("IN")).toBeNull();
+    expect(detectCountryCode("CA")).toBeNull();
+    expect(detectCountryCode("DE")).toBeNull();
+    expect(detectCountryCode("NO")).toBeNull();
+    expect(detectCountryCode("IT")).toBeNull();
+    expect(detectCountryCode("AT")).toBeNull();
+    expect(detectCountryCode("BE")).toBeNull();
+    for (const loc of ["IL", "GA", "WA", "MA", "OR", "ME", "ID", "CO"]) {
+      expect(detectCountryCode(loc)).toBe("US");
+    }
+  });
+
+  it("a posting that names two countries stays null", () => {
+    expect(detectCountryCode("Toronto, Canada; Chicago, United States")).toBeNull();
+    expect(detectCountryCode("Australia; New Zealand")).toBeNull();
+    expect(detectCountryCode("United States - West Coast or Australia")).toBeNull();
+  });
+
+  it("a location that names no country stays null rather than guessing from a city", () => {
+    expect(detectCountryCode("Palo Alto")).toBeNull();
+    expect(detectCountryCode("Hybrid")).toBeNull();
+  });
+});
+
+describe("ranked evidence: an explicit country outranks a city mapping", () => {
+  // The defect: "Melbourne, Victoria, Australia" returned null because Victoria is also a city in Canada and
+  // Newcastle is also in the UK - a city mapping collided with the country the string states outright.
+  it("a city that exists in two countries no longer hides the country the string names", () => {
+    expect(detectCountryCode("Melbourne, Victoria, Australia")).toBe("AU");
+    expect(detectCountryCode("Newcastle, Australia")).toBe("AU");
+    expect(detectCountryCode("Perth, WA, Australia")).toBe("AU");
+    expect(detectCountryCode("Sydney, New South Wales, Australia")).toBe("AU");
+  });
+
+  it("a region that contains a country's name is not that country", () => {
+    // "New South Wales" contains "Wales". A rule that searched inside a part for a country name filed Sydney
+    // jobs under the United Kingdom; there is no such rule now, and the honest answer is null.
+    expect(detectCountryCode("Sydney, New South Wales")).toBeNull();
+    expect(detectCountryCode("New Mexico")).toBe("US"); // a US state, named as one
+    // Known residue, not fixed here: the pre-existing full-string country-name scan still turns "New England"
+    // into GB. Rare in postings, and removing that scan is a separate change with its own blast radius.
+  });
+
+  it("separate places that resolve to different countries stay null", () => {
+    expect(detectCountryCode("London; Singapore")).toBeNull();
+    expect(detectCountryCode("New York; Toronto GTA; San Francisco")).toBeNull();
+    expect(detectCountryCode("Toronto, Canada; Chicago, United States")).toBeNull();
+  });
+
+  it("a city qualified by a state or province resolves on the state", () => {
+    // The same weak signal is right in one string and wrong in the next, which is why the state wins.
+    expect(detectCountryCode("London, Alabama")).toBe("US");
+    expect(detectCountryCode("London, Ontario")).toBe("CA");
+    expect(detectCountryCode("Vancouver, WA")).toBe("US");
+    expect(detectCountryCode("Longview, WA; Vancouver, WA")).toBe("US");
+    expect(detectCountryCode("Austin, TX")).toBe("US");
+    expect(detectCountryCode("San Francisco, CA")).toBe("US");
+  });
+
+  it("a city with no country anywhere stays null rather than guessing", () => {
+    expect(detectCountryCode("Palo Alto")).toBeNull();
+  });
+});

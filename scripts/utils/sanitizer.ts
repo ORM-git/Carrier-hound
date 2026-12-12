@@ -219,6 +219,20 @@ export const COUNTRY_MAP: Record<string, string> = {
   'northern ireland': 'GB',
   'uk': 'GB',
   'u.k.': 'GB',
+  // Names the map was missing, found by the country_code backfill on 13 Dec: detectCountryCode("China") returned
+  // null, so every Chinese posting in the corpus was invisible to a country filter, and "Shanghai, China" with it.
+  // Hong Kong, Ivory Coast, Kazakhstan, Guatemala and the Dutch endonym were the same gap at smaller counts.
+  'china': 'CN',
+  'mainland china': 'CN',
+  'prc': 'CN',
+  'hong kong': 'HK',
+  'hong kong sar': 'HK',
+  'ivory coast': 'CI',
+  "côte d'ivoire": 'CI',
+  "cote d'ivoire": 'CI',
+  'kazakhstan': 'KZ',
+  'guatemala': 'GT',
+  'nederland': 'NL',
   'canada': 'CA',
   'germany': 'DE',
   'deutschland': 'DE',
@@ -1101,6 +1115,88 @@ export function detectCountryCode(
     if (regex.test(lower)) {
       detectedCandidates.add(code);
     }
+  }
+
+  // One place, resolved by ranked evidence: a whole comma-part that IS a country name, US state name or Canadian
+  // province outranks a city mapping. A region that merely CONTAINS a country's name is not that country -
+  // "New South Wales" is not Wales, "New England" is not England, "New Mexico" is not Mexico - so there is
+  // deliberately no rule that searches inside a part for a country name. That rule existed for one dry run and it
+  // filed a Sydney job under the United Kingdom.
+  const resolveOnePlace = (text: string): string | null => {
+    const placeParts = text.split(/[,\-\/|]/).map((p) => p.trim().toLowerCase()).filter(Boolean);
+    const countries = new Set<string>();
+    const regions = new Set<string>();
+    for (const part of placeParts) {
+      if (COUNTRY_MAP[part]) countries.add(COUNTRY_MAP[part]);
+      if (US_STATE_NAMES[part]) regions.add('US');
+      if (CANADIAN_PROVINCES[part]) regions.add('CA');
+      // A two-letter US state code inside a place ("Vancouver, WA", "Chicago, IL") is US. The codes that are also
+      // countries stay out: IN, GA, CA, DE, OR, ME.
+      if (US_STATE_CODES.has(part.toUpperCase()) && !['IN', 'GA', 'CA', 'DE', 'OR', 'ME', 'IL'].includes(part.toUpperCase())) {
+        regions.add('US');
+      }
+    }
+    // A country named outright outranks a state or province: "Perth, WA, Australia" is Australia, not the US.
+    const strong = countries.size > 0 ? countries : regions;
+    if (strong.size === 1) return Array.from(strong)[0];
+    if (strong.size > 1) return null;
+    const cities = new Set<string>();
+    for (const [city, code] of Object.entries(CITY_TO_COUNTRY)) {
+      if (new RegExp(`\\b${city}\\b`, 'i').test(text)) cities.add(code);
+    }
+    return cities.size === 1 ? Array.from(cities)[0] : null;
+  };
+
+  // Places separated by ';' or " or " are separate statements of location, not one place: if they resolve to
+  // different countries the posting spans countries and stays null. "London; Singapore" is not Singapore, and
+  // "New York; Toronto GTA; San Francisco" is not the United States.
+  const places = loc.split(/;|\s+or\s+/i).map((p) => p.trim()).filter((p) => p.length > 1);
+  if (places.length > 1) {
+    const placeCodes = new Set(places.map(resolveOnePlace).filter(Boolean) as string[]);
+    if (placeCodes.size === 1) {
+      const code = Array.from(placeCodes)[0];
+      if (atsCountryCode && atsCountryCode !== code) return null;
+      return code;
+    }
+    if (placeCodes.size > 1) return null;
+  }
+
+  // A posting writes its country last. That is the whole rule: "Perth, WA, Australia" ends in a country,
+  // "Holland, MI" ends in a state, "London, Ontario" ends in a province - and the last segment is therefore the
+  // strongest evidence a location string carries, ahead of any name found earlier in it. It resolves a class
+  // rather than a case: "Perth, WA, Australia" is Australia, "Holland, MI" is Michigan and not the Netherlands (a country
+  // alias that is also a town in Michigan), "London, Ontario" is Canada. Read after the multi-place guard, so a
+  // posting that spans countries is already null by the time this runs.
+  const lastSegment = loc.split(/[,;]/).map((p) => p.trim().toLowerCase()).filter(Boolean).pop() ?? "";
+  if (lastSegment) {
+    if (COUNTRY_MAP[lastSegment]) return COUNTRY_MAP[lastSegment];
+    if (US_STATE_NAMES[lastSegment]) return 'US';
+    if (CANADIAN_PROVINCES[lastSegment]) return 'CA';
+    const lastUpper = lastSegment.toUpperCase();
+    if (US_STATE_CODES.has(lastUpper) && !['IN', 'GA', 'CA', 'DE', 'OR', 'ME', 'IL'].includes(lastUpper)) return 'US';
+  }
+
+  // Strong names for the string as a whole, before the union logic below.
+  const countryNameParts = new Set<string>();
+  const regionNameParts = new Set<string>();
+  for (const part of loc.split(/[,;\-\/|]|\s+(?:or|and)\s+/i).map((p) => p.trim().toLowerCase()).filter(Boolean)) {
+    if (COUNTRY_MAP[part]) countryNameParts.add(COUNTRY_MAP[part]);
+    if (US_STATE_NAMES[part]) regionNameParts.add('US');
+    if (CANADIAN_PROVINCES[part]) regionNameParts.add('CA');
+    // A two-letter US state code in a place ("Vancouver, WA", "Chicago, IL"). The codes that are also countries
+    // stay out: IN, GA, CA, DE, OR, ME.
+    if (US_STATE_CODES.has(part.toUpperCase()) && !['IN', 'GA', 'CA', 'DE', 'OR', 'ME', 'IL'].includes(part.toUpperCase())) {
+      regionNameParts.add('US');
+    }
+  }
+  const strongNames = countryNameParts.size > 0 ? countryNameParts : regionNameParts;
+  if (strongNames.size === 1) {
+    const code = Array.from(strongNames)[0];
+    if (atsCountryCode && atsCountryCode !== code) return null;
+    return code;
+  }
+  if (strongNames.size > 1) {
+    return null;
   }
 
   // Evaluation of candidates
