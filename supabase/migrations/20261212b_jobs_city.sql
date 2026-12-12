@@ -53,11 +53,6 @@ BEGIN
   END IF;
 END $$;
 
--- The browse reads by country and city, and only rows that have a city are ever filtered on it.
-CREATE INDEX IF NOT EXISTS jobs_city_active_idx
-  ON public.jobs (country_code, city)
-  WHERE city IS NOT NULL AND is_active;
-
 CREATE OR REPLACE VIEW public.jobs_public AS
 SELECT
   id,
@@ -111,6 +106,24 @@ FROM public.jobs
 WHERE is_active = true OR status = 'active';
 
 COMMIT;
+
+-- ==============================================================================
+-- The browse index, built OUTSIDE the transaction above.
+--
+-- CREATE INDEX CONCURRENTLY cannot run inside a transaction block, and a plain build on public.jobs takes a
+-- SHARE lock that blocks every write for the duration - ingest, cleanup and the applicant counters all wait
+-- on it. That is what scripts/test-migration-index-lock-safety.ts exists to stop, and the shape follows the
+-- precedent in 20261116e_repair_642_concurrent_indexes.sql.
+--
+-- At this moment `city IS NOT NULL` is false for every row, so this builds an empty index and the backfill
+-- grows it. The scan is cheap now and non-blocking either way, which is the point: build it before the
+-- backfill rather than after, when it would have 600k+ entries to write under a lock.
+--
+-- Run this statement on its own, after the COMMIT above, and not wrapped in another transaction.
+-- ==============================================================================
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_city_active_idx
+  ON public.jobs (country_code, city)
+  WHERE city IS NOT NULL AND is_active;
 
 -- ============================================================================
 -- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
