@@ -7,6 +7,7 @@ import {
   createAiEnrichmentRunner,
   describeAiEnrichment,
   evidenceInPosting,
+  evidenceVerdict,
   parseJsonLoose,
   readAnswer,
   type AiClassifiableJob,
@@ -116,6 +117,23 @@ describe("ai enrichment: the answer gate", () => {
     expect(runner.summary().rejectedBy.unparsable).toBe(1);
   });
 
+  it("a single word is not evidence, even when it is in the posting", () => {
+    // QA's finding: a three-character floor let "the" through as proof of a category.
+    expect(evidenceInPosting(POSTING, "the")).toBe(false);
+    expect(evidenceInPosting(POSTING, "Engineer")).toBe(false);
+    expect(evidenceVerdict(POSTING, "the")).toBe("weak-evidence");
+    expect(evidenceVerdict(POSTING, "Senior Backend Engineer")).toBe("ok");
+    // A whole paragraph is not a quote either: the ceiling keeps the quote checkable by a human.
+    expect(evidenceVerdict(POSTING, `${POSTING} ${POSTING}`)).toBe("weak-evidence");
+  });
+
+  it("a one-word answer from the model is rejected as weak evidence, not written", async () => {
+    const { impl } = answering(['{"category":"engineering","evidence":"Engineer"}']);
+    const runner = createAiEnrichmentRunner({ enabled: true, pool: pool(), fetchImpl: impl });
+    expect(await runner.enrich([job()])).toEqual([]);
+    expect(runner.summary().rejectedBy["weak-evidence"]).toBe(1);
+  });
+
   it("the quote gate and the parser behave as the module claims", () => {
     expect(evidenceInPosting(POSTING, "Senior Backend Engineer")).toBe(true);
     expect(evidenceInPosting(POSTING, "senior   backend engineer")).toBe(true);
@@ -123,7 +141,7 @@ describe("ai enrichment: the answer gate", () => {
     expect(evidenceInPosting(POSTING, "ab")).toBe(false);
     expect(parseJsonLoose('```json\n{"category":"engineering"}\n```')).toEqual({ category: "engineering" });
     expect(parseJsonLoose("no json here")).toBeNull();
-    expect(readAnswer('{"category":"Engineering","evidence":"Backend Engineer"}', POSTING)).toMatchObject({
+    expect(readAnswer('{"category":"Engineering","evidence":"Senior Backend Engineer"}', POSTING)).toMatchObject({
       ok: true,
       category: "engineering",
     });

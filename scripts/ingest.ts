@@ -379,6 +379,47 @@ export function __setDegradedFeatureForTests(feature: string, reason: string | n
   if (reason === null) degradedFeatures.delete(feature);
   else degradedFeatures.set(feature, reason);
 }
+
+/** Test seam: read what the run has recorded as degraded, so a suite can prove a throw was recorded and not lost. */
+export function __getDegradedFeaturesForTests(): Map<string, string> {
+  return new Map(degradedFeatures);
+}
+
+/**
+ * Applies model category answers to the rows that are about to be written.
+ *
+ * This is the only place an AI answer becomes a job row, so it is a separate, exported step rather than a block
+ * inline in the source loop: scripts/test-ingest-ai-enrichment-wiring.ts drives it with a stub runner and proves
+ * an answer lands on the right row, role_category is recomputed from it, a settled row is untouched, and a throw
+ * is recorded as a degradation. The loop's call to it is asserted in that suite too, from this file's source,
+ * because a perfect step that nothing calls is the same bug as no step at all.
+ *
+ * A throwing runner is never a source failure: the rows keep their rules answers and the run records why.
+ */
+export async function applyAiCategoryEnrichment(
+  jobs: NormalizedJob[],
+  runner: Pick<AiEnrichmentRunner, 'enrich'>
+): Promise<{ applied: number; degraded: string | null }> {
+  if (jobs.length === 0) return { applied: 0, degraded: null };
+  try {
+    const assignments = await runner.enrich(jobs);
+    let applied = 0;
+    for (const a of assignments) {
+      const target = jobs[a.index];
+      // A runner that answers for a row it was not given cannot write anywhere.
+      if (!target) continue;
+      target.category = a.category;
+      // role_category is derived from the category, so it is recomputed from the model's answer rather than
+      // left as the rules derived it from 'other'.
+      target.role_category = detectRoleCategory(target.title, a.category, target.skills);
+      applied++;
+    }
+    return { applied, degraded: null };
+  } catch (err) {
+    recordDegradation('ai category enrichment', err);
+    return { applied: 0, degraded: err instanceof Error ? err.message : String(err) };
+  }
+}
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
 let hasEduLangColumns = false; // 20261206e (checklist #28), NOT APPLIED until the owner applies it
@@ -1655,25 +1696,11 @@ async function main() {
       }
 
       // AI category enrichment: only the rows the rules left empty (no category, or the neutral 'other').
-      // A row the rules already settled is never sent, so the model cannot quietly re-label a rules answer.
-      // Running out of rows, budget or key quota keeps the rest on rules and says so in the summary; this
-      // never fails the source and never holds the run open waiting for a quota to come back.
-      if (validJobs.length > 0) {
-        try {
-          const assignments = await getAiEnrichmentRunner().enrich(validJobs);
-          for (const a of assignments) {
-            const target = validJobs[a.index];
-            target.category = a.category;
-            // role_category is derived from the category, so it is recomputed from the model's answer rather
-            // than left as the rules derived it from 'other'.
-            target.role_category = detectRoleCategory(target.title, a.category, target.skills);
-          }
-          if (assignments.length > 0) {
-            console.log(`   [AI Enrichment] ${assignments.length} of ${validJobs.length} row(s) took a model category`);
-          }
-        } catch (err) {
-          recordDegradation('ai category enrichment', err);
-        }
+      // The step is exported and driven by scripts/test-ingest-ai-enrichment-wiring.ts, because this call is
+      // the only thing standing between a model answer and a real job row.
+      const enriched = await applyAiCategoryEnrichment(validJobs, getAiEnrichmentRunner());
+      if (enriched.applied > 0) {
+        console.log(`   [AI Enrichment] ${enriched.applied} of ${validJobs.length} row(s) took a model category`);
       }
 
       stats.normalized = validJobs.length;

@@ -100,7 +100,14 @@ export type AiStopReason =
   | "failing";
 
 /** Why an answer was not written. Every one of these leaves the row on its rules category. */
-export type AiRejectReason = "unparsable" | "not-in-list" | "no-evidence" | "empty-answer";
+export type AiRejectReason = "unparsable" | "not-in-list" | "weak-evidence" | "no-evidence" | "empty-answer";
+
+/**
+ * A quote is evidence only if it is a phrase, not a word. Three words is the floor the prompt asks for, and the
+ * ceiling stops a model from quoting a whole paragraph and calling it proof of everything in it.
+ */
+export const MIN_EVIDENCE_WORDS = 3;
+export const MAX_EVIDENCE_WORDS = 25;
 
 export interface AiEnrichmentSummary {
   enabled: boolean;
@@ -163,6 +170,7 @@ export interface AiEnrichmentRunner {
 const emptyRejected = (): Record<AiRejectReason, number> => ({
   unparsable: 0,
   "not-in-list": 0,
+  "weak-evidence": 0,
   "no-evidence": 0,
   "empty-answer": 0,
 });
@@ -188,11 +196,22 @@ const normalize = (s: unknown): string =>
     .trim()
     .toLowerCase();
 
-/** The quote must appear in the posting. This is the anti-invention gate; no quote, no write. */
+/** The quote must be a phrase and must appear in the posting. No quote, no write. */
 export function evidenceInPosting(posting: string, evidence: string): boolean {
+  return evidenceVerdict(posting, evidence) === "ok";
+}
+
+/**
+ * Why a quote does or does not count as evidence.
+ *
+ * "weak-evidence" exists because a character floor was not enough: three characters let "the" through as proof of
+ * a category. A quote has to be a phrase of at least MIN_EVIDENCE_WORDS words, and short enough to be a quote.
+ */
+export function evidenceVerdict(posting: string, evidence: string): "ok" | "weak-evidence" | "no-evidence" {
   const e = normalize(evidence);
-  if (e.length < 3) return false;
-  return normalize(posting).includes(e);
+  const words = e.split(" ").filter(Boolean).length;
+  if (words < MIN_EVIDENCE_WORDS || words > MAX_EVIDENCE_WORDS) return "weak-evidence";
+  return normalize(posting).includes(e) ? "ok" : "no-evidence";
 }
 
 export function buildMessages(job: AiClassifiableJob): Array<{ role: "system" | "user"; content: string }> {
@@ -225,7 +244,8 @@ export function readAnswer(
   const evidence = String(parsed.evidence ?? "");
   if (!category) return { ok: false, reason: "empty-answer" };
   if (!(INGEST_AI_CATEGORIES as readonly string[]).includes(category)) return { ok: false, reason: "not-in-list" };
-  if (!evidenceInPosting(posting, evidence)) return { ok: false, reason: "no-evidence" };
+  const verdict = evidenceVerdict(posting, evidence);
+  if (verdict !== "ok") return { ok: false, reason: verdict };
   return { ok: true, category: category as IngestAiCategory, evidence: evidence.replace(/\s+/g, " ").trim() };
 }
 
