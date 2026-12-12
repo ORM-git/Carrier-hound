@@ -40,11 +40,14 @@ export default function MobileFilterSheet({
   hideHiddenJobs = false,
   triggerRef,
 }: MobileFilterSheetProps) {
-  // One list for every surface. The hook answers empty while it loads and when the count cannot be read; the select
-  // then offers only "All Categories" rather than falling back to a hand-kept set that may not match the data.
-  const categoryCatalog = useCategoryCatalog();
   const { present, exiting } = useSheetPresence(isOpen);
   const [draft, setDraft] = useState<JobFilterValues>(filters);
+  // One list for every surface, read for the set this reader is looking at. The hook's contract is that the list
+  // describes what the current filters would return, so it takes the same country and job type the phone panel passes.
+  // A bare call offers categories that may have nothing behind the country already chosen, which is a chip landing on
+  // an empty page - the defect this line of work exists to remove. The hook answers empty while it loads and when the
+  // count cannot be read, and the select then offers only "All Categories" rather than a hand-kept set.
+  const categoryCatalog = useCategoryCatalog({ countryCode: draft.countryCode, jobType: draft.jobType });
   const [basicExpanded, setBasicExpanded] = useState(true);
 
   const sheetRef = useRef<HTMLDivElement | null>(null);
