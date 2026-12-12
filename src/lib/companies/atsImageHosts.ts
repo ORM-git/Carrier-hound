@@ -59,6 +59,7 @@ export const ATS_HOST_KEYWORDS = [
   // rendered as the employer's mark. One feed, several TLDs; the base domain is already listed above.
   "arbeitnow.ch",
   "arbeitnow.co.uk",
+  "arbeitnow.nl",
   // Job boards the old CompanyLogo local list refused and this list did not: the consolidation ran both ways.
   // naukri.com was caught by companyLogo.test.tsx on the first keeper run, which is the argument for one list.
   "naukri.com",
