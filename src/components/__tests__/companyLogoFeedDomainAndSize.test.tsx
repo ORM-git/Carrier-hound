@@ -16,6 +16,9 @@ afterEach(cleanup);
 describe("the feed's own domain is never a company logo", () => {
   it.each([
     "https://www.arbeitnow.ch/jobs/1",
+    "https://www.arbeitnow.nl/jobs/6",
+    "https://arbeitnow.de/jobs/7",
+    "https://jobs.arbeitnow.in/jobs/8",
     "https://www.arbeitnow.com/jobs/companies/acme/x",
     "https://arbeitnow.co.uk/jobs/2",
     "https://himalayas.app/jobs/3",
@@ -41,6 +44,14 @@ describe("the feed's own domain is never a company logo", () => {
     expect(document.body.textContent).toContain("N");
   });
 
+  it("builds no logo candidate at all for a feed host, so nothing can paint", () => {
+    render(<CompanyLogo company="Nebius" applyUrl="https://www.arbeitnow.nl/jobs/nebius-senior-swe" />);
+    // The class is removed rather than rejected after the fact: no img element, and no unavatar URL anywhere in the DOM.
+    expect(logo()).toBeNull();
+    expect(document.body.innerHTML).not.toContain("unavatar");
+    expect(document.body.textContent).toContain("N");
+  });
+
   it("keeps the employer's own domain logo", () => {
     render(<CompanyLogo company="Nebius" applyUrl="https://nebius.com/careers/senior-swe" />);
     expect(logo()?.getAttribute("src")).toBe("https://unavatar.io/nebius.com?fallback=false");
@@ -51,6 +62,16 @@ describe("an image below the intrinsic-size floor", () => {
   // A failed URL stays failed for the module's TTL, so each case needs its own URL (that cache is deliberate:
   // a broken URL must not be retried on every remount).
   const propsFor = (name: string) => ({ company: "Nebius", logoUrl: `https://cdn.example/${name}.png` });
+
+  it("keeps the candidate invisible until its dimensions are known", () => {
+    render(<CompanyLogo {...propsFor("prepaint")} />);
+    const img = logo()!;
+    expect(img.style.opacity).toBe("0");
+    Object.defineProperty(img, "naturalWidth", { value: 256, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 256, configurable: true });
+    fireEvent.load(img);
+    expect(logo()!.style.opacity).toBe("1");
+  });
 
   it("falls through to the letter tile instead of being upscaled", () => {
     render(<CompanyLogo {...propsFor("tiny")} />);
@@ -115,6 +136,8 @@ describe("an image below the intrinsic-size floor", () => {
 describe("the shared host policy covers the arbeitnow family", () => {
   it.each([
     "https://arbeitnow.ch/x",
+    "https://www.arbeitnow.nl/x",
+    "https://arbeitnow.de/x",
     "https://www.arbeitnow.co.uk/x",
     "https://arbeitnow.com/x",
     "https://www.naukri.com/x",

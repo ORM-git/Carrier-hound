@@ -129,6 +129,13 @@ export default function CompanyLogo({
     process.env.NEXT_PUBLIC_STATIC_LOGO_FALLBACK === "true" ? staticLogoFor(domain) : null
   );
   const [, bumpFailures] = useState(0);
+  // The image is in the DOM before its dimensions are known, and a browser paints it as soon as it decodes: on the
+  // live feed a 15x15 feed favicon was on screen from 2879ms to 5005ms before the floor rejected it. "Before paint"
+  // is not something onLoad can give us, so the candidate stays transparent until it has reported dimensions that
+  // clear the floor, and is only then shown. A rejected candidate never becomes visible at all. Opacity rather than
+  // visibility: hidden, so the alt text stays in the accessibility tree while the image is still sizing (visibility
+  // would also remove it from the a11y tree and from every role-based query).
+  const [sizedSrc, setSizedSrc] = useState<string | null>(null);
   const src = candidates.find((u) => !hasFailed(u)) ?? null;
   // Always re-render this instance: another instance may already have recorded the same URL as failed.
   const markFailed = useCallback((u: string) => {
@@ -141,7 +148,9 @@ export default function CompanyLogo({
     (img: HTMLImageElement | null) => {
       // The same predicate as onLoad: an image that finished before React attached (SSR markup, or a cached URL on
       // remount) never fires onLoad, so this is the fastest path to a 15x15 favicon staying on screen.
-      if (img && img.complete && src && (img.naturalWidth === 0 || isTooSmall(img.naturalWidth, img.naturalHeight))) markFailed(src);
+      if (!img || !src || !img.complete) return;
+      if (img.naturalWidth === 0 || isTooSmall(img.naturalWidth, img.naturalHeight)) markFailed(src);
+      else setSizedSrc(src);
     },
     [markFailed, src]
   );
@@ -193,6 +202,7 @@ export default function CompanyLogo({
         src={src}
         alt={`${cleanCompany} logo`}
         className="w-full h-full object-contain rounded-lg"
+        style={{ opacity: sizedSrc === src ? 1 : 0 }}
         loading="lazy"
         onError={() => markFailed(src)}
         onLoad={(e) => {
@@ -200,6 +210,7 @@ export default function CompanyLogo({
           // Zero is a broken decode; under the floor on either edge is a favicon (or a wordmark strip) that cannot
           // serve as the mark. Both fall through to the next candidate / the letter tile.
           if (w === 0 || isTooSmall(w, h)) markFailed(src);
+          else setSizedSrc(src);
         }}
       />
     </div>

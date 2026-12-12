@@ -55,10 +55,12 @@ export const ATS_HOST_KEYWORDS = [
   "adzuna.co.uk",
   // Adzuna India: ingested country "in" (scripts/scraper/fetch_aggregators_and_india.py); redirect_url is www.adzuna.in
   "adzuna.in",
-  // Arbeitnow family, observed live as company-logo sources on /jobs (12 Dec): the feed's own domain was being
-  // rendered as the employer's mark. One feed, several TLDs; the base domain is already listed above.
+  // Arbeitnow family, observed live as company-logo sources on /jobs (12 Dec) and again on the deployed build
+  // (.nl): the feed's own domain was being rendered as the employer's mark. Listed here for exactness, but the
+  // family rule below is what covers the next TLD - .de, .in - without another screenshot to find it.
   "arbeitnow.ch",
   "arbeitnow.co.uk",
+  "arbeitnow.nl",
   // Job boards the old CompanyLogo local list refused and this list did not: the consolidation ran both ways.
   // naukri.com was caught by companyLogo.test.tsx on the first keeper run, which is the argument for one list.
   "naukri.com",
@@ -97,12 +99,20 @@ export const ATS_HOST_KEYWORDS = [
 
 
 
+/** Hosts matched by base name rather than by enumerating every TLD. A job feed is one brand on many country
+ * domains; listing them one at a time means the next one (arbeitnow.de, arbeitnow.in) reaches production and is
+ * found on a screenshot. Any label of the host equal to the family matches, so www.arbeitnow.nl and
+ * jobs.arbeitnow.co.uk are both covered. */
+export const ATS_HOST_FAMILIES = ["arbeitnow"] as const;
+
 /**
  * Returns true if hostname belongs to an ATS vendor, job board aggregator, or CDN.
  */
 export function isAtsHost(host: string): boolean {
   const h = host.toLowerCase().trim().replace(/\.$/, "");
-  return ATS_HOST_KEYWORDS.some((k) => h === k || h.endsWith("." + k));
+  if (ATS_HOST_KEYWORDS.some((k) => h === k || h.endsWith("." + k))) return true;
+  const labels = h.split(".");
+  return ATS_HOST_FAMILIES.some((family) => labels.includes(family));
 }
 
 /**
