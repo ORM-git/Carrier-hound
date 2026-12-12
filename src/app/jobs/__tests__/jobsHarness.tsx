@@ -17,6 +17,9 @@ export const h = {
   isPro: false,
   /** Whether the billing read is definitive. false models the unknown state (owner P0 9 Dec). */
   proDefinitive: true,
+  /** Counts billing reads and Retry invalidations, so a test can prove the press did both. */
+  billingReads: 0,
+  billingInvalidations: 0,
   apps: [] as any[],
   prefs: null as any,
   transport: (async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null })) as Transport,
@@ -30,6 +33,8 @@ export function resetHarness() {
   h.user = null;
   h.isPro = false;
   h.proDefinitive = true;
+  h.billingReads = 0;
+  h.billingInvalidations = 0;
   h.apps = [];
   h.prefs = null;
   h.transport = async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null });
@@ -58,7 +63,14 @@ export const sessionMock = async () => {
   return { ...actual, getAuthUser: async () => h.user, getUserPreferences: async () => (await h.prefs) ?? null };
 };
 export const billingMock = () => ({
-  getProAccessStatus: async () => ({ isPro: h.isPro, isDefinitive: h.proDefinitive }),
+  getProAccessStatus: async () => {
+    h.billingReads += 1;
+    return { isPro: h.isPro, isDefinitive: h.proDefinitive };
+  },
+  // The page's Retry clears the remembered-unknown before re-reading (billing fix, 10 Dec).
+  invalidateProAccessCache: vi.fn(() => {
+    h.billingInvalidations += 1;
+  }),
 });
 export const trackerMock = async () => {
   const actual = await vi.importActual<typeof import("@/lib/tracker/storage")>("@/lib/tracker/storage");
