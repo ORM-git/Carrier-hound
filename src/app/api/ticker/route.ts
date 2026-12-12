@@ -138,7 +138,7 @@ async function getHandler(req: Request) {
     // Shared edge cache of the finished public payload (identical for every caller). Skips the Supabase work on a hit.
     const cachedTicker = await readPublicPayload<TickerJobItem[]>(req.url, "ticker:v1");
     if (Array.isArray(cachedTicker) && cachedTicker.length > 0) {
-      const hitHeaders = { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" };
+      const hitHeaders = { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300", "Cloudflare-CDN-Cache-Control": "max-age=60, stale-while-revalidate=300" };
       const hitEtag = await computeWeakEtag(cachedTicker);
       const hitNotModified = notModifiedResponse(req, hitEtag, hitHeaders);
       if (hitNotModified) return hitNotModified;
@@ -410,6 +410,7 @@ async function getHandler(req: Request) {
     // TTL values are chosen defaults (rank 42 review decision), not measured.
     const tickerHeaders = {
       "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+      "Cloudflare-CDN-Cache-Control": "max-age=60, stale-while-revalidate=300",
     };
     if (tickerItems.length > 0) await writePublicPayload(req.url, "ticker:v1", tickerItems);
     const etag = await computeWeakEtag(tickerItems);
