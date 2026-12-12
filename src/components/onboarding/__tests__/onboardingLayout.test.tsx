@@ -6,6 +6,7 @@ import OnboardingStep1 from "../OnboardingStep1";
 import OnboardingStep2 from "../OnboardingStep2";
 import JobFunctionBottomSheet from "../JobFunctionBottomSheet";
 import { validateAndNormalizeLinkedInUrl } from "@/lib/onboarding/step2";
+import { RESUME_REQUIRED_ACTION, RESUME_REQUIRED_HINT } from "@/lib/onboarding/resumeGate";
 import {
   getFirstJobsMarkerKey,
   setFirstJobsMarker,
@@ -319,24 +320,35 @@ describe("OnboardingStep2 flag ON/OFF behavior", () => {
   });
 });
 
-describe("Step 2 Skip Both and Finish", () => {
-  it("allows skipping both LinkedIn and Resume and finishing", () => {
+describe("Step 2 requires a resume (owner, 11 Dec)", () => {
+  it("has no resume skip control and a disabled finish control until a resume is saved", () => {
     const onFinish = vi.fn();
     render(<OnboardingStep2 onBack={() => {}} onFinish={onFinish} isSaving={false} authToken="t" />);
 
-    // Desktop keeps per-card skips (the phone tree has none since item 10)
-    const skipLi = screen.getByTestId("skip-linkedin");
-    fireEvent.click(skipLi);
+    // LinkedIn stays optional: its per-card skip is still there.
+    fireEvent.click(screen.getByTestId("skip-linkedin"));
     expect(screen.getAllByText("Skipped")).toHaveLength(1);
 
-    // Skip Resume
-    const skipRes = screen.getByTestId("skip-resume");
-    fireEvent.click(skipRes);
-    expect(screen.getAllByText("Skipped")).toHaveLength(2);
+    // The resume cannot be skipped, and the card says it is required.
+    expect(screen.queryByTestId("skip-resume")).toBeNull();
+    expect(screen.getByTestId("resume-required-badge").textContent).toBe("Required");
 
-    // Finish button
-    const finishBtn = screen.getByTestId("btn-onboarding-finish");
-    expect(finishBtn.textContent).toBe("Skip for now & Continue to Jobs");
+    const finishBtn = screen.getByTestId("btn-onboarding-finish") as HTMLButtonElement;
+    expect(finishBtn.disabled).toBe(true);
+    expect(finishBtn.textContent).toBe(RESUME_REQUIRED_ACTION);
+    expect(screen.getByTestId("resume-required-hint").textContent).toBe(RESUME_REQUIRED_HINT);
+    fireEvent.click(finishBtn);
+    expect(onFinish).not.toHaveBeenCalled();
+  });
+
+  it("finishes once a resume is saved, with LinkedIn still skipped", () => {
+    const onFinish = vi.fn();
+    render(<OnboardingStep2 onBack={() => {}} onFinish={onFinish} isSaving={false} authToken="t" initialResumeName="cv.pdf" />);
+    fireEvent.click(screen.getByTestId("skip-linkedin"));
+    const finishBtn = screen.getByTestId("btn-onboarding-finish") as HTMLButtonElement;
+    expect(finishBtn.disabled).toBe(false);
+    expect(finishBtn.textContent).toBe("Continue to Jobs");
+    expect(screen.queryByTestId("resume-required-hint")).toBeNull();
     fireEvent.click(finishBtn);
     expect(onFinish).toHaveBeenCalledTimes(1);
   });
@@ -486,7 +498,7 @@ describe("Step2 pending writes never finish early", () => {
     let resolve!: (r: Response) => void;
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(r => { resolve = r; })));
     const finish = vi.fn(), saved = vi.fn();
-    render(<OnboardingStep2 onBack={() => {}} onFinish={finish} isSaving={false} authToken="t" onLinkedinSaved={saved} />);
+    render(<OnboardingStep2 onBack={() => {}} onFinish={finish} isSaving={false} authToken="t" initialResumeName="cv.pdf" onLinkedinSaved={saved} />);
     fireEvent.change(screen.getByTestId("input-linkedin-url-mobile"), { target: { value: "https://linkedin.com/in/fixture" } });
     fireEvent.click(screen.getByTestId("btn-save-linkedin-mobile"));
     const btn = screen.getByTestId("btn-onboarding-finish-mobile");
@@ -499,7 +511,7 @@ describe("Step2 pending writes never finish early", () => {
   });
 });
 
-describe("Step 2 phone: one bottom-right 'Skip for now' for LinkedIn and CV", () => {
+describe("Step 2 phone: the mandatory resume and the optional LinkedIn field", () => {
   const URL_IN = "https://www.linkedin.com/in/test-user";
   let fetchMock: ReturnType<typeof vi.fn>;
   beforeEach(() => {
@@ -508,45 +520,52 @@ describe("Step 2 phone: one bottom-right 'Skip for now' for LinkedIn and CV", ()
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  const finishBtn = () => screen.getByTestId("btn-onboarding-finish-mobile");
+  // Typed as the element it is, so a `.disabled` read is checked by tsc rather than cast around.
+  const finishBtn = () => screen.getByTestId("btn-onboarding-finish-mobile") as HTMLButtonElement;
   const saveLinkedIn = async () => {
     fireEvent.change(screen.getByTestId("input-linkedin-url-mobile"), { target: { value: URL_IN } });
     fireEvent.click(screen.getByTestId("btn-save-linkedin-mobile"));
-    await waitFor(() => expect(finishBtn().textContent).toBe("Finish"));
+    await waitFor(() =>
+      expect(screen.getByTestId("btn-save-linkedin-mobile").textContent).toBe("Update your LinkedIn URL")
+    );
   };
 
-  it("both empty: no per-card skip controls, one 'Skip for now' that finishes without saving anything", () => {
+  it("both empty: no per-card skip controls and no way past the resume gate", () => {
     const onFinish = vi.fn();
     render(<OnboardingStep2 onBack={() => {}} onFinish={onFinish} isSaving={false} authToken="t" />);
     expect(screen.queryByTestId("skip-linkedin-mobile")).toBeNull();
     expect(screen.queryByTestId("skip-resume-mobile")).toBeNull();
-    // Both optional fields stay visible on the phone.
+    // Both fields stay visible on the phone; only the resume is required.
     expect(screen.getByTestId("input-linkedin-url-mobile")).toBeTruthy();
     expect(screen.getByTestId("resume-dropzone-mobile")).toBeTruthy();
-    expect(finishBtn().textContent).toBe("Skip for now");
+    expect(finishBtn().textContent).toBe(RESUME_REQUIRED_ACTION);
+    expect(finishBtn().disabled).toBe(true);
+    expect(screen.getByTestId("resume-required-hint-mobile").textContent).toBe(RESUME_REQUIRED_HINT);
     fireEvent.click(finishBtn());
-    expect(onFinish).toHaveBeenCalledTimes(1);
+    expect(onFinish).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("one field filled: saving LinkedIn still works, the action becomes Finish and the CV is skipped", async () => {
+  it("one field filled: saving LinkedIn still works, and with the resume saved the action becomes Finish", async () => {
     const onFinish = vi.fn();
     const onLinkedinSaved = vi.fn();
     render(
-      <OnboardingStep2 onBack={() => {}} onFinish={onFinish} isSaving={false} authToken="t" onLinkedinSaved={onLinkedinSaved} />
+      <OnboardingStep2 onBack={() => {}} onFinish={onFinish} isSaving={false} authToken="t" initialResumeName="cv.pdf" onLinkedinSaved={onLinkedinSaved} />
     );
     await saveLinkedIn();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe("/api/onboarding/linkedin");
     expect(onLinkedinSaved).toHaveBeenCalledWith(URL_IN);
+    expect(finishBtn().textContent).toBe("Finish");
     fireEvent.click(finishBtn());
     expect(onFinish).toHaveBeenCalledTimes(1);
   });
 
-  it("typed but unsaved LinkedIn is not treated as saved: the action stays 'Skip for now'", () => {
+  it("typed but unsaved LinkedIn is not treated as saved: the action still asks for the resume", () => {
     render(<OnboardingStep2 onBack={() => {}} onFinish={() => {}} isSaving={false} authToken="t" />);
     fireEvent.change(screen.getByTestId("input-linkedin-url-mobile"), { target: { value: URL_IN } });
-    expect(finishBtn().textContent).toBe("Skip for now");
+    expect(finishBtn().textContent).toBe(RESUME_REQUIRED_ACTION);
+    expect(finishBtn().disabled).toBe(true);
   });
 
   it("both filled: saved CV plus saved LinkedIn shows Finish and both stay marked saved", async () => {
@@ -784,7 +803,7 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("upload failure: error shown, nothing marked saved, action stays Skip for now and still works", async () => {
+  it("upload failure: error shown, nothing marked saved, and the resume gate stays shut", async () => {
     vi.stubGlobal("fetch", (fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "Upload failed (FIXTURE)." }), { status: 500 }))));
     const onFinish = vi.fn();
     const onResumeSaved = vi.fn();
@@ -794,9 +813,10 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
     expect(screen.queryByTestId("resume-success-mobile")).toBeNull();
     expect(screen.queryByTestId("resume-saved-badge-mobile")).toBeNull();
     expect(onResumeSaved).not.toHaveBeenCalled();
-    expect(finish().textContent).toBe("Skip for now");
+    expect(finish().textContent).toBe(RESUME_REQUIRED_ACTION);
+    expect((finish() as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(finish());
-    expect(onFinish).toHaveBeenCalledTimes(1);
+    expect(onFinish).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -841,7 +861,7 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
     fireEvent.submit(save.closest("form")!);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await act(async () => d.resolve(new Response(JSON.stringify({ linkedinUrl: URL_IN }), { status: 200 })));
-    await waitFor(() => expect(finish().textContent).toBe("Finish"));
+    await waitFor(() => expect(screen.getByTestId("btn-save-linkedin-mobile").textContent).toBe("Update your LinkedIn URL"));
   });
 
   it("LinkedIn save failure keeps the typed URL and shows the error", async () => {
@@ -851,7 +871,7 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
     fireEvent.click(screen.getByTestId("btn-save-linkedin-mobile"));
     expect((await screen.findByTestId("linkedin-error-mobile")).textContent).toContain("Could not save (FIXTURE).");
     expect((screen.getByTestId("input-linkedin-url-mobile") as HTMLInputElement).value).toBe(URL_IN);
-    expect(finish().textContent).toBe("Skip for now");
+    expect(finish().textContent).toBe(RESUME_REQUIRED_ACTION);
   });
 
   it("Back keeps a typed but unsaved LinkedIn URL (the page re-passes the draft on remount)", () => {
@@ -866,7 +886,7 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
     render(<OnboardingStep2 onBack={() => {}} onFinish={() => {}} isSaving={false} authToken="t" linkedinDraft={draft} />);
     expect((screen.getByTestId("input-linkedin-url-mobile") as HTMLInputElement).value).toBe(URL_IN);
     // Still unsaved: it is not reported as saved and nothing was sent.
-    expect(finish().textContent).toBe("Skip for now");
+    expect(finish().textContent).toBe(RESUME_REQUIRED_ACTION);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -876,7 +896,7 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
       <OnboardingStep2 onBack={() => {}} onFinish={() => {}} isSaving={false} authToken="t" initialLinkedinUrl={URL_IN} linkedinDraft={URL_IN + "-edited"} />
     );
     expect((screen.getByTestId("input-linkedin-url-mobile") as HTMLInputElement).value).toBe(URL_IN + "-edited");
-    expect(finish().textContent).toBe("Skip for now");
+    expect(finish().textContent).toBe(RESUME_REQUIRED_ACTION);
     expect((screen.getByTestId("btn-save-linkedin-mobile") as HTMLButtonElement).textContent).toBe("Update your LinkedIn URL");
   });
 
@@ -906,15 +926,14 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("flag ON: exactly one focusable Skip for now in the phone tree and no per-card skip", () => {
+  it("flag ON: no skip control anywhere in the phone tree, and the required hint renders once", () => {
     vi.stubGlobal("fetch", (fetchMock = vi.fn()));
     render(<OnboardingStep2 onBack={() => {}} onFinish={() => {}} isSaving={false} authToken="t" />);
     const phone = screen.getByTestId("btn-onboarding-finish-mobile").closest(".lg\\:hidden") as HTMLElement;
     const skips = Array.from(phone.querySelectorAll("button")).filter(
       (b) => /skip/i.test(b.textContent || "") || /skip/i.test(b.getAttribute("aria-label") || "")
     );
-    expect(skips).toHaveLength(1);
-    skips[0].focus();
-    expect(document.activeElement).toBe(skips[0]);
+    expect(skips).toHaveLength(0);
+    expect(phone.querySelectorAll("[data-testid=resume-required-hint-mobile]")).toHaveLength(1);
   });
 });

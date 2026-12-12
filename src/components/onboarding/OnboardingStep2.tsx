@@ -7,6 +7,7 @@ import { toast } from "react-toastify";
 import { isOnboardingStep2EnabledClient } from "@/config/onboarding";
 import { validateAndNormalizeLinkedInUrl } from "@/lib/onboarding/step2";
 import { MAX_RESUME_SIZE_BYTES, RESUME_MIME } from "@/lib/onboarding/step2Resume";
+import { canFinishOnboarding, isResumeRequired, RESUME_REQUIRED_ACTION, RESUME_REQUIRED_HINT } from "@/lib/onboarding/resumeGate";
 import OnboardingProcessingScreen from "./OnboardingProcessingScreen";
 
 interface OnboardingStep2Props {
@@ -56,9 +57,11 @@ export function describeResumeParse(p: ResumeParseSummary | null | undefined): s
       : "We'll use your resume to rank your recommended jobs.";
   }
   if (p.status === "failed") {
+    // A resume is mandatory, so the file is kept either way; say plainly that we could not read it and what
+    // that costs, instead of implying the upload did something it did not.
     return p.reason === "scanned_pdf"
-      ? "We couldn't read text from this file (it looks like a scanned image). You can continue; recommendations will use your preferences."
-      : "We couldn't read details from this file. You can continue; recommendations will use your preferences.";
+      ? "We couldn't read text from this file (it looks like a scanned image). Your matches will use your preferences until you upload a version with selectable text."
+      : "We couldn't read details from this file. Your matches will use your preferences until you upload another version.";
   }
   return null;
 }
@@ -118,13 +121,17 @@ export default function OnboardingStep2({
 
   const [resumeName, setResumeName] = useState<string | null>(initialResumeName);
   const [resumeParse, setResumeParse] = useState<ResumeParseSummary | null>(initialResumeParse);
-  const [resumeSkipped, setResumeSkipped] = useState(false);
   const [resumeUploading, setResumeUploading] = useState(initialUploading);
   const [pendingUploadName, setPendingUploadName] = useState<string | null>(
     initialUploading ? (initialResumeName || "Alex_Morgan_Resume_2026.pdf") : null
   );
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+
+  // Owner, 11 Dec: the resume is mandatory on this step. The finish control stays disabled until a resume is
+  // saved, so onboarding cannot be completed with an empty profile and the score has resume facts to read.
+  const resumeRequired = isResumeRequired(isFeatureEnabled);
+  const canFinish = canFinishOnboarding(isFeatureEnabled, Boolean(resumeName));
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mobileFileInputRef = useRef<HTMLInputElement>(null);
@@ -283,7 +290,7 @@ export default function OnboardingStep2({
         {/* Step instruction (neutral copy; the former assistant persona header was removed by owner decision) */}
         <p className="mb-3 md:mb-8 text-sm md:text-lg font-semibold text-zinc-900 dark:text-zinc-100 leading-snug">
           {isFeatureEnabled
-            ? "Optional: add your LinkedIn profile and resume. You can skip either one and add them later."
+            ? "Add your resume to continue. Your LinkedIn profile is optional."
             : "Profile extras are coming soon. Skip ahead to your recommendations."}
         </p>
 
@@ -491,16 +498,21 @@ export default function OnboardingStep2({
             <div className="w-full bg-zinc-100 dark:bg-zinc-800 h-1.5 md:h-2 rounded-full overflow-hidden">
               <div className="bg-[#0082FF] h-full rounded-full" style={{ width: "100%" }} />
             </div>
+            {resumeRequired && !canFinish && (
+              <p data-testid="resume-required-hint-mobile" className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                {RESUME_REQUIRED_HINT}
+              </p>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
               <span className="text-xs md:text-sm font-semibold text-zinc-400 dark:text-zinc-500">Step 2 of 2</span>
               <button
                 type="button"
-                disabled={isSaving || resumeUploading || linkedinSaving}
+                disabled={isSaving || resumeUploading || linkedinSaving || !canFinish}
                 onClick={handleFinish}
                 data-testid="btn-onboarding-finish-mobile"
                 className="min-h-[44px] px-6 sm:px-8 md:px-10 py-2.5 md:py-3.5 rounded-full text-sm md:text-base font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white active:bg-[#0039F5] active:text-white shadow-md md:hover:shadow-lg transition disabled:opacity-50"
               >
-                {isSaving ? "Saving..." : linkedinSaved || resumeName ? "Finish" : "Skip for now"}
+                {isSaving ? "Saving..." : !resumeRequired ? "Skip for now" : canFinish ? "Finish" : RESUME_REQUIRED_ACTION}
               </button>
             </div>
           </div>
@@ -539,7 +551,7 @@ export default function OnboardingStep2({
 
             <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
               {isFeatureEnabled
-                ? "Upload your resume or LinkedIn PDF to extract verified skills and experience for highly targeted job matches. You can skip either one."
+                ? "Upload your resume or LinkedIn PDF to extract verified skills and experience for targeted job matches. This step is required before your recommendations."
                 : "Profile extras are coming soon. Continue to view your personalized recommendations."}
             </p>
           </div>
@@ -619,16 +631,15 @@ export default function OnboardingStep2({
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 dark:text-brand-400">
                             <Check className="w-3 h-3" /> Saved
                           </span>
-                        ) : resumeSkipped ? (
-                          <span className="text-[11px] font-semibold text-zinc-400">Skipped</span>
-                        ) : (
-                          <SkipLink onClick={() => setResumeSkipped(true)} label="Skip resume upload" testId="skip-resume" />
-                        )}
+                        ) : resumeRequired ? (
+                          <span data-testid="resume-required-badge" className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                            Required
+                          </span>
+                        ) : null}
                       </div>
                     </div>
 
-                    {!resumeSkipped && (
-                      <>
+                    <>
                         <input
                           ref={fileInputRef}
                           type="file"
@@ -715,8 +726,7 @@ export default function OnboardingStep2({
                             {describeResumeParse(resumeParse)}
                           </p>
                         )}
-                      </>
-                    )}
+                    </>
                   </section>
 
                   {/* CARD 2: LinkedIn profile URL */}
@@ -801,20 +811,27 @@ export default function OnboardingStep2({
               <div className="w-full bg-zinc-100 dark:bg-zinc-800 h-2 rounded-full overflow-hidden">
                 <div className="bg-brand-500 h-full rounded-full" style={{ width: "100%" }} />
               </div>
+              {resumeRequired && !canFinish && (
+                <p data-testid="resume-required-hint" className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                  {RESUME_REQUIRED_HINT}
+                </p>
+              )}
               <div className="flex items-center justify-between gap-4">
                 <span className="text-sm font-semibold text-zinc-400 dark:text-zinc-500">Step 2 of 2</span>
                 <button
                   type="button"
-                  disabled={isSaving || resumeUploading || linkedinSaving}
+                  disabled={isSaving || resumeUploading || linkedinSaving || !canFinish}
                   onClick={handleFinish}
                   data-testid="btn-onboarding-finish"
                   className="px-10 py-3.5 rounded-full text-base font-bold text-white bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 shadow-md hover:shadow-lg transition disabled:opacity-50"
                 >
                   {isSaving
                     ? "Saving..."
-                    : linkedinSaved || resumeName
-                      ? "Continue to Jobs"
-                      : "Skip for now & Continue to Jobs"}
+                    : !resumeRequired
+                      ? "Skip for now & Continue to Jobs"
+                      : canFinish
+                        ? "Continue to Jobs"
+                        : RESUME_REQUIRED_ACTION}
                 </button>
               </div>
             </div>
