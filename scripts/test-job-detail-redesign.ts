@@ -60,6 +60,9 @@ function run() {
   // that draw the level survived.
   const hasHeaderBody =
     detailCode.includes("jobFacts(job)") &&
+    // Non-vacuous but weaker than the slice checks: three places draw facts.level, so this fails only when the
+    // detail stops drawing the level at all. The rendered level on both surfaces is pinned by cardDetailFactsParity.
+    detailCode.includes("facts.level") &&
     detailCode.includes("formatRelativeTime") &&
     detailCode.includes("Experience Level") &&
     detailCode.includes("Skill") &&
