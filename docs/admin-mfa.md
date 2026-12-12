@@ -5,11 +5,12 @@ adds no enforcement. No admin route, middleware or login behavior changes. The r
 
 ## What the code does today (repo evidence)
 
-- Admin identity is decided server-side by `isVerifiedAdminUser` in `src/lib/admin/constants.ts`. It needs
+- Admin identity is decided server-side by `isVerifiedAdminUser` (`src/lib/admin/allowList.server.ts:54`). It needs
   all three: the email is in the admin list, the email is confirmed (`email_confirmed_at` or
   `confirmed_at`, never `user_metadata`), and the account has a Google identity.
 - Every admin API route under `src/app/api/admin` calls `verifyAdminSession` (`src/lib/admin/auth.ts`).
-  The admin page layout (`src/app/admin/layout.tsx`) and `src/middleware.ts` call `isVerifiedAdminUser` too.
+  `src/middleware.ts` calls `isVerifiedAdminUser` directly; the admin layout (`src/app/admin/layout.tsx`) is a
+  client component and gets the verdict from `/api/admin/me`, so the allow-list stays server-only.
 - `verifyAdminSession` applies a progressive IP lockout after failed admin verifications and logs failures
   through `src/lib/security/authMonitor.ts`.
 - Because admin sign-in is Google-only, the second factor in practice is whatever the owner's Google
