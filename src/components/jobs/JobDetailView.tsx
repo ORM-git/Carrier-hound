@@ -295,7 +295,11 @@ export default function JobDetailView({
   // Location is visible to every signed-in user (Free or Pro); only guests see the lock.
   // Salary is visible to every signed-in user (Free or Pro); only guests see the mask. (owner, 24 Nov)
   const resumeState: ResumeState = resumeStateProp ?? (candidate?.confirmedAt ? "confirmed" : candidate ? "unconfirmed" : "none");
-  const hasConfirmedResume = resumeState === "confirmed" && Boolean(candidate && candidate.confirmedAt);
+  // Two different questions that used to be one. `resumeFeedsScore` is "a resume is ranking this score", which the
+  // onboarding store answers with no candidate row at all. `hasConfirmedResume` is "we hold the rich fields the
+  // browser breakdown needs", which only a confirmed candidate profile gives.
+  const resumeFeedsScore = resumeState === "confirmed";
+  const hasConfirmedResume = resumeFeedsScore && Boolean(candidate && candidate.confirmedAt);
   const cookieNoticeHeight = useCookieNoticeHeight();
 
   const [activeTab, setActiveTab] = useState<"overview" | "company">("overview");
@@ -422,7 +426,7 @@ export default function JobDetailView({
   // Free alike: the zeros are the same measurement whoever is reading. The total keeps its 9 Dec floor, and the masked
   // tile row is untouched, because its values are null rather than zero and Free is meant to see the placeholders.
   const prefPartsHaveEvidence = prefParts ? barsHaveEvidence(prefParts.map((p) => p.value)) : true;
-  const showResumeNudge = scoreState === "ready" && !hasConfirmedResume;
+  const showResumeNudge = scoreState === "ready" && !resumeFeedsScore;
 
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
   // and "STRONG MATCH" on the card).

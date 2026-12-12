@@ -13,6 +13,7 @@ import {
   saveCandidateProfileToSupabase,
   getLatestResumeFile,
 } from "@/lib/resume/storage";
+import { fetchOnboardingResumePresence } from "@/lib/resume/presence";
 import { CandidateProfile } from "@/lib/resume/types";
 import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
@@ -128,11 +129,20 @@ export default function ResumePage() {
       } else {
         setCandidate(null);
         // A storage read that fails means "unknown", not "no file": it must never turn into a read failure.
+        let latest: string | null = null;
         try {
-          setStoredResumeFile(await getLatestResumeFile(userId));
+          latest = await getLatestResumeFile(userId);
         } catch {
-          setStoredResumeFile(null);
+          latest = null;
         }
+        if (!latest) {
+          // The same file can arrive through the other door: a resume uploaded during onboarding Step 2 lives in
+          // the same private bucket under <uid>/onboarding/ and is recorded in onboarding_resume_uploads. The
+          // root listing above does not see it, so ask the store that does.
+          const presence = await fetchOnboardingResumePresence(userId).catch(() => null);
+          latest = presence?.storagePath ?? null;
+        }
+        setStoredResumeFile(latest);
       }
     } catch {
       setCandidate(null);
