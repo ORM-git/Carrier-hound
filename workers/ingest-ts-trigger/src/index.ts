@@ -152,6 +152,21 @@ export interface WorkflowRule {
   safety: Safety;
   /** ingest.yml needs a run whose Ingest Jobs matrix job actually ran; the others just need a completed run. */
   realRun: RealRunRule;
+  /**
+   * The cron expression this workflow's schedule carries, for a workflow whose dispatch inputs change how a run
+   * behaves. ingest.yml reads github.event.inputs.fire and, when it is set, treats the run as that scheduled fire:
+   * same DB connection pre-flight, same recent-run guard. Dispatched without it, the run arrives as
+   * workflow_dispatch, skips both guards, and the owner's 45 percent connection throttle never applies.
+   */
+  fireCron?: string;
+}
+
+/**
+ * The body a dispatch sends. A rule that names its cron dispatches the fire it replaces, so the workflow cannot
+ * tell it apart from the schedule it is standing in for. Everything else stays a bare manual dispatch.
+ */
+export function dispatchBody(rule: WorkflowRule, branch: string): string {
+  return JSON.stringify(rule.fireCron ? { ref: branch, inputs: { fire: rule.fireCron } } : { ref: branch });
 }
 
 /**
@@ -161,7 +176,7 @@ export interface WorkflowRule {
  * is cheaper than running twice.
  */
 export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
-  { key: "ingest", workflow: "ingest.yml", cadenceMinutes: 120, slackMinutes: 30, safety: "writes", realRun: "ingest-jobs" },
+  { key: "ingest", workflow: "ingest.yml", cadenceMinutes: 120, slackMinutes: 30, safety: "writes", realRun: "ingest-jobs", fireCron: "17 0-23/2 * * *" },
   { key: "company-logo-repair", workflow: "company-logo-repair.yml", cadenceMinutes: 30, slackMinutes: 30, safety: "writes", realRun: "any-completed" },
   { key: "radar-refresh", workflow: "radar-refresh-cron.yml", cadenceMinutes: 180, slackMinutes: 45, safety: "writes", realRun: "any-completed" },
   { key: "inbound-poll", workflow: "inbound-poll-cron.yml", cadenceMinutes: 240, slackMinutes: 60, safety: "writes", realRun: "any-completed" },
@@ -328,7 +343,7 @@ export async function checkWorkflow(
   const res = await gh(fetchFn, c.token, `${base}/workflows/${c.workflow}/dispatches`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ref: c.branch }),
+    body: dispatchBody(rule, c.branch),
   });
   if (res.status !== 204) {
     // Not retried inside this tick; the next tick re-reads run state first.
