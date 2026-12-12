@@ -10,22 +10,27 @@ describe("job function v2", () => {
   it("hr no longer matches substrings like Three, Shrink, Chrome", () => {
     for (const t of ["Three.js Frontend Developer", "Shrink Wrap Operator", "Chrome Extension Engineer", "Thrive Lead"]) expect(m(t, "hr")).toBe(false);
   });
-  it("hr still matches real HR roles, by title or category", () => {
-    expect(m("HR Business Partner", "hr")).toBe(true);
-    expect(m("Senior Recruiter", "hr")).toBe(true);
-    expect(m("Talent Acquisition Lead", "hr")).toBe(true);
+  it("hr still matches real HR roles, by their stored category", () => {
+    // 12 Dec: the chip is the stored category. These titles used to match by their words alone; a row is in hr
+    // because the ingest filed it there, and a title is not evidence of a category any more.
+    expect(m("HR Business Partner", "hr", "hr")).toBe(true);
+    expect(m("Senior Recruiter", "hr", "hr")).toBe(true);
+    expect(m("Talent Acquisition Lead", "hr", "hr")).toBe(true);
     expect(m("Coordinator", "hr", "hr")).toBe(true);
+    expect(m("Senior Recruiter", "hr", "sales")).toBe(false);
+    expect(m("Talent Acquisition Lead", "hr")).toBe(false);
   });
   it("multi-select is an OR", () => {
     const raw = "hr,legal";
-    expect(m("HR Manager", raw)).toBe(true);
-    expect(m("Paralegal", raw)).toBe(true);
-    expect(m("Backend Engineer", raw)).toBe(false);
+    expect(m("HR Manager", raw, "hr")).toBe(true);
+    expect(m("Paralegal", raw, "legal")).toBe(true);
+    expect(m("Backend Engineer", raw, "engineering")).toBe(false);
   });
   it("bar slugs resolve (software-engineering, customer-success, ai-data-science)", () => {
     expect(m("Backend Developer", "software-engineering", "software")).toBe(true);
-    expect(m("Customer Success Manager", "customer-success")).toBe(true);
-    expect(m("Data Scientist", "ai-data-science")).toBe(true);
+    expect(m("Customer Success Manager", "customer-success", "customer-support")).toBe(true);
+    expect(m("Data Scientist", "ai-data-science", "data")).toBe(true);
+    expect(m("Data Scientist", "ai-data-science", "sales")).toBe(false);
   });
   it("the six extra functions exist and match by title phrase", () => {
     expect(EXTRA_FUNCTION_SLUGS.sort()).toEqual(["client-success", "consulting", "electrical-engineering", "executive-admin", "hardware-embedded", "strategy-management"]);
@@ -37,11 +42,16 @@ describe("job function v2", () => {
     expect(m("Strategy Lead", "strategy-management")).toBe(true);
     expect(m("Pastry Chef", "consulting")).toBe(false);
   });
-  it("short hints are whole-word: ai, ops, ui", () => {
+  it("a title word no longer decides the chip; the stored category does", () => {
+    // This test used to prove the short hints were whole-word ("AI" yes, "Maintenance" no). The hints are gone from
+    // this path, so what it pins now is the stronger rule: none of these titles matches on its words, and each
+    // matches when the row is stored in the chip.
+    expect(m("AI Engineer", "ai-ml")).toBe(false);
+    expect(m("AI Engineer", "ai-ml", "ai")).toBe(true);
+    expect(m("Ops Manager", "operations")).toBe(false);
+    expect(m("Ops Manager", "operations", "operations")).toBe(true);
     expect(m("Maintenance Technician", "ai-ml")).toBe(false);
-    expect(m("AI Engineer", "ai-ml")).toBe(true);
     expect(m("Workshops Coordinator", "operations")).toBe(false);
-    expect(m("Ops Manager", "operations")).toBe(true);
   });
   it("tokens are cleaned: no operators or injection reach the expression", () => {
     expect(parseFunctionTokens("HR & People, a),b(c, ALL ,")).toEqual(["hr-and-people", "a", "bc"]);
@@ -75,10 +85,10 @@ describe("job function v2", () => {
       expect(expr, v).not.toContain(`category.eq.${v}`);
     }
     expect(m("Backend Engineer", "engineering", "software")).toBe(true);
-    expect(m("Machine Learning Engineer", "ai")).toBe(true);
-    expect(m("Account Executive", "sales")).toBe(true);
-    expect(m("Security Engineer", "cyber-security")).toBe(true);
-    expect(m("Warehouse Operations Lead", "operations")).toBe(true);
+    expect(m("Machine Learning Engineer", "ai", "ai")).toBe(true);
+    expect(m("Account Executive", "sales", "sales")).toBe(true);
+    expect(m("Security Engineer", "cyber-security", "devops")).toBe(false); // no stored security value exists
+    expect(m("Warehouse Operations Lead", "operations", "operations")).toBe(true);
   });
   it("the owner's six extra categories resolve in both paths, never through the unknown-token fallback", () => {
     // Owner, 8 Dec "option a": Education, Logistics, Construction & Skilled Trades, Hospitality, Retail, Other.

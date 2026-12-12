@@ -2,9 +2,13 @@
  * Job Function filter v2 (multi-select, resolved slugs, no substring noise). Flag JOB_FUNCTION_FILTER_V2_ENABLED, default OFF.
  *
  * Old behavior for `category=hr` fell to `category.ilike.%hr%,title.ilike.%hr%`, which matches "Three", "Shrink", "Chrome".
- * V2 resolves each comma-separated token to: exact DB category values (canonical slug + its aliases) plus title hints.
- * Short hints (<= 4 letters, or any listed as word-bounded) use a whole-word regex, longer hints use ilike. One `or()`
+ * V2 resolves each comma-separated token to exact DB category values (canonical slug + its aliases). One `or()`
  * across tokens (multi-select is an OR inside the facet; callers AND it with every other filter).
+ *
+ * 12 Dec: the title hints are no longer ORed in for a slug that has category values. They were a bridge for a sparse
+ * category column and truncated chip counts, both since fixed, and they made a chip return rows from other
+ * categories - the defect this filter exists to remove. The six EXTRA_FUNCTIONS keep their phrase lists: those slugs
+ * have no DB category value, so a title phrase is the only way to express them.
  * Clauses are built only from the constants below, never from request text, except an unknown token, which is
  * reduced to [a-z0-9-] and matched as a whole word only.
  *
@@ -132,11 +136,16 @@ export function jobFunctionOrExpression(raw: string | null | undefined): string 
         (h.word ?? []).forEach((w) => parts.add(wordClause(w)));
         continue;
       }
+      // The chip is the stored category. Its title hints used to be ORed in as a bridge while the stored category
+      // column was sparse and the chip counts were truncated; both were fixed (#1943), so the bridge became the
+      // reason a page mixes categories: "Policy Design Lead, Health" answered category=healthcare because of
+      // "health" while being stored as design. A chip that means what it says is worth more than a wider one that
+      // does not, and the ingest classifier now puts those rows in their real category instead (#1955).
+      //
+      // HINTS stays in the file because it records which words a slug's titles use, and because turning the bridge
+      // back on is a one-line change here if a chip ever needs it again. Nothing reads it on this path.
       const cats = expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c));
       parts.add(`category.in.(${cats.join(",")})`);
-      const h = HINTS[slug];
-      (h?.like ?? []).forEach((p) => parts.add(likeClause(p)));
-      (h?.word ?? []).forEach((w) => parts.add(wordClause(w)));
     }
   }
   return parts.size ? Array.from(parts).join(",") : null;
