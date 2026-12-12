@@ -35,9 +35,9 @@ let loading: Promise<SentryModule | null> | null = null;
 let droppedCount = 0;
 let scheduled = false;
 
-function sentryDsn(): string | null {
+function sentryDsn(): string | undefined {
   const value = process.env.NEXT_PUBLIC_SENTRY_DSN || process.env.SENTRY_DSN;
-  return value && value.trim() ? value : null;
+  return value && value.trim() ? value : undefined;
 }
 
 /** Number of errors this page could not hand to Sentry. Exported for tests and error surfaces. */
