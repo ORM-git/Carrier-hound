@@ -7,7 +7,13 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("CmJobHub", () => {
   it("renders the owner's copy with static numbers and no extra text", () => {
     const { container } = render(<CmJobHub />);
-    expect(container.textContent).toBe("We have a jobfor you!Jobs Scanned4,800,000Jobs Added Today410,000");
+    // Each <dt> carries the static number for screen readers (the visible <dd> counts up and is aria-hidden).
+    expect(container.textContent).toBe(
+      "We have a jobfor you!Jobs Scanned: 4,800,0004,800,000Jobs Added Today: 410,000410,000"
+    );
+    for (const dd of Array.from(container.querySelectorAll("dd"))) {
+      expect(dd.getAttribute("aria-hidden")).toBe("true");
+    }
     expect(container.querySelectorAll("dd")).toHaveLength(2);
   });
   it("counts up on view (his script) and cleans up on unmount, restoring the final numbers", () => {
