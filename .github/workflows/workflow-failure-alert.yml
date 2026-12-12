@@ -27,6 +27,9 @@ on:
       - "OSS License Guard"
       - "Plan Regression"
       - "Security & Secret Scanning"
+      # Scheduled since 12 Dec (PR #1906). It spends the free Groq tier, so a silent failure would look
+      # exactly like a cap that ran out, and nobody would know the difference.
+      - "Job enrichment"
       - "Source Health Monitoring"
       - "Weekly Database Reconciliation Audit"
     types:
