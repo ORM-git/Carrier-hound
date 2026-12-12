@@ -26,7 +26,8 @@ from .fetchers import (
     fetch_workday_cxs,
     enrich_greenhouse_pay_transparency,
 )
-from .persistence import db_error_diagnostic, is_duplicate_apply_url, key_set_summary, prevalidate_jobs, rejection, sanitize_salaries
+from .persistence import (db_error_diagnostic, is_duplicate_apply_url, is_moderation_hidden, key_set_summary,
+                          prevalidate_jobs, rejection, sanitize_salaries, strip_moderation_columns)
 from .rate_limiter import PerHostRateLimiter, redact_sensitive_params
 from .salary_normalization import SALARY_NORMALIZATION_FIELDS, salary_normalization_columns
 
@@ -402,7 +403,17 @@ def partition_set_diff(
             unchanged_ids.append(ex_id)
             continue
 
-        if compute_content_fingerprint(job) == compute_content_fingerprint(existing):
+        # A moderation hide outranks ingest. The row builder always says is_active true / status 'active', so an
+        # unguarded update relives a hidden job within one cycle. Removing the two liveness columns from the
+        # payload itself covers the full-payload and the diff-writes path alike, and a hide that lands after
+        # this lookup still wins because the update never carries them.
+        baseline = existing
+        if is_moderation_hidden(existing):
+            strip_moderation_columns(job)
+            baseline = {**existing}
+            strip_moderation_columns(baseline)  # the hide is not a content change: compare content only
+
+        if compute_content_fingerprint(job) == compute_content_fingerprint(baseline):
             unchanged_ids.append(ex_id)
         else:
             to_update.append((ex_id, job))
