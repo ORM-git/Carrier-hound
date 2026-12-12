@@ -22,6 +22,7 @@ import {
   buildRankedListKey, decodeRankedListValue, encodeRankedListValue, entryFreshness, filterSignature, valueMatchesKey,
   CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput,
 } from "@/lib/checklist/sharedCacheContract";
+import { resolveFeedEntitlement } from "@/lib/jobs/feedEntitlement";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
@@ -234,13 +235,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           // which is why a signed-in load can spend seconds here with nothing else in flight. Each read gets the
           // same deadline; a read that misses it falls back to its decoration-free value and the feed proceeds.
           const [entitlement, loadedDisplayAnswers, prefsResult, resumeProfile] = await Promise.all([
-            settleWithin(getServerEntitlement(user.id), PREPOOL_READ_BUDGET_MS, {
-              // Fails closed: a missed entitlement read must never render Pro data as if the reader were Free.
-              isPro: false,
-              status: "none",
-              planName: "Free Tier",
-              inGracePeriod: false,
-            } as ProAccessStatus),
+            // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
+            // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
+            // Pro score painted over it). A miss is retried unbudgeted; null means unknown, handled below.
+            resolveFeedEntitlement(() => getServerEntitlement(user.id), { budgetMs: PREPOOL_READ_BUDGET_MS }),
             settleWithin(loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv), PREPOOL_READ_BUDGET_MS, null),
             settleWithin(
               supabaseAdmin
@@ -255,7 +253,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
               ? settleWithin(loadResumeProfileForRanking(supabaseAdmin, user.id), PREPOOL_READ_BUDGET_MS, null)
               : Promise.resolve(null),
           ]);
-          isPro = Boolean(entitlement.isPro);
+          // Unknown is not Free. When both reads failed the page keeps its own entitlement answer (the client already
+          // resolved one) and the rows stay unscored, rather than being reported as a Free verdict.
+          isPro = entitlement ? Boolean(entitlement.isPro) : false;
           displayAnswers = loadedDisplayAnswers;
           const prefs = prefsResult.data;
 
