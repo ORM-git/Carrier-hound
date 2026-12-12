@@ -11,13 +11,20 @@ Re-record after changing any filter the test drives:
 3. `POSTGREST_URL=http://127.0.0.1:54330 RECORD=1 npx vitest run src/lib/jobs/__tests__/sourceVisibility.postgrest.test.ts`
 4. Run it again without `RECORD` (live) and without `POSTGREST_URL` (replay): both must pass.
 
-## Provenance of the current recording (work-model label consistency)
+## Provenance of the current recording (one vocabulary for a category slug)
 
-`recorded.json` was re-recorded against a real local stack, not edited by hand:
+`recorded.json` was re-recorded in CI, not edited by hand, by `.github/workflows/postgrest-rerecord.yml`
+(run 48957626170 on branch `cm/one-vocabulary`):
 
-- PostgREST 16.6 (static linux x86_64 build) in front of PostgreSQL 17.12 (embedded-postgres), both on 127.0.0.1.
-  Production was not contacted. Schema is `schema.sql` in this directory, loaded into a fresh cluster.
-- Sequence: RECORD=1 run, then a LIVE run (requests go to the local PostgREST and are compared), then a REPLAY run
-  (no server). 8/8 tests passed in each mode. A second RECORD produced no diff.
-- REPLAY proves only that the routes still send the recorded requests and handle the recorded responses. It is not a
-  new live run. This recording is local PostgREST semantics, not a production claim.
+- PostgREST 16.6 (`postgrest-v16.6-linux-static-x86-64.tar.xz`) in front of the `postgres:17` service container on
+  the runner, both on 127.0.0.1. Production was not contacted. Schema is `schema.sql` in this directory, loaded into a
+  fresh cluster by the job.
+- Sequence in one job: `RECORD=1`, then a live run (requests compared against the same server), then a replay run with
+  no server. All three passed before the file was uploaded, and the committed file is that artifact unchanged.
+- REPLAY proves only that the routes still send the recorded requests and handle the recorded responses. This
+  recording is local PostgREST semantics, not a production claim.
+
+The re-record was needed because `category=data` now sends one vocabulary for the slug: the `data` and `data-analytics`
+lists are one array, and the clause is `category.in.(...)` plus whole-word `imatch` phrases instead of the old
+`title.ilike.%data %` substring. The recorded answer for `category=data&location=remote` is unchanged at two rows -
+103 Senior Data Engineer and 108 Database Administrator - which is why "database" is in the list.
