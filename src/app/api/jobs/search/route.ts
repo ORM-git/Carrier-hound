@@ -1418,6 +1418,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           ...leanProListFields(row),
           scoreRevision: scoreInputRevision(row, true, scoredAt),
           matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
+          matchBreakdown: sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt),
           postedAt: row.posted_at || row.created_at,
           firstSeenAt: row.first_seen_at ?? null,
           companyDomain: row.companies?.domain || null,
@@ -1456,6 +1457,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         scoreRevision: scoreInputRevision(row, false, scoredAt),
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
         matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
+        // The parts behind that number travel with the row, from the same module the pro route reads, so the card,
+        // the detail view and the number cannot say different things. Free rows get the breakdown built from the
+        // same non-paid inputs their score used; guests get none, exactly as they get no score.
+        matchBreakdown: (isPro || userId) ? sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt) : null,
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
