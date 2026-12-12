@@ -37,6 +37,45 @@ describe("JobFilterBar - Chip Labels and Unclipped Popovers", () => {
     cleanup();
   });
 
+  it("does not present a company filter as applied for an account that cannot use it", () => {
+    // Measured live 12 Dec: a guest with ?company=Stripe saw the "Company: Stripe" chip over 75 unrelated cards,
+    // because the route only applies a company filter for a paid account. The strip now shows the same locked
+    // treatment the drawer gives the company controls instead of a filter that is not there.
+    const { rerender } = render(
+      <JobFilterBar
+        filters={{ ...defaultFilters, company: "Stripe" }}
+        onChange={vi.fn()}
+        onClearAll={vi.fn()}
+        activeCount={1}
+        hiddenCount={0}
+        onOpenAllFilters={vi.fn()}
+        onOpenMobileFilters={vi.fn()}
+        isMobileFiltersOpen={false}
+        mobileFiltersTriggerRef={{ current: null }}
+        hasConfirmedResume={false}
+        isPro={false}
+      />
+    );
+    expect(screen.getByText(/not applied - Pro/)).toBeTruthy();
+    rerender(
+      <JobFilterBar
+        filters={{ ...defaultFilters, company: "Stripe" }}
+        onChange={vi.fn()}
+        onClearAll={vi.fn()}
+        activeCount={1}
+        hiddenCount={0}
+        onOpenAllFilters={vi.fn()}
+        onOpenMobileFilters={vi.fn()}
+        isMobileFiltersOpen={false}
+        mobileFiltersTriggerRef={{ current: null }}
+        hasConfirmedResume={false}
+        isPro
+      />
+    );
+    expect(screen.queryByText(/not applied - Pro/)).toBeNull();
+    expect(screen.getAllByText("Company: Stripe").length).toBeGreaterThan(0);
+  });
+
   it("does not wrap chips inside an overflow-x-auto container that clips popovers", () => {
     const { container } = renderFilterBar();
 

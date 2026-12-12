@@ -1411,7 +1411,7 @@ export default function JobFilterBar({
             </span>
           )}
 
-          {filters.company && (
+          {filters.company && (isPro ? (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>Company: {filters.company}</span>
               <button
@@ -1423,7 +1423,27 @@ export default function JobFilterBar({
                 <X className="w-3 h-3" />
               </button>
             </span>
-          )}
+          ) : (
+            // Guest / Free: the route does not apply a company filter for this account (paid-only, owner 6 Dec), so the
+            // strip must not present one as applied - an unfiltered feed wearing a "Company: Stripe" chip is a lie the
+            // reader only discovers by reading the cards. Same locked treatment the drawer gives the same three controls.
+            <span
+              className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#F8FAFC] border border-[#CBD5E1] text-[#94A3B8] font-medium text-[11px]"
+              title="Company filter is a Pro feature, so this is not applied to your feed."
+              data-company-filter-locked="true"
+            >
+              <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>Company: {filters.company} (not applied - Pro)</span>
+              <button
+                type="button"
+                onClick={() => onChange({ company: "" })}
+                aria-label={`Remove company filter ${filters.company}`}
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          ))}
 
           <button
             type="button"
