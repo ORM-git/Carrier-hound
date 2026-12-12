@@ -97,11 +97,17 @@ function parent() {
     fs.writeFileSync(path.join(root, 'sources.json'), JSON.stringify([{ id: 'fixture', name: 'Fixture', type: 'lever', target: 'fixture', enabled: true }]));
     const run = (mode: string, reset = false) => {
       if (reset) fs.writeFileSync(path.join(root, 'state.json'), JSON.stringify(initial));
+      // The child is a real CLI process started through tsx, so its cost is the ingest graph's cold
+      // transform, not the fixture, and the 20s budget turned a loaded machine into ETIMEDOUT. The
+      // timeout is a hang guard, not a speed assertion: CI finishes this child inside 20s, so 60s
+      // leaves room for a slow box while a genuine hang still fails inside four minutes, and the
+      // failure now names the mode and the budget instead of printing a bare spawnSync error.
+      const budgetMs = 60000;
       const proc = spawnSync(process.execPath, ['--import', 'tsx', fileURLToPath(import.meta.url), '--fixture-child'], {
-        cwd: path.join(here, '..'), encoding: 'utf8', timeout: 20000,
+        cwd: path.join(here, '..'), encoding: 'utf8', timeout: budgetMs,
         env: { ...process.env, CM_DATE_FIXTURE_DIR: root, CM_DATE_FIXTURE_MODE: mode },
       });
-      assert.equal(proc.error, undefined, String(proc.error));
+      assert.equal(proc.error, undefined, `fixture child (${mode}) did not finish within ${budgetMs}ms: ${String(proc.error)}`);
       const report = JSON.parse(fs.readFileSync(path.join(root, `${mode}.json`), 'utf8'));
       assert.deepEqual(report.violations, []);
       const rows = JSON.parse(fs.readFileSync(path.join(root, 'state.json'), 'utf8'));
