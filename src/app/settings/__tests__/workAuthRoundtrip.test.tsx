@@ -109,6 +109,9 @@ async function openSettings() {
   localStorage.clear();
   render(<SettingsPage />);
   await waitFor(() => expect(screen.getByRole("group", { name: "Work Authorization" })).toBeTruthy());
+  // Save is disabled until the saved row lands (12 Dec): these cases are about the work-auth gate, so wait for the
+  // form to be saveable before driving it.
+  await waitFor(() => expect((screen.getByRole("button", { name: /Save Preferences|Saving/ }) as HTMLButtonElement).disabled).toBe(false));
   await act(async () => {});
 }
 const box = (label: string) => screen.getByRole("checkbox", { name: label }) as HTMLInputElement;
