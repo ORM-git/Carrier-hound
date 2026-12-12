@@ -572,9 +572,15 @@ paths:
     get:
       tags: [public]
       summary: Build identity
-      description: The commit sha and build timestamp this deployment was built from. Edge route, no-store, never cached.
+      description: >
+        Returns the commit this deployment was built from, its build time, and buildId (the first 12 hex
+        of sha256(commit)). The commit stays public on purpose: it is what lets a deploy check answer "is
+        this live" without a credential, and the repository is public, so it is not a secret. buildId is the
+        same fact in twelve characters, so a check can compare `sha256(commit) first 12 == buildId`, or hash
+        `git rev-parse origin/main` and compare that. Edge route, no-store, never cached. All three are null
+        when the build carried no identity.
       responses:
-        "200": { description: Build identity; commit and builtAt are null when the build carried neither }
+        "200": { description: Build identity; commit, buildId and builtAt are null when the build carried none }
   /api/jobs/capabilities:
     get:
       tags: [jobs]
