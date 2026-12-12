@@ -2128,6 +2128,12 @@ async function main() {
   if (!isSkipCleanup && supabase) {
     console.log(`Expired Marked:   ${summary.cleanup.markedExpired}`);
     console.log(`Purged Deleted:   ${summary.cleanup.permanentlyDeleted}`);
+    if (summary.cleanup.candidateCeilingHit) {
+      console.log(`Expiry Candidates: CEILING HIT at ${summary.cleanup.candidatesSeen} rows - the rest waits for the next run`);
+    }
+    if (summary.cleanup.purgeCeilingHit) {
+      console.log(`Purge Candidates: CEILING HIT at ${summary.cleanup.purgeCandidatesSeen} rows - the rest waits for the next run`);
+    }
   }
   if (snapshotsOn) {
     console.log(`Raw Snapshots:    written=${snapshotTotals.written} duplicate=${snapshotTotals.duplicate} skipped=${snapshotTotals.skipped} failed=${snapshotTotals.failed}`);
