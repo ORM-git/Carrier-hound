@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import AdminNav from "./AdminNav";
+import { adminAuthHeaders } from "./adminAuthHeaders";
 
 export default function AdminLayout({
   children,
@@ -20,10 +21,16 @@ export default function AdminLayout({
     async function checkAuth() {
       // The allow-list is server-only, so the shell asks for the verdict instead of importing it.
       // The answer is this admin's own address, never the list.
+      //
+      // The Bearer header is not optional here. The server accepts the session cookie too, but the
+      // cookie copy of the access token can be stale, and an expired cookie answers this call with
+      // 403 - which used to bounce a signed-in admin to "/" with no message. adminAuthHeaders()
+      // refreshes the token through getSession() first, exactly as every other admin page does.
       try {
         const res = await fetch("/api/admin/me", {
           cache: "no-store",
           credentials: "same-origin",
+          headers: await adminAuthHeaders(),
         });
         const body = res.ok ? await res.json().catch(() => null) : null;
         if (!body?.isAdmin) {
