@@ -118,6 +118,30 @@ export function validateSourceHealthCronWiring(injectedFailure = false): Validat
     errors.push("isScheduledCronWorkflow('Source Health Monitoring') returned false");
   }
 
+  // Step summary wiring: the verdict must reach the run summary panel on every exit path. The alert
+  // workflow already files an issue, but its body carries only the run URL, so the reason was one click
+  // away in the log. This pins the summary to each verdict branch so a later edit cannot drop one.
+  const healthScriptPath = path.join("scripts", "check-source-health.ts");
+  if (!fs.existsSync(healthScriptPath)) {
+    errors.push(`Source health script not found: ${healthScriptPath}`);
+  } else {
+    const healthScript = fs.readFileSync(healthScriptPath, "utf8");
+    if (!/process\.env\.GITHUB_STEP_SUMMARY/.test(healthScript)) {
+      errors.push("check-source-health.ts never reads GITHUB_STEP_SUMMARY");
+    }
+    for (const call of [
+      'summarizeStep("DEGRADED", result, freshness);',
+      'summarizeStep("DEGRADED", result, freshness, reason);',
+      'summarizeStep("UNAVAILABLE", result, freshness);',
+      'summarizeStep("UNAVAILABLE", result, freshness, reason);',
+      'summarizeStep("HEALTHY", result, freshness, healthyText);',
+    ]) {
+      if (!healthScript.includes(call)) {
+        errors.push(`Missing step-summary call on a verdict path: ${call}`);
+      }
+    }
+  }
+
   return {
     passed: errors.length === 0,
     errors,
