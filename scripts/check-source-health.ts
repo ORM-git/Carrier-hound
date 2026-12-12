@@ -10,7 +10,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
-import { evaluateSourceFreshness, evaluateSourceHealth } from "../src/lib/observability/sourceHealth";
+import { evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
 import { decideSourceHealthGate } from "../src/lib/observability/sourceHealthGate";
 
 const MAX_FAILURES_IN_WINDOW = 1;
@@ -22,6 +22,13 @@ const EXPECTED_SOURCES = (process.env.SOURCE_HEALTH_EXPECTED_SOURCES || "")
   .map((s) => s.trim())
   .filter(Boolean);
 const SOURCE_STALE_AFTER_HOURS = Number(process.env.SOURCE_HEALTH_SOURCE_STALE_HOURS) || 24;
+// Row 46 / 12 Dec: the stale-success rule above answers "how old is the newest success right now", and this gate runs
+// once a day, so it can only sample a gap rather than see it - a 23h outage that opens at 05:00 and closes at 04:00
+// reads healthy at 04:30. The largest completed-cycle gap in the window is the same single query and catches exactly
+// that. 8h is set from the observed distribution, not from the intended cadence: success-to-success over 4-12 Dec had
+// a 1.33h median, and four of those eight days carried a gap over 11h (worst 22.9h), so anything near the median would
+// fire constantly and anything above 12h would miss the outages that actually happened. */
+const MAX_SUCCESS_GAP_HOURS = Number(process.env.SOURCE_HEALTH_MAX_GAP_HOURS) || 8;
 
 // Row 46: the failing run also emails the owner (SOURCE_HEALTH_ALERT_EMAIL, else EARLY_ACCESS_NOTIFY_EMAIL) through the
 // existing Apps Script mail route. Exit codes are unchanged. Not configured = a notice, never a crash. This step
@@ -57,10 +64,16 @@ async function main() {
     { expectedSources: EXPECTED_SOURCES, sourceStaleAfterHours: SOURCE_STALE_AFTER_HOURS },
     nowIso
   );
-  // The record first: the verdict, its reason and the freshness judgement, in one machine-readable line.
-  console.log(JSON.stringify({ ...result, freshness }));
+  const successGaps = evaluateSuccessGaps(data ?? [], { maxGapHours: MAX_SUCCESS_GAP_HOURS }, nowIso);
+  // The record first: the verdict, its reason, the freshness judgement and the largest gap, in one machine-readable line.
+  console.log(JSON.stringify({ ...result, freshness, successGaps }));
 
-  const decision = decideSourceHealthGate({ health: result, freshness, expectedSourceCount: EXPECTED_SOURCES.length });
+  const decision = decideSourceHealthGate({
+    health: result,
+    freshness,
+    expectedSourceCount: EXPECTED_SOURCES.length,
+    successGaps,
+  });
   // A gap is not a failure. Cycles that ran out of time with no failed shard are reported as amber and the job
   // passes; a run of gaps that outlives staleAfterHours has already escalated to degraded, which exits 1 above.
   if (decision.notice) console.log(`::notice::${decision.notice}`);
