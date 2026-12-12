@@ -21,12 +21,12 @@ const base: LiveJob = {
 const zeroJob: LiveJob = {
   ...base,
   matchScore: 50,
-  matchBreakdown: { role: 0, location: 0, level: 0, jobType: 0, recency: 0 },
+  matchBreakdown: { role: 0, location: 0, level: 0, jobType: 0, recency: 0, reasons: [] },
 };
 const realJob: LiveJob = {
   ...base,
   matchScore: 99,
-  matchBreakdown: { role: 100, location: 100, level: 100, jobType: 80, recency: 0 },
+  matchBreakdown: { role: 100, location: 100, level: 100, jobType: 80, recency: 0, reasons: [] },
 };
 // A Free viewer only reaches the match card when the row carries the server's non-paid-input score, so the Free case
 // needs a real .f. revision or it asserts nothing: without it scoreState never reaches ready and no card renders.

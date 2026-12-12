@@ -1,5 +1,6 @@
 // Frozen copy of src/lib/jobs/recommendations.ts at 40a9127aecdaa23784e6932809b8e2d5d5aeaeb2 (pre-optimization), kept ONLY as the
-// reference implementation for rankingEquivalence.test.ts. Do not edit or import from app code.
+// reference implementation for rankingEquivalence.test.ts. Do not edit or import from app code, except to mirror an
+// intentional scoring change (see the note on totalScore, 12 Dec).
 /* eslint-disable */
 /**
  * src/lib/jobs/recommendations.ts
@@ -837,8 +838,13 @@ export function scoreJobRecommendation(
   // seeker are scaled after the cap (entry seekers are already hard-filtered above).
   const seniorityFactor = userExp === "mid" ? seniorityFactorForMid(title) : 1;
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
+  // Updated 12 Dec with the current implementation's no-fit damping (NO_FIT_GENERIC_FACTOR, owner decision): a row
+  // whose role and resume parts are both zero cannot be carried into the middle of the scale by seniority, job type,
+  // recency and location. Everything else in this frozen copy stays as it was, so the harness still catches drift.
+  const fitPoints = roleScore + resume.score;
+  const genericPoints = locationScore + experienceScore + jobTypeScore + recencyScore;
   const totalScore =
-    Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score) * seniorityFactor;
+    Math.min(100, fitPoints + genericPoints * (fitPoints > 0 ? 1 : 0.35)) * seniorityFactor;
 
   return {
     job,

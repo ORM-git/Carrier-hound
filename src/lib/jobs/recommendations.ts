@@ -81,6 +81,12 @@ export function scorePreferredSkills(jobSkills: unknown, preferredKeys: Readonly
   return Math.min(PREFERRED_SKILLS_MAX, hit.size * PREFERRED_SKILL_POINTS);
 }
 
+/**
+ * Owner, 12 Dec: how much of the generic parts (seniority, job type, recency, location) a row keeps when the role,
+ * resume and preferred-skill parts are all zero. 0.35 turns the shared 50 into 17.5, so a job outside the reader's
+ * field reads in the teens or twenties instead of the middle of the scale.
+ */
+export const NO_FIT_GENERIC_FACTOR = 0.35;
 export const RESUME_TITLE_MAX = 8;
 export const RESUME_SKILL_MAX = 7;
 const RESUME_DESCRIPTION_SCAN_CHARS = 4000;
@@ -149,7 +155,7 @@ export function scoreResumeMatch(
 
 function scorePreparedResume(job: JobScoringCandidate, resume: PreparedResume | null): { score: number; reasons: string[] } {
   if (!resume) return { score: 0, reasons: [] };
-  const reasons: string[] = [];
+  let reasons: string[] = [];
   const title = (job.title || "").toLowerCase();
 
   let titleScore = 0;
@@ -509,10 +515,23 @@ export type JobScoringCandidate = {
  * Returns score (0 - 100) and breakdown.
  */
 /** 0 = exclude (executive), 0.5 = strong down-weight (Staff/Principal), 1 = no change. Title is lowercased. */
+/**
+ * The display path's version of seniorityFactorForMid: a far-above-level title costs a real share of the score without
+ * zeroing the row. 0.55 for VP/Director/Head, 0.75 for Staff/Principal, 1 otherwise.
+ */
+export function displaySeniorityFactorForMid(title: string): number {
+  const strict = seniorityFactorForMid(title);
+  if (strict === 0) return 0.55;
+  return strict < 1 ? Math.max(0.75, strict) : 1;
+}
+
 export function seniorityFactorForMid(title: string): number {
-  if (/\b(vp|svp|evp|vice president|director|head|chief)\b/.test(title)) return 0;
+  // Case-insensitive on purpose: callers pass the title as the row carries it ("Director of Engineering"), and a
+  // case-sensitive test here silently let a Director role keep the full factor for a mid-level reader.
+  const t = (title || "").toLowerCase();
+  if (/\b(vp|svp|evp|vice president|director|head|chief)\b/.test(t)) return 0;
   // shortcut: "staff accountant/auditor" are entry/mid finance titles; extend this list if other fields misfire.
-  if (/\bprincipal\b|\bstaff\b(?!\s+(accountant|auditor))/.test(title)) return 0.5;
+  if (/\bprincipal\b|\bstaff\b(?!\s+(accountant|auditor))/.test(t)) return 0.5;
   return 1;
 }
 
@@ -618,30 +637,42 @@ export function recencyPoints(
   return 5 * Math.pow(0.5, ageHours / (24 * 7));
 }
 
-/** `now`: the response's reference instant; pass the same one to scoreInputRevision for the same row. */
+/**
+ * `now`: the response's reference instant; pass the same one to scoreInputRevision for the same row.
+ *
+ * `mode` is the one place ranking and display differ, and it exists because they answer different questions.
+ * "rank" (the default, and the only mode the feed's order uses) asks "should this row be in the feed at all", so a
+ * reject-only gate zeroes the row. "display" asks "how well does this row fit", so a gate still records its reason
+ * and still contributes nothing to the total, but the parts that did fit are counted instead of collapsing the whole
+ * number to zero. Without that split every rejected row printed the same floor (owner, 12 Dec: a card reading
+ * "50% FAIR MATCH" for a job that matched nothing).
+ */
 export function scoreJobRecommendation(
   job: JobScoringCandidate,
   answers: OnboardingAnswers,
-  now: number = Date.now()
+  now: number = Date.now(),
+  mode: "rank" | "display" = "rank"
 ): ScoredJobResult {
-  return scorePrepared(job, prepareAnswers(answers), now);
+  return scorePrepared(job, prepareAnswers(answers), now, mode === "display");
 }
 
-function scorePrepared(job: JobScoringCandidate, p: PreparedAnswers, now: number): ScoredJobResult {
-  if (p.userExpLevels.length < 2) return scorePreparedForLevel(job, p, now);
+function scorePrepared(job: JobScoringCandidate, p: PreparedAnswers, now: number, relaxRejectGates = false): ScoredJobResult {
+  if (p.userExpLevels.length < 2) return scorePreparedForLevel(job, p, now, relaxRejectGates);
   // Several selected levels: any match counts. The job gets the result of its best-fitting level
   // (first level wins a tie, in canonical order), so card, detail and unlock scores stay equal.
   let best: ScoredJobResult | null = null;
   for (const level of p.userExpLevels) {
-    const r = scorePreparedForLevel(job, { ...p, userExp: level, userExpLevels: [] }, now);
+    const r = scorePreparedForLevel(job, { ...p, userExp: level, userExpLevels: [] }, now, relaxRejectGates);
     if (!best || r.score > best.score) best = r;
   }
   return best as ScoredJobResult;
 }
 
-function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now: number): ScoredJobResult {
+function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now: number, relaxRejectGates = false): ScoredJobResult {
+  // Which reject-only gate fired, when the caller asked for a fit score rather than an eligibility answer.
+  const gated = { role: false, location: false, experience: false };
   const { answers, userRemote, userExp, userLocations } = p;
-  const reasons: string[] = [];
+  let reasons: string[] = [];
   const title = (job.title || "").toLowerCase();
   const category = (job.category || "").toLowerCase();
   const location = (job.location || "").toLowerCase();
@@ -664,48 +695,46 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   const isJuniorOrEntry = isEarlyCareerJob(job.title, job.job_type);
 
   if ((userExp === "entry" || userExp === "intern") && (isSenior || isLeadOrPrincipal)) {
-    return {
-      job,
-      score: 0,
-      breakdown: {
-        roleScore: 0,
-        locationScore: 0,
-        experienceScore: 0,
-        jobTypeScore: 0,
-        recencyScore: 0,
-      },
-      reasons: ["Seniority mismatch: Senior/Staff/Lead role for entry-level seeker"],
-    };
+    const reason = "Seniority mismatch: Senior/Staff/Lead role for entry-level seeker";
+    if (!relaxRejectGates) {
+      return {
+        job,
+        score: 0,
+        breakdown: { roleScore: 0, locationScore: 0, experienceScore: 0, jobTypeScore: 0, recencyScore: 0 },
+        reasons: [reason],
+      };
+    }
+    // Display: the seniority part is what failed, so it contributes nothing and the rest still counts.
+    reasons.push(reason);
+    gated.experience = true;
   }
 
   if ((userExp === "senior" || userExp === "lead") && isJuniorOrEntry) {
-    return {
-      job,
-      score: 0,
-      breakdown: {
-        roleScore: 0,
-        locationScore: 0,
-        experienceScore: 0,
-        jobTypeScore: 0,
-        recencyScore: 0,
-      },
-      reasons: ["Seniority mismatch: Entry/Junior/Intern role for senior/lead seeker"],
-    };
+    const reason = "Seniority mismatch: Entry/Junior/Intern role for senior/lead seeker";
+    if (!relaxRejectGates) {
+      return {
+        job,
+        score: 0,
+        breakdown: { roleScore: 0, locationScore: 0, experienceScore: 0, jobTypeScore: 0, recencyScore: 0 },
+        reasons: [reason],
+      };
+    }
+    reasons.push(reason);
+    gated.experience = true;
   }
 
   if (userExp === "director" && isJuniorOrEntry && !isDirectorTitle(job.title)) {
-    return {
-      job,
-      score: 0,
-      breakdown: {
-        roleScore: 0,
-        locationScore: 0,
-        experienceScore: 0,
-        jobTypeScore: 0,
-        recencyScore: 0,
-      },
-      reasons: ["Seniority mismatch: Entry/Junior/Intern role for director/executive seeker"],
-    };
+    const reason = "Seniority mismatch: Entry/Junior/Intern role for director/executive seeker";
+    if (!relaxRejectGates) {
+      return {
+        job,
+        score: 0,
+        breakdown: { roleScore: 0, locationScore: 0, experienceScore: 0, jobTypeScore: 0, recencyScore: 0 },
+        reasons: [reason],
+      };
+    }
+    reasons.push(reason);
+    gated.experience = true;
   }
 
   // 3. Country / Geographic Hard Filter:
@@ -713,18 +742,17 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   if (userLocations.length > 0) {
     const eligible = isJobEligible(job, p.countries);
     if (!eligible) {
-      return {
-        job,
-        score: 0,
-        breakdown: {
-          roleScore: 0,
-          locationScore: 0,
-          experienceScore: 0,
-          jobTypeScore: 0,
-          recencyScore: 0,
-        },
-        reasons: ["Location mismatch: job restricted outside user preferences"],
-      };
+      const reason = "Location mismatch: job restricted outside user preferences";
+      if (!relaxRejectGates) {
+        return {
+          job,
+          score: 0,
+          breakdown: { roleScore: 0, locationScore: 0, experienceScore: 0, jobTypeScore: 0, recencyScore: 0 },
+          reasons: [reason],
+        };
+      }
+      reasons.push(reason);
+      gated.location = true;
     }
   }
 
@@ -807,18 +835,17 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
         // If currency can be compared and compensation is strictly below minimum requirement, disqualify
         // No 80% tolerance: minimum means minimum
         if (comparableAnnualMax !== null && comparableAnnualMax < answers.minSalary) {
-          return {
-            job,
-            score: 0,
-            breakdown: {
-              roleScore: 0,
-              locationScore: 0,
-              experienceScore: 0,
-              jobTypeScore: 0,
-              recencyScore: 0,
-            },
-            reasons: ["Salary mismatch: compensation below minimum salary requirement"],
-          };
+          const reason = "Salary mismatch: compensation below minimum salary requirement";
+          if (!relaxRejectGates) {
+            return {
+              job,
+              score: 0,
+              breakdown: { roleScore: 0, locationScore: 0, experienceScore: 0, jobTypeScore: 0, recencyScore: 0 },
+              reasons: [reason],
+            };
+          }
+          // Salary has no part of its own in the weighted sum, so a display score simply records why it is low.
+          reasons.push(reason);
         }
       }
     }
@@ -827,6 +854,11 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // 5. Relevance gate: no overlap with the user's target role, field or skills means not recommended,
   // however well location, seniority or recency score.
   if (!isRelevantPrepared(job, p.relevance)) {
+    const reason = "Not relevant: no overlap with your target role, field or skills";
+    if (relaxRejectGates) {
+      reasons.push(reason);
+      gated.role = true;
+    } else {
     return {
       job,
       score: 0,
@@ -837,8 +869,9 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
         jobTypeScore: 0,
         recencyScore: 0,
       },
-      reasons: ["Not relevant: no overlap with your target role, field or skills"],
+      reasons: [reason],
     };
+    }
   }
 
   // --- DETERMINISTIC SCORING (For Qualifying Roles) ---
@@ -914,6 +947,16 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
 
   // Region / Country component (up to 10 pts)
   if (userLocations.length > 0) {
+    // A 2-letter code matched by plain substring read "in" inside "Berlin" as India, so a Berlin job scored the
+    // India location points and the card said "Location match: IN". Names match as whole words, codes as whole
+    // tokens or against the job's own country_code (owner, 12 Dec: the number and the reason must both be true).
+    const locTokens = new Set(location.split(/[^a-z0-9]+/).filter(Boolean));
+    const locWords = ` ${location.replace(/[^a-z0-9]+/g, " ").trim()} `;
+    const countryMatch = (cleanLoc: string) => {
+      if (cleanLoc.length <= 3) return countryCode === cleanLoc || locTokens.has(cleanLoc);
+      return locWords.includes(` ${cleanLoc} `)
+        || (country.length >= 3 && (country.includes(cleanLoc) || cleanLoc.includes(country)));
+    };
     let countryMatched = false;
     for (const [loc, cleanLoc] of userLocations) {
       if (cleanLoc.includes("worldwide") || cleanLoc.includes("remote")) {
@@ -921,11 +964,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
           countryMatched = true;
           break;
         }
-      } else if (
-        (country && (country.includes(cleanLoc) || cleanLoc.includes(country))) ||
-        (countryCode && (countryCode === cleanLoc || cleanLoc.includes(countryCode))) ||
-        location.includes(cleanLoc)
-      ) {
+      } else if (countryMatch(cleanLoc)) {
         countryMatched = true;
         reasons.push(`Location match: ${loc}`);
         break;
@@ -1022,13 +1061,40 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
 
   // Seniority factor: the 100 cap swallows the small experience penalty, so titles far above a mid
   // seeker are scaled after the cap (entry seekers are already hard-filtered above).
-  const seniorityFactor = userExp === "mid" ? seniorityFactorForMid(title) : 1;
+  // A display score is a fit number, so the post-cap scaling that exists to push far-above-level titles down the
+  // feed does not apply to it: the seniority distance is already carried by the experience part, and the reason
+  // above still says so. Ranking keeps the factor.
+  // A display score is a fit number, so a title far above the reader's level has to cost real points: a Director role
+  // reading 96% for a mid-level reader is the same lie as the flat 50 at the other end (owner, 12 Dec). It is a gentler
+  // factor than the rank path's - 0.55 rather than 0 - because display must not zero a row that has real overlap.
+  const seniorityFactor = userExp === "mid"
+    ? (relaxRejectGates ? displaySeniorityFactorForMid(title) : seniorityFactorForMid(title))
+    : 1;
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
   // The five parts below are 40/30/20/10/5 points, so this sum runs on a 105-point scale before the cap. The UI
   // shows each part as a percentage of its own maximum and the ring as remapMatchScore(totalScore), which is why
   // a zero part and a high ring coexist. See the note on remapMatchScore.
-  const totalScore =
-    Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) * seniorityFactor;
+  // A gate that fired contributes nothing to a display score, and only that part: the rest of the fit still counts,
+  // which is what stops two rows that fail the same gate from printing the same number.
+  if (gated.role) roleScore = 0;
+  if (gated.location) locationScore = 0;
+  if (gated.experience) experienceScore = 0;
+  // A reason may be individually true and still mislead as an explanation (owner, 12 Dec: a row printed "Senior role
+  // match" beside "no overlap with your target role, field or skills"). When the verdict is that the row does not fit,
+  // the parts that happened to line up do not get to argue with it.
+  const positiveReason = /^(Target role match|Entry\/Junior seniority match|Mid-level seniority match|Senior role match|Director\/Executive role match|Lead\/Principal seniority match|Location match)/;
+  if (gated.role || gated.location || gated.experience) reasons = reasons.filter((r) => !positiveReason.test(r));
+
+  // Owner, 12 Dec: a job that does not match the field is a bad match however fresh and however local it is. The
+  // generic parts - seniority, job type, recency, location - are things a row shares with thousands of others, so they
+  // may modulate a fit but they cannot constitute one. When nothing about the role, the resume or the preferred skills
+  // matches, those generic points are damped instead of being allowed to carry the row into the middle of the scale:
+  // three unrelated jobs all read 79% because seniority 20 + job type 10 + recency 5 + location 15 = 50 and the role
+  // contributed nothing. Damping rather than a cap keeps the rows ordered among themselves.
+  const fitPoints = roleScore + resume.score + preferredSkillsScore;
+  const genericPoints = locationScore + experienceScore + jobTypeScore + recencyScore;
+  const genericFactor = fitPoints > 0 ? 1 : NO_FIT_GENERIC_FACTOR;
+  const totalScore = Math.min(100, fitPoints + genericPoints * genericFactor) * seniorityFactor;
 
   return {
     job,
