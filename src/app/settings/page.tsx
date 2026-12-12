@@ -78,6 +78,11 @@ function SettingsPageInner() {
   const [workAuth, setWorkAuth] = useState("");
   const [workAuthError, setWorkAuthError] = useState<string | null>(null);
   const [savingPrefs, setSavingPrefs] = useState(false);
+  // QA, 12 Dec: the form used to be live before its data arrived. A reader who pressed Save inside that window hit
+  // the work-auth gate (empty because nothing had loaded), saw no request, no toast and no save - the same three
+  // symptoms as a broken write. The button now waits for the read, and says why when the read failed, so an
+  // unloadable row can never be overwritten with the form's defaults.
+  const [prefsRead, setPrefsRead] = useState<"loading" | "ready" | "error">("loading");
   // Not editable here; loaded so a save writes the onboarding job types back instead of overwriting them.
   const [employmentTypes, setEmploymentTypes] = useState<string[]>([]);
   const [minSalary, setMinSalary] = useState<number | undefined>(undefined);
@@ -144,7 +149,8 @@ function SettingsPageInner() {
         // An explicit choice wins; otherwise the form starts in the currency of the saved country.
         setSalaryCurrency(p.salaryCurrency || defaultSalaryCurrency(p.country, p.countryCode));
         setDailyDigestOptIn(p.dailyDigestOptIn ?? false);
-      });
+        setPrefsRead("ready");
+      }).catch(() => setPrefsRead("error"));
 
       loadSubscription();
 
@@ -173,6 +179,8 @@ function SettingsPageInner() {
   const handleSavePreferences = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingPrefs) return;
+    // Nothing to save onto: the saved row has not loaded (or could not), so a write here would replace it with defaults.
+    if (prefsRead !== "ready") return;
     // Same rule as onboarding: one of {1}, {2}, {3}, {2,3}. Never filled in for the user.
     if (!isWorkAuthComplete(workAuth)) {
       setWorkAuthError("Choose your work authorization before saving.");
@@ -578,15 +586,29 @@ function SettingsPageInner() {
               </div>
             </div>
 
-            <div className="pt-2">
+            <div className="pt-2 flex flex-wrap items-center gap-3">
               <button
                 type="submit"
-                disabled={savingPrefs}
-                className="inline-flex items-center gap-1.5 h-[50px] px-6 rounded-full bg-[#D8FF49] hover:bg-[#C9F238] text-[#0B1437] font-bold text-sm transition cursor-pointer disabled:opacity-60"
+                disabled={savingPrefs || prefsRead !== "ready"}
+                className="inline-flex items-center gap-1.5 h-[50px] px-6 rounded-full bg-[#D8FF49] hover:bg-[#C9F238] text-[#0B1437] font-bold text-sm transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 <Save className="w-4 h-4" />
                 <span>{savingPrefs ? "Saving..." : "Save Preferences"}</span>
               </button>
+              {/* The reason Save is not available, where the reader is actually looking. The inline work-auth error
+                  above stays: it is correct, it is just not visible from here. */}
+              {prefsRead === "loading" && (
+                <p className="text-[12px] text-[#414D73]" role="status">Loading your saved preferences...</p>
+              )}
+              {prefsRead === "error" && (
+                <p className="text-[12px] text-[#B91C1C]" role="alert">
+                  We could not load your saved preferences, so saving is turned off. Reload the page to try again.
+                </p>
+              )}
+              {prefsRead === "ready" && workAuthError && (
+                // Plain text, not a second alert: the inline error by the field is the one screen readers announce.
+                <p className="text-[12px] text-[#B91C1C]">Choose your work authorization above before saving.</p>
+              )}
             </div>
           </form>
         )}
