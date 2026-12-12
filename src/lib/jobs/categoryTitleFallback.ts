@@ -1,10 +1,24 @@
 import { expandCategoryFilter, resolveCategorySlug } from "@/lib/taxonomy";
-// Category filter for the v2 categories that still lean on a title fallback until the category backfill has run.
-// The fallback matches WHOLE WORDS only (PostgREST imatch with \y word boundaries), so "Preconstruction" no longer
-// matches "construction". Once the backfill has run, set CATEGORY_TITLE_FALLBACK_ENABLED to false: the filter then
-// becomes category = <slug> only (index friendly, exact totals). One place, used by the search, recommended,
-// service and capture filters so list and count always agree. Not an env flag: no new runtime switch.
-export const CATEGORY_TITLE_FALLBACK_ENABLED = true;
+// OFF, 12 Dec. The title fallback padded pages with rows from other categories, and the chip counts never included
+// them, so the two disagreed by design.
+//
+// Measured on live, page 1, limit 25, each row checked against its own category field: category=healthcare returned
+// 20 healthcare rows and 5 others, legal 18 of 25, operations 17 of 25, customer-support 22 of 25 wrong. The cause is
+// this fallback: `category = <slug> OR title matches a term`, so a row stored as design whose title says "Health
+// Policy Design Lead" answered the healthcare chip. The counts come from job_category_counts, a group-by on the
+// stored value, so the chip said one thing and the page showed another - the owner's own report was a chip reading 1
+// beside a page of 25.
+//
+// The filter is now the category itself. Every chip has thousands of stored rows behind it (healthcare 50,195, legal
+// 5,484, the smallest live one writing at 1,282), so no chip goes empty; a thin one answers a short last page, which
+// is honest, instead of a padded page, which is not. The cost is stated in the PR that turned this off: a row whose
+// title says Nurse but whose stored category is other leaves the healthcare chip until the category backfill runs.
+//
+// The term lists stay, and stay tested, because turning this back on is a one-line change if a chip ever needs the
+// bridge again. The fallback matches WHOLE WORDS only (PostgREST imatch with \y word boundaries), so
+// "Preconstruction" never matched "construction". One place, used by the search, recommended, service and capture
+// filters, so the list and its count cannot take different definitions. Not an env flag: no new runtime switch.
+export const CATEGORY_TITLE_FALLBACK_ENABLED = false;
 
 export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   education: ["education", "teacher", "teaching"],
