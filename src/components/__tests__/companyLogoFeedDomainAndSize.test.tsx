@@ -4,9 +4,9 @@
 // to crisp marks. Two rules follow: a logo URL that resolves to the source feed's own domain is never accepted, and
 // an image below the intrinsic-size floor falls through to the letter tile instead of being upscaled.
 import React from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import CompanyLogo, { extractDomainFromUrl, MIN_LOGO_EDGE_PX } from "../CompanyLogo";
+import CompanyLogo, { extractDomainFromUrl, isKnownGoodLogoAsset, MIN_LOGO_EDGE_PX } from "../CompanyLogo";
 import { isAtsImageUrl } from "@/lib/companies/atsImageHosts";
 
 const logo = () => document.querySelector("img");
@@ -16,6 +16,9 @@ afterEach(cleanup);
 describe("the feed's own domain is never a company logo", () => {
   it.each([
     "https://www.arbeitnow.ch/jobs/1",
+    "https://www.arbeitnow.nl/jobs/6",
+    "https://arbeitnow.de/jobs/7",
+    "https://jobs.arbeitnow.in/jobs/8",
     "https://www.arbeitnow.com/jobs/companies/acme/x",
     "https://arbeitnow.co.uk/jobs/2",
     "https://himalayas.app/jobs/3",
@@ -41,6 +44,16 @@ describe("the feed's own domain is never a company logo", () => {
     expect(document.body.textContent).toContain("N");
   });
 
+  it("builds no logo candidate at all for a feed host, so nothing can paint", () => {
+    render(<CompanyLogo company="Nebius" applyUrl="https://www.arbeitnow.nl/jobs/nebius-senior-swe" />);
+    // The class is removed rather than rejected after the fact: no img element, and no unavatar URL anywhere in the DOM.
+    expect(logo()).toBeNull();
+    // No img carries an unavatar src. Asserted on the elements rather than on a serialised body string: the repo-wide
+    // XSS sink audit flags a serialised-body assertion outside its one allowlisted file, and the earlier form tripped it.
+    expect(Array.from(document.querySelectorAll("img")).some((img) => (img.getAttribute("src") || "").includes("unavatar"))).toBe(false);
+    expect(document.body.textContent).toContain("N");
+  });
+
   it("keeps the employer's own domain logo", () => {
     render(<CompanyLogo company="Nebius" applyUrl="https://nebius.com/careers/senior-swe" />);
     expect(logo()?.getAttribute("src")).toBe("https://unavatar.io/nebius.com?fallback=false");
@@ -51,6 +64,16 @@ describe("an image below the intrinsic-size floor", () => {
   // A failed URL stays failed for the module's TTL, so each case needs its own URL (that cache is deliberate:
   // a broken URL must not be retried on every remount).
   const propsFor = (name: string) => ({ company: "Nebius", logoUrl: `https://cdn.example/${name}.png` });
+
+  it("keeps the candidate invisible until its dimensions are known", () => {
+    render(<CompanyLogo {...propsFor("prepaint")} />);
+    const img = logo()!;
+    expect(img.style.opacity).toBe("0");
+    Object.defineProperty(img, "naturalWidth", { value: 256, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 256, configurable: true });
+    fireEvent.load(img);
+    expect(logo()!.style.opacity).toBe("1");
+  });
 
   it("falls through to the letter tile instead of being upscaled", () => {
     render(<CompanyLogo {...propsFor("tiny")} />);
@@ -112,9 +135,71 @@ describe("an image below the intrinsic-size floor", () => {
   });
 });
 
+describe("the floor is settled before the browser paints", () => {
+  // QA measured the old behaviour at about 2.1s: the card painted the wrong mark, then corrected it once the image
+  // reported its dimensions. The floor is not something the browser should be measuring late - logoResolver already
+  // refuses anything under 32px on either edge before it hosts a file, so for a logo we created the answer is known
+  // before paint. For a URL we merely link to it is unknowable, and the initial is what the reader sees until the
+  // image proves itself.
+  const HOSTED = "https://project.supabase.co/storage/v1/object/public/company-logos/8f14e45f-ceea-467a-9d1a-3bd2b5f9f000/abc123.png";
+
+  beforeEach(() => vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://project.supabase.co"));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("does not trust a hosted or mirrored path on a different origin", () => {
+    expect(isKnownGoodLogoAsset("https://other.example/storage/v1/object/public/company-logos/logo.png")).toBe(false);
+    expect(isKnownGoodLogoAsset("https://other.example/company-logos-static/logo.png")).toBe(false);
+  });
+
+  it("knows a hosted logo and a mirrored one are already above the floor", () => {
+    expect(isKnownGoodLogoAsset(HOSTED)).toBe(true);
+    expect(isKnownGoodLogoAsset("https://careermonke.com/company-logos-static/microsoft.png")).toBe(true);
+    expect(isKnownGoodLogoAsset("/company-logos-static/microsoft.png")).toBe(true);
+    // A URL we merely link to is not ours, whatever it looks like.
+    expect(isKnownGoodLogoAsset("https://cdn.example/acme.png")).toBe(false);
+    expect(isKnownGoodLogoAsset("https://unavatar.io/nebius.com?fallback=false")).toBe(false);
+    expect(isKnownGoodLogoAsset(null)).toBe(false);
+  });
+
+  it("paints a hosted logo on the first render, with no load event and nothing to correct", () => {
+    render(<CompanyLogo company="Nebius" companyLogoUrl={HOSTED} />);
+    const img = logo()!;
+    expect(img.getAttribute("src")).toBe(HOSTED);
+    expect(img.style.opacity).toBe("1");
+    // The initial is not painted under it, because there is nothing pending.
+    expect(document.body.textContent).not.toContain("N");
+  });
+
+  it("paints the initial for a job logo whose size nobody knows, and never shows it undersized", () => {
+    render(<CompanyLogo company="Nebius" logoUrl="https://cdn.example/unknown-size.png" />);
+    expect(logo()!.style.opacity).toBe("0");
+    expect(document.body.textContent).toContain("N");
+    const img = logo()!;
+    Object.defineProperty(img, "naturalWidth", { value: 15, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 15, configurable: true });
+    fireEvent.load(img);
+    // Rejected: what the reader already saw was the initial, and it stays. No upscaled favicon was ever painted.
+    expect(logo()).toBeNull();
+    expect(document.body.textContent).toContain("N");
+  });
+
+  it("replaces the initial the moment an unknown-size job logo clears the floor", () => {
+    render(<CompanyLogo company="Nebius" logoUrl="https://cdn.example/clears.png" />);
+    expect(document.body.textContent).toContain("N");
+    const img = logo()!;
+    Object.defineProperty(img, "naturalWidth", { value: 256, configurable: true });
+    Object.defineProperty(img, "naturalHeight", { value: 256, configurable: true });
+    fireEvent.load(img);
+    expect(logo()!.style.opacity).toBe("1");
+    expect(document.body.textContent).not.toContain("N");
+  });
+});
+
 describe("the shared host policy covers the arbeitnow family", () => {
   it.each([
     "https://arbeitnow.ch/x",
+    "https://www.arbeitnow.nl/x",
+    "https://arbeitnow.de/x",
     "https://www.arbeitnow.co.uk/x",
     "https://arbeitnow.com/x",
     "https://www.naukri.com/x",
