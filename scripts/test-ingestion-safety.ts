@@ -13,7 +13,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
-import { runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
+import { runJobCleanup, selectGateCycleId, shouldPerformUnseenCleanup } from './cleanup';
 import { SourceConfig } from './types';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -36,6 +36,54 @@ async function runTests() {
       failed++;
     }
   }
+
+  /**
+   * Chainable stand-in for the Supabase client: the first select() is the expiry query, the second is the purge
+   * query, and every order() call is recorded so the tests can assert on the ordering the code really sends.
+   */
+  function makeCleanupClient(opts: { expiryRows: any[]; purgeRows?: any[] }) {
+    const orderCalls: any[][] = [];
+    const filters: string[] = [];
+    let selectCount = 0;
+    let updateCalls = 0;
+    let deleteCalls = 0;
+    const client: any = {
+      from: () => {
+        const builder: any = {};
+        builder.__mode = 'expiry';
+        builder.select = () => {
+          selectCount += 1;
+          builder.__mode = selectCount === 1 ? 'expiry' : 'purge';
+          return builder;
+        };
+        builder.eq = () => builder;
+        builder.or = (filter: string) => {
+          filters.push(filter);
+          return builder;
+        };
+        builder.lt = () => builder;
+        builder.order = (...args: any[]) => {
+          orderCalls.push(args);
+          return builder;
+        };
+        builder.limit = async () =>
+          builder.__mode === 'expiry'
+            ? { data: opts.expiryRows, error: null }
+            : { data: opts.purgeRows ?? [], error: null };
+        builder.update = () => {
+          updateCalls += 1;
+          return { in: async () => ({ error: null }) };
+        };
+        builder.delete = () => {
+          deleteCalls += 1;
+          return { in: async () => ({ error: null }) };
+        };
+        return builder;
+      },
+    };
+    return { client, orderCalls, filters, stats: () => ({ updateCalls, deleteCalls }) };
+  }
+
 
   // ---------------------------------------------------------------------------
   // TEST 1: Seed Configuration & Adapter Availability
@@ -301,6 +349,89 @@ async function runTests() {
   );
 
   // ---------------------------------------------------------------------------
+  // TEST 4c: The cleanup gate judges a real ingest cycle, not the cleanup run's own id
+  // ---------------------------------------------------------------------------
+  console.log('--- TEST 4c: Gate cycle selection for cleanup-only runs ---');
+
+  const recentRunsNewestFirst = [
+    ...fullRuns.map((r) => ({ ...r, finished_at: '2026-12-12T04:00:00Z' })),
+    ...partialShardRuns.map((r) => ({
+      ...r,
+      coverage: { ...r.coverage, cycle_id: 'cycle-older' },
+      finished_at: '2026-12-11T04:00:00Z',
+    })),
+  ];
+  const gateCycleId = selectGateCycleId(recentRunsNewestFirst);
+  assert(gateCycleId === 'cycle-clean', 'Gate judges the newest cycle in the run history, not an older partial one');
+
+  const cleanupOnlyCycleId = 'cleanup-48928912751-1';
+  assert(
+    shouldPerformUnseenCleanup({
+      isScheduled: true,
+      isSeed: false,
+      sourceFilter: null,
+      capArgPresent: false,
+      capValue: 50000,
+      expectedShards: 6,
+      runs: recentRunsNewestFirst,
+      cycleId: cleanupOnlyCycleId,
+    }).allowed === false,
+    'The old behavior is pinned: a cleanup run judged against its own cycle id can never pass'
+  );
+
+  assert(
+    shouldPerformUnseenCleanup({
+      isScheduled: true,
+      isSeed: false,
+      sourceFilter: null,
+      capArgPresent: false,
+      capValue: 50000,
+      expectedShards: 6,
+      runs: recentRunsNewestFirst,
+      cycleId: gateCycleId,
+    }).allowed === true,
+    'Judged against the newest complete ingest cycle, the unseen rule is allowed to run'
+  );
+
+  assert(selectGateCycleId([]) === null, 'No run history means no gate cycle id, so the gate fails closed');
+  assert(
+    selectGateCycleId([{ status: 'success', coverage: null }]) === null,
+    'Runs without coverage contribute no cycle id'
+  );
+
+  // ---------------------------------------------------------------------------
+  // TEST 4e: Live board protection is its own decision, not a side effect of skipUnseenCheck
+  // ---------------------------------------------------------------------------
+  console.log('--- TEST 4e: Live board protection must not ride on skipUnseenCheck ---');
+
+  const daysAgo = (n: number) => new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString();
+  const liveBoardJob = {
+    id: 'board-1',
+    title: 'Open role',
+    company: 'Acme',
+    source: 'greenhouse',
+    source_type: 'ats',
+    posted_at: daysAgo(60), // older than the 45-day max age
+    last_seen_at: daysAgo(1), // still listed on the employer's board
+    expires_at: null,
+  };
+
+  const preserved = makeCleanupClient({ expiryRows: [liveBoardJob] });
+  const preservedRes = await runJobCleanup(preserved.client, { dryRun: true, skipUnseenCheck: true });
+  assert(
+    preservedRes.markedExpired === 0,
+    'A board job seen yesterday is NOT expired by the 45-day rule when the unseen rule is skipped'
+  );
+
+  const unprotected = makeCleanupClient({ expiryRows: [liveBoardJob] });
+  const unprotectedRes = await runJobCleanup(unprotected.client, {
+    dryRun: true,
+    skipUnseenCheck: true,
+    preserveLiveBoardJobs: false,
+  });
+  assert(unprotectedRes.markedExpired === 1, 'Live board protection can still be switched off explicitly');
+
+  // ---------------------------------------------------------------------------
   // TEST 5: Dry-Run Cleanup Execution
   // ---------------------------------------------------------------------------
   console.log('\n--- TEST 5: Dry-Run Cleanup Execution with Mock Supabase Client ---');
@@ -309,41 +440,15 @@ async function runTests() {
     { id: '1', title: 'Role 1', company: 'Acme', last_seen_at: '2020-01-01T00:00:00Z', posted_at: '2020-01-01T00:00:00Z', expires_at: null },
   ];
 
-  let updateCalled = false;
-  let deleteCalled = false;
-
-  const mockSupabase: any = {
-    from: (table: string) => ({
-      select: () => ({
-        eq: () => ({
-          or: (filterStr: string) => ({
-            limit: async () => {
-              // Verify that when skipUnseenCheck is true, orFilter does NOT contain last_seen_at
-              return { data: mockJobs, error: null };
-            },
-          }),
-        }),
-        or: () => ({
-          lt: () => ({
-            limit: async () => ({ data: [], error: null }),
-          }),
-        }),
-      }),
-      update: () => {
-        updateCalled = true;
-        return { in: async () => ({ error: null }) };
-      },
-      delete: () => {
-        deleteCalled = true;
-        return { in: async () => ({ error: null }) };
-      },
-    }),
-  };
-
-  const cleanupRes = await runJobCleanup(mockSupabase, { dryRun: true, skipUnseenCheck: true });
+  const mock = makeCleanupClient({ expiryRows: mockJobs });
+  const cleanupRes = await runJobCleanup(mock.client, { dryRun: true, skipUnseenCheck: true });
   assert(cleanupRes.markedExpired === 1, 'Cleanup dry-run accurately computed eligible jobs');
-  assert(updateCalled === false, 'Cleanup dry-run performed ZERO update queries');
-  assert(deleteCalled === false, 'Cleanup dry-run performed ZERO delete queries');
+  assert(mock.stats().updateCalls === 0, 'Cleanup dry-run performed ZERO update queries');
+  assert(mock.stats().deleteCalls === 0, 'Cleanup dry-run performed ZERO delete queries');
+  assert(
+    mock.orderCalls.length > 0 && mock.orderCalls[0][0] === 'posted_at' && mock.orderCalls[0][1]?.ascending === true,
+    'Expiry candidates are ordered oldest-posted first, so a capped run makes progress on the worst rows'
+  );
 
   // ---------------------------------------------------------------------------
   // SUMMARY

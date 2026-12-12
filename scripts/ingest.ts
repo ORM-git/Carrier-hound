@@ -58,7 +58,7 @@ import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/inges
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { loadPausedSources, partitionPaused } from '../src/lib/admin/sourceControls';
 import { runtimeFlagOn } from "../src/lib/flags/flagOverrides";
-import { runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
+import { runJobCleanup, selectGateCycleId, shouldPerformUnseenCleanup } from './cleanup';
 import {
   IngestionRunSummary,
   NormalizedJob,
@@ -1304,6 +1304,13 @@ async function main() {
       }
     }
 
+    // Judge the gate against the newest real ingest cycle, not this cleanup run's own id. A cleanup cycle id
+    // ("cleanup-<run id>") never appears in ingest_runs, so passing it made the gate answer "0 of 12 shards" on
+    // every run: the unseen rule could never run, while the log looked like it was checking.
+    const gateCycleId = selectGateCycleId(recentRuns);
+    if (gateCycleId === null) {
+      console.warn('⚠️ [Cleanup Safety] No ingest cycle found in the recent run history; unseen expiration cannot be verified.');
+    }
     const safetyCheck = shouldPerformUnseenCleanup({
       isScheduled: isScheduledRun,
       isSeed: isSeedRun,
@@ -1312,7 +1319,7 @@ async function main() {
       capValue: MAX_RUN_JOBS,
       expectedShards: TOTAL_SHARDS ?? (isScheduledRun ? 12 : 6),
       runs: recentRuns,
-      cycleId: CYCLE_ID,
+      cycleId: gateCycleId,
     });
 
     const skipUnseen = !safetyCheck.allowed;
@@ -1325,6 +1332,9 @@ async function main() {
     await runJobCleanup(supabase, {
       dryRun: isDryRun,
       skipUnseenCheck: skipUnseen,
+      // Two different decisions. Skipping the unseen rule must never switch off the protection for board jobs
+      // that are still listed on the employer's board: that coupling expired live jobs 1,000 a night.
+      preserveLiveBoardJobs: true,
     });
     console.log(`\n🎉 Cleanup complete.`);
     return;
@@ -2042,6 +2052,8 @@ async function main() {
     const cleanupResult = await runJobCleanup(supabase, {
       dryRun: isDryRun,
       skipUnseenCheck: !isFullRun,
+      // Independent of the unseen rule: a partial run still must not expire a board job the employer is listing.
+      preserveLiveBoardJobs: true,
     });
     summary.cleanup = cleanupResult;
   }

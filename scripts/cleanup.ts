@@ -96,12 +96,46 @@ export function shouldPerformUnseenCleanup(params: UnseenCleanupSafetyCheckParam
   };
 }
 
+/** A posted_at before this is not a real posting date: some sources send zero dates ('0001-01-01'). */
+export const MIN_PLAUSIBLE_POSTED_AT = '1970-01-01T00:00:00.000Z';
+
+export function isPlausiblePostedAt(value?: string | null): boolean {
+  if (!value) return false;
+  return value >= MIN_PLAUSIBLE_POSTED_AT;
+}
+
+/**
+ * The ingest cycle the cleanup gate should judge: the newest cycle present in the recent-run history.
+ *
+ * A cleanup-only run used to hand the gate its own cycle id ("cleanup-<run id>"). No ingest_runs row ever carries
+ * that id, so the shard map was always empty and the gate always answered "0 of 12 shards". A check that can never
+ * pass is worse than no check, because it looks like coverage while doing nothing. The cleanup therefore judges the
+ * newest real cycle: if that cycle is complete, the unseen rule is allowed to run.
+ */
+export function selectGateCycleId(runs: readonly any[] | null | undefined): string | null {
+  if (!runs || runs.length === 0) return null;
+  for (const run of runs) {
+    const cycleId = extractRunCoverage(run)?.cycle_id;
+    if (typeof cycleId === 'string' && cycleId.length > 0) return cycleId;
+  }
+  return null;
+}
+
 export interface CleanupConfig {
   unseenExpiryDays?: number; // default: 7 days
   maxPostedDays?: number; // default: 45 days
   permanentDeleteDays?: number; // default: 14 days
   dryRun?: boolean;
   skipUnseenCheck?: boolean; // destructive safety: skips last_seen_at expiration during seed/partial runs
+  /**
+   * Keeps open board jobs that are still listed out of the 45-day posted_at rule.
+   *
+   * This used to be implied by !skipUnseenCheck, which coupled two unrelated decisions: "is this run complete
+   * enough to expire unseen rows" and "is this job still live on the employer's board". A cleanup-only run passes
+   * skipUnseenCheck = true, and that coupling switched the protection off with it, so live board jobs older than
+   * 45 days were expired 1,000 a night. Default: true.
+   */
+  preserveLiveBoardJobs?: boolean;
 }
 
 export interface CleanupResult {
@@ -142,6 +176,7 @@ export async function runJobCleanup(
     permanentDeleteDays = 14,
     dryRun = false,
     skipUnseenCheck = false,
+    preserveLiveBoardJobs = true,
   } = config;
 
   const now = new Date();
@@ -158,6 +193,9 @@ export async function runJobCleanup(
   }
   console.log(`   - Max age cutoff: ${postedCutoff} (${maxPostedDays} days)`);
   console.log(`   - Permanent purge cutoff: ${deleteCutoff} (${permanentDeleteDays} days)`);
+  console.log(
+    `   - Live board protection: ${preserveLiveBoardJobs ? 'ON (open board jobs seen within the unseen window are kept)' : 'OFF'}`
+  );
 
   let markedExpired = 0;
   let permanentlyDeleted = 0;
@@ -175,6 +213,11 @@ export async function runJobCleanup(
     .select('id, title, company, source, source_type, last_seen_at, posted_at, expires_at')
     .eq('is_active', true)
     .or(orFilter)
+    // Oldest posted first: the query is capped at 1,000 rows, and without an order the cap took an arbitrary
+    // 1,000 out of a backlog of 167,602, so a capped run could churn without ever reaching the worst rows.
+    // id breaks ties so two runs never disagree about which rows make up the batch.
+    .order('posted_at', { ascending: true, nullsFirst: false })
+    .order('id', { ascending: true })
     .limit(1000);
 
   if (res.error && res.error.message.includes('does not exist')) {
@@ -224,7 +267,7 @@ export async function runJobCleanup(
         if (isAts) {
           // Open ATS board job protection: If this job was seen recently on the employer's board,
           // it is an active opening that the employer chose to keep live. Do not expire it!
-          if (!skipUnseenCheck && job.last_seen_at && job.last_seen_at >= unseenCutoff) {
+          if (preserveLiveBoardJobs && job.last_seen_at && job.last_seen_at >= unseenCutoff) {
             preservedBoardJobs.push({
               id: job.id,
               title: job.title,
@@ -239,7 +282,9 @@ export async function runJobCleanup(
         }
         // Non-ATS sources (or unseen ATS): apply 45-day rule
         shouldExpire = true;
-        reason = `posted_at (${job.posted_at}) < ${postedCutoff} (${maxPostedDays}d max age)`;
+        reason = isPlausiblePostedAt(job.posted_at)
+          ? `posted_at (${job.posted_at}) < ${postedCutoff} (${maxPostedDays}d max age)`
+          : `posted_at (${job.posted_at}) is not a real date; expired by the ${maxPostedDays}d max-age rule`;
       }
 
       if (shouldExpire) {
@@ -251,6 +296,18 @@ export async function runJobCleanup(
       console.log(`\n🛡️ [Cleanup] Protected ${preservedBoardJobs.length} open board jobs from 45-day posted_at expiration:`);
       for (const p of preservedBoardJobs) {
         console.log(`   - [PRESERVED] "${p.title}" at ${p.company} (${p.source}) | posted: ${p.posted_at} | last_seen: ${p.last_seen_at}`);
+      }
+    }
+
+    const implausibleDates = jobsToExpire.filter((j) => j.posted_at && !isPlausiblePostedAt(j.posted_at));
+    if (implausibleDates.length > 0) {
+      console.log(
+        `   - ${implausibleDates.length} of these carry an implausible posted_at (before 1970). They stay in the expiry set, because filtering them out would strand rows that no rule could then ever expire, and the oldest-first ordering clears them once: there are only a handful.`
+      );
+      if (implausibleDates.length > Math.max(1, Math.floor(jobsToExpire.length * 0.05))) {
+        console.warn(
+          `   ⚠️ [Cleanup] Implausible posted_at is ${Math.round((implausibleDates.length / jobsToExpire.length) * 100)}% of this batch; the capped run is being spent on junk dates. Find the source that sends them.`
+        );
       }
     }
 
