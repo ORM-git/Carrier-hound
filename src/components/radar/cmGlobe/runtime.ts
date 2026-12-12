@@ -52,7 +52,9 @@ const C = (window.__CM_GLOBE_CITIES__ || []).map((c, i) => ({
   mini: null, lastTxt: '', pw: 120, ph: 40, sx: 0, sy: 0, flip: false,
 }));
 $('#ncity').textContent = C.length;
-const byName = n => C.find(c => c.name === n).i;
+// -1 when the city is not in the list: four of the design's 23 cities have no registry entry, so
+// nothing may index C with a name that is not there.
+const byName = n => { const c = C.find(x => x.name === n); return c ? c.i : -1; };
 
 // No role split exists in our data, so the role chips are gone rather than multiplying a real
 // count by an invented fraction. The chip row keeps the design's 'All roles' state.
@@ -146,7 +148,10 @@ if (renderer) {
   dotsMat = { uniforms: { uTime: { value: 0 }, uReveal: { value: 0 }, uSelOn: { value: 0 }, uSel: { value: new THREE.Vector3(1, 0, 0) }, uL: { value: LIGHT },
     uHub: { value: Array.from({ length: 24 }, () => new THREE.Vector3(0, 1, 0)) }, uHubW: { value: new Array(24).fill(0) }, uHot: { value: col('#D8FF49') } } };
   const bakeMap = () => {
-    const TW = Math.min(8192, renderer.capabilities.maxTextureSize || 4096), TH = TW / 2, k = TW / 8192;
+    // The design painted this atlas at 8192x4096, which is 33.5 MB of RGBA on the GPU and dies on a
+    // mid-range Android. Phones get 2048 wide (2 MB), desktops keep the design's size up to the cap.
+    const texCap = matchMedia('(pointer: coarse)').matches ? 2048 : 8192;
+    const TW = Math.min(texCap, renderer.capabilities.maxTextureSize || 4096), TH = TW / 2, k = TW / 8192;
     const cv = document.createElement('canvas'); cv.width = TW; cv.height = TH;
     const g = cv.getContext('2d'), sx = TW / 360, sy = TH / 180;
     const path = (q, close) => { let x = 0, y = 0; for (let i = 0; i < q.length; i += 2) { x += q[i]; y += q[i + 1]; const X = (x / 100 + 180) * sx, Y = (90 - y / 100) * sy; i ? g.lineTo(X, Y) : g.moveTo(X, Y); } if (close) g.closePath(); };
@@ -228,7 +233,9 @@ if (renderer) {
   // arcs between hubs, each with a travelling comet
   const PAIRS = [['San Francisco', 'New York'], ['New York', 'London'], ['London', 'Berlin'], ['London', 'Bangalore'], ['Bangalore', 'Singapore'], ['Singapore', 'Sydney'], ['Singapore', 'Tokyo'], ['San Francisco', 'Tokyo'], ['New York', 'São Paulo'], ['London', 'Tel Aviv'], ['Berlin', 'Warsaw'], ['Delhi NCR', 'Dubai'], ['London', 'Lagos'], ['Paris', 'Nairobi'], ['Austin', 'Mexico City'], ['San Francisco', 'Sydney'], ['Amsterdam', 'Bangalore'], ['Seattle', 'Seoul']];
   PAIRS.forEach(([a, b], k) => {
-    const A = C[byName(a)].n, B = C[byName(b)].n, ang = A.angleTo(B), sn = Math.sin(ang), alt = 0.03 + 0.34 * ang / Math.PI, pts = [];
+    const ia = byName(a), ib = byName(b);
+    if (ia < 0 || ib < 0) return;
+    const A = C[ia].n, B = C[ib].n, ang = A.angleTo(B), sn = Math.sin(ang), alt = 0.03 + 0.34 * ang / Math.PI, pts = [];
     for (let j = 0; j <= 48; j++) { const t = j / 48; const v = A.clone().multiplyScalar(Math.sin((1 - t) * ang) / sn).add(B.clone().multiplyScalar(Math.sin(t * ang) / sn)); pts.push(v.multiplyScalar(1.002 + alt * Math.sin(Math.PI * t))); }
     const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 96, 0.0024, 6, false), new THREE.ShaderMaterial({
       uniforms: { uTime: { value: 0 }, uSp: { value: 0.16 + (k % 5) * 0.025 }, uPh: { value: (k * 0.29) % 1 }, uA: { value: col('#86A6FF') }, uB: { value: col('#D8FF49') }, uR: { value: 0 }, uV: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -299,7 +306,13 @@ const ringSvg = m => { const L = 2 * Math.PI * 25; return `<svg width="56" heigh
 const renderJobs = async (skeleton) => {
   const ul = $('#jobs'), c = C[sel]; if (!c) return;
   clearTimeout(jobsT);
-  if (skeleton) { ul.innerHTML = '<li class="sk"></li><li class="sk"></li><li class="sk"></li><li class="sk"></li>'; return; }
+  if (skeleton) {
+    ul.innerHTML = '<li class="sk"></li><li class="sk"></li><li class="sk"></li><li class="sk"></li>';
+    // The prototype's skeleton was followed by the real list; without this the drawer keeps the
+    // skeleton forever. Same beat as the design.
+    jobsT = setTimeout(() => { renderJobs(false); }, 420);
+    return;
+  }
   let list;
   try { list = await loadJobs(c); }
   catch (e) { ul.innerHTML = '<li class="empty">These roles could not be loaded just now. Try again.</li>'; return; }
@@ -493,22 +506,10 @@ const fromHash = () => { const s = location.hash.slice(1); const c = C.find(x =>
 addEventListener('hashchange', fromHash);
 
 /* ---------- live feed ---------- */
-const tkTxt = $('#tkTxt');
-const ping = () => {
-  const r = Math.random, tot = C.reduce((s, c) => s + c.base, 0); let x = r() * tot, c = C[0];
-  for (const cc of C) { x -= cc.base; if (x <= 0) { c = cc; break; } }
-  // The idle ping announced an invented company and role; it now only re-toasts real counts.
-  c.bump += 1; const nt = countFor(c, filt); if (nt !== c.to) { c.from = c.shown; c.to = nt; c.t0 = T; c.dur = 0.6; }
-  c.el.classList.add('tick'); setTimeout(() => c.el.classList.remove('tick'), 900);
-  burst(c);
-  tkTxt.classList.add('out');
-  setTimeout(() => { tkTxt.innerHTML = `<b>New</b> ${esc(role)} at ${esc(co)}, ${esc(c.name)}`; tkTxt.classList.remove('out'); }, 250);
-  if (sel === c.i) {
-    $('#stOpen').textContent = fmt(c.to);
-    $('#shShowing').textContent = $('#shShowing').textContent.replace(/of [\d,]+ roles/, `of ${fmt(c.to)} roles`);
-    $('#shCta').firstChild.textContent = `Explore all ${fmt(c.to)} jobs`;
-  }
-};
+// His file ran this ticker off a 3-second timer that announced an invented company and role, and
+// incremented a city's count to match. There is no real per-job stream on the client, so the
+// ticker keeps his default copy and nothing fabricates arrivals: counts change only when
+// /api/radar returns new numbers.
 
 /* ---------- frame loop ---------- */
 const tip = renderer ? new THREE.Vector3() : null, pv = renderer ? new THREE.Vector3() : null;
@@ -532,7 +533,6 @@ const frame = now => {
   if (lenChanged || !measured) { measure(); measured = true; }
 
   // feed + tour
-  if (intro >= 1 && T > nextPing) { ping(); nextPing = T + 3.2 + Math.random() * 1.6; }
   if (tourOn && T >= tourAt) { const order = [...C].sort((a, b) => b.to - a.to).slice(0, 9); select(order[tourIdx % order.length].i, true); tourIdx++; tourAt = T + 5.5; }
 
   if (!renderer) { requestAnimationFrame(frame); return; }
