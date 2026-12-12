@@ -1541,6 +1541,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           skills: [],
           postedAt: row.posted_at || row.created_at,
           firstSeenAt: row.first_seen_at ?? null,
+          // The ladder's provenance, copied deliberately: this mapper is a whitelist so wire columns cannot leak to
+          // the client, and tierProvenance is not a column - it is the server telling the page which filter it
+          // relaxed for this row. Dropping it here made the card marker and the page notice permanently null on the
+          // very screen that reported the problem (keeper review, 12 Dec). It carries { tier, relaxations } only.
+          tierProvenance:
+            row.tierProvenance && typeof row.tierProvenance === "object" && Array.isArray((row.tierProvenance as any).relaxations)
+              ? { tier: Number((row.tierProvenance as any).tier) || 0, relaxations: [...(row.tierProvenance as any).relaxations] }
+              : null,
           logoUrl: resolvedLogo,
           logo_url: resolvedLogo,
           scoreRevision: scoreInputRevision(row, isPro, scoredAt),
