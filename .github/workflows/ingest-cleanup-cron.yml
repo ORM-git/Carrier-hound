@@ -13,7 +13,10 @@ name: Corpus Cleanup (daily)
 
 on:
   schedule:
-    - cron: '30 19 * * *' # daily at 01:00 IST, between the 18:17 and 20:17 UTC fires
+    # 21:41 UTC: the 20:17 fire is allowed 120 minutes so it can still be running at 19:45, and the next fire is
+    # 22:17. This slot sits between them with an hour of clearance, which is the point - cleanup must never share
+    # the database with an ingest pass.
+    - cron: '41 21 * * *' # daily at 03:11 IST
   workflow_dispatch:
     inputs:
       dry_run:
