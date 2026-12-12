@@ -47,7 +47,7 @@ interface PreferencesSheetProps {
   onSave: (next: UserPreferences) => Promise<void>;
   triggerRef?: React.RefObject<HTMLElement | null>;
   /** What the server can apply now (GET /api/jobs/capabilities). Fetched when omitted; a failure means false. */
-  capabilities?: { excludedSkillsFilter?: boolean; preferredSkillsRanking?: boolean; industryFilter?: boolean; preferenceExclusions?: boolean; workAuthRequirementsQueryable?: boolean };
+  capabilities?: { excludedSkillsFilter?: boolean; preferredSkillsRanking?: boolean; industryFilter?: boolean; titleExclusions?: boolean; workAuthRequirementsQueryable?: boolean };
   /** This account's plan, from the page's Pro check. "unknown" until that check is definitive. Preferred-skill ordering needs Pro. */
   accountPlan?: "pro" | "free" | "unknown";
 }
@@ -366,10 +366,10 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
       cancelled = true;
     };
   }, [isOpen, expanded, skillSuggestions.length]);
-  const [fetchedCaps, setFetchedCaps] = useState<{ excludedSkillsFilter: boolean; preferredSkillsRanking: boolean; industryFilter: boolean; preferenceExclusions: boolean; workAuthRequirementsQueryable: boolean }>({ excludedSkillsFilter: false, preferredSkillsRanking: false, industryFilter: false, preferenceExclusions: false, workAuthRequirementsQueryable: false });
+  const [fetchedCaps, setFetchedCaps] = useState<{ excludedSkillsFilter: boolean; preferredSkillsRanking: boolean; industryFilter: boolean; titleExclusions: boolean; workAuthRequirementsQueryable: boolean }>({ excludedSkillsFilter: false, preferredSkillsRanking: false, industryFilter: false, titleExclusions: false, workAuthRequirementsQueryable: false });
   useEffect(() => {
     // Readiness is never carried over: closed, a new open, a prop override, a failed or stale answer all mean false.
-    const none = { excludedSkillsFilter: false, preferredSkillsRanking: false, industryFilter: false, preferenceExclusions: false, workAuthRequirementsQueryable: false };
+    const none = { excludedSkillsFilter: false, preferredSkillsRanking: false, industryFilter: false, titleExclusions: false, workAuthRequirementsQueryable: false };
     setFetchedCaps(none);
     if (!isOpen || capabilities || typeof fetch !== "function") return;
     let cancelled = false;
@@ -377,7 +377,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
         if (cancelled) return;
-        setFetchedCaps(j ? { excludedSkillsFilter: j.excludedSkillsFilter === true, preferredSkillsRanking: j.preferredSkillsRanking === true, industryFilter: j.industryFilter === true, preferenceExclusions: j.preferenceExclusions === true, workAuthRequirementsQueryable: j.workAuthRequirementsQueryable === true } : none);
+        setFetchedCaps(j ? { excludedSkillsFilter: j.excludedSkillsFilter === true, preferredSkillsRanking: j.preferredSkillsRanking === true, industryFilter: j.industryFilter === true, titleExclusions: j.titleExclusions === true, workAuthRequirementsQueryable: j.workAuthRequirementsQueryable === true } : none);
       })
       .catch(() => {
         if (!cancelled) setFetchedCaps(none);
@@ -410,7 +410,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
   const preferredRankingReady = capabilities ? capabilities.preferredSkillsRanking === true : fetchedCaps.preferredSkillsRanking;
   // Server-reported availability for the 9 Dec exclusions (QA2 r397 honesty): while the flag is off the
   // controls stay savable but must not look active; labels say "(saved, not applied)" and the captions stay hidden.
-  const exclusionsServerApplied = capabilities ? capabilities.preferenceExclusions === true : fetchedCaps.preferenceExclusions;
+  const exclusionsServerApplied = capabilities ? capabilities.titleExclusions === true : fetchedCaps.titleExclusions;
   // Clearance/citizen additionally need jobs.work_authorization_requirements (20261204e); while it is missing they
   // degrade to no-ops server-side, so they carry "(saved, not applied)" too (QA2 r401).
   const workAuthReady = capabilities ? capabilities.workAuthRequirementsQueryable === true : fetchedCaps.workAuthRequirementsQueryable;
@@ -1111,15 +1111,11 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                     ))}
                   </div>
                 </fieldset>
-                <CheckOption checked={draft.excludeClearance} disabled={!exclusionsAvailable} onChange={() => set("excludeClearance", !draft.excludeClearance)}>
-                  Exclude jobs requiring security clearance{exclusionsAvailable && (!exclusionsServerApplied || !workAuthReady) ? " (saved, not applied)" : ""}
-                </CheckOption>
-                <CheckOption checked={draft.excludeCitizenOnly} disabled={!exclusionsAvailable} onChange={() => set("excludeCitizenOnly", !draft.excludeCitizenOnly)}>
-                  {isUS ? "Exclude US-citizen-only jobs" : "Exclude citizen-only jobs"}{exclusionsAvailable && (!exclusionsServerApplied || !workAuthReady) ? " (saved, not applied)" : ""}
-                </CheckOption>
-                {exclusionsAvailable && exclusionsServerApplied && workAuthReady && (draft.excludeClearance || draft.excludeCitizenOnly) && (
-                  <p className="text-[12px] text-[#8A94AE]">Only jobs whose description explicitly states the requirement are hidden. Unknown stays visible.</p>
-                )}
+                {/* Security-clearance and citizen-only exclusions were removed from the UI (owner, 12 Dec): they are
+                    description-classified through jobs.work_authorization_requirements, and measured against live data
+                    they return the identical feed with and without the param. A control that cannot change the feed is
+                    the thing he objects to, so the rows go rather than staying as a promise. The server logic is
+                    untouched and starts working again once that classification is backfilled. */}
               </>
             )}
 

@@ -102,6 +102,10 @@ import {
 
 const PaywallModal = dynamic(() => import("@/components/PaywallModal"), { ssr: false });
 
+// Handed to the All Filters drawer while the capability answer is not known (in flight or failed): every control that
+// depends on it is then offered as unavailable, so the drawer never reads a stale yes.
+const NO_CAPABILITIES = { industryFilter: false, titleExclusions: false, excludedSkillsFilter: false, preferredSkillsRanking: false } as const;
+
 const GUEST_HIDDEN_JOBS_KEY = "cm_hidden_jobs_guest";
 
 function getScopedHiddenJobsKey(userId?: string | null): string {
@@ -345,7 +349,6 @@ function JobsPageInner() {
   }, []);
   const [selectedExperience, setSelectedExperience] = useState("");
   const [selectedWorkModel, setSelectedWorkModel] = useState("");
-  const [selectedIndustry, setSelectedIndustry] = useState("");
   const [selectedSalaryMin, setSelectedSalaryMin] = useState("");
   const [selectedSourceType, setSelectedSourceType] = useState("");
   const [selectedCompany, setSelectedCompany] = useState("");
@@ -356,7 +359,7 @@ function JobsPageInner() {
   // Commit epoch for async years Apply: any newer Apply/Clear/URL restore/tab change/unmount invalidates a pending commit.
   const yearsEpoch = useRef(0);
   const activeTabRef = useRef<JobTab>("recommended");
-  const { ready: yearsFilterReady, checking: yearsChecking, refresh: refreshYearsCapability } = useRequiredYearsCapability();
+  const { ready: yearsFilterReady, checking: yearsChecking, capabilities: serverCapabilities, refresh: refreshYearsCapability } = useRequiredYearsCapability();
   // The years choice is applied only on the Recommended feed (saved/applied tabs have no numeric years predicate)
   // and only when the server says it can. Otherwise nothing is sent, nothing counts as active, the URL drops it.
   activeTabRef.current = activeTab;
@@ -368,7 +371,7 @@ function JobsPageInner() {
     const onAuth = () => {
       yearsEpoch.current++;
       setSelectedYears(INHERIT_YEARS);
-      void refreshYearsCapability();
+      void refreshYearsCapability({ fresh: true }); // a different identity: the previous answer belongs to the old one
     };
     window.addEventListener("careermonke_auth_updated", onAuth);
     return () => window.removeEventListener("careermonke_auth_updated", onAuth);
@@ -581,7 +584,6 @@ function JobsPageInner() {
     const qDate = params.get("datePosted") || params.get("date") || "";
     const qExp = params.get("experience") || params.get("exp") || "";
     const qWorkModel = params.get("workModel") || "";
-    const qIndustry = params.get("industry") || "";
     const qCountry = params.get("country") || params.get("countryCode") || params.get("country_code") || "";
     const qSalaryMin = params.get("salaryMin") || params.get("salary") || "";
     const qSourceType = params.get("sourceType") || params.get("source") || "";
@@ -603,7 +605,6 @@ function JobsPageInner() {
     if (qDate) setSelectedDatePosted(qDate);
     if (qExp) setSelectedExperience(qExp);
     if (qWorkModel) setSelectedWorkModel(qWorkModel);
-    if (qIndustry) setSelectedIndustry(qIndustry);
     if (qSalaryMin) setSelectedSalaryMin(qSalaryMin);
     if (qCountry) setSelectedCountryCode(qCountry);
     if (qSourceType) setSelectedSourceType(qSourceType);
@@ -676,7 +677,6 @@ function JobsPageInner() {
     syncParam("experience", selectedExperience);
     syncParam("remote", remoteOnly ? "true" : null);
     syncParam("workModel", selectedWorkModel);
-    syncParam("industry", selectedIndustry);
     syncParam("salaryMin", selectedSalaryMin);
     syncParam("sourceType", selectedSourceType);
     syncParam("company", selectedCompany);
@@ -713,7 +713,6 @@ function JobsPageInner() {
     effectiveViewHiddenJobs,
     sortBy,
     selectedWorkModel,
-    selectedIndustry,
     selectedSalaryMin,
     selectedSourceType,
     selectedCompany,
@@ -790,8 +789,7 @@ function JobsPageInner() {
       const qExp = params.get("experience") || params.get("exp") || "";
       const qCountry = params.get("country") || params.get("countryCode") || params.get("country_code") || "";
       const qWorkModel = params.get("workModel") || "";
-      const qIndustry = params.get("industry") || "";
-      const qSalaryMin = params.get("salaryMin") || params.get("salary") || "";
+        const qSalaryMin = params.get("salaryMin") || params.get("salary") || "";
       const qSourceType = params.get("sourceType") || params.get("source") || "";
       const qCompany = params.get("company") || "";
       const qHidden = params.get("hidden") === "true";
@@ -816,7 +814,6 @@ function JobsPageInner() {
       setSelectedExperience(qExp);
       setSelectedCountryCode(qCountry);
       setSelectedWorkModel(qWorkModel);
-      setSelectedIndustry(qIndustry);
       setSelectedSalaryMin(qSalaryMin);
       setSelectedSourceType(qSourceType);
       setSelectedCompany(qCompany);
@@ -2116,7 +2113,6 @@ function JobsPageInner() {
     setSelectedJobType("");
     setSelectedWorkModel("");
     setSelectedDatePosted("");
-    setSelectedIndustry("");
     setSelectedExperience("");
     setSelectedSalaryMin("");
     setSelectedSourceType("");
@@ -2693,7 +2689,7 @@ function JobsPageInner() {
     const nextYears = normalizeExplicitYears(updated.requiredYears);
     if (nextYears.mode === "inherit") { handleApplyAllFiltersNow(updated, nextYears); return true; }
     return refreshYearsCapability().catch(() => false).then((ok) => {
-      if (epoch !== yearsEpoch.current || activeTabRef.current !== "recommended") return false;
+      if (epoch !== yearsEpoch.current) return false;
       if (!ok) {
         toast.info("Required-years filter is not available right now, so nothing was applied. Your choices are kept.");
         return false;
@@ -2928,19 +2924,33 @@ function JobsPageInner() {
                   triggerRef={allFiltersTriggerRef}
                   yearsControl={{
                     ready: yearsFilterReady === true,
-                    tabSupported: activeTab === "recommended",
+                    // Both feeds apply required years: the search route calls applyRequiredYears on the same
+                    // params the recommended route does (owner report, 12 Dec: the control was hidden on All Jobs).
+                    tabSupported: true,
                     checking: yearsChecking,
                     saved: preferences && (preferences.requiredYearsMin != null || preferences.requiredYearsMax != null)
                       ? { min: preferences.requiredYearsMin ?? null, max: preferences.requiredYearsMax ?? null }
                       : null,
                   }}
-                  onYearsRecheck={() => { void refreshYearsCapability(); }}
+                  onYearsRecheck={() => { void refreshYearsCapability({ fresh: true }); }}
+                  // The drawer's Areas of Interests controls read the same capability answer the readiness check just
+                  // fetched, so opening the drawer costs one request, not two that could disagree.
+                  capabilities={serverCapabilities ?? NO_CAPABILITIES}
                   savedPriorities={
                     savedSummary
                       ? { summary: savedSummary, onEdit: () => { yearsEpoch.current++; setAllFiltersDrawerOpen(false); setPreferencesOpen(true); } }
                       : undefined
                   }
                   isPro={isPro}
+                  preferences={preferences}
+                  accountPlan={isPro ? "pro" : isProDefinitive ? "free" : "unknown"}
+                  onSavePreferences={async (next) => {
+                    // Areas of Interests / Company Insights are saved preferences: one write, then the saved-event
+                    // re-read changes the feed query key and the list reloads with them applied on every tab.
+                    if (!user) return;
+                    await saveUserPreferences(next, user.id);
+                    toast.success("Filters saved. Refreshing your feed.");
+                  }}
                 />
 
                 <PhoneVideoFilters
