@@ -107,7 +107,7 @@ describe("Match Score with a confirmed resume and real diagnostics", () => {
   it("desktop: Free without a resume sees the overall % and the preference breakdown, values match the bar widths", () => {
     show({
       isPro: false, candidate: null,
-      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40 } },
+      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40, reasons: [] } },
     });
     const desktop = screen.getByTestId("desktop-match-score");
     expect(desktop.textContent).toContain("62%");
@@ -191,7 +191,7 @@ describe("masking", () => {
   it("Free without a resume and a server Free-tier score (.f.): overall + preference parts show, no resume sub-scores", () => {
     show({
       isPro: false, candidate: null,
-      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40 } },
+      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40, reasons: [] } },
     });
     const section = screen.getByTestId("mobile-pref-score");
     expect(screen.queryByTestId("mobile-match-score")).toBeNull();
@@ -202,7 +202,7 @@ describe("masking", () => {
   it("Free with a confirmed resume and a server Free-tier score: the three resume sub-scores stay masked even when a breakdown is sent", () => {
     show({
       isPro: false,
-      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40 } },
+      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40, reasons: [] } },
     });
     const section = screen.getByTestId("mobile-match-score");
     expect(tileTexts(section)).toEqual(["62% Good match", "••% Experience Level", "••% Skill", "••% Role Match"]);
@@ -221,7 +221,7 @@ describe("masking", () => {
   it("a resume that ranks from the onboarding upload (confirmed state, no candidate row) is not asked for again", () => {
     show({
       isPro: false, candidate: null, resumeState: "confirmed",
-      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40 } },
+      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40, reasons: [] } },
     });
     // The feed is scoring this viewer with the resume they uploaded at onboarding; the detail used to say "Add a
     // resume to sharpen it" because it only ever read candidate_profiles.
@@ -249,7 +249,7 @@ describe("masking", () => {
   it("desktop: Free without a resume and a server Free-tier score (.f.) shows the overall number and label plus the preference breakdown", () => {
     show({
       isPro: false, candidate: null,
-      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40 } },
+      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40, reasons: [] } },
     });
     const desktop = screen.getByTestId("desktop-match-score");
     expect(desktop.textContent).toContain("62%");
