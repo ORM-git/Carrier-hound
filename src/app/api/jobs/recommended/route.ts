@@ -1023,7 +1023,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // the next request read that single row back and the slug appeared to answer differently seconds apart (QA, 12 Dec:
     // ai answered 1 row and then 25). Length is deliberately not part of the test. A narrow filter really does have
     // three matches, and refusing to cache it meant every repeat went back to a pool query for the same three rows.
-    const cacheableList = !degradedReason && cappedJobs.length >= pageSize;
+    const cacheableList = !degradedReason;
     if (guestCacheKey && !cachedIds && cacheableList) {
       await createGuestRankedListStore({
         redis: getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }),
