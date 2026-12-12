@@ -37,44 +37,6 @@ export function isFirstFeedCardPainted(): boolean {
   return painted;
 }
 
-/**
- * Runs `cb` once the first feed card has painted, or after `fallbackMs` if it never does.
- * Off a feed route, and when the card is already painted, it runs immediately.
- * Returns a cancel function; calling it prevents `cb` from running.
- */
-export function whenFeedPainted(
-  pathname: string | null | undefined,
-  cb: () => void,
-  fallbackMs: number = FEED_PAINT_FALLBACK_MS
-): () => void {
-  if (typeof window === "undefined" || !isFeedRoute(pathname) || painted) {
-    cb();
-    return () => {};
-  }
-
-  let done = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
-  const cleanup = () => {
-    if (timer !== null) clearTimeout(timer);
-    window.removeEventListener(FIRST_FEED_CARD_EVENT, fire);
-  };
-  const fire = () => {
-    if (done) return;
-    done = true;
-    cleanup();
-    cb();
-  };
-
-  window.addEventListener(FIRST_FEED_CARD_EVENT, fire);
-  timer = setTimeout(fire, fallbackMs);
-
-  return () => {
-    done = true;
-    cleanup();
-  };
-}
-
 /** For tests only: forget that a card was painted. */
 export function resetFeedPaintForTesting(): void {
   if (process.env.NODE_ENV !== "test") {

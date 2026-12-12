@@ -166,7 +166,9 @@ export function scheduleSentryInit(): void {
     if (typeof idle === "function") {
       idle(() => void ensureSentryClient(), { timeout: 3000 });
     } else {
-      setTimeout(() => void ensureSentryClient(), 1500);
+      // No timer: the load is a dynamic import, so starting it here does not block the load event, and a
+      // one-shot timer nobody can cancel is exactly what the lifecycle guard is right to flag.
+      void ensureSentryClient();
     }
   };
   if (document.readyState === "complete") {
