@@ -1,5 +1,14 @@
 /**
- * Cloudflare cron trigger for the TypeScript ingest pipeline (.github/workflows/ingest.yml).
+ * Cloudflare cron fallback for the workflows this repo cannot rely on GitHub to schedule.
+ *
+ * GitHub's `schedule:` trigger stopped delivering for every workflow in this repo at 11 Dec 11:28:33Z and was
+ * already skipping fires intermittently before that (a 7-hour gap on 10 Dec, a 6h45 gap on 11 Dec, on a
+ * two-hourly schedule). So the fallback dispatcher that used to cover only ingest.yml now covers every workflow
+ * whose absence actually costs something - see FALLBACK_WORKFLOWS - and ON_GITHUB_SCHEDULER names the ones
+ * deliberately left alone, with the reason. A test asserts that every scheduled workflow in the repo appears in
+ * one of those two lists, so a new cron cannot arrive uncovered and silent.
+ *
+ * The original ingest-only note, still true:
  *
  * Why: GitHub's own `schedule:` trigger is best effort and has skipped most 4-hourly fires. This worker
  * checks every 30 minutes and calls workflow_dispatch on main only when
@@ -130,11 +139,235 @@ export async function checkAndDispatch(env: Env, fetchFn: Fetch = fetch, nowMs: 
   return { ...d, dispatched: true };
 }
 
+export type Safety = "read" | "writes" | "deletes" | "money";
+export type RealRunRule = "ingest-jobs" | "any-completed";
+
+export interface WorkflowRule {
+  key: string;
+  workflow: string;
+  /** How often this workflow is meant to fire. */
+  cadenceMinutes: number;
+  /** How late it may be before the fallback steps in. Wider for anything that deletes or sends mail. */
+  slackMinutes: number;
+  safety: Safety;
+  /** ingest.yml needs a run whose Ingest Jobs matrix job actually ran; the others just need a completed run. */
+  realRun: RealRunRule;
+}
+
+/**
+ * Every workflow the fallback covers. Slack is not decoration: it is the double-fire guard. A workflow that
+ * fires on time is never dispatched, because a run newer than cadence + slack counts as the schedule having
+ * worked. Deletes get the widest slack of the set and money sits above writes, because being a few hours late
+ * is cheaper than running twice.
+ */
+export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
+  { key: "ingest", workflow: "ingest.yml", cadenceMinutes: 120, slackMinutes: 30, safety: "writes", realRun: "ingest-jobs" },
+  { key: "company-logo-repair", workflow: "company-logo-repair.yml", cadenceMinutes: 30, slackMinutes: 30, safety: "writes", realRun: "any-completed" },
+  { key: "radar-refresh", workflow: "radar-refresh-cron.yml", cadenceMinutes: 180, slackMinutes: 45, safety: "writes", realRun: "any-completed" },
+  { key: "inbound-poll", workflow: "inbound-poll-cron.yml", cadenceMinutes: 240, slackMinutes: 60, safety: "writes", realRun: "any-completed" },
+  { key: "python-ingest", workflow: "python-ingest.yml", cadenceMinutes: 360, slackMinutes: 120, safety: "writes", realRun: "any-completed" },
+  { key: "daily-digest", workflow: "daily-digest-cron.yml", cadenceMinutes: 1440, slackMinutes: 120, safety: "writes", realRun: "any-completed" },
+  { key: "source-health", workflow: "source-health-cron.yml", cadenceMinutes: 1440, slackMinutes: 120, safety: "read", realRun: "any-completed" },
+  { key: "dunning-dispatch", workflow: "dunning-dispatch-cron.yml", cadenceMinutes: 1440, slackMinutes: 180, safety: "money", realRun: "any-completed" },
+  { key: "retention-purge", workflow: "retention-cron.yml", cadenceMinutes: 10080, slackMinutes: 720, safety: "deletes", realRun: "any-completed" },
+  { key: "corpus-cleanup", workflow: "ingest-cleanup-cron.yml", cadenceMinutes: 1440, slackMinutes: 360, safety: "deletes", realRun: "any-completed" },
+];
+
+/**
+ * Scheduled workflows deliberately left on GitHub's scheduler, and why. These are weekly and none of them is
+ * user-facing in real time; three also run on pull requests, so a missed weekly run costs almost nothing.
+ */
+export const ON_GITHUB_SCHEDULER: Record<string, string> = {
+  "capacity-report-cron.yml": "weekly capacity report; a missed week is not user-facing",
+  "db-health-probe.yml": "weekly read-only probe; the ingest watchdog covers live DB health",
+  "db-reconciliation.yml": "weekly audit; late is fine, and a double run costs a full reconcile",
+  "license-guard.yml": "weekly check that also runs on pull requests",
+  "plan-regression.yml": "weekly check that also runs on pull requests",
+  "security-scan.yml": "weekly scan that also runs on pull requests",
+};
+
+const NON_FRESH_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure"]);
+
+export type WorkflowDecision = Decision & { key: string; workflow: string };
+
+/**
+ * Pure per-workflow decision. `runs` are newest first; `freshRunIds` are the runs that count as this workflow
+ * having done its work (see runIsReal for ingest, any completed run for the rest).
+ */
+export function decideWorkflow(
+  rule: WorkflowRule,
+  runs: RunInfo[],
+  freshRunIds: Set<number>,
+  nowMs: number
+): WorkflowDecision {
+  const base = { key: rule.key, workflow: rule.workflow };
+  const active = runs.find(
+    (r) => r.status === "queued" || r.status === "in_progress" || r.status === "waiting" || r.status === "pending"
+  );
+  if (active) return { ...base, action: "none", reason: `run ${active.id} is ${active.status}` };
+  const threshold = rule.cadenceMinutes + rule.slackMinutes;
+  if (runs.length === 0) {
+    return { ...base, action: "dispatch", reason: "no run in the recent window", ageMinutes: null };
+  }
+  const lastFresh = runs.find((r) => freshRunIds.has(r.id));
+
+  // For a workflow with no internal guard, any completed run is the schedule delivering: a run inside the window
+  // blocks the fallback whatever it concluded, so a workflow that keeps failing is retried once per cadence -
+  // the same rate its own cron would give it - instead of on every 30-minute tick.
+  if (rule.realRun === "any-completed") {
+    const newest = runs[0];
+    const age = Math.floor((nowMs - Date.parse(newest.created_at)) / 60000);
+    if (!Number.isFinite(age)) return { ...base, action: "none", reason: "unreadable run timestamp; not dispatching" };
+    if (age < threshold) {
+      return { ...base, action: "none", reason: `newest run ${newest.id} is ${age} min old (< ${threshold})` };
+    }
+    return {
+      ...base,
+      action: "dispatch",
+      reason: `newest run ${newest.id} is ${age} min old (>= ${threshold}, cadence ${rule.cadenceMinutes} + slack ${rule.slackMinutes})`,
+      ageMinutes: age,
+    };
+  }
+
+  // ingest.yml has its own guard, so a green run whose ingest jobs were skipped proves nothing: the age that
+  // matters is the newest run that actually did the work.
+  if (!lastFresh) {
+    return { ...base, action: "dispatch", reason: "no real ingest run in the recent window", ageMinutes: null };
+  }
+  const age = Math.floor((nowMs - Date.parse(lastFresh.created_at)) / 60000);
+  if (!Number.isFinite(age)) return { ...base, action: "none", reason: "unreadable run timestamp; not dispatching" };
+  if (age < threshold) {
+    return { ...base, action: "none", reason: `last real run ${lastFresh.id} is ${age} min old (< ${threshold})` };
+  }
+  return {
+    ...base,
+    action: "dispatch",
+    reason: `last real run ${lastFresh.id} is ${age} min old (>= ${threshold}, cadence ${rule.cadenceMinutes} + slack ${rule.slackMinutes})`,
+    ageMinutes: age,
+  };
+}
+
+/** Whether a completed run counts as this workflow having done its work. */
+export function runCounts(rule: WorkflowRule, run: RunInfo, jobs: JobInfo[] | null): boolean {
+  if (run.status !== "completed") return false;
+  if (rule.realRun === "ingest-jobs") return jobs ? runIsReal(jobs) : false;
+  return !NON_FRESH_CONCLUSIONS.has(String(run.conclusion));
+}
+
+export interface WorkflowOutcome {
+  key: string;
+  workflow: string;
+  state: string;
+  decision: WorkflowDecision;
+  dispatched: boolean;
+  error?: string;
+}
+
+async function workflowState(fetchFn: Fetch, token: string, base: string, workflow: string): Promise<string> {
+  const res = await gh(fetchFn, token, `${base}/workflows/${workflow}`);
+  if (!res.ok) throw new Error(`workflow state failed: HTTP ${res.status}`);
+  const body: any = await res.json();
+  return String(body?.state ?? "unknown");
+}
+
+/**
+ * Check one workflow and dispatch it only if it is enabled, idle and late. A disabled workflow is skipped and
+ * reported as such: dispatching it returns 422 and would look like a failure of the fallback rather than a
+ * deliberate disable.
+ */
+export async function checkWorkflow(
+  rule: WorkflowRule,
+  env: Env,
+  fetchFn: Fetch = fetch,
+  nowMs: number = Date.now(),
+  opts: { skipStateCheck?: boolean } = {}
+): Promise<WorkflowOutcome> {
+  const c = readConfig({ ...env, WORKFLOW_FILE: rule.workflow });
+  const base = `https://api.github.com/repos/${c.owner}/${c.repo}/actions`;
+  const state = opts.skipStateCheck ? "unchecked" : await workflowState(fetchFn, c.token, base, c.workflow);
+  if (state === "disabled_manually" || state === "disabled_inactivity") {
+    const decision: WorkflowDecision = {
+      key: rule.key,
+      workflow: rule.workflow,
+      action: "none",
+      reason: `workflow is ${state}`,
+    };
+    console.log(`[cron-fallback] ${rule.key}: no dispatch (${state})`);
+    return { key: rule.key, workflow: rule.workflow, state, decision, dispatched: false };
+  }
+
+  const runsRes = await gh(fetchFn, c.token, `${base}/workflows/${c.workflow}/runs?per_page=15&branch=${encodeURIComponent(c.branch)}`);
+  if (!runsRes.ok) throw new Error(`list runs failed: HTTP ${runsRes.status}`);
+  const body: any = await runsRes.json();
+  if (!body || !Array.isArray(body.workflow_runs)) throw new Error("list runs: unexpected response shape");
+  const runs: RunInfo[] = body.workflow_runs
+    .map((r: any) => ({ id: r.id, status: r.status, conclusion: r.conclusion, created_at: r.created_at, event: r.event }))
+    .sort((a: RunInfo, b: RunInfo) => Date.parse(b.created_at) - Date.parse(a.created_at));
+
+  const fresh = new Set<number>();
+  const completedRecent = runs.filter((r) => r.status === "completed").slice(0, 4);
+  for (const r of completedRecent) {
+    let jobs: JobInfo[] | null = null;
+    if (rule.realRun === "ingest-jobs") {
+      const jr = await gh(fetchFn, c.token, `${base}/runs/${r.id}/jobs?per_page=30`);
+      if (!jr.ok) throw new Error(`list jobs failed: HTTP ${jr.status}`);
+      const jb: any = await jr.json();
+      if (!jb || !Array.isArray(jb.jobs)) throw new Error("list jobs: unexpected response shape");
+      jobs = jb.jobs.map((j: any) => ({ name: String(j.name), status: j.status, conclusion: j.conclusion }));
+    }
+    if (runCounts(rule, r, jobs)) fresh.add(r.id);
+  }
+
+  const decision = decideWorkflow(rule, runs, fresh, nowMs);
+  if (decision.action !== "dispatch") {
+    console.log(`[cron-fallback] ${rule.key}: no dispatch: ${decision.reason}`);
+    return { key: rule.key, workflow: rule.workflow, state, decision, dispatched: false };
+  }
+  const res = await gh(fetchFn, c.token, `${base}/workflows/${c.workflow}/dispatches`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ref: c.branch }),
+  });
+  if (res.status !== 204) {
+    // Not retried inside this tick; the next tick re-reads run state first.
+    throw new Error(`dispatch failed: HTTP ${res.status}`);
+  }
+  console.log(`[cron-fallback] ${rule.key}: dispatched ${rule.workflow} on ${c.branch}: ${decision.reason}`);
+  return { key: rule.key, workflow: rule.workflow, state, decision, dispatched: true };
+}
+
+/** Every covered workflow, one at a time. One workflow's failure never stops the others. */
+export async function checkAll(
+  env: Env,
+  fetchFn: Fetch = fetch,
+  nowMs: number = Date.now(),
+  rules: WorkflowRule[] = FALLBACK_WORKFLOWS
+): Promise<WorkflowOutcome[]> {
+  const outcomes: WorkflowOutcome[] = [];
+  for (const rule of rules) {
+    try {
+      outcomes.push(await checkWorkflow(rule, env, fetchFn, nowMs));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[cron-fallback] ${rule.key}: ${message}`);
+      outcomes.push({
+        key: rule.key,
+        workflow: rule.workflow,
+        state: "unknown",
+        decision: { key: rule.key, workflow: rule.workflow, action: "none", reason: `error: ${message}` },
+        dispatched: false,
+        error: message,
+      });
+    }
+  }
+  return outcomes;
+}
+
 export default {
   async scheduled(_event: unknown, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<void> {
     ctx.waitUntil(
-      checkAndDispatch(env).catch((err) => {
-        console.error("[ingest-ts-trigger] error:", err instanceof Error ? err.message : "unknown error");
+      checkAll(env).catch((err) => {
+        console.error("[cron-fallback] error:", err instanceof Error ? err.message : "unknown error");
       })
     );
   },
