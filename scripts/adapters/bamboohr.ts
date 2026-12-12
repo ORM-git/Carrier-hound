@@ -1,10 +1,11 @@
 import { SourceAdapter, FetchContext } from './types';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { NormalizedJob, SourceConfig } from '../types';
-import { politeFetchJson } from '../utils/polite-fetch';
+import { politeFetchJson, politeFetchText } from '../utils/polite-fetch';
 import {
   normalizeDate,
   cleanText,
+  stripHtml,
   cleanAndTruncateDescription,
   detectRemote,
   detectCategory,
@@ -48,6 +49,15 @@ interface BambooHRResponse {
 
 export class BambooHRAdapter implements SourceAdapter {
   readonly type = 'bamboohr';
+  /**
+   * The list carries no body: /careers/list returns jobOpeningName, location, department and dates, and
+   * no description field at all (checked on upike, 198 rows, 12 Dec 2026). The body exists only on the
+   * posting page, one request each, so it is fetched here - bounded, and only for postings whose body we
+   * do not already store. A posting with a stored body is never refetched, so a re-run continues.
+   */
+  readonly preloadsKnownJobs = true;
+  /** 50 at the polite 1 req/s is ~50s, inside the 60s default budget; the same constant smartrecruiters uses. */
+  maxDetailFetchesPerBoard: number = 50;
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
@@ -73,8 +83,41 @@ export class BambooHRAdapter implements SourceAdapter {
     const companyName = source.name.replace(/\s*\(BambooHR\)$/i, '').trim();
     const nowIso = new Date().toISOString();
 
-    return rawList
-      .filter((j) => j && (j.jobOpeningName || j.title) && (j.id || j.jobOpeningId))
+    const kept = rawList.filter((j) => j && (j.jobOpeningName || j.title) && (j.id || j.jobOpeningId));
+
+    // Bounded detail pass: stored bodies first, then the cap, then the deadline (60% of the budget, the
+    // same split smartrecruiters uses). Whatever is left is reported as detailBacklog, not as a failure.
+    const clock = ctx?.now ?? Date.now;
+    const startedAt = clock();
+    const budgetMs = Math.max(5_000, ctx?.timeoutMs ?? 60_000);
+    const detailDeadline = startedAt + budgetMs * 0.6;
+    const bodies = new Map<string, string>();
+    let detailFetches = 0;
+    let backlog = 0;
+    for (const j of kept) {
+      const jobId = String(j.id || j.jobOpeningId);
+      const stored = ctx?.knownJobs?.get(`${slug}-${jobId}`);
+      if (stored && stored.description && stored.description.trim().length > 0) {
+        bodies.set(jobId, stored.description);
+        continue;
+      }
+      if (detailFetches >= this.maxDetailFetchesPerBoard || clock() >= detailDeadline) {
+        backlog++;
+        continue;
+      }
+      detailFetches++;
+      try {
+        const html = await politeFetchText(`https://${slug}.bamboohr.com/careers/${jobId}`);
+        const body = cleanAndTruncateDescription(stripHtml(html), 1500);
+        if (body) bodies.set(jobId, body);
+        else backlog++;
+      } catch {
+        backlog++; // a failed detail leaves the posting in the backlog; it is never counted as fetched
+      }
+    }
+    if (ctx?.report) ctx.report.detailBacklog = backlog;
+
+    return kept
       .map((j): NormalizedJob => {
         const jobId = String(j.id || j.jobOpeningId);
         const title = cleanText(j.jobOpeningName || j.title || '');
@@ -101,7 +144,7 @@ export class BambooHRAdapter implements SourceAdapter {
           remote_eligibility: detectRemoteEligibility(location, remote),
           job_type: sourceEmploymentType(title, j.employmentStatusLabel),
           seniority: detectSeniority(title),
-          description: cleanAndTruncateDescription(j.description, 1500),
+          description: bodies.get(jobId) || cleanAndTruncateDescription(j.description, 1500),
           apply_url: applyUrl,
           source_url: `https://${slug}.bamboohr.com/careers`,
           category: source.category || detectCategory(title, [j.departmentLabel || '']),

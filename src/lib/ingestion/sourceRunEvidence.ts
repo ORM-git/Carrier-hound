@@ -27,7 +27,7 @@ export interface SourceRunEvidenceInput {
   /** Declare only with proof the source returns the whole board in one response. Default false. */
   singleResponseSource?: boolean;
   /** Adapter-reported page evidence (row 78). When present it replaces the aggregate single-page model. */
-  report?: { pages: PageAttempt[]; reportedTotal: number | null };
+  report?: { pages: PageAttempt[]; reportedTotal: number | null; detailBacklog?: number };
   /** A per-source or per-run cap stopped ingestion early. */
   capped?: boolean;
 }
@@ -49,6 +49,7 @@ export function buildSourceRunEvidence(input: SourceRunEvidenceInput): FetchEvid
     finishedAt: input.finishedAt,
     pages,
     reportedTotal: report ? report.reportedTotal : null,
+    ...(report && typeof report.detailBacklog === 'number' ? { detailBacklog: report.detailBacklog } : {}),
     capped: input.capped ?? false,
     mappedJobs: input.outcome.ok ? input.outcome.mapped : 0,
     singleResponseSource: input.singleResponseSource ?? false,

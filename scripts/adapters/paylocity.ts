@@ -1,7 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { cleanText, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { cleanText, stripHtml, cleanAndTruncateDescription, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 
 // Paylocity career pages (https://recruiting.paylocity.com/recruiting/jobs/All/{guid}) embed the board as
 // `window.pageData = {..., "Jobs": [...]}` in the server-rendered HTML. target = the tenant GUID. One GET per run. robots.txt is read from
@@ -57,6 +57,14 @@ export function parsePaylocityJobs(html: string): PaylocityJob[] | null {
 
 export class PaylocityAdapter implements SourceAdapter {
   readonly type = 'paylocity';
+  /**
+   * The embedded list carries a Description field that is an empty string on every row (checked on
+   * spatial-front, 85 rows, 12 Dec 2026); the body is on /recruiting/jobs/Details/{JobId}, one request
+   * each. Fetched here, bounded, and only for postings whose body we do not already store.
+   */
+  readonly preloadsKnownJobs = true;
+  /** 50 at the polite 1 req/s is ~50s, inside the 60s default budget; the same constant smartrecruiters uses. */
+  maxDetailFetchesPerBoard: number = 50;
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const guid = source.target.trim().toLowerCase();
@@ -68,6 +76,38 @@ export class PaylocityAdapter implements SourceAdapter {
 
     const companyName = source.name.trim();
     const nowIso = new Date().toISOString();
+
+    // Bounded detail pass: stored bodies first, then the cap, then the deadline (60% of the budget).
+    const clock = ctx?.now ?? Date.now;
+    const startedAt = clock();
+    const budgetMs = Math.max(5_000, ctx?.timeoutMs ?? 60_000);
+    const detailDeadline = startedAt + budgetMs * 0.6;
+    const bodies = new Map<string, string>();
+    let detailFetches = 0;
+    let backlog = 0;
+    for (const j of jobs) {
+      const jobId = String(j.JobId);
+      const stored = ctx?.knownJobs?.get(`${guid}-${jobId}`);
+      if (stored && stored.description && stored.description.trim().length > 0) {
+        bodies.set(jobId, stored.description);
+        continue;
+      }
+      if (detailFetches >= this.maxDetailFetchesPerBoard || clock() >= detailDeadline) {
+        backlog++;
+        continue;
+      }
+      detailFetches++;
+      try {
+        const page = await politeFetchText(`https://recruiting.paylocity.com/recruiting/jobs/Details/${jobId}`);
+        const body = cleanAndTruncateDescription(stripHtml(page || ''), 4000);
+        if (body) bodies.set(jobId, body);
+        else backlog++;
+      } catch {
+        backlog++;
+      }
+    }
+    if (ctx?.report) ctx.report.detailBacklog = backlog;
+
     return jobs.map((j) => {
       const title = cleanText(j.JobTitle || '');
       const l = j.JobLocation || {};
@@ -88,7 +128,7 @@ export class PaylocityAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: detectJobType(title, ''),
         seniority: detectSeniority(title),
-        description: '',
+        description: bodies.get(String(j.JobId)) || '',
         apply_url: url,
         source_url: url,
         salary_text: null,

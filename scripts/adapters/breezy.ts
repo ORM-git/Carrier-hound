@@ -1,9 +1,10 @@
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { SourceAdapter } from './types';
+import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
-import { politeFetchJson } from '../utils/polite-fetch';
+import { politeFetchJson, politeFetchText } from '../utils/polite-fetch';
 import {
   cleanText,
+  stripHtml,
   cleanAndTruncateDescription,
   detectRemote,
   detectCategory,
@@ -79,8 +80,17 @@ export function breezySalaryColumns(
 
 export class BreezyAdapter implements SourceAdapter {
   readonly type = 'breezy';
+  /**
+   * The list carries no body: /json returns company, department, id, location, name, published_date,
+   * salary, type and url, and no description field (checked on american-logistics-authority, 2,760 rows,
+   * 12 Dec 2026). The body is on /p/{friendly_id}, one request each, fetched here - bounded, and only for
+   * postings whose body we do not already store.
+   */
+  readonly preloadsKnownJobs = true;
+  /** 50 at the polite 1 req/s is ~50s, inside the 60s default budget; the same constant smartrecruiters uses. */
+  maxDetailFetchesPerBoard: number = 50;
 
-  async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
     const url = `https://${slug}.breezy.hr/json`;
     const data = await politeFetchJson<BreezyJob[]>(url);
@@ -92,8 +102,40 @@ export class BreezyAdapter implements SourceAdapter {
     const companyName = source.name.replace(/\s*\(Breezy\)$/i, '').trim();
     const nowIso = new Date().toISOString();
 
-    return data
-      .filter((j) => j && j.name && j.id)
+    const kept = data.filter((j) => j && j.name && j.id);
+
+    // Bounded detail pass: stored bodies first, then the cap, then the deadline (60% of the budget).
+    const clock = ctx?.now ?? Date.now;
+    const startedAt = clock();
+    const budgetMs = Math.max(5_000, ctx?.timeoutMs ?? 60_000);
+    const detailDeadline = startedAt + budgetMs * 0.6;
+    const bodies = new Map<string, string>();
+    let detailFetches = 0;
+    let backlog = 0;
+    for (const j of kept) {
+      const id = String(j.id);
+      const stored = ctx?.knownJobs?.get(`${slug}-${id}`);
+      if (stored && stored.description && stored.description.trim().length > 0) {
+        bodies.set(id, stored.description);
+        continue;
+      }
+      if (detailFetches >= this.maxDetailFetchesPerBoard || clock() >= detailDeadline) {
+        backlog++;
+        continue;
+      }
+      detailFetches++;
+      try {
+        const page = await politeFetchText(`https://${slug}.breezy.hr/p/${j.friendly_id || id}`);
+        const body = cleanAndTruncateDescription(stripHtml(page), 4000);
+        if (body) bodies.set(id, body);
+        else backlog++;
+      } catch {
+        backlog++;
+      }
+    }
+    if (ctx?.report) ctx.report.detailBacklog = backlog;
+
+    return kept
       .map((j): NormalizedJob => {
         const title = cleanText(j.name);
         const locParts = [
@@ -107,7 +149,7 @@ export class BreezyAdapter implements SourceAdapter {
             : cleanText(j.location?.name || 'Unspecified');
         const remote = Boolean(j.location?.is_remote) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type?.name ?? j.type?.id);
-        const description = cleanAndTruncateDescription(j.description, 4000);
+        const description = bodies.get(String(j.id)) || cleanAndTruncateDescription(j.description, 4000);
         // published_date is what the live feed actually sends (found 11 Dec 2026: 2,760 jobs on one board, 0 dated).
         const postedAt = normalizeDate(j.published_at || j.published_date || j.updated_at);
         const category = source.category || detectCategory(title, [j.department || '']);

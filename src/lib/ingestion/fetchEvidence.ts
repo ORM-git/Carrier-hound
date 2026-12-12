@@ -48,6 +48,8 @@ export function evaluateBoardCompleteness(input: CompletenessInput): Completenes
 }
 
 export interface FetchEvidenceInput extends CompletenessInput {
+  /** Postings still without a body after a bounded detail pass. Not part of completeness. */
+  detailBacklog?: number;
   source: string;
   board: string;
   pipeline: "ts" | "python";
@@ -67,6 +69,8 @@ export interface FetchEvidence {
   reportedTotal: number | null;
   mappedJobs: number;
   completeness: Completeness;
+  /** Present only when the adapter reported one: postings still without a body after its detail pass. */
+  detailBacklog?: number;
 }
 
 function iso(label: string, v: string): number {
@@ -92,5 +96,7 @@ export function buildFetchEvidence(input: FetchEvidenceInput): FetchEvidence {
     reportedTotal: input.reportedTotal,
     mappedJobs: input.mappedJobs,
     completeness: evaluateBoardCompleteness(input),
+    // Absent unless the adapter reported one, so nothing else in the pipeline has to know it exists.
+    ...(typeof input.detailBacklog === "number" ? { detailBacklog: input.detailBacklog } : {}),
   };
 }

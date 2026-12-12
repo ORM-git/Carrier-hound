@@ -9,6 +9,12 @@ export interface AdapterFetchReport {
   pages: { index: number; status: 'ok' | 'error' | 'rate_limited' | 'timeout'; httpStatus: number | null; jobsReturned: number }[];
   /** Total the provider reported for the whole board, or null when it reports none. */
   reportedTotal: number | null;
+  /**
+   * Postings this run still has no body for, after its bounded detail pass. Absent when an adapter does
+   * not do detail fetching. Deliberately separate from completeness: the LIST can be provably complete
+   * while the detail backlog is still being worked through, and the two must never be conflated.
+   */
+  detailBacklog?: number;
 }
 /** What we already hold for one posting, so an adapter can reuse a detail instead of refetching it. */
 export interface KnownJob {
