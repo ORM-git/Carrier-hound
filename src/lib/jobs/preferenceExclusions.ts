@@ -101,15 +101,53 @@ export const STAFFING_AGENCY_NAMES = [
 ];
 
 const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/** PostgREST imatch pattern for one agency name, word-bounded. Exported for tests. */
-export const staffingImatchPattern = (name: string): string => `\\y${escapeRegex(name)}\\y`;
-const STAFFING_AGENCY_REGEXES = STAFFING_AGENCY_NAMES.map((n) => new RegExp(`\\b${escapeRegex(n)}\\b`, "i"));
 
-/** JS mirror for tests/verification: true when the company name contains a listed agency name as whole words. */
+/**
+ * Words that may follow an agency name in a company's own legal or trading name ("Randstad India",
+ * "TEKsystems Global Services", "Hays plc"). A listed name followed by anything else is treated as a
+ * different company: "Huxley Bertram Engineering" is an engineering firm, not the agency Huxley.
+ */
+const AGENCY_CONTINUATIONS = new Set([
+  "inc", "incorporated", "ltd", "limited", "llc", "plc", "corp", "corporation", "co", "company",
+  "group", "global", "services", "service", "solutions", "international", "staffing", "recruitment",
+  "recruiting", "consulting", "consultants", "personnel", "resourcing", "resources", "talent",
+  "technologies", "technology", "systems", "partners", "search", "executive",
+  "india", "usa", "us", "uk", "canada", "australia", "ireland", "singapore", "emea", "americas", "apac",
+]);
+
+/** Normalised comparison form: lowercase, punctuation to spaces, collapsed, trimmed. */
+const normaliseCompany = (s: string): string =>
+  s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * True when the company's name IS a listed agency, or begins with one and continues only with a corporate
+ * suffix. A bare word match anywhere in the name is not enough: it hides real employers such as
+ * "Fort Hays Tech | North Central" (matched "hays") and "Huxley Bertram Engineering" (matched "huxley").
+ */
 export function isStaffingAgency(company: string | null | undefined): boolean {
   if (!company) return false;
-  return STAFFING_AGENCY_REGEXES.some((r) => r.test(company));
+  const norm = normaliseCompany(company);
+  if (!norm) return false;
+  for (const name of STAFFING_AGENCY_NAMES) {
+    const agency = normaliseCompany(name);
+    if (norm === agency) return true;
+    if (norm.startsWith(agency + " ")) {
+      const rest = norm.slice(agency.length + 1).split(" ")[0];
+      if (AGENCY_CONTINUATIONS.has(rest)) return true;
+    }
+  }
+  return false;
 }
+
+/**
+ * PostgREST imatch pattern for one agency name (imatch is a case-insensitive POSIX regex). Same rule as
+ * isStaffingAgency: the name must be the whole company or the start of it followed by a corporate suffix.
+ */
+export const staffingImatchPattern = (name: string): string => {
+  const agency = escapeRegex(normaliseCompany(name)).replace(/ /g, "[^a-z0-9]+");
+  const continuations = Array.from(AGENCY_CONTINUATIONS).join("|");
+  return `^${agency}([^a-z0-9]+(${continuations})([^a-z0-9]|$).*)?$`;
+};
 
 // --- PostgREST filter builder --------------------------------------------------------------------------------
 

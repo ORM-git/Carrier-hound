@@ -56,6 +56,13 @@ describe("isStaffingAgency", () => {
     expect(isStaffingAgency("Google")).toBe(false);
     expect(isStaffingAgency(null)).toBe(false);
     expect(isStaffingAgency("Manager")).toBe(false);
+    // Real employers whose names contain an agency word but are not that agency (measured 2026-12-11 in our own config).
+    expect(isStaffingAgency("Fort Hays Tech | North Central")).toBe(false);
+    expect(isStaffingAgency("Huxley Bertram Engineering Limited")).toBe(false);
+    expect(isStaffingAgency("Adecco Group")).toBe(true);
+    expect(isStaffingAgency("Randstad India")).toBe(true);
+    expect(isStaffingAgency("TEKsystems Global Services in India")).toBe(true);
+    expect(isStaffingAgency("Allegis Global Solutions")).toBe(true);
   });
   it("list has no empty entries", () => {
     expect(STAFFING_AGENCY_NAMES.every((n) => n.length >= 4)).toBe(true);
@@ -139,9 +146,12 @@ describe("applyPreferenceExclusions", () => {
     const { q, calls } = capture();
     applyPreferenceExclusions(q, { excludeStaffingAgencies: true });
     expect(calls.length).toBe(STAFFING_AGENCY_NAMES.length);
-    // QA2 r397: word-bounded imatch (regex ~*), not ilike substring, so "hays" does not hide "Haystack". Test edit disclosed.
     expect(calls.every((c) => c.m === "not" && c.args[0] === "company" && c.args[1] === "imatch")).toBe(true);
-    expect(calls.every((c) => typeof c.args[2] === "string" && (c.args[2] as string).startsWith("\\y") && (c.args[2] as string).endsWith("\\y"))).toBe(true);
+    // Behaviour changed deliberately on 2026-12-11: a word-bounded match anywhere in the name hid real employers
+    // ("Fort Hays Tech | North Central" on "hays", "Huxley Bertram Engineering" on "huxley"). The pattern now
+    // anchors the agency name at the start of the company name and allows only corporate continuations after it.
+    expect(calls.every((c) => typeof c.args[2] === "string" && (c.args[2] as string).startsWith("^"))).toBe(true);
+    expect(calls.every((c) => typeof c.args[2] === "string" && !(c.args[2] as string).includes("\\y"))).toBe(true);
   });
 
   it("no active exclusion leaves the query untouched", () => {
