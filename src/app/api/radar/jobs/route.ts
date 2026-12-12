@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { radarCityBucket } from "@/lib/geo/radarCityBucket";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 import { createErrorResponse } from "@/lib/api/errorResponse";
 import { reportErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
@@ -64,10 +65,12 @@ function getSupabaseAdmin() {
     process.env.NEXT_PUBLIC_SUPABASE_URL ||
     process.env.SUPABASE_URL ||
     "https://szakevhxhwpeskidvtfs.supabase.co";
+  // No anon fallback. The anon key cannot read public.jobs, so falling back to it made checkRequiredEnv pass on a
+  // key that cannot do the job: a missing service key then surfaced as a 503 on a request instead of a configuration
+  // error naming the variable. The gate has to be asked about the thing it actually needs.
   const serviceKey =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SERVICE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    process.env.SUPABASE_SERVICE_KEY;
 
   const missing = checkRequiredEnv(
     { NEXT_PUBLIC_SUPABASE_URL: supabaseUrl, SUPABASE_SERVICE_ROLE_KEY: serviceKey },
@@ -141,10 +144,14 @@ export async function GET(req: Request) {
 
       const category = (searchParams.get("category") || "").trim();
       if (category && category.toLowerCase() !== "all") {
-        const cleanCat = category.replace(/[%_(),"'`;\\$*]/g, " ").trim();
-        if (cleanCat) {
-          query = query.or(`category.ilike.%${cleanCat}%,title.ilike.%${cleanCat}%`);
-        }
+        // The same predicate the feed uses. A raw `category ilike %x%` ORed with a title substring is exactly the
+        // defect #1953 and #1964 removed from /api/jobs/search: it answers a chip with rows filed in another category
+        // ("Policy Design Lead, Health" answered healthcare because of the word "health"). jobFunctionOrExpression
+        // resolves the slug to its stored values and only falls back to title phrases for slugs that have none, so the
+        // drawer and the feed cannot disagree about what a chip means. No flag gate here: this route shipped today, so
+        // it has no legacy path of its own to migrate.
+        const expr = jobFunctionOrExpression(category);
+        if (expr) query = query.or(expr);
       }
 
       if (searchParams.get("remote") === "true") query = query.or(REMOTE_OR);

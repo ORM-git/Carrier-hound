@@ -45,7 +45,13 @@ vi.mock("@supabase/supabase-js", () => ({
 }));
 
 vi.mock("@/lib/monitoring/tracing", () => ({ withRouteSpan: (_n: string, _r: any, fn: any) => fn() }));
-vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
+// The route imports reportErrorToSentry; the old mock exported a different name, so the error path would have thrown
+// inside its own catch. Pinned here because the service-key case is the first test that reaches it.
+const sentry = vi.hoisted(() => ({ reported: [] as unknown[] }));
+vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({
+  reportErrorToSentry: (err: unknown) => { sentry.reported.push(err); },
+  reportRequestErrorToSentry: vi.fn(),
+}));
 vi.mock("@/lib/billing/serverEntitlement", () => ({
   getServerEntitlement: async () => ({ isPro: h.isPro }),
 }));
@@ -94,6 +100,21 @@ beforeEach(() => {
   h.user = { id: "user-1" };
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "service-key";
+});
+
+describe("the service key is required, not assumed", () => {
+  it("names SUPABASE_SERVICE_ROLE_KEY instead of falling back to the anon key", async () => {
+    sentry.reported.length = 0;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.SUPABASE_SERVICE_KEY;
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key-that-cannot-read-jobs";
+    const res = await call("city=sf-bay");
+    expect(res.status).toBe(503);
+    // The anon key cannot read public.jobs, so the old fallback let checkRequiredEnv pass on a key that could not do
+    // the job and the failure arrived later as a permission error. The error now names the variable that is missing.
+    const reported = sentry.reported.map((e: any) => String(e?.message ?? e)).join(" | ");
+    expect(reported).toContain("SUPABASE_SERVICE_ROLE_KEY");
+  });
 });
 
 describe("radar city bucket", () => {
@@ -161,11 +182,29 @@ describe("GET /api/radar/jobs", () => {
   it("carries the drawer's filters as one predicate each", async () => {
     await call("city=sf-bay&country=us&category=software&remote=true&internship=true&verified=true");
     const all = h.ors.join(" | ");
-    expect(all).toContain("category.ilike.%software%");
+    // The chip is the stored category, the same predicate the feed uses. It used to be `category.ilike.%software%`
+    // ORed with a title substring, which is the defect #1953 and #1964 removed from the feed.
+    expect(all).toContain("category.in.(software");
+    expect(all).not.toContain("title.ilike.%software%");
     expect(all).toContain("remote_scope.eq.worldwide");
     expect(all).toContain("job_type.eq.internship");
     expect(h.eqs).toContainEqual(["country_code", "US"]);
     expect(h.eqs).toContainEqual(["verified", true]);
+  });
+
+  it("answers a chip with its stored category, never with a title substring", async () => {
+    await call("city=sf-bay&category=healthcare");
+    const all = h.ors.join(" | ");
+    expect(all).toContain("category.in.(healthcare");
+    // The word "health" is what made "Policy Design Lead, Health" answer the healthcare chip on the feed.
+    expect(all).not.toContain("title.ilike.%health%");
+  });
+
+  it("keeps a chip that has no stored value populated by phrase, exactly as the feed does", async () => {
+    await call("city=sf-bay&category=cyber-security");
+    const all = h.ors.join(" | ");
+    expect(all).toContain("title.ilike.%security%");
+    expect(all).not.toContain("category.ilike.%cyber-security%");
   });
 
   it("refuses an unknown city without touching the database", async () => {
