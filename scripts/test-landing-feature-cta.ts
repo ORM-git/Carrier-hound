@@ -32,13 +32,26 @@ async function runTests() {
   for (const label of ["Explore jobs", "Find my matches"]) {
     assert.ok(page.includes(label), `demo CTA missing: ${label}`);
   }
-  assert.strictEqual((page.match(/className="btn btn-ghost d-cta"/g) || []).length, 2, "exactly 2 demo CTAs (city-map demo removed by owner 4 Dec)");
+  // Assert the labels, not a count. A count cannot tell an approved CTA from a regression: this assertion said
+  // "exactly 2" until the founder's own three copy/CTA change (ef302ebd) added "View Job Radar", and it then read
+  // as a broken test rather than as a documented page. The labels are what the page is supposed to say.
+  const ctaLabels = [...page.matchAll(/className="btn btn-ghost d-cta"[^>]*>([^<]*)/g)]
+    .map((m) => m[1].replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  assert.deepStrictEqual(
+    [...new Set(ctaLabels)].sort(),
+    ["Explore jobs", "Find my matches", "View Job Radar"],
+    `demo CTA labels changed (found: ${JSON.stringify(ctaLabels)})`,
+  );
   console.log("  -> [PASS-LOCAL] Demo CTAs verified.");
 
   console.log("\nTest 2: CTA targets (placeholder hrefs wired to real routes)...");
   assert.ok(page.includes("VIEW_JOBS_AUTH_HREF"), "View Jobs / Explore jobs CTAs must use VIEW_JOBS_AUTH_HREF");
   assert.ok(page.includes('href="/signup"'), "match CTAs must route to /signup (current landing behavior)");
-  assert.ok(page.includes("See my Ideal Match"), "bottom CTA 'See my Ideal Match' present");
+  // "See my Ideal Match" was replaced by "View Job Radar" -> /pricing in the founder's copy change ef302ebd
+  // (11 Dec). Asserting the removed label was the second half of the same rot as the count above.
+  assert.ok(!page.includes("See my Ideal Match"), "the replaced 'See my Ideal Match' CTA must not come back silently");
+  assert.ok(/className="btn btn-ghost d-cta" href="\/pricing">View Job Radar/.test(page), "View Job Radar routes to /pricing");
   assert.ok(page.includes("Free preview"), "bottom CTA section 'Free preview' present");
   console.log("  -> [PASS-LOCAL] CTA wiring verified.");
 
