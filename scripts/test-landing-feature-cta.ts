@@ -38,7 +38,11 @@ async function runTests() {
   console.log("\nTest 2: CTA targets (placeholder hrefs wired to real routes)...");
   assert.ok(page.includes("VIEW_JOBS_AUTH_HREF"), "View Jobs / Explore jobs CTAs must use VIEW_JOBS_AUTH_HREF");
   assert.ok(page.includes('href="/signup"'), "match CTAs must route to /signup (current landing behavior)");
-  assert.ok(page.includes("See my Ideal Match"), "bottom CTA 'See my Ideal Match' present");
+  // Owner 10 Dec: the free-preview screen keeps one call to action. The second button ("See my Ideal Match")
+  // was removed from that screen, not hidden for mobile only, so this pins its absence as well as the
+  // surviving button. The /signup route itself is untouched and is still reached from the header, the footer
+  // and the other match CTAs, which the assertion above covers.
+  assert.ok(!page.includes("See my Ideal Match"), "free-preview CTA 'See my Ideal Match' must be gone");
   assert.ok(page.includes("Free preview"), "bottom CTA section 'Free preview' present");
   console.log("  -> [PASS-LOCAL] CTA wiring verified.");
 
