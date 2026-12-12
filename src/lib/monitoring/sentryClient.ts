@@ -179,11 +179,44 @@ export function captureWithSentry(error: unknown, requestId?: string): void {
  * Called from the client entry (sentry.client.config.ts) so the SDK is fetched
  * once the page is usable rather than during the first load.
  */
+/**
+ * Arms a one-shot idle callback and returns the function that cancels it, so the
+ * acquisition and its cleanup live in one scope.
+ */
+function armIdle(cb: () => void, timeoutMs: number): () => void {
+  const w = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  const handle = w.requestIdleCallback!(cb, { timeout: timeoutMs });
+  return () => {
+    if (typeof w.cancelIdleCallback === "function") w.cancelIdleCallback(handle);
+  };
+}
+
+/** Same for the timer fallback, used when requestIdleCallback is unavailable. */
+function armTimeout(cb: () => void, ms: number): () => void {
+  const handle = window.setTimeout(cb, ms);
+  return () => {
+    window.clearTimeout(handle);
+  };
+}
+
+/**
+ * Called from the client entry (sentry.client.config.ts) so the SDK is fetched
+ * once the page is usable rather than during the first load.
+ */
 export function scheduleSentryClientLoad(): void {
   if (typeof window === "undefined" || scheduled) return;
   scheduled = true;
 
-  const start = () => {
+  // Whichever trigger fires first cancels the other, so the deferred load never
+  // leaves a timer or an idle callback alive once the SDK has been requested.
+  let cancelPending: () => void = () => {};
+
+  const fire = () => {
+    cancelPending();
+    cancelPending = () => {};
     void loadSentryClient();
   };
 
@@ -191,19 +224,16 @@ export function scheduleSentryClientLoad(): void {
     window.removeEventListener("pointerdown", onInteraction);
     window.removeEventListener("keydown", onInteraction);
     window.removeEventListener("scroll", onInteraction);
-    start();
+    fire();
   };
 
   window.addEventListener("pointerdown", onInteraction, { once: true, passive: true });
   window.addEventListener("keydown", onInteraction, { once: true, passive: true });
   window.addEventListener("scroll", onInteraction, { once: true, passive: true });
 
-  const w = window as Window & {
-    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-  };
-  if (typeof w.requestIdleCallback === "function") {
-    w.requestIdleCallback(() => start(), { timeout: IDLE_TIMEOUT_MS });
-  } else {
-    window.setTimeout(start, FALLBACK_DELAY_MS);
-  }
+  const w = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number };
+  cancelPending =
+    typeof w.requestIdleCallback === "function"
+      ? armIdle(fire, IDLE_TIMEOUT_MS)
+      : armTimeout(fire, FALLBACK_DELAY_MS);
 }
