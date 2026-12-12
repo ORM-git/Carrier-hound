@@ -42,7 +42,10 @@ import { detectRoleCategory } from "../src/lib/jobs/highVolumeEnrichment";
 
 dotenv.config({ path: ".env.local" });
 
-const BATCH = 500;
+// Read batch, and therefore the granularity of the grouped write. 500 gave about eighteen (category, role_category)
+// groups per batch, so the round trips were still the cost: wave 2 moved 1,733 rows in 105 seconds. A larger batch
+// collapses those groups into fewer, bigger updates - the classifier's own read rate is about 770 rows a second.
+const BATCH = 4000;
 
 const args = process.argv.slice(2);
 const APPLY = args.includes("--apply");
