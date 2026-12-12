@@ -571,6 +571,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     let ftsDisabled = false;
     let relatedAppended = false;
+    // The salary predicate is attached inside buildSearchQuery below. The same condition is evaluated here, before any
+    // query is built, because the existence probe has to know whether this request carries a salary filter at all.
+    const salaryFilterApplied = Boolean(
+      salaryMinParam && hasServiceKey && !isNaN(parseInt(salaryMinParam, 10)) && parseInt(salaryMinParam, 10) > 0
+    );
     // Which of the four query shapes below actually ran. Only read by the ?diag=1 line further down, which exists so a
     // feed anomaly can be pinned from one load instead of from guesswork.
     let queryShape = "unset";
@@ -582,7 +587,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       activeLimit?: number,
       selectOverride?: string,
       titleOnlyOr?: string,
-      postedAfter?: string | null
+      postedAfter?: string | null,
+      salaryProbe = false
     ) => {
       const relationRpc = excludedSkillKeys.length > 0 || industryActive;
       let query = (excludedSkillKeys.length
@@ -834,7 +840,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     }
     const winFrom = activeFrom !== undefined ? activeFrom : from;
 
-    if (isMultiWord) {
+    if (salaryProbe) {
+      // Existence probe (see salaryProbeEmpty below): one row, ordered by the filtered column so jobs_salary_min_idx is the
+      // driving path. It answers "can this filter match anything at all" without the page's ORDER BY posted_at, which no
+      // index can serve together with a salary range.
+      queryShape = "salary-probe";
+      query = query.order("salary_min", { ascending: true }).limit(1);
+    } else if (isMultiWord) {
       queryShape = "multi-word-limit-200";
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).limit(200);
     } else if (winCursor) {
@@ -907,6 +919,24 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       tier: userId ? (isPro && hasServiceKey ? "pro" : "free") : null,
       eligibilityActive: isEligibilityFilterActive,
     });
+    // A salary predicate that matches no row can never fill an ordered LIMIT. The page query walks the feed order and the
+    // LIMIT only stops early when rows pass, so with nothing to pass it runs to the 15s statement timeout, and the timeout
+    // ladder then re-runs it (46.7s measured live on ?salary_min=1000000, four builds in a row). One existence probe answers
+    // the same question from jobs_salary_min_idx in milliseconds. Only a clean "nothing matches" short-circuits: a probe that
+    // errors falls through to the normal path, so a real failure still reports as a failure and never as an empty page.
+    let salaryProbeEmpty = false;
+    if (salaryFilterApplied && !isMultiWord && !rowsCache.hit && sessionServed === null) {
+      try {
+        let probeQuery: any = buildSearchQuery(null, null, 0, 1, "id", undefined, undefined, true);
+        if (typeof probeQuery?.abortSignal === "function") probeQuery = probeQuery.abortSignal(AbortSignal.timeout(2500));
+        const probeResult: any = await probeQuery;
+        if (!probeResult?.error && Array.isArray(probeResult?.data)) salaryProbeEmpty = probeResult.data.length === 0;
+      } catch {
+        salaryProbeEmpty = false;
+      }
+      if (salaryProbeEmpty) log.info("salary filter matched nothing; answering the empty page without the ordered query");
+    }
+
     if (sessionServed !== null) {
       // served above; totalCount stays 0 so the client keeps page 1's total (it ignores a 0 total on later pages)
     } else if (rowsCache.hit) {
@@ -914,7 +944,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       ({ hasNextPage, nextCursor, approximateTotalCount } = rowsCache.hit);
       if (feedNoCount) approximateTotalCount = null;
       totalCountScope = rowsCache.hit.totalCountScope as typeof totalCountScope;
-    } else if (isEligibilityFilterActive && !isMultiWord) {
+    } else if (isEligibilityFilterActive && !isMultiWord && !salaryProbeEmpty) {
       // (1) Search windowed fetching: keep fetching windows until pageSize eligible rows or a 5-window cap
       let accumulatedEligible: any[] = [];
       let totalFilteredOut = 0;
@@ -1088,7 +1118,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         if (rowResult.error) return rowResult;
         return { ...rowResult, data: orderSurvivors(ids, (rowResult.data || []) as any[]), count: idResult.count };
       };
-      let queryResult = await fetchPageRows(initialCountMode);
+      let queryResult: any = salaryProbeEmpty
+        ? { data: [], count: null, error: null }
+        : await fetchPageRows(initialCountMode);
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
         log.warn("search_vector FTS unavailable; falling back to substring matching");
         ftsDisabled = true;
