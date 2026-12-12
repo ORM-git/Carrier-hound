@@ -2,6 +2,13 @@
 -- Columns mirror supabase/schema.sql public.jobs plus later additive columns the routes select; the view is the
 -- current public.jobs_public definition (supabase/schema.generated.sql).
 
+-- A recorded fixture must not depend on where it was recorded. PostgREST renders a timestamptz in the
+-- database session's time zone, so the same seed row came back as 2026-11-24T13:30:00+05:30 on a machine
+-- in IST and as 2026-11-24T08:00:00+00:00 on the UTC CI runner: the same instant, two different strings,
+-- and a re-record therefore always produced a diff that was not a change. Pin the zone for every session.
+ALTER DATABASE postgres SET timezone TO 'UTC';
+SET timezone TO 'UTC';
+
 CREATE ROLE anon NOLOGIN;
 CREATE ROLE authenticated NOLOGIN;
 CREATE ROLE service_role NOLOGIN BYPASSRLS;
