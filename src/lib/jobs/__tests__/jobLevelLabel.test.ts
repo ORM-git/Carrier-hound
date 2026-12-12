@@ -1,4 +1,5 @@
-import { readFileSync } from "fs";
+import { readFileSync, readdirSync, statSync } from "fs";
+import path from "path";
 import { describe, expect, it } from "vitest";
 import { inferJobLevel } from "@/lib/jobs/jobLevel";
 
@@ -30,11 +31,41 @@ describe("inferJobLevel: one label for the card and the detail", () => {
 describe("there is only one copy", () => {
   const read = (p: string) => readFileSync(p, "utf8");
 
-  it("neither surface defines its own inferJobLevel", () => {
+  // A definition in any syntax, not just `function inferJobLevel(...)`: the first version of this guard only matched
+  // the declaration form in the two surfaces, so a `const inferJobLevel = (t) => ...` in the detail, or a copy in any
+  // other file, passed it. Both of those are the regression it exists to stop, so the scan is repo-wide and matches
+  // every way a local copy can be written.
+  const DEFINITIONS = [
+    /function\s+inferJobLevel\s*\(/,
+    /\b(?:const|let|var)\s+inferJobLevel\s*[:=]/,
+    /\binferJobLevel\s*=\s*(?:\(|function\b)/,
+  ];
+
+  function sourceFiles(dir: string, out: string[] = []): string[] {
+    for (const name of readdirSync(dir)) {
+      const p = path.join(dir, name);
+      if (statSync(p).isDirectory()) {
+        if (name !== "__tests__" && name !== "node_modules") sourceFiles(p, out);
+      } else if (/\.tsx?$/.test(name)) out.push(p);
+    }
+    return out;
+  }
+
+  it("the two surfaces import it and define nothing of their own", () => {
     for (const path of ["src/app/jobs/page.tsx", "src/components/jobs/JobDetailView.tsx"]) {
       const src = read(path);
-      expect(src).not.toMatch(/function\s+inferJobLevel\s*\(/);
       expect(src).toContain('from "@/lib/jobs/jobLevel"');
+      expect(DEFINITIONS.some((r) => r.test(src))).toBe(false);
     }
+  });
+
+  it("no other file in src defines inferJobLevel either", () => {
+    const offenders = sourceFiles("src")
+      .filter((p) => p !== path.join("src", "lib", "jobs", "jobLevel.ts"))
+      .filter((p) => {
+        const src = read(p);
+        return DEFINITIONS.some((r) => r.test(src));
+      });
+    expect(offenders).toEqual([]);
   });
 });
