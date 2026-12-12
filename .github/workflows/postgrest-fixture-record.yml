@@ -53,9 +53,15 @@ jobs:
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: postgres
+          # Pin the server and the client to UTC. Without this the recording inherits the host's timezone:
+          # the committed fixture was recorded on a machine at +05:30, so a container at UTC renders the same
+          # instants as +00:00 and every entry with a timestamp column shows a false body diff on re-record.
+          TZ: UTC
+          PGTZ: UTC
         ports:
           - 54329:5432
         options: >-
+          -c timezone=UTC
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
@@ -88,6 +94,9 @@ jobs:
       - name: Load the fixture schema and its seeded rows
         run: |
           set -euo pipefail
+          # The database default, not just this session: PostgREST opens its own connections, and a
+          # recording made through them must render timestamps the same way this psql does.
+          psql "postgres://postgres@127.0.0.1:54329/postgres" -v ON_ERROR_STOP=1 -c "alter database postgres set timezone to 'UTC';"
           psql "postgres://postgres@127.0.0.1:54329/postgres" \
             -v ON_ERROR_STOP=1 \
             -f "$FIXTURE_DIR/schema.sql"
