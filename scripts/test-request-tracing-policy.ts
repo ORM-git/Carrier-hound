@@ -20,6 +20,9 @@ import { readFileSync } from "node:fs";
 
 const middleware = readFileSync("src/middleware.ts", "utf8");
 const reporter = readFileSync("src/lib/monitoring/sentryErrorReporter.ts", "utf8");
+// The SDK is loaded lazily (12 Dec), so the tagging itself lives behind the client seam; the reporter is
+// still what decides the id is well-formed and hands it over.
+const sentryClient = readFileSync("src/lib/monitoring/sentryClient.ts", "utf8");
 const stats = readFileSync("src/app/api/stats/route.ts", "utf8");
 
 let passed = 0;
@@ -39,8 +42,9 @@ t("id echoed on the response", middleware.includes('response.headers.set(REQUEST
 // 2. Reporter tagging.
 t("reporter accepts an optional requestId", reporter.includes("ReportErrorOptions"));
 t("reporter validates the id with the same pattern", reporter.includes("REQUEST_ID_PATTERN"));
-t("reporter tags the Sentry scope as request_id", reporter.includes('setTag("request_id"'));
-t("tagging goes through Sentry.withScope", reporter.includes("Sentry.withScope"));
+t("reporter hands the id to the capture seam", reporter.includes("captureSentryError("));
+t("the capture seam tags the Sentry scope as request_id", sentryClient.includes('setTag("request_id"'));
+t("tagging goes through withScope", sentryClient.includes(".withScope("));
 t("reporter stays fail-open (catch swallows dispatch failures)", /catch\s*\{\s*\/\/ Safe no-op/.test(reporter));
 
 // 3. Request-scoped helper.

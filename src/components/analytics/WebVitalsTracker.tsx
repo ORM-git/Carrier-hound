@@ -5,6 +5,12 @@ import { usePathname } from "next/navigation";
 import { useReportWebVitals } from "next/web-vitals";
 import { COOKIE_CONSENT_EVENT } from "@/components/CookieNotice";
 import { readCookieConsent } from "@/lib/analytics/cookieConsent";
+import {
+  FEED_PAINT_FALLBACK_MS,
+  FIRST_FEED_CARD_EVENT,
+  isFeedRoute,
+  isFirstFeedCardPainted,
+} from "@/lib/analytics/feedPaint";
 
 /**
  * Supported Core Web Vitals and key page performance metrics.
@@ -118,10 +124,12 @@ export default function WebVitalsTracker() {
     pathnameRef.current = pathname;
   }, [pathname]);
 
-  // Listen for consent grant to flush any metrics captured before consent
+  // Flush queued metrics when consent arrives, or when the feed's first card paints - whichever
+  // comes last. A metric captured before either is held, never sent early (see feedPaint.ts).
   useEffect(() => {
-    const onConsentUpdated = () => {
+    const flushPending = () => {
       if (!hasCookieConsent()) return;
+      if (isFeedRoute(pathnameRef.current) && !isFirstFeedCardPainted()) return;
       if (pendingQueue.current.length > 0) {
         const queue = [...pendingQueue.current];
         pendingQueue.current = [];
@@ -131,17 +139,26 @@ export default function WebVitalsTracker() {
       }
     };
 
+    let fallback: ReturnType<typeof setTimeout> | null = null;
+
     if (typeof window !== "undefined") {
       // Flush if consent is already active on mount
       if (hasCookieConsent() && pendingQueue.current.length > 0) {
-        onConsentUpdated();
+        flushPending();
       }
-      window.addEventListener(COOKIE_CONSENT_EVENT, onConsentUpdated);
+      window.addEventListener(COOKIE_CONSENT_EVENT, flushPending);
+      window.addEventListener(FIRST_FEED_CARD_EVENT, flushPending);
+      // A feed page that never paints a card (empty results, an error) still reports its vitals.
+      if (isFeedRoute(pathnameRef.current) && !isFirstFeedCardPainted()) {
+        fallback = setTimeout(flushPending, FEED_PAINT_FALLBACK_MS);
+      }
     }
 
     return () => {
       if (typeof window !== "undefined") {
-        window.removeEventListener(COOKIE_CONSENT_EVENT, onConsentUpdated);
+        window.removeEventListener(COOKIE_CONSENT_EVENT, flushPending);
+        window.removeEventListener(FIRST_FEED_CARD_EVENT, flushPending);
+        if (fallback !== null) clearTimeout(fallback);
       }
     };
   }, []);
@@ -168,6 +185,15 @@ export default function WebVitalsTracker() {
 
       // Strictly gate dispatch behind cookie consent: no events before consent
       if (!hasCookieConsent()) {
+        if (pendingQueue.current.length < 25) {
+          pendingQueue.current.push(payload);
+        }
+        return;
+      }
+
+      // Then the feed gate: on /jobs a metric waits for the first card, so the beacon does not
+      // compete with the requests that put cards on screen.
+      if (isFeedRoute(pathnameRef.current) && !isFirstFeedCardPainted()) {
         if (pendingQueue.current.length < 25) {
           pendingQueue.current.push(payload);
         }

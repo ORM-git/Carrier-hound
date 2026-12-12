@@ -6,6 +6,12 @@ import { COOKIE_CONSENT_EVENT } from "@/components/CookieNotice";
 import { readCookieConsent } from "@/lib/analytics/cookieConsent";
 import { captureAttribution } from "@/lib/analytics/utm";
 import { readClientSession } from "@/lib/analytics/trackAuth";
+import {
+  FEED_PAINT_FALLBACK_MS,
+  FIRST_FEED_CARD_EVENT,
+  isFeedRoute,
+  isFirstFeedCardPainted,
+} from "@/lib/analytics/feedPaint";
 
 /**
  * Lightweight, non-blocking, fire-and-forget page view tracker.
@@ -76,8 +82,10 @@ export default function PageViewTracker() {
     let cancelled = false;
     let idleId: number | null = null;
     let fallbackTimeout: ReturnType<typeof setTimeout> | null = null;
+    let gateTimeout: ReturnType<typeof setTimeout> | null = null;
 
-    if (typeof window !== "undefined") {
+    const scheduleTrack = () => {
+      if (cancelled) return;
       if ("requestIdleCallback" in window) {
         idleId = (window as any).requestIdleCallback(() => {
           if (!cancelled) track();
@@ -86,6 +94,18 @@ export default function PageViewTracker() {
         fallbackTimeout = setTimeout(() => {
           if (!cancelled) track();
         }, 100);
+      }
+    };
+    const onFirstCard = () => scheduleTrack();
+
+    // On the feed the page view waits for the first card to paint instead of competing with the
+    // requests that produce it (see lib/analytics/feedPaint.ts). Everywhere else it is unchanged.
+    if (typeof window !== "undefined") {
+      if (isFeedRoute(pathname) && !isFirstFeedCardPainted()) {
+        window.addEventListener(FIRST_FEED_CARD_EVENT, onFirstCard);
+        gateTimeout = setTimeout(onFirstCard, FEED_PAINT_FALLBACK_MS);
+      } else {
+        scheduleTrack();
       }
     }
 
@@ -100,6 +120,10 @@ export default function PageViewTracker() {
 
     return () => {
       cancelled = true;
+      if (typeof window !== "undefined") {
+        window.removeEventListener(FIRST_FEED_CARD_EVENT, onFirstCard);
+      }
+      if (gateTimeout !== null) clearTimeout(gateTimeout);
       if (idleId !== null && typeof window !== "undefined" && "cancelIdleCallback" in window) {
         (window as any).cancelIdleCallback(idleId);
       }
