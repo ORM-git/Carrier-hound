@@ -6,7 +6,7 @@ import { radarCityBucket } from "@/lib/geo/radarCityBucket";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 import { createErrorResponse } from "@/lib/api/errorResponse";
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { createLogger } from "@/lib/observability/logger";
 
@@ -200,7 +200,8 @@ export async function GET(req: Request) {
         jobs,
       });
     } catch (err: any) {
-      reportRequestErrorToSentry(req, err);
+      // main exports reportErrorToSentry(error, { requestId }); the request-id wrapper is gone.
+      reportErrorToSentry(err, { requestId: req?.headers.get("x-request-id") ?? undefined });
       log.error("radar city jobs failed", { error: err?.message || String(err) });
       return createErrorResponse(503, "Radar city jobs are temporarily unavailable");
     }
