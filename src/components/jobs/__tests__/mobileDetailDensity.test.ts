@@ -11,13 +11,14 @@ const facts = detail.slice(detail.indexOf('data-testid="mobile-job-facts"'), det
 describe("mobile detail density", () => {
   it("the fact list is mobile-only, one icon row per fact, with location and salary rows (blurred placeholders for non-Pro)", () => {
     expect(detail).toContain('<ul data-testid="mobile-job-facts" aria-label="Job details" className="md:hidden');
-    for (const fact of ["job.location", "detailWorkModel", "{formatJobType(job.type)}", "{jobLevel}", "{expText}", "job.salary", "Not disclosed"]) {
+    // One source per fact (owner, 12 Dec): the detail reads the same jobFacts call the card does.
+    for (const fact of ["{facts.location}", "{facts.jobType}", "{facts.workModel}", "{facts.level}", "{facts.experience}", "{facts.salary}"]) {
       expect(facts).toContain(fact);
     }
     for (const locked of ['aria-label="Location locked"', 'aria-label="Salary locked"']) {
       expect(facts).toContain(locked);
     }
-    expect(detail).toContain("const detailWorkModel = workModelDetailLabel(job)");
+    expect(detail).toContain("const facts = jobFacts(job);");
     expect(detail).toContain('data-testid="mobile-job-salary"');
   });
 

@@ -45,7 +45,7 @@ import { phCapture } from "@/lib/analytics/posthog";
 
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { computeFitDiagnostics, FitDiagnosticsResult, compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
-import { jobMatchScore } from "@/lib/matcher/displayScore";
+import { cardMatchScore } from "@/lib/matcher/displayScore";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
 // Rows 12/43 (default OFF): a card row replaced by a newer detail revision records the stale revision it superseded. No screen change.
 const SCORE_REVISION_CHECK_ENABLED = process.env.NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED === "true";
@@ -162,14 +162,6 @@ function trackedAppToLiveJob(app: TrackedApplication, fullJob?: LiveJob): LiveJo
   };
 }
 
-function inferJobLevel(title: string): string {
-  const t = (title || "").toLowerCase();
-  if (t.includes("staff") || t.includes("principal") || t.includes("lead")) return "Staff / Lead";
-  if (t.includes("senior") || t.includes("sr.")) return "Senior Level";
-  if (t.includes("junior") || t.includes("entry") || t.includes("associate")) return "Entry Level";
-  return "";
-}
-
 function isPostedUnder24Hours(dateStr?: string): boolean {
   if (!dateStr) return false;
   const s = dateStr.trim().toLowerCase();
@@ -246,11 +238,15 @@ function getCompanyTagPills(category?: string | null): string[] {
 // Card score: the same displayMatchScore contract as the detail header and Match Insights.
 /**
  * The card's gates live in jobMatchScore (src/lib/matcher/displayScore.ts), shared with the tracker badge so the two
- * surfaces cannot print different numbers for the same job. The card is the surface that may compute a local fit
- * fallback, because it holds the full row; that is the only difference, and it is the flag below.
+ * surfaces cannot print different numbers for the same job.
+ *
+ * Owner decision, 12 Dec: the card prints only a server score. It used to fall back to a browser-computed fit estimate
+ * when a row carried none, which is a different formula from the one the feed is ordered by, so a card could print a
+ * number the sort never used and sit below a lower-scored one. No number is the honest answer there, and it is also the
+ * prompt a signed-in user without a resume needs. The detail view keeps its fallback.
  */
 function getJobMatchScore(job: LiveJob, candidate: CandidateProfile | null, isPro: boolean, signedIn = true): number | null {
-  return jobMatchScore(job, candidate, isPro, signedIn, { allowLocalFit: true });
+  return cardMatchScore(job, candidate, isPro, signedIn);
 }
 
 function getJobDiagnostics(job: LiveJob, candidate: CandidateProfile | null): FitDiagnosticsResult | null {
@@ -264,30 +260,6 @@ function getJobDiagnostics(job: LiveJob, candidate: CandidateProfile | null): Fi
   }
   return null;
 }
-
-function parseJobLocation(locationStr?: string | null): { primary: string; extraCount: number; all: string[] } {
-  if (!locationStr || !locationStr.trim()) {
-    return { primary: "Location unlisted", extraCount: 0, all: [] };
-  }
-  const raw = locationStr.trim();
-  let parts: string[] = [];
-  if (raw.includes(";")) {
-    parts = raw.split(";").map((p) => p.trim()).filter(Boolean);
-  } else if (raw.includes(" | ")) {
-    parts = raw.split(" | ").map((p) => p.trim()).filter(Boolean);
-  } else if (raw.includes(" / ")) {
-    parts = raw.split(" / ").map((p) => p.trim()).filter(Boolean);
-  } else {
-    parts = [raw];
-  }
-
-  return {
-    primary: parts[0] || raw,
-    extraCount: Math.max(0, parts.length - 1),
-    all: parts,
-  };
-}
-
 
 /** The first laid-out job card still on screen and its viewport offset, or null when none is. */
 function readScrollAnchor(): { id: string; top: number } | null {
@@ -3067,8 +3039,6 @@ function JobsPageInner() {
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
-                        const locInfo = parseJobLocation(job.location);
-                        const jobLevel = inferJobLevel(job.title);
                         const formattedJobType = formatJobType(job.type);
 
                         return (
@@ -3105,9 +3075,6 @@ function JobsPageInner() {
                               isRecent={isRecent}
                               postedRelative={postedRelative}
                               companyPills={companyPills}
-                              locInfo={locInfo}
-                              jobLevel={jobLevel}
-                              formattedJobType={formattedJobType}
                               getTagColorClass={getTagColorClass}
                               formatRelativeTime={arrivalAgeLabel}
                               handleHideJob={handleHideJob}

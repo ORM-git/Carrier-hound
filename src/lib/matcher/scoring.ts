@@ -775,6 +775,18 @@ export function clampMatchScore(score: number): number {
  * wire/display score (sharedDisplayScore, the free card score, the browser fit fallback). A score already remapped goes
  * through clampMatchScore only. Two decimals are kept so ordering by this value matches ordering by raw; display rounds.
  */
+/**
+ * The ring, and why it does not equal the average of the tiles beside it.
+ *
+ * The tiles are each part as a whole percentage of its OWN maximum (role 40, location 30, level 20, job type 10,
+ * recency 5). The ring is the weighted sum of those parts on that 105-point scale (recommendations.ts, totalScore),
+ * capped at 100 and then remapped into the 50-99 display band here. So a job can honestly show Level 0% beside a
+ * 90% ring: level's 20 points are empty and the other four carry the rest.
+ *
+ * This reads as a bug every few weeks (owner report 12 Dec: "5 he andar but bahar 4", and the level-0 question
+ * with it). It is not one. Making the ring the tiles' average would change what the score means for every job, so
+ * that is a scoring decision, not a display fix.
+ */
 export function remapMatchScore(raw: number): number {
   if (typeof raw !== "number" || Number.isNaN(raw)) return MATCH_SCORE_FLOOR;
   const r = Math.max(0, Math.min(100, raw));
@@ -1137,10 +1149,17 @@ export function compareByRecommendedRanking(
 ): number {
   // The feed already ranked these with the shared recommendation score: keep that order (one scoring path).
   // The weighted local score below only orders lists that carry no shared score.
+  //
+  // The two scales are not comparable: the shared score is the server's remapped display score and the local
+  // one is the browser-side estimate. Comparing one against the other made the comparator non-transitive, which
+  // is how a higher score ends up below a lower one (owner report 12 Dec: "highest score uper ana chyiye").
+  // A row the server did not score therefore never outranks one it did; unscored rows keep their own order below.
   const sharedA = typeof a.matchScore === "number" && Number.isFinite(a.matchScore) ? a.matchScore : null;
   const sharedB = typeof b.matchScore === "number" && Number.isFinite(b.matchScore) ? b.matchScore : null;
-  const scoreA = sharedA !== null && sharedB !== null ? sharedA : computeRecommendedRankingScore(a, candidate, preferences, now);
-  const scoreB = sharedA !== null && sharedB !== null ? sharedB : computeRecommendedRankingScore(b, candidate, preferences, now);
+  if (sharedA !== null && sharedB === null) return -1;
+  if (sharedA === null && sharedB !== null) return 1;
+  const scoreA = sharedA !== null ? sharedA : computeRecommendedRankingScore(a, candidate, preferences, now);
+  const scoreB = sharedB !== null ? sharedB : computeRecommendedRankingScore(b, candidate, preferences, now);
   if (scoreB !== scoreA) return scoreB - scoreA;
 
   const dateA = a.postedAt ? new Date(a.postedAt).getTime() : 0;

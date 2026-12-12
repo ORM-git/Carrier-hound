@@ -2047,7 +2047,7 @@ describe("firstSeenAt: search + recommended routes → service → card", () => 
     const noop = () => {};
     const footer = (job: any) => {
       const html = renderToStaticMarkup(
-        React.createElement(JobCardContent, { job, index: 0, isPro: true, isSaved: false, matchScore: null, cardZeroSkills: false, isRecent: false, postedRelative: null, companyPills: [], locInfo: { primary: "", extraCount: 0, all: [] }, jobLevel: "", formattedJobType: null, getTagColorClass: () => "", formatRelativeTime: (d?: string) => `AGE<${d}>`, handleHideJob: noop, handleToggleApplied: noop, handleSaveJob: noop, handleSelectJob: noop, handleLockedAction: noop } as any)
+        React.createElement(JobCardContent, { job, index: 0, isPro: true, isSaved: false, matchScore: null, cardZeroSkills: false, isRecent: false, postedRelative: null, companyPills: [], getTagColorClass: () => "", formatRelativeTime: (d?: string) => `AGE<${d}>`, handleHideJob: noop, handleToggleApplied: noop, handleSaveJob: noop, handleSelectJob: noop, handleLockedAction: noop } as any)
       );
       return html.match(/data-testid="cm-arrival-age"[^>]*>([^<]*(?:<(?!\/span>)[^<]*)*)<\/span>/)?.[1] ?? null;
     };

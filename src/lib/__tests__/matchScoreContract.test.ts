@@ -169,11 +169,14 @@ describe("a changed input updates feed card, detail header and Match Insights to
     const page = readFileSync("src/app/jobs/page.tsx", "utf8");
     const detail = readFileSync("src/components/jobs/JobDetailView.tsx", "utf8");
     const panel = readFileSync("src/components/jobs/JobAiToolsPanel.tsx", "utf8");
-    // The card's local-fit fallback lives in the one shared gate function now; the card delegates to it.
+    // The local-fit fallback lives in the one shared gate function; the detail still resolves through displayMatchScore.
     expect(readFileSync("src/lib/matcher/displayScore.ts", "utf8")).toContain(
       "return displayMatchScore(job, computeFitDiagnostics(candidate, toFitInput(job)));"
     );
-    expect(page).toContain("return jobMatchScore(job, candidate, isPro, signedIn, { allowLocalFit: true });");
+    // The card delegates to the same gate with the fallback off (owner decision 12 Dec: it prints only a server score,
+    // because the feed is ordered by that score and a browser estimate is a different formula).
+    expect(page).toContain("return cardMatchScore(job, candidate, isPro, signedIn);");
+    expect(page).not.toContain("allowLocalFit: true");
     expect(page).toContain("setLiveJobs((prev) => reconcileFeedWithDetail(prev, selectedJob, SCORE_REVISION_CHECK_ENABLED))");
     expect(page).toContain("fullJob.scoreRevision === job.scoreRevision");
     expect(page).toContain("job={detailJob ?? selectedJob}");
