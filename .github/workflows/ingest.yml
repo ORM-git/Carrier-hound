@@ -61,6 +61,7 @@ jobs:
       skip: ${{ steps.check.outputs.skip }}
       profile: ${{ steps.profile.outputs.profile }}
       light_shards: ${{ steps.profile.outputs.light_shards }}
+      shard: ${{ steps.profile.outputs.shard }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -84,6 +85,7 @@ jobs:
           LIGHT=",${A},"
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
           echo "light_shards=${LIGHT}" >> "$GITHUB_OUTPUT"
+          echo "shard=${A}" >> "$GITHUB_OUTPUT"
           echo "Profile: ${PROFILE} ${LIGHT}"
 
       - name: DB connection pre-flight (read-only, scheduled fires only)
@@ -154,76 +156,30 @@ jobs:
           echo "skip=${SKIP}" >> "$GITHUB_OUTPUT"
 
   ingest:
-    name: Ingest Jobs (Shard ${{ matrix.label }})
+    # One job, one shard. The twelve-shard matrix existed so a fire could run every shard; since every fire is
+    # one wave of one shard (the guard picks it from the run number), the other eleven jobs only started, read
+    # run=false and exited - and because they were serialized by max-parallel they cost the fire about 40 of its
+    # 76 minutes in queue starts, which is also what pushed a fire past the hourly dispatcher and skipped fires.
+    name: Ingest Jobs (Shard ${{ needs.guard.outputs.shard }} of 12)
     needs: guard
     if: ${{ needs.guard.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      # One shard at a time. Two concurrent ingest jobs took the instance to 99 percent CPU and exhausted its disk
-      # IO budget on 12 Dec while a reader's feed was live, on a two-core shared instance, and one shard alone
-      # measured 0.07-0.15 of a core of statement time against 1.38 for two: the second shard buys wall-clock time
-      # with the headroom the site needs. A fire is one wave, so this is also the whole of a fire.
-      max-parallel: 1
-      matrix:
-        include:
-          - shard: 0
-            label: "1-of-12"
-          - shard: 1
-            label: "2-of-12"
-          - shard: 2
-            label: "3-of-12"
-          - shard: 3
-            label: "4-of-12"
-          - shard: 4
-            label: "5-of-12"
-          - shard: 5
-            label: "6-of-12"
-          - shard: 6
-            label: "7-of-12"
-          - shard: 7
-            label: "8-of-12"
-          - shard: 8
-            label: "9-of-12"
-          - shard: 9
-            label: "10-of-12"
-          - shard: 10
-            label: "11-of-12"
-          - shard: 11
-            label: "12-of-12"
 
     steps:
-      - name: Select (light runs cover only 1 rotating shard)
-        id: sel
-        env:
-          PROFILE: ${{ needs.guard.outputs.profile }}
-          LIGHT: ${{ needs.guard.outputs.light_shards }}
-          SHARD: ${{ matrix.shard }}
-        run: |
-          if [ "$PROFILE" = "light" ] && [[ "$LIGHT" != *",${SHARD},"* ]]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "Shard ${SHARD} not in this light run."
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Checkout Code
-        if: steps.sel.outputs.run == 'true'
         uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        if: steps.sel.outputs.run == 'true'
         uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           cache: 'npm'
 
       - name: Install Dependencies
-        if: steps.sel.outputs.run == 'true'
         run: npm ci
 
       - name: Run Job Ingestion Shard
-        if: steps.sel.outputs.run == 'true'
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
@@ -249,9 +205,9 @@ jobs:
             ARGS="$ARGS --covered-shards $COVERED"
           fi
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "scheduled" ] || [ -z "${{ github.event.inputs.mode }}" ]; then
-            ARGS="$ARGS --scheduled --shard ${{ matrix.shard }} --total-shards 12"
+            ARGS="$ARGS --scheduled --shard ${{ needs.guard.outputs.shard }} --total-shards 12"
           elif [ "${{ github.event.inputs.mode }}" = "seed" ]; then
-            ARGS="$ARGS --seed --shard ${{ matrix.shard }} --total-shards 12"
+            ARGS="$ARGS --seed --shard ${{ needs.guard.outputs.shard }} --total-shards 12"
           fi
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             ARGS="$ARGS --dry"
@@ -286,7 +242,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ingest-report-shard-${{ matrix.shard }}
+          name: ingest-report-shard-${{ needs.guard.outputs.shard }}
           path: |
             reports/ingest-report.json
             reports/ingest-report.md
