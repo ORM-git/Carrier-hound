@@ -96,13 +96,26 @@ async function fetchLocationGroups(supabase: any): Promise<RadarLocationGroup[] 
   if (typeof supabase?.rpc !== 'function') return null;
   const { data, error } = await supabase.rpc('radar_location_groups');
   if (error || !Array.isArray(data) || data.length === 0) return null;
+  // The applied function returns total_count and verified_count. Reading `total`/`verified` here summed
+  // zeros, the builder produced an empty aggregate, and the refresh failed every fire on 12 Dec while the
+  // site kept serving a payload hours old. Accept either name so a rename on either side cannot do this
+  // silently again.
+  const missing = data.find(
+    (g: any) =>
+      !Number.isFinite(Number(g.total_count ?? g.total)) ||
+      !Number.isFinite(Number(g.verified_count ?? g.verified))
+  );
+  if (missing) {
+    // One line in the job log beats a 14-second silent zero: name the keys the function actually sent.
+    console.log(`radar aggregate: grouped unit missing counts, keys=${Object.keys(missing).join(',')}`);
+  }
   return data.map((g: any) => ({
     location: g.location ?? null,
     country_code: g.country_code ?? null,
     remote_scope: g.remote_scope ?? null,
     remote_eligibility: g.remote_eligibility ?? null,
-    total: Number(g.total) || 0,
-    verified: Number(g.verified) || 0,
+    total: Number(g.total_count ?? g.total) || 0,
+    verified: Number(g.verified_count ?? g.verified) || 0,
   }));
 }
 
