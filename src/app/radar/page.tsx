@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
 import ProLockScreen from "@/components/billing/ProLockScreen";
 import { getAuthUser } from "@/lib/auth/session";
-import { getProAccessStatus } from "@/lib/billing/subscription";
+import { getCachedProAccessStatus, getProAccessStatus } from "@/lib/billing/subscription";
+import { prewarmGlobeChunk, prewarmGlobeTexture } from "@/lib/radar/prewarm";
 import type { User } from "@supabase/supabase-js";
 
 // Dynamically import JobRadarGlobe with SSR disabled for Mapbox GL JS
@@ -54,6 +55,14 @@ export default function RadarPage() {
         return;
       }
       setUser(authUser);
+      // Warm the 3D chunk and the default map texture only when the session cache already says Pro, so this
+      // overlaps the entitlement read for the returning Pro visitor (the one who reloads the radar) and costs
+      // a Free visitor nothing. No cached answer means the serial path: nothing warms until access is known.
+      const cachedPro = getCachedProAccessStatus(authUser.id);
+      if (cachedPro?.isPro && cachedPro.isDefinitive) {
+        void prewarmGlobeChunk();
+        prewarmGlobeTexture();
+      }
       const proRes = await getProAccessStatus(authUser.id);
       setAccess(proRes.isPro ? "pro" : proRes.isDefinitive ? "free" : "error");
     } catch {
