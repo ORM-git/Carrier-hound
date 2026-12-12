@@ -42,6 +42,7 @@ export async function GET() {
     industryFilterRpcFlag: getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv),
     requiredYearsQueryable,
     preferenceExclusionsFlag: getRuntimeEnv("PREFERENCE_EXCLUSIONS_ENABLED", cfEnv),
+    workAuthExclusionsFlag: getRuntimeEnv("CM_WORK_AUTH_EXCLUSIONS", cfEnv),
     workAuthRequirementsQueryable,
     // The same reader the route's own country clause uses, from the same env: one answer, published.
     countryEquality: countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) }),

@@ -50,6 +50,10 @@ async function chooseWorkModel(labels: string[]) {
 beforeAll(installBrowserStandIns);
 beforeEach(() => {
   resetHarness();
+  // Paid account: the Company box is paid-only (COMPANY_FILTER_REQUIRES_PRO), and this test is about draft vs.
+  // request, not about the paywall. The Free side of the gate has its own case below.
+  h.isPro = true;
+  h.proDefinitive = true;
   h.desktop = true;
   localStorage.clear();
   sessionStorage.clear();
@@ -85,5 +89,21 @@ describe("independent AllFilters page integration", () => {
     fireEvent.click(within(dialog).getByRole("button",{name:"Confirm"}));
     await flush();
     expect(last().company).toBe("");
+  });
+
+  it("free: the Company box is a lock, not a dead control, and Confirm sends no company", async () => {
+    // Owner, 6 Dec: company filtering is paid-only, so the server drops the param for a Free account. A box that
+    // accepts text the server ignores is the dead control this work removes: Free gets the lock and sends nothing.
+    h.isPro = false;
+    h.proDefinitive = true;
+    await mount("/jobs");
+    fireEvent.click(screen.getByRole("button", {name:"Open all filters drawer"}));
+    const dialog = screen.getByRole("dialog", {name:"All Filters"});
+    const company = within(dialog).getByRole("region", {name:"Company Insights"});
+    expect(within(company).queryByLabelText("Company")).toBeNull();
+    expect(within(company).getByText("Pro feature")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button",{name:"Confirm"}));
+    await flush();
+    expect(last().company ?? "").toBe("");
   });
 });
