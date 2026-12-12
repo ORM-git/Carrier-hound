@@ -10,9 +10,15 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
+    // The aggregate asks for grouped counts first (radar_location_groups) and then fills topCompanies with a bounded
+    // second query against jobs_public.
+    rpc: async (name: string) => {
+      if (name !== "radar_location_groups") return { data: null, error: { message: "unexpected rpc" } };
+      return { data: [{ country_code: "IN", location: "Bengaluru, India", remote_scope: null, remote_eligibility: null, total_count: 1, verified_count: 1 }], error: null };
+    },
     from: (table: string) => {
       const q: any = {};
-      for (const m of ["select", "or", "eq", "order", "limit", "range"]) q[m] = () => q;
+      for (const m of ["select", "or", "eq", "in", "order", "limit", "range"]) q[m] = () => q;
       q.maybeSingle = async () => (table === "radar_aggregate_cache" ? { data: h.row, error: null } : { data: null, error: null });
       q.upsert = async (rows: any[]) => { h.upserts.push(rows[0]); return { error: null }; };
       q.then = (resolve: any) => {
@@ -92,6 +98,8 @@ describe("/api/radar stored aggregate row", () => {
     expect(res.status).toBe(503);
     expect(res.headers.get("Retry-After")).toBe("5");
     expect(res.headers.get("Cache-Control")).toBe("no-store");
+    // Two delayed reads per build now: the exact active count, then the bounded company sample.
+    await vi.advanceTimersByTimeAsync(60_000);
     await vi.advanceTimersByTimeAsync(60_000);
     vi.useRealTimers();
     await vi.waitFor(() => expect(h.upserts.length).toBe(1));
