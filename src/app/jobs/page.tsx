@@ -1364,21 +1364,27 @@ function JobsPageInner() {
     })
       .then((res) => {
         if (isCurrentAttempt()) {
-          liveJobsRef.current = res.jobs;
-          setLiveJobs(res.jobs);
-          setTotalCount(res.totalCount);
-          setTotalCountScope(res.totalCountScope ?? "matched");
-          setHasNextPage(Boolean(res.hasNextPage));
-          cursorRef.current = res.nextCursor ?? null;
-          tailCursorRef.current = res.tailCursor ?? null;
-          if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
-          hasNextPageRef.current = Boolean(res.hasNextPage);
+          // A degraded answer carries no rows, and it must not discard the ones already in state: the cards stay
+          // and the failure is reported beside them. Any other answer is the new answer and replaces them.
+          const degradedAnswer = Boolean(res.isDegraded || res.error === "degraded");
+          const rowsInHand = liveJobsRef.current.length > 0;
+          if (!(degradedAnswer && rowsInHand)) {
+            liveJobsRef.current = res.jobs;
+            setLiveJobs(res.jobs);
+            setTotalCount(res.totalCount);
+            setTotalCountScope(res.totalCountScope ?? "matched");
+            setHasNextPage(Boolean(res.hasNextPage));
+            cursorRef.current = res.nextCursor ?? null;
+            tailCursorRef.current = res.tailCursor ?? null;
+            if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
+            hasNextPageRef.current = Boolean(res.hasNextPage);
+          }
           // The server's own isPro is authoritative for what it sent us. While the client's billing answer
           // is still unknown, adopt it for rendering so a Pro user is not drawn as Free (and a Free user is
           // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
-          setIsDegraded(Boolean(res.isDegraded || res.error === "degraded") && !keepRowsOnScreen);
+          setIsDegraded(degradedAnswer && !rowsInHand);
           // A rejected request is not a load failure and not an empty result: it goes to the surface
           // that already answers it. Suspended accounts get the app's blocked-account notice (the same
           // stored flag the auth layer sets), everything else gets the page's own paywall.
@@ -1465,20 +1471,20 @@ function JobsPageInner() {
                 setIsDegraded(false);
                 setLoadingJobs(false);
               } else if (isCurrentAttempt()) {
-                setIsDegraded(!keepRowsOnScreen);
+                setIsDegraded(liveJobsRef.current.length === 0);
                 setLoadingJobs(false);
               }
             })
             .catch(() => {
               if (isCurrentAttempt()) {
-                setIsDegraded(!keepRowsOnScreen);
+                setIsDegraded(liveJobsRef.current.length === 0);
                 setLoadingJobs(false);
               }
             });
           return;
         }
         if (!isCurrentAttempt()) return;
-        setIsDegraded(!keepRowsOnScreen);
+        setIsDegraded(liveJobsRef.current.length === 0);
         setLoadingJobs(false);
       });
     // loadAhead is this render's closure over the same query; queryKey above owns re-running.

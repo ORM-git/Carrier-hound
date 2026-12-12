@@ -100,3 +100,55 @@ describe("a re-attempt for the query already on screen", () => {
     expect(titles().size).toBe(25);
   });
 });
+
+// QA, 12 Dec: the search route answers 503 when its own server-side retry is already spent, and the client re-requests
+// only the kind of 503 that says it is worth retrying. Two things must hold: a feed that already has cards keeps
+// them and recovers, and a feed with nothing to show still says so.
+describe("a 503 from the search route", () => {
+  it("keeps a feed that already has cards and recovers when the next answer is good", async () => {
+    const second = deferred<GetJobsResult>();
+    await firstPageThenReattempt(second.promise);
+
+    await act(async () => {
+      second.resolve({
+        jobs: [],
+        totalCount: null,
+        nextCursor: null,
+        hasNextPage: false,
+        isDegraded: true,
+        error: "degraded",
+      } as GetJobsResult);
+    });
+    await flush();
+
+    // The cards survive the failure, and the block never replaces them.
+    expect(screen.queryByText(/Couldn't load jobs/)).toBeNull();
+    expect(screen.queryByTestId("search-degraded-state")).toBeNull();
+    expect(skeletons()).toBeNull();
+    expect(titles().size).toBe(25);
+
+    // Retry recovers: the good answer replaces the rows.
+    h.transport = async () => page(jobs(range(26, 50)), false);
+    h.prefs = { updatedAt: "2026-01-03T00:00:00.000Z" } as any;
+    await act(async () => {
+      window.dispatchEvent(new Event("careermonke_preferences_updated"));
+    });
+    await flush();
+    await waitFor(() => expect(titles().has("Fixture Analyst 26")).toBe(true));
+    expect(screen.queryByText(/Couldn't load jobs/)).toBeNull();
+  });
+
+  it("still degrades when there is nothing on screen to keep", async () => {
+    h.user = USER;
+    h.prefs = { updatedAt: "2026-01-01T00:00:00.000Z" } as any;
+    h.transport = async () =>
+      ({ jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, isDegraded: true, error: "degraded" }) as GetJobsResult;
+
+    window.history.replaceState(null, "", "/jobs");
+    render(<JobsPage />);
+    await flush();
+
+    expect(screen.getByText(/Couldn't load jobs/)).toBeTruthy();
+    expect(titles().size).toBe(0);
+  });
+});
