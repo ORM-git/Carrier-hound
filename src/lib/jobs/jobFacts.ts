@@ -14,22 +14,44 @@ import { formatJobType } from "./formatJobType";
 import { inferJobLevel } from "./jobLevel";
 import { isDuplicateWorkModelLocation, workModelDetailLabel } from "./workModel";
 
-/** What a surface says when the source does not carry the fact. Never a blank chip. */
-export const UNKNOWN_LOCATION = "Location unlisted";
-export const UNKNOWN_SALARY = "Not disclosed";
+/**
+ * What a surface says when the source does not carry the fact. One registry, so the wording cannot drift between the
+ * card, the detail and any later surface, and so a new fact gets a decided placeholder instead of a blank slot.
+ *
+ * The rule (owner, 12 Dec): a placeholder says we do not know. Never a number, never a claim - "0+ experience" was
+ * rejected because a zero states a fact we do not have. "Not disclosed" for something the listing withholds,
+ * "Not specified" for something it does not state.
+ */
+export const FACT_PLACEHOLDERS = {
+  /** The listing names no place. */
+  location: "Location unlisted",
+  /** The listing withholds pay. */
+  salary: "Not disclosed",
+  /** The listing states no experience requirement. */
+  experience: "Not specified",
+  /** The title states no seniority. */
+  level: "Not specified",
+  /** The listing states no employment type. */
+  jobType: "Not specified",
+  /** The listing states no work model. */
+  workModel: "Not specified",
+} as const;
 
+export const UNKNOWN_LOCATION = FACT_PLACEHOLDERS.location;
+export const UNKNOWN_SALARY = FACT_PLACEHOLDERS.salary;
+
+/**
+ * Six facts, six values, always. Every field is a string: a fact the source does not carry reads as its placeholder
+ * rather than dropping its slot, because a five-fact card reads as broken and a zero reads as a fact.
+ */
 export interface JobFacts {
-  /** Always a value: the job's own location, or UNKNOWN_LOCATION. */
+  /** The job's own location, or FACT_PLACEHOLDERS.location when it names no place. */
   location: string;
-  /** True when the location only repeats the work model ("Remote"), so the row would say it twice. */
-  locationRepeatsWorkModel: boolean;
-  /** Null when the source carries no job type; the row is then omitted rather than invented. */
-  jobType: string | null;
+  jobType: string;
   workModel: string;
   level: string;
-  /** Null when nothing in the row states a requirement. */
-  experience: string | null;
-  /** Always a value: the job's salary text, or UNKNOWN_SALARY. */
+  experience: string;
+  /** The job's salary text, or FACT_PLACEHOLDERS.salary when the listing withholds it. */
   salary: string;
 }
 
@@ -65,24 +87,31 @@ export function experienceFact(job: FactSource | null | undefined): string | nul
 
   const lo = typeof job.min_experience_years === "number" ? job.min_experience_years : null;
   const hi = typeof job.max_experience_years === "number" ? job.max_experience_years : null;
-  if (lo != null && hi != null && hi !== lo) return `${lo}-${hi} years exp`;
-  if (lo != null && hi != null) return `${lo} years exp`;
-  if (lo != null) return `${lo}+ years exp`;
-  if (hi != null) return `up to ${hi} years exp`;
+  // A stated zero is not a requirement. "0+ years exp" was rejected by the owner (12 Dec) because it states a fact
+  // we do not have, and a source that writes 0 as its "not stated" default would put it on every card. So a zero
+  // lower bound never becomes "0+": it either drops to the upper bound ("up to 3 years exp") or reads as unstated.
+  if (lo != null && hi != null && hi !== lo && lo > 0) return `${lo}-${hi} years exp`;
+  if (lo != null && hi != null && hi !== lo) return `up to ${hi} years exp`;
+  if (lo != null && hi != null && lo > 0) return `${lo} years exp`;
+  if (lo != null && hi == null && lo > 0) return `${lo}+ years exp`;
+  if (hi != null && hi > 0) return `up to ${hi} years exp`;
   return null;
 }
 
 export function jobFacts(job: FactSource): JobFacts {
-  const workModel = workModelDetailLabel(job);
-  const location = job.location?.trim() || UNKNOWN_LOCATION;
-  const salary = job.salary?.trim() || UNKNOWN_SALARY;
+  const workModel = workModelDetailLabel(job) || FACT_PLACEHOLDERS.workModel;
+  const rawLocation = job.location?.trim() || "";
+  // A location that only repeats the work model ("Remote") names no place. Printing the same word in two slots is not
+  // two facts, so that slot reads as unlisted and the six slots stay six.
+  const location = rawLocation && !isDuplicateWorkModelLocation(rawLocation, workModel)
+    ? rawLocation
+    : FACT_PLACEHOLDERS.location;
   return {
     location,
-    locationRepeatsWorkModel: isDuplicateWorkModelLocation(location, workModel),
-    jobType: formatJobType(job.type) || null,
+    jobType: formatJobType(job.type) || FACT_PLACEHOLDERS.jobType,
     workModel,
-    level: inferJobLevel(job.title || ""),
-    experience: experienceFact(job),
-    salary,
+    level: inferJobLevel(job.title || "") || FACT_PLACEHOLDERS.level,
+    experience: experienceFact(job) ?? FACT_PLACEHOLDERS.experience,
+    salary: job.salary?.trim() || FACT_PLACEHOLDERS.salary,
   };
 }

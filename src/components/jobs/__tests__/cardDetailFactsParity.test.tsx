@@ -156,3 +156,35 @@ describe("a card prints only a score the feed's order used", () => {
     expect(document.body.textContent || "").toMatch(/97%/);
   });
 });
+
+describe("six facts, always six", () => {
+  it("a job that states nothing still prints six facts on both surfaces, as placeholders", () => {
+    const sparse = {
+      id: "sparse-1",
+      title: "Associate",
+      company: "Acme",
+      location: "Remote",
+      remote: true,
+      remoteScope: "remote",
+      salary: "",
+      category: "",
+      country: "IN",
+      type: "",
+      description: "",
+      skills: [],
+      applyUrl: "",
+      date: "",
+      directSource: true,
+    } as unknown as LiveJob;
+    renderCard(sparse);
+    const card = cardFacts();
+    expect(card).toHaveLength(6);
+    expect(card).toEqual(["Location unlisted", "Not specified", "Remote", "Entry Level", "Not specified", "Not disclosed"]);
+    expect(cardFacts("card-facts-desktop")).toEqual(card);
+    // No zero and no blank slot where a fact is unknown.
+    expect((document.body.textContent || "")).not.toMatch(/0\+\s*years/);
+    cleanup();
+    renderDetail(sparse);
+    expect(detailFacts()).toEqual(card);
+  });
+});
