@@ -16,7 +16,7 @@ import { useSheetPresence } from "./hooks/useSheetPresence";
 import "./phone-video-filters.css";
 import { focusSearchUnlessTouch } from "@/lib/ui/touchFocus";
 
-type Group = "basic" | "compensation" | "interests" | "company";
+type Group = "basic" | "interests" | "company";
 type Picker = "countryCode" | "location" | "category" | "company";
 type ListKey = "excludedTitles" | "includedCompanies" | "excludedCompanies";
 const LIST_LABELS: Record<ListKey, string> = {
@@ -51,7 +51,6 @@ const CATEGORIES = [
 ];
 const GROUPS: Array<[Group, string, string]> = [
   ["basic", "Basic Job Criteria", "Job type / Work model / Location / Level"],
-  ["compensation", "Compensation & Sponsorship", "Minimum annual salary"],
   ["interests", "Areas of Interests", "Job category"],
   ["company", "Company Insights", "Company search / Job source"],
 ];
@@ -109,7 +108,6 @@ export default function PhoneVideoFilters({
   const [expanded, setExpanded] = useState<Group | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [query, setQuery] = useState("");
-  const [salaryError, setSalaryError] = useState("");
   const panel = useRef<HTMLDivElement>(null),
     pickerTrigger = useRef<Picker | null>(null);
   const closeRef = useRef(onClose);
@@ -128,7 +126,6 @@ export default function PhoneVideoFilters({
     setExpanded(null);
     setPicker(null);
     setQuery("");
-    setSalaryError("");
     panel.current?.querySelector<HTMLButtonElement>("button")?.focus();
     return () => {
       trigger?.focus();
@@ -332,15 +329,22 @@ export default function PhoneVideoFilters({
     }
   };
   const apply = () => {
-    const salary = String(draft.salaryMin ?? "").trim();
-    if (salary && (!Number.isFinite(Number(salary)) || Number(salary) < 0)) {
-      setSalaryError("Enter a valid annual amount of zero or more.");
-      setExpanded("compensation");
-      return;
-    }
-    onApply({ ...draft, salaryMin: salary, hidden: false });
+    // No salary control in this sheet any more (the Compensation & Sponsorship group is gone): a salaryMin that
+    // came in from the bar is carried through unchanged rather than validated here.
+    onApply({ ...draft, hidden: false });
     closeRef.current();
   };
+  // A guest sees one honest sentence where the saved-preference controls would be: these are profile settings,
+  // not something the product cannot do. It links to sign-in, which is what opens the Preferences sheet.
+  const signInLine = (what: string) => (
+    <p className="cm-vf-field">
+      <span className="cm-vf-label">Saved filters</span>
+      <span>
+        {`Sign in to set ${what} on your profile. `}
+        <a href={`/signup?next=${encodeURIComponent("/jobs")}`} className="underline">Sign in</a>
+      </span>
+    </p>
+  );
   const unavailable = (text: string) => (
     <p className="cm-vf-unavailable">{text} Not available in Jobs filters yet.</p>
   );
@@ -563,34 +567,10 @@ export default function PhoneVideoFilters({
                             )}
                           </>
                         )}
-                        {id === "compensation" && (
-                          <>
-                            <label className="cm-vf-field">
-                              Minimum annual salary (USD)
-                              <input
-                                className="cm-vf-salary"
-                                aria-label="Minimum annual salary USD"
-                                type="number"
-                                min="0"
-                                step="1000"
-                                value={draft.salaryMin ?? ""}
-                                onChange={(e) => {
-                                  set("salaryMin", e.target.value);
-                                  setSalaryError("");
-                                }}
-                                aria-invalid={!!salaryError}
-                              />
-                            </label>
-                            {salaryError && <p role="alert">{salaryError}</p>}
-                            {unavailable(
-                              "Visa sponsorship, clearance and citizenship restrictions."
-                            )}
-                          </>
-                        )}
                         {id === "interests" && (
                           <>
                             {listField("category")}
-                            {unavailable("Industry, skills and IC / manager role type.")}
+                            {signInLine("industry, skills and role type")}
                           </>
                         )}
                         {id === "company" && (
@@ -641,9 +621,7 @@ export default function PhoneVideoFilters({
                                 ))}
                               </div>
                             </fieldset>
-                            {unavailable(
-                              `Company stage and staffing-agency exclusion${listsEnabled ? "" : ", and company include / exclude lists (off until enabled by the owner)"}.`
-                            )}
+                            {signInLine("company stage and staffing agencies")}
                           </>
                         )}
                       </div>
@@ -656,7 +634,6 @@ export default function PhoneVideoFilters({
                 className="cm-vf-reset"
                 onClick={() => {
                   setDraft(reset(filters.sort));
-                  setSalaryError("");
                 }}
               >
                 Reset filters
