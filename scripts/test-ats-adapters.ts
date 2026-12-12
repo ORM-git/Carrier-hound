@@ -781,7 +781,12 @@ async function runTests() {
     assert(bj[0].location === 'Nashville, Tennessee', 'bamboohr: display location used when atsLocation is empty', bj[0].location);
     assert(bj[1].location === 'Huntsville, Alabama, United States', 'bamboohr: atsLocation used when location is empty', bj[1].location);
     assert(bj[2].remote === true && bj[0].remote === false, 'bamboohr: remote from isRemote (null is not remote)');
-    assert(bj[0].job_type === 'full-time' && bj[2].job_type === 'part-time', 'bamboohr: job_type from employmentStatusLabel', [bj[0].job_type, bj[2].job_type]);
+    // Row 3 states Part-Time but its title says "Intern, Marketing", and a title that says Intern outranks a stated
+    // employment type: internship is a specialization sources routinely contradict, not a peer of the other types.
+    // That is the owner's decision (12 Dec 2026, the backfill that moved 1,242 intern-titled rows to internship), so
+    // this row is internship by that rule, not a regression in the employmentStatusLabel mapping - row 1 still maps
+    // Full-Time to full-time through the same field.
+    assert(bj[0].job_type === 'full-time' && bj[2].job_type === 'internship', 'bamboohr: job_type from employmentStatusLabel, title wins for an intern title', [bj[0].job_type, bj[2].job_type]);
     assert(bj[0].apply_url === 'https://acme.bamboohr.com/careers/27' && bj[0].source_job_id === 'acme-27', 'bamboohr: apply_url and id built from slug + id');
     assert(!bj[0].description && !bj[0].posted_at, 'bamboohr: list feed has no description/date, none invented', [bj[0].description, bj[0].posted_at]);
     assert(report.reportedTotal === 3 && report.pages.length === 1 && report.pages[0].jobsReturned === 3, 'bamboohr: fetch report carries provider totalCount', report);
