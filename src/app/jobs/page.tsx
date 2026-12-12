@@ -65,6 +65,7 @@ import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import { markFirstFeedCardPainted } from "@/lib/analytics/feedPaint";
 import {
   feedRelaxationNotice,
+  isWidenedJob,
   savedCategoriesCardMarker,
   savedCategoriesNotice,
   type SavedCategoriesFallback,
@@ -3131,7 +3132,7 @@ function JobsPageInner() {
                   ) : (
                     /* Job Cards List (Single column, 12px gap) */
                     <div className="space-y-3">
-                      {relaxationNotice && (
+                      {relaxationNotice && !displayedJobs.some(isWidenedJob) && (
                         <div
                           data-testid="feed-relaxation-notice"
                           role="status"
@@ -3162,9 +3163,26 @@ function JobsPageInner() {
                         const jobLevel = inferJobLevel(job.title);
                         const formattedJobType = formatJobType(job.type);
 
+                        // Owner, 12 Dec: "show that category's jobs first, then other jobs after them". The list is
+                        // already ordered strict-then-widened by the server (tier order); this is the visible seam, and it
+                        // uses each row's own provenance rather than re-deriving the boundary.
+                        const startsWidenedBlock =
+                          isWidenedJob(job) && (index === 0 || !isWidenedJob(displayedJobs[index - 1]));
+
                         return (
+                          <React.Fragment key={job.id}>
+                          {startsWidenedBlock && (
+                            <div data-testid="feed-widened-divider" role="separator" className="pt-1">
+                              <div className="border-t border-[#E2E8F0]" />
+                              {relaxationNotice && (
+                                <div className="rounded-[12px] border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-3 mt-3">
+                                  <p className="text-[13px] font-bold text-[#92400E] leading-snug">{relaxationNotice.title}</p>
+                                  <p className="text-[12px] text-[#92400E]/90 leading-snug mt-0.5">{relaxationNotice.detail}</p>
+                                </div>
+                              )}
+                            </div>
+                          )}
                           <motion.article
-                            key={job.id}
                             data-testid="job-card"
                             data-job-id={job.id}
                             data-tour={index === 0 ? "tour-job-details" : undefined}
@@ -3212,6 +3230,7 @@ function JobsPageInner() {
                               onLogoUnresolved={() => markLogoUnresolved(job.id)}
                             />
                           </motion.article>
+                          </React.Fragment>
                         );
                       })}
 
