@@ -29,7 +29,7 @@ import AppIconRail from "@/components/shell/AppIconRail";
 import { useSidebarMode } from "@/lib/sidebar";
 import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
 import "./mobile-reference.css";
-import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
+import type { ResumeState } from "@/components/jobs/JobDetailView";
 import ProUpgradeScreen from "@/components/billing/ProUpgradeScreen";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
 import { formatJobType } from "@/lib/jobs/formatJobType";
@@ -99,6 +99,11 @@ import {
 } from "@/lib/onboarding/firstJobsExperience";
 
 const PaywallModal = dynamic(() => import("@/components/PaywallModal"), { ssr: false });
+
+// The detail view renders only once a job is opened (selectedJob), so its chunk
+// has no business being in the feed's first load. Same component, same props,
+// fetched on the first open instead of on every feed visit.
+const JobDetailView = dynamic(() => import("@/components/jobs/JobDetailView"), { ssr: false });
 
 // Handed to the All Filters drawer while the capability answer is not known (in flight or failed): every control that
 // depends on it is then offered as unavailable, so the drawer never reads a stale yes.
