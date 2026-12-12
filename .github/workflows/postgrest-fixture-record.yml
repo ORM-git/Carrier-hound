@@ -61,7 +61,6 @@ jobs:
         ports:
           - 54329:5432
         options: >-
-          -c timezone=UTC
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
