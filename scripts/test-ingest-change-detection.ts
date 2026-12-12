@@ -13,6 +13,10 @@ import {
   touchUnchangedLastSeen,
   updateExistingJobs,
   buildJobUpdatePayload,
+  heartbeatRetryBudget,
+  resetHeartbeatRetryBudget,
+  rowsInSourceForBudget,
+  writeErrorBudget,
 } from './ingest';
 import { comparableJobColumns, diffJobFields, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
 import { findExistingJobs } from './utils/canonicalJobWrite';
@@ -37,7 +41,12 @@ interface WriteLog {
   descriptionUpserts: number;
 }
 
-function fakeClient(rows: Array<Record<string, unknown>>, opts: { touchFails?: boolean } = {}) {
+function fakeClient(
+  rows: Array<Record<string, unknown>>,
+  opts: { touchFails?: boolean | number; failCode?: string } = {}
+) {
+  // touchFails: true = every touch fails; a number = that many touches fail before one succeeds.
+  let touchFailuresLeft = opts.touchFails === true ? Infinity : (opts.touchFails || 0);
   const log: WriteLog = { rowUpdates: [], batchedTouches: [], descriptionUpserts: 0 };
   const client = {
     from(table: string) {
@@ -65,7 +74,12 @@ function fakeClient(rows: Array<Record<string, unknown>>, opts: { touchFails?: b
           },
           in: async (_col: string, ids: string[]) => {
             log.batchedTouches.push({ ids, payload });
-            return { error: opts.touchFails ? { message: 'statement timeout' } : null };
+            if (touchFailuresLeft > 0) {
+              touchFailuresLeft--;
+              const code = opts.failCode || '57014';
+              return { error: { code, message: code === '57014' ? 'canceling statement due to statement timeout' : 'duplicate key value violates unique constraint' } };
+            }
+            return { error: null };
           },
         }),
       };
@@ -252,8 +266,53 @@ async function main() {
   const broken = fakeClient(rows, { touchFails: true });
   const brokenStats = stats();
   const brokenErr = await touchUnchangedLastSeen(broken.client, ids, brokenStats, 0);
-  check('a failed heartbeat is reported, retried once, and counted as failed writes',
-    brokenErr !== null && broken.log.batchedTouches.length === 6 && brokenStats.failed === 120, { brokenErr, touches: broken.log.batchedTouches.length, brokenStats });
+  check('a heartbeat that stays timed out is retried within the ladder, then counted as failed writes',
+    brokenErr !== null && broken.log.batchedTouches.length === 9 && brokenStats.failed === 120, { brokenErr, touches: broken.log.batchedTouches.length, brokenStats });
+
+  // A transient statement timeout on the heartbeat must not fail a shard: 50 rows of budget per failed chunk
+  // exceeds max(1, floor(rows * 0.01)) for any source under 5,000 rows, so a single timeout that is not retried
+  // would fail the whole shard. A genuine lookup failure still fails (see findExistingJobs below).
+  const flaky = fakeClient(rows, { touchFails: 1, failCode: '57014' });
+  const flakyStats = stats();
+  const flakyErr = await touchUnchangedLastSeen(flaky.client, ids, flakyStats, 0, undefined, 'flaky');
+  check('one 57014 on a heartbeat is retried and does not fail the source',
+    flakyErr === null && flakyStats.failed === 0 && flakyStats.unchangedTouched === 120,
+    { flakyErr, touches: flaky.log.batchedTouches.length, flakyStats });
+
+  const permanent = fakeClient(rows, { touchFails: Infinity, failCode: '57014' });
+  const permanentStats = stats();
+  const permanentErr = await touchUnchangedLastSeen(permanent.client, ids, permanentStats, 0, undefined, 'permanent');
+  check('a heartbeat that keeps timing out still reports a failure after the ladder',
+    permanentErr !== null && permanentStats.failed === 120 && permanent.log.batchedTouches.length === 9,
+    { permanentErr, touches: permanent.log.batchedTouches.length, permanentStats });
+
+  const other = fakeClient(rows, { touchFails: Infinity, failCode: '23505' });
+  const otherStats = stats();
+  await touchUnchangedLastSeen(other.client, ids, otherStats, 0, undefined, 'other');
+  check('a non-timeout heartbeat error is not retried',
+    other.log.batchedTouches.length === 3 && otherStats.failed === 120,
+    { touches: other.log.batchedTouches.length, otherStats });
+
+  const capped = fakeClient(rows, { touchFails: Infinity, failCode: '57014' });
+  const cappedStats = stats();
+  heartbeatRetryBudget.remaining = 0;
+  await touchUnchangedLastSeen(capped.client, ids, cappedStats, 0, undefined, 'capped');
+  resetHeartbeatRetryBudget();
+  check('the per-run retry budget stops retrying, so a bad minute of IO cannot lengthen the shard',
+    capped.log.batchedTouches.length === 3, { touches: capped.log.batchedTouches.length });
+
+  // ---- 7. The write-error budget counts heartbeats as writes -----------------------------------
+  // A source whose rows are all unchanged still writes one heartbeat statement per 50 rows. Judged
+  // on inserted+updated alone it would be a source of 0 rows with a budget of 1, so the first
+  // transient timeout on a 50-row chunk would fail the shard.
+  const allUnchanged = { inserted: 0, updated: 0, skipped: 0, failed: 0, unchanged: 1000 };
+  check('1,000 unchanged rows are 1,000 rows for the budget, not zero',
+    rowsInSourceForBudget(allUnchanged) === 1000, rowsInSourceForBudget(allUnchanged));
+  check('so the budget is 10, not the 1 an empty count would give',
+    writeErrorBudget(rowsInSourceForBudget(allUnchanged)) === 10 && writeErrorBudget(0) === 1,
+    { withUnchanged: writeErrorBudget(rowsInSourceForBudget(allUnchanged)), without: writeErrorBudget(0) });
+  check('mixed sources still count every row the run wrote',
+    rowsInSourceForBudget({ inserted: 5, updated: 7, skipped: 2, failed: 1, unchanged: 60 }) === 75);
 
   // ---- 7. A compared column the database does not have must not fail the source ----------------
   // The identity select now carries the compared columns. If one of them is not a column in this

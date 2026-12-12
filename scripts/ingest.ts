@@ -1082,6 +1082,22 @@ export function writeErrorBudget(rowsInSource: number): number {
 }
 
 /**
+ * The row count a source's write-error budget is computed from.
+ *
+ * Heartbeats are writes: a source whose rows are all unchanged still issues one heartbeat statement
+ * per 50 rows. Leaving them out judges such a source on the rows it inserted and updated - which is
+ * zero when nothing changed - and gives it a budget of max(1, floor(0 * 0.01)) = 1. One failed
+ * heartbeat chunk is 50 rows, so the first transient timeout would fail the shard on the very path
+ * that now carries almost every row. Counting them keeps the tolerance the source had before change
+ * detection existed, when those same rows were full-row updates.
+ */
+export function rowsInSourceForBudget(
+  stats: Pick<SourceStats, 'inserted' | 'updated' | 'skipped' | 'failed'> & { unchanged?: number }
+): number {
+  return stats.inserted + stats.updated + (stats.unchanged || 0) + stats.skipped + stats.failed;
+}
+
+/**
  * Only a source crossing its write-error budget fails a shard. Source warnings do not, and
  * neither does a single failed row that stayed inside the budget: one slow statement must not
  * cost a shard its whole ingest.
@@ -1091,6 +1107,25 @@ export function shouldFailShard(summary: Pick<IngestionRunSummary, 'totalFailed'
 }
 
 const UPDATE_RETRY_DELAY_MS = 500;
+
+/** The heartbeat is the one write that runs for almost every row on every run, so its retry is bounded twice:
+ *  per call (this ladder) and per run (HEARTBEAT_MAX_RETRIES_PER_RUN). One failed chunk costs `chunkSize` rows of
+ *  the source's write-error budget, and that budget is max(1, floor(rows * 0.01)), so a single 50-id chunk failure
+ *  exceeds it for any source under 5,000 rows in the run and is tolerated at exactly 5,000 only because 50 > 50
+ *  is false. A transient statement timeout here must not fail a shard; a genuine lookup failure still must. */
+const HEARTBEAT_MAX_ATTEMPTS = 3;
+const HEARTBEAT_MAX_RETRIES_PER_RUN = 20;
+
+const isStatementTimeout = (e: any): boolean =>
+  e?.code === "57014" || String(e?.code) === "57014" ||
+  (typeof e?.message === "string" &&
+    (e.message.includes("57014") || e.message.toLowerCase().includes("statement timeout")));
+
+/** Per-run heartbeat retry budget, shared across sources: a bad minute of IO must not become a long shard. */
+export const heartbeatRetryBudget = { remaining: HEARTBEAT_MAX_RETRIES_PER_RUN };
+export function resetHeartbeatRetryBudget(): void {
+  heartbeatRetryBudget.remaining = HEARTBEAT_MAX_RETRIES_PER_RUN;
+}
 
 /**
  * The exact payload an update writes, and therefore the exact payload a change decision compares.
@@ -1189,7 +1224,8 @@ export async function touchUnchangedLastSeen(
   ids: string[],
   stats: SourceStats,
   retryDelayMs: number = UPDATE_RETRY_DELAY_MS,
-  chunkSize: number = UNCHANGED_TOUCH_CHUNK
+  chunkSize: number = UNCHANGED_TOUCH_CHUNK,
+  sourceName: string = 'source'
 ): Promise<string | null> {
   let firstError: string | null = null;
   const touchedAt = new Date().toISOString();
@@ -1197,8 +1233,16 @@ export async function touchUnchangedLastSeen(
     const chunk = ids.slice(i, i + chunkSize);
     const doTouch = () => supabase.from('jobs').update({ last_seen_at: touchedAt }).in('id', chunk);
     let { error } = await doTouch();
-    if (error) {
-      await new Promise((r) => setTimeout(r, retryDelayMs));
+    // Only a statement timeout is retried, and only inside the ladder and the run's budget: a heartbeat that is
+    // slow is not a heartbeat that failed, and a non-timeout error will not improve by being sent again.
+    for (let attempt = 0; error && isStatementTimeout(error) && attempt < HEARTBEAT_MAX_ATTEMPTS - 1; attempt++) {
+      if (heartbeatRetryBudget.remaining <= 0) {
+        console.warn(`   \u26a0\ufe0f [Heartbeat Retry Cap] ${sourceName}: per-run heartbeat retry budget spent; `
+          + `${chunk.length} row(s) were not heartbeaten and were not retried again.`);
+        break;
+      }
+      heartbeatRetryBudget.remaining--;
+      await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
       ({ error } = await doTouch());
     }
     if (error) {
@@ -1373,6 +1417,7 @@ async function main() {
     // not a degraded feature - there is nothing a reader would act on.
   }
 
+  resetHeartbeatRetryBudget();  // one budget per run, shared across sources
   const startTime = Date.now();
   console.log(`\n======================================================`);
   console.log(`🚀 CareerMonke Large-Scale Storage-Optimized Ingestion`);
@@ -1952,7 +1997,10 @@ async function main() {
                 const touchError = await touchUnchangedLastSeen(
                   supabase,
                   unchanged.map((row) => row.id),
-                  stats
+                  stats,
+                  UPDATE_RETRY_DELAY_MS,
+                  UNCHANGED_TOUCH_CHUNK,
+                  source.name
                 );
                 if (touchError) {
                   console.warn(`   \u26a0\ufe0f [Heartbeat Error] ${source.name}: last_seen_at touch failed after retry: ${touchError}`);
@@ -2127,7 +2175,7 @@ async function main() {
     summary.totalSkipped += stats.skipped;
     summary.totalFailed += stats.failed;
     // Per-source write-error budget: tolerate a failed row, fail the shard only when the budget is crossed.
-    const rowsInSource = stats.inserted + stats.updated + stats.skipped + stats.failed;
+    const rowsInSource = rowsInSourceForBudget(stats);
     const sourceBudget = writeErrorBudget(rowsInSource);
     if (stats.failed > sourceBudget) {
       summary.writeErrorBudgetExceeded = true;
