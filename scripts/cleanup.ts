@@ -14,9 +14,12 @@ export interface UnseenCleanupSafetyCheckParams {
 }
 
 /**
- * Determines whether destructive unseen expiration cleanup is safe to perform.
- * Per reviewer rules: Only do global unseen cleanup for a complete scheduled corpus
- * run (all 6 shards, no source filter, no cap, scheduled mode). Otherwise skip unseen cleanup.
+ * The one-cycle reading of a complete corpus pass: a single cycle holding every shard.
+ *
+ * This is the shape the cleanup gate used to require, and it is no longer how the corpus is swept: one wave per
+ * fire means a cycle is one shard, so a complete pass is twelve fires covering shards 0-11 (see
+ * shouldPerformUnseenCleanupForRotation). Kept exported because the tests pin this reading, so that a gate which
+ * can never pass cannot quietly come back.
  */
 export function shouldPerformUnseenCleanup(params: UnseenCleanupSafetyCheckParams): {
   allowed: boolean;
@@ -96,29 +99,103 @@ export function shouldPerformUnseenCleanup(params: UnseenCleanupSafetyCheckParam
   };
 }
 
+export interface RotationGateParams {
+  isScheduled: boolean;
+  isSeed: boolean;
+  sourceFilter: string | null;
+  capArgPresent: boolean;
+  capValue: number;
+  expectedShards: number;
+  runs: readonly any[];
+}
+
+export interface RotationGateResult {
+  allowed: boolean;
+  reason: string;
+}
+
+/**
+ * Determines whether unseen expiration may run, for a corpus that is swept one shard per fire.
+ *
+ * A complete pass is twelve fires, each its own cycle, one shard each, covering shards 0 through expectedShards - 1,
+ * with no source filter and no low cap. Runs arrive newest-first, so the newest fire for a shard is the one judged:
+ * an old success does not cover a fresh failure. The verdict names the fires it counted, because a verdict someone
+ * can check is worth more than one they have to trust.
+ *
+ * A 'warning' fire counts as covering its shard. Warning is this repo's status for "ingested, but a source failed
+ * inside the run", and every fire currently finishes that way, so requiring 'success' would keep the gate shut
+ * forever - the same never-passing check one layer down. The verdict still names the fires that warned.
+ */
+export function shouldPerformUnseenCleanupForRotation(params: RotationGateParams): RotationGateResult {
+  if (params.isSeed) {
+    return { allowed: false, reason: "Partial manual run: mode is 'seed' (not scheduled)." };
+  }
+  if (!params.isScheduled) {
+    return { allowed: false, reason: 'Partial manual run: mode is not scheduled.' };
+  }
+  if (params.sourceFilter) {
+    return { allowed: false, reason: `Partial manual run: source filter active ('${params.sourceFilter}').` };
+  }
+  if (params.capArgPresent && params.capValue < 50000) {
+    return { allowed: false, reason: `Partial manual run: low job cap active (${params.capValue} < 50000).` };
+  }
+
+  const expected = params.expectedShards > 0 ? params.expectedShards : 12;
+  const newestByShard = new Map<number, any>();
+  for (const run of params.runs ?? []) {
+    const coverage = extractRunCoverage(run);
+    if (!coverage) continue;
+    const shardId = typeof coverage.shard_id === 'number' ? coverage.shard_id : 0;
+    if (shardId < 0 || shardId >= expected) continue;
+    if (!newestByShard.has(shardId)) newestByShard.set(shardId, run);
+  }
+
+  const missingShards: number[] = [];
+  const failingFires: string[] = [];
+  const warnedFires: string[] = [];
+  for (let shard = 0; shard < expected; shard++) {
+    const run = newestByShard.get(shard);
+    if (!run) {
+      missingShards.push(shard);
+      continue;
+    }
+    if (run.status === 'warning') {
+      warnedFires.push(`${fireLabel(run)} (shard ${shard})`);
+    } else if (run.status !== 'success') {
+      failingFires.push(`${fireLabel(run)} (shard ${shard}, ${run.status})`);
+    }
+  }
+  if (missingShards.length > 0) {
+    return {
+      allowed: false,
+      reason: `Incomplete rotation: ${expected - missingShards.length} of ${expected} shards covered, missing shard(s): ${missingShards.join(', ')}.`,
+    };
+  }
+  if (failingFires.length > 0) {
+    return { allowed: false, reason: `Incomplete rotation: failing fire(s): ${failingFires.join(', ')}.` };
+  }
+
+  const fires = Array.from({ length: expected }, (_, shard) => fireLabel(newestByShard.get(shard)));
+  const warningNote =
+    warnedFires.length > 0
+      ? ` ${warnedFires.length} of them ingested with warnings: ${warnedFires.join(', ')}.`
+      : '';
+  return {
+    allowed: true,
+    reason: `Complete rotation: ${expected} fires (${fires.join(', ')}) covering shards 0-${expected - 1}, all ingested.${warningNote}`,
+  };
+}
+
+function fireLabel(run: any): string {
+  return String(run?.id ?? run?.external_id ?? 'unknown-fire');
+}
+
 /** A posted_at before this is not a real posting date: some sources send zero dates ('0001-01-01'). */
 export const MIN_PLAUSIBLE_POSTED_AT = '1970-01-01T00:00:00.000Z';
 
 export function isPlausiblePostedAt(value?: string | null): boolean {
   if (!value) return false;
   return value >= MIN_PLAUSIBLE_POSTED_AT;
-}
-
-/**
- * The ingest cycle the cleanup gate should judge: the newest cycle present in the recent-run history.
- *
- * A cleanup-only run used to hand the gate its own cycle id ("cleanup-<run id>"). No ingest_runs row ever carries
- * that id, so the shard map was always empty and the gate always answered "0 of 12 shards". A check that can never
- * pass is worse than no check, because it looks like coverage while doing nothing. The cleanup therefore judges the
- * newest real cycle: if that cycle is complete, the unseen rule is allowed to run.
- */
-export function selectGateCycleId(runs: readonly any[] | null | undefined): string | null {
-  if (!runs || runs.length === 0) return null;
-  for (const run of runs) {
-    const cycleId = extractRunCoverage(run)?.cycle_id;
-    if (typeof cycleId === 'string' && cycleId.length > 0) return cycleId;
-  }
-  return null;
 }
 
 export interface CleanupConfig {

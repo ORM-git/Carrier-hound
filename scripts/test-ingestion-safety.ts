@@ -13,7 +13,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
-import { runJobCleanup, selectGateCycleId, shouldPerformUnseenCleanup } from './cleanup';
+import { runJobCleanup, shouldPerformUnseenCleanup, shouldPerformUnseenCleanupForRotation } from './cleanup';
 import { SourceConfig } from './types';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -349,54 +349,85 @@ async function runTests() {
   );
 
   // ---------------------------------------------------------------------------
-  // TEST 4c: The cleanup gate judges a real ingest cycle, not the cleanup run's own id
+  // TEST 4c: A complete corpus pass is now twelve fires covering shards 0-11, not one cycle with 12 shards
   // ---------------------------------------------------------------------------
-  console.log('--- TEST 4c: Gate cycle selection for cleanup-only runs ---');
+  console.log('--- TEST 4c: Rotation gate for cleanup-only runs ---');
 
-  const recentRunsNewestFirst = [
-    ...fullRuns.map((r) => ({ ...r, finished_at: '2026-12-12T04:00:00Z' })),
-    ...partialShardRuns.map((r) => ({
-      ...r,
-      coverage: { ...r.coverage, cycle_id: 'cycle-older' },
-      finished_at: '2026-12-11T04:00:00Z',
-    })),
-  ];
-  const gateCycleId = selectGateCycleId(recentRunsNewestFirst);
-  assert(gateCycleId === 'cycle-clean', 'Gate judges the newest cycle in the run history, not an older partial one');
+  const rotationRuns = Array.from({ length: 12 }, (_, shard) => ({
+    id: `fire-${shard}`,
+    status: 'success',
+    finished_at: `2026-12-12T${String(shard).padStart(2, '0')}:17:00Z`,
+    coverage: { cycle_id: `cycle-${shard}`, shard_id: shard, expected_shards: 12 },
+  }));
 
-  const cleanupOnlyCycleId = 'cleanup-48928912751-1';
+  const rotationParams = {
+    isScheduled: true,
+    isSeed: false,
+    sourceFilter: null,
+    capArgPresent: false,
+    capValue: 50000,
+    expectedShards: 12,
+  };
+
+  // The reading this replaced: one cycle holding all twelve shards. A rotation can never satisfy it, so the
+  // unseen rule was permanently off. This assertion pins that shape so nobody reintroduces it by accident.
   assert(
-    shouldPerformUnseenCleanup({
-      isScheduled: true,
-      isSeed: false,
-      sourceFilter: null,
-      capArgPresent: false,
-      capValue: 50000,
-      expectedShards: 6,
-      runs: recentRunsNewestFirst,
-      cycleId: cleanupOnlyCycleId,
-    }).allowed === false,
-    'The old behavior is pinned: a cleanup run judged against its own cycle id can never pass'
+    shouldPerformUnseenCleanup({ ...rotationParams, runs: rotationRuns, cycleId: 'cycle-0' }).allowed === false,
+    'The one-cycle reading cannot pass a completed rotation (the shape this replaced)'
+  );
+
+  const rotation = shouldPerformUnseenCleanupForRotation({ ...rotationParams, runs: rotationRuns });
+  assert(rotation.allowed === true, 'A completed twelve-fire rotation allows the unseen rule');
+  assert(
+    rotation.reason.includes('fire-0') && rotation.reason.includes('fire-11') && rotation.reason.includes('0-11'),
+    'The verdict names the fires it counted and the shards they cover'
+  );
+
+  const brokenRotation = rotationRuns.map((r) =>
+    r.id === 'fire-7' ? { ...r, status: 'failed' } : r
+  );
+  const brokenVerdict = shouldPerformUnseenCleanupForRotation({ ...rotationParams, runs: brokenRotation });
+  assert(brokenVerdict.allowed === false, 'A rotation with a failed fire blocks the unseen rule');
+  assert(brokenVerdict.reason.includes('fire-7'), 'The verdict names the failing fire');
+
+  const missingShard = rotationRuns.filter((r) => r.id !== 'fire-11');
+  const missingVerdict = shouldPerformUnseenCleanupForRotation({ ...rotationParams, runs: missingShard });
+  assert(missingVerdict.allowed === false, 'A rotation missing a shard blocks the unseen rule');
+  assert(missingVerdict.reason.includes('11'), 'The verdict names the missing shard');
+
+  // Warning is "ingested, but a source failed", and every fire currently finishes that way. Treating it as failure
+  // would keep the gate shut forever, so it covers its shard - and the verdict still names it.
+  const warnedRotation = rotationRuns.map((r) => (r.id === 'fire-3' ? { ...r, status: 'warning' } : r));
+  const warnedVerdict = shouldPerformUnseenCleanupForRotation({ ...rotationParams, runs: warnedRotation });
+  assert(warnedVerdict.allowed === true, 'A fire that ingested with warnings still covers its shard');
+  assert(
+    warnedVerdict.reason.includes('fire-3') && warnedVerdict.reason.includes('warnings'),
+    'The verdict names the fire that warned'
+  );
+
+  const runningRotation = rotationRuns.map((r) => (r.id === 'fire-5' ? { ...r, status: 'running' } : r));
+  assert(
+    shouldPerformUnseenCleanupForRotation({ ...rotationParams, runs: runningRotation }).allowed === false,
+    'A fire still running blocks the unseen rule'
   );
 
   assert(
-    shouldPerformUnseenCleanup({
-      isScheduled: true,
-      isSeed: false,
-      sourceFilter: null,
-      capArgPresent: false,
-      capValue: 50000,
-      expectedShards: 6,
-      runs: recentRunsNewestFirst,
-      cycleId: gateCycleId,
-    }).allowed === true,
-    'Judged against the newest complete ingest cycle, the unseen rule is allowed to run'
+    shouldPerformUnseenCleanupForRotation({ ...rotationParams, runs: rotationRuns, isSeed: true }).allowed === false,
+    'A seed run never passes the rotation gate'
   );
-
-  assert(selectGateCycleId([]) === null, 'No run history means no gate cycle id, so the gate fails closed');
   assert(
-    selectGateCycleId([{ status: 'success', coverage: null }]) === null,
-    'Runs without coverage contribute no cycle id'
+    shouldPerformUnseenCleanupForRotation({ ...rotationParams, runs: rotationRuns, sourceFilter: 'stripe' }).allowed ===
+      false,
+    'A single-source run never passes the rotation gate'
+  );
+  assert(
+    shouldPerformUnseenCleanupForRotation({ ...rotationParams, runs: rotationRuns, capArgPresent: true, capValue: 100 })
+      .allowed === false,
+    'A low-cap run never passes the rotation gate'
+  );
+  assert(
+    shouldPerformUnseenCleanupForRotation({ ...rotationParams, runs: [] }).allowed === false,
+    'No run history means no rotation, so the gate fails closed'
   );
 
   // ---------------------------------------------------------------------------

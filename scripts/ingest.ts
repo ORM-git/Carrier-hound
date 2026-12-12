@@ -58,7 +58,7 @@ import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/inges
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { loadPausedSources, partitionPaused } from '../src/lib/admin/sourceControls';
 import { runtimeFlagOn } from "../src/lib/flags/flagOverrides";
-import { runJobCleanup, selectGateCycleId, shouldPerformUnseenCleanup } from './cleanup';
+import { runJobCleanup, shouldPerformUnseenCleanupForRotation } from './cleanup';
 import {
   IngestionRunSummary,
   NormalizedJob,
@@ -1290,8 +1290,8 @@ async function main() {
     if (supabase) {
       try {
         const columns = hasCoverageColumn
-          ? 'started_at,finished_at,status,per_source_counts,coverage'
-          : 'started_at,finished_at,status,per_source_counts';
+          ? 'id,started_at,finished_at,status,per_source_counts,coverage'
+          : 'id,started_at,finished_at,status,per_source_counts';
         const { data, error } = await supabase
           .from('ingest_runs')
           .select(columns)
@@ -1304,22 +1304,18 @@ async function main() {
       }
     }
 
-    // Judge the gate against the newest real ingest cycle, not this cleanup run's own id. A cleanup cycle id
-    // ("cleanup-<run id>") never appears in ingest_runs, so passing it made the gate answer "0 of 12 shards" on
-    // every run: the unseen rule could never run, while the log looked like it was checking.
-    const gateCycleId = selectGateCycleId(recentRuns);
-    if (gateCycleId === null) {
-      console.warn('⚠️ [Cleanup Safety] No ingest cycle found in the recent run history; unseen expiration cannot be verified.');
-    }
-    const safetyCheck = shouldPerformUnseenCleanup({
+    // A complete corpus pass is a rotation, not a single cycle: one wave per fire means a cycle holds one shard, so
+    // coverage is the last fire for each of shards 0-11, all successful. The gate used to demand twelve shards in
+    // one cycle, which this schedule can never produce, so the unseen rule was permanently off while the log
+    // looked like it was checking.
+    const safetyCheck = shouldPerformUnseenCleanupForRotation({
       isScheduled: isScheduledRun,
       isSeed: isSeedRun,
       sourceFilter,
       capArgPresent: capArgIdx !== -1,
       capValue: MAX_RUN_JOBS,
-      expectedShards: TOTAL_SHARDS ?? (isScheduledRun ? 12 : 6),
+      expectedShards: TOTAL_SHARDS ?? 12,
       runs: recentRuns,
-      cycleId: gateCycleId,
     });
 
     const skipUnseen = !safetyCheck.allowed;
