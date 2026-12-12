@@ -3,7 +3,9 @@ name: Job enrichment
 # Two modes, one concurrency group:
 #
 #   schedule  -> the free-tier worker (scripts/enrichment/worker.py). Counts its own daily
-#                request cap from enrichment_runs, so four runs a day share 950 requests.
+#                request cap from enrichment_runs, so the six runs a day ('40 */4 * * *')
+#                share 950 requests. Six, not four: a late start on a daily-resetting free
+#                tier would lose a quarter of the day's budget at four.
 #   dispatch  -> the manual dry-run tool (scripts/enrich-jobs.mjs). Reads, calls the model,
 #                validates evidence and reports; writes only when write=true is passed.
 #

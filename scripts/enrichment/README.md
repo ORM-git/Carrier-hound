@@ -15,7 +15,7 @@ The replacement workflow file ships next to this README (`enrich-jobs.yml`). It
 keeps the existing manual dry-run tool and adds the scheduled worker, with two
 triggers in one concurrency group:
 
-- `schedule` (every 4 hours) runs only the worker;
+- `schedule` (`40 */4 * * *`, six times a day) runs only the worker;
 - `workflow_dispatch` runs only the Node dry-run tool, unless `worker=true` is
   passed as well.
 
@@ -31,8 +31,8 @@ service role key and the Python standard library.
 does extraction with an evidence check, a key ring and a JSONL ledger. Its three
 gaps against the free tier are: the ledger is a file in `/tmp` (lost between
 runs), rows are read in `id` order (no missing-field priority, no freshness
-window), and there is no cap shared across runs, so four runs in a day can each
-spend the whole daily allowance. This worker adds those three, and the Node script
+window), and there is no cap shared across runs, so each run in a day could spend
+the whole daily allowance. This worker adds those three, and the Node script
 stays as the manual dry-run tool.
 
 ## What to expect in week one
