@@ -6,64 +6,80 @@ import { radarCompanyName } from "@/lib/jobs/radarCompanies";
  * The /api/radar aggregate (counts of active jobs per city and country, top company names). Shared by the route and
  * the refresh script. Reads the masked jobs_public view only.
  */
-const RADAR_CHUNK_SIZE = 1000;
-const RADAR_BATCH_SIZE = 5;
+const RADAR_PAGE_SIZE = 1000;
+// The corpus grows, so a page size that works today will not always work. A page that hits the database
+// statement timeout is retried at half the size, down to this floor, instead of failing the whole refresh.
+const RADAR_MIN_PAGE_SIZE = 100;
+const RADAR_MAX_PAGE_RETRIES = 4;
 
-function radarChunkQuery(supabase: any, i: number, withCount: boolean) {
-  const from = i * RADAR_CHUNK_SIZE;
-  const to = from + RADAR_CHUNK_SIZE - 1;
-  return supabase
+function isStatementTimeout(error: any): boolean {
+  const code = String(error?.code ?? '');
+  const message = String(error?.message ?? '');
+  return code === '57014' || /statement timeout|canceling statement/i.test(message);
+}
+
+function radarPageQuery(supabase: any, afterId: string | null, size: number) {
+  let query = supabase
     .from('jobs_public')
-    .select('id, company, title, location, country_code, remote_scope, remote_eligibility, verified', withCount ? { count: 'exact' } : undefined)
+    .select('id, company, title, location, country_code, remote_scope, remote_eligibility, verified')
     .or(VISIBLE_SOURCE_FILTER)
     .eq('is_active', true)
     .eq('status', 'active')
-    .range(from, to);
+    .order('id', { ascending: true })
+    .limit(size);
+  if (afterId) query = query.gt('id', afterId);
+  return query;
 }
 
-// The first page also returns the exact total, so there is no separate count round trip.
-// The remaining pages then run in parallel batches.
-async function fetchJobsChunks(first: any): Promise<{ jobs: any[]; totalActive: number | null }> {
-  if (first.error) {
-    throw new Error(`Failed to fetch jobs chunk: ${first.error.message || JSON.stringify(first.error)}`);
-  }
-  const jobs: any[] = [...(first.data || [])];
-  const totalActive: number | null = typeof first.count === 'number' ? first.count : null;
-  return { jobs, totalActive };
-}
-
-async function fetchRemainingChunks(supabase: any, totalActive: number | null, jobs: any[]): Promise<void> {
-  const chunkCount = Math.ceil((totalActive || 0) / RADAR_CHUNK_SIZE);
-  for (let b = 1; b < chunkCount; b += RADAR_BATCH_SIZE) {
-    const end = Math.min(b + RADAR_BATCH_SIZE, chunkCount);
-    const batch = [];
-    for (let i = b; i < end; i++) batch.push(radarChunkQuery(supabase, i, false));
-    const results = await Promise.all(batch);
-    for (const r of results) {
-      if (r.error) {
-        throw new Error(`Failed to fetch jobs chunk: ${r.error.message || JSON.stringify(r.error)}`);
+/**
+ * Read every active, visible job, one bounded page at a time, keyed on id.
+ *
+ * Pages are cut with `id > last id seen`, never with an offset. An offset page makes the database walk
+ * every row it skips: measured on production, a 1,000-row page at offset 600,000 took 25 s and a 100-row
+ * page at the same offset took 18 s, both past the 15 s statement timeout, which is how the refresh died.
+ * A keyed page is an index scan over the rows it returns and stops there - the same 1,000 rows in 53 ms.
+ *
+ * No count query: an exact count over the whole view was the other cost this loop carried, and it is not
+ * needed to page. The loop ends on a short page, so the row total is the rows actually read, deduped by
+ * the caller, which is what the header reports.
+ */
+async function fetchActiveJobs(supabase: any): Promise<any[]> {
+  const jobs: any[] = [];
+  let afterId: string | null = null;
+  let size = RADAR_PAGE_SIZE;
+  let retries = 0;
+  for (;;) {
+    const page = await radarPageQuery(supabase, afterId, size);
+    if (page.error) {
+      if (isStatementTimeout(page.error) && size > RADAR_MIN_PAGE_SIZE && retries < RADAR_MAX_PAGE_RETRIES) {
+        size = Math.max(RADAR_MIN_PAGE_SIZE, Math.floor(size / 2));
+        retries++;
+        continue;
       }
-      if (r.data) jobs.push(...r.data);
+      throw new Error(
+        `Failed to fetch jobs page after ${afterId ?? 'the first row'} (size ${size}): ${page.error.message || JSON.stringify(page.error)}`
+      );
     }
+    const rows = page.data || [];
+    jobs.push(...rows);
+    if (rows.length < size) return jobs;
+    afterId = rows[rows.length - 1].id;
+    retries = 0;
   }
 }
 
 export async function buildRadarPayload(supabase: any): Promise<any> {
-    // 1. Latest ingest_run metadata and the first jobs page (which carries the exact total) in parallel
-    const [runRes, firstChunk] = await Promise.all([
+    // 1. Latest ingest_run metadata (for the as-of time) and every active job, read in keyed pages
+    const [runRes, jobs] = await Promise.all([
       supabase
         .from('ingest_runs')
         .select('finished_at, total_active, total_verified')
         .order('started_at', { ascending: false })
         .limit(1)
         .maybeSingle(),
-      radarChunkQuery(supabase, 0, true),
+      fetchActiveJobs(supabase),
     ]);
     const latestRun = runRes?.data;
-
-    // 2. Remaining active-job pages in parallel batches (bypassing the PostgREST 1000 row cap)
-    const { jobs, totalActive } = await fetchJobsChunks(firstChunk);
-    await fetchRemainingChunks(supabase, totalActive, jobs);
 
     const distinctJobIds = new Set<string>();
     const distinctVerifiedIds = new Set<string>();
@@ -194,7 +210,7 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
 
     const payload = {
       header: {
-        totalActive: totalActive || distinctJobIds.size,
+        totalActive: distinctJobIds.size,
         totalVerified: distinctVerifiedIds.size,
         dataAsOf: latestRun?.finished_at || new Date().toISOString(),
       },
