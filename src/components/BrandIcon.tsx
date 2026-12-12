@@ -24,13 +24,13 @@ export default function BrandIcon({
   variant = "legacy",
 }: BrandIconProps) {
   if (variant === "full") {
-    // The final wordmark is wide (4000x854, ratio ~4.68), so width derives from the
-    // requested height: every call site keeps its height and the wordmark is not squashed.
+    // The final wordmark is wide (2000x427 source, ratio ~4.68), so width derives from
+    // the requested height: every call site keeps its height and the wordmark is not squashed.
     const h = height || 80;
-    const w = Math.round(h * (4000 / 854));
+    const w = Math.round(h * (2000 / 427));
     return (
       <Image
-        src="/careermonke-logo-final.png"
+        src="/careermonke-logo-final.webp"
         alt="Career Monke"
         width={w}
         height={h}
