@@ -13,6 +13,7 @@ import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { NextResponse } from "next/server";
+import { isTransientUpstreamError } from "@/lib/jobs/transientUpstreamError";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
@@ -1144,6 +1145,21 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (queryResult.error && isRangePastEndError(queryResult.error)) {
         queryResult = { ...queryResult, data: [], count: 0, error: null } as typeof queryResult;
       }
+      // One bounded retry for a transient upstream failure on the first page. Everything with a better answer
+      // than a retry is handled above (the 57014 ladder, the FTS fallback, 416 as an empty page); this is the
+      // gateway/socket blip that otherwise turns a single bad answer into "Couldn't load jobs". Page 1 only:
+      // a continuation has its own recovery on the client, and a retry must not change a cursor's shape.
+      if (queryResult.error && page === 1 && !cursorParam && isTransientUpstreamError(queryResult.error)) {
+        log.warn("page query failed with a transient upstream error; one retry before the degraded answer", {
+          error: (queryResult.error as { message?: string })?.message || String(queryResult.error),
+        });
+        queryResult = await fetchPageRows(
+          "estimated",
+          windowDaysApplied ? new Date(Date.now() - windowDaysApplied * 86_400_000).toISOString() : undefined
+        );
+        usedCountMode = "estimated";
+      }
+
       const { data, count, error } = queryResult;
 
       if (error) {
