@@ -225,6 +225,14 @@ jobs:
           # per-run cap of 15000 (was the code default of 50000) so one run cannot rewrite the whole corpus while the
           # database is under pressure. Both are scheduling values, not app behaviour.
           ARGS="--skip-cleanup --cycle-id $CYCLE_ID --concurrency 2"
+          # The shards this run set out to cover. A light fire runs one rotating shard, and without this the
+          # run declares the full shard count instead: ingest_runs then says 1 of 4 shards reported and the
+          # source-health gate reads a light cycle as incomplete when it did exactly what it intended.
+          COVERED="${{ needs.guard.outputs.light_shards }}"
+          if [ -n "$COVERED" ]; then
+            COVERED=$(echo "$COVERED" | tr -d ' ' | sed 's/^,//; s/,$//')
+            ARGS="$ARGS --covered-shards $COVERED"
+          fi
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "scheduled" ] || [ -z "${{ github.event.inputs.mode }}" ]; then
             ARGS="$ARGS --scheduled --shard ${{ matrix.shard }} --total-shards 4"
           elif [ "${{ github.event.inputs.mode }}" = "seed" ]; then
