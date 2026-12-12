@@ -112,8 +112,10 @@ describe("JobFilterBar Job Function picker", () => {
     // could not offer on 12 Dec - plus the remainder bucket.
     expect(rows).toEqual([...CATALOG_IDS.map((v) => jobFunctionLabel(v)), "Other"]);
     expect(rows).toContain("Data Science & Analytics");
-    // Picker-only: the extra rows never enter the ranking/suggestion value set.
-    expect(EXTRA_CATEGORY_VALUES.length).toBe(6);
+    // Picker-only: the extra rows never enter the ranking/suggestion value set. Seven since the owner added
+    // Program & Project Management as a category of its own (12 Dec); the count is pinned so an extra cannot be
+    // added without this line changing.
+    expect(EXTRA_CATEGORY_VALUES.length).toBe(7);
     for (const v of EXTRA_CATEGORY_VALUES) expect(JOB_FUNCTION_VALUES.includes(v)).toBe(false);
   });
 
