@@ -135,14 +135,18 @@ export default function ResumePage() {
         } catch {
           latest = null;
         }
+        setStoredResumeFile(latest);
         if (!latest) {
           // The same file can arrive through the other door: a resume uploaded during onboarding Step 2 lives in
-          // the same private bucket under <uid>/onboarding/ and is recorded in onboarding_resume_uploads. The
-          // root listing above does not see it, so ask the store that does.
-          const presence = await fetchOnboardingResumePresence(userId).catch(() => null);
-          latest = presence?.storagePath ?? null;
+          // the same private bucket under <uid>/onboarding/ and is recorded in onboarding_resume_uploads. Read it
+          // without holding the page on it: an unreachable or placeholder Supabase URL must never delay the
+          // empty state, which is the first thing the user sees.
+          void fetchOnboardingResumePresence(userId)
+            .then((presence) => {
+              if (presence.storagePath) setStoredResumeFile(presence.storagePath);
+            })
+            .catch(() => {});
         }
-        setStoredResumeFile(latest);
       }
     } catch {
       setCandidate(null);

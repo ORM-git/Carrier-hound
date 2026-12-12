@@ -936,5 +936,12 @@ export async function getResumeSignedUrl(
   return data.signedUrl;
 }
 
+export {
+  calculateProfileCompletion,
+  type ProfileCompletionInput,
+  type ProfileCompletionResult,
+  type ProfileCompletionPreferences,
+} from "./completion";
+
 
 
