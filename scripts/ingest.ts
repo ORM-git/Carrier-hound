@@ -613,6 +613,10 @@ export const INGEST_DB_CHUNK = 200;
 export type CompanyPrefetch = {
   /** company slug -> company id */
   slugIndex: Map<string, string>;
+  /** company id -> name. The bookkeeping upsert has to carry it: companies.name is NOT NULL, and PostgREST
+   *  checks that on the insert it proposes before ON CONFLICT resolves it, so a payload without a name
+   *  fails every chunk and takes the fallback that never writes last_job_count. */
+  companyNames: Map<string, string>;
   /** `${ats_type}|${slug}` -> the board row as stored, for boards that have one */
   boardRows: Map<string, { last_job_count: number | null }>;
 };
@@ -639,7 +643,7 @@ export async function prefetchCompanyState(
   supabase: SupabaseClient,
   sources: { name: string; type: string; target: string }[]
 ): Promise<CompanyPrefetch> {
-  const state: CompanyPrefetch = { slugIndex: new Map(), boardRows: new Map() };
+  const state: CompanyPrefetch = { slugIndex: new Map(), companyNames: new Map(), boardRows: new Map() };
   const companySlugs = new Set<string>();
   const boardSlugs = new Set<string>();
 
@@ -657,12 +661,13 @@ export async function prefetchCompanyState(
   for (let i = 0; i < companies.length; i += INGEST_DB_CHUNK) {
     const { data, error } = await supabase
       .from('companies')
-      .select('id, slug')
+      .select('id, slug, name')
       .in('slug', companies.slice(i, i + INGEST_DB_CHUNK));
     if (error) throw new Error(error.message);
-    for (const row of (data || []) as { id?: string; slug?: string }[]) {
+    for (const row of (data || []) as { id?: string; slug?: string; name?: string | null }[]) {
       if (!row?.id || !row?.slug) continue;
       state.slugIndex.set(row.slug, row.id);
+      if (typeof row.name === 'string' && row.name.trim()) state.companyNames.set(row.id, row.name);
     }
   }
 
@@ -714,9 +719,16 @@ export async function flushBoardHealth(
     enabled: true,
     last_success_at: now,
     last_job_count: jobCount,
+    name: state.companyNames.get(id),
   }));
   for (let i = 0; i < companyRows.length; i += INGEST_DB_CHUNK) {
-    const chunk = companyRows.slice(i, i + INGEST_DB_CHUNK);
+    // A row whose name the prefetch did not see cannot be inserted, and companies.name is NOT NULL: drop the
+    // name for the whole chunk so the upsert fails the same way it always did rather than with a null name,
+    // and the constant-field fallback still lands the health fields.
+    const named = companyRows.slice(i, i + INGEST_DB_CHUNK).every((row) => typeof row.name === 'string' && row.name);
+    const chunk = named
+      ? companyRows.slice(i, i + INGEST_DB_CHUNK)
+      : companyRows.slice(i, i + INGEST_DB_CHUNK).map(({ name, ...rest }) => rest);
     const { error } = await supabase.from('companies').upsert(chunk, { onConflict: 'id' });
     if (error) {
       console.warn(`   \u26a0\ufe0f Company success update fell back to a plain update: ${error.message}`);
@@ -1377,7 +1389,7 @@ async function main() {
   const INGEST_FLUSH_EVERY = 200;
   const healthQueue: BoardHealth[] = [];
   const detectQueue: DisappearanceCheck[] = [];
-  let companyState: CompanyPrefetch = { slugIndex: new Map(), boardRows: new Map() };
+  let companyState: CompanyPrefetch = { slugIndex: new Map(), companyNames: new Map(), boardRows: new Map() };
   if (supabase && !isDryRun) {
     try {
       companyState = await prefetchCompanyState(supabase, sources);
