@@ -1,3 +1,14 @@
+# Prerendered .html aliases of gated routes: a static host serves the file as a plain asset and
+# skips the middleware gate, so send the alias to the canonical route (forced, so it wins over the
+# asset). Covered by src/lib/__tests__/security/gatedHtmlAlias.test.ts.
+/admin.html /admin 301!
+/resume.html /resume 301!
+/tracker.html /tracker 301!
+/profile.html /profile 301!
+/radar.html /radar 301!
+/settings.html /settings 301!
+/applications.html /applications 301!
+/onboarding.html /onboarding 301!
 /api/ai /.netlify/functions/ai 200!
 /api/jobs/pro /.netlify/functions/jobs-pro 200!
 /job-search /jobs 301!
