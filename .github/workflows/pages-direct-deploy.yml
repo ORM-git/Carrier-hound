@@ -1,0 +1,189 @@
+# One-shot manual bypass for a stalled Cloudflare Pages build queue (e.g. the
+# 2026-12-05 WNAM Workers Builds incident). Builds main with the EXACT command
+# the Pages project uses and direct-uploads the output with wrangler, which does
+# not go through Workers Builds. Preview first, production only after the
+# preview verifies. See docs/ops/pages-direct-deploy.md.
+#
+# Requires repo secret CLOUDFLARE_API_TOKEN (Account: Cloudflare Pages: Edit).
+
+name: Pages Direct Deploy (manual, incident bypass)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'preview = alias deployment (safe probe); production = replaces careermonke.com'
+        required: true
+        type: choice
+        options:
+          - preview
+          - production
+        default: preview
+      ref:
+        description: 'Git ref to build (branch, tag or SHA; empty = tip of main)'
+        required: false
+        type: string
+        default: ''
+
+concurrency:
+  group: pages-direct-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CLOUDFLARE_ACCOUNT_ID: 5046ad59f83225dfa6727be1cb18965e
+  PAGES_PROJECT: carrier-hound
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref != '' && inputs.ref || 'main' }}
+
+      - name: Resolve build SHA
+        id: sha
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The Pages build gets its plain_text env from the project config; pull the
+      # same values so this build is equivalent. secret_text values are unreadable
+      # and stay in the project; they are runtime-only, not build inputs. Values
+      # are written to GITHUB_ENV without being printed.
+      - name: Load build-time env from the Pages project (plain_text only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          VARS_FILE=$(mktemp)
+          curl -sfS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${PAGES_PROJECT}" \
+            | jq -r '.result.deployment_configs.production.env_vars
+                     | to_entries[] | select(.value.type == "plain_text")
+                     | "\(.key)=\(.value.value)"' > "$VARS_FILE"
+          cut -d= -f1 "$VARS_FILE" | sed 's/^/loaded build var: /'
+          cat "$VARS_FILE" >> "$GITHUB_ENV"
+          rm -f "$VARS_FILE"
+
+      - name: Build (exact Cloudflare Pages build command)
+        run: node scripts/cloudflare-prebuild.mjs && npx @cloudflare/next-on-pages
+        env:
+          NODE_ENV: production
+
+      # Direct upload replaces production immediately; record what is live now so
+      # rollback is one dashboard click.
+      - name: Record current production deployment (rollback anchor)
+        id: anchor
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          CUR=$(curl -sfS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${PAGES_PROJECT}/deployments?per_page=25" \
+            | jq -r '[.result[] | select(.environment == "production"
+                       and .latest_stage.name == "deploy"
+                       and .latest_stage.status == "success")][0] | .id // empty')
+          echo "current_production=$CUR" >> "$GITHUB_OUTPUT"
+          echo "Rollback anchor (live production deployment id): ${CUR:-none found}"
+
+      # Production only after this exact SHA already deployed successfully as a
+      # preview (the probe that proves the API accepts direct upload and the
+      # build works).
+      - name: Require successful preview of this SHA before production
+        if: inputs.target == 'production'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BUILD_SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          set -euo pipefail
+          PREVIEWS=$(curl -sfS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${PAGES_PROJECT}/deployments?per_page=25" \
+            | jq -r --arg sha "$BUILD_SHA" \
+              '[.result[] | select(.environment == "preview"
+                 and .latest_stage.name == "deploy"
+                 and .latest_stage.status == "success"
+                 and .deployment_trigger.metadata.commit_hash == $sha)] | length')
+          if [ "$PREVIEWS" -lt 1 ]; then
+            echo "NO-GO: no successful preview deployment for $BUILD_SHA. Run target=preview first."
+            exit 1
+          fi
+          echo "Preview gate OK ($PREVIEWS successful preview deployment(s) for $BUILD_SHA)"
+
+      - name: Direct-upload deploy (wrangler, no Workers Builds)
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BUILD_SHA: ${{ steps.sha.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.target }}" = "production" ]; then
+            BRANCH="main"
+          else
+            BRANCH="direct-run${{ github.run_id }}"
+          fi
+          npx --yes wrangler@4 pages deploy .vercel/output/static \
+            --project-name="${PAGES_PROJECT}" \
+            --branch="$BRANCH" \
+            --commit-hash="$BUILD_SHA" \
+            --commit-dirty=false 2>&1 | tee /tmp/wrangler.log
+          URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.pages\.dev[^ ]*' /tmp/wrangler.log | head -1 || true)
+          echo "deployment_url=${URL}" >> "$GITHUB_OUTPUT"
+          echo "Deployment URL: ${URL:-not found in wrangler output}"
+
+      - name: Verify deployment and site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          DEPLOY_URL: ${{ steps.deploy.outputs.deployment_url }}
+          BUILD_SHA: ${{ steps.sha.outputs.sha }}
+          TARGET_ENV: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 20); do
+            STATUS=$(curl -sfS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${PAGES_PROJECT}/deployments?per_page=5" \
+              | jq -r --arg sha "$BUILD_SHA" --arg env "$TARGET_ENV" \
+                '[.result[] | select(.environment == $env
+                                     and .deployment_trigger.metadata.commit_hash == $sha)][0]
+                 | .latest_stage.status // "not-found"')
+            echo "deployment stage: $STATUS (attempt $i)"
+            case "$STATUS" in
+              success) break ;;
+              failure) echo "DEPLOYMENT FAILED"; exit 1 ;;
+            esac
+            sleep 15
+          done
+          if [ "$STATUS" != "success" ]; then
+            echo "Deployment did not reach success (last stage: $STATUS)"
+            exit 1
+          fi
+          if [ "${{ inputs.target }}" = "production" ]; then
+            CODE=$(curl -sS -o /tmp/site.html -w '%{http_code}' https://careermonke.com/)
+            echo "careermonke.com HTTP $CODE"
+            [ "$CODE" = "200" ] && grep -qi '<title' /tmp/site.html
+          elif [ -n "$DEPLOY_URL" ]; then
+            CODE=$(curl -sS -o /tmp/site.html -w '%{http_code}' "$DEPLOY_URL")
+            echo "preview alias HTTP $CODE ($DEPLOY_URL)"
+            [ "$CODE" = "200" ]
+          fi
+          echo "VERIFIED"
+
+      - name: Print rollback instructions
+        if: always()
+        run: |
+          echo "Rollback if needed:"
+          echo "  Cloudflare dashboard -> Pages -> ${PAGES_PROJECT} -> Deployments ->"
+          echo "  deployment ${{ steps.anchor.outputs.current_production }} -> 'Rollback to this deployment'."
+          echo "  (Or re-run this workflow with ref=<previous good SHA>, target=production.)"
