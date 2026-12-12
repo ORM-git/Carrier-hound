@@ -1271,14 +1271,56 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     return 'program-management';
   }
 
+  // Guard, 12 Dec: a guard role is not devops, whatever tags it carries. The exclusion inside the 'security' term
+  // below only guarded that one term, so a "Security Officer" tagged 'cloud' or 'platform' still matched here first -
+  // 25 rows landed in devops that way, three of them titled exactly "Security Officer".
+  //
+  // The guard claims a guard noun and nothing else. It must not claim "Security Specialist", "Security Manager" or
+  // "Security Representative" (those read as infosec, and devops is a better answer than 'other' for them), and it
+  // must not claim an information-security officer - "Information Systems Security Officer" carries the words
+  // "security officer" and is an infosec role, 105 rows of them. So an infosec qualifier or a technical word keeps
+  // the row in devops.
+  const GUARD_NOUN =
+    /\b(?:security\s+(?:officers?|guards?|patrols?|professionals?|site\s+lead)|(?:armed|unarmed)\s+security|door\s+supervisor|loss\s+prevention|physical\s+security)\b/;
+  const INFOSEC_QUALIFIER =
+    /\b(?:information|infosec|cyber|network|application|cloud|systems?|data|it|computer|platform|compliance|grc|assurance)\b/;
+  // Security work that IS engineering: a red team, pentesting, AppSec, threat and vulnerability management.
+  const TECHNICAL_WORD =
+    /\b(?:engineer|engineering|developer|architect|analyst|auditor|consultant|administrator|scientist|researcher|red\s*team|penetration|pentest|appsec|devsecops|offensive|threat|vulnerability)\b/;
+  const isGuardRole =
+    GUARD_NOUN.test(titleOnly) && !INFOSEC_QUALIFIER.test(titleOnly) && !TECHNICAL_WORD.test(titleOnly);
+  // A security title with no engineering in it is not a devops role: guards, and the infosec roles that do policy,
+  // audit and compliance work (ISSO, CISO, an "Information Security Professional"). A technical word keeps it here.
+  // A non-engineering role is not devops just because the title says security: "Corporate Counsel, ... National
+  // Security Compliance" is a legal role, "Product Manager, Agent Security" is a product role.
+  const NON_ENGINEERING_ROLE =
+    /\b(?:counsel|attorney|lawyer|paralegal|product\s+manager|program\s+manager|project\s+manager|recruiter|talent|designer|sales|marketing|accountant|compliance\s+officer|auditor|instructor|trainer|writer|editor|communications)\b/;
+  const namesSecurity = /\bsecurity\b/.test(titleOnly) || GUARD_NOUN.test(titleOnly);
+  const isSecurityNonEngineering =
+    namesSecurity &&
+    !TECHNICAL_WORD.test(titleOnly) &&
+    (isGuardRole || INFOSEC_QUALIFIER.test(titleOnly) || NON_ENGINEERING_ROLE.test(titleOnly));
+  // 'cloud', 'platform' and 'infrastructure' are words a place name or a product name also contains: "St. Cloud
+  // Physical Therapist Home Health FT" was devops because a city is called Cloud. Those three only count with an
+  // engineering role next to them. 'devops' and 'sre' are unambiguous and stay ungated.
+  const ENGINEERING_SIGNAL =
+    /\b(engineer|engineering|developer|architect|administrator|admin|devops|sre|specialist|analyst|consultant|technician|scientist|lead|manager|director|investigator|forensics|dfir|incident|remediation|assurance|soc)\b/;
+  const INFRA_TERM = /\b(?:cloud|platform|infrastructure)\b/.test(titleOnly) && ENGINEERING_SIGNAL.test(titleOnly);
   if (
-    combined.includes('devops') ||
-    /\bsre\b/i.test(combined) ||
-    combined.includes('infrastructure') ||
-    combined.includes('cloud') ||
-    combined.includes('platform') ||
-    // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
-    (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test((title || '').toLowerCase()))
+    !isSecurityNonEngineering &&
+    (combined.includes('devops') ||
+      /\bsre\b/i.test(combined) ||
+      INFRA_TERM ||
+      // 'security' means cyber/infosec here, and the guard predicate above is what keeps guards out. The old
+      // exclusion here was a bare /security officers?/ pattern, which also dropped "Information Systems Security
+      // Officer" out of devops: those rows only kept their category because a 'cloud' tag matched first, so any
+      // pass without tags lost them.
+      //
+      // Owner's call, 12 Dec: infosec titles stay in 'other' too. An ISSO does policy, audit and compliance work,
+      // and devops is engineering - filing them here is the keyword doing a role's job, the same defect as guards.
+      // 'other' is unfindable, which is an honest limitation until a security slug exists; devops is findable and
+      // wrong. So the exclusion is every security title that is not engineering.
+      (combined.includes('security') && !isSecurityNonEngineering))
   ) {
     return 'devops';
   }
@@ -1316,12 +1358,14 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   ) {
     return 'marketing';
   }
+  // A security role that names data is still a security role: "Data Center Physical Security Lead" is not data.
   if (
-    combined.includes('data ') ||
-    combined.includes('data engineer') ||
-    combined.includes('analytics') ||
-    combined.includes('database') ||
-    combined.includes('bi ')
+    !isSecurityNonEngineering &&
+    (combined.includes('data ') ||
+      combined.includes('data engineer') ||
+      combined.includes('analytics') ||
+      combined.includes('database') ||
+      combined.includes('bi '))
   ) {
     return 'data';
   }
