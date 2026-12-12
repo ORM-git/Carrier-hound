@@ -138,19 +138,43 @@ jobs:
             exit 0
           fi
           SINCE=$(date -u -d "${RECENT_MINUTES} minutes ago" +%Y-%m-%dT%H:%M:%SZ)
-          IDS=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=20&created=>=${SINCE}" \
-            --jq ".workflow_runs[] | select(.id != ${RUN_ID}) | select(.status != \"completed\" or .conclusion == \"success\") | .id")
+          # Two separate questions, because they mean different things.
+          #
+          # ACTIVE: another run that has not completed, whatever its age. The creation window alone cannot see a
+          # long run: 48523234284 was created at 10:16:16Z and was still running at 21:44Z, so the 19:42:31Z fire
+          # started at 21:44:59Z and overlapped it. Run-level status is not a reliable liveness read either - a run
+          # reports "queued" for as long as any matrix sibling is still waiting, even while other shards run - so
+          # the job list decides, below.
+          ACTIVE_IDS=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=20" \
+            --jq ".workflow_runs[] | select(.id != ${RUN_ID}) | select(.status != \"completed\") | .id")
+          # RECENT: a run that already finished its ingest work inside the window. Its work is this fire's work.
+          RECENT_IDS=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=20&created=>=${SINCE}" \
+            --jq ".workflow_runs[] | select(.id != ${RUN_ID}) | select(.conclusion == \"success\") | .id")
           SKIP=false
-          for id in $IDS; do
-            # A run whose own guard skipped the ingest jobs is green but did no work: it does not count.
+          for id in $ACTIVE_IDS; do
+            # Only a job executing right now is writing to the database. A run that is merely queued is not, so it
+            # must not block this fire; and an in-progress job is capped by its own 120-minute timeout, so a hung
+            # run can delay this fire but cannot stall ingestion.
             N=$(gh api "repos/${REPO}/actions/runs/${id}/jobs?per_page=30" \
-              --jq '[.jobs[] | select(.name | startswith("Ingest Jobs")) | select(.status != "completed" or .conclusion == "success")] | length')
+              --jq '[.jobs[] | select(.name | startswith("Ingest Jobs")) | select(.status == "in_progress")] | length')
             if [ "${N}" -gt 0 ]; then
-              echo "Run ${id} has ${N} ingest job(s) running or succeeded within ${RECENT_MINUTES} min: skipping this fire."
+              echo "Run ${id} is writing right now (${N} ingest job(s) in progress): skipping this fire."
               SKIP=true
               break
             fi
           done
+          if [ "$SKIP" = "false" ]; then
+            for id in $RECENT_IDS; do
+              # A run whose own guard skipped the ingest jobs is green but did no work: it does not count.
+              N=$(gh api "repos/${REPO}/actions/runs/${id}/jobs?per_page=30" \
+                --jq '[.jobs[] | select(.name | startswith("Ingest Jobs")) | select(.conclusion == "success")] | length')
+              if [ "${N}" -gt 0 ]; then
+                echo "Run ${id} finished ${N} ingest job(s) within ${RECENT_MINUTES} min: skipping this fire."
+                SKIP=true
+                break
+              fi
+            done
+          fi
           echo "skip=${SKIP}" >> "$GITHUB_OUTPUT"
 
   ingest:
