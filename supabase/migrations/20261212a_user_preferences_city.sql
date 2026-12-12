@@ -29,3 +29,15 @@ BEGIN
       );
   END IF;
 END $$;
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+--   ALTER TABLE public.user_preferences DROP CONSTRAINT IF EXISTS user_preferences_city_check;
+--   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS city;
+-- The constraint goes first so the column drop cannot fail on it.
+--
+-- NOTE: this column is already in use - applied in production 14:29 IST, 12 Dec, and readers may have
+-- saved cities in it. Dropping it discards those values; there is no second copy to restore them from.
+-- If the intent is only to stop the feed narrowing by city, turn the control off in the app first and
+-- leave the column alone.
+-- ============================================================================
