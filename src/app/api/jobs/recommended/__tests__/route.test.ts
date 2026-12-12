@@ -1,3 +1,4 @@
+import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
@@ -2216,23 +2217,37 @@ describe("guest cache with tier continuation ON (owner, 6 Dec, option b)", () =>
 
 });
 
-describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filters ignored, paid unchanged", () => {
+// Owner, 6 Dec: company filters were paid-only. Owner, 12 Dec: the lock is off, so these assertions read
+// COMPANY_FILTER_REQUIRES_PRO - flipping it back restores the 6 Dec policy and these tests assert it again.
+describe("Company filter plan gate (owner, 6 Dec; opened 12 Dec)", () => {
   // The corpus has exactly one "Frontend Masters Inc" job; filtering by it yields a 1-row feed.
   const COMPANY = "Frontend Masters Inc";
 
-  it("guest: ?company is ignored - full page, not the 1 matching row", async () => {
+  it("guest: ?company follows the gate", async () => {
     const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&company=${encodeURIComponent(COMPANY)}`));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.jobs.length).toBe(25);
+    if (COMPANY_FILTER_REQUIRES_PRO) {
+      expect(body.jobs.length).toBe(25);
+    } else {
+      // Filtered: the corpus has one row for this company. A non-Pro row's company name is still masked
+      // ("Verified Employer"), so the shape is asserted, not the name.
+      expect(body.jobs.length).toBeGreaterThan(0);
+      expect(body.jobs.length).toBeLessThan(25);
+    }
   });
 
-  it("Free user: ?company is ignored - full page, not the 1 matching row", async () => {
+  it("Free user: ?company follows the gate", async () => {
     const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&company=${encodeURIComponent(COMPANY)}`, "tok-free-with-answers"));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.isPro).toBe(false);
-    expect(body.jobs.length).toBe(25);
+    if (COMPANY_FILTER_REQUIRES_PRO) {
+      expect(body.jobs.length).toBe(25);
+    } else {
+      expect(body.jobs.length).toBeGreaterThan(0);
+      expect(body.jobs.length).toBeLessThan(25);
+    }
   });
 
   it("Pro user: ?company filters to the named company only", async () => {
@@ -2247,19 +2262,19 @@ describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filte
     }
   });
 
-  it("guest: includeCompany is ignored - full page, not the 1 matching row", async () => {
+  it("guest: includeCompany follows the gate", async () => {
     const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&includeCompany=${encodeURIComponent(COMPANY)}`));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.jobs.length).toBe(25);
+    expect(body.jobs.length).toBe(COMPANY_FILTER_REQUIRES_PRO ? 25 : 1);
   });
 
-  it("Free user: includeCompany is ignored - full page, not the 1 matching row", async () => {
+  it("Free user: includeCompany follows the gate", async () => {
     const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&includeCompany=${encodeURIComponent(COMPANY)}`, "tok-free-with-answers"));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.isPro).toBe(false);
-    expect(body.jobs.length).toBe(25);
+    expect(body.jobs.length).toBe(COMPANY_FILTER_REQUIRES_PRO ? 25 : 1);
   });
 
   // Free-text search (owner, 6 Dec): company matching in the search box is paid-only.

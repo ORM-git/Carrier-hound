@@ -77,7 +77,6 @@ const reset = (sort: JobFilterValues["sort"]): JobFilterValues => ({
   salaryMin: "",
   sourceType: "",
   company: "",
-  industry: "",
   experience: "",
   excludedTitles: [],
   includedCompanies: [],

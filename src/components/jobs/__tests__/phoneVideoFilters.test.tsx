@@ -93,11 +93,10 @@ describe("Actual phone Jobs filter contract", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onClose).toHaveBeenCalledOnce();
   });
-  it("Reset is local, clears stale unsupported industry/experience and preserves sort", () => {
+  it("Reset is local, clears stale unsupported experience and preserves sort", () => {
     const { onApply } = setup({
       ...base,
       company: "Acme",
-      industry: "health",
       experience: "2-5",
       sort: "newest",
     });
@@ -110,7 +109,6 @@ describe("Actual phone Jobs filter contract", () => {
       salaryMin: "",
       sourceType: "",
       company: "",
-      industry: "",
       experience: "",
       sort: "newest",
     });

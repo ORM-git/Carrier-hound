@@ -5,7 +5,8 @@ import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { RECOMMENDED_DEADLINE_ENV, resolveResponseDeadlineMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
-import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
+import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
@@ -309,6 +310,22 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
     const excludedSkillKeys =
       hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
+    // Industry include/exclude: real companies.category ids, decided in the database by jobs_matching_industry_filter
+    // BEFORE paging. This route used to ignore the params the client already sends for the For-you tab, so the saved
+    // industry filter was silently decorative on the tab most readers land on (owner report, 12 Dec). Same contract as
+    // /api/jobs/search: a malformed param is a 400, and an unready flag ignores the filter rather than failing the feed.
+    const industryParse = parseIndustryParams(searchParams);
+    if (!industryParse.ok) {
+      return respond({ error: "Invalid industries", jobs: [], totalCount: 0 }, { status: 400 });
+    }
+    const industryReady = hasServiceKey && industryFilterRpcReady(getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv));
+    const industryInclude = industryReady ? industryParse.include : [];
+    const industryExclude = industryReady ? industryParse.exclude : [];
+    const industryActive = industryInclude.length > 0 || industryExclude.length > 0;
+    // Two relation RPCs cannot be combined: industry together with excluded skills fails closed (retryable).
+    if (industryActive && excludedSkillKeys.length > 0) {
+      return respond({ error: "Filters unavailable", jobs: [], totalCount: null, degraded: true }, { status: 503 });
+    }
     // Owner 9 Dec preference exclusions: same contract as search (SQL filters before paging, unknown/unclear rows stay
     // visible, flag OFF ignores the params, service key required since jobs_public lacks the columns).
     const prefExclusionsRaw =
@@ -343,9 +360,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
     // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
-    // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it is
-    // paid-only. For guests and Free the server drops it; the UI shows a lock. Paid is unchanged.
-    if (!isPro) feedConstraints.includedCompanies = [];
+    // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it was paid-only.
+    // Owner, 12 Dec: that lock is off (COMPANY_FILTER_REQUIRES_PRO), so a Free account's include-company list
+    // is honoured like everyone else's.
+    if (!companyFilterAllowed(isPro)) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
       return respond({ error: "Company preferences unavailable", jobs: [], totalCount: null }, { status: 503 });
     }
@@ -370,10 +388,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const explicitCategory = Boolean(strictFilters.category && strictFilters.category !== "all");
 
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string) => {
+    const relationRpc = excludedSkillKeys.length > 0 || industryActive;
     let query = (excludedSkillKeys.length
-      ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys })
-      : supabaseAdmin.from(targetTable))
-      .select(selectCols, dbPaging && !excludedSkillKeys.length && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
+      ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
+      : industryActive
+        ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
+        : supabaseAdmin.from(targetTable))
+      .select(selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
 
     if (hasServiceKey) {
@@ -542,13 +563,15 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
 
-    // 10. Company hard filter (server-side, jobs table only). Paid-only (owner, 6 Dec): for guests
-    // and Free the param is ignored - filtering by employer would unmask the locked company.
-    if (isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
+    // 10. Company hard filter (server-side, jobs table only). The paid-only rule is off (owner, 12 Dec);
+    // COMPANY_FILTER_REQUIRES_PRO is the one gate. Matched on `company`, the column `jobs` actually has:
+    // the old clause also asked for `company_slug`, which only exists on job_postings, and PostgREST
+    // rejected the whole request as an unknown column (the search route carried the same bug).
+    if (companyFilterAllowed(isPro) && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
       if (hasServiceKey) {
         const cleanComp = sanitizeSearchQuery(companyParam).trim();
         if (cleanComp) {
-          query = query.or(`company.ilike.%${cleanComp}%,company_slug.ilike.%${cleanComp.toLowerCase()}%`);
+          query = query.ilike("company", `%${cleanComp}%`);
         }
       }
     }
@@ -696,7 +719,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const tierContinuationOn = getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) === "true";
     let guestCacheOutcome: "hit" | "miss" | "off" = "off";
     let guestCacheKey: string | null = null;
-    if (guestCacheOn && !dbPaging && !dbTail && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0
+    if (guestCacheOn && !dbPaging && !dbTail && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0 && !industryActive
       && (!tierContinuationOn || !(isPersonalized || hasResume))
       && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
       const paramsSignature = Array.from(searchParams.entries())

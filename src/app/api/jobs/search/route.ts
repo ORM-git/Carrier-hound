@@ -5,6 +5,7 @@ import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, should
 import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/idFirstPage";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
+import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -433,7 +434,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const feedConstraints = feedConstraintsFromParams(searchParams);
     // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it is
     // paid-only. For guests and Free the server drops it; the UI shows a lock. Paid is unchanged.
-    if (!isPro) feedConstraints.includedCompanies = [];
+    // Owner, 6 Dec: include-company unmasked a locked employer, so it was paid-only. Owner, 12 Dec: the
+    // lock is off; COMPANY_FILTER_REQUIRES_PRO is the single gate both routes and both clients read.
+    if (!companyFilterAllowed(isPro)) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -731,9 +734,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Owner 9 Dec preference exclusions: SQL-side so paging/counts stay exact; unknown rows stay visible.
     if (preferenceExclusionsActive(prefExclusions)) query = applyPreferenceExclusions(query, prefExclusions);
 
-    // Company filter (server-side). Paid-only (owner, 6 Dec): for guests and Free the param is
-    // ignored - filtering by employer would unmask the locked company.
-    if (isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
+    // Company filter (server-side). Owner, 12 Dec: the paid-only rule is off, so Free accounts filter by
+    // company too; the rule itself lives in COMPANY_FILTER_REQUIRES_PRO (one gate, one line to put back).
+    if (companyFilterAllowed(isPro) && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
       if (hasServiceKey) {
         const cleanComp = sanitizeSearchQuery(companyParam).trim();
         if (cleanComp) {
