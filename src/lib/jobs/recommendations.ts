@@ -81,6 +81,12 @@ export function scorePreferredSkills(jobSkills: unknown, preferredKeys: Readonly
   return Math.min(PREFERRED_SKILLS_MAX, hit.size * PREFERRED_SKILL_POINTS);
 }
 
+/**
+ * Owner, 12 Dec: how much of the generic parts (seniority, job type, recency, location) a row keeps when the role,
+ * resume and preferred-skill parts are all zero. 0.35 turns the shared 50 into 17.5, so a job outside the reader's
+ * field reads in the teens or twenties instead of the middle of the scale.
+ */
+export const NO_FIT_GENERIC_FACTOR = 0.35;
 export const RESUME_TITLE_MAX = 8;
 export const RESUME_SKILL_MAX = 7;
 const RESUME_DESCRIPTION_SCAN_CHARS = 4000;
@@ -1056,8 +1062,16 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   if (gated.location) locationScore = 0;
   if (gated.experience) experienceScore = 0;
 
-  const totalScore =
-    Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) * seniorityFactor;
+  // Owner, 12 Dec: a job that does not match the field is a bad match however fresh and however local it is. The
+  // generic parts - seniority, job type, recency, location - are things a row shares with thousands of others, so they
+  // may modulate a fit but they cannot constitute one. When nothing about the role, the resume or the preferred skills
+  // matches, those generic points are damped instead of being allowed to carry the row into the middle of the scale:
+  // three unrelated jobs all read 79% because seniority 20 + job type 10 + recency 5 + location 15 = 50 and the role
+  // contributed nothing. Damping rather than a cap keeps the rows ordered among themselves.
+  const fitPoints = roleScore + resume.score + preferredSkillsScore;
+  const genericPoints = locationScore + experienceScore + jobTypeScore + recencyScore;
+  const genericFactor = fitPoints > 0 ? 1 : NO_FIT_GENERIC_FACTOR;
+  const totalScore = Math.min(100, fitPoints + genericPoints * genericFactor) * seniorityFactor;
 
   return {
     job,
