@@ -114,6 +114,32 @@ describe('buildRadarPayload', () => {
     expect(payload.header.totalActive).toBe(100); // 40 + 10 + 25 + 20 + 5
   });
 
+  it('warns when the head count and the group sum disagree, and leaves the payload alone', async () => {
+    const { buildRadarPayload } = await import('@/lib/jobs/radarAggregate');
+    // The same groups, except Bengaluru reports 35 instead of 40, so the groups sum to 95 while the head count says 100.
+    const sb: any = makeSupabase({ groups: GROUPS.map((g) => (g.location === 'Bengaluru, India' ? { ...g, total_count: 35 } : g)) });
+    const from = sb.from;
+    sb.from = (t: string) => {
+      if (t === 'jobs_public') {
+        return { select: () => ({ or: () => ({ eq: () => ({ eq: async () => ({ count: 100, error: null }) }) }) }) };
+      }
+      return from(t);
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const payload = await buildRadarPayload(sb);
+      const line = warn.mock.calls.map((c) => String(c[0])).find((m) => m.includes('differs from the grouped sum'));
+      expect(line, 'the divergence line fired').toBeTruthy();
+      expect(line).toContain('delta 5');
+      // Diagnostic only: the payload keeps the exact head count and every bucket is unchanged.
+      expect(payload.header.totalActive).toBe(100);
+      expect(payload.header.totalVerified).toBe(92);
+      expect(payload.cities.reduce((n: number, c: any) => n + c.totalCount, 0) + payload.worldwideRemote.totalCount + payload.unlocated.totalCount).toBe(95);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('throws when the group function fails instead of serving an empty page', async () => {
     const { buildRadarPayload } = await import('@/lib/jobs/radarAggregate');
     const sb: any = makeSupabase({ rpcError: { message: 'function missing' } });
