@@ -889,15 +889,37 @@ function JobsPageInner() {
         // allSettled: a slow or failing Pro/profile read must never strand the signed-in state.
         // On a cold hard navigation the cookie session restore is the slowest read here, and one
         // rejection used to drop every setState below it (permanent guest render until remount).
-        const [authResult, candidateResult] = await Promise.allSettled([
-          getAuthUser(),
-          getCandidateProfile(),
-        ]);
+        // Started together, but only the session gates a guest's first page: a guest has no resume profile and no
+        // saved preferences, so those reads can only return null and the feed must not wait for them. Measured
+        // 12 Dec on a phone-sized guest load: the profile read held the first page request to 1.2s warm and 4.8s
+        // cold, and it could not have changed the request either way.
+        const candidatePromise = getCandidateProfile();
+        const [authResult] = await Promise.allSettled([getAuthUser()]);
         if (cancelled) return;
         const u = authResult.status === "fulfilled" ? authResult.value : null;
-        const cp = candidateResult.status === "fulfilled" ? candidateResult.value : null;
         hasUser = Boolean(u);
         if (!cancelled) setSessionResolved(true);
+        if (!u) {
+          // Nothing the request carries is still in flight. Open the gate now and let the profile read settle on
+          // its own (it is drained so a rejection cannot surface as unhandled).
+          candidatePromise.catch(() => null);
+          setUser(null);
+          setResumeState("none");
+          setAccessContextReady(true);
+          // The billing answer still decorates the page for a guest - the Pro badge and the paid filter boxes -
+          // it just must not gate the feed. Awaited by nothing, so a slow read costs the card nothing.
+          void getProAccessStatus(undefined)
+            .then((proRes) => {
+              if (cancelled || !proRes) return;
+              setIsPro(Boolean(proRes.isPro));
+              setIsProDefinitive(Boolean(proRes.isDefinitive));
+            })
+            .catch(() => null);
+          return;
+        }
+        const candidateResult = await Promise.allSettled([candidatePromise]);
+        if (cancelled) return;
+        const cp = candidateResult[0].status === "fulfilled" ? candidateResult[0].value : null;
 
         // Only the auth read and the profile gate the first page. Billing and the tracker are what the page
         // DRAWS (the Pro badge, the saved/applied counts), not what it asks the server for: both job routes

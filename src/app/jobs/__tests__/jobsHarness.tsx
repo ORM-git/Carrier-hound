@@ -24,6 +24,8 @@ export const h = {
   /** When true, a null from byId reads as "masked" (withheld) instead of "missing". */
   byIdMasked: false,
   calls: [] as any[],
+  /** The resume profile read. Default resolves null; a test can make it hang to prove the gate does not wait. */
+  candidateProfile: (async () => null) as () => Promise<any>,
   desktop: false,
   router: { replace: vi.fn(), push: vi.fn(), back: vi.fn(), prefetch: vi.fn() },
 };
@@ -38,6 +40,7 @@ export function resetHarness() {
   h.byId = async () => null;
   h.byIdMasked = false;
   h.calls = [];
+  h.candidateProfile = async () => null;
   h.desktop = false;
   h.router.replace.mockReset();
   h.router.push.mockReset();
@@ -85,7 +88,7 @@ export const trackerMock = async () => {
 };
 export const resumeStorageMock = async () => {
   const actual = await vi.importActual<typeof import("@/lib/resume/storage")>("@/lib/resume/storage");
-  return { ...actual, getCandidateProfile: async () => null };
+  return { ...actual, getCandidateProfile: async () => h.candidateProfile() };
 };
 export const navigationMock = () => ({
   useRouter: () => h.router,

@@ -383,6 +383,81 @@ export function splitEducationLine(line: string): { degree: string; institution:
   return { degree: segments[0], institution: "", year };
 }
 
+/**
+ * A position line ends where its date range starts, and the range is usually inside brackets, so the text before it
+ * arrives with the opening bracket attached: "Acme Payments - Senior Backend Engineer (". Cutting the range off and
+ * keeping the "(" put a truncated value in a field the user reads (owner report 12 Dec, live upload). Strip the
+ * bracket and any trailing separator, so a field is never left with half a bracket on it.
+ */
+export function stripTrailingOpeners(value: string): string {
+  return value
+    .replace(/[\s\-–—|,@]*[(\[]\s*$/, "")
+    .replace(/[\s\-–—|,@]+$/, "")
+    .trim();
+}
+
+export interface PositionFields {
+  role: string;
+  company: string;
+  /** False when nothing in the line says which side is the employer and which is the title. */
+  confident: boolean;
+}
+
+const AT_SPLIT = /\s+(?:at|@)\s+/i;
+/** A separator between the two facts: spaced dash, pipe, bullet, middle dot, or a comma. */
+const FIELD_SEPARATOR = /\s+[\u2013\u2014-]\s+|\s*[|\u2022\u00b7]\s*|,\s*/;
+
+/**
+ * Which of the two facts in a position line is the company and which is the role.
+ *
+ * Owner report 12 Dec: "Acme Payments - Senior Backend Engineer (2021 - present)" was read as role "Acme Payments",
+ * company "Senior Backend Engineer (" - swapped and truncated. The old code took the first segment as the role and the
+ * second as the company, which is only right for one of the shapes people actually write.
+ *
+ * The evidence decides, in this order: a role word (engineer, analyst, manager...) names the role; an organisation
+ * word (ltd, inc, labs, university...) names the company; "Title at Company" fixes the order outright. When neither
+ * side carries evidence the first segment is kept as the role, the second as the company, and `confident` is false so
+ * the review screen can say it guessed instead of presenting a confident swap.
+ */
+export function splitPositionLine(raw: string): PositionFields {
+  const cleaned = stripTrailingOpeners(raw);
+  if (!cleaned) return { role: "", company: "", confident: false };
+
+  const at = cleaned.match(AT_SPLIT);
+  if (at && at.index !== undefined) {
+    const left = stripTrailingOpeners(cleaned.slice(0, at.index));
+    const right = stripTrailingOpeners(cleaned.slice(at.index + at[0].length));
+    if (left && right) {
+      const leftRole = hasRoleWord(left);
+      const rightRole = hasRoleWord(right);
+      // "Title at Company" is the usual order; if only the right side carries a role word it is written the other way.
+      if (!leftRole && rightRole) return { role: right, company: left, confident: true };
+      return { role: left, company: right, confident: leftRole || ORGANISATION_RE.test(right) };
+    }
+  }
+
+  const segments = cleaned.split(FIELD_SEPARATOR).map(stripTrailingOpeners).filter(Boolean);
+  if (segments.length === 0) return { role: "", company: "", confident: false };
+  if (segments.length === 1) return { role: segments[0], company: "", confident: false };
+
+  const roleIndexes = segments.map((segment, index) => (hasRoleWord(segment) ? index : -1)).filter((index) => index >= 0);
+  const orgIndexes = segments.map((segment, index) => (ORGANISATION_RE.test(segment) ? index : -1)).filter((index) => index >= 0);
+
+  // One side names a role and the other does not: that settles it in either written order.
+  if (roleIndexes.length === 1) {
+    const roleIndex = roleIndexes[0];
+    const companyIndex = segments.findIndex((_, index) => index !== roleIndex);
+    return { role: segments[roleIndex], company: segments[companyIndex], confident: true };
+  }
+  // Neither (or both) name a role, but one side names an organisation.
+  if (roleIndexes.length === 0 && orgIndexes.length === 1) {
+    const companyIndex = orgIndexes[0];
+    const roleIndex = segments.findIndex((_, index) => index !== companyIndex);
+    return { role: segments[roleIndex], company: segments[companyIndex], confident: true };
+  }
+  return { role: segments[0], company: segments[1], confident: false };
+}
+
 export function parseResumeText(inputRawText: string): ParsedResumeResult {
   const rawText = stripHtmlAndExecutableMarkup(inputRawText || "");
   if (!rawText || rawText.trim().length < 15) {
@@ -557,22 +632,45 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       const startDate = match[1];
       const endDate = match[2];
 
-      let roleCandidate = "";
-      let companyCandidate = "";
+      // Owner report 12 Dec: the two facts were taken as "first segment is the role, second is the company", which
+      // swapped them on the common "Company - Title (dates)" shape and left the opening bracket of the date range on
+      // the company. splitPositionLine decides from the words themselves and strips the bracket.
+      const beforeDate = stripTrailingOpeners(line.substring(0, match.index));
+      const split = splitPositionLine(beforeDate);
+      let roleCandidate = split.role;
+      let companyCandidate = split.company;
+      let splitConfident = beforeDate.length > 3 ? split.confident : false;
 
-      const beforeDate = line.substring(0, match.index).trim();
-      if (beforeDate.length > 3) {
-        const parts = beforeDate.split(/[-–|@,]/).map((p) => p.trim());
-        if (parts.length >= 2) {
-          roleCandidate = parts[0];
-          companyCandidate = parts[1];
-        } else {
-          roleCandidate = parts[0];
+      // One of the two may be on a neighbouring line: company above the title, or the title above the company, with
+      // the dates on either. Read the neighbour and let the role word decide which half it is.
+      const neighbour = (index: number): string => {
+        const candidate = lines[index];
+        if (!candidate) return "";
+        const trimmed = stripTrailingOpeners(candidate);
+        if (!trimmed || trimmed.length > 70) return "";
+        if (headingSection(trimmed) || isDegreeLine(trimmed) || dateRangeRegex.test(trimmed)) return "";
+        if (/^[•\-*]/.test(trimmed)) return "";
+        return trimmed;
+      };
+      for (const index of [i - 1, i + 1]) {
+        if (roleCandidate && companyCandidate) break;
+        const text = neighbour(index);
+        if (!text) continue;
+        if (!roleCandidate) {
+          roleCandidate = text;
+          splitConfident = hasRoleWord(text);
+          continue;
         }
-      }
-
-      if (!companyCandidate && i > 0 && lines[i - 1].length < 70 && !headingSection(lines[i - 1]) && !isDegreeLine(lines[i - 1])) {
-        companyCandidate = lines[i - 1];
+        if (!companyCandidate) {
+          if (hasRoleWord(text)) {
+            // The neighbour is a title, so what we hold is the employer.
+            companyCandidate = roleCandidate;
+            roleCandidate = text;
+          } else {
+            companyCandidate = text;
+          }
+          splitConfident = true;
+        }
       }
 
       const bullets: string[] = [];
@@ -598,7 +696,12 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
         startDate,
         endDate,
         bullets: bullets, // ZERO FABRICATION: do not invent fake achievements
-        needsReview: isUnclear || degreeAmbiguous,
+        // A guessed company/role order is reviewable, not confident: the review screen names it rather than showing a
+        // swap that looks correct (owner, 12 Dec).
+        needsReview: isUnclear || degreeAmbiguous || !splitConfident,
+        ...(!isUnclear && !degreeAmbiguous && !splitConfident
+          ? { reviewNote: "Company and role were read from one line without a clear marker - check which is which." }
+          : {}),
       };
 
       experience.push(expItem);
