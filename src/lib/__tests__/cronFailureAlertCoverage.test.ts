@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
-import yaml from "js-yaml";
+
+// js-yaml ships no types in this repo, and a test that only needs `load` does not justify adding @types for it.
+const yaml = createRequire(import.meta.url)("js-yaml") as { load: (text: string) => any };
 
 /**
  * The cron failure alert matches `workflow_run` by workflow NAME, against a hand-written list. A rename or a new
@@ -14,14 +17,23 @@ import yaml from "js-yaml";
 const WORKFLOW_DIR = path.resolve(__dirname, "../../../.github/workflows");
 
 function loadWorkflow(file: string): any {
-  return yaml.load(readFileSync(path.join(WORKFLOW_DIR, file), "utf8")) as any;
+  return yaml.load(readFileSync(path.join(WORKFLOW_DIR, file), "utf8"));
+}
+
+/** A workflow's trigger block. A bare `on:` key parses as boolean true under YAML 1.1, which enumeration shows as "true". */
+function triggersOf(doc: any): any {
+  if (!doc || typeof doc !== "object") return undefined;
+  if (doc.on) return doc.on;
+  return Object.entries(doc).find(([key]) => key === "true")?.[1];
 }
 
 function scheduledWorkflowNames(): string[] {
   const names: string[] = [];
-  for (const file of readdirSync(WORKFLOW_DIR).filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"))) {
-    const doc = loadWorkflow(file);
-    const on = doc?.on ?? doc?.[true];
+  for (const file of readdirSync(WORKFLOW_DIR).filter(
+    (f) => f.endsWith(".yml") || f.endsWith(".yaml")
+  )) {
+    const doc: any = loadWorkflow(file);
+    const on = triggersOf(doc);
     const triggers = Array.isArray(on) ? on : Object.keys(on ?? {});
     if (triggers.includes("schedule")) names.push(String(doc?.name ?? file));
   }
@@ -29,8 +41,8 @@ function scheduledWorkflowNames(): string[] {
 }
 
 function watchedWorkflowNames(): string[] {
-  const doc = loadWorkflow("workflow-failure-alert.yml");
-  const on = doc?.on ?? doc?.[true];
+  const doc: any = loadWorkflow("workflow-failure-alert.yml");
+  const on = triggersOf(doc);
   const watched = on?.workflow_run?.workflows;
   return Array.isArray(watched) ? watched.map(String) : [];
 }
