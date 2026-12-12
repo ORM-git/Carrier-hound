@@ -11,14 +11,18 @@ workflow, schedule, secret or setting. Every step cites its source. Anything the
 
 ## 1. How ingestion runs
 
-Two writers share one lock, so they never write at the same time: both workflows use
-`concurrency: group: ingest-pipeline` with `cancel-in-progress: false`
-(`.github/workflows/ingest.yml`, `.github/workflows/python-ingest.yml`; `docs/ops/python-ingest-cohorts.md`).
+**Two writers, two separate locks - they CAN overlap.** `ingest.yml` uses `concurrency: group: ingest-pipeline` and
+`python-ingest.yml` uses `concurrency: group: python-ingest-pipeline`, both with `cancel-in-progress: false`. The second
+group exists on purpose: it keeps the Python cohort from blocking the TypeScript fire, which is the whole reason it was
+split out (`python-ingest.yml`'s own header says so). An earlier version of this page said the two share one lock and
+therefore never write at the same time; that was wrong, and it is the sentence that decides whether someone starts a
+second ingest while one is running. If the two should ever share one group, that is a workflow change in its own PR,
+not a correction to this page.
 
 | Workflow | Trigger (who) | What it does | Source |
 |---|---|---|---|
-| `Scaled Job Ingestion & Cleanup Pipeline` | GitHub cron `17 */4 * * *` (every 4 h, UTC) or manual dispatch by the owner | 5 shards (`matrix.shard` 0-4) run `npx tsx scripts/ingest.ts ... --skip-cleanup`, then one `cleanup` job runs `--cleanup-only` with the same cycle id. Dispatch inputs: `dry_run` (default false), `cap` (default 50000), `mode` (`scheduled` or `seed`), `source` (blank = all). | `.github/workflows/ingest.yml` |
-| `Python Job Ingestion (every 4 hours)` | GitHub cron `47 2-23/4 * * *`, or manual dispatch by the owner | `plan` (watchdog gate) -> `ingest` per cohort (`non-workday`, `workday`) -> `aggregate`. Scheduled runs write, use production and may expire jobs. Manual runs default to `dry-run`; a manual write needs `mode=write-production-expire` **and** the confirm text `WRITE PRODUCTION AND EXPIRE`. Workday is partial coverage and never expires jobs. | `.github/workflows/python-ingest.yml`; `docs/runbooks.md` section 7 |
+| `Scaled Job Ingestion & Cleanup Pipeline` | GitHub cron `17 0-23/2 * * *` (every 2 h at :17, UTC) or manual dispatch by the owner | **One shard per fire, no matrix**: the run picks a single shard by rotating the run number through all twelve (`scripts/ingest-shard-rotation.mjs`), runs `npx tsx scripts/ingest.ts ... --skip-cleanup`, then one `cleanup` job runs `--cleanup-only` with the same cycle id. The twelve-shard and then four-shard matrices are gone: a shard is about 70 minutes at ~1,620 sources, so a full fire could not fit the 120-minute job timeout, and two concurrent shards took the database to 99% CPU against 0.07-0.15 of a core for one. Dispatch inputs: `dry_run` (default false), `cap` (default 50000), `mode` (`scheduled` or `seed`), `source` (blank = all). | `.github/workflows/ingest.yml` |
+| `Python Job Ingestion (every 6 hours)` | GitHub cron `20 0-23/6 * * *` (every 6 h at :20, UTC), or manual dispatch by the owner | `plan` (watchdog gate) -> `ingest` per cohort (`non-workday`, `workday`) -> `aggregate`. Scheduled runs write, use production and may expire jobs. Manual runs default to `dry-run`; a manual write needs `mode=write-production-expire` **and** the confirm text `WRITE PRODUCTION AND EXPIRE`. Workday is partial coverage and never expires jobs. | `.github/workflows/python-ingest.yml`; `docs/runbooks.md` section 7 |
 | `ATS Board Ingestion (Dry-Run / Manual Dispatch)` | manual dispatch only | Board-level run with `limit`, `ats`, `company` filters. | `.github/workflows/board-ingest.yml` |
 
 Steps:
