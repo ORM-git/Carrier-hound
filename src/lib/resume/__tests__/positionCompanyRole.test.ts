@@ -151,3 +151,40 @@ describe("company on one line, title on the next", () => {
     ]);
   });
 });
+
+/**
+ * Owner, 12 Dec: one value on a line used to go to Role, so "Acme Payments, 2021 - present" showed a company name in
+ * the Role field. The field is now chosen by evidence, in this order, and the amber flag stays either way.
+ */
+describe("one value on the line: which field it belongs in", () => {
+  const parse = (positionLine: string) =>
+    parseResumeText(`Aarav Mehta\naarav@example.com\n\nSummary\nBackend engineer with eight years of payments work.\n\nSkills\nTypeScript, Node.js, PostgreSQL\n\nExperience\n${positionLine}\n- Built the reconciliation pipeline that the team still runs.\n\nEducation\nB.Tech, Computer Science, VIT Vellore, 2014 - 2018\n`).profile.experience;
+
+  it("a plain company name goes to Company, and Role stays the placeholder", () => {
+    const [position] = parse("Acme Payments, 2021 - present");
+    expect(position.company).toBe("Acme Payments");
+    expect(position.role).toBe("Role Title (Needs Confirmation)");
+    // Flagged: where it landed is a rule, not a fact the resume stated.
+    expect(position.needsReview).toBe(true);
+  });
+
+  it("a title with no company marker goes to Role", () => {
+    const [position] = parse("Senior Backend Engineer, 2021 - present");
+    expect(position.role).toBe("Senior Backend Engineer");
+    expect(position.company).toBe("Company Name (Needs Confirmation)");
+    expect(position.needsReview).toBe(true);
+  });
+
+  it("a company marker beats a role word: Analyst Solutions Ltd is an employer", () => {
+    const [position] = parse("Analyst Solutions Ltd, 2021 - present");
+    expect(position.company).toBe("Analyst Solutions Ltd");
+    expect(position.role).toBe("Role Title (Needs Confirmation)");
+    expect(position.needsReview).toBe(true);
+  });
+
+  it("a role word with no marker still lands in Role, and the split function agrees", () => {
+    expect(splitPositionLine("Senior Backend Engineer")).toEqual({ role: "Senior Backend Engineer", company: "", confident: false });
+    expect(splitPositionLine("Acme Payments")).toEqual({ role: "", company: "Acme Payments", confident: false });
+    expect(splitPositionLine("Engineering Solutions Ltd")).toEqual({ role: "", company: "Engineering Solutions Ltd", confident: false });
+  });
+});
