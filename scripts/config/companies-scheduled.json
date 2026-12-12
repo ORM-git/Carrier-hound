@@ -18025,13 +18025,6 @@
     "enabled": true
   },
   {
-    "id": "ashby-dapster",
-    "name": "Dapster",
-    "type": "ashby",
-    "target": "Dapster",
-    "enabled": true
-  },
-  {
     "id": "ashby-delphina",
     "name": "Delphina",
     "type": "ashby",
@@ -71610,13 +71603,6 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-exadel",
-    "name": "Exadel",
-    "type": "greenhouse",
-    "target": "externaljobboards",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-willamette-dental",
     "name": "Willamette Dental",
     "type": "greenhouse",
@@ -73672,13 +73658,6 @@
     "name": "FirstMind",
     "type": "greenhouse",
     "target": "firstmind",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-exadel-inc-website",
-    "name": "Exadel Inc (Website)",
-    "type": "greenhouse",
-    "target": "exadelinc",
     "enabled": true
   },
   {
@@ -79839,13 +79818,6 @@
     "name": "Maven Clinic 1099 Provider Network",
     "type": "greenhouse",
     "target": "mavenclinicproviders",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-liberate",
-    "name": "Liberate",
-    "type": "greenhouse",
-    "target": "liberate",
     "enabled": true
   },
   {
