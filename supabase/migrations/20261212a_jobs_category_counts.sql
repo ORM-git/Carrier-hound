@@ -1,83 +1,54 @@
--- ============================================================================
--- Migration: the category list, counted by the database in one round trip
+-- The category list, counted by the database under the caller's own filters.
 --
--- Owner report, 12 Dec: the drawer offered 18 categories, none of them Data, while the feed's top card was
--- tagged Data. The list was built by paging rows through PostgREST, which silently caps a response at
--- 1,000 rows, so a 60,000-row request came back as 1,000 and the counts were floors, not counts.
+-- Owner report, 12 Dec: the drawer offered 18 categories, none of them Data, while the feed's top card was tagged
+-- Data. A list built by hand drifts from the data it is supposed to describe; this function makes the data the list.
 --
--- This replaces that with one aggregate: one row per category, the count for each, and the total of the
--- whole filtered set in the same window, so the caller can check the parts add up.
+-- Why a function and not a scan in the route: PostgREST caps a response at 1,000 rows without an error, so the route's
+-- first version counted 1,000 rows and described them as the corpus - live answered with two categories, one of them
+-- empty. Paging the scan made the numbers honest and still read 60,000 rows across 60 requests on every cold load,
+-- against a corpus around 400,000, so every number stayed a floor. A group-by is exact by construction, in one round
+-- trip, and the counts cannot drift from the set they describe.
 --
--- Visibility mirrors the feed exactly (src/lib/jobs/sourcePolicy.ts VISIBLE_SOURCE_FILTER and the feed's
--- own is_active/status pair), so a category appears exactly when the feed can return jobs for it.
+-- The visibility rules mirror the feed's (src/lib/jobs/sourcePolicy.ts VISIBLE_SOURCE_FILTER, and the feed's own
+-- is_active/status pair), so a category appears exactly when the feed can return jobs for it.
 --
--- SECURITY DEFINER is required, not decorative: anon holds no SELECT on public.jobs and RLS is on, so an
--- invoker-rights function returns nothing to a guest. It returns aggregates only, never rows.
---
--- Why plpgsql with a built statement instead of one SQL body: a SECURITY DEFINER function with a SET clause
--- is never inlined, so a single body is planned once with the parameters unknown and the country filter
--- becomes an OR the planner cannot index. Building the statement means each call is planned with the filter
--- as a literal. Measured on production: the country-narrowed call went from 906 ms / 597k buffer reads to
--- 50 ms / 5k; the unfiltered call from 985 ms to 531 ms.
---
--- This file used to define public.jobs_category_counts(text, text) returning (category, n). That name is
--- dropped here rather than kept beside this one: one function, one source of truth.
---
--- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
---   DROP FUNCTION IF EXISTS public.job_category_counts(text, text);
---   DROP INDEX IF EXISTS public.idx_jobs_active_country_category;
--- The function holds no data and nothing depends on it: dropping it returns the caller to whatever the
--- category list was built from before, which was a client-side count. No rows to restore.
--- ============================================================================
+-- Returns (category, job_count, total_jobs). total_jobs is the sum across every group, so the caller gets the
+-- distribution and its total from one call and can check that the parts add up. There is no truncation flag on
+-- purpose: a group-by over the filtered set cannot be short, and a flag that can only ever be false invites the
+-- caller to stop checking.
 
-drop function if exists public.jobs_category_counts(text, text);
-
--- The index that makes the country-narrowed call index-only: 23 MB, partial to active rows, and the only
--- thing this change adds to the write path (one more index to maintain per job insert or update).
--- CREATE INDEX CONCURRENTLY cannot run inside a transaction block, so run this statement on its own.
-create index concurrently if not exists idx_jobs_active_country_category
-  on public.jobs (country_code, category)
-  include (source_type)
-  where (is_active and status = 'active');
+-- The return type changes from (category, n) to (category, job_count, total_jobs), and `create or replace` cannot
+-- change a return type. Dropping first keeps this migration runnable whether or not the earlier shape was applied.
+drop function if exists public.job_category_counts(text, text);
 
 create or replace function public.job_category_counts(
   p_country_code text default null,
   p_job_type text default null
 )
 returns table (category text, job_count bigint, total_jobs bigint)
-language plpgsql
+language sql
 stable
 security definer
 set search_path = public
 as $$
-declare
-  v_country text := nullif(upper(btrim(coalesce(p_country_code, ''))), '');
-  v_job_type text := nullif(lower(btrim(coalesce(p_job_type, ''))), '');
-  v_sql text;
-begin
-  -- 'all' and an empty string both mean "no narrowing", the same as null.
-  if v_country = 'ALL' then v_country := null; end if;
-  if v_job_type = 'ALL' then v_job_type := null; end if;
-
-  v_sql := $q$
-    select coalesce(nullif(trim(lower(j.category)), ''), 'other') as category,
-           count(*)::bigint as job_count,
-           sum(count(*)) over ()::bigint as total_jobs
-    from public.jobs j
-    where j.is_active
-      and j.status = 'active'
-      and (j.source_type is null or j.source_type <> 'jobspy')
-  $q$;
-  if v_country is not null then
-    v_sql := v_sql || format(' and j.country_code = %L', v_country);
-  end if;
-  if v_job_type is not null then
-    v_sql := v_sql || format(' and lower(j.job_type) = %L', v_job_type);
-  end if;
-  v_sql := v_sql || ' group by 1';
-
-  return query execute v_sql;
-end
+  select coalesce(nullif(trim(lower(j.category)), ''), 'other') as category,
+         count(*)::bigint as job_count,
+         sum(count(*)) over ()::bigint as total_jobs
+  from public.jobs_public j
+  where j.is_active
+    and j.status = 'active'
+    and (j.source_type is null or j.source_type <> 'jobspy')
+    and (p_country_code is null or p_country_code = '' or lower(p_country_code) = 'all'
+         or upper(j.country_code) = upper(p_country_code))
+    and (p_job_type is null or p_job_type = '' or lower(p_job_type) = 'all'
+         or lower(j.job_type) = lower(p_job_type))
+  group by 1;
 $$;
 
 grant execute on function public.job_category_counts(text, text) to anon, authenticated, service_role;
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+--   DROP FUNCTION IF EXISTS public.job_category_counts(text, text);
+-- The function holds no data and nothing depends on it: dropping it returns the caller to the route's marked
+-- fallback scan, which answers with approximate:true. No rows to restore.
