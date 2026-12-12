@@ -11,6 +11,7 @@ import {
   type BoardRecord,
 } from '../src/lib/ingest/boardSelfHeal';
 import { buildRunCoverage } from '../src/lib/observability/sourceHealth';
+import { buildFeedTotals, type FeedTotals } from './lib/feedTotals';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -1172,6 +1173,8 @@ export interface IngestRunRecordOptions {
   selfHealOn?: boolean;
   /** Set when the row is being written because the run threw: the row says failed, not success. */
   forcedStatus?: 'failed';
+  /** Pool total for this run, written into coverage.feed_totals. jsonb, so no column and no migration. */
+  feedTotals?: FeedTotals | null;
 }
 
 /**
@@ -1197,6 +1200,7 @@ export async function recordIngestRun(
       isScheduledRun: opts.isScheduledRun,
       coveredShards: COVERED_SHARDS,
     });
+    if (opts.feedTotals) (coverageData as any).feed_totals = opts.feedTotals;
     const runRecord: Record<string, any> = {
       started_at: summary.startedAt,
       finished_at: summary.completedAt || new Date().toISOString(),
@@ -2050,12 +2054,30 @@ async function main() {
   summary.completedAt = new Date(endTime).toISOString();
   summary.durationSeconds = Math.round((endTime - startTime) / 1000);
 
+  // One exact count at the end of the run. This is the number that used to be counted on every feed
+  // request at 1,627 ms a time; here it costs one scan per run and rides in the coverage jsonb.
+  let feedTotals: FeedTotals | null = null;
+  if (!isDryRun && supabase) {
+    try {
+      const { count } = await supabase
+        .from('jobs')
+        .select('id', { count: 'exact', head: true })
+        .eq('is_active', true)
+        .eq('status', 'active');
+      feedTotals = buildFeedTotals(count);
+    } catch (e) {
+      console.warn('   \u26a0\ufe0f [Feed Totals] active count failed; the run row carries a null total, not zero.', e);
+      feedTotals = buildFeedTotals(null);
+    }
+  }
+
   await recordIngestRun(supabase, summary, {
     isDryRun,
     isShardedRun,
     isScheduledRun,
     boardRecordsOut,
     selfHealOn: SELF_HEAL_ON,
+    feedTotals,
   });
 
   // Hand new / ineligible-logo companies to the shared logo repair loop (fail-open until the
