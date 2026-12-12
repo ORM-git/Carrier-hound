@@ -937,8 +937,8 @@ const singleModePrivateMissing = sendingNoneSet.filter(
 );
 const remediationCount = routableEndpoints.filter((r) => r.needsRemediation).length;
 
-check("catalog contains 82 total files (79 endpoints + 3 helpers)", entries.length === 82 && routableEndpoints.length === 79, `actual: ${entries.length} files, ${routableEndpoints.length} endpoints`);
-check("catalog records exact header presence counts (47 with Cache-Control, 32 none set)", sendingCacheControl.length === 47 && sendingNoneSet.length === 32, `actual: ${sendingCacheControl.length} with Cache-Control, ${sendingNoneSet.length} none set`);
+check("catalog contains 83 total files (80 endpoints + 3 helpers)", entries.length === 83 && routableEndpoints.length === 80, `actual: ${entries.length} files, ${routableEndpoints.length} endpoints`);
+check("catalog records exact header presence counts (48 with Cache-Control, 32 none set)", sendingCacheControl.length === 48 && sendingNoneSet.length === 32, `actual: ${sendingCacheControl.length} with Cache-Control, ${sendingNoneSet.length} none set`);
 check("catalog flags 23 single-mode private/no-store routes omitting Cache-Control and 28 total needing remediation", singleModePrivateMissing.length === 23 && remediationCount === 28);
 
 // Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)
