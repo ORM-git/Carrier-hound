@@ -729,8 +729,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       try {
         // Owner, 11 Dec: showing engineering jobs under a logistics heading is a silent lie about what was asked
         // for - only the header carries the flag and the page renders no banner from it. Retry instead.
+        // A real category with no rows in this corpus, not a made-up slug: an unrecognised slug is now a 400
+        // (UNKNOWN_CATEGORY) before any query runs, so it would never reach the cheap-read path this test is about.
         const res = await recommendedRoute(
-          req("http://localhost/api/jobs/recommended?page=1&pageSize=5&category=zzz-no-such-category", "tok-user-no-answers")
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5&category=legal", "tok-user-no-answers")
         );
         expect(res.status).toBe(503);
         expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
@@ -1377,6 +1379,30 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
   afterEach(() => {
     delete (globalThis as any).__mockSupabaseClient;
     delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+  });
+
+  // Owner, 11 Dec: the chip labelled "Marketing & Growth" arrives as `marketing-and-growth`, which the taxonomy does
+  // not know; the wildcard fallback then answered "no jobs" for a real category. It now resolves by name, and an
+  // unrecognised value is a 400 rather than an empty 200 that reads as "no jobs match".
+  it("marketing-and-growth resolves to marketing, and an unknown slug is a 400", async () => {
+    const m1 = mk("mkt-1", "Growth Marketing Manager", { location: "Pune, India", country_code: "IN", category: "marketing" });
+    const m2 = mk("mkt-2", "Content Strategist", { location: "Pune, India", country_code: "IN", category: "marketing" });
+    const eng = mk("eng-1", "Software Engineer", { location: "Pune, India", country_code: "IN", category: "engineering" });
+    state.tables.jobs = [m1, m2, eng];
+    state.tables.jobs_public = [m1, m2, eng];
+
+    const byName = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&category=marketing-and-growth"))).json();
+    const bySlug = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&category=marketing"))).json();
+    const idsOf = (b: any) => b.jobs.map((j: any) => j.id).sort();
+
+    expect(idsOf(byName)).toEqual(idsOf(bySlug)); // same set both ways
+    expect(idsOf(byName)).toEqual(["mkt-1", "mkt-2"]); // only the category, no title or location accidents
+    expect(idsOf(byName)).not.toContain("eng-1");
+
+    const bad = await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&category=not-a-category"));
+    expect(bad.status).toBe(400);
+    const body = await bad.json();
+    expect(body.code).toBe("UNKNOWN_CATEGORY");
   });
 
   // Owner, 11 Dec: the three-card recommended page. A saved salary floor is applied as a hard filter over a column

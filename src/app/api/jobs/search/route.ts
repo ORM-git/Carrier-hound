@@ -58,6 +58,7 @@ import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/s
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
 import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
@@ -155,6 +156,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const rawInput = searchParams.get("q") || searchParams.get("search") || "";
     const rawQuery = isLegacy ? rawInput : rawInput.slice(0, 100);
     const category = searchParams.get("category") || "";
+    // The UI sends slugified DISPLAY names ("marketing-and-growth" for "Marketing & Growth"); the taxonomy slug is
+    // "marketing". Resolve by slug, name and alias, and answer an unrecognised value with an explicit 400 rather than a
+    // wildcard ILIKE that quietly returns nothing (owner, 11 Dec).
+    const categoryResolution = resolveCategoryParam(sanitizeSearchQuery(category));
+    if (categoryResolution.kind === "unknown") {
+      return NextResponse.json({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null }, { status: 400 });
+    }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const locationParam = searchParams.get("location") || "";
     const countryCodeParam = searchParams.get("country_code") || searchParams.get("country") || "";
@@ -293,7 +301,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
 
       if (!rawJobRow) {
-        return NextResponse.json({ jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null });
+        // A definitive answer when the route can give one. With the service key this reads the base jobs table
+        // (targetTable === "jobs"), so "no row" means the job does not exist for any reader: inactive and expired
+        // rows live in that table, and the client's own fallback queries cannot see them anyway (anon holds no grant
+        // on public.jobs). Without the key the read is the jobs_public view, which filters to active rows, so an
+        // empty answer there may still be an inactive job and the marker stays null.
+        return NextResponse.json({
+          jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null,
+          jobLookup: hasServiceKey ? "not-found" : null,
+        });
       }
 
       const jobRow: any = rawJobRow;
@@ -605,9 +621,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (!relaxedRung("category") && jobFunctionExpr) {
         query = query.or(jobFunctionExpr);
       } else if (!relaxedRung("category") && category && category !== "all") {
-        // Category slug resolution is a separate change; this branch keeps the existing predicate and only adds the
-        // ladder's gate in front of it.
-        const c = sanitizeSearchQuery(category).toLowerCase().trim();
+        // The ladder's gate in front of the category predicate, with main's slug resolution inside it: #1790
+        // resolves the category through the alias map, and this branch decides whether the rung runs at all.
+        const c = resolveCategoryParam(sanitizeSearchQuery(category)).key;
         if (c === "trending") {
           query = query.in("category", ["ai", "engineering", "devops"]);
         } else if (c === "tech") {
@@ -652,7 +668,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
       } else {
-        query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
+        // Resolved category: exact values only. The wildcard on the category column was the accidental match
+        // ("Mobile, AL" for the mobile chip, "Production" for product) and the expensive plan.
+        query = categoryResolution.kind === "resolved"
+          ? query.in("category", categoryResolution.values)
+          : query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
     }
 

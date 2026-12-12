@@ -87,7 +87,7 @@ import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preference
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
-import { FEED_BOOTSTRAP_GATE_MS } from "@/lib/jobs/feedBootstrapGate";
+import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
@@ -1206,8 +1206,8 @@ function JobsPageInner() {
       remoteOnly,
       location: selectedLocation,
       level: selectedLevel,
-      jobType: queryJobType,
-      countryCode: queryCountryCode,
+      jobType: queryJobType || requestIdentity.jobTypes,
+      countryCode: queryCountryCode || requestIdentity.country,
       workModel: queryWorkModel,
       datePosted: selectedDatePosted,
       experience: selectedExperience,
@@ -1327,8 +1327,8 @@ function JobsPageInner() {
       remoteOnly,
       location: selectedLocation,
       level: selectedLevel,
-      jobType: queryJobType,
-      countryCode: queryCountryCode,
+      jobType: queryJobType || requestIdentity.jobTypes,
+      countryCode: queryCountryCode || requestIdentity.country,
       workModel: queryWorkModel,
       datePosted: selectedDatePosted,
       experience: selectedExperience,
@@ -1366,6 +1366,21 @@ function JobsPageInner() {
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded") && !keepRowsOnScreen);
+          // A rejected request is not a load failure and not an empty result: it goes to the surface
+          // that already answers it. Suspended accounts get the app's blocked-account notice (the same
+          // stored flag the auth layer sets), everything else gets the page's own paywall.
+          if (res.error === "forbidden") {
+            if (res.forbiddenSurface === "suspended") {
+              try {
+                localStorage.setItem("careermonke_blocked_notice", "true");
+                window.dispatchEvent(new Event("careermonke_auth_updated"));
+              } catch {
+                /* storage blocked: the paywall is the recoverable answer */
+              }
+            } else {
+              setIsPaywallOpen(true);
+            }
+          }
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
@@ -1382,6 +1397,12 @@ function JobsPageInner() {
         // when the plain list is fine - retry once without the personalization inputs and keep that
         // list on screen. Only the error state remains if the plain call fails too.
         if (isRecommended && (effectivePreferences || effectiveCandidate)) {
+          // The retry is the same request with the personalisation inputs dropped: it must still ask for the
+          // reader's saved country and job type, or a retry would quietly widen the feed.
+          const retryIdentity = feedRequestIdentity(
+            { countryCode: queryCountryCode, jobType: queryJobType, workModel: queryWorkModel },
+            effectivePreferences
+          );
           getLiveJobs({
             page: 1,
             pageSize: FEED_PAGE_SIZE,
@@ -1390,8 +1411,8 @@ function JobsPageInner() {
             remoteOnly,
             location: selectedLocation,
             level: selectedLevel,
-            jobType: queryJobType,
-            countryCode: queryCountryCode,
+            jobType: queryJobType || retryIdentity.jobTypes,
+            countryCode: queryCountryCode || retryIdentity.country,
             workModel: queryWorkModel,
             datePosted: selectedDatePosted,
             experience: selectedExperience,
@@ -1490,6 +1511,13 @@ function JobsPageInner() {
     const effectiveSortBy = sortBy;
     const effectiveCandidate = (isRecommended || sortBy === "match") ? candidate : null;
     const effectivePreferences = (isRecommended || sortBy === "match") ? preferences : null;
+    // The same identity the first page uses. Without this the load-ahead asks for a second page with no country
+    // and no job type while the first page is filtered to the reader's saved ones: page 1 of their jobs, page 2 of
+    // everyone's, and nothing on screen would say so.
+    const continuationIdentity = feedRequestIdentity(
+      { countryCode: queryCountryCode, jobType: queryJobType, workModel: queryWorkModel },
+      effectivePreferences
+    );
     setLoadingMore(true);
     setLoadMoreError(false);
     let outcome: PageLoadOutcome = "applied";
@@ -1514,8 +1542,8 @@ function JobsPageInner() {
             remoteOnly,
             location: selectedLocation,
             level: selectedLevel,
-            jobType: queryJobType,
-            countryCode: queryCountryCode,
+            jobType: queryJobType || continuationIdentity.jobTypes,
+            countryCode: queryCountryCode || continuationIdentity.country,
             workModel: queryWorkModel,
             datePosted: selectedDatePosted,
             experience: selectedExperience,
@@ -1945,6 +1973,22 @@ function JobsPageInner() {
   // empty column never reads as "nothing here" while rows may still arrive.
   const awaitingFirstRows =
     displayedJobs.length === 0 && !isDegraded && canLoadMore && (loadingJobs || loadingMore);
+  // A stall the gate deadlines cannot see: the page-1 call can hang, and a hung fetch leaves no resource-timing
+  // entry, so the page looks exactly like one that is still loading. Measured on a signed-in profile 11 Dec, the
+  // first card landed at 10.4s and at 22.0s, so the ceiling sits above that band and a slow page still paints.
+  // Past it, show the honest error card (it carries Retry) instead of skeletons that never resolve. No length
+  // check disarms it: rows held in memory are not rows on screen (the #44 logo policy can hide every one of them,
+  // and a filter change keeps the old rows while the list shows skeletons), and in both of those states a request
+  // that never returns must end in the error card rather than in skeletons forever.
+  useEffect(() => {
+    if (isDegraded) return;
+    if (!loadingJobs && !awaitingFirstRows) return;
+    const stallTimer = setTimeout(() => {
+      setIsDegraded(true);
+      setLoadingJobs(false);
+    }, FEED_STALL_DEADLINE_MS);
+    return () => clearTimeout(stallTimer);
+  }, [isDegraded, loadingJobs, awaitingFirstRows]);
   // Every loaded card was hidden by the policy and more pages exist: fetch the next one ourselves. With no cards on
   // screen there is nothing to scroll, so the sentinel (which needs a fresh scroll gesture) would never fire.
   // Bounded: at most MAX_AUTO_HIDDEN_FETCHES single-page requests per incident, then the Load More button (desktop and

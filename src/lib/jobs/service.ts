@@ -217,6 +217,8 @@ export interface GetJobsResult {
   hasNextPage?: boolean;
   isDegraded?: boolean;
   error?: string | null;
+  /** Set with error "forbidden": which existing surface the rejection belongs on. */
+  forbiddenSurface?: ForbiddenSurface;
   appliedEligibility?: { countries: string[]; filteredOut: number } | null;
   /** The server's own entitlement answer for this request (recommended feed). Used while the client's
    *  billing read is still unknown, so the page never has to gate the feed on it. */
@@ -506,6 +508,7 @@ import { capJobsPerCompany } from "./capping";
 import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
 
 import { createLogger } from "@/lib/observability/logger";
+import { readForbiddenSurface, type ForbiddenSurface } from "./forbiddenSurface";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { SESSION_HEADER, rememberSearchSession, sessionTokenFor } from "@/lib/pagination/searchSessionWire";
 
@@ -557,6 +560,17 @@ export function mergeFeedConstraints(
  * When sortBy is "match", computes fit across the full corpus on the server/DB.
  */
 const CLIENT_MATCH_POOL = 1000;
+
+/**
+ * Rows one feed read asks for: the pool the cards are ranked from, and the window each tail read walks.
+ *
+ * Owner, 11 Dec, measured on the live signed-in page and confirmed by the plan: the window decides the plan. The
+ * same predicate at LIMIT 1000 reads the whole active set (665k rows removed by filter, 22k heap fetches) to keep
+ * 1,827; at LIMIT 25 the planner walks the posted_at index and stops. The page draws 25 cards and its load-ahead
+ * fetches two more pages, so one number covers the first screen, the ahead pages and headroom for ranking - and
+ * both halves of the page use it, because a pool of 200 feeding tails of 1000 was protection by accident.
+ */
+const FEED_READ_WINDOW = 200;
 
 /**
  * Cards the feed may serve past the matched pool before it stops for real. At the default page size of 25
@@ -769,9 +783,18 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           }
           if (!recRes) return { retryable: true };
           if (recRes.status === 403) {
+            // A rejected request is an authorization answer, not a load failure: it carries which
+            // surface it belongs on, so the page never paints "no jobs" for it.
             return {
               retryable: false,
-              result: { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "forbidden" },
+              result: {
+                jobs: [],
+                totalCount: null,
+                nextCursor: null,
+                hasNextPage: false,
+                error: "forbidden",
+                forbiddenSurface: await readForbiddenSurface(recRes),
+              },
             };
           }
           if (!recRes.ok) {
@@ -899,6 +922,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           nextCursor: null,
           hasNextPage: false,
           error: "forbidden",
+          forbiddenSurface: await readForbiddenSurface(res),
         };
       }
       if (res.status === 503) {
@@ -1113,7 +1137,27 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     // count on this predicate is a 594k-row index-only scan that goes to 30s while an autovacuum dirties the
     // visibility map. Every other path here still reports a total and keeps its count.
     const poolOnlyPath = isMatchSort && (!candidate || relevanceTerms.length === 0) && hasOnboardingAnswers(preferences);
-    const query = buildBaseQuery(!poolOnlyPath);
+    // Owner, 11 Dec: "hata do if count query kuch kaam nahi he." The page+count statement is the half that dies on
+    // a category browse - the exact count is a 594k-row index-only scan that goes to 30s while an autovacuum dirties
+    // the visibility map, and it takes the rows down with it. So a filtered browse stops asking for it. The plain
+    // newest-first feed and the guest path keep theirs: they are cheap, and their total is what the page prints.
+    const filteredBrowse = Boolean(
+      (category && category !== "all") ||
+      (search && search.trim()) ||
+      (location && location !== "all") ||
+      remoteOnly ||
+      jobType ||
+      workModel ||
+      level ||
+      datePosted ||
+      countryCode ||
+      salaryMin ||
+      (sourceType && sourceType !== "all") ||
+      (company && company.trim()) ||
+      experience
+    );
+    const readerWithProfile = Boolean(candidate || (preferences && hasOnboardingAnswers(preferences as any)));
+    const query = buildBaseQuery(!poolOnlyPath && !(filteredBrowse && readerWithProfile));
 
     let data: any[] | null = null;
     let count: number | null = null;
@@ -1271,7 +1315,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           const read: any[] = [];
           // The first window of a fresh walk asks for the page plus the composed pool, because the pool's own
           // rows come back as duplicates. Later windows scale by the duplicate ratio below.
-          let ask = prevTail ? want : Math.min(want + composedPool.length, CLIENT_MATCH_POOL);
+          let ask = prevTail ? want : Math.min(want + composedPool.length, FEED_READ_WINDOW);
           // The window grows only while it comes back entirely as rows the composed pool already holds, which
           // are genuinely consumed. Exhaustion is only ever the query returning fewer rows than it was asked
           // for; a window of duplicates says nothing about the end.
@@ -1350,7 +1394,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
     } else if (isMatchSort && (!candidate || relevanceTerms.length === 0)) {
       if (hasOnboardingAnswers(preferences)) {
-        const poolLimit = 1000;
+        // Owner, 11 Dec, measured: the window decides the plan. The same predicate at LIMIT 1000 reads the whole
+        // active set (665k rows removed by filter, 22k heap fetches) to keep 1,827; at LIMIT 25 the planner walks
+        // the posted_at index and stops. The page draws 25 cards and its load-ahead fetches two more pages, so 200
+        // fills the first screen and the ahead pages with headroom for ranking, and asks for a fifth of the rows.
+        const poolLimit = FEED_READ_WINDOW;
         // Pool = latest relevant jobs (same pre-filter as /api/jobs/recommended), then the shared scorer
         const relevancePrefilter = buildRelevancePrefilter(preferences);
         // Owner report, 11 Dec: the chips said Country: IN and Full-time while the fetch was global - country_code was
@@ -1809,6 +1857,11 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
       }
       if (res.ok) {
         const json = await res.json();
+        // The route answers definitively when it read the base jobs table: no row means no such job, so the
+        // client-side fallback below would only add two round trips it cannot answer (anon holds no grant on
+        // public.jobs, and the jobs_public view filters inactive rows out). Without the marker the answer is
+        // ambiguous, so the fallback still runs.
+        if (json?.jobLookup === "not-found") return null;
         if (Array.isArray(json.jobs) && json.jobs.length > 0) {
           const job = json.jobs[0];
           return {

@@ -38,6 +38,8 @@ export interface BreezyJob {
   salary?: string;
   published_at?: string;
   updated_at?: string;
+  /** The live /json feed sends published_date; the camel/snake *_at fields cover fixtures and older payloads. */
+  published_date?: string;
   description?: string;
 }
 
@@ -106,7 +108,8 @@ export class BreezyAdapter implements SourceAdapter {
         const remote = Boolean(j.location?.is_remote) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type?.name ?? j.type?.id);
         const description = cleanAndTruncateDescription(j.description, 4000);
-        const postedAt = normalizeDate(j.published_at || j.updated_at);
+        // published_date is what the live feed actually sends (found 11 Dec 2026: 2,760 jobs on one board, 0 dated).
+        const postedAt = normalizeDate(j.published_at || j.published_date || j.updated_at);
         const category = source.category || detectCategory(title, [j.department || '']);
         const seniority = detectSeniority(title);
         const countryCode = j.location?.country?.code

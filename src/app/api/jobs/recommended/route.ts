@@ -27,6 +27,7 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
+import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -270,6 +271,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // preferences (experienceLevel, remotePreference, countryCode, locations) arrive under their own
     // names and only rank; they never activate a hard filter.
     const categoryParam = searchParams.get("category") || "";
+    // The UI sends slugified DISPLAY names ("marketing-and-growth" for "Marketing & Growth"); the taxonomy slug is
+    // "marketing". Resolve by slug, name and alias before any query is built, and answer an unrecognised value with an
+    // explicit 400 instead of a wildcard ILIKE that quietly returns nothing (owner, 11 Dec).
+    const categoryResolution = resolveCategoryParam(sanitizeSearchQuery(categoryParam));
+    if (categoryResolution.kind === "unknown") {
+      return respond({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: null }, { status: 400 });
+    }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const countryCodeParam = searchParams.get("country_code") || "";
     const locationParam = searchParams.get("location") || "";
@@ -377,7 +385,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Apply HARD filters before ranking:
     // 1. Category hard filter
     if (filters.category && filters.category !== "all") {
-      const c = sanitizeSearchQuery(filters.category).toLowerCase().trim();
+      const c = resolveCategoryParam(sanitizeSearchQuery(filters.category)).key;
       if (c === "trending") {
         query = query.in("category", ["ai", "engineering", "devops"]);
       } else if (c === "tech") {
@@ -422,7 +430,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
       } else {
-        query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
+        // Resolved category: exact values only. The wildcard ILIKE on category was the accidental match (a location
+        // "Mobile, AL" for the mobile chip, "Production" for product) and the reason the plan walked 98% of the rows it
+        // read. Title bridges stay where a category deliberately declares one, above.
+        query = categoryResolution.kind === "resolved"
+          ? query.in("category", categoryResolution.values)
+          : query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
     }
 
@@ -1297,6 +1310,20 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           })()
         : {}),
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
+      // Always present, always a boolean, on every path (QA live, 11 Dec). It used to be omitted unless one of three
+      // branches set it, and the feed page reads it as `Boolean(res.hasNextPage)` (page.tsx:1357): an omitted field is
+      // undefined, which is falsy, so a client that had a full page in hand concluded the list had ended. Derived from
+      // the rows this response is actually returning - a full page means there may be more, a short page means there
+      // is not - rather than from a flag being set. One extra empty request on a full last page is the price; an
+      // absent field is not. Independent of the cursor above: the cursor is which rows the next tail request returns,
+      // this is whether the client is told a tail exists, and a page can honestly have one without the other.
+      hasNextPage: dbPaging
+        ? dbHasNext
+        : tailActive
+          ? tailHasNext || (to + 1 < cappedJobs.length)
+          : cachedIds
+            ? page * pageSize < cachedIds.length
+            : formattedJobs.length >= pageSize,
       personalized: isPersonalized || hasResume,
       isPro,
       page,

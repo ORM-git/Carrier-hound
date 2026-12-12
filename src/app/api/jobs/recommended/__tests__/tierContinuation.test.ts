@@ -93,8 +93,9 @@ beforeEach(() => {
 afterEach(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 describe("explicit off", () => {
-  // Owner, 11 Dec: the ladder is ON by default; these are the only values that switch it off, so one env change turns
-  // it off tonight without a revert.
+  // Owner, 11 Dec: the ladder is ON by default (see tierContinuationEnabled in lib/jobs/feedLadder.ts); these are the
+  // only values that switch it off, so one env change turns it off tonight without a revert. Main's older version of
+  // this block asserted the opposite default ("unset or false"), which this branch deliberately replaced.
   it("an explicit off value: strict pool only, one pool query, no new field", async () => {
     for (const v of ["false", "0", "off", "OFF", "disabled"]) {
       process.env.TIER_CONTINUATION_ENABLED = v;
@@ -104,7 +105,10 @@ describe("explicit off", () => {
       expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
       expect(body.totalCount).toBeNull(); // FEED_NO_COUNT: rows below carry the claim, no total is reported
       expect(state.jobQueries).toBe(1);
-      expect(Object.keys(body)).toEqual(["jobs", "totalCount", "personalized", "isPro", "page", "pageSize"]);
+      // The paging contract (QA live, 11 Dec): hasNextPage is present and boolean on every path, so the feed page can
+      // read it as evidence instead of getting undefined. Nothing else is added when the flag is off.
+      expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "page", "pageSize"]);
+      expect(typeof body.hasNextPage).toBe("boolean");
       for (const j of body.jobs) expect(j).not.toHaveProperty("tierProvenance");
     }
   });
