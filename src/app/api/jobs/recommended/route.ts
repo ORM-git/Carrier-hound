@@ -38,7 +38,8 @@ import { withRecommendedGuestCache } from "@/lib/cache/recommendedGuestSharedCac
 import { createGuestRankedListStore, guestRankedListKey } from "@/lib/jobs/guestRankedListCache";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
-import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, normalizeUserCountries, savedCountriesOrClause } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, normalizeUserCountries, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
+import { mergePoolArms } from "@/lib/jobs/poolArms";
 import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
@@ -387,7 +388,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // (the pool pre-filter and the profile's role/field gate) must not narrow it.
     const explicitCategory = Boolean(strictFilters.category && strictFilters.category !== "all");
 
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote") => {
     const relationRpc = excludedSkillKeys.length > 0 || industryActive;
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
@@ -496,11 +497,19 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const savedCodes = normalizeEligibleCountries(
         [...(tierAnswers.locations || []), tierAnswers.country || "", tierAnswers.countryCode || ""].filter(Boolean)
       ).codes;
-      const savedClause = savedCountriesOrClause(
-        savedCodes,
-        countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
-      );
-      if (savedClause) query = query.or(savedClause);
+      const equalityOnly = countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) });
+      // The strict pool reads this superset as two arms, each served by an index, and merges them (see the
+      // strict pool read below). Every other caller - a tier, the tail, the paged read - passes no arm and
+      // keeps the single or(), which the planner answers with a seq scan.
+      const splitArms = countryArm ? savedCountriesSplitArms(savedCodes, equalityOnly) : null;
+      if (splitArms) {
+        query = countryArm === "country"
+          ? query.in("country_code", splitArms.countryCodes)
+          : query.or(splitArms.remoteClause);
+      } else {
+        const savedClause = savedCountriesOrClause(savedCodes, equalityOnly);
+        if (savedClause) query = query.or(savedClause);
+      }
     }
 
     // 4. Location hard filter
@@ -814,7 +823,30 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // buildPoolQuery returns a raw PostgrestBuilder: a thenable with ONLY .then (no .catch/.finally).
     // Promise.resolve assimilates it into a real promise so the watchdog paths below are safe.
     const strictStart = Date.now();
-    let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : buildPoolQuery(answers, dbPaging), dbPaging ? undefined : STRICT_SLOW_MS);
+    // Saved-country superset, read as two ordered arms when the equality rule is on. The country arm is
+    // served by jobs_active_country_type_posted_idx in list order and the remote arm by the covering index;
+    // the single or() over the same superset has no index for either half and seq-scans the visible table
+    // (measured on jobs_public 12 Dec: 873-1613 ms, 642,459 rows removed, for this 1,000-row pool, against
+    // 75 ms for the two arms). The arms overlap - a remote job with a saved country code satisfies both -
+    // so the merge dedupes by id before it cuts to the pool size. The paged read keeps the or(): its range
+    // is one page, not the pool.
+    const strictPoolArms = !dbPaging
+      ? savedCountriesSplitArms(
+          normalizeEligibleCountries([...(answers.locations || []), answers.country || "", answers.countryCode || ""].filter(Boolean)).codes,
+          countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
+        )
+      : null;
+    const readStrictPool = () => {
+      if (!strictPoolArms) return buildPoolQuery(answers, dbPaging);
+      const readArm = (arm: "country" | "remote") =>
+        Promise.resolve(buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, arm));
+      return Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
+        const error = countryRes?.error || remoteRes?.error;
+        if (error) return { data: null, error };
+        return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], RECOMMENDED_POOL_SIZE), error: null };
+      });
+    };
+    let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), dbPaging ? undefined : STRICT_SLOW_MS);
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
       // Strict pool over budget: fall back to the plain pool (no prefilter, no saved-country superset -
       // the guest-shaped query) with whatever time is left, so the feed still renders (QA, owner P0).
