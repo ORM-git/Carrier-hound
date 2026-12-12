@@ -58,6 +58,14 @@ import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/inges
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { loadPausedSources, partitionPaused } from '../src/lib/admin/sourceControls';
 import { runtimeFlagOn } from "../src/lib/flags/flagOverrides";
+import { isFlagEnabled } from '../src/lib/flags/flags';
+import { GroqKeyPool } from '../src/lib/ai/groqKeyPool';
+import {
+  INGEST_AI_ENRICHMENT_FLAG,
+  createAiEnrichmentRunner,
+  describeAiEnrichment,
+  type AiEnrichmentRunner,
+} from '../src/lib/ingest/aiEnrichment';
 import { runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
 import {
   IngestionRunSummary,
@@ -120,6 +128,36 @@ if (fs.existsSync(envLocalPath)) {
 // CLI argument parsing
 const args = process.argv.slice(2);
 const isDryRun = args.includes('--dry') || args.includes('-d');
+
+/**
+ * Ingest-side AI enrichment (category only). One runner per process, built after dotenv has run.
+ *
+ * Built even when the flag is off, because the run summary must state the rules-only share either way: an
+ * "off" run says every row came from the rules rather than staying silent about coverage. Nothing in this
+ * path can fail a source or a run - the pool's own errors end the pass, they do not raise.
+ */
+let aiEnrichmentRunner: AiEnrichmentRunner | null = null;
+function aiNumber(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return raw !== undefined && raw !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+function getAiEnrichmentRunner(): AiEnrichmentRunner {
+  if (aiEnrichmentRunner) return aiEnrichmentRunner;
+  let enabled = false;
+  try {
+    enabled = isFlagEnabled(INGEST_AI_ENRICHMENT_FLAG);
+  } catch {
+    enabled = false; // unknown flag definition is an off switch, never a crash at ingest start
+  }
+  aiEnrichmentRunner = createAiEnrichmentRunner({
+    enabled,
+    pool: enabled ? GroqKeyPool.fromEnv(process.env) : null,
+    model: process.env.INGEST_AI_MODEL || undefined,
+    maxRows: aiNumber(process.env.INGEST_AI_MAX_ROWS, 200),
+    budgetMs: aiNumber(process.env.INGEST_AI_BUDGET_MS, 120_000),
+  });
+  return aiEnrichmentRunner;
+}
 const isCleanupOnly = args.includes('--cleanup-only');
 const isSkipCleanup = args.includes('--skip-cleanup');
 const isSeedRun = args.includes('--seed') || args.includes('-s');
@@ -341,6 +379,47 @@ export function __setSourceIdColumnForTests(value: boolean): void {
 export function __setDegradedFeatureForTests(feature: string, reason: string | null): void {
   if (reason === null) degradedFeatures.delete(feature);
   else degradedFeatures.set(feature, reason);
+}
+
+/** Test seam: read what the run has recorded as degraded, so a suite can prove a throw was recorded and not lost. */
+export function __getDegradedFeaturesForTests(): Map<string, string> {
+  return new Map(degradedFeatures);
+}
+
+/**
+ * Applies model category answers to the rows that are about to be written.
+ *
+ * This is the only place an AI answer becomes a job row, so it is a separate, exported step rather than a block
+ * inline in the source loop: scripts/test-ingest-ai-enrichment-wiring.ts drives it with a stub runner and proves
+ * an answer lands on the right row, role_category is recomputed from it, a settled row is untouched, and a throw
+ * is recorded as a degradation. The loop's call to it is asserted in that suite too, from this file's source,
+ * because a perfect step that nothing calls is the same bug as no step at all.
+ *
+ * A throwing runner is never a source failure: the rows keep their rules answers and the run records why.
+ */
+export async function applyAiCategoryEnrichment(
+  jobs: NormalizedJob[],
+  runner: Pick<AiEnrichmentRunner, 'enrich'>
+): Promise<{ applied: number; degraded: string | null }> {
+  if (jobs.length === 0) return { applied: 0, degraded: null };
+  try {
+    const assignments = await runner.enrich(jobs);
+    let applied = 0;
+    for (const a of assignments) {
+      const target = jobs[a.index];
+      // A runner that answers for a row it was not given cannot write anywhere.
+      if (!target) continue;
+      target.category = a.category;
+      // role_category is derived from the category, so it is recomputed from the model's answer rather than
+      // left as the rules derived it from 'other'.
+      target.role_category = detectRoleCategory(target.title, a.category, target.skills);
+      applied++;
+    }
+    return { applied, degraded: null };
+  } catch (err) {
+    recordDegradation('ai category enrichment', err);
+    return { applied: 0, degraded: err instanceof Error ? err.message : String(err) };
+  }
 }
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
@@ -1376,6 +1455,9 @@ export async function recordIngestRun(
         coverage: opts.selfHealOn && opts.boardRecordsOut && Object.keys(opts.boardRecordsOut).length > 0
           ? { ...coverageData, board_health: opts.boardRecordsOut }
           : coverageData,
+        // Coverage of the AI pass, beside the source coverage it qualifies: rows the model covered and rows
+        // that stayed on rules. Present only when the pass was built.
+        ...(summary.aiEnrichment ? { ai_enrichment: summary.aiEnrichment } : {}),
       },
       status: opts.forcedStatus
         ? 'failed'
@@ -1774,6 +1856,14 @@ async function main() {
           totalAccumulatedJobs -= covered.dropped;
           console.log(`   Cross-source dedupe: dropped ${covered.dropped} feed job(s) already covered by a verified ATS row.`);
         }
+      }
+
+      // AI category enrichment: only the rows the rules left empty (no category, or the neutral 'other').
+      // The step is exported and driven by scripts/test-ingest-ai-enrichment-wiring.ts, because this call is
+      // the only thing standing between a model answer and a real job row.
+      const enriched = await applyAiCategoryEnrichment(validJobs, getAiEnrichmentRunner());
+      if (enriched.applied > 0) {
+        console.log(`   [AI Enrichment] ${enriched.applied} of ${validJobs.length} row(s) took a model category`);
       }
 
       stats.normalized = validJobs.length;
@@ -2289,6 +2379,10 @@ async function main() {
     }
   }
 
+  // The rules-only share is part of the summary whether the pass ran or not: a shortfall in coverage must
+  // never read as full coverage.
+  if (aiEnrichmentRunner) summary.aiEnrichment = aiEnrichmentRunner.summary();
+
   // Print Summary Table
   console.log(`\n======================================================`);
   console.log(`📊 INGESTION SUMMARY REPORT`);
@@ -2319,6 +2413,9 @@ async function main() {
   }
   if (snapshotsOn) {
     console.log(`Raw Snapshots:    written=${snapshotTotals.written} duplicate=${snapshotTotals.duplicate} skipped=${snapshotTotals.skipped} failed=${snapshotTotals.failed}`);
+  }
+  if (summary.aiEnrichment) {
+    console.log(`AI Enrichment:    ${describeAiEnrichment(summary.aiEnrichment)}`);
   }
   console.log(`Duration:         ${summary.durationSeconds}s`);
   console.log(`======================================================\n`);
