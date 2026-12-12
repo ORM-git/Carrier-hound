@@ -175,7 +175,13 @@ both are build-time, so any change needs a redeploy.
    - Be suspicious of assertions over a collection that was filtered, mapped or defaulted on the way in, and of
      exact totals that one of several counts can satisfy.
    - A guard on a scan is only proven when the scan has been shown to reach a file that does break it.
-8. **Pin the call site, not only the unit.** A helper can be correct, tested and unused. On 12 Dec the All Filters
+8. **A "tsc clean" claim about `scripts/` means `npm run typecheck:scripts`, not `tsc --noEmit`.** The root
+   `tsconfig.json` excludes `scripts/`, so the plain command exits 0 without reading any of the ingest, scraper or
+   bookkeeping code: it is true and it says nothing about the change. The wider config (`tsconfig.scripts.json`)
+   needs a 6 GB heap - with the default it dies in a scavenge OOM, and an OOM reads like silence. On 12 Dec two
+   heads were reported "tsc clean" that had never been type-checked at all, and the wider check finds 258 errors in
+   119 files on main.
+9. **Pin the call site, not only the unit.** A helper can be correct, tested and unused. On 12 Dec the All Filters
    drawer's own test passed while `src/app/jobs/page.tsx` passed it nothing - the prop was never wired - and the defect
    stayed exactly where it was through a green suite and a green CI run. A test that renders the real page and asserts
    the rendered outcome (the chip reads "Country: IN", Confirm writes that country into the URL) is what closes that
