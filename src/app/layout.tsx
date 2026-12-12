@@ -164,3 +164,6 @@ export default function RootLayout({
   );
 }
 
+
+// Preview-probe marker: no runtime effect. Added to verify that the Cloudflare preview build
+// reproduces the guest hydration console errors before any bisect is attempted.
