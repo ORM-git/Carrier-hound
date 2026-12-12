@@ -254,12 +254,20 @@ _INTERN_NOT_A_WORD_RE = re.compile(r"\b(international|internals?|cooperative)\b"
 _INTERN_LEADERSHIP_RE = re.compile(r"\b(director|head|vp|vice president|manager)\s+of\s+.*intern", re.I)
 
 
+# The person who runs the programme is not an intern: "Internship Program Manager", "Intern Recruiting
+# Coordinator", "Campus Internship Lead" name what the role administers, not what it is.
+_INTERN_PROGRAMME_ROLE_RE = re.compile(
+    r"\b(intern|interns|internship|internships)\b[^,;]{0,40}\b(manager|coordinator|director|lead|head)\b", re.I)
+
+
 def _title_says_intern(title: str, raw_type: str = "") -> bool:
-    """True only for a real intern word in the title, never for 'Internal' or 'International'."""
+    """True only for a real intern word in the title, never for 'Internal', 'International' or a programme role."""
     combined = _INTERN_NOT_A_WORD_RE.sub(" ", f"{title} {raw_type}")
     if not _INTERN_WORD_RE.search(combined):
         return False
-    return not _INTERN_LEADERSHIP_RE.search(title or "")
+    if _INTERN_LEADERSHIP_RE.search(title or "") or _INTERN_PROGRAMME_ROLE_RE.search(title or ""):
+        return False
+    return True
 
 
 def _detect_job_type(title: str, raw_type: str = "", employment_type: Any = None) -> str:

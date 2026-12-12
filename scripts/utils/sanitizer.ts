@@ -1185,6 +1185,12 @@ export function detectJobType(title: string = '', rawType: string = ''): 'job' |
   if (/\b(director|head|vp|vice president|manager)\s+of\s+.*intern/i.test(title)) {
     return 'job';
   }
+  // The person who runs the programme is not an intern. "Internship Program Manager", "Intern Recruiting
+  // Coordinator", "Campus Internship Lead": the intern word names what the role administers, not what it is.
+  // Found by this suite after a title that says Intern started outranking a stated type.
+  if (/\b(intern|interns|internship|internships)\b[^,;]{0,40}\b(manager|coordinator|director|lead|head)\b/i.test(title)) {
+    return 'job';
+  }
 
   return 'internship';
 }
