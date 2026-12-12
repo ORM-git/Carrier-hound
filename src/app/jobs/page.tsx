@@ -34,6 +34,7 @@ import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
 import { formatJobType } from "@/lib/jobs/formatJobType";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
 import { matchCountryWithStrictFallback } from "@/lib/countries";
+import { isFilterChoiceActive } from "@/lib/jobs/serverPath";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
 import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
@@ -2524,19 +2525,20 @@ function JobsPageInner() {
   // The listing view (not detail/loading) uses the desktop two-column grid with the right panel.
   const isListView = !detailLoading && !(detailStatus === "not-found" && !selectedJob) && !selectedJob;
 
+  // Same rule the path decision uses, so a new no-choice value cannot be added in one place and missed here.
   const activeFiltersCount =
-    (search.trim() ? 1 : 0) +
-    (selectedCategory ? 1 : 0) +
-    (selectedCountryCode ? 1 : 0) +
-    (remoteOnly || selectedWorkModel ? 1 : 0) +
-    (selectedLocation ? 1 : 0) +
-    (selectedLevel ? 1 : 0) +
-    (selectedJobType ? 1 : 0) +
-    (selectedDatePosted && selectedDatePosted !== "all" && selectedDatePosted !== "Any time" ? 1 : 0) +
-    (selectedExperience && selectedExperience !== "all" && selectedExperience !== "All Experience" ? 1 : 0) +
-    (selectedSalaryMin ? 1 : 0) +
-    (selectedSourceType ? 1 : 0) +
-    (selectedCompany ? 1 : 0) +
+    (isFilterChoiceActive(search) ? 1 : 0) +
+    (isFilterChoiceActive(selectedCategory) ? 1 : 0) +
+    (isFilterChoiceActive(selectedCountryCode) ? 1 : 0) +
+    (remoteOnly || isFilterChoiceActive(selectedWorkModel) ? 1 : 0) +
+    (isFilterChoiceActive(selectedLocation) ? 1 : 0) +
+    (isFilterChoiceActive(selectedLevel) ? 1 : 0) +
+    (isFilterChoiceActive(selectedJobType) ? 1 : 0) +
+    (isFilterChoiceActive(selectedDatePosted) ? 1 : 0) +
+    (isFilterChoiceActive(selectedExperience) ? 1 : 0) +
+    (isFilterChoiceActive(selectedSalaryMin) ? 1 : 0) +
+    (isFilterChoiceActive(selectedSourceType) ? 1 : 0) +
+    (isFilterChoiceActive(selectedCompany) ? 1 : 0) +
     (selectedExcludedTitles.length ? 1 : 0) +
     (selectedIncludedCompanies.length ? 1 : 0) +
     (selectedExcludedCompanies.length ? 1 : 0) +
