@@ -295,6 +295,7 @@ export async function POST(req: Request) {
         description: row.description || "",
         skills: Array.isArray(row.skills) ? row.skills : [],
         postedAt: row.posted_at || row.first_seen_at,
+        firstSeenAt: row.first_seen_at ?? null,
       };
 
       return [{ job: liveJob, diagnostics }];

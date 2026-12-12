@@ -22,14 +22,25 @@ beforeAll(installBrowserStandIns);
 beforeEach(() => { resetHarness(); localStorage.clear(); h.user = USER; h.isPro = true; });
 afterEach(() => { cleanup(); window.history.replaceState(null, "", "/jobs"); });
 
-describe("Early applicant badge consumes the boolean eligibility result", () => {
+// The pill reads arrival only: first_seen_at inside a 24-hour window. posted_at and applicant count are not inputs,
+// so the cases below vary them while holding arrival fixed, and vary arrival while holding the others fixed.
+describe("Early applicant badge reads arrival only", () => {
   it.each([
-    { hours: 2, count: 1000, visible: false },
-    { hours: 2, count: 25, visible: true },
-    { hours: 8, count: undefined, visible: false },
-    { hours: 2, count: undefined, visible: true },
-  ])("$hours h / $count applicants => badge $visible", async ({hours, count, visible}) => {
-    const job = { ...fixtureJob(1), postedAt: new Date(Date.now() - hours * 3600e3).toISOString(), applicantCount: count };
+    // arrival inside the window, whatever the count or the re-crawled posted_at says
+    { label: "arrived 2 h ago, 1000 applicants", arrivalH: 2, postedH: 200, count: 1000, visible: true },
+    { label: "arrived 2 h ago, 25 applicants", arrivalH: 2, postedH: 2, count: 25, visible: true },
+    { label: "arrived 2 h ago, no applicant count", arrivalH: 2, postedH: 2, count: undefined, visible: true },
+    { label: "arrived 23.5 h ago", arrivalH: 23.5, postedH: 2, count: undefined, visible: true },
+    // arrival outside the window, even when posted_at was refreshed this morning
+    { label: "arrived 30 h ago, posted_at 2 h ago", arrivalH: 30, postedH: 2, count: 5, visible: false },
+    { label: "arrived 48 h ago", arrivalH: 48, postedH: 2, count: undefined, visible: false },
+  ])("$label => badge $visible", async ({ arrivalH, postedH, count, visible }) => {
+    const job = {
+      ...fixtureJob(1),
+      firstSeenAt: new Date(Date.now() - arrivalH * 3600e3).toISOString(),
+      postedAt: new Date(Date.now() - postedH * 3600e3).toISOString(),
+      applicantCount: count,
+    };
     h.transport = async () => page([job], false, 1);
     window.history.replaceState(null, "", "/jobs");
     render(<JobsPage />);
