@@ -1,5 +1,8 @@
 import { MetadataRoute } from "next";
 import { execFileSync } from "child_process";
+import { GUIDE_ARTICLES } from "@/data/guides/articles";
+import { ROLE_GUIDES } from "@/data/guides/roles";
+import { CATEGORY_LANDINGS } from "@/data/guides/categories";
 
 /**
  * lastmod is the date of the last git commit that touched the route's page
@@ -102,5 +105,31 @@ export default function sitemap(): MetadataRoute.Sitemap {
       changeFrequency: "monthly",
       priority: 0.7,
     },
+    {
+      url: `${baseUrl}/jobs`,
+      lastModified: lastContentChange(["src/app/jobs"]),
+      changeFrequency: "hourly",
+      priority: 0.9,
+    },
+    // Every category landing and guide the app actually serves, taken from the same data the routes
+    // build their static params from, so the sitemap cannot drift from the routes.
+    ...Object.keys(CATEGORY_LANDINGS).map((category) => ({
+      url: `${baseUrl}/remote/jobs/${category}`,
+      lastModified: lastContentChange(["src/app/remote/jobs/[category]", "src/data/guides/categories.ts"]),
+      changeFrequency: "daily" as const,
+      priority: 0.6,
+    })),
+    ...Object.keys(GUIDE_ARTICLES).map((slug) => ({
+      url: `${baseUrl}/remote/${slug}`,
+      lastModified: lastContentChange(["src/app/remote/[slug]", "src/data/guides/articles.ts"]),
+      changeFrequency: "weekly" as const,
+      priority: 0.6,
+    })),
+    ...Object.keys(ROLE_GUIDES).map((role) => ({
+      url: `${baseUrl}/remote/${role}/titles`,
+      lastModified: lastContentChange(["src/app/remote/[slug]/titles", "src/data/guides/roles.ts"]),
+      changeFrequency: "weekly" as const,
+      priority: 0.5,
+    })),
   ];
 }

@@ -779,7 +779,7 @@ export default function PricingPage() {
   );
 
   return (
-    <LoggedInAppShell pageLabel="PRICING" user={user} isPro={isPro}>
+    <LoggedInAppShell pageLabel="PRICING" user={user} isPro={isPro} hasOwnPageHeading>
       <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Pricing", path: "/pricing" }]} />
       {pricingContent}
       <PricingOffer authReady={authReady} accessToken={accessToken} />
