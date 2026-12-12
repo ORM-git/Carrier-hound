@@ -56,9 +56,20 @@ describe("six facts, six values", () => {
     for (const file of surfaces) {
       const text = readFileSync(file, "utf8");
       for (const phrase of Object.values(FACT_PLACEHOLDERS)) {
-        // The work model placeholder is the only one a surface may render from its own string, and it does not.
-        expect(text).not.toContain(`"${phrase}"`);
+        // Any occurrence, in any quoting: a double-quoted literal, a single-quoted one and bare JSX text are all the
+        // same duplication, and a surface that types the wording itself is how the two surfaces drift apart.
+        expect(text).not.toContain(phrase);
       }
     }
+  });
+
+  it("a stated zero is never a requirement: 0 min years reads as unstated, not \"0+ years exp\"", () => {
+    const unstated = jobFacts({ title: "Associate", min_experience_years: 0 });
+    expect(unstated.experience).toBe(FACT_PLACEHOLDERS.experience);
+    expect(unstated.experience).not.toMatch(/\d/);
+
+    // A real upper bound still states something: a zero lower bound means "no minimum", not "no requirement".
+    const bounded = jobFacts({ title: "Engineer", min_experience_years: 0, max_experience_years: 3 });
+    expect(bounded.experience).toBe("up to 3 years exp");
   });
 });

@@ -87,10 +87,14 @@ export function experienceFact(job: FactSource | null | undefined): string | nul
 
   const lo = typeof job.min_experience_years === "number" ? job.min_experience_years : null;
   const hi = typeof job.max_experience_years === "number" ? job.max_experience_years : null;
-  if (lo != null && hi != null && hi !== lo) return `${lo}-${hi} years exp`;
-  if (lo != null && hi != null) return `${lo} years exp`;
-  if (lo != null) return `${lo}+ years exp`;
-  if (hi != null) return `up to ${hi} years exp`;
+  // A stated zero is not a requirement. "0+ years exp" was rejected by the owner (12 Dec) because it states a fact
+  // we do not have, and a source that writes 0 as its "not stated" default would put it on every card. So a zero
+  // lower bound never becomes "0+": it either drops to the upper bound ("up to 3 years exp") or reads as unstated.
+  if (lo != null && hi != null && hi !== lo && lo > 0) return `${lo}-${hi} years exp`;
+  if (lo != null && hi != null && hi !== lo) return `up to ${hi} years exp`;
+  if (lo != null && hi != null && lo > 0) return `${lo} years exp`;
+  if (lo != null && hi == null && lo > 0) return `${lo}+ years exp`;
+  if (hi != null && hi > 0) return `up to ${hi} years exp`;
   return null;
 }
 
