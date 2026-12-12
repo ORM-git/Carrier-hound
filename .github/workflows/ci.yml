@@ -10,6 +10,25 @@ on:
 permissions:
   contents: read
 
+# Queue discipline, 12 Dec 2026. Of 44 queued runs on this repo, 41 were
+# pull_request runs: every push to a pull request branch started a full matrix,
+# and nothing ever cancelled the superseded one. Those dead heads sat in the
+# queue competing with the runs that would actually be merged, and with the
+# scheduled pipelines behind them.
+#
+# pull_request runs now share one group per pull request, and a new push cancels
+# the previous run of that same pull request. Nothing else changes. A push to
+# main, or a manual dispatch, gets a group of its own for that run alone, which
+# is the behaviour it had before this block existed: a merge run must never
+# cancel another merge run, and two branches must never cancel each other.
+#
+# This does not create capacity. A queued production run still waits behind
+# whatever is already running; cancellation only stops superseded pull-request
+# work from holding a place in the queue.
+concurrency:
+  group: "ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || format('run-{0}', github.run_id) }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # One job used to run every check one after another, so the whole gate waited
 # on the sum of them (20+ minutes, almost all of it the script suites). The work
 # is now split into jobs that run at the same time, and the script suites are
@@ -312,9 +331,13 @@ jobs:
 
   ci-gate:
     name: Build, Lint & Test Suite
-    # Runs even when an upstream job failed or was cancelled, so the gate itself
-    # is what turns red instead of being skipped and leaving the PR waiting.
-    if: always()
+    # Runs when an upstream job failed, so the gate itself is what turns red instead
+    # of being skipped and leaving the PR waiting - but not when the run was cancelled.
+    # With cancel-in-progress on pull requests, a superseded push cancels its own
+    # run, and `always()` made that cancelled run report a red gate on a commit
+    # nobody is merging. `!cancelled()` keeps the gate honest for real failures and
+    # quiet for deliberate cancellations.
+    if: ${{ !cancelled() }}
     needs: [static-checks, python-scraper, build, script-suites, unit-tests, coverage-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
