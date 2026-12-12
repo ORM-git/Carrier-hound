@@ -2,19 +2,15 @@ name: Scaled Job Ingestion & Cleanup Pipeline
 
 on:
   schedule:
-    # Owner 7 Dec 2026 (WhatsApp 19:51 IST): one big full run at night (about 01:30 IST), smaller runs through the day,
-    # and skip when DB connections are high. GitHub cron is UTC and best effort.
-    # FULL: 20:00 UTC = 01:30 IST, all 4 shards plus corpus cleanup.
-    - cron: '0 20 * * *'
-    # FULL RETRY: 22:00 UTC = 03:30 IST. Runs only if no real run started in the last 150 minutes (the 20:00 UTC full run counts, the 16:17 UTC light run does not) (so only when the 01:30
-    # fire was skipped for high DB connections or dropped by GitHub), and it passes the same DB pre-flight.
-    - cron: '0 22 * * *'
-    # LIGHT: every 3 hours at :17 UTC from 01:17 to 16:17 UTC (06:47 to 21:47 IST). Each fire runs 1 of the 4 shards,
-    # rotating, so every shard is refreshed about every 12 hours in the daytime. No cleanup on light runs.
-    # Owner 11 Dec 2026: was hourly at :17 over 01-17 with 2 of 12 shards. The box that serves the app was at 2.69 GB
-    # committed memory (SEVERE) with high system CPU and iowait, and the ingest shares its database, so the daytime
-    # write rate and the number of concurrent writers were both cut. The 01:30 full run is unchanged in kind.
-    - cron: '17 1-17/3 * * *'
+    # One wave per fire: every fire runs exactly one shard, and the rotation covers all twelve across a day.
+    # 12 Dec 2026: the full fires are gone. A full fire meant twelve shard jobs; at 1,620 sources per shard and
+    # 2.6 s per source a shard is ~70 minutes, so twelve waves is ~14 hours and no version of a full fire fits
+    # inside the 120-minute job timeout. The 4-shard split that replaced it was worse: 4,861 sources per job is
+    # 211 minutes against that same timeout, which is why no 4-of-4 fire ever completed.
+    # Two concurrent shards also took the database to 99 percent CPU while readers were live, and one shard alone
+    # measured 0.07-0.15 of a core against 1.38 for two, so concurrency is the expensive dimension: one shard per
+    # fire, every 2 hours, 12 fires a day, every source visited once a day.
+    - cron: '17 0-23/2 * * *'
   workflow_dispatch:
     inputs:
       fire:
@@ -66,7 +62,10 @@ jobs:
       profile: ${{ steps.profile.outputs.profile }}
       light_shards: ${{ steps.profile.outputs.light_shards }}
     steps:
-      - name: Pick run profile (full at night, light by day)
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Pick run profile (one shard per fire)
         id: profile
         env:
           # A dispatch that names the fire it replaces is that fire: same profile, same pre-flight, same
@@ -75,15 +74,14 @@ jobs:
           CRON: ${{ github.event.inputs.fire || github.event.schedule }}
         run: |
           set -euo pipefail
-          PROFILE=full
-          LIGHT=""
-          if [ "$EVENT" = "schedule" ] && [ "$CRON" != "0 20 * * *" ] && [ "$CRON" != "0 22 * * *" ]; then
-            PROFILE=light
-            H=$(date -u +%-H)
-            # One shard per light fire, rotating through the 4 shards (11 Dec 2026: was 2 of 12).
-            A=$(( H % 4 ))
-            LIGHT=",${A},"
-          fi
+          # Every fire is one wave, scheduled or dispatched: a fire that runs all twelve shards is fourteen
+          # hours of work and cannot finish, so there is no "full" profile left to choose.
+          PROFILE=light
+          # One shard per fire, rotating through all twelve. The index comes from the run number, which counts
+          # fires; deriving it from the hour steps by two on an even-hour cadence and would visit only the even
+          # shards, leaving the odd ones unfetched for as long as nobody looked.
+          A=$(node scripts/ingest-shard-rotation.mjs "${{ github.run_number }}" 12)
+          LIGHT=",${A},"
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
           echo "light_shards=${LIGHT}" >> "$GITHUB_OUTPUT"
           echo "Profile: ${PROFILE} ${LIGHT}"
@@ -163,20 +161,37 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      # max-parallel is kept at 2 to avoid exhausting Supabase connection pool limits and prevent database lock contention during concurrent bulk job upserts.
-      # 11 Dec 2026: 12 shards -> 4. At max-parallel 2 that is 2 concurrent ingest jobs at peak instead of 2 with a 12-job
-      # queue, and each job covers 3x the boards, so the same work lands in fewer, longer, quieter writes.
-      max-parallel: 2
+      # One shard at a time. Two concurrent ingest jobs took the instance to 99 percent CPU and exhausted its disk
+      # IO budget on 12 Dec while a reader's feed was live, on a two-core shared instance, and one shard alone
+      # measured 0.07-0.15 of a core of statement time against 1.38 for two: the second shard buys wall-clock time
+      # with the headroom the site needs. A fire is one wave, so this is also the whole of a fire.
+      max-parallel: 1
       matrix:
         include:
           - shard: 0
-            label: "1-of-4"
+            label: "1-of-12"
           - shard: 1
-            label: "2-of-4"
+            label: "2-of-12"
           - shard: 2
-            label: "3-of-4"
+            label: "3-of-12"
           - shard: 3
-            label: "4-of-4"
+            label: "4-of-12"
+          - shard: 4
+            label: "5-of-12"
+          - shard: 5
+            label: "6-of-12"
+          - shard: 6
+            label: "7-of-12"
+          - shard: 7
+            label: "8-of-12"
+          - shard: 8
+            label: "9-of-12"
+          - shard: 9
+            label: "10-of-12"
+          - shard: 10
+            label: "11-of-12"
+          - shard: 11
+            label: "12-of-12"
 
     steps:
       - name: Select (light runs cover only 1 rotating shard)
@@ -234,9 +249,9 @@ jobs:
             ARGS="$ARGS --covered-shards $COVERED"
           fi
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "scheduled" ] || [ -z "${{ github.event.inputs.mode }}" ]; then
-            ARGS="$ARGS --scheduled --shard ${{ matrix.shard }} --total-shards 4"
+            ARGS="$ARGS --scheduled --shard ${{ matrix.shard }} --total-shards 12"
           elif [ "${{ github.event.inputs.mode }}" = "seed" ]; then
-            ARGS="$ARGS --seed --shard ${{ matrix.shard }} --total-shards 4"
+            ARGS="$ARGS --seed --shard ${{ matrix.shard }} --total-shards 12"
           fi
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             ARGS="$ARGS --dry"
@@ -310,7 +325,7 @@ jobs:
           CYCLE_ID="${{ github.run_id }}-${{ github.run_attempt }}"
           ARGS="--cleanup-only --cycle-id $CYCLE_ID"
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "scheduled" ] || [ -z "${{ github.event.inputs.mode }}" ]; then
-            ARGS="$ARGS --scheduled --total-shards 4"
+            ARGS="$ARGS --scheduled --total-shards 12"
           elif [ "${{ github.event.inputs.mode }}" = "seed" ]; then
             ARGS="$ARGS --seed"
           fi
