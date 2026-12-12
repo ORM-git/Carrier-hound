@@ -68,6 +68,7 @@ import {
 import {
   normalizeDate,
   detectCategory,
+  hasLinkablePosting,
   detectCompanyCategory,
   detectRoleCategory,
   extractTopKeywords,
@@ -1575,6 +1576,15 @@ async function main() {
       const validJobs: NormalizedJob[] = [];
       for (const job of rawJobs) {
         if (!isValidJob(job)) {
+          stats.skipped++;
+          continue;
+        }
+
+        // A row with no link to the posting is not a job listing: nobody can open it, and a re-ingest of an empty
+        // record is what put five bare "Enterprise Security Sales Specialist" rows in the table, each with no
+        // apply_url, no location and no salary (owner report, 12 Dec: one job shown five times). Refused here so it
+        // never reaches the payload; the existing rows are a separate, reported cleanup.
+        if (!hasLinkablePosting(job)) {
           stats.skipped++;
           continue;
         }
