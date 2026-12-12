@@ -1957,9 +1957,10 @@ function JobsPageInner() {
   const similarJobs = useMemo(() => {
     if (!selectedJob) return [];
     const pool = liveJobs.length > 1 ? liveJobs : (apiSimilarJobs.length > 0 ? apiSimilarJobs : liveJobs);
-    const sameCategory = pool.filter((j) => j.id !== selectedJob.id && selectedJob.category && j.category && j.category.toLowerCase() === selectedJob.category.toLowerCase());
-    const sameCountryFallback = pool.filter((j) => j.id !== selectedJob.id && (!selectedJob.category || !j.category || j.category.toLowerCase() !== selectedJob.category.toLowerCase()) && selectedJob.country && j.country && j.country.toUpperCase() === selectedJob.country.toUpperCase());
-    const merged = [...sameCategory, ...sameCountryFallback];
+    // Same category only. The country fallback used to fill the rail with unrelated same-country titles whenever a
+    // role had few category peers (owner report, 12 Dec: an engineering-manager role fell back to anything in the
+    // country). An empty rail is honest; a rail of unrelated jobs is not.
+    const merged = pool.filter((j) => j.id !== selectedJob.id && selectedJob.category && j.category && j.category.toLowerCase() === selectedJob.category.toLowerCase());
     return merged.slice(0, 5);
   }, [selectedJob, liveJobs, apiSimilarJobs]);
 
