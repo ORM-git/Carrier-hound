@@ -1400,6 +1400,43 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     expect(got).not.toContain("below-floor");
   });
 
+  // 12 Dec: the saved-country superset used to reach the database as one or() whose country half is an
+  // equality and whose remote half is three unindexed booleans. That shape seq-scans the visible table
+  // (measured on jobs_public: 873-1613 ms, 642,459 rows removed) because no index can serve either half in
+  // list order. The strict pool now reads it as two ordered arms - the country in-list and the remote trio -
+  // and merges them. The arms overlap on a remote job that also carries a saved country code, so the merge
+  // must dedupe by id; without that, the duplicate eats a slot and a row that belongs in the pool goes
+  // missing (measured: 47 rows short of the or() shape before the dedupe, 0 after).
+  it("the saved-country pool is read as two ordered arms, merged without a duplicate card", async () => {
+    process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
+    try {
+      const inBoth = mk("in-remote", "Software Engineer", { location: "Bengaluru, India", country_code: "IN", remote: true, remote_scope: "worldwide" });
+      const countryOnly = mk("in-onsite", "Software Engineer", { location: "Pune, India", country_code: "IN", remote: false, remote_scope: "onsite" });
+      const remoteOnly = mk("us-remote", "Software Engineer", { location: "Austin, TX", country_code: "US", remote: true, remote_scope: "worldwide" });
+      const neither = mk("us-onsite", "Software Engineer", { location: "Austin, TX", country_code: "US", remote: false, remote_scope: "onsite" });
+      state.tables.jobs = [inBoth, countryOnly, remoteOnly, neither];
+      state.tables.jobs_public = [inBoth, countryOnly, remoteOnly, neither];
+
+      const before = state.queries.length;
+      const body = await (
+        await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&roles=Software%20Engineer&locations=India&countryCode=IN", TOKEN))
+      ).json();
+
+      const poolReads = state.queries.slice(before).filter((q) => q.table.startsWith("jobs"));
+      expect(poolReads.length, "the superset is read as two arms, not one or()").toBe(2);
+      const [countryArm, remoteArm] = poolReads.map((q) => q.ids);
+      // Both arms really returned the overlapping row: this is what makes the dedupe load-bearing.
+      expect(countryArm.filter((id) => remoteArm.includes(id))).toEqual(["in-remote"]);
+
+      const served = body.jobs.map((j: any) => j.id);
+      expect(new Set(served).size, "no card twice").toBe(served.length);
+      expect(served).toEqual(expect.arrayContaining(["in-remote", "in-onsite", "us-remote"]));
+      expect(served).not.toContain("us-onsite"); // neither arm matches a US on-site job
+    } finally {
+      delete process.env.CM_COUNTRY_EQUALITY_ONLY;
+    }
+  });
+
   const ids = (jobs: any[]) => new Set(jobs.map((j) => j.id));
   const expectEligibleMasked = (jobs: any[]) => {
     const got = ids(jobs);
