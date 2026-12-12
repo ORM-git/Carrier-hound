@@ -38,6 +38,8 @@ import {
 export interface JobFilterValues {
   countryCode?: string; // ISO 2-letter country code (US, GB, CA, DE, IN)
   location: string; // City or area text search
+  /** Saved city (Preferences Location section), shown as a saved chip like the saved country. */
+  city?: string;
   category: string; // Job Category
   level: string; // Seniority Level heuristic (multi-select, comma-separated)
   jobType: string; // Job Type (multi-select, comma-separated)
@@ -83,7 +85,7 @@ interface JobFilterBarProps {
    * not sent as hard filters, not counted, and not listed as active filter pills. Saved values rank the
    * Recommended feed; selecting here and confirming makes it an explicit strict filter.
    */
-  savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel">>;
+  savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "city" | "jobType" | "workModel">>;
 }
 
 // Format multi-select label with (+N) extra count
@@ -205,10 +207,10 @@ export default function JobFilterBar({
 
   // Controls show an explicit (manual/URL) value first, else the saved preference. An explicit location text also
   // wins over the saved country (otherwise opening/Confirm would submit both and make the saved country strict).
-  const savedKeys = (["countryCode", "jobType", "workModel"] as const).filter((k) => !filters[k] && savedDisplay?.[k] && !(k === "countryCode" && filters.location));
+  const savedKeys = (["countryCode", "city", "jobType", "workModel"] as const).filter((k) => !filters[k] && savedDisplay?.[k] && !(k === "countryCode" && filters.location));
   const shown: JobFilterValues = { ...filters };
   for (const k of savedKeys) shown[k] = savedDisplay![k] as string;
-  const isSaved = (k: "countryCode" | "jobType" | "workModel") => savedKeys.includes(k);
+  const isSaved = (k: "countryCode" | "city" | "jobType" | "workModel") => savedKeys.includes(k);
   const savedTitle = "From your saved preferences. It ranks your results; confirm it to filter strictly.";
 
   // Formatted labels for chips
@@ -303,16 +305,16 @@ export default function JobFilterBar({
                 type="button"
                 onClick={() => handleOpenPopover("location")}
                 aria-expanded={activePopover === "location"}
-                aria-label={`Location filter: ${shown.countryCode ? `Country: ${shown.countryCode}` : (filters.location || "All")}`}
-                data-saved-preference={isSaved("countryCode") ? "true" : undefined}
-                title={isSaved("countryCode") ? savedTitle : undefined}
+                aria-label={`Location filter: ${shown.countryCode ? `Country: ${shown.countryCode}${shown.city ? `, City: ${shown.city}` : ""}` : (filters.location || "All")}`}
+                data-saved-preference={isSaved("countryCode") || isSaved("city") ? "true" : undefined}
+                title={isSaved("countryCode") || isSaved("city") ? savedTitle : undefined}
                 className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                  filters.location || shown.countryCode
-                    ? `bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold ${isSaved("countryCode") ? "border-dashed" : ""}`
+                  filters.location || shown.countryCode || shown.city
+                    ? `bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold ${isSaved("countryCode") || isSaved("city") ? "border-dashed" : ""}`
                     : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
                 }`}
               >
-                <span className="whitespace-nowrap">{shown.countryCode ? `Country: ${shown.countryCode}` : (filters.location || (<><span className="chip-location-label-long">Location / Country</span><span className="chip-location-label-short">Location</span></>))}</span>
+                <span className="whitespace-nowrap">{shown.countryCode ? `Country: ${shown.countryCode}${shown.city ? ` · ${shown.city}` : ""}` : (filters.location || (shown.city ? `City: ${shown.city}` : (<><span className="chip-location-label-long">Location / Country</span><span className="chip-location-label-short">Location</span></>)))}</span>
                 <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
               </button>
 

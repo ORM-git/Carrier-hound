@@ -101,12 +101,13 @@ interface AllFiltersDrawerProps {
   /** This account's plan, for the one control that only acts for Pro (preferred-skill ordering). */
   accountPlan?: "pro" | "free" | "unknown";
   /**
-   * The saved country, used ONLY to fill an empty Country control. Without it, opening All Filters while the feed
-   * was narrowed by the saved country showed no country selected, and Confirm wrote that emptiness back: applying
-   * a search filter silently cleared a saved preference (owner report, 12 Dec). The saved value becomes an
-   * explicit one of the same value, so Apply leaves the feed exactly where it was.
+   * The saved country and city, used ONLY to fill an empty control. Without the country seed, opening All Filters
+   * while the feed was narrowed by the saved country showed no country selected, and Confirm wrote that emptiness
+   * back: applying a search filter silently cleared a saved preference (owner report, 12 Dec). The saved value
+   * becomes an explicit one of the same value, so Apply leaves the feed exactly where it was. The city seed does
+   * the same for the saved city.
    */
-  savedFallback?: { countryCode?: string };
+  savedFallback?: { countryCode?: string; city?: string };
 }
 
 export default function AllFiltersDrawer({
@@ -127,10 +128,11 @@ export default function AllFiltersDrawer({
   accountPlan = "unknown",
   savedFallback,
 }: AllFiltersDrawerProps) {
-  // An explicit choice always wins; the saved country fills the control only when the reader has not set one.
+  // Saved values fill only the controls the reader has not set: explicit always wins.
   const seedDraft = (f: JobFilterValues): JobFilterValues => ({
     ...f,
     countryCode: f.countryCode || savedFallback?.countryCode || "",
+    location: f.location || savedFallback?.city || "",
   });
   const [draft, setDraft] = useState<JobFilterValues>(() => seedDraft(filters));
   const [activeSection, setActiveSection] = useState<SectionId>("basic");
@@ -237,6 +239,7 @@ export default function AllFiltersDrawer({
     if (isOpen) {
       setDraft(seedDraft(filters));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, filters]);
 
   // Move focus into the dialog on open; give it back on every close path (confirm, Esc, X, backdrop, parent close).

@@ -37,6 +37,8 @@ export interface PreferencesDraft {
   employmentTypes: string[];
   workModels: WorkModel[];
   countryCode: string; // "" = not set / worldwide
+  /** One saved city / area; "" = not set (the whole country stays in). */
+  city: string;
   locations: string[];
   experienceLevel: string; // "" = not set
   datePosted: DatePostedWindow | null;
@@ -61,6 +63,14 @@ export interface PreferencesDraft {
 
 export type PreferenceGroup = "basic" | "compensation" | "interests" | "company";
 
+/**
+ * One saved city, in the shape the query can use: trimmed, collapsed, and without the LIKE wildcards the
+ * column's check constraint rejects (so a pasted "%" can never become a match-everything filter).
+ */
+export function normalizeCity(value: string | null | undefined): string {
+  return (value || "").replace(/[%_]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
 export function draftFromPreferences(p: UserPreferences): PreferencesDraft {
   return {
     roles: [...(p.roles || [])],
@@ -69,6 +79,7 @@ export function draftFromPreferences(p: UserPreferences): PreferencesDraft {
     employmentTypes: [...(p.employmentTypes || [])],
     workModels: p.workModels ? normalizeWorkModels(p.workModels) : workModelsFromLegacy(p.remotePreference),
     countryCode: (p.countryCode || "").toUpperCase(),
+    city: p.city || "",
     locations: [...(p.locations || [])],
     experienceLevel: p.experienceLevel || "",
     datePosted: parseDatePosted(p.datePosted),
@@ -99,6 +110,10 @@ export function preferencesFromDraft(committed: UserPreferences, d: PreferencesD
   const advancedAvailable = committed.advancedPreferencesAvailable !== false;
   const years = normalizeRequiredYearsRange({ min: d.requiredYearsMin, max: d.requiredYearsMax });
   const countryChanged = d.countryCode !== (committed.countryCode || "").toUpperCase();
+  // The city is written only when it changed: a save that never touched it must not fail on a schema where the
+  // column is not migrated yet, and must not blank a stored city.
+  const city = normalizeCity(d.city);
+  const cityChanged = city !== normalizeCity(committed.city || "");
   const roles = normalizeTextList(d.roles);
   // Taxonomy roles map to job categories; custom roles keep their text and add none. A category the reader picked
   // directly (a titleless one, which no role can produce) is added as itself - never as an invented role.
@@ -119,6 +134,7 @@ export function preferencesFromDraft(committed: UserPreferences, d: PreferencesD
     ...(countryChanged
       ? { countryCode: d.countryCode || "", country: d.countryCode ? getCountryName(d.countryCode) || "" : "" }
       : {}),
+    ...(cityChanged ? { city } : {}),
     ...(constraintsAvailable
       ? {
           excludedTitles: normalizeTextList(d.excludedTitles),
@@ -199,7 +215,7 @@ export function companyConflicts(d: PreferencesDraft): string[] {
 export function groupCounts(d: PreferencesDraft, constraintsApplied: boolean, advancedAvailable = false): Record<PreferenceGroup, number> {
   const one = (v: unknown) => (v ? 1 : 0);
   const c = constraintsApplied;
-  const place = normalizeTextList([d.countryCode ? getCountryName(d.countryCode) || d.countryCode : "", ...d.locations]).length;
+  const place = normalizeTextList([d.countryCode ? getCountryName(d.countryCode) || d.countryCode : "", d.city, ...d.locations]).length;
   return {
     basic:
       d.roles.length + d.directCategories.length + (c ? d.excludedTitles.length : 0) + d.employmentTypes.length + d.workModels.length +

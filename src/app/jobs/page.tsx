@@ -370,6 +370,9 @@ function JobsPageInner() {
   // dismissed one has to stop being used too.
   const clearedSavedWorkModel = dismissedSaved.includes("workModel") && !selectedWorkModel;
   const queryCountryCode = clearedSavedCountry ? "all" : selectedCountryCode;
+  // The saved city travels the same way as the saved country: "all" when the reader dismissed the chip, otherwise
+  // the saved value (empty when none is saved). Declared after `preferences` below; only the dismiss flag is read here.
+  const clearedSavedCity = dismissedSaved.includes("city");
   const queryJobType = clearedSavedJobType ? "all" : selectedJobType;
   const queryWorkModel = clearedSavedWorkModel ? "all" : selectedWorkModel;
   const preferencesTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -431,6 +434,9 @@ function JobsPageInner() {
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
   const [resumeState, setResumeState] = useState<ResumeState>("loading");
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
+  // Saved city for the feed request: the saved value, or "all" once the reader dismissed the chip (see
+  // clearedSavedCity above). The route applies it only when no explicit city text is set.
+  const queryCity = clearedSavedCity ? "all" : (savedControlDisplay(preferences).city || "");
   // Suggested Searches (owner, 9 Dec): live, per-user suggestions from /api/jobs/suggested-searches.
   // null = not loaded or unavailable: the sidebar section is then simply not rendered (fail-open,
   // never a stale hardcoded list).
@@ -1234,6 +1240,7 @@ function JobsPageInner() {
       level: selectedLevel,
       jobType: queryJobType || requestIdentity.jobTypes,
       countryCode: queryCountryCode || requestIdentity.country,
+      city: queryCity,
       workModel: queryWorkModel,
       datePosted: selectedDatePosted,
       experience: selectedExperience,
@@ -1355,6 +1362,7 @@ function JobsPageInner() {
       level: selectedLevel,
       jobType: queryJobType || requestIdentity.jobTypes,
       countryCode: queryCountryCode || requestIdentity.country,
+      city: queryCity,
       workModel: queryWorkModel,
       datePosted: selectedDatePosted,
       experience: selectedExperience,
@@ -1446,6 +1454,7 @@ function JobsPageInner() {
             level: selectedLevel,
             jobType: queryJobType || retryIdentity.jobTypes,
             countryCode: queryCountryCode || retryIdentity.country,
+            city: queryCity,
             workModel: queryWorkModel,
             datePosted: selectedDatePosted,
             experience: selectedExperience,
@@ -1576,6 +1585,7 @@ function JobsPageInner() {
             level: selectedLevel,
             jobType: queryJobType || continuationIdentity.jobTypes,
             countryCode: queryCountryCode || continuationIdentity.country,
+            city: queryCity,
             workModel: queryWorkModel,
             datePosted: selectedDatePosted,
             experience: selectedExperience,
@@ -2935,7 +2945,10 @@ function JobsPageInner() {
                   onResetAll={handleResetFilters}
                   activeCount={activeFiltersCount}
                   triggerRef={allFiltersTriggerRef}
-                  savedFallback={{ countryCode: queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || "") }}
+                  savedFallback={{
+                    countryCode: queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || ""),
+                    city: queryCity === "all" ? "" : (savedDisplay?.city || ""),
+                  }}
                   yearsControl={{
                     ready: yearsFilterReady === true,
                     // Both feeds apply required years: the search route calls applyRequiredYears on the same
