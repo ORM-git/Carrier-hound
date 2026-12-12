@@ -48,6 +48,13 @@ Steps:
    **`ADZUNA_APP_ID` and `ADZUNA_APP_KEY` are missing**. The Adzuna source therefore returns 0 jobs while the run
    stays green. Adding them is an owner action (repo Settings > Secrets and variables > Actions).
 4. GitHub cron is best effort; a missed slot is not proof of a code failure (`docs/ops/python-ingest-cohorts.md`).
+5. **Design smell, not a bug, and not to be changed now:** the shard a board belongs to is its **position** in the
+   enabled source list, partitioned by `idx % 12` after a stable ATS-first sort (`scripts/ingest.ts`). So any config
+   insertion shifts every ATS board after the insertion point, and a board can change shard overnight with no code
+   change. Nothing is skipped and the rotation still covers everything, but it makes "which shard is this board in"
+   unstable, and a new wave lands spread across eleven shards, so the rotation alone can take most of a day before all
+   of its boards are fetched once. If waves land often, sharding by a stable hash of the board id would keep a board
+   in one shard forever; that is a workflow change and needs the owner's yes.
    A catch-up watchdog exists as code (`workers/ingest-watchdog`, cadence 240 min + 45 min grace), but activation is an
    owner step (wrangler secrets + deploy) (`docs/ops/python-ingest-cohorts.md`, "Activation Procedure").
    Owner answer: most likely **not deployed**. Check Cloudflare > Workers & Pages > `carrier-hound-ingest-watchdog`
