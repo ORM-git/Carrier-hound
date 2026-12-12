@@ -63,7 +63,7 @@ export default function HomePage() {
 
 <header className="nav" id="nav">
 <div className="wrap nav-in">
-<a className="logo" href="#top" aria-label="Career Monke home"><svg viewBox="0 0 1600 342" aria-hidden="true"><use href="#cm-logo" /></svg></a>
+<a className="logo" href="/" aria-label="Career Monke home"><svg viewBox="0 0 1600 342" aria-hidden="true"><use href="#cm-logo" /></svg></a>
 <a className="nav-btn" href="/login">Sign in</a>
 </div>
 </header>
@@ -257,7 +257,7 @@ export default function HomePage() {
 <div className="ft-top">
 <div><p className="ft-tag">Verified jobs, direct from employers</p><a className="btn btn-accent" href={VIEW_JOBS_AUTH_HREF}>View Jobs <span className="ar">→</span></a></div>
 <div className="ft-cols">
-<div><h4>Product</h4><a href="/jobs">Live Job Search</a><a href="/jobs">Companies Hiring</a><a href="/pricing">Pricing &amp; Plans</a><a href="/login">Member Sign In</a><a href="/worldwide">Worldwide Directory</a><a href="mailto:support@careermonke.com">Support</a></div>
+<div><h4>Product</h4><a href="/jobs">Live Job Search</a><a href="/pricing">Pricing &amp; Plans</a><a href="/login">Member Sign In</a><a href="/worldwide">Worldwide Directory</a><a href="mailto:support@careermonke.com">Support</a></div>
 <div><h4>Company</h4><a href="/about">About Us</a><a href="/contact">Contact Us</a><a href="/privacy-policy">Privacy Policy</a><a href="/terms-and-conditions">Terms &amp; Conditions</a><a href="/refund-policy">Refund Policy</a><a href="https://x.com/careermonke">X (Twitter)</a><a href="https://linkedin.com/company/careermonke">LinkedIn</a></div>
 </div>
 </div>

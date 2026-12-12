@@ -52,7 +52,7 @@ export default function SignupPage() {
   const [password, setPassword] = useState("");
   const [emailSent, setEmailSent] = useState(false);
   // Owner order 6 Dec: signup is blocked until the user confirms they read the Terms and Privacy Policy.
-  const [termsAccepted, setTermsAccepted] = useState(true);
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
   // Set when /auth/callback sent the user here because their confirmation link was unusable:
   // they already signed up, so offer an email-only resend instead of a second signup.
@@ -144,7 +144,7 @@ export default function SignupPage() {
       const res = await fetch("/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: cleanEmail, password, termsAccepted: true, emailRedirectTo: verifyRedirectUrl() }),
+        body: JSON.stringify({ email: cleanEmail, password, termsAccepted, emailRedirectTo: verifyRedirectUrl() }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok && !body?.error) {

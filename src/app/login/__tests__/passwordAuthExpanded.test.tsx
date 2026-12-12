@@ -223,8 +223,9 @@ describe("/signup password sign-up", () => {
     typeInto("signup-password", "long-enough-pw");
     const btn = screen.getByTestId("signup-auth-card").querySelector('button[type="submit"]') as HTMLButtonElement;
     const box = screen.getByTestId("signup-terms-checkbox") as HTMLInputElement;
-    expect(box.checked).toBe(true);
-    untick();
+    // The box starts unticked: owner, 6 Dec, "the 'I have read...' Terms box must be checked before signup".
+    // A box that arrives ticked records no affirmative action, which is the same defect as the client posting
+    // termsAccepted: true regardless - one layer up.
     expect(box.checked).toBe(false);
     expect(btn.disabled).toBe(true);
     fireEvent.submit(btn.closest("form")!);
