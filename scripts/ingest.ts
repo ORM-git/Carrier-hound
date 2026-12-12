@@ -1633,7 +1633,7 @@ async function loadShardCursor(
   dryRun: boolean
 ): Promise<ShardCursor> {
   if (!isSharded || !supabase || dryRun || shardId === null || !hasIngestRunsTable) {
-    return { nextIndex: 0, sliceSize: null, from: null };
+    return { lastSourceId: null, sliceSize: null, from: null };
   }
   try {
     const { data, error } = await supabase
@@ -1641,12 +1641,12 @@ async function loadShardCursor(
       .select('finished_at,per_source_counts')
       .order('finished_at', { ascending: false })
       .limit(200);
-    if (error || !data) return { nextIndex: 0, sliceSize: null, from: null };
+    if (error || !data) return { lastSourceId: null, sliceSize: null, from: null };
     return pickShardCursor(data, shardId);
   } catch {
     // ALLOWLISTED: an unreadable cursor means this visit starts at the top, which is the behaviour before the cursor
     // existed. Starting over costs time; resuming from a wrong index would cost sources.
-    return { nextIndex: 0, sliceSize: null, from: null };
+    return { lastSourceId: null, sliceSize: null, from: null };
   }
 }
 
