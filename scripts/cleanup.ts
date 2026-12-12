@@ -108,6 +108,10 @@ export interface CleanupResult {
   markedExpired: number;
   permanentlyDeleted: number;
   preservedBoardJobs?: number;
+  /** Paging telemetry for the expiry pass: how many pages were read and whether the per-run ceiling stopped it. */
+  candidatePages?: number;
+  candidatesSeen?: number;
+  candidateCeilingHit?: boolean;
 }
 
 /**
@@ -132,6 +136,45 @@ export function isAtsJob(job: { source?: string; source_type?: string }): boolea
  *    board (last_seen_at >= unseenCutoff) are preserved and NOT wrongly expired by the 45-day rule.
  * 2. Permanently delete inactive jobs where last_seen_at < 14d ago.
  */
+// The expiry pass used to read one page of 1,000 candidates and stop, so a matching rule cleared 1,000 rows a day and
+// fell behind a backlog of 136,790. It now pages until a page comes back short. The ceiling is the thing that makes
+// paging safe: 25,000 candidates is 3.7% of the active corpus, so a wrong predicate cannot empty the table in one run,
+// and at 1,000 rows per query plus 200-row updates it is ~150 round trips, comfortably inside the job's 15-minute limit.
+export const CLEANUP_PAGE_SIZE = 1000;
+export const CLEANUP_MAX_CANDIDATES_PER_RUN = 25000;
+
+interface CandidatePage { rows: any[]; error: any; pages: number; ceilingHit: boolean }
+
+/**
+ * Reads expiry candidates page by page. Ordered by id so the pages are stable while rows are being read; the caller
+ * expires only after the collection finishes, so the candidate set does not shift underneath the paging.
+ */
+export async function collectExpiryCandidates(
+  supabase: SupabaseClient,
+  orFilter: string,
+  pageSize = CLEANUP_PAGE_SIZE,
+  ceiling = CLEANUP_MAX_CANDIDATES_PER_RUN,
+): Promise<CandidatePage> {
+  const rows: any[] = [];
+  let pages = 0;
+  for (let from = 0; from < ceiling; from += pageSize) {
+    const to = Math.min(from + pageSize, ceiling) - 1;
+    const res: any = await supabase
+      .from('jobs')
+      .select('id, title, company, source, source_type, last_seen_at, posted_at, expires_at')
+      .eq('is_active', true)
+      .or(orFilter)
+      .order('id', { ascending: true })
+      .range(from, to);
+    pages += 1;
+    if (res?.error) return { rows, error: res.error, pages, ceilingHit: false };
+    const page = res?.data || [];
+    rows.push(...page);
+    if (page.length < pageSize) return { rows, error: null, pages, ceilingHit: false };
+  }
+  return { rows, error: null, pages, ceilingHit: true };
+}
+
 export async function runJobCleanup(
   supabase: SupabaseClient,
   config: CleanupConfig = {}
@@ -170,14 +213,14 @@ export async function runJobCleanup(
     ? `expires_at.lt.${nowIso},posted_at.lt.${postedCutoff}`
     : `expires_at.lt.${nowIso},last_seen_at.lt.${unseenCutoff},posted_at.lt.${postedCutoff}`;
 
-  const res = await supabase
-    .from('jobs')
-    .select('id, title, company, source, source_type, last_seen_at, posted_at, expires_at')
-    .eq('is_active', true)
-    .or(orFilter)
-    .limit(1000);
+  const collected = await collectExpiryCandidates(supabase, orFilter);
+  const res: { data: any[] | null; error: any } = { data: collected.rows, error: collected.error };
+  console.log(
+    `   - Candidates: read ${collected.rows.length} row(s) over ${collected.pages} page(s) of ${CLEANUP_PAGE_SIZE}` +
+      (collected.ceilingHit ? ` - CEILING HIT at ${CLEANUP_MAX_CANDIDATES_PER_RUN}, the rest waits for the next run` : ''),
+  );
 
-  if (res.error && res.error.message.includes('does not exist')) {
+  if (res.error && String(res.error.message || '').includes('does not exist')) {
     console.warn(`   ⚠️ [Cleanup] Notice: 'is_active' or 'posted_at' column not yet migrated. Falling back to status='active'.`);
     if (skipUnseenCheck) {
       console.log(`   ✨ [Cleanup] Unseen check skipped under destructive safety.`);
@@ -342,5 +385,12 @@ export async function runJobCleanup(
     console.log(`   ✨ No old inactive jobs need permanent purging.`);
   }
 
-  return { markedExpired, permanentlyDeleted, preservedBoardJobs: preservedBoardJobs.length };
+  return {
+    markedExpired,
+    permanentlyDeleted,
+    preservedBoardJobs: preservedBoardJobs.length,
+    candidatePages: collected.pages,
+    candidatesSeen: collected.rows.length,
+    candidateCeilingHit: collected.ceilingHit,
+  };
 }
