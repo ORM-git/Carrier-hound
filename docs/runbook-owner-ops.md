@@ -152,6 +152,16 @@ both are build-time, so any change needs a redeploy.
      `ci.yml` (owner-approved workflow change). `payments-pack-pr.yml` from #1088 would also cover it once merged.
 4. Never merge to main while red; fix forward on a branch (`docs/runbooks.md` section 5).
 5. Known flake: `scripts/test-url-state-assertions.ts` (fix in open #1032). Rerun only the failed job.
+6. **An assertion that can never fail is worse than no assertion, because it reads like coverage.** Five of these
+   passed review in one day (12 Dec): a pricing attribute list that asserted a filtered array still contained every
+   value, the `82 total files` cache-posture total that the file count could satisfy without the header counts being
+   right, the header counts themselves once they were pinned to a literal, the `countryClauseScan` allowlist entry
+   that named a file the scan never reached, and a `cardFacts().some((f) => f === "")` check on an array the helper
+   had already filtered. None of them could go red.
+   - When you add a guard, break the thing it guards and watch it fail. If it stays green, it guards nothing.
+   - Be suspicious of assertions over a collection that was filtered, mapped or defaulted on the way in, and of
+     exact totals that one of several counts can satisfy.
+   - A guard on a scan is only proven when the scan has been shown to reach a file that does break it.
 
 ## 6. picomatch audit exception (resolved)
 
