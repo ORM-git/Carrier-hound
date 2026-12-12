@@ -335,6 +335,9 @@ export function formatSalaryUnlessUnknown(
 }
 
 // Daily/weekly wording, same regex style. jobs.salary_period cannot store these periods yet (checklist #21).
+// "Total OTE", "OTE:", "on-target earnings": the figure is a total package, not base salary.
+export const OTE_ONLY = /(?:\btotal\s+ote\b|\bote\b|\bon[-\s]target\s+earnings\b)/i;
+
 export const DAILY_PERIOD = /(?:^|\b)(?:per\s+day|\/day|daily|a\s+day)(?:(?<=\w)\b|$|\s)/i;
 export const WEEKLY_PERIOD = /(?:^|\b)(?:per\s+week|\/week|weekly|a\s+week)(?:(?<=\w)\b|$|\s)/i;
 
@@ -484,7 +487,29 @@ export function parseSalary(
     return nullResult;
   }
 
-  const raw = rawSalary.trim();
+  let raw = rawSalary.trim();
+
+  // A total-OTE figure is not a base salary: writing it as base understates or overstates pay by the whole
+  // commission split. Blank is the correct answer, the same as for "Competitive". Only the OTE wording is
+  // rejected here; "Offers Commission" and "Offers Equity" describe what sits on top of the stated base range
+  // and are stripped by the number extraction, so those keep their numbers.
+  if (OTE_ONLY.test(raw)) {
+    // A base figure stated next to the OTE number is still real pay: "\$150K base; OTE: \$200K" is base 150K, not
+    // a 150-200K package. Recover only the amount the string labels as base, taken from either side of the label
+    // ("Base: \$150K" or "\$150K base"). A range with no base label sitting next to "OTE" is ambiguous and stays
+    // blank, which is the same answer as for "Competitive".
+    const AMOUNT = '[\\$€£₹]?\\s*\\d[\\d,.]*\\s*[kKmM]?';
+    const basePatterns = [
+      new RegExp(`(${AMOUNT}\\s*(?:[-\u2013\u2014]|to)\\s*${AMOUNT})\\s*base\\b`, 'i'),
+      new RegExp(`(${AMOUNT})\\s*base\\b`, 'i'),
+      new RegExp(`\\bbase\\s*(?:pay|salary)?\\s*[:=]?\\s*(${AMOUNT}(?:\\s*(?:[-\u2013\u2014]|to)\\s*${AMOUNT})?)`, 'i'),
+    ];
+    const baseMatch = basePatterns.map((re) => raw.match(re)).find((m) => m && m[1]);
+    if (!baseMatch) {
+      return nullResult;
+    }
+    raw = baseMatch[1];
+  }
 
   // Extract relevant snippet (avoids full-description false positives)
   const snippet = extractSalarySnippet(raw);

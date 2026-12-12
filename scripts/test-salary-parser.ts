@@ -79,6 +79,79 @@ Benefits:
     expected: { min: 180000, max: 225000, curr: 'USD', period: 'yearly', text: '$180,000 - $225,000 /yr' },
     desc: 'Full job description with embedded compensation section',
   },
+  // 2b. Decorated source ranges: the amount is unambiguous and the decoration is a trailing note.
+  // Ashby and Lever both hand over the pay range with equity and commission notes attached, sometimes with an
+  // en dash and a bullet separator, and the numbers are still the base range. These must not be dropped.
+  {
+    input: '$130,800 - $163,200 - Offers Equity',
+    expected: { min: 130800, max: 163200, curr: 'USD', period: 'yearly', text: '$130,800 - $163,200 /yr' },
+    desc: 'Comma range with a trailing equity note',
+  },
+  {
+    input: '$255K - $405K - Offers Equity',
+    expected: { min: 255000, max: 405000, curr: 'USD', period: 'yearly', text: '$255,000 - $405,000 /yr' },
+    desc: 'K-suffixed range with a trailing equity note',
+  },
+  {
+    input: '$318K - $485K - Offers Equity',
+    expected: { min: 318000, max: 485000, curr: 'USD', period: 'yearly', text: '$318,000 - $485,000 /yr' },
+    desc: 'Second K-suffixed range with a trailing equity note',
+  },
+  {
+    input: '$155K \u2013 $236K \u2022 Offers Equity \u2022 Multiple Ranges',
+    expected: { min: 155000, max: 236000, curr: 'USD', period: 'yearly', text: '$155,000 - $236,000 /yr' },
+    desc: 'Ashby tier summary: en dash and bullet-separated equity notes',
+  },
+  {
+    input: '$216K \u2013 $240K \u2022 Offers Equity \u2022 Offers Commission \u2022 Multiple Ranges',
+    expected: { min: 216000, max: 240000, curr: 'USD', period: 'yearly', text: '$216,000 - $240,000 /yr' },
+    desc: 'Ashby tier summary with both equity and commission notes',
+  },
+
+  // 2c. Negative cases that must stay blank. A total-OTE figure is a package, not base salary, and writing it
+  // as base is worse than writing nothing; "Competitive" states no number at all.
+  {
+    input: '$110K - $120K - Total OTE with 70/30 split',
+    expected: null,
+    desc: 'Total OTE composite is not a base salary',
+  },
+  {
+    input: '$110K \u2013 $120K \u2022 Offers Equity \u2022 Offers Commission \u2022 Total OTE with 70/30 split',
+    expected: null,
+    desc: 'Ashby OTE composite with equity and commission notes is not a base salary',
+  },
+  {
+    input: 'Competitive',
+    expected: null,
+    desc: 'Competitive with no number',
+  },
+  // 2d. A base figure stated next to an OTE number is real pay. Recover the labelled base only; never let the
+  // OTE number widen the range, and stay blank when a range sits next to "OTE" with no label saying it is base.
+  {
+    input: '$150K base; OTE: $200K',
+    expected: { min: 150000, max: 150000, curr: 'USD', period: 'yearly', text: '$150,000 /yr' },
+    desc: 'Base figure stated beside an OTE figure recovers the base, not the package',
+  },
+  {
+    input: 'Base: $150K, OTE: $200K',
+    expected: { min: 150000, max: 150000, curr: 'USD', period: 'yearly', text: '$150,000 /yr' },
+    desc: 'Prefix-labelled base beside an OTE figure',
+  },
+  {
+    input: '$150K - $180K base; OTE $200K',
+    expected: { min: 150000, max: 180000, curr: 'USD', period: 'yearly', text: '$150,000 - $180,000 /yr' },
+    desc: 'Base range beside an OTE figure keeps the base range and never widens to the OTE number',
+  },
+  {
+    input: '$200K OTE',
+    expected: null,
+    desc: 'OTE alone states no base',
+  },
+  {
+    input: '$150K - $180K + OTE',
+    expected: null,
+    desc: 'A range with no base label beside OTE is ambiguous and stays blank',
+  },
   {
     input: `About Figma:
 We are looking for a Recruiter based in Singapore.
