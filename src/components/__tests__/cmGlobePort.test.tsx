@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
 import { cleanup, render, waitFor } from "@testing-library/react";
+
+import { radarCityBucket } from "@/lib/geo/radarCityBucket";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -22,6 +24,7 @@ const WORLD_MAP = JSON.parse(
  */
 
 const h = vi.hoisted(() => ({
+  extraCity: null as any,
   renderers: [] as any[],
   renders: 0,
   fetched: [] as string[],
@@ -98,6 +101,7 @@ function stub2dContext() {
 }
 
 beforeEach(() => {
+  h.extraCity = null;
   h.renderers.length = 0;
   h.renders = 0;
   h.fetched.length = 0;
@@ -114,7 +118,7 @@ beforeEach(() => {
           ok: true,
           json: async () => ({
             header: { totalActive: 671871, totalVerified: 500000, dataAsOf: "2026-12-12T14:37:37Z" },
-            cities: CITIES,
+            cities: h.extraCity ? [...CITIES, h.extraCity] : CITIES,
             countries: {},
             worldwideRemote: { totalCount: 0, verifiedCount: 0 },
           }),
@@ -176,12 +180,43 @@ describe("the ported globe builds and draws real cities", () => {
       return found;
     }, { timeout: 4000 });
     pins[0].click();
-    await waitFor(
-      () => expect(h.fetched.some((u) => u.includes("/api/radar/jobs?city="))).toBe(true),
-      { timeout: 4000 }
-    );
-    expect(h.fetched.find((u) => u.includes("/api/radar/jobs?city="))).toContain("city=san-francisco");
+    const sent = await waitFor(() => {
+      const url = h.fetched.find((u) => u.includes("/api/radar/jobs?city="));
+      expect(url).toBeTruthy();
+      return new URL(url as string, "http://localhost").searchParams.get("city") as string;
+    }, { timeout: 4000 });
+    // The route's own resolver, not a string written here: a slug would come back null and the
+    // route would answer 400 UNKNOWN_CITY, which is the bug this test exists to catch.
+    const bucket = radarCityBucket(sent);
+    expect(bucket, `route would answer 400 for city=${sent}`).not.toBeNull();
+    expect(bucket!.id).toBe("sf-bay");
     await waitFor(() => expect(container.textContent).toContain("Senior Backend Engineer"), { timeout: 4000 });
     expect(container.textContent).toContain("Verified Employer");
+  }, 30000);
+
+  it("sends a value the route accepts for every pin, multi-word cities included", async () => {
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { container } = render(<CmGlobe />);
+    await waitFor(() => expect(container.querySelectorAll(".pin").length).toBe(CITIES.length), { timeout: 4000 });
+    for (let i = 0; i < CITIES.length; i++) {
+      h.fetched.length = 0;
+      container.querySelectorAll<HTMLButtonElement>(".pin")[i].click();
+      const sent = await waitFor(() => {
+        const url = h.fetched.find((u) => u.includes("/api/radar/jobs?city="));
+        expect(url).toBeTruthy();
+        return new URL(url as string, "http://localhost").searchParams.get("city") as string;
+      }, { timeout: 4000 });
+      const bucket = radarCityBucket(sent);
+      expect(bucket, `${CITIES[i].name} would send city=${sent} and get 400`).not.toBeNull();
+      expect(bucket!.name).toBe(CITIES[i].name);
+    }
+  }, 30000);
+
+  it("does not draw a city the registry cannot open", async () => {
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    h.extraCity = { name: "Dubai", countryCode: "AE", region: "mea", coordinates: [55.27, 25.2], totalCount: 900, verifiedCount: 10, topCompanies: [] };
+    const { container } = render(<CmGlobe />);
+    await waitFor(() => expect(container.querySelectorAll(".pin").length).toBe(CITIES.length), { timeout: 4000 });
+    expect(container.textContent).not.toContain("Dubai");
   }, 30000);
 });

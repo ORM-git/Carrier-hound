@@ -24,8 +24,11 @@ export async function mountCmGlobe(root: HTMLElement): Promise<() => void> {
   const cities = DESIGN_CITIES.map(name => {
     const c = byName.get(name.toLowerCase());
     if (!c) return null;
-    return { name: c.name, lat: c.coordinates?.[1], lon: c.coordinates?.[0], totalCount: c.totalCount, verifiedCount: c.verifiedCount, countryCode: c.countryCode, region: c.region };
-  }).filter(Boolean).filter(c => Number.isFinite(c.lat) && Number.isFinite(c.lon));
+    // The id is what /api/radar/jobs resolves: it takes a registry id or a display name, never a slug.
+    return { id: c.id, name: c.name, lat: c.coordinates?.[1], lon: c.coordinates?.[0], totalCount: c.totalCount, verifiedCount: c.verifiedCount, countryCode: c.countryCode, region: c.region };
+  // A city with no registry id cannot be opened: /api/radar/jobs would answer 400 and the drawer
+  // would be empty under a pin that promised a count. Such a city is not drawn.
+  }).filter(Boolean).filter(c => c.id && Number.isFinite(c.lat) && Number.isFinite(c.lon));
   (window as any).__CM_GLOBE_CITIES__ = cities;
 
 
@@ -45,7 +48,7 @@ const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;
 // Real cities only: the design's 23, minus the four our registry has no entry for (Dubai, Mexico
 // City, Lagos, Nairobi). Counts and coordinates come from /api/radar; nothing here is invented.
 const C = (window.__CM_GLOBE_CITIES__ || []).map((c, i) => ({
-  i, name: c.name, lat: c.lat, lon: c.lon, base: c.totalCount, verified: c.verifiedCount,
+  i, id: c.id, name: c.name, lat: c.lat, lon: c.lon, base: c.totalCount, verified: c.verifiedCount,
   cc: c.countryCode, region: c.region || '',
   slug: c.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
   bump: 0, shown: 0, from: 0, to: c.totalCount, t0: 0.5, dur: 2.2, h: 0, w: 0, vis: false, op: -1,
@@ -148,8 +151,8 @@ if (renderer) {
   dotsMat = { uniforms: { uTime: { value: 0 }, uReveal: { value: 0 }, uSelOn: { value: 0 }, uSel: { value: new THREE.Vector3(1, 0, 0) }, uL: { value: LIGHT },
     uHub: { value: Array.from({ length: 24 }, () => new THREE.Vector3(0, 1, 0)) }, uHubW: { value: new Array(24).fill(0) }, uHot: { value: col('#D8FF49') } } };
   const bakeMap = () => {
-    // The design painted this atlas at 8192x4096, which is 33.5 MB of RGBA on the GPU and dies on a
-    // mid-range Android. Phones get 2048 wide (2 MB), desktops keep the design's size up to the cap.
+    // The atlas is RGBA, so 8192x4096 is 134 MB on the GPU and 2048x1024 is 8.4 MB. Phones get the
+    // small one; desktops keep the design's own size up to the device cap.
     const texCap = matchMedia('(pointer: coarse)').matches ? 2048 : 8192;
     const TW = Math.min(texCap, renderer.capabilities.maxTextureSize || 4096), TH = TW / 2, k = TW / 8192;
     const cv = document.createElement('canvas'); cv.width = TW; cv.height = TH;
@@ -288,8 +291,11 @@ const nf = v => v < 10 ? String(Math.round(v * 10) / 10) : String(Math.round(v))
 // bucket the pin counts. Masked per viewer server-side; no client-side invention.
 const JOBS = new Map();
 const loadJobs = async (c) => {
-  if (JOBS.has(c.slug)) return JOBS.get(c.slug);
-  const res = await fetch(`/api/radar/jobs?city=${encodeURIComponent(c.slug)}&pageSize=12`, { headers: { Accept: 'application/json' } });
+  // The route resolves a registry id or a display name. A slug ("san-francisco") answers 400
+  // UNKNOWN_CITY, which is why every multi-word city used to open an empty drawer.
+  const key = c.id || c.slug;
+  if (JOBS.has(key)) return JOBS.get(key);
+  const res = await fetch(`/api/radar/jobs?city=${encodeURIComponent(key)}&pageSize=12`, { headers: { Accept: 'application/json' } });
   if (!res.ok) throw new Error(`jobs ${res.status}`);
   const payload = await res.json();
   const jobs = (payload.jobs || []).map((j) => ({
@@ -298,7 +304,7 @@ const loadJobs = async (c) => {
     hrs: j.postedAt ? Math.max(1, Math.round((Date.now() - Date.parse(j.postedAt)) / 36e5)) : null,
     verified: !!j.verified, lg: LOGO[hash(j.company || 'Career Monke') % LOGO.length],
   }));
-  JOBS.set(c.slug, jobs);
+  JOBS.set(key, jobs);
   return jobs;
 };
 const ago = h => h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`;
