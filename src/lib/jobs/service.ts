@@ -574,13 +574,11 @@ const CLIENT_MATCH_POOL = 1000;
  */
 const FEED_READ_WINDOW = 200;
 
-/**
- * Cards the feed may serve past the matched pool before it stops for real. At the default page size of 25
- * that is 8 pages. The tail is the visible corpus newest-first, not matches, so it is bounded: deep enough
- * that a resume matching a handful of jobs never hits a wall, shallow enough that the feed does not turn
- * into an unfiltered browser of every active job.
- */
-export const CONTINUATION_CARD_BUDGET = 200;
+// CONTINUATION_CARD_BUDGET lived here: the browser tail stopped 200 cards past the composed pool. The owner asked
+// for unlimited jobs in his own words and the route's own tail cap is gone, so this was the last thing capping the
+// feed - per session, which is the shape he rejected. What bounds a single request without it: the tail query is
+// keyset-paged on (posted_at, id), asks for pageSize rows and reports what it read, and `tailHasMore` goes false when
+// a window comes back short or empty. Per-request cost is unchanged; the loop ends at the corpus, not at a count.
 
 /** Where the feed tail stopped: the (posted_at, id) of the last tail card served. */
 export interface FeedTailCursor {
@@ -1332,7 +1330,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // The budget bounds the cards served past the composed pool, so the pool's own length is exactly what
         // it was before the tail existed: a longer corpus extends the feed, it does not shorten the pool.
         const tailServed = Math.max(0, from - composedPool.length);
-        const tailRemaining = Math.max(0, CONTINUATION_CARD_BUDGET - tailServed);
+        // No session budget: the tail serves whatever this page still needs, and the corpus end is the only stop.
+        const tailRemaining = need;
         const prevTail = parseFeedTailCursor(tailCursor);
         let tailRows: any[] = [];
         let tailExhausted = false;
@@ -1418,14 +1417,15 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // tail are not matches and are never counted as one.
         count = cappedPool.length;
         const composedHasMore = from + matchedSlice.length < composedPool.length;
-        const tailServedAfter = tailServed + tailRows.length;
         // Never report no next page while the budget is unspent and the corpus still returned rows below the
         // anchor: a window of duplicates that ran into the attempt cap is not the end of the corpus.
         // Exhaustion is not the same as finished: a page that read past what it could show still has rows
         // waiting below its cursor. Only a spent budget, an empty window or the end of the corpus ends the list.
         const tailHasMore = tailUnserved > 0 || (!tailExhausted && lastBatchRows > 0);
         const corpusHasMore = need > 0 && tailRows.length === 0 && !tailExhausted && lastBatchRows > 0;
-        moreAfterMatches = composedHasMore || (tailServedAfter < CONTINUATION_CARD_BUDGET && tailHasMore) || corpusHasMore;
+        // "There is a next page" is now a statement about the corpus, not about a budget: rows waiting below the
+        // anchor, or a page that read past what it could show, or more composed pool to walk.
+        moreAfterMatches = composedHasMore || tailHasMore || corpusHasMore;
       }
     } else if (isMatchSort && (!candidate || relevanceTerms.length === 0)) {
       if (hasOnboardingAnswers(preferences)) {
