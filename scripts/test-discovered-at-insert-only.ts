@@ -190,7 +190,10 @@ function cli() {
     const byId = (id: string) => out.rows.find((r: any) => r.id === id);
     const existingRows = Array.from({ length: sc.existing }, (_, i) => byId(`row-${i}`));
     const inserted = out.rows.filter((x: any) => String(x.id).startsWith('inserted-'));
-    const log = (proc.stdout + proc.stderr).slice(-600);
+    // Assertions read this log, so the window has to cover the whole summary block. It was 600 chars, which was
+    // just enough for the old block: adding one summary line (the AI-enrichment coverage line) pushed "Total
+    // Errors" out of the window and failed an assertion about a run that had behaved correctly.
+    const log = (proc.stdout + proc.stderr).slice(-3000);
     // Checks every scenario must pass.
     check(`${sc.name}: no update/retry body carries discovered_at`, [...bodies('update'), ...bodies('retry')].every((b: any) => !('discovered_at' in b)));
     check(`${sc.name}: no upsert body carries discovered_at`, bodies('upsert').every((b: any) => !('discovered_at' in b)));
