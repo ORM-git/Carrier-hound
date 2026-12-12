@@ -312,11 +312,20 @@ async function runTests() {
   let updateCalled = false;
   let deleteCalled = false;
 
+  const rpcCalls: Array<{ fn: string; args: any }> = [];
   const mockSupabase: any = {
+    rpc: (fn: string, args: any) => {
+      rpcCalls.push({ fn, args });
+      return Promise.resolve({ data: 0, error: null });
+    },
     from: (table: string) => ({
       select: () => ({
         eq: () => ({
           or: (filterStr: string) => ({
+            // The expiry pass now pages with .order().range() instead of a single .limit().
+            order: () => ({
+              range: async (from: number) => ({ data: from === 0 ? mockJobs : [], error: null }),
+            }),
             limit: async () => {
               // Verify that when skipUnseenCheck is true, orFilter does NOT contain last_seen_at
               return { data: mockJobs, error: null };
@@ -325,6 +334,9 @@ async function runTests() {
         }),
         or: () => ({
           lt: () => ({
+            order: () => ({
+              range: async () => ({ data: [], error: null }),
+            }),
             limit: async () => ({ data: [], error: null }),
           }),
         }),

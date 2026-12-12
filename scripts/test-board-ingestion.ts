@@ -64,13 +64,14 @@ const isNegativeControl = process.argv.includes('--negative-control');
 // ---------------------------------------------------------------------------
 export function createMockSupabase(
   initialDbJobs: any[] = [],
-  mockOptions: { failOnUpsertCall?: number; allowOnConflict?: boolean } = {}
+  mockOptions: { failOnUpsertCall?: number; allowOnConflict?: boolean; rpcResult?: any; rpcError?: any } = {}
 ) {
   const dbJobs = [...initialDbJobs];
   const upsertCalls: Array<{ payload: any[]; options: any }> = [];
   const insertCalls: Array<{ payload: any[] }> = [];
   const updateCalls: Array<{ payload: any; ids: string[] }> = [];
   const deleteCalls: Array<{ ids: string[] }> = [];
+  const rpcCalls: Array<{ fn: string; args: any }> = [];
 
   const client: any = {
     _url: 'https://szakevhxhwpeskidvtfs.supabase.co',
@@ -79,6 +80,11 @@ export function createMockSupabase(
     _insertCalls: insertCalls,
     _updateCalls: updateCalls,
     _deleteCalls: deleteCalls,
+    _rpcCalls: rpcCalls,
+    rpc: (fn: string, args: any) => {
+      rpcCalls.push({ fn, args });
+      return Promise.resolve({ data: mockOptions.rpcResult === undefined ? 0 : mockOptions.rpcResult, error: mockOptions.rpcError || null });
+    },
     from: (table: string) => {
       let selectedFields: string | null = null;
       let filterIn: { field: string; values: any[] } | null = null;
@@ -87,6 +93,21 @@ export function createMockSupabase(
       let filterLt: { field: string; value: any } | null = null;
       let pendingUpdatePayload: any = null;
       let isDelete = false;
+
+      const applyFilters = () => {
+        let res = [...dbJobs];
+        if (filterIn) res = res.filter((j) => filterIn!.values.includes(j[filterIn!.field]));
+        if (filterEq) res = res.filter((j) => j[filterEq!.field] === filterEq!.value);
+        if (filterOr) {
+          if (filterOr.includes('expires_at.lt') || filterOr.includes('last_seen_at.lt') || filterOr.includes('posted_at.lt')) {
+            res = res.filter((j) => j.is_active !== false && j.status !== 'expired');
+          } else if (filterOr.includes('is_active.eq.false') || filterOr.includes('status.eq.expired')) {
+            res = res.filter((j) => j.is_active === false || j.status === 'expired');
+          }
+        }
+        if (filterLt) res = res.filter((j) => j[filterLt!.field] && j[filterLt!.field] < filterLt!.value);
+        return res;
+      };
 
       const queryBuilder: any = {
         select: (fields: string) => {
@@ -117,26 +138,12 @@ export function createMockSupabase(
           filterLt = { field, value };
           return queryBuilder;
         },
-        limit: (n: number) => {
-          let res = [...dbJobs];
-          if (filterIn) {
-            res = res.filter((j) => filterIn!.values.includes(j[filterIn!.field]));
-          }
-          if (filterEq) {
-            res = res.filter((j) => j[filterEq!.field] === filterEq!.value);
-          }
-          if (filterOr) {
-            if (filterOr.includes('expires_at.lt') || filterOr.includes('last_seen_at.lt') || filterOr.includes('posted_at.lt')) {
-              res = res.filter((j) => j.is_active !== false && j.status !== 'expired');
-            } else if (filterOr.includes('is_active.eq.false') || filterOr.includes('status.eq.expired')) {
-              res = res.filter((j) => j.is_active === false || j.status === 'expired');
-            }
-          }
-          if (filterLt) {
-            res = res.filter((j) => j[filterLt!.field] && j[filterLt!.field] < filterLt!.value);
-          }
-          return Promise.resolve({ data: res.slice(0, n), error: null });
+        order: () => queryBuilder,
+        range: (from: number, to: number) => {
+          const rows = applyFilters();
+          return Promise.resolve({ data: rows.slice(from, to + 1), error: null });
         },
+        limit: (n: number) => Promise.resolve({ data: applyFilters().slice(0, n), error: null }),
         insert: (payload: any[]) => {
           insertCalls.push({ payload });
           if (mockOptions.failOnUpsertCall && upsertCalls.length + insertCalls.length === mockOptions.failOnUpsertCall) {
@@ -1249,6 +1256,170 @@ async function runTests() {
     cleanupResult.markedExpired === 2,
     `Vanished ATS job and old aggregator job marked expired (actual: ${cleanupResult.markedExpired})`
   );
+
+  // The expiry pass used to read one page of 1,000 candidates and stop, so a matching rule cleared 1,000 a day and fell
+  // behind a backlog of 136,790. It now pages. This client returns more candidates than one page, so if the loop stops
+  // after the first page the count below is wrong.
+  {
+    const many = Array.from({ length: 2_500 }, (_, n) => ({
+      id: `bulk-${String(n).padStart(5, '0')}`,
+      title: `Role ${n}`,
+      company: 'Bulk Co',
+      source: 'remoteok',
+      source_type: 'aggregator',
+      posted_at: new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString(),
+      last_seen_at: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString(),
+      expires_at: null,
+      is_active: true,
+      status: 'active',
+    }));
+    const pagingClient = createMockSupabase(many, { rpcResult: 12 });
+    const paged = await runJobCleanup(pagingClient as any, { dryRun: false });
+    assert(
+      paged.candidatesSeen === 2_500,
+      `Cleanup pages through every candidate, not just the first 1,000 (saw ${paged.candidatesSeen})`,
+    );
+    assert(paged.candidatePages === 3, `Cleanup read 3 pages of 1,000 for 2,500 candidates (read ${paged.candidatePages})`);
+    assert(paged.candidateCeilingHit === false, 'Cleanup did not hit the per-run ceiling on 2,500 candidates');
+    assert(paged.markedExpired === 2_500, `Every paged candidate was expired (actual: ${paged.markedExpired})`);
+  }
+
+  assert(
+    cleanupResult.preservedBoardJobs === 1,
+    `Active open ATS board job preserved from 45-day expiration (actual: ${cleanupResult.preservedBoardJobs})`
+  );
+  assert(
+    cleanupResult.markedExpired === 2,
+    `Vanished ATS job and old aggregator job marked expired (actual: ${cleanupResult.markedExpired})`
+  );
+
+  // The expiry pass used to read one page of 1,000 candidates and stop, so a matching rule cleared 1,000 a day and fell
+  // behind a backlog of 136,790. It now pages. This client returns more candidates than one page, so if the loop stops
+  // after the first page the count below is wrong.
+  {
+    const many = Array.from({ length: 2_500 }, (_, n) => ({
+      id: `bulk-${String(n).padStart(5, '0')}`,
+      title: `Role ${n}`,
+      company: 'Bulk Co',
+      source: 'remoteok',
+      source_type: 'aggregator',
+      posted_at: new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString(),
+      last_seen_at: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString(),
+      expires_at: null,
+      is_active: true,
+      status: 'active',
+    }));
+    const pagingClient = createMockSupabase(many, { rpcResult: 12 });
+    const paged = await runJobCleanup(pagingClient as any, { dryRun: false });
+    assert(
+      paged.candidatesSeen === 2_500,
+      `Cleanup pages through every candidate, not just the first 1,000 (saw ${paged.candidatesSeen})`,
+    );
+    assert(paged.candidatePages === 3, `Cleanup read 3 pages of 1,000 for 2,500 candidates (read ${paged.candidatePages})`);
+    assert(paged.candidateCeilingHit === false, 'Cleanup did not hit the per-run ceiling on 2,500 candidates');
+    assert(paged.markedExpired === 2_500, `Every paged candidate was expired (actual: ${paged.markedExpired})`);
+  }
+
+  assert(
+    cleanupResult.preservedBoardJobs === 1,
+    `Active open ATS board job preserved from 45-day expiration (actual: ${cleanupResult.preservedBoardJobs})`
+  );
+  assert(
+    cleanupResult.markedExpired === 2,
+    `Vanished ATS job and old aggregator job marked expired (actual: ${cleanupResult.markedExpired})`
+  );
+
+  // The expiry pass used to read one page of 1,000 candidates and stop, so a matching rule cleared 1,000 a day and fell
+  // behind a backlog of 136,790. It now pages. This client returns more candidates than one page, so if the loop stops
+  // after the first page the count below is wrong.
+  {
+    const many = Array.from({ length: 2_500 }, (_, n) => ({
+      id: `bulk-${String(n).padStart(5, '0')}`,
+      title: `Role ${n}`,
+      company: 'Bulk Co',
+      source: 'remoteok',
+      source_type: 'aggregator',
+      posted_at: new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString(),
+      last_seen_at: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString(),
+      expires_at: null,
+      is_active: true,
+      status: 'active',
+    }));
+    const pagingClient = createMockSupabase(many, { rpcResult: 12 });
+    const paged = await runJobCleanup(pagingClient as any, { dryRun: false });
+    assert(
+      paged.candidatesSeen === 2_500,
+      `Cleanup pages through every candidate, not just the first 1,000 (saw ${paged.candidatesSeen})`,
+    );
+    assert(paged.candidatePages === 3, `Cleanup read 3 pages of 1,000 for 2,500 candidates (read ${paged.candidatePages})`);
+    assert(paged.candidateCeilingHit === false, 'Cleanup did not hit the per-run ceiling on 2,500 candidates');
+    assert(paged.markedExpired === 2_500, `Every paged candidate was expired (actual: ${paged.markedExpired})`);
+  }
+
+  assert(
+    cleanupResult.preservedBoardJobs === 1,
+    `Active open ATS board job preserved from 45-day expiration (actual: ${cleanupResult.preservedBoardJobs})`
+  );
+  assert(
+    cleanupResult.markedExpired === 2,
+    `Vanished ATS job and old aggregator job marked expired (actual: ${cleanupResult.markedExpired})`
+  );
+
+  // The expiry pass used to read one page of 1,000 candidates and stop, so a matching rule cleared 1,000 a day and fell
+  // behind a backlog of 136,790. It now pages. This client returns more candidates than one page, so if the loop stops
+  // after the first page the count below is wrong.
+  {
+    const many = Array.from({ length: 2_500 }, (_, n) => ({
+      id: `bulk-${String(n).padStart(5, '0')}`,
+      title: `Role ${n}`,
+      company: 'Bulk Co',
+      source: 'remoteok',
+      source_type: 'aggregator',
+      posted_at: new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString(),
+      last_seen_at: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString(),
+      expires_at: null,
+      is_active: true,
+      status: 'active',
+    }));
+    const pagingClient = createMockSupabase(many, { rpcResult: 12 });
+    const paged = await runJobCleanup(pagingClient as any, { dryRun: false });
+    assert(
+      paged.candidatesSeen === 2_500,
+      `Cleanup pages through every candidate, not just the first 1,000 (saw ${paged.candidatesSeen})`,
+    );
+    assert(paged.candidatePages === 3, `Cleanup read 3 pages of 1,000 for 2,500 candidates (read ${paged.candidatePages})`);
+    assert(paged.candidateCeilingHit === false, 'Cleanup did not hit the per-run ceiling on 2,500 candidates');
+    assert(paged.markedExpired === 2_500, `Every paged candidate was expired (actual: ${paged.markedExpired})`);
+  }
+
+  // The purge is the only step that frees disk, and it also stopped at one page of 1,000. This client returns 2,500
+  // purge candidates, so if the loop stops after the first page the delete count below is wrong.
+  {
+    const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+    const purgeable = Array.from({ length: 2_500 }, (_, n) => ({
+      id: `gone-${String(n).padStart(5, '0')}`,
+      title: `Gone ${n}`,
+      company: 'Gone Co',
+      source: 'remoteok',
+      source_type: 'aggregator',
+      posted_at: old,
+      last_seen_at: old,
+      expires_at: null,
+      is_active: false,
+      status: 'expired',
+    }));
+    const purgeClient = createMockSupabase(purgeable);
+    const purged = await runJobCleanup(purgeClient as any, { dryRun: false });
+    assert(
+      purged.permanentlyDeleted === 2_500,
+      `Purge pages through every candidate, not just the first 1,000 (deleted ${purged.permanentlyDeleted})`,
+    );
+    assert(purged.purgePages === 3, `Purge read 3 pages of 1,000 for 2,500 candidates (read ${purged.purgePages})`);
+    assert(purged.purgeCeilingHit === false, 'Purge did not hit the per-run ceiling on 2,500 candidates');
+    const deletedIds = purgeClient._deleteCalls.flatMap((c: any) => c.ids);
+    assert(deletedIds.length === 2_500, `Every purge candidate was passed to delete (got ${deletedIds.length})`);
+  }
+
   assert(
     cleanupResult.permanentlyDeleted === 1,
     `Inactive job unseen > 14 days permanently purged (actual: ${cleanupResult.permanentlyDeleted})`
