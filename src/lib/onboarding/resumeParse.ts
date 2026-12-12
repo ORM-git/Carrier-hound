@@ -20,6 +20,7 @@ import {
   mergeAiProfile,
   normalizeStoredProfile,
   parseResumeProfileRules,
+  profileFromCandidateRow,
   type OnboardingResumeProfile,
 } from "./resumeProfile";
 import type { ResumeKind } from "./step2Resume";
@@ -177,10 +178,10 @@ export async function saveResumeProfile(
 }
 
 /**
- * Reads the user's current parsed profile for ranking. Returns null when there is none,
- * when it failed to parse, when it belongs to an older upload, or on any error.
+ * The onboarding door: the parsed profile for the user's current upload, or null when there is none, when it
+ * failed to parse, when it belongs to an older upload, or on any error.
  */
-export async function loadResumeProfileForRanking(
+async function loadOnboardingProfileForRanking(
   supabaseAdmin: any,
   userId: string
 ): Promise<OnboardingResumeProfile | null> {
@@ -204,10 +205,68 @@ export async function loadResumeProfileForRanking(
   }
 }
 
+/**
+ * The other door: a resume confirmed on the Resume page lives in candidate_profiles, not in the onboarding
+ * tables, and until now ranking never saw it. Mapped to the same signals, confirmed rows only, any error or a
+ * missing table reading as "no resume".
+ */
+async function loadCandidateProfileForRanking(
+  supabaseAdmin: any,
+  userId: string
+): Promise<OnboardingResumeProfile | null> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("candidate_profiles")
+      .select("skills, headline, location, experience_json, education_json, confirmed_at")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error || !data || !data.confirmed_at) return null;
+    const profile = profileFromCandidateRow(data);
+    return hasProfileSignal(profile) ? profile : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads the user's resume signals for ranking, whichever door the resume came through. Onboarding wins when
+ * both exist: it is the store parsed for this purpose, and the one the Step 2 summary describes.
+ */
+export async function loadResumeProfileForRanking(
+  supabaseAdmin: any,
+  userId: string
+): Promise<OnboardingResumeProfile | null> {
+  const fromOnboarding = await loadOnboardingProfileForRanking(supabaseAdmin, userId);
+  if (fromOnboarding) return fromOnboarding;
+  return loadCandidateProfileForRanking(supabaseAdmin, userId);
+}
+
+/**
+ * Why a saved resume will not reach the ranking path. `not_stored`: the file is stored but the structured profile
+ * is not, so the feed ranks on preferences alone. The client must say this out loud; silence here reads to the user
+ * as "my resume was used", which is the one thing that is not true.
+ */
+export type ResumeSummaryReason = ResumeTextFailure | "not_stored";
+
+/** What Step 2 renders. `unavailable` without a reason is the parse step itself not finishing. */
+export type ResumeParseSummary =
+  | {
+      status: "parsed";
+      source: "ai" | "rules" | null;
+      jobTitle: string | null;
+      skillsCount: number;
+      topSkills: string[];
+      yearsOfExperience: number | null;
+    }
+  | { status: "failed"; reason: ResumeTextFailure | null }
+  | { status: "unavailable"; reason?: ResumeSummaryReason | null };
+
 /** Small, user-facing summary returned to Step 2 (the user's own data only). */
-export function summarizeOutcome(outcome: ResumeParseOutcome, saved: boolean) {
-  if (!saved) return { status: "unavailable" as const };
+export function summarizeOutcome(outcome: ResumeParseOutcome, saved: boolean): ResumeParseSummary {
+  // An unreadable resume is the same answer whether or not a row was written for it: the user needs to know the
+  // file could not be read, not that a database write failed.
   if (outcome.status === "failed") return { status: "failed" as const, reason: outcome.failureReason };
+  if (!saved) return { status: "unavailable" as const, reason: "not_stored" as const };
   const p = outcome.profile;
   return {
     status: "parsed" as const,

@@ -50,14 +50,25 @@ async function child() {
       if (mode === 'lookup-error') return reply({ code: 'XX000', message: 'fixture lookup refused' }, 500);
       const source = url.searchParams.get('source')?.slice(3);
       const ids = url.searchParams.get('source_job_id')?.slice(4, -1).split(',').map(id => id.replace(/^"|"$/g, ''));
-      if (!source || !ids || select !== 'id,source,source_job_id') throw new Error('Unexpected identity lookup');
-      return reply(rows.filter(r => r.source === source && ids.includes(r.source_job_id)));
+      // The identity lookup selects the compared columns alongside the identity, as the real one does.
+      // This fixture models rows that carry only what it seeded, so it answers the projection it is
+      // given: a column the stored row does not have is absent from the response, which is the
+      // conservative direction for change detection (absent means "cannot prove equal" = write).
+      const wanted = (select || '').split(',').map((c: string) => c.trim()).filter(Boolean);
+      if (!source || !ids || !['id', 'source', 'source_job_id'].every((c) => wanted.includes(c))) throw new Error('Unexpected identity lookup');
+      return reply(rows
+        .filter(r => r.source === source && ids.includes(r.source_job_id))
+        .map(r => Object.fromEntries(wanted.filter((c: string) => c in r).map((c: string) => [c, r[c]]))));
     }
     if (method === 'PATCH') {
-      const id = url.searchParams.get('id')?.slice(3);
-      const row = rows.find(r => r.id === id);
-      if (!row) throw new Error('Unexpected update identity');
-      Object.assign(row, body);
+      const idParam = url.searchParams.get('id') || '';
+      // Two shapes: one row (id=eq.<id>) and the batched heartbeat (id=in.(<id>,<id>,...)).
+      const idsToPatch = idParam.startsWith('in.(')
+        ? idParam.slice(4, -1).split(',').map((v: string) => v.replace(/^"|"$/g, ''))
+        : [idParam.slice(3)];
+      const targets = idsToPatch.map(id => rows.find(r => r.id === id));
+      if (targets.some(row => !row)) throw new Error('Unexpected update identity');
+      for (const row of targets) Object.assign(row as any, body);
       return reply(null);
     }
     if (method === 'POST') {
@@ -97,11 +108,17 @@ function parent() {
     fs.writeFileSync(path.join(root, 'sources.json'), JSON.stringify([{ id: 'fixture', name: 'Fixture', type: 'lever', target: 'fixture', enabled: true }]));
     const run = (mode: string, reset = false) => {
       if (reset) fs.writeFileSync(path.join(root, 'state.json'), JSON.stringify(initial));
+      // The child is a real CLI process started through tsx, so its cost is the ingest graph's cold
+      // transform, not the fixture, and the 20s budget turned a loaded machine into ETIMEDOUT. The
+      // timeout is a hang guard, not a speed assertion: CI finishes this child inside 20s, so 60s
+      // leaves room for a slow box while a genuine hang still fails inside four minutes, and the
+      // failure now names the mode and the budget instead of printing a bare spawnSync error.
+      const budgetMs = 60000;
       const proc = spawnSync(process.execPath, ['--import', 'tsx', fileURLToPath(import.meta.url), '--fixture-child'], {
-        cwd: path.join(here, '..'), encoding: 'utf8', timeout: 20000,
+        cwd: path.join(here, '..'), encoding: 'utf8', timeout: budgetMs,
         env: { ...process.env, CM_DATE_FIXTURE_DIR: root, CM_DATE_FIXTURE_MODE: mode },
       });
-      assert.equal(proc.error, undefined, String(proc.error));
+      assert.equal(proc.error, undefined, `fixture child (${mode}) did not finish within ${budgetMs}ms: ${String(proc.error)}`);
       const report = JSON.parse(fs.readFileSync(path.join(root, `${mode}.json`), 'utf8'));
       assert.deepEqual(report.violations, []);
       const rows = JSON.parse(fs.readFileSync(path.join(root, 'state.json'), 'utf8'));

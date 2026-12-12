@@ -28,3 +28,26 @@ export function isContradictoryLevelExperience(levelParam: string | null | undef
   const levels = parseExperienceLevels(levelParam);
   return levels.length > 0 && levels.every((l) => l === "senior" || l === "lead");
 }
+
+/**
+ * A search term that names a level the Level facet excludes can never match a row, and the route used to answer it
+ * with the rows that satisfied only the level half - "Senior Software Engineer" with level=entry returned 25
+ * associate and junior engineers, so the ask was silently rewritten into a different question.
+ *
+ * The entry and intern clauses exclude senior, sr., staff, principal, lead and director titles, so a term naming one
+ * of those cannot survive them. Mid is not in this list: since 12 Dec the mid level keeps senior and sr. titles, so
+ * mid plus "Senior Software Engineer" is a legitimate ask and must keep returning rows.
+ */
+const SENIOR_LEVEL_TERM = /\b(senior|sr\.?|staff|principal|lead|director|head of|chief|vp|vice president)\b/i;
+
+export function isContradictoryLevelSearch(
+  levelParam: string | null | undefined,
+  searchParam: string | null | undefined
+): boolean {
+  const term = (searchParam ?? "").trim();
+  if (!term) return false;
+  const levels = parseExperienceLevels(levelParam);
+  if (levels.length === 0) return false;
+  const earlyOnly = levels.every((l) => l === "intern" || l === "entry");
+  return earlyOnly && SENIOR_LEVEL_TERM.test(term);
+}

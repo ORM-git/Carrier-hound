@@ -21,6 +21,8 @@ export const h = {
   prefs: null as any,
   transport: (async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null })) as Transport,
   byId: (async () => null) as (id: string, isPro: boolean) => Promise<LiveJob | null>,
+  /** When true, a null from byId reads as "masked" (withheld) instead of "missing". */
+  byIdMasked: false,
   calls: [] as any[],
   desktop: false,
   router: { replace: vi.fn(), push: vi.fn(), back: vi.fn(), prefetch: vi.fn() },
@@ -34,6 +36,7 @@ export function resetHarness() {
   h.prefs = null;
   h.transport = async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null });
   h.byId = async () => null;
+  h.byIdMasked = false;
   h.calls = [];
   h.desktop = false;
   h.router.replace.mockReset();
@@ -51,6 +54,13 @@ export const jobsServiceMock = async () => {
       return h.transport(opts);
     },
     getLiveJobById: (id: string, isPro: boolean) => h.byId(id, isPro),
+    // The detail view reads through the discriminated form: a null from the fixture is "missing" unless a test
+    // says otherwise, which keeps every existing byId fixture behaving exactly as it did.
+    readLiveJobById: async (id: string, isPro: boolean) => {
+      const job = await h.byId(id, isPro);
+      if (job) return { status: "found" as const, job };
+      return h.byIdMasked ? { status: "masked" as const } : { status: "missing" as const };
+    },
   };
 };
 export const sessionMock = async () => {

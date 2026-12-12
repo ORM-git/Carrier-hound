@@ -33,7 +33,7 @@ const ACCEPT = `.pdf,.docx,${RESUME_MIME.pdf},${RESUME_MIME.docx}`;
 /** `parse` from POST /api/onboarding/resume (summary of the user's own parsed profile). */
 export interface ResumeParseSummary {
   status: "parsed" | "failed" | "unavailable";
-  reason?: "no_text" | "scanned_pdf" | "parse_error" | null;
+  reason?: "no_text" | "scanned_pdf" | "parse_error" | "not_stored" | null;
   source?: string | null;
   jobTitle?: string | null;
   skillsCount?: number;
@@ -60,7 +60,12 @@ export function describeResumeParse(p: ResumeParseSummary | null | undefined): s
       ? "We couldn't read text from this file (it looks like a scanned image). You can continue; recommendations will use your preferences."
       : "We couldn't read details from this file. You can continue; recommendations will use your preferences.";
   }
-  return null;
+  // "unavailable" used to render as nothing at all, which looked exactly like a resume that had been read and used.
+  // Say which half failed instead: the file is stored either way, the ranking input is not.
+  if (p.reason === "not_stored") {
+    return "Your resume is saved, but we couldn't save what we read from it. Recommendations will use your preferences for now.";
+  }
+  return "We couldn't read your resume for recommendations this time. Your file is saved, and recommendations will use your preferences for now.";
 }
 
 function LinkedInIcon({ className }: { className?: string }) {

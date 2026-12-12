@@ -29,6 +29,41 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   // /api/jobs/recommended?category=mobile-dev burn its pool budget and answer 503 while the search path found 50
   // rows for the same slug in 1.2s. Terms are platform phrases, never a bare "mobile": "Mobile, AL" is a place.
   "mobile-dev": ["mobile developer", "mobile engineer", "mobile app", "mobile application", "ios", "android", "react native", "flutter"],
+  // 12 Dec: the slugs a canonical chip expands INTO were the remaining raw-substring fallthroughs, so
+  // category=mobile-dev reached "mobile" and served an AI engineer whose team was called Web&Mobile,
+  // data-analytics reached "data" and served a Data Center Technician, and cyber-security reached
+  // "security" and served a product marketing manager. Phrases only, never a bare "data" or "mobile".
+  data: ["data engineer", "data scientist", "data analyst", "data analytics", "data science", "data architect", "data warehouse", "data platform", "big data"],
+  "data-science": ["data scientist", "data science", "applied scientist", "machine learning scientist"],
+  analytics: ["analytics", "analytics engineer", "product analyst", "business intelligence", "reporting analyst"],
+  "business-intelligence": ["business intelligence", "bi developer", "bi analyst", "power bi", "tableau"],
+  bi: ["business intelligence", "bi developer", "bi analyst", "power bi", "tableau"],
+  security: ["security engineer", "security analyst", "security architect", "security specialist", "security operations", "security consultant", "cybersecurity", "cyber security", "cyber defense", "cyber defence", "cyber", "infosec", "appsec", "soc analyst", "threat intelligence", "vulnerability", "penetration test"],
+  infosec: ["infosec", "information security", "security engineer", "security analyst"],
+  appsec: ["appsec", "application security"],
+  mobile: ["mobile developer", "mobile engineer", "mobile app", "mobile application", "ios developer", "android developer", "android", "ios", "react native", "flutter"],
+  ios: ["ios developer", "ios engineer", "ios"],
+  android: ["android developer", "android engineer", "android"],
+  flutter: ["flutter"],
+  "react-native": ["react native"],
+  // 12 Dec: hr, logistics and marketing expand into member slugs too (hr-talent, recruiting, talent, people;
+  // supply-chain, warehouse, transportation, driving; product-marketing, growth, growth-marketing, seo,
+  // content-marketing). Those had no term list, so each fell to the raw category.ilike.%slug%,title.ilike.%slug%
+  // else - the predicate shape that makes hr and logistics cost about fifty times an engineering query, because the
+  // planner walks the newest-first index discarding most of the rows it reads. Whole phrases, same shape as above.
+  "hr-talent": ["recruiter", "recruiting", "talent acquisition", "talent partner", "people operations", "hr business partner"],
+  recruiting: ["recruiter", "recruiting", "recruitment", "talent acquisition"],
+  talent: ["talent acquisition", "talent partner", "talent management"],
+  people: ["people operations", "people ops", "people partner", "head of people"],
+  "supply-chain": ["supply chain", "logistics", "procurement", "sourcing", "inventory"],
+  warehouse: ["warehouse", "fulfilment", "fulfillment", "distribution center"],
+  transportation: ["transportation", "freight", "fleet", "dispatch"],
+  driving: ["driver", "driving", "cdl"],
+  "product-marketing": ["product marketing", "go to market", "gtm"],
+  growth: ["growth marketing", "growth manager", "growth engineer", "demand generation"],
+  "growth-marketing": ["growth marketing", "demand generation", "performance marketing"],
+  seo: ["seo", "search engine optimization", "content marketing"],
+  "content-marketing": ["content marketing", "content strategist", "copywriter"],
 };
 
 /**

@@ -31,61 +31,70 @@ console.log(`Mode: ${isNegativeControl ? "NEGATIVE CONTROL (Must Fail)" : "NORMA
 async function runRetryBehaviorTest() {
   console.log("\n[1/5] Testing Retry Behavior with Mocked 503 then 200...");
 
-  let fetchCallCount = 0;
   const originalFetch = global.fetch;
   const originalWindow = (global as any).window;
 
-  try {
+  // One getLiveJobs call against a scripted sequence of answers. The last answer repeats, so a case that
+  // expects failure cannot accidentally succeed on an unscripted extra request.
+  const withAnswers = async <T>(answers: Array<() => any>, run: () => Promise<T>): Promise<{ result: T; calls: number }> => {
+    let calls = 0;
     (global as any).window = { location: { search: "" } };
-
     // @ts-ignore
-    global.fetch = async (url: string) => {
-      fetchCallCount++;
-      if (fetchCallCount === 1) {
-        // First call fails with 503 degraded error
-        return {
-          status: 503,
-          ok: false,
-          json: async () => ({ degraded: true, jobs: [], totalCount: null }),
-        };
-      }
-      // Second call (retry) succeeds with active jobs
-      return {
-        status: 200,
-        ok: true,
-        json: async () => ({
-          jobs: [
-            {
-              id: "job-lead-1",
-              title: "Senior Fullstack Engineer",
-              company: "Acme Robotics",
-              location: "Remote, US",
-              category: "engineering",
-              remote: true,
-              date: "2h ago",
-              type: "Full-time",
-            },
-          ],
-          totalCount: 1,
-          hasNextPage: false,
-          nextCursor: null,
-        }),
-      };
+    global.fetch = async () => {
+      const make = answers[Math.min(calls, answers.length - 1)];
+      calls++;
+      return make();
     };
+    try {
+      const result = await run();
+      return { result, calls };
+    } finally {
+      global.fetch = originalFetch;
+      (global as any).window = originalWindow;
+    }
+  };
 
-    // 1. Initial attempt fails
-    const initialResult = await getLiveJobs({ search: "engineering" });
-    assert.strictEqual(initialResult.isDegraded, true, "Initial fetch must return isDegraded: true on 503");
-    assert.strictEqual(initialResult.jobs.length, 0, "Initial failed fetch must return 0 jobs");
+  const degraded503 = () => ({ status: 503, ok: false, json: async () => ({ degraded: true, jobs: [], totalCount: null }) });
+  const feed200 = () => ({
+    status: 200,
+    ok: true,
+    json: async () => ({
+      jobs: [
+        {
+          id: "job-lead-1",
+          title: "Senior Fullstack Engineer",
+          company: "Acme Robotics",
+          location: "Remote, US",
+          category: "engineering",
+          remote: true,
+          date: "2h ago",
+          type: "Full-time",
+        },
+      ],
+      totalCount: 1,
+      hasNextPage: false,
+      nextCursor: null,
+    }),
+  });
 
-    // 2. Retry attempt succeeds
-    const retryResult = await getLiveJobs({ search: "engineering" });
-    assert.strictEqual(retryResult.isDegraded, false, "Retry fetch must return isDegraded: false on 200");
-    assert.strictEqual(retryResult.jobs.length, 1, "Retry fetch must successfully return live jobs");
-    assert.strictEqual(retryResult.jobs[0].title, "Senior Fullstack Engineer", "Job title matches returned data");
-    assert.strictEqual(fetchCallCount, 2, "Fetch must be invoked exactly twice (failure then success)");
+  try {
+    // Case 1: the first answer is a 503 and the retry succeeds. One page request makes two attempts, and the
+    // answer the reader gets is the recovered feed. isDegraded must be false here: a true flag would put
+    // "Couldn't load jobs" over a feed that loaded, which is the defect the retry exists to prevent.
+    const recovered = await withAnswers([degraded503, feed200], () => getLiveJobs({ search: "engineering" }));
+    assert.strictEqual(recovered.calls, 2, "One 503 must be retried exactly once: two requests for one page");
+    assert.strictEqual(recovered.result.isDegraded, false, "A recovered 503 is not a degraded feed: the reader has jobs");
+    assert.strictEqual(recovered.result.jobs.length, 1, "The retry's rows are the answer");
+    assert.strictEqual(recovered.result.jobs[0].title, "Senior Fullstack Engineer", "Job title matches returned data");
 
-    console.log("  [PASS] Retry flow: 503 degraded state followed by successful retry rendering jobs");
+    // Case 2: both answers are 503. The flag describes the state the reader ends in, not the first attempt, so
+    // it is true - and the retry stays bounded at one extra request rather than looping.
+    const down = await withAnswers([degraded503], () => getLiveJobs({ search: "engineering" }));
+    assert.strictEqual(down.calls, 2, "The retry is bounded: one extra request, never a loop");
+    assert.strictEqual(down.result.isDegraded, true, "Two failed attempts are the degraded state: the flag describes the final answer, not the first attempt");
+    assert.strictEqual(down.result.jobs.length, 0, "A degraded feed carries no rows");
+
+    console.log("  [PASS] Retry flow: one 503 recovers to a live feed, two 503s end degraded");
   } finally {
     global.fetch = originalFetch;
     (global as any).window = originalWindow;
