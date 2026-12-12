@@ -109,19 +109,44 @@ function parent() {
     };
     const first = run('missing', true);
     check('real legacy CLI main completes undated batch', () => assert.equal(first.proc.status, 0, first.proc.stdout + first.proc.stderr));
-    check('legacy mixed insert/update never uses conflict upsert', () => assert.ok(first.writes.every((r: any) => !r.query.includes('on_conflict'))));
+    // Shape changed with the batched update path: the known rows now travel in one upsert that names their id, instead
+    // of one PATCH each. The invariant is the same - the existing rows are updated, never inserted a second time.
+    const updateRows = () => first.writes.filter((r: any) => r.query.includes('on_conflict=id')).flatMap((r: any) => (Array.isArray(r.body) ? r.body : [r.body]));
+    check('legacy mixed insert/update updates the known rows in one statement on id', () => {
+      const rowsInUpsert = updateRows();
+      assert.equal(rowsInUpsert.length, 2, 'both stored rows travel in the update statement');
+      assert.ok(rowsInUpsert.every((b: any) => typeof b.id === 'string' && typeof b.last_seen_at === 'string'), 'each carries the stored id and a fresh last_seen_at');
+    });
     check('new legacy undated insert sends explicit null', () => assert.equal(first.writes.find((r: any) => r.method === 'POST').body[0].posted_at, null));
     check('legacy known row preserves source date', () => assert.equal(first.rows.find((r: any) => r.id === 'known').posted_at, knownDate));
     check('legacy existing unknown and new rows stay null', () => assert.ok(first.rows.filter((r: any) => r.id !== 'known').every((r: any) => r.posted_at === null)));
-    check('legacy undated PATCH omits posting date', () => { const patches = first.writes.filter((r: any) => r.method === 'PATCH'); assert.equal(patches.length, 2); assert.ok(patches.every((r: any) => !Object.hasOwn(r.body, 'posted_at'))); });
+    check('legacy undated update payload omits posting date', () => {
+      const rowsInUpsert = updateRows();
+      assert.equal(rowsInUpsert.length, 2);
+      assert.ok(rowsInUpsert.every((b: any) => !Object.hasOwn(b, 'posted_at')), 'an unknown source date never erases a known one');
+      assert.ok(rowsInUpsert.every((b: any) => !Object.hasOwn(b, 'discovered_at')), 'discovered_at stays insert-only');
+    });
     const repeat = run('repeat');
-    check('invalid repeat CLI succeeds without duplicate inserts', () => { assert.equal(repeat.proc.status, 0, repeat.proc.stdout + repeat.proc.stderr); assert.equal(repeat.rows.length, 3); assert.equal(repeat.writes.filter((r: any) => r.method === 'POST').length, 0); });
+    // An update now travels as a POST carrying on_conflict=id, so "no duplicate insert" means no plain insert POST,
+    // not no POST at all. The row count is the invariant that proves nothing was duplicated.
+    check('invalid repeat CLI succeeds without duplicate inserts', () => {
+      assert.equal(repeat.proc.status, 0, repeat.proc.stdout + repeat.proc.stderr);
+      assert.equal(repeat.rows.length, 3);
+      assert.equal(repeat.writes.filter((r: any) => r.method === 'POST' && !r.query.includes('on_conflict')).length, 0, 'no plain insert POST');
+      assert.equal(repeat.writes.filter((r: any) => r.query.includes('on_conflict=id')).length, 1, 'the three stored rows travel in one update statement');
+    });
     check('invalid repeat preserves known date and unknown nulls', () => assert.deepEqual(repeat.rows.map((r: any) => r.posted_at), [knownDate, null, null]));
     const dated = run('dated');
     check('fully dated legacy batch retains conflict upsert', () => { assert.equal(dated.proc.status, 0, dated.proc.stdout + dated.proc.stderr); assert.ok(dated.writes.some((r: any) => r.query.includes('on_conflict=source%2Csource_job_id'))); });
     check('valid source date updates all legacy rows canonically', () => assert.ok(dated.rows.every((r: any) => r.posted_at === knownDate)));
     const fallback = run('fallback', true);
-    check('legacy insert batch failure uses single-row fallback', () => { assert.equal(fallback.proc.status, 0, fallback.proc.stdout + fallback.proc.stderr); assert.equal(fallback.writes.filter((r: any) => r.method === 'POST').length, 2); assert.equal(fallback.rows.length, 3); });
+    // The insert path's per-row fallback is counted on plain inserts only: the update path now posts an upsert on id,
+    // which is a different statement and would otherwise be counted as a third insert.
+    check('legacy insert batch failure uses single-row fallback', () => {
+      assert.equal(fallback.proc.status, 0, fallback.proc.stdout + fallback.proc.stderr);
+      assert.equal(fallback.writes.filter((r: any) => r.method === 'POST' && !r.query.includes('on_conflict')).length, 2, 'the failed batch is retried row by row');
+      assert.equal(fallback.rows.length, 3, 'every fetched row still lands');
+    });
     check('fallback keeps undated new row explicit null', () => assert.equal(fallback.rows.find((r: any) => r.source_job_id === 'fixture-new').posted_at, null));
     const failed = run('lookup-error', true);
     check('failed legacy lookup refuses all guessed writes', () => { assert.equal(failed.writes.length, 0); assert.deepEqual(failed.rows, initial); assert.match(failed.proc.stdout + failed.proc.stderr, /jobs identity lookup failed/); });
