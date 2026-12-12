@@ -22,6 +22,7 @@
     "test:suite": "tsx scripts/suite-runner.ts",
     "prepare": "husky",
     "format:check": "prettier --check .",
+    "graph": "graphify update .",
     "test:unit": "vitest run",
     "check:budget": "node scripts/check-bundle-budget.mjs",
     "check:admin-bundle": "node scripts/check-admin-identity-in-bundle.mjs",
