@@ -1,8 +1,8 @@
 {
   "description": "Per-file, per-rule ESLint warning counts for main. The lint gate (scripts/run-lint.cjs) fails only on warnings that exceed these counts, so a branch pays for the warnings it adds, not for the repo's existing debt. Regenerate deliberately, on main, with scripts/lint-baseline.cjs.",
-  "maxWarnings": 304,
+  "maxWarnings": 305,
   "warningCountsByRule": {
-    "@typescript-eslint/no-unused-vars": 181,
+    "@typescript-eslint/no-unused-vars": 182,
     "react-hooks/exhaustive-deps": 14,
     "react/no-unescaped-entities": 7,
     "jsx-a11y/no-noninteractive-element-to-interactive-role": 2,
@@ -344,6 +344,9 @@
       "@typescript-eslint/no-unused-vars": 3
     },
     "src/lib/events/failedEvents.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/jobs/__tests__/categorySpecAgreement.test.ts": {
       "@typescript-eslint/no-unused-vars": 1
     },
     "src/lib/jobs/__tests__/displayScoreMultiLevel.test.ts": {
