@@ -14,6 +14,15 @@ const log = createLogger({ context: { route: "/api/jobs/categories" } });
 const COUNT_FUNCTION = "job_category_counts";
 
 /**
+ * How long the edge cache keeps one filter combination's answer.
+ *
+ * The response header alone does nothing on this deployment: measured live 12 Dec, a response carrying s-maxage=600
+ * came back cf-cache-status: DYNAMIC on every call, cold 0.85s and warm 0.82s. So the route stores its own answer.
+ * Half an hour is defensible for a list that only changes when a new kind of job is ingested.
+ */
+const CACHE_TTL_SECONDS = 1800;
+
+/**
  * Rows read when the function is missing and the route has to fall back to scanning. A scan can only ever be a
  * floor, so it is never presented as a count: the fallback path always answers approximate.
  */
@@ -62,6 +71,19 @@ export async function GET(request: Request) {
   const countryCode = rawCountry && rawCountry.toLowerCase() !== "all" ? rawCountry.toUpperCase() : null;
   const jobType = rawJobType && rawJobType.toLowerCase() !== "all" ? rawJobType : null;
 
+  const cache = (globalThis as any).caches?.default as
+    | { match: (r: Request) => Promise<Response | undefined>; put: (r: Request, res: Response) => Promise<void> }
+    | undefined;
+  const cacheKey = new Request(url.toString(), { method: "GET" });
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit) return hit;
+    } catch {
+      // A cache that cannot be read is not a reason to answer nothing: count and store as usual.
+    }
+  }
+
   let counts: CategoryCounts = {};
   let degraded = false;
   let approximate = false;
@@ -101,7 +123,20 @@ export async function GET(request: Request) {
   const body = degraded
     ? { categories: [], degraded, approximate, source }
     : { categories: buildCategoryCatalog(counts), degraded, approximate, source };
-  return NextResponse.json(body, { headers: { "cache-control": "public, max-age=300, s-maxage=600" } });
+  const response = NextResponse.json(body, {
+    headers: { "cache-control": `public, max-age=60, s-maxage=${CACHE_TTL_SECONDS}, stale-while-revalidate=86400` },
+  });
+  // A failed read is never stored: a blip must not be served for the rest of the TTL.
+  if (cache && !degraded) {
+    const store = cache.put(cacheKey, response.clone()).catch(() => {});
+    try {
+      const ctx = getRequestContext();
+      if (typeof ctx?.ctx?.waitUntil === "function") ctx.ctx.waitUntil(store);
+    } catch {
+      // No request context (tests, or a prerender): the store still runs, it just is not waited on.
+    }
+  }
+  return response;
 }
 
 /**
