@@ -327,6 +327,79 @@ describe("run coverage a run records about itself", () => {
   });
 });
 
+describe("a gap is not a failure: incomplete cycles report in their own words", () => {
+  const policy = { maxFailuresInWindow: 3, staleAfterHours: 24 };
+  const nowIso = "2026-12-12T05:15:00.000Z";
+
+  // A dispatch cancelled two seconds after creation never starts a job and writes no ingest_runs row, so the check
+  // sees a cycle with missing shards rather than a cancelled run. Four such cycles past the 90-minute deadline were
+  // counted as four failures on 2026-12-12 ("intermittent: 4 of the last 6 cycles failed") when nothing had failed.
+  const at = (hourOffsetFromNow: number) =>
+    new Date(Date.parse(nowIso) - hourOffsetFromNow * 60 * 60 * 1000).toISOString();
+  // A cycle that never finished: it declared 2 shards and only one wrote a row.
+  const gapCycle = (id: string, hoursAgo: number) =>
+    [{ started_at: at(hoursAgo), finished_at: at(hoursAgo), status: "success", coverage: { cycle_id: id, shard_id: 0, expected_shards: 2 } }];
+  // A cycle that finished: both shards present.
+  const wholeCycle = (id: string, hoursAgo: number) =>
+    [0, 1].map((shard_id) => ({
+      started_at: at(hoursAgo),
+      finished_at: at(hoursAgo),
+      status: "success",
+      coverage: { cycle_id: id, shard_id, expected_shards: 2 },
+    }));
+  const failedCycle = (id: string, hoursAgo: number) =>
+    [0, 1].map((shard_id) => ({
+      started_at: at(hoursAgo),
+      finished_at: at(hoursAgo),
+      status: "failed",
+      coverage: { cycle_id: id, shard_id, expected_shards: 2 },
+    }));
+
+  it("says the cycles did not complete, and does not call them failed", () => {
+    // newest first: healthy, then four gaps, then a healthy one
+    const runs = [
+      ...wholeCycle("ok-new", 1),
+      ...gapCycle("gap-1", 2),
+      ...gapCycle("gap-2", 3),
+      ...gapCycle("gap-3", 4),
+      ...gapCycle("gap-4", 5),
+      ...wholeCycle("ok-old", 6),
+    ];
+    const result = evaluateSourceHealth(runs, policy, nowIso);
+    expect(result.status).not.toBe("degraded");
+    expect(result.reason ?? "").not.toContain("cycles failed");
+  });
+
+  it("alerts when the gaps are sustained: no complete success for longer than staleAfterHours", () => {
+    // Every cycle a gap, and the last complete success is well past the 24h stale window: a chronic outage wearing a
+    // quiet week's clothes must not read as amber forever.
+    const runs = [
+      ...gapCycle("gap-1", 30),
+      ...gapCycle("gap-2", 31),
+      ...gapCycle("gap-3", 32),
+      ...gapCycle("gap-4", 33),
+      ...wholeCycle("ok-old", 40),
+    ];
+    const result = evaluateSourceHealth(runs, policy, nowIso);
+    expect(result.status).toBe("degraded");
+    expect(result.reason ?? "").toContain("Last success is older than");
+  });
+
+  it("still reports degraded when a shard actually failed", () => {
+    const runs = [
+      ...wholeCycle("ok-new", 1),
+      ...failedCycle("bad-1", 2),
+      ...failedCycle("bad-2", 3),
+      ...failedCycle("bad-3", 4),
+      ...failedCycle("bad-4", 5),
+      ...wholeCycle("ok-old", 6),
+    ];
+    const result = evaluateSourceHealth(runs, policy, nowIso);
+    expect(result.status).toBe("degraded");
+    expect(result.reason ?? "").toContain("failed");
+  });
+});
+
 describe("intermittent failures: a flap the consecutive rule cannot see", () => {
   const flapPolicy = { maxFailuresInWindow: 3, staleAfterHours: 24 };
   const nowFlap = "2026-11-06T12:00:00.000Z";

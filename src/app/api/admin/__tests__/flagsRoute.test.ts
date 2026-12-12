@@ -14,7 +14,7 @@ vi.mock("@/lib/admin/auth", () => ({
   }),
 }));
 vi.mock("@/lib/admin/auditLog", () => ({ logAdminAction: (o: any) => audit(o) }));
-vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
+vi.mock("@/lib/monitoring/sentryServerReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
 
 import { GET, PUT } from "../flags/route";
 

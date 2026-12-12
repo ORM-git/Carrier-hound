@@ -3,7 +3,7 @@ import { verifyAdminSession } from "@/lib/admin/auth";
 import { setUserBlockStatus } from "@/lib/admin/analytics";
 import { logAdminAction } from "@/lib/admin/auditLog";
 
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 
 export const runtime = "edge";
 

@@ -1,4 +1,5 @@
 import { SourceAdapter } from './types';
+import { isSourceSelfCompany } from '../utils/sourceSelfName';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
@@ -44,8 +45,13 @@ export class ArbeitnowAdapter implements SourceAdapter {
 
     const nowIso = new Date().toISOString();
 
+    // A row whose company field is the feed's own identity is not an employer-attributed job. It is dropped
+    // rather than stored under the feed's name: inventing an employer is the defect being fixed, and the
+    // pipeline refuses a job with no company at all (scripts/ingest.ts, "if (!job.company ...) return false"),
+    // so there is nowhere honest to put it. 2,184 jobs across 5 feed brands were being counted as companies.
     return data.data
       .filter((j) => j && j.title && j.company_name && (j.url || j.slug))
+      .filter((j) => !isSourceSelfCompany(cleanText(j.company_name), source))
       .map((j): NormalizedJob => {
         const title = cleanText(j.title);
         const company = cleanText(j.company_name);

@@ -1,0 +1,192 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  rows: [] as any[],
+  error: null as any,
+  table: "",
+  selectCols: "",
+  selectOpts: null as any,
+  ors: [] as string[],
+  eqs: [] as Array<[string, any]>,
+  range: null as any,
+  isPro: false,
+  user: { id: "user-1" } as any,
+}));
+
+vi.mock("@supabase/supabase-js", () => ({
+  createClient: () => ({
+    auth: { getUser: async () => ({ data: { user: h.user }, error: null }) },
+    from: (table: string) => {
+      h.table = table;
+      const q: any = {};
+      q.select = (cols: string, opts?: any) => {
+        h.selectCols = cols;
+        h.selectOpts = opts ?? null;
+        return q;
+      };
+      q.or = (expr: string) => {
+        h.ors.push(expr);
+        return q;
+      };
+      q.eq = (col: string, val: any) => {
+        h.eqs.push([col, val]);
+        return q;
+      };
+      q.order = () => q;
+      q.range = (a: number, b: number) => {
+        h.range = [a, b];
+        return q;
+      };
+      q.then = (resolve: any) =>
+        Promise.resolve(h.error ? { data: null, error: h.error } : { data: h.rows, error: null }).then(resolve);
+      return q;
+    },
+  }),
+}));
+
+vi.mock("@/lib/monitoring/tracing", () => ({ withRouteSpan: (_n: string, _r: any, fn: any) => fn() }));
+vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
+vi.mock("@/lib/billing/serverEntitlement", () => ({
+  getServerEntitlement: async () => ({ isPro: h.isPro }),
+}));
+
+import { GET } from "../jobs/route";
+import { radarCityBucket } from "@/lib/geo/radarCityBucket";
+
+const row = {
+  id: "job-1",
+  title: "Senior Engineer",
+  company: "Acme",
+  location: "Oakland, CA",
+  country_code: "US",
+  remote_scope: "onsite",
+  remote_eligibility: "unrestricted",
+  job_type: "full_time",
+  salary_text: "$180k",
+  verified: true,
+  source_type: "ats",
+  apply_url: "https://acme.test/jobs/1",
+  posted_at: "2026-12-01T00:00:00Z",
+  discovered_at: "2026-12-02T00:00:00Z",
+  last_seen_at: "2026-12-10T00:00:00Z",
+  seniority: "senior",
+  category: "software",
+};
+
+function call(qs: string, token?: string) {
+  return GET(
+    new Request(`http://localhost/api/radar/jobs?${qs}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+  );
+}
+
+beforeEach(() => {
+  h.rows = [row];
+  h.error = null;
+  h.table = "";
+  h.selectCols = "";
+  h.selectOpts = null;
+  h.ors = [];
+  h.eqs = [];
+  h.range = null;
+  h.isPro = false;
+  h.user = { id: "user-1" };
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service-key";
+});
+
+describe("radar city bucket", () => {
+  it("matches the pin's bucket: the display name plus word-bounded aliases", () => {
+    const bucket = radarCityBucket("sf-bay");
+    expect(bucket?.name).toBe("San Francisco");
+    expect(bucket?.orFilter).toContain("location.ilike.%San Francisco%");
+    // Aliases are word-bounded so a short one cannot match an unrelated city name.
+    expect(bucket?.orFilter).toContain("location.imatch.\\ysf\\y");
+    expect(bucket?.orFilter).toContain("location.imatch.\\ybay area\\y");
+    expect(bucket?.orFilter).not.toContain("location.ilike.%sf%");
+  });
+
+  it("resolves by display name as well as by id, and rejects anything unknown", () => {
+    expect(radarCityBucket("San Francisco")?.id).toBe("sf-bay");
+    expect(radarCityBucket("Nowhere")).toBeNull();
+  });
+});
+
+describe("GET /api/radar/jobs", () => {
+  it("filters on the base table, never on the masked view, and asks for no count", async () => {
+    const res = await call("city=sf-bay");
+    expect(res.status).toBe(200);
+    expect(h.table).toBe("jobs");
+    // The masked view is what broke the drawer: location is '' there for every non-paying reader.
+    expect(h.table).not.toBe("jobs_public");
+    expect(h.selectOpts).toBeNull();
+    expect(h.selectCols).toContain("location");
+    expect(h.ors[0]).toContain("source_type.neq.jobspy");
+    expect(h.ors.join(" ")).toContain("location.imatch.\\ysf\\y");
+    expect(h.eqs).toContainEqual(["is_active", true]);
+    expect(h.eqs).toContainEqual(["status", "active"]);
+    // pageSize + 1 so hasNextPage needs no count.
+    expect(h.range).toEqual([0, 10]);
+  });
+
+  it("masks company, salary, apply link and location for a viewer who is not paying", async () => {
+    const res = await call("city=sf-bay");
+    const body = await res.json();
+    expect(body.jobs[0].company).toBe("Verified Employer");
+    expect(body.jobs[0].salaryText).toBeNull();
+    expect(body.jobs[0].applyUrl).toBeNull();
+    // The pin the reader clicked, not a location the view would have hidden.
+    expect(body.jobs[0].location).toBe("San Francisco");
+    expect(body.isPaid).toBe(false);
+  });
+
+  it("returns the real row to a paying viewer", async () => {
+    h.isPro = true;
+    const res = await call("city=sf-bay", "token");
+    const body = await res.json();
+    expect(body.jobs[0].company).toBe("Acme");
+    expect(body.jobs[0].salaryText).toBe("$180k");
+    expect(body.jobs[0].location).toBe("Oakland, CA");
+    expect(body.isPaid).toBe(true);
+  });
+
+  it("reports hasNextPage from the extra row", async () => {
+    h.rows = Array.from({ length: 11 }, (_, i) => ({ ...row, id: `job-${i}` }));
+    const body = await (await call("city=sf-bay")).json();
+    expect(body.jobs).toHaveLength(10);
+    expect(body.hasNextPage).toBe(true);
+  });
+
+  it("carries the drawer's filters as one predicate each", async () => {
+    await call("city=sf-bay&country=us&category=software&remote=true&internship=true&verified=true");
+    const all = h.ors.join(" | ");
+    expect(all).toContain("category.ilike.%software%");
+    expect(all).toContain("remote_scope.eq.worldwide");
+    expect(all).toContain("job_type.eq.internship");
+    expect(h.eqs).toContainEqual(["country_code", "US"]);
+    expect(h.eqs).toContainEqual(["verified", true]);
+  });
+
+  it("refuses an unknown city without touching the database", async () => {
+    const res = await call("city=Atlantis");
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe("UNKNOWN_CITY");
+    expect(typeof body.error).toBe("string");
+    expect(body).not.toHaveProperty("jobs");
+    expect(h.table).toBe("");
+  });
+
+  it("answers a failed read with an error body, never a payload a client could render as a feed", async () => {
+    h.error = { message: "boom" };
+    const res = await call("city=sf-bay");
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    // docs/error-shape.md: an error body is { error } plus sanctioned extras. No jobs key.
+    expect(typeof body.error).toBe("string");
+    expect(body.error.length).toBeGreaterThan(0);
+    expect(body).not.toHaveProperty("jobs");
+    expect(body).not.toHaveProperty("degraded");
+  });
+});

@@ -21,3 +21,21 @@ Re-record after changing any filter the test drives:
   (no server). 8/8 tests passed in each mode. A second RECORD produced no diff.
 - REPLAY proves only that the routes still send the recorded requests and handle the recorded responses. It is not a
   new live run. This recording is local PostgREST semantics, not a production claim.
+
+## Provenance of the current recording (category pages are exact, 12 Dec)
+
+Re-recorded because the category filter changed: `category=<slug>` no longer ORs a title term list, so every recorded
+exchange carrying a category filter became stale, and the harness failed on all four of them plus its own
+"no stale evidence" check. That is the harness working - a changed filter must not pass on the old evidence.
+
+- PostgREST 16.6 (`postgrest-v16.6-linux-static-x86-64.tar.xz`, sha256
+  `335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1`, downloaded from the official GitHub release;
+  the archive contains only the `postgrest` binary) in front of PostgreSQL 17.12
+  (`@embedded-postgres/linux-x64@17.12.0-beta.19`, the same version the Windows provenance pins), both on 127.0.0.1.
+  Production was not contacted.
+- Sequence: RECORD=1 run, then a LIVE run, then a REPLAY run. 8/8 in each mode.
+- Fixture change that went with it: four rows had a stored category that disagreed with their title (101 "Machine
+  Learning Engineer" and 106 "LLM Engineer" were engineering and NULL, 103 "Senior Data Engineer" and 108 "Database
+  Administrator" were engineering). They were in the category=ai and category=data results only because the old title
+  fallback said so. Their stored categories are now the ones the filters ask for, so the fixture looks like the data
+  instead of like the fallback's output.

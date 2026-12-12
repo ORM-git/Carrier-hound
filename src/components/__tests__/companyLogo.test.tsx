@@ -63,7 +63,11 @@ describe("CompanyLogo", () => {
     const logo = url();
     const { container } = render(<CompanyLogo company="Acme" logoUrl={logo} />);
     const img = container.querySelector("img")!;
+    // Both edges: the size rule now refuses an image unless width AND height clear 32px, and jsdom reports
+    // naturalHeight 0 unless it is mocked. A real 128px logo has both, so the fixture gives it both - the
+    // intent of the test is that a good image survives onLoad, not that a zero-height one does.
     vi.spyOn(img, "naturalWidth", "get").mockReturnValue(128);
+    vi.spyOn(img, "naturalHeight", "get").mockReturnValue(128);
     fireEvent.load(img);
     expect(container.querySelector("img")!.getAttribute("src")).toBe(logo);
   });

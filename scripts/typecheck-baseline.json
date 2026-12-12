@@ -1,0 +1,1555 @@
+{
+  "note": "Errors that exist today under tsconfig.scripts.json. CI fails on anything not listed here. Regenerate with `node scripts/typecheck-baseline.mjs --update` and commit the result - never let CI write this file.",
+  "config": "tsconfig.scripts.json",
+  "count": 258,
+  "errors": [
+    {
+      "key": "scripts/analyze-descriptions.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/analyze-descriptions.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/backfill-internships.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/backfill-internships.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/benchmark-query.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/benchmark-query.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/board-ingest.ts|TS7006|b1125c45aced#1",
+      "file": "scripts/board-ingest.ts",
+      "code": "TS7006",
+      "message": "Parameter 'l' implicitly has an 'any' type."
+    },
+    {
+      "key": "scripts/board-ingest.ts|TS7006|b1125c45aced#2",
+      "file": "scripts/board-ingest.ts",
+      "code": "TS7006",
+      "message": "Parameter 'l' implicitly has an 'any' type."
+    },
+    {
+      "key": "scripts/capture-daily-pill-viewports.ts|TS2503|b01d26d88fa0#1",
+      "file": "scripts/capture-daily-pill-viewports.ts",
+      "code": "TS2503",
+      "message": "Cannot find namespace 'puppeteer'."
+    },
+    {
+      "key": "scripts/capture-daily-pill-viewports.ts|TS7006|a3f4a7ad54c5#1",
+      "file": "scripts/capture-daily-pill-viewports.ts",
+      "code": "TS7006",
+      "message": "Parameter 'req' implicitly has an 'any' type."
+    },
+    {
+      "key": "scripts/check-descriptions.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/check-descriptions.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/check-duplicates.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/check-duplicates.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/check-source-health.ts|TS2559|6ad30b147d17#1",
+      "file": "scripts/check-source-health.ts",
+      "code": "TS2559",
+      "message": "Type 'ProcessEnv' has no properties in common with type 'SourceHealthEmailEnv'."
+    },
+    {
+      "key": "scripts/cleanup-salaries.ts|TS2741|d9d0de20f1d7#1",
+      "file": "scripts/cleanup-salaries.ts",
+      "code": "TS2741",
+      "message": "Property 'salary_period_stated' is missing in type '{ salary_text: null; salary_min: null; salary_max: null; currency: string; salary_period: \"yearly\"; }' but required in type 'ParsedSalary'."
+    },
+    {
+      "key": "scripts/compute-worldwide-companies.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/compute-worldwide-companies.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/diagnose-intern-jobs.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/diagnose-intern-jobs.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/inspect-backfill-candidates.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/inspect-backfill-candidates.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/inspect-data-analyst-jobs.ts|TS2345|4cca04532952#1",
+      "file": "scripts/inspect-data-analyst-jobs.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ name: string; headline: string; summary: string; location: string; confirmedAt: string; skills: string[]; experience: { company: string; role: string; startDate: string; endDate: string; }[]; }' is not assignable to parameter of type 'CandidateProfile'."
+    },
+    {
+      "key": "scripts/inspect-data-analyst-jobs.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/inspect-data-analyst-jobs.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/inspect-job-details.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/inspect-job-details.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/merge-coverage.ts|TS7016|58b215cde44c#1",
+      "file": "scripts/merge-coverage.ts",
+      "code": "TS7016",
+      "message": "Could not find a declaration file for module 'istanbul-lib-coverage'. '/tmp/ch/node_modules/istanbul-lib-coverage/index.js' implicitly has an 'any' type."
+    },
+    {
+      "key": "scripts/salary-coverage-audit.ts|TS2345|1fdb7f25382f#1",
+      "file": "scripts/salary-coverage-audit.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ type: string; id: string; name: string; target: string; enabled: boolean; rateLimitMs?: number; category?: string; }' is not assignable to parameter of type 'SourceConfig'."
+    },
+    {
+      "key": "scripts/smoke-live-data-correctness.ts|TS18047|0d31a955a5ca#1",
+      "file": "scripts/smoke-live-data-correctness.ts",
+      "code": "TS18047",
+      "message": "'liveAiMlJobs.totalCount' is possibly 'null'."
+    },
+    {
+      "key": "scripts/smoke-live-data-correctness.ts|TS18047|2c4519ca0520#1",
+      "file": "scripts/smoke-live-data-correctness.ts",
+      "code": "TS18047",
+      "message": "'liveAiJobs.totalCount' is possibly 'null'."
+    },
+    {
+      "key": "scripts/smoke-live-data-correctness.ts|TS18047|2c4519ca0520#2",
+      "file": "scripts/smoke-live-data-correctness.ts",
+      "code": "TS18047",
+      "message": "'liveAiJobs.totalCount' is possibly 'null'."
+    },
+    {
+      "key": "scripts/smoke-live-data-correctness.ts|TS18047|3cf35fedefc6#1",
+      "file": "scripts/smoke-live-data-correctness.ts",
+      "code": "TS18047",
+      "message": "'liveDataJobs.totalCount' is possibly 'null'."
+    },
+    {
+      "key": "scripts/smoke-live-data-correctness.ts|TS18047|b9ac08f6e329#1",
+      "file": "scripts/smoke-live-data-correctness.ts",
+      "code": "TS18047",
+      "message": "'unfiltered.totalCount' is possibly 'null'."
+    },
+    {
+      "key": "scripts/smoke-live-data-correctness.ts|TS18047|b9ac08f6e329#2",
+      "file": "scripts/smoke-live-data-correctness.ts",
+      "code": "TS18047",
+      "message": "'unfiltered.totalCount' is possibly 'null'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS18046|e06f5980e5b2#1",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS18046",
+      "message": "'jobRow' is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS18046|e06f5980e5b2#2",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS18046",
+      "message": "'jobRow' is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS18046|e06f5980e5b2#3",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS18046",
+      "message": "'jobRow' is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS18046|e06f5980e5b2#4",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS18046",
+      "message": "'jobRow' is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS18046|e06f5980e5b2#5",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS18046",
+      "message": "'jobRow' is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS18046|e06f5980e5b2#6",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS18046",
+      "message": "'jobRow' is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS18046|e06f5980e5b2#7",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS18046",
+      "message": "'jobRow' is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS2339|591d000e7b79#1",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS2339",
+      "message": "Property 'd' does not exist on type '{}'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS2339|591d000e7b79#2",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS2339",
+      "message": "Property 'd' does not exist on type '{}'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS2339|dbec9b89e93b#1",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS2339",
+      "message": "Property 'data_type' does not exist on type '{}'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS2571|531ed59307c2#1",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS2571|531ed59307c2#2",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS2571|531ed59307c2#3",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS2571|531ed59307c2#4",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS2571|531ed59307c2#5",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS2571|531ed59307c2#6",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS2571|531ed59307c2#7",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS2571|531ed59307c2#8",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-10m-schema-step1-fixtures.ts|TS2571|531ed59307c2#9",
+      "file": "scripts/test-10m-schema-step1-fixtures.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-account-delete.ts|TS2554|1840e856b08e#1",
+      "file": "scripts/test-account-delete.ts",
+      "code": "TS2554",
+      "message": "Expected 0 arguments, but got 1."
+    },
+    {
+      "key": "scripts/test-account-delete.ts|TS2554|18afc4ad474c#1",
+      "file": "scripts/test-account-delete.ts",
+      "code": "TS2554",
+      "message": "Expected 0 arguments, but got 2."
+    },
+    {
+      "key": "scripts/test-account-export.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-account-export.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-adapter-structured-salaries.ts|TS2345|cf813bf92e62#1",
+      "file": "scripts/test-adapter-structured-salaries.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ id: string; name: string; type: string; target: string; enabled: boolean; }' is not assignable to parameter of type 'SourceConfig'."
+    },
+    {
+      "key": "scripts/test-adapter-structured-salaries.ts|TS2345|cf813bf92e62#2",
+      "file": "scripts/test-adapter-structured-salaries.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ id: string; name: string; type: string; target: string; enabled: boolean; }' is not assignable to parameter of type 'SourceConfig'."
+    },
+    {
+      "key": "scripts/test-adapter-structured-salaries.ts|TS2345|cf813bf92e62#3",
+      "file": "scripts/test-adapter-structured-salaries.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ id: string; name: string; type: string; target: string; enabled: boolean; }' is not assignable to parameter of type 'SourceConfig'."
+    },
+    {
+      "key": "scripts/test-admin-audit-log.ts|TS18047|55a33afb205b#1",
+      "file": "scripts/test-admin-audit-log.ts",
+      "code": "TS18047",
+      "message": "'saltedHash' is possibly 'null'."
+    },
+    {
+      "key": "scripts/test-admin-audit-log.ts|TS18047|55a33afb205b#2",
+      "file": "scripts/test-admin-audit-log.ts",
+      "code": "TS18047",
+      "message": "'saltedHash' is possibly 'null'."
+    },
+    {
+      "key": "scripts/test-admin-audit-log.ts|TS2345|dbe5713fd1bc#1",
+      "file": "scripts/test-admin-audit-log.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | null' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/test-admin-early-access.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-admin-early-access.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-admin-secret-bypass.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-admin-secret-bypass.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-ai-fallback-and-cover-letter.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-ai-fallback-and-cover-letter.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-ai-fallback-and-cover-letter.ts|TS2739|cb25aa5ca34a#1",
+      "file": "scripts/test-ai-fallback-and-cover-letter.ts",
+      "code": "TS2739",
+      "message": "Type '{ name: string; email: string; headline: string; skills: string[]; experience: never[]; }' is missing the following properties from type 'CandidateProfile': phone, summary, education, certifications, updatedAt"
+    },
+    {
+      "key": "scripts/test-ai-fallback-and-cover-letter.ts|TS2741|5f6b62409b58#1",
+      "file": "scripts/test-ai-fallback-and-cover-letter.ts",
+      "code": "TS2741",
+      "message": "Property 'id' is missing in type '{ role: string; company: string; startDate: string; endDate: string; bullets: never[]; }' but required in type 'WorkExperienceItem'."
+    },
+    {
+      "key": "scripts/test-ai-fallback-and-cover-letter.ts|TS2741|91472c966686#1",
+      "file": "scripts/test-ai-fallback-and-cover-letter.ts",
+      "code": "TS2741",
+      "message": "Property 'id' is missing in type '{ role: string; company: string; startDate: string; endDate: string; bullets: string[]; }' but required in type 'WorkExperienceItem'."
+    },
+    {
+      "key": "scripts/test-ai-idempotency-replay.ts|TS2345|07886bf76e42#1",
+      "file": "scripts/test-ai-idempotency-replay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { user: { id: string; email: string; }; }; error: null; } | { data: { user: null; }; error: Error; }>; }; from: (table?: string) => any; }; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; callGroq: () => Pro...' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-idempotency-replay.ts|TS2345|07886bf76e42#2",
+      "file": "scripts/test-ai-idempotency-replay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { user: { id: string; email: string; }; }; error: null; } | { data: { user: null; }; error: Error; }>; }; from: (table?: string) => any; }; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; callGroq: () => Pro...' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-idempotency-replay.ts|TS2345|07886bf76e42#3",
+      "file": "scripts/test-ai-idempotency-replay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { user: { id: string; email: string; }; }; error: null; } | { data: { user: null; }; error: Error; }>; }; from: (table?: string) => any; }; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; callGroq: () => Pro...' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-idempotency-replay.ts|TS2345|42990dfab9f3#1",
+      "file": "scripts/test-ai-idempotency-replay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ callGroq: () => Promise<string>; consumeSet: (userId: string, kind: QuotaKind, idempotencyKey: string) => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; getSupabaseAdmin: () => { ...; }; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-idempotency-replay.ts|TS2345|42990dfab9f3#2",
+      "file": "scripts/test-ai-idempotency-replay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ callGroq: () => Promise<string>; consumeSet: (userId: string, kind: QuotaKind, idempotencyKey: string) => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; getSupabaseAdmin: () => { ...; }; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-idempotency-replay.ts|TS2345|42990dfab9f3#3",
+      "file": "scripts/test-ai-idempotency-replay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ callGroq: () => Promise<string>; consumeSet: (userId: string, kind: QuotaKind, idempotencyKey: string) => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; getSupabaseAdmin: () => { ...; }; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-idempotency-replay.ts|TS2345|42990dfab9f3#4",
+      "file": "scripts/test-ai-idempotency-replay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ callGroq: () => Promise<string>; consumeSet: (userId: string, kind: QuotaKind, idempotencyKey: string) => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; getSupabaseAdmin: () => { ...; }; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-idempotency-replay.ts|TS2345|42990dfab9f3#5",
+      "file": "scripts/test-ai-idempotency-replay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ callGroq: () => Promise<string>; consumeSet: (userId: string, kind: QuotaKind, idempotencyKey: string) => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; getSupabaseAdmin: () => { ...; }; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-idempotency-replay.ts|TS2345|42990dfab9f3#6",
+      "file": "scripts/test-ai-idempotency-replay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ callGroq: () => Promise<string>; consumeSet: (userId: string, kind: QuotaKind, idempotencyKey: string) => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; getSupabaseAdmin: () => { ...; }; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-idempotency-replay.ts|TS2345|ce50e2657e10#1",
+      "file": "scripts/test-ai-idempotency-replay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ callGroq: () => Promise<string>; consumeSet: () => Promise<{ success: boolean; code: \"DAILY_LIMIT_REACHED\"; error: string; }>; getSupabaseAdmin: () => { auth: { ...; }; from: (table?: string) => any; }; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-idempotency-replay.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-ai-idempotency-replay.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-ai-resume-tailor.ts|TS2322|5e53f5248cbc#1",
+      "file": "scripts/test-ai-resume-tailor.ts",
+      "code": "TS2322",
+      "message": "Type '() => Promise<{ isPro: false; tier: string; status: \"canceled\"; expiresAt: null; cachedAt: number; cancelAtPeriodEnd: boolean; }>' is not assignable to type '(userId: string, existingClient?: any) => Promise<ProAccessStatus>'."
+    },
+    {
+      "key": "scripts/test-ai-resume-tailor.ts|TS2322|5e53f5248cbc#2",
+      "file": "scripts/test-ai-resume-tailor.ts",
+      "code": "TS2322",
+      "message": "Type '() => Promise<{ isPro: false; tier: string; status: \"canceled\"; expiresAt: null; cachedAt: number; cancelAtPeriodEnd: boolean; }>' is not assignable to type '(userId: string, existingClient?: any) => Promise<ProAccessStatus>'."
+    },
+    {
+      "key": "scripts/test-ai-resume-tailor.ts|TS2345|fba70d53bf3d#1",
+      "file": "scripts/test-ai-resume-tailor.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { user: { id: string; email: string; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-resume-tailor.ts|TS2345|fba70d53bf3d#2",
+      "file": "scripts/test-ai-resume-tailor.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { user: { id: string; email: string; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-resume-tailor.ts|TS2345|fba70d53bf3d#3",
+      "file": "scripts/test-ai-resume-tailor.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { user: { id: string; email: string; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-resume-tailor.ts|TS2345|fba70d53bf3d#4",
+      "file": "scripts/test-ai-resume-tailor.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { user: { id: string; email: string; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-resume-tailor.ts|TS2345|fba70d53bf3d#5",
+      "file": "scripts/test-ai-resume-tailor.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { user: { id: string; email: string; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-resume-tailor.ts|TS2345|fba70d53bf3d#6",
+      "file": "scripts/test-ai-resume-tailor.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { user: { id: string; email: string; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-ai-resume-tailor.ts|TS2554|155404d4cadd#1",
+      "file": "scripts/test-ai-resume-tailor.ts",
+      "code": "TS2554",
+      "message": "Expected 1 arguments, but got 2."
+    },
+    {
+      "key": "scripts/test-ai-resume-tailor.ts|TS2739|745a2376b885#1",
+      "file": "scripts/test-ai-resume-tailor.ts",
+      "code": "TS2739",
+      "message": "Type '{ name: string; email: string; headline: string; summary: string; skills: string[]; experience: { id: string; company: string; role: string; startDate: string; endDate: string; bullets: string[]; needsReview: false; }[]; education: never[]; certifications: never[]; }' is missing the following properties from type 'CandidateProfile': phone, updatedAt"
+    },
+    {
+      "key": "scripts/test-ai-resume-tailor.ts|TS2741|c534641274f2#1",
+      "file": "scripts/test-ai-resume-tailor.ts",
+      "code": "TS2741",
+      "message": "Property 'updatedAt' is missing in type '{ name: string; email: string; phone: string; location: string; headline: string; summary: string; skills: string[]; experience: { id: string; company: string; role: string; startDate: string; endDate: string; bullets: string[]; needsReview: false; }[]; education: never[]; certifications: never[]; }' but required in type 'CandidateProfile'."
+    },
+    {
+      "key": "scripts/test-ai-resume-tailor.ts|TS2741|c534641274f2#2",
+      "file": "scripts/test-ai-resume-tailor.ts",
+      "code": "TS2741",
+      "message": "Property 'updatedAt' is missing in type '{ name: string; email: string; phone: string; location: string; headline: string; summary: string; skills: string[]; experience: { id: string; company: string; role: string; startDate: string; endDate: string; bullets: string[]; needsReview: false; }[]; education: never[]; certifications: never[]; }' but required in type 'CandidateProfile'."
+    },
+    {
+      "key": "scripts/test-ai-tools-panel.ts|TS2353|b00ba2ecb7a4#1",
+      "file": "scripts/test-ai-tools-panel.ts",
+      "code": "TS2353",
+      "message": "Object literal may only specify known properties, and 'fullName' does not exist in type 'CandidateProfile'."
+    },
+    {
+      "key": "scripts/test-ai-tools-panel.ts|TS2559|3bde1a01520b#1",
+      "file": "scripts/test-ai-tools-panel.ts",
+      "code": "TS2559",
+      "message": "Type 'false' has no properties in common with type 'ProUnlockError'."
+    },
+    {
+      "key": "scripts/test-ats-adapters.ts|TS18048|8b2c4e1e0f39#1",
+      "file": "scripts/test-ats-adapters.ts",
+      "code": "TS18048",
+      "message": "'t1' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-ats-pipeline-repair.ts|TS2339|d30eeb8e7908#1",
+      "file": "scripts/test-ats-pipeline-repair.ts",
+      "code": "TS2339",
+      "message": "Property 'id' does not exist on type 'NormalizedJob'."
+    },
+    {
+      "key": "scripts/test-ats-pipeline-repair.ts|TS2339|d30eeb8e7908#2",
+      "file": "scripts/test-ats-pipeline-repair.ts",
+      "code": "TS2339",
+      "message": "Property 'id' does not exist on type 'NormalizedJob'."
+    },
+    {
+      "key": "scripts/test-ats-pipeline-repair.ts|TS2739|e2b98c6ad8c9#1",
+      "file": "scripts/test-ats-pipeline-repair.ts",
+      "code": "TS2739",
+      "message": "Type '{ id: string; source: string; company_slug: string; source_job_id: string; consecutive_misses: number; is_active: true; status: string; }' is missing the following properties from type 'ClosedJobRecord': company, title"
+    },
+    {
+      "key": "scripts/test-ats-pipeline-repair.ts|TS2739|e2b98c6ad8c9#2",
+      "file": "scripts/test-ats-pipeline-repair.ts",
+      "code": "TS2739",
+      "message": "Type '{ id: string; source: string; company_slug: string; source_job_id: string; consecutive_misses: number; is_active: true; status: string; }' is missing the following properties from type 'ClosedJobRecord': company, title"
+    },
+    {
+      "key": "scripts/test-ats-pipeline-repair.ts|TS2739|e2b98c6ad8c9#3",
+      "file": "scripts/test-ats-pipeline-repair.ts",
+      "code": "TS2739",
+      "message": "Type '{ id: string; source: string; company_slug: string; source_job_id: string; consecutive_misses: number; is_active: true; status: string; }' is missing the following properties from type 'ClosedJobRecord': company, title"
+    },
+    {
+      "key": "scripts/test-attribution.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-attribution.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-auth-guard.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-auth-guard.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-autorenew-persistence.ts|TS18048|1f7f274bd3a1#1",
+      "file": "scripts/test-autorenew-persistence.ts",
+      "code": "TS18048",
+      "message": "'v_sub' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-autorenew-persistence.ts|TS2322|737ebdc56d21#1",
+      "file": "scripts/test-autorenew-persistence.ts",
+      "code": "TS2322",
+      "message": "Type 'undefined' is not assignable to type 'string'."
+    },
+    {
+      "key": "scripts/test-autorenew-persistence.ts|TS2339|5436e3764ee0#1",
+      "file": "scripts/test-autorenew-persistence.ts",
+      "code": "TS2339",
+      "message": "Property 'created_at' does not exist on type 'DbOrder'."
+    },
+    {
+      "key": "scripts/test-autorenew-persistence.ts|TS2339|5436e3764ee0#2",
+      "file": "scripts/test-autorenew-persistence.ts",
+      "code": "TS2339",
+      "message": "Property 'created_at' does not exist on type 'DbOrder'."
+    },
+    {
+      "key": "scripts/test-autorenew-persistence.ts|TS2339|5436e3764ee0#3",
+      "file": "scripts/test-autorenew-persistence.ts",
+      "code": "TS2339",
+      "message": "Property 'created_at' does not exist on type 'DbOrder'."
+    },
+    {
+      "key": "scripts/test-autorenew-persistence.ts|TS2339|5436e3764ee0#4",
+      "file": "scripts/test-autorenew-persistence.ts",
+      "code": "TS2339",
+      "message": "Property 'created_at' does not exist on type 'DbOrder'."
+    },
+    {
+      "key": "scripts/test-autorenew-persistence.ts|TS2339|b3bae9258184#1",
+      "file": "scripts/test-autorenew-persistence.ts",
+      "code": "TS2339",
+      "message": "Property 'amount' does not exist on type 'DbSub'."
+    },
+    {
+      "key": "scripts/test-autorenew-persistence.ts|TS2339|b3bae9258184#2",
+      "file": "scripts/test-autorenew-persistence.ts",
+      "code": "TS2339",
+      "message": "Property 'amount' does not exist on type 'DbSub'."
+    },
+    {
+      "key": "scripts/test-autorenew-persistence.ts|TS2339|b3bae9258184#3",
+      "file": "scripts/test-autorenew-persistence.ts",
+      "code": "TS2339",
+      "message": "Property 'amount' does not exist on type 'DbSub'."
+    },
+    {
+      "key": "scripts/test-autorenew-persistence.ts|TS2339|b3bae9258184#4",
+      "file": "scripts/test-autorenew-persistence.ts",
+      "code": "TS2339",
+      "message": "Property 'amount' does not exist on type 'DbSub'."
+    },
+    {
+      "key": "scripts/test-autorenew-persistence.ts|TS2339|b3bae9258184#5",
+      "file": "scripts/test-autorenew-persistence.ts",
+      "code": "TS2339",
+      "message": "Property 'amount' does not exist on type 'DbSub'."
+    },
+    {
+      "key": "scripts/test-autorenew-persistence.ts|TS2345|032741ec86c8#1",
+      "file": "scripts/test-autorenew-persistence.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'DbSub | undefined' is not assignable to parameter of type 'DbSub'."
+    },
+    {
+      "key": "scripts/test-autorenew-persistence.ts|TS2353|48afe24dec43#1",
+      "file": "scripts/test-autorenew-persistence.ts",
+      "code": "TS2353",
+      "message": "Object literal may only specify known properties, and 'amount' does not exist in type 'DbSub'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|42bfd4973e9a#1",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats3.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|9f09ae4ef8fd#1",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats1.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|9f09ae4ef8fd#10",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats1.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|9f09ae4ef8fd#11",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats1.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|9f09ae4ef8fd#12",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats1.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|9f09ae4ef8fd#2",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats1.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|9f09ae4ef8fd#3",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats1.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|9f09ae4ef8fd#4",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats1.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|9f09ae4ef8fd#5",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats1.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|9f09ae4ef8fd#6",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats1.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|9f09ae4ef8fd#7",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats1.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|9f09ae4ef8fd#8",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats1.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|9f09ae4ef8fd#9",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats1.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|e4ebb661de65#1",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats2.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|e4ebb661de65#2",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats2.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|e4ebb661de65#3",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats2.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|e4ebb661de65#4",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats2.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS18048|e4ebb661de65#5",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS18048",
+      "message": "'liveStats2.liveWriteStats' is possibly 'undefined'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS2345|02cb46e16c48#1",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'boolean | undefined' is not assignable to parameter of type 'boolean'."
+    },
+    {
+      "key": "scripts/test-board-ingestion.ts|TS2345|02cb46e16c48#2",
+      "file": "scripts/test-board-ingestion.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'boolean | undefined' is not assignable to parameter of type 'boolean'."
+    },
+    {
+      "key": "scripts/test-company-logos-and-caps.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-company-logos-and-caps.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-counts.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/test-counts.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/test-cover-letter-cache-versioning.ts|TS2322|3b14f681a9d8#1",
+      "file": "scripts/test-cover-letter-cache-versioning.ts",
+      "code": "TS2322",
+      "message": "Type 'WorkExperienceItem | { role: string; company: string; startDate: string; endDate: string; bullets: string[]; }' is not assignable to type 'WorkExperienceItem'."
+    },
+    {
+      "key": "scripts/test-cover-letter-cache-versioning.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-cover-letter-cache-versioning.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-cover-letter-cache-versioning.ts|TS2741|68824f7d4cf9#1",
+      "file": "scripts/test-cover-letter-cache-versioning.ts",
+      "code": "TS2741",
+      "message": "Property 'id' is missing in type '{ institution: string; degree: string; year: string; }' but required in type 'EducationItem'."
+    },
+    {
+      "key": "scripts/test-cover-letter-cache-versioning.ts|TS2741|91472c966686#1",
+      "file": "scripts/test-cover-letter-cache-versioning.ts",
+      "code": "TS2741",
+      "message": "Property 'id' is missing in type '{ role: string; company: string; startDate: string; endDate: string; bullets: string[]; }' but required in type 'WorkExperienceItem'."
+    },
+    {
+      "key": "scripts/test-cover-letter-cache-versioning.ts|TS2741|91472c966686#2",
+      "file": "scripts/test-cover-letter-cache-versioning.ts",
+      "code": "TS2741",
+      "message": "Property 'id' is missing in type '{ role: string; company: string; startDate: string; endDate: string; bullets: string[]; }' but required in type 'WorkExperienceItem'."
+    },
+    {
+      "key": "scripts/test-data-correctness-prod.ts|TS2739|df6fd8fe8917#1",
+      "file": "scripts/test-data-correctness-prod.ts",
+      "code": "TS2739",
+      "message": "Type '{ name: string; headline: string; skills: string[]; experience: never[]; education: never[]; certifications: never[]; confirmedAt: undefined; updatedAt: string; }' is missing the following properties from type 'CandidateProfile': email, phone, summary"
+    },
+    {
+      "key": "scripts/test-data-correctness-prod.ts|TS2741|a7bf6745f3a8#1",
+      "file": "scripts/test-data-correctness-prod.ts",
+      "code": "TS2741",
+      "message": "Property 'phone' is missing in type '{ name: string; email: string; headline: string; summary: string; skills: string[]; experience: never[]; education: never[]; certifications: never[]; confirmedAt: string; updatedAt: string; }' but required in type 'CandidateProfile'."
+    },
+    {
+      "key": "scripts/test-early-access.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-early-access.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-email-unsubscribe.ts|TS2345|57c0e8d07561#1",
+      "file": "scripts/test-email-unsubscribe.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ subscriberEmail: string; supabaseClient: { from: (table: string) => any; }; }' is not assignable to parameter of type '{ subscriberEmail: string; createdAt: string; supabaseClient: any; cfEnv?: Record<string, any> | undefined; hardCapMs?: number | undefined; }'."
+    },
+    {
+      "key": "scripts/test-email-unsubscribe.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-email-unsubscribe.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-enhanced-scoring.ts|TS7006|f4762d259d47#1",
+      "file": "scripts/test-enhanced-scoring.ts",
+      "code": "TS7006",
+      "message": "Parameter 't' implicitly has an 'any' type."
+    },
+    {
+      "key": "scripts/test-env-guards.ts|TS2339|d277be03b157#1",
+      "file": "scripts/test-env-guards.ts",
+      "code": "TS2339",
+      "message": "Property 'message' does not exist on type 'never'."
+    },
+    {
+      "key": "scripts/test-env-guards.ts|TS2339|d277be03b157#2",
+      "file": "scripts/test-env-guards.ts",
+      "code": "TS2339",
+      "message": "Property 'message' does not exist on type 'never'."
+    },
+    {
+      "key": "scripts/test-env-guards.ts|TS2339|d277be03b157#3",
+      "file": "scripts/test-env-guards.ts",
+      "code": "TS2339",
+      "message": "Property 'message' does not exist on type 'never'."
+    },
+    {
+      "key": "scripts/test-env-guards.ts|TS2339|d277be03b157#4",
+      "file": "scripts/test-env-guards.ts",
+      "code": "TS2339",
+      "message": "Property 'message' does not exist on type 'never'."
+    },
+    {
+      "key": "scripts/test-env-guards.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-env-guards.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-env-guards.ts|TS2554|381674fa8c96#1",
+      "file": "scripts/test-env-guards.ts",
+      "code": "TS2554",
+      "message": "Expected 1 arguments, but got 0."
+    },
+    {
+      "key": "scripts/test-env-guards.ts|TS2554|381674fa8c96#2",
+      "file": "scripts/test-env-guards.ts",
+      "code": "TS2554",
+      "message": "Expected 1 arguments, but got 0."
+    },
+    {
+      "key": "scripts/test-failed-events-dead-letter.ts|TS18047|f4323991017f#1",
+      "file": "scripts/test-failed-events-dead-letter.ts",
+      "code": "TS18047",
+      "message": "'filterEmail' is possibly 'null'."
+    },
+    {
+      "key": "scripts/test-failed-events-dead-letter.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-failed-events-dead-letter.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-footer-copyright.ts|TS2769|cb0d8e042cc4#1",
+      "file": "scripts/test-footer-copyright.ts",
+      "code": "TS2769",
+      "message": "No overload matches this call."
+    },
+    {
+      "key": "scripts/test-footer-copyright.ts|TS2769|cb0d8e042cc4#2",
+      "file": "scripts/test-footer-copyright.ts",
+      "code": "TS2769",
+      "message": "No overload matches this call."
+    },
+    {
+      "key": "scripts/test-free-paywall-ai-gating.ts|TS2322|43304440e327#1",
+      "file": "scripts/test-free-paywall-ai-gating.ts",
+      "code": "TS2322",
+      "message": "Type '() => Promise<{ isPro: boolean; tier: string; status: \"active\" | \"canceled\"; expiresAt: null; cachedAt: number; cancelAtPeriodEnd: boolean; }>' is not assignable to type '(userId: string, existingClient?: any) => Promise<ProAccessStatus>'."
+    },
+    {
+      "key": "scripts/test-free-paywall-ai-gating.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-free-paywall-ai-gating.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-free-paywall-ai-gating.ts|TS2741|83a39b7dea0c#1",
+      "file": "scripts/test-free-paywall-ai-gating.ts",
+      "code": "TS2741",
+      "message": "Property 'id' is missing in type '{ company: string; role: string; startDate: string; endDate: string; bullets: string[]; }' but required in type 'WorkExperienceItem'."
+    },
+    {
+      "key": "scripts/test-free-paywall-ai-gating.ts|TS2741|e64e7fd56a81#1",
+      "file": "scripts/test-free-paywall-ai-gating.ts",
+      "code": "TS2741",
+      "message": "Property 'id' is missing in type '{ degree: string; institution: string; year: string; }' but required in type 'EducationItem'."
+    },
+    {
+      "key": "scripts/test-global-ai-budget.ts|TS2345|0a44559cea0f#1",
+      "file": "scripts/test-global-ai-budget.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ consumeSet: () => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; refundSet: () => Promise<{ success: boolean; refunded: boolean; }>; callGroq: () => Promise<...>; ... 4 more ...; checkSharedRateLimit: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-global-ai-budget.ts|TS2345|0a44559cea0f#2",
+      "file": "scripts/test-global-ai-budget.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ consumeSet: () => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; refundSet: () => Promise<{ success: boolean; refunded: boolean; }>; callGroq: () => Promise<...>; ... 4 more ...; checkSharedRateLimit: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-global-ai-budget.ts|TS2345|a5c087ac511f#1",
+      "file": "scripts/test-global-ai-budget.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ consumeSet: () => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; callGroq: () => Promise<{ content: string; usage: { prompt_tokens: number; completion_tokens: number; }; }>; ... 4 more ...; checkSharedRateLimit: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-global-ai-budget.ts|TS2345|b913a761a8cb#1",
+      "file": "scripts/test-global-ai-budget.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ env: { AI_GLOBAL_DISABLE: string; }; consumeSet: () => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; callGroq: () => Promise<string>; getSupabaseAdmin: () => any; supabaseAdmin: any; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; checkSharedRateLimit: () =...' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-global-ai-budget.ts|TS2345|d6bc56b1265e#1",
+      "file": "scripts/test-global-ai-budget.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ consumeSet: () => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; callGroq: () => Promise<string>; getSupabaseAdmin: () => any; supabaseAdmin: any; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; checkSharedRateLimit: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-global-ai-budget.ts|TS2345|d6bc56b1265e#2",
+      "file": "scripts/test-global-ai-budget.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ consumeSet: () => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; callGroq: () => Promise<string>; getSupabaseAdmin: () => any; supabaseAdmin: any; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; checkSharedRateLimit: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-global-ai-budget.ts|TS2345|d6bc56b1265e#3",
+      "file": "scripts/test-global-ai-budget.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ consumeSet: () => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; callGroq: () => Promise<string>; getSupabaseAdmin: () => any; supabaseAdmin: any; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; checkSharedRateLimit: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-global-ai-budget.ts|TS2345|d6bc56b1265e#4",
+      "file": "scripts/test-global-ai-budget.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ consumeSet: () => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; callGroq: () => Promise<string>; getSupabaseAdmin: () => any; supabaseAdmin: any; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; checkSharedRateLimit: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-global-ai-budget.ts|TS2345|d6bc56b1265e#5",
+      "file": "scripts/test-global-ai-budget.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ consumeSet: () => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; callGroq: () => Promise<string>; getSupabaseAdmin: () => any; supabaseAdmin: any; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; checkSharedRateLimit: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-global-ai-budget.ts|TS2345|d6bc56b1265e#6",
+      "file": "scripts/test-global-ai-budget.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ consumeSet: () => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; callGroq: () => Promise<string>; getSupabaseAdmin: () => any; supabaseAdmin: any; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; checkSharedRateLimit: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-global-ai-budget.ts|TS2345|d6bc56b1265e#7",
+      "file": "scripts/test-global-ai-budget.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ consumeSet: () => Promise<{ success: boolean; source: \"plan\"; alreadyConsumed: boolean; }>; callGroq: () => Promise<string>; getSupabaseAdmin: () => any; supabaseAdmin: any; getServerEntitlement: () => Promise<...>; isUserApproved: () => Promise<...>; checkSharedRateLimit: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-global-ai-budget.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-global-ai-budget.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-groq-timeout-circuit-breaker.ts|TS2322|3128eedf0b16#1",
+      "file": "scripts/test-groq-timeout-circuit-breaker.ts",
+      "code": "TS2322",
+      "message": "Type '() => Promise<{ isPro: true; status: \"active\"; }>' is not assignable to type '(userId: string, existingClient?: any) => Promise<ProAccessStatus>'."
+    },
+    {
+      "key": "scripts/test-groq-timeout-circuit-breaker.ts|TS2322|3128eedf0b16#2",
+      "file": "scripts/test-groq-timeout-circuit-breaker.ts",
+      "code": "TS2322",
+      "message": "Type '() => Promise<{ isPro: true; status: \"active\"; }>' is not assignable to type '(userId: string, existingClient?: any) => Promise<ProAccessStatus>'."
+    },
+    {
+      "key": "scripts/test-groq-timeout-circuit-breaker.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-groq-timeout-circuit-breaker.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-hide-empty-feed-card.ts|TS2739|68bdbc598625#1",
+      "file": "scripts/test-hide-empty-feed-card.ts",
+      "code": "TS2739",
+      "message": "Type '{ id: string; title: string; company: string; location: string; date: string; salary: string; category: string; remote: true; directSource: true; applyUrl: string; }' is missing the following properties from type 'Job': country, type"
+    },
+    {
+      "key": "scripts/test-incremental-ingestion.ts|TS2724|0612424b8cdb#1",
+      "file": "scripts/test-incremental-ingestion.ts",
+      "code": "TS2724",
+      "message": "'\"./board-ingest\"' has no exported member named 'NormalizedJob'. Did you mean 'normalizeAtsJob'?"
+    },
+    {
+      "key": "scripts/test-ingest-heartbeat-wiring.ts|TS2345|118ad4369bff#1",
+      "file": "scripts/test-ingest-heartbeat-wiring.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'RequestLog[]' is not assignable to parameter of type 'string | Error | undefined'."
+    },
+    {
+      "key": "scripts/test-ingest-heartbeat-wiring.ts|TS2345|118ad4369bff#2",
+      "file": "scripts/test-ingest-heartbeat-wiring.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'RequestLog[]' is not assignable to parameter of type 'string | Error | undefined'."
+    },
+    {
+      "key": "scripts/test-ingest-heartbeat-wiring.ts|TS2345|56372af94948#1",
+      "file": "scripts/test-ingest-heartbeat-wiring.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string[]' is not assignable to parameter of type 'string | Error | undefined'."
+    },
+    {
+      "key": "scripts/test-ingest-regressions.ts|TS2353|4e884073e62c#1",
+      "file": "scripts/test-ingest-regressions.ts",
+      "code": "TS2353",
+      "message": "Object literal may only specify known properties, and 'totalFailed' does not exist in type 'Pick<IngestionRunSummary, \"writeErrorBudgetExceeded\">'."
+    },
+    {
+      "key": "scripts/test-jobs-detail-polish.ts|TS2739|2daf42941914#1",
+      "file": "scripts/test-jobs-detail-polish.ts",
+      "code": "TS2739",
+      "message": "Type '{ id: string; title: string; company: string; location: string; category: string; country: string; date: string; salary: string; remote: true; type: string; }' is missing the following properties from type 'LiveJob': directSource, applyUrl"
+    },
+    {
+      "key": "scripts/test-jobs-detail-polish.ts|TS2739|2daf42941914#2",
+      "file": "scripts/test-jobs-detail-polish.ts",
+      "code": "TS2739",
+      "message": "Type '{ id: string; title: string; company: string; location: string; category: string; country: string; date: string; salary: string; remote: true; type: string; }' is missing the following properties from type 'LiveJob': directSource, applyUrl"
+    },
+    {
+      "key": "scripts/test-jobs-detail-polish.ts|TS2739|2daf42941914#3",
+      "file": "scripts/test-jobs-detail-polish.ts",
+      "code": "TS2739",
+      "message": "Type '{ id: string; title: string; company: string; location: string; category: string; country: string; date: string; salary: string; remote: true; type: string; }' is missing the following properties from type 'LiveJob': directSource, applyUrl"
+    },
+    {
+      "key": "scripts/test-jobs-detail-polish.ts|TS2739|2daf42941914#4",
+      "file": "scripts/test-jobs-detail-polish.ts",
+      "code": "TS2739",
+      "message": "Type '{ id: string; title: string; company: string; location: string; category: string; country: string; date: string; salary: string; remote: true; type: string; }' is missing the following properties from type 'LiveJob': directSource, applyUrl"
+    },
+    {
+      "key": "scripts/test-jobs-detail-polish.ts|TS2739|4129591bdbf3#1",
+      "file": "scripts/test-jobs-detail-polish.ts",
+      "code": "TS2739",
+      "message": "Type '{ id: string; title: string; company: string; location: string; category: string; country: string; date: string; salary: string; remote: false; type: string; }' is missing the following properties from type 'LiveJob': directSource, applyUrl"
+    },
+    {
+      "key": "scripts/test-jobs-pro-descriptions.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-jobs-pro-descriptions.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-jobs-service-degraded.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-jobs-service-degraded.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-launch-scope-controls.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-launch-scope-controls.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-lock-scraper-metadata.ts|TS2339|317cbcb1f479#1",
+      "file": "scripts/test-lock-scraper-metadata.ts",
+      "code": "TS2339",
+      "message": "Property 'code' does not exist on type 'never'."
+    },
+    {
+      "key": "scripts/test-multiword-search.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/test-multiword-search.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/test-onboarding-persistence.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-onboarding-persistence.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-migration.ts|TS2571|531ed59307c2#1",
+      "file": "scripts/test-onboarding-resume-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-migration.ts|TS2571|531ed59307c2#2",
+      "file": "scripts/test-onboarding-resume-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-migration.ts|TS2571|531ed59307c2#3",
+      "file": "scripts/test-onboarding-resume-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-migration.ts|TS2571|531ed59307c2#4",
+      "file": "scripts/test-onboarding-resume-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-migration.ts|TS2571|531ed59307c2#5",
+      "file": "scripts/test-onboarding-resume-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-migration.ts|TS2571|531ed59307c2#6",
+      "file": "scripts/test-onboarding-resume-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-migration.ts|TS2571|531ed59307c2#7",
+      "file": "scripts/test-onboarding-resume-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-migration.ts|TS2571|531ed59307c2#8",
+      "file": "scripts/test-onboarding-resume-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-profiles-migration.ts|TS2571|531ed59307c2#1",
+      "file": "scripts/test-onboarding-resume-profiles-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-profiles-migration.ts|TS2571|531ed59307c2#2",
+      "file": "scripts/test-onboarding-resume-profiles-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-profiles-migration.ts|TS2571|531ed59307c2#3",
+      "file": "scripts/test-onboarding-resume-profiles-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-profiles-migration.ts|TS2571|531ed59307c2#4",
+      "file": "scripts/test-onboarding-resume-profiles-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-profiles-migration.ts|TS2571|531ed59307c2#5",
+      "file": "scripts/test-onboarding-resume-profiles-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-profiles-migration.ts|TS2571|531ed59307c2#6",
+      "file": "scripts/test-onboarding-resume-profiles-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-onboarding-resume-profiles-migration.ts|TS2571|531ed59307c2#7",
+      "file": "scripts/test-onboarding-resume-profiles-migration.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-pro-unlock-errors.ts|TS2339|c417ae3d2751#1",
+      "file": "scripts/test-pro-unlock-errors.ts",
+      "code": "TS2339",
+      "message": "Property 'includes' does not exist on type 'never'."
+    },
+    {
+      "key": "scripts/test-pro-unlock-errors.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-pro-unlock-errors.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-production-fixes.ts|TS2322|1494d9720fa5#1",
+      "file": "scripts/test-production-fixes.ts",
+      "code": "TS2322",
+      "message": "Type '\"new\"' is not assignable to type 'boolean | \"shell\" | undefined'."
+    },
+    {
+      "key": "scripts/test-production-fixes.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-production-fixes.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-prompt2-security-fixes.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-prompt2-security-fixes.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-quota-consume-razorpay.ts|TS2345|1027e439541c#1",
+      "file": "scripts/test-quota-consume-razorpay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: () => Promise<{ data: { user: { id: string; email: string; }; }; error: null; }>; }; from: () => any; }; getServerEntitlement: (userId: string) => Promise<{ isPro: boolean; ... 4 more ...; periodEnd: string; }>; consumeSet: (userId: string, kind: QuotaKind, idempotencyKey...' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-quota-consume-razorpay.ts|TS2345|2b77827629f3#1",
+      "file": "scripts/test-quota-consume-razorpay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ consumeSet: () => Promise<{ success: boolean; code: \"DAILY_LIMIT_REACHED\"; error: string; }>; getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { ...; }; error: null; } | { ...; }>; }; from: (table?: string) => any; }; getServerEntitlement: (userId: string) => Promise<...>; refundSet: (...' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-quota-consume-razorpay.ts|TS2345|41316aab37a2#1",
+      "file": "scripts/test-quota-consume-razorpay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { user: { id: string; email: string; }; }; error: null; } | { data: { user: null; }; error: Error; }>; }; from: (table?: string) => any; }; getServerEntitlement: (userId: string) => Promise<...>; consumeSet: (userId: string, kind: QuotaK...' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-quota-consume-razorpay.ts|TS2345|41316aab37a2#2",
+      "file": "scripts/test-quota-consume-razorpay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { user: { id: string; email: string; }; }; error: null; } | { data: { user: null; }; error: Error; }>; }; from: (table?: string) => any; }; getServerEntitlement: (userId: string) => Promise<...>; consumeSet: (userId: string, kind: QuotaK...' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-quota-consume-razorpay.ts|TS2345|4293081c9995#1",
+      "file": "scripts/test-quota-consume-razorpay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ consumeSet: (userId: string, kind: QuotaKind, idempotencyKey: string) => Promise<{ success: boolean; source: \"addon\"; alreadyConsumed: boolean; }>; getSupabaseAdmin: () => { ...; }; getServerEntitlement: (userId: string) => Promise<...>; refundSet: (userId: string, idempotencyKey: string) => Promise<...>; callGroq...' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-quota-consume-razorpay.ts|TS2345|6fe5bc63681d#1",
+      "file": "scripts/test-quota-consume-razorpay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ callGroq: () => Promise<never>; getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { user: { id: string; email: string; }; }; error: null; } | { data: { user: null; }; error: Error; }>; }; from: (table?: string) => any; }; getServerEntitlement: (userId: string) => Promise<...>; consumeSe...' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-quota-consume-razorpay.ts|TS2345|9b02a4f6b00b#1",
+      "file": "scripts/test-quota-consume-razorpay.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ consumeSet: () => Promise<{ success: boolean; code: \"QUOTA_EXHAUSTED\"; error: string; }>; getSupabaseAdmin: () => { auth: { getUser: (token: string) => Promise<{ data: { user: { ...; }; }; error: null; } | { ...; }>; }; from: (table?: string) => any; }; getServerEntitlement: (userId: string) => Promise<...>; refun...' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-quota-consume-razorpay.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-quota-consume-razorpay.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-radar-drawer-retry-error.ts|TS2339|536eea817af4#1",
+      "file": "scripts/test-radar-drawer-retry-error.ts",
+      "code": "TS2339",
+      "message": "Property 'expression' does not exist on type 'Statement'."
+    },
+    {
+      "key": "scripts/test-rate-limits.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-rate-limits.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-razorpay-mode-isolation.ts|TS2322|30c3058316d4#1",
+      "file": "scripts/test-razorpay-mode-isolation.ts",
+      "code": "TS2322",
+      "message": "Type '{ host: string; \"x-forwarded-host\"?: undefined; authorization: string; \"content-type\": string; } | { \"x-forwarded-host\": string; host: string; authorization: string; \"content-type\": string; }' is not assignable to type 'HeadersInit | undefined'."
+    },
+    {
+      "key": "scripts/test-razorpay-mode-isolation.ts|TS2322|d6daeed5c9b5#1",
+      "file": "scripts/test-razorpay-mode-isolation.ts",
+      "code": "TS2322",
+      "message": "Type '{ host: string; \"x-forwarded-host\"?: undefined; authorization: string; \"content-type\": string; } | { \"x-forwarded-host\": string; host: string; authorization: string; \"content-type\": string; } | { \"x-forwarded-host\": string; host?: undefined; authorization: string; \"content-type\": string; }' is not assignable to type 'HeadersInit | undefined'."
+    },
+    {
+      "key": "scripts/test-request-id.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-request-id.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-request-id.ts|TS7006|4d130c081fd6#1",
+      "file": "scripts/test-request-id.ts",
+      "code": "TS7006",
+      "message": "Parameter 'k' implicitly has an 'any' type."
+    },
+    {
+      "key": "scripts/test-request-size-limits.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-request-size-limits.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-resumes-direct-write-block.ts|TS2571|531ed59307c2#1",
+      "file": "scripts/test-resumes-direct-write-block.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-resumes-direct-write-block.ts|TS2571|531ed59307c2#2",
+      "file": "scripts/test-resumes-direct-write-block.ts",
+      "code": "TS2571",
+      "message": "Object is of type 'unknown'."
+    },
+    {
+      "key": "scripts/test-search-ratelimit.ts|TS7053|48a49be24393#1",
+      "file": "scripts/test-search-ratelimit.ts",
+      "code": "TS7053",
+      "message": "Element implicitly has an 'any' type because expression of type '\"Retry-After\"' can't be used to index type 'Record<string, string> | { \"Content-Type\": string; }'."
+    },
+    {
+      "key": "scripts/test-search-track-rate-limits.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-search-track-rate-limits.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-senior-scoring.ts|TS7006|f4762d259d47#1",
+      "file": "scripts/test-senior-scoring.ts",
+      "code": "TS7006",
+      "message": "Parameter 't' implicitly has an 'any' type."
+    },
+    {
+      "key": "scripts/test-seo-structured-data.ts|TS2769|cb0d8e042cc4#1",
+      "file": "scripts/test-seo-structured-data.ts",
+      "code": "TS2769",
+      "message": "No overload matches this call."
+    },
+    {
+      "key": "scripts/test-shared-rate-limit-fail-closed.ts|TS2345|8523a4f34574#1",
+      "file": "scripts/test-shared-rate-limit-fail-closed.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: () => Promise<{ data: { user: { id: string; email: string; user_metadata: {}; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; consumeSet: () => Promise<...>; isUserApproved: () => Promise<....' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-shared-rate-limit-fail-closed.ts|TS2345|8523a4f34574#2",
+      "file": "scripts/test-shared-rate-limit-fail-closed.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: () => Promise<{ data: { user: { id: string; email: string; user_metadata: {}; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; consumeSet: () => Promise<...>; isUserApproved: () => Promise<....' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-shared-rate-limit-fail-closed.ts|TS2345|8523a4f34574#3",
+      "file": "scripts/test-shared-rate-limit-fail-closed.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: () => Promise<{ data: { user: { id: string; email: string; user_metadata: {}; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; consumeSet: () => Promise<...>; isUserApproved: () => Promise<....' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-shared-rate-limit-fail-closed.ts|TS2345|8523a4f34574#4",
+      "file": "scripts/test-shared-rate-limit-fail-closed.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ getSupabaseAdmin: () => { auth: { getUser: () => Promise<{ data: { user: { id: string; email: string; user_metadata: {}; }; }; error: null; }>; }; from: (table: string) => any; }; getServerEntitlement: () => Promise<...>; callGroq: () => Promise<...>; consumeSet: () => Promise<...>; isUserApproved: () => Promise<....' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-shared-rate-limit-fail-closed.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-shared-rate-limit-fail-closed.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-stats-and-invite-gate.ts|TS2345|592980476faa#1",
+      "file": "scripts/test-stats-and-invite-gate.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ checkSharedRateLimit: () => Promise<{ allowed: boolean; remaining: number; resetMs: number; }>; consumeSet: () => Promise<{ success: boolean; allowed: boolean; remaining: number; }>; callGroq: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-stats-and-invite-gate.ts|TS2345|592980476faa#2",
+      "file": "scripts/test-stats-and-invite-gate.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ checkSharedRateLimit: () => Promise<{ allowed: boolean; remaining: number; resetMs: number; }>; consumeSet: () => Promise<{ success: boolean; allowed: boolean; remaining: number; }>; callGroq: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-stats-and-invite-gate.ts|TS2345|592980476faa#3",
+      "file": "scripts/test-stats-and-invite-gate.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ checkSharedRateLimit: () => Promise<{ allowed: boolean; remaining: number; resetMs: number; }>; consumeSet: () => Promise<{ success: boolean; allowed: boolean; remaining: number; }>; callGroq: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-stats-and-invite-gate.ts|TS2345|592980476faa#4",
+      "file": "scripts/test-stats-and-invite-gate.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ checkSharedRateLimit: () => Promise<{ allowed: boolean; remaining: number; resetMs: number; }>; consumeSet: () => Promise<{ success: boolean; allowed: boolean; remaining: number; }>; callGroq: () => Promise<...>; }' is not assignable to parameter of type 'AiServiceDeps'."
+    },
+    {
+      "key": "scripts/test-stats-and-invite-gate.ts|TS2353|186bf28fb36e#1",
+      "file": "scripts/test-stats-and-invite-gate.ts",
+      "code": "TS2353",
+      "message": "Object literal may only specify known properties, and 'jobId' does not exist in type 'InterviewPackDeps'."
+    },
+    {
+      "key": "scripts/test-stats-and-invite-gate.ts|TS2353|6954f296bd8e#1",
+      "file": "scripts/test-stats-and-invite-gate.ts",
+      "code": "TS2353",
+      "message": "Object literal may only specify known properties, and 'jobId' does not exist in type 'SkillWhatIfDeps'."
+    },
+    {
+      "key": "scripts/test-stats-and-invite-gate.ts|TS2353|97d6a3babc28#1",
+      "file": "scripts/test-stats-and-invite-gate.ts",
+      "code": "TS2353",
+      "message": "Object literal may only specify known properties, and 'candidate' does not exist in type 'CandidateProfile'."
+    },
+    {
+      "key": "scripts/test-stats-and-invite-gate.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-stats-and-invite-gate.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-task1-top10-complete.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/test-task1-top10-complete.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/test-task1-top10-complete.ts|TS2345|faf8fca4c9f4#1",
+      "file": "scripts/test-task1-top10-complete.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ headline: string; skills: string[]; location: string; experience: { role: string; startDate: string; endDate: string; }[]; }' is not assignable to parameter of type 'CandidateProfile'."
+    },
+    {
+      "key": "scripts/test-task1-top10-complete.ts|TS2345|faf8fca4c9f4#2",
+      "file": "scripts/test-task1-top10-complete.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ headline: string; skills: string[]; location: string; experience: { role: string; startDate: string; endDate: string; }[]; }' is not assignable to parameter of type 'CandidateProfile'."
+    },
+    {
+      "key": "scripts/test-ticker-paging-and-strip.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-ticker-paging-and-strip.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-top10-ranking.ts|TS2345|4cca04532952#1",
+      "file": "scripts/test-top10-ranking.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ name: string; headline: string; summary: string; location: string; confirmedAt: string; skills: string[]; experience: { company: string; role: string; startDate: string; endDate: string; }[]; }' is not assignable to parameter of type 'CandidateProfile'."
+    },
+    {
+      "key": "scripts/test-top10-ranking.ts|TS2345|4cca04532952#2",
+      "file": "scripts/test-top10-ranking.ts",
+      "code": "TS2345",
+      "message": "Argument of type '{ name: string; headline: string; summary: string; location: string; confirmedAt: string; skills: string[]; experience: { company: string; role: string; startDate: string; endDate: string; }[]; }' is not assignable to parameter of type 'CandidateProfile'."
+    },
+    {
+      "key": "scripts/test-top10-ranking.ts|TS2345|560c0b25c46b#1",
+      "file": "scripts/test-top10-ranking.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | undefined' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/test-top10-why-match.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-top10-why-match.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-top10-why-match.ts|TS2740|bc2aa93b88a8#1",
+      "file": "scripts/test-top10-why-match.ts",
+      "code": "TS2740",
+      "message": "Type '{ confirmedAt: string; headline: string; skills: string[]; experience: never[]; }' is missing the following properties from type 'CandidateProfile': name, email, phone, summary, and 3 more."
+    },
+    {
+      "key": "scripts/test-tracing-enablement.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-tracing-enablement.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-tracing-enablement.ts|TS2540|bb906c9bfa2b#2",
+      "file": "scripts/test-tracing-enablement.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-tracker-isolation.ts|TS18047|49a6699da372#1",
+      "file": "scripts/test-tracker-isolation.ts",
+      "code": "TS18047",
+      "message": "'userAKey' is possibly 'null'."
+    },
+    {
+      "key": "scripts/test-tracker-isolation.ts|TS18047|49a6699da372#2",
+      "file": "scripts/test-tracker-isolation.ts",
+      "code": "TS18047",
+      "message": "'userAKey' is possibly 'null'."
+    },
+    {
+      "key": "scripts/test-tracker-isolation.ts|TS2345|dbe5713fd1bc#1",
+      "file": "scripts/test-tracker-isolation.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | null' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/test-tracker-isolation.ts|TS2345|dbe5713fd1bc#2",
+      "file": "scripts/test-tracker-isolation.ts",
+      "code": "TS2345",
+      "message": "Argument of type 'string | null' is not assignable to parameter of type 'string'."
+    },
+    {
+      "key": "scripts/test-tracker-isolation.ts|TS2367|e784383fd451#1",
+      "file": "scripts/test-tracker-isolation.ts",
+      "code": "TS2367",
+      "message": "This comparison appears to be unintentional because the types '\"00000000-0000-4000-a000-000000000001\"' and '\"00000000-0000-4000-b000-000000000002\"' have no overlap."
+    },
+    {
+      "key": "scripts/test-upstream-streaming-core.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-upstream-streaming-core.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    },
+    {
+      "key": "scripts/test-url-state-assertions.ts|TS2322|1494d9720fa5#1",
+      "file": "scripts/test-url-state-assertions.ts",
+      "code": "TS2322",
+      "message": "Type '\"new\"' is not assignable to type 'boolean | \"shell\" | undefined'."
+    },
+    {
+      "key": "scripts/test-web-vitals-analytics.ts|TS2540|bb906c9bfa2b#1",
+      "file": "scripts/test-web-vitals-analytics.ts",
+      "code": "TS2540",
+      "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
+    }
+  ]
+}

@@ -1,17 +1,383 @@
 {
+  "description": "Per-file, per-rule ESLint warning counts for main. The lint gate (scripts/run-lint.cjs) fails only on warnings that exceed these counts, so a branch pays for the warnings it adds, not for the repo's existing debt. Regenerate deliberately, on main, with scripts/lint-baseline.cjs.",
   "maxWarnings": 305,
-  "description": "ESLint warning baseline for existing codebase. Any new violations exceed this cap and fail the build.",
   "warningCountsByRule": {
-    "@typescript-eslint/no-unused-vars": 183,
-    "jsx-a11y/label-has-associated-control": 68,
-    "jsx-a11y/no-static-element-interactions": 16,
+    "@typescript-eslint/no-unused-vars": 182,
+    "react-hooks/exhaustive-deps": 14,
+    "react/no-unescaped-entities": 7,
+    "jsx-a11y/no-noninteractive-element-to-interactive-role": 2,
+    "jsx-a11y/label-has-associated-control": 53,
     "jsx-a11y/click-events-have-key-events": 14,
-    "react-hooks/exhaustive-deps": 12,
-    "@next/next/no-img-element": 5,
-    "react/no-unescaped-entities": 2,
-    "jsx-a11y/no-noninteractive-tabindex": 2,
-    "jsx-a11y/no-noninteractive-element-to-interactive-role": 1,
+    "jsx-a11y/no-static-element-interactions": 16,
+    "@next/next/no-img-element": 6,
+    "jsx-a11y/no-noninteractive-tabindex": 1,
+    "jsx-a11y/anchor-is-valid": 7,
     "jsx-a11y/no-autofocus": 1,
-    "jsx-a11y/heading-has-content": 1
+    "jsx-a11y/heading-has-content": 1,
+    "@typescript-eslint/no-var-requires": 1
+  },
+  "warningCountsByFileRule": {
+    "src/app/api/billing/razorpay/order/route.ts": {
+      "@typescript-eslint/no-unused-vars": 2
+    },
+    "src/app/api/jobs/pro/route.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/app/api/jobs/recommended/route.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/app/api/jobs/search/__tests__/contradictoryLevelExperienceRoute.test.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/app/api/jobs/search/__tests__/diagHeaderBehaviour.test.ts": {
+      "@typescript-eslint/no-unused-vars": 3
+    },
+    "src/app/api/jobs/search/__tests__/guestTimeoutFallback.test.ts": {
+      "@typescript-eslint/no-unused-vars": 2
+    },
+    "src/app/api/jobs/search/__tests__/skipVerifiedFirstRoute.test.ts": {
+      "@typescript-eslint/no-unused-vars": 2
+    },
+    "src/app/api/jobs/search/__tests__/smarterSearchRelated.test.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/app/api/radar/__tests__/placeholder.test.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/app/auth/callback/__tests__/page.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/app/jobs/__tests__/allFiltersPage.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 3
+    },
+    "src/app/jobs/__tests__/feedBlankWindow.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/app/jobs/__tests__/feedStallWatchdog.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/app/jobs/__tests__/jobsMaskedKeepsId.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/app/jobs/__tests__/paidPageDowngradeGuard.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/app/jobs/__tests__/poolIdentitySeam.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 3
+    },
+    "src/app/jobs/__tests__/similarJobsLogoPolicy.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/app/jobs/__tests__/yearsAdapterIdentity.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/app/jobs/__tests__/yearsEpochIsolated.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 2
+    },
+    "src/app/jobs/page.tsx": {
+      "@typescript-eslint/no-unused-vars": 3,
+      "react-hooks/exhaustive-deps": 3
+    },
+    "src/app/pricing/page.tsx": {
+      "react/no-unescaped-entities": 1
+    },
+    "src/app/profile/page.tsx": {
+      "@typescript-eslint/no-unused-vars": 1,
+      "jsx-a11y/no-noninteractive-element-to-interactive-role": 1
+    },
+    "src/app/remote/page.tsx": {
+      "@typescript-eslint/no-unused-vars": 3
+    },
+    "src/app/resume/page.tsx": {
+      "@typescript-eslint/no-unused-vars": 5
+    },
+    "src/app/settings/page.tsx": {
+      "@typescript-eslint/no-unused-vars": 8,
+      "jsx-a11y/label-has-associated-control": 4
+    },
+    "src/app/tracker/page.tsx": {
+      "@typescript-eslint/no-unused-vars": 5,
+      "jsx-a11y/click-events-have-key-events": 1,
+      "jsx-a11y/no-static-element-interactions": 1,
+      "react/no-unescaped-entities": 2,
+      "jsx-a11y/label-has-associated-control": 8
+    },
+    "src/components/CategoryPillBar.tsx": {
+      "@typescript-eslint/no-unused-vars": 2
+    },
+    "src/components/Chip.tsx": {
+      "jsx-a11y/click-events-have-key-events": 1,
+      "jsx-a11y/no-static-element-interactions": 1
+    },
+    "src/components/CompanyLogo.tsx": {
+      "@next/next/no-img-element": 1
+    },
+    "src/components/CookieNotice.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/FilterSlideOver.tsx": {
+      "jsx-a11y/label-has-associated-control": 4
+    },
+    "src/components/Footer.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/JobPreview.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/JobRadarGlobe.tsx": {
+      "@typescript-eslint/no-unused-vars": 2,
+      "react-hooks/exhaustive-deps": 2,
+      "jsx-a11y/click-events-have-key-events": 4,
+      "jsx-a11y/no-static-element-interactions": 4,
+      "react/no-unescaped-entities": 1
+    },
+    "src/components/LandingGlobeFeatureSection.tsx": {
+      "@typescript-eslint/no-unused-vars": 1,
+      "jsx-a11y/no-static-element-interactions": 1,
+      "jsx-a11y/no-noninteractive-tabindex": 1
+    },
+    "src/components/LandingJobsTickerStrip.tsx": {
+      "@typescript-eslint/no-unused-vars": 3,
+      "@next/next/no-img-element": 1
+    },
+    "src/components/LandingTopArtifact.tsx": {
+      "@next/next/no-img-element": 2
+    },
+    "src/components/PaywallModal.tsx": {
+      "jsx-a11y/click-events-have-key-events": 4,
+      "jsx-a11y/no-static-element-interactions": 4,
+      "react/no-unescaped-entities": 1
+    },
+    "src/components/RadarFlatMap.tsx": {
+      "@next/next/no-img-element": 1
+    },
+    "src/components/__tests__/compactFooter.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/analytics/__tests__/postHogProvider.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/billing/PricingOffer.tsx": {
+      "@typescript-eslint/no-unused-vars": 5
+    },
+    "src/components/billing/__tests__/prepaidRecovery.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/dashboard/FreeDashboardTopTenPreview.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/dashboard/TopTenCompatibleJobs.tsx": {
+      "@typescript-eslint/no-unused-vars": 8
+    },
+    "src/components/dashboard/__tests__/topTenLogoPolicy.test.tsx": {
+      "jsx-a11y/anchor-is-valid": 1
+    },
+    "src/components/dashboard/__tests__/topTenPlanProvenance.test.tsx": {
+      "jsx-a11y/anchor-is-valid": 1
+    },
+    "src/components/dashboard/__tests__/topTenRealChildren.test.tsx": {
+      "jsx-a11y/anchor-is-valid": 1
+    },
+    "src/components/jobs/AllFiltersDrawer.tsx": {
+      "@typescript-eslint/no-unused-vars": 3,
+      "react-hooks/exhaustive-deps": 3
+    },
+    "src/components/jobs/FirstJobsWelcome.tsx": {
+      "jsx-a11y/label-has-associated-control": 1
+    },
+    "src/components/jobs/JobCardMenu.tsx": {
+      "jsx-a11y/no-static-element-interactions": 1
+    },
+    "src/components/jobs/JobDetailView.tsx": {
+      "@typescript-eslint/no-unused-vars": 5
+    },
+    "src/components/jobs/JobFilterBar.tsx": {
+      "@typescript-eslint/no-unused-vars": 9,
+      "jsx-a11y/label-has-associated-control": 1
+    },
+    "src/components/jobs/JobFunctionPicker.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/jobs/MobileFilterSheet.tsx": {
+      "@typescript-eslint/no-unused-vars": 6,
+      "jsx-a11y/label-has-associated-control": 10
+    },
+    "src/components/jobs/PreferencesSheet.tsx": {
+      "@typescript-eslint/no-unused-vars": 2,
+      "react/no-unescaped-entities": 2
+    },
+    "src/components/jobs/__tests__/PreferencesSheet.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/jobs/__tests__/applyDestinationLabels.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/jobs/__tests__/detailBreakdownSource.test.tsx": {
+      "jsx-a11y/anchor-is-valid": 1
+    },
+    "src/components/jobs/__tests__/jobDetailDesktopLayout.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1,
+      "jsx-a11y/anchor-is-valid": 1
+    },
+    "src/components/jobs/__tests__/jobDetailPostedAge.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/jobs/__tests__/locationSignedIn.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/jobs/__tests__/mobileCardScore.test.tsx": {
+      "jsx-a11y/anchor-is-valid": 1
+    },
+    "src/components/jobs/__tests__/mobileReferenceLayout.test.tsx": {
+      "jsx-a11y/no-noninteractive-element-to-interactive-role": 1
+    },
+    "src/components/jobs/__tests__/similarJobsLogoCard.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1,
+      "jsx-a11y/anchor-is-valid": 1
+    },
+    "src/components/jobs/__tests__/workModelDedup.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/matcher/FitDiagnosticsModal.tsx": {
+      "@typescript-eslint/no-unused-vars": 5,
+      "jsx-a11y/click-events-have-key-events": 1,
+      "jsx-a11y/no-static-element-interactions": 1
+    },
+    "src/components/matcher/MatchScoreBadge.tsx": {
+      "@typescript-eslint/no-unused-vars": 2,
+      "react-hooks/exhaustive-deps": 1
+    },
+    "src/components/onboarding/OnboardingStep1.tsx": {
+      "jsx-a11y/label-has-associated-control": 3
+    },
+    "src/components/onboarding/__tests__/touchNoAutofocus.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/profile/ProfileDrawers.tsx": {
+      "jsx-a11y/label-has-associated-control": 10
+    },
+    "src/components/resume/CoverLetterModal.tsx": {
+      "@typescript-eslint/no-unused-vars": 1,
+      "react-hooks/exhaustive-deps": 1,
+      "jsx-a11y/click-events-have-key-events": 1,
+      "jsx-a11y/no-static-element-interactions": 1
+    },
+    "src/components/resume/ResumeUploadAndConfirm.tsx": {
+      "@typescript-eslint/no-unused-vars": 3,
+      "jsx-a11y/click-events-have-key-events": 1,
+      "jsx-a11y/no-static-element-interactions": 1,
+      "jsx-a11y/label-has-associated-control": 12
+    },
+    "src/components/resume/TailorResumeModal.tsx": {
+      "@typescript-eslint/no-unused-vars": 2,
+      "jsx-a11y/click-events-have-key-events": 1,
+      "jsx-a11y/no-static-element-interactions": 1
+    },
+    "src/components/resume/__tests__/directResumeFlow.test.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/shell/AppTopBar.tsx": {
+      "jsx-a11y/no-autofocus": 1
+    },
+    "src/components/shell/LoggedInAppShell.tsx": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/components/ui/auth-ui.tsx": {
+      "react-hooks/exhaustive-deps": 1,
+      "@next/next/no-img-element": 1
+    },
+    "src/components/ui/card.tsx": {
+      "jsx-a11y/heading-has-content": 1
+    },
+    "src/components/ui/testimonials-columns-1.tsx": {
+      "react-hooks/exhaustive-deps": 1
+    },
+    "src/components/ui/typewriter-text.tsx": {
+      "react-hooks/exhaustive-deps": 1
+    },
+    "src/components/ui/wireframe-dotted-globe.tsx": {
+      "@typescript-eslint/no-unused-vars": 2
+    },
+    "src/lib/__tests__/billingCheckoutJsdom.test.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/__tests__/nPlusOneGuard.test.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/__tests__/netlifyTwinRateLimit.test.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/__tests__/paymentOrderPaymentId.test.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/__tests__/razorpaySubscriptionRoute.test.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/__tests__/resumeZipTestUtil.ts": {
+      "@typescript-eslint/no-var-requires": 1
+    },
+    "src/lib/__tests__/reviewMultiplan.test.ts": {
+      "@typescript-eslint/no-unused-vars": 6
+    },
+    "src/lib/__tests__/row82AlertEvaluator.test.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/ai/groq.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/ai/security.ts": {
+      "@typescript-eslint/no-unused-vars": 4
+    },
+    "src/lib/ai/serviceHandler.ts": {
+      "@typescript-eslint/no-unused-vars": 2
+    },
+    "src/lib/billing/consume.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/billing/quota.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/cron/digestStorage.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/early-access/gmail.ts": {
+      "@typescript-eslint/no-unused-vars": 3
+    },
+    "src/lib/events/failedEvents.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/jobs/__tests__/categorySpecAgreement.test.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/jobs/__tests__/displayScoreMultiLevel.test.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/jobs/__tests__/experienceLevels.test.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/jobs/eligibility.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/jobs/service.ts": {
+      "@typescript-eslint/no-unused-vars": 2
+    },
+    "src/lib/jobs/useRequiredYearsCapability.ts": {
+      "react-hooks/exhaustive-deps": 1
+    },
+    "src/lib/matcher/displayScore.ts": {
+      "@typescript-eslint/no-unused-vars": 1
+    },
+    "src/lib/resume/storage.ts": {
+      "@typescript-eslint/no-unused-vars": 5
+    },
+    "src/lib/resume/tailor.ts": {
+      "@typescript-eslint/no-unused-vars": 2
+    },
+    "src/lib/salary/parser.ts": {
+      "@typescript-eslint/no-unused-vars": 2
+    },
+    "src/lib/tracker/storage.ts": {
+      "@typescript-eslint/no-unused-vars": 7
+    }
   }
 }

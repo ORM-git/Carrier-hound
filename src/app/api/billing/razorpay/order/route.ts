@@ -14,7 +14,7 @@ import { validatePromoForOrder } from "@/lib/billing/promoCodes";
 import { getOwnedPlan, planRefusal } from "@/lib/billing/planEligibility";
 import type { PlanCode } from "@/lib/billing/quota";
 
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 
 import { createLogger } from "@/lib/observability/logger";
 

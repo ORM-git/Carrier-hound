@@ -1,10 +1,17 @@
 /** Scheduled source-health gate: service-role read of recent ingest_runs.
- * Exit 1 on degraded evidence, 2 on missing/unavailable evidence; never 0
- * silently. Alert delivery/paging is intentionally outside this script. */
+ * Exit 1 on degraded evidence, 2 on missing/unavailable evidence; never 0 silently. Alert delivery/paging is
+ * intentionally outside this script.
+ *
+ * 2026-12-12: an amber "incomplete" verdict (cycles that did not finish, no shard that failed) used to fall into
+ * the catch-all `status !== "healthy"` branch below, attempt an unavailable alert and exit 2, so the cron job went
+ * red while the classifier was saying nothing had failed. The exit code is now decided by decideSourceHealthGate,
+ * which is unit-tested for exactly that combination: incomplete with judged freshness exits 0 and attempts no alert.
+ */
 import { createClient } from "@supabase/supabase-js";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
-import { evaluateSourceFreshness, evaluateSourceHealth } from "../src/lib/observability/sourceHealth";
+import { evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
+import { decideSourceHealthGate } from "../src/lib/observability/sourceHealthGate";
 
 const MAX_FAILURES_IN_WINDOW = 1;
 const STALE_AFTER_HOURS = Number(process.env.SOURCE_HEALTH_STALE_HOURS) || 12; // GitHub delivers only 2-3 of the 6 daily 4h ingest slots; healthy gaps reached 11.3h (week of 2026-11-15), so 8h false-alarmed.
@@ -15,9 +22,17 @@ const EXPECTED_SOURCES = (process.env.SOURCE_HEALTH_EXPECTED_SOURCES || "")
   .map((s) => s.trim())
   .filter(Boolean);
 const SOURCE_STALE_AFTER_HOURS = Number(process.env.SOURCE_HEALTH_SOURCE_STALE_HOURS) || 24;
+// Row 46 / 12 Dec: the stale-success rule above answers "how old is the newest success right now", and this gate runs
+// once a day, so it can only sample a gap rather than see it - a 23h outage that opens at 05:00 and closes at 04:00
+// reads healthy at 04:30. The largest completed-cycle gap in the window is the same single query and catches exactly
+// that. 8h is set from the observed distribution, not from the intended cadence: success-to-success over 4-12 Dec had
+// a 1.33h median, and four of those eight days carried a gap over 11h (worst 22.9h), so anything near the median would
+// fire constantly and anything above 12h would miss the outages that actually happened. */
+const MAX_SUCCESS_GAP_HOURS = Number(process.env.SOURCE_HEALTH_MAX_GAP_HOURS) || 8;
 
 // Row 46: the failing run also emails the owner (SOURCE_HEALTH_ALERT_EMAIL, else EARLY_ACCESS_NOTIFY_EMAIL) through the
-// existing Apps Script mail route. Exit codes are unchanged. Not configured = a notice, never a crash.
+// existing Apps Script mail route. Exit codes are unchanged. Not configured = a notice, never a crash. This step
+// passes neither variable, so on this workflow the call is an attempt that ends in a notice, not a delivered email.
 async function emailAlert(kind: SourceHealthAlertKind, summary: string): Promise<void> {
   const runUrl = process.env.GITHUB_SERVER_URL && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
     ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
@@ -49,39 +64,23 @@ async function main() {
     { expectedSources: EXPECTED_SOURCES, sourceStaleAfterHours: SOURCE_STALE_AFTER_HOURS },
     nowIso
   );
-  console.log(JSON.stringify({ ...result, freshness }));
-  if (result.status === "degraded") {
-    console.error(`[SOURCE-HEALTH-ALERT] ${result.reason}`);
-    await emailAlert("degraded", String(result.reason ?? "degraded"));
-    process.exit(1);
-  }
-  if (freshness.status === "degraded") {
-    const parts = [
-      freshness.staleSources.length ? `stale: ${freshness.staleSources.map((s) => `${s.source} (last success ${s.lastSuccessAt})`).join(", ")}` : "",
-      freshness.neverSeenSources.length ? `never seen: ${freshness.neverSeenSources.join(", ")}` : "",
-    ].filter(Boolean);
-    console.error(`[SOURCE-HEALTH-ALERT] per-source freshness degraded - ${parts.join("; ")}`);
-    await emailAlert("degraded", `per-source freshness degraded - ${parts.join("; ")}`);
-    process.exit(1);
-  }
-  if (result.status !== "healthy") {
-    console.error(`[SOURCE-HEALTH-UNAVAILABLE] ${result.reason || result.status}`);
-    await emailAlert("unavailable", String(result.reason || result.status));
-    process.exit(2);
-  }
-  if (freshness.status === "insufficient_evidence" || freshness.status === "invalid") {
-    console.error(
-      `[SOURCE-HEALTH-UNAVAILABLE] per-source freshness ${freshness.status}` +
-        (freshness.insufficientEvidenceSources.length ? `: ${freshness.insufficientEvidenceSources.join(", ")}` : "")
-    );
-    process.exit(2);
-  }
-  // not_configured keeps the pre-#791 verdict text; configured+healthy names the sources it judged.
-  console.log(
-    freshness.status === "healthy"
-      ? `Source health is healthy; per-source freshness healthy for ${EXPECTED_SOURCES.length} configured source(s).`
-      : "Source health is healthy."
-  );
+  const successGaps = evaluateSuccessGaps(data ?? [], { maxGapHours: MAX_SUCCESS_GAP_HOURS }, nowIso);
+  // The record first: the verdict, its reason, the freshness judgement and the largest gap, in one machine-readable line.
+  console.log(JSON.stringify({ ...result, freshness, successGaps }));
+
+  const decision = decideSourceHealthGate({
+    health: result,
+    freshness,
+    expectedSourceCount: EXPECTED_SOURCES.length,
+    successGaps,
+  });
+  // A gap is not a failure. Cycles that ran out of time with no failed shard are reported as amber and the job
+  // passes; a run of gaps that outlives staleAfterHours has already escalated to degraded, which exits 1 above.
+  if (decision.notice) console.log(`::notice::${decision.notice}`);
+  if (decision.error) console.error(decision.error);
+  if (decision.alert) await emailAlert(decision.alert.kind, decision.alert.summary);
+  if (decision.message) console.log(decision.message);
+  process.exit(decision.exitCode);
 }
 
 main().catch((error) => {

@@ -19,22 +19,23 @@ describe("category title fallback", () => {
     expect(wholeWord("Hoteliers Association Lead", "hotel")).toBe(false);
   });
   it("clause keeps category.eq first and uses imatch with \\y boundaries, no ilike", () => {
-    const c = categoryFallbackOrClause("construction-trades")!;
+    const c = categoryFallbackOrClause("construction-trades", true)!;
     expect(c.startsWith("category.eq.construction-trades,")).toBe(true);
     expect(c).toContain("title.imatch.\\yconstruction\\y");
     expect(c).toContain("title.imatch.\\yelectrician\\y");
     expect(c).not.toContain("ilike");
-    expect(categoryFallbackOrClause("logistics")).toContain("title.imatch.\\ysupply chain\\y");
+    expect(categoryFallbackOrClause("logistics", true)).toContain("title.imatch.\\ysupply chain\\y");
   });
   it("covers the five bridged categories, the six live chips, and the group slugs a chip expands into", () => {
     expect(Object.keys(CATEGORY_TITLE_FALLBACK_TERMS).sort()).toEqual([
-      "analytics", "android", "appsec", "bi", "business-intelligence", "construction-trades", "content-marketing",
-      "data", "data-science", "design", "driving", "education", "finance", "flutter", "growth", "growth-marketing",
-      "hospitality", "hr", "hr-talent", "infosec", "ios", "logistics", "marketing", "mobile", "mobile-dev", "people",
-      "product", "product-marketing", "react-native", "recruiting", "retail", "sales", "security", "seo",
-      "supply-chain", "talent", "transportation", "warehouse",
+      "ai", "ai-ml", "analytics", "android", "appsec", "bi", "business-intelligence", "construction-trades",
+      "content-marketing", "customer-support", "data", "data-analytics", "data-science", "design", "driving",
+      "education", "finance", "flutter", "growth", "growth-marketing", "healthcare", "hospitality", "hr", "hr-talent",
+      "infosec", "ios", "legal", "logistics", "marketing", "mobile", "mobile-dev", "operations", "people", "product",
+      "product-marketing", "react-native", "recruiting", "retail", "sales", "security", "seo", "supply-chain",
+      "talent", "transportation", "warehouse",
     ]);
-    expect(categoryFallbackOrClause("engineering")).toBeNull();
+    expect(categoryFallbackOrClause("engineering", true)).toBeNull();
   });
 
   // Owner, 11 Dec: these six fell through to `category.ilike.%slug%,title.ilike.%slug%`, a raw substring with no word
@@ -53,7 +54,7 @@ describe("category title fallback", () => {
       ["marketing", "Marketing", ["marketing"]],
     ];
     for (const [slug, title, expected] of cases) {
-      const clause = categoryFallbackOrClause(slug)!;
+      const clause = categoryFallbackOrClause(slug, true)!;
       expect(clause, slug).toContain(`category.eq.${slug}`);
       const matched = CATEGORY_TITLE_FALLBACK_TERMS[slug].filter((t) => wholeWord(title, t));
       expect(matched, `${slug} / ${title}`).toEqual(expected);
@@ -93,7 +94,7 @@ describe("category title fallback", () => {
   it("every live chip slug resolves to an explicit clause instead of the accidental else", () => {
     for (const slug of ["marketing", "sales", "finance", "product", "design", "hr"]) {
       expect(TERM_LIST_CATEGORY_SLUGS.has(slug), slug).toBe(true);
-      const clause = categoryFallbackOrClause(slug)!;
+      const clause = categoryFallbackOrClause(slug, true)!;
       // Exact category value first, then whole-word title terms: no `ilike`, no bare substring.
       expect(clause.startsWith(`category.eq.${slug},`), slug).toBe(true);
       expect(clause, slug).not.toContain("ilike");
@@ -113,18 +114,29 @@ describe("category title fallback", () => {
     expect(calls).toEqual([["eq", "category", "hospitality"]]);
   });
 
-  it("all four filter chains route a live chip through the term-list branch", () => {
+  // 12 Dec: the chains stopped carrying their own per-slug ladders. Each one now asks categoryFilterSpec for the
+  // predicate, which is the same definition the catalog counts with - so a slug cannot be filtered one way and
+  // counted another. This pins that shape: no chain may reintroduce a hand-written per-slug category clause.
+  it("every filter chain builds its category clause from the one shared spec", () => {
     for (const f of [
-      "src/app/api/jobs/search/route.ts",
       "src/app/api/jobs/recommended/route.ts",
+      "src/app/api/jobs/search/route.ts",
       "src/lib/jobs/service.ts",
       "src/lib/jobs/searchFilters.ts",
     ]) {
       const src = readFileSync(f, "utf8");
-      expect(src, f).toContain("TERM_LIST_CATEGORY_SLUGS.has(c)");
-      expect(src, f).toContain("applyCategoryFallback(query, c)");
-      // The accidental else stays for the URL-only slugs on purpose (a separate finding, not this fix).
-      expect(src, f).toContain("category.ilike.%${c}%,title.ilike.%${c}%");
+      expect(src, f).toContain("categoryFilterSpec(c)");
+      expect(src, f).toContain("categoryFilterOrClause(categorySpec)");
+      // No raw substring category match is added by these chains any more (the shared spec never emits an ilike).
+      expect(src, f).not.toContain('title.ilike.%ops%');
+      expect(src, f).not.toContain('title.ilike.%health%');
+      expect(src, f).not.toContain('title.ilike.%support%,title.ilike.%customer%');
+    }
+    // No chain keeps a hand-written per-slug ladder any more.
+    for (const f of ["src/app/api/jobs/search/route.ts", "src/app/api/jobs/recommended/route.ts", "src/lib/jobs/service.ts"]) {
+      const src = readFileSync(f, "utf8");
+      expect(src, f).not.toContain('if (c === "trending")');
+      expect(src, f).not.toContain('c === "ai-machine-learning"');
     }
   });
 });
@@ -133,7 +145,7 @@ describe("category title fallback", () => {
   // search path answered in 1.2s. It now matches its category value exactly plus platform phrases, and never a bare
   // "mobile" - "Mobile, AL" is a place, not a mobile job.
   it("mobile-dev matches its category and platform phrases, never a bare mobile", () => {
-    const c = categoryFallbackOrClause("mobile-dev")!;
+    const c = categoryFallbackOrClause("mobile-dev", true)!;
     expect(c.startsWith("category.eq.mobile-dev,")).toBe(true);
     expect(c).toContain("title.imatch.\\yios\\y");
     expect(c).toContain("title.imatch.\\yandroid\\y");

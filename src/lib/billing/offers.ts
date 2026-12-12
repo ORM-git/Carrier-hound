@@ -3,7 +3,11 @@
 // can be bought once at the discounted price inside the window). The server owns the percent and the expiry;
 // the client only displays them. Wheel eligibility is first-time payers only: consumed = a paid order before
 // the offer was issued (migration 20261205b). Later payments and renewals are always the regular catalog
-// price. DB access goes through service-role rpc functions (migrations 20261204a, 20261205b).
+// price. DB access goes through service-role rpc functions (migrations 20261204a, 20261205b, 20261212a).
+//
+// One row per user, and that row is reissued once it lapses unused (20261212a): a wheel that looks alive has
+// to produce a usable offer. Before that change a 10-minute offer that went unpaid was dead for good while
+// the page kept inviting the spin, and the only way to be charged was the full list price.
 
 import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
 

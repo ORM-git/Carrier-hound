@@ -24,6 +24,8 @@ export const h = {
   /** When true, a null from byId reads as "masked" (withheld) instead of "missing". */
   byIdMasked: false,
   calls: [] as any[],
+  /** The resume profile read. Default resolves null; a test can make it hang to prove the gate does not wait. */
+  candidateProfile: (async () => null) as () => Promise<any>,
   desktop: false,
   router: { replace: vi.fn(), push: vi.fn(), back: vi.fn(), prefetch: vi.fn() },
 };
@@ -38,6 +40,7 @@ export function resetHarness() {
   h.byId = async () => null;
   h.byIdMasked = false;
   h.calls = [];
+  h.candidateProfile = async () => null;
   h.desktop = false;
   h.router.replace.mockReset();
   h.router.push.mockReset();
@@ -79,13 +82,18 @@ export const trackerMock = async () => {
       throw new Error("FIXTURE: tracker writes are not allowed in tests");
     }),
     removeApplicationFromTracker: vi.fn(),
+    // The page's undo path: clear the applied mark by deleting the same record. Keep h.apps in step so a test can
+    // assert both the call and the state the page re-reads afterwards.
+    deleteApplicationFromTracker: vi.fn(async (id: string) => {
+      h.apps = (h.apps || []).filter((a: any) => a.id !== id);
+    }),
     updateApplicationStage: vi.fn(),
     quickTrackJob: vi.fn(),
   };
 };
 export const resumeStorageMock = async () => {
   const actual = await vi.importActual<typeof import("@/lib/resume/storage")>("@/lib/resume/storage");
-  return { ...actual, getCandidateProfile: async () => null };
+  return { ...actual, getCandidateProfile: async () => h.candidateProfile() };
 };
 export const navigationMock = () => ({
   useRouter: () => h.router,

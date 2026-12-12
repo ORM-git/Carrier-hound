@@ -28,6 +28,8 @@ export interface JobCardContentProps {
   salaryVisible?: boolean;
   isSaved: boolean;
   matchScore: number | null;
+  /** Entitlement could not be resolved, so no score exists for this row. Says so instead of offering to earn one. */
+  scoreUnavailable?: boolean;
   cardZeroSkills: boolean;
   isRecent: boolean;
   postedRelative: string | null;
@@ -40,6 +42,8 @@ export interface JobCardContentProps {
   /** Hidden Jobs view only: removes the id from the hidden list so the job returns to the feed. */
   handleUnhideJob?: (event: React.MouseEvent, id: string) => void;
   handleToggleApplied: (job: LiveJob) => void;
+  /** The card's job already carries the applied mark (the menu then offers to clear it). */
+  isApplied?: boolean;
   handleSaveJob: (job: LiveJob) => void;
   handleSelectJob: (job: LiveJob) => void;
   /** The card passes the job id so the sign-in return path lands back on this job, not the feed top. */
@@ -61,7 +65,7 @@ export function cmArrivalAt(job: { firstSeenAt?: unknown } | null | undefined, n
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, scoreUnavailable = false, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
@@ -249,6 +253,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                         locked={!isPro}
                                         onRemoveFromList={() => (isHidden && handleUnhideJob ? handleUnhideJob : handleHideJob)({ stopPropagation: () => {} } as any, job.id)}
                                         onAlreadyApplied={() => handleToggleApplied(job)}
+                                        isApplied={isApplied}
                                       />
                                   <button
                                     type="button"
@@ -334,6 +339,14 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     </div>
                                   </div>
                                 </div>
+                              ) : scoreUnavailable ? (
+                                <div
+                                  data-testid="card-score-unavailable"
+                                  className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] border border-slate-800 text-center p-3 self-stretch my-0.5 mr-0.5 min-h-[196px] flex flex-col items-center justify-center text-white"
+                                >
+                                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-200">Score unavailable</span>
+                                  <span className="text-[10px] text-slate-400 mt-1 leading-tight px-1">We could not load it just now. Nothing is wrong with this job.</span>
+                                </div>
                               ) : (
                                 <Link
                                   href="/resume"
@@ -398,6 +411,14 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     >
                                       <CircularMatchRing score={matchScore} size={56} strokeWidth={2.4} light />
                                     </div>
+                                  ) : scoreUnavailable ? (
+                                    <span
+                                      data-testid="mobile-card-score-unavailable"
+                                      className="h-[30px] px-2.5 rounded-full border border-slate-300 bg-slate-100 flex items-center justify-center text-[11px] font-bold text-slate-500"
+                                      title="Match score could not be loaded just now"
+                                    >
+                                      No score
+                                    </span>
                                   ) : (
                                     <Link
                                       href="/resume"
@@ -487,6 +508,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     locked={!isPro}
                                     onRemoveFromList={() => (isHidden && handleUnhideJob ? handleUnhideJob : handleHideJob)({ stopPropagation: () => {} } as any, job.id)}
                                     onAlreadyApplied={() => handleToggleApplied(job)}
+                                    isApplied={isApplied}
                                   />
                                   <button
                                     type="button"

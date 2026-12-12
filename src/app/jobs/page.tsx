@@ -18,6 +18,7 @@ import { UserPreferences } from "@/lib/auth/types";
 import { TrackedApplication } from "@/lib/tracker/types";
 import {
   addApplicationToTracker,
+  deleteApplicationFromTracker,
   getTrackedApplications,
   removeApplicationFromTracker,
   updateApplicationStage,
@@ -435,7 +436,7 @@ function JobsPageInner() {
   const [trackedApplications, setTrackedApplications] = useState<TrackedApplication[]>([]);
   const [resolvedJobsMap, setResolvedJobsMap] = useState<Record<string, LiveJob>>({});
   const [savedJobIds, setSavedJobIds] = useState<string[]>([]);
-  const [_appliedJobIds, setAppliedJobIds] = useState<string[]>([]);
+  const [appliedJobIds, setAppliedJobIds] = useState<string[]>([]);
   const [appliedCount, setAppliedCount] = useState<number>(0);
   const [updatingAppliedJobId, setUpdatingAppliedJobId] = useState<string | null>(null);
   const inFlightAppliedRef = useRef<Set<string>>(new Set());
@@ -480,6 +481,12 @@ function JobsPageInner() {
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
+  // Entitlement could not be resolved server-side (both reads failed). Not Free: the rows carry no score and the page
+  // says so in one line instead of offering a Free "add a resume" prompt to a Pro reader (owner, 12 Dec).
+  const [entitlementUnknown, setEntitlementUnknown] = useState<boolean>(false);
+  // A category the server rejected (stale or mistyped link). Not a load failure: the feed clears it, lands on a
+  // usable list, and says what happened instead of offering a Retry that can never work.
+  const [rejectedCategory, setRejectedCategory] = useState<string>("");
   const [retryNonce, setRetryNonce] = useState<number>(0);
 
   // First-run welcome + guided tour: desktop (>=1024px) only; mobile/tablet Jobs is unchanged.
@@ -546,11 +553,13 @@ function JobsPageInner() {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const qSearch = params.get("search") || params.get("q") || "";
-    const qCategory = params.get("category") || params.get("categories") || "";
+    // "cat" is the radar filter panel's own URL name; accepted so an older radar link still filters.
+    const qCategory = params.get("category") || params.get("categories") || params.get("cat") || "";
     const qRemote = params.get("remote") === "true";
-    const qLocation = params.get("location") || "";
+    // "city" is the parameter the radar's city links shipped with before the list read location.
+    const qLocation = params.get("location") || params.get("city") || "";
     const qLevel = params.get("level") || "";
-    const qType = params.get("type") || params.get("jobType") || "";
+    const qType = params.get("type") || params.get("jobType") || (params.get("internship") === "true" ? "internship" : "");
     const qDate = params.get("datePosted") || params.get("date") || "";
     const qExp = params.get("experience") || params.get("exp") || "";
     const qWorkModel = params.get("workModel") || "";
@@ -756,11 +765,13 @@ function JobsPageInner() {
     const handlePopState = (e: PopStateEvent) => {
       const params = new URLSearchParams(window.location.search);
       const qSearch = params.get("search") || params.get("q") || "";
-      const qCategory = params.get("category") || params.get("categories") || "";
+      // "cat" is the radar filter panel's own URL name; accepted so an older radar link still filters.
+    const qCategory = params.get("category") || params.get("categories") || params.get("cat") || "";
       const qRemote = params.get("remote") === "true";
-      const qLocation = params.get("location") || "";
+      // "city" is the parameter the radar's city links shipped with before the list read location.
+    const qLocation = params.get("location") || params.get("city") || "";
       const qLevel = params.get("level") || "";
-      const qType = params.get("type") || params.get("jobType") || "";
+      const qType = params.get("type") || params.get("jobType") || (params.get("internship") === "true" ? "internship" : "");
       const qDate = params.get("datePosted") || params.get("date") || "";
       const qExp = params.get("experience") || params.get("exp") || "";
       const qCountry = params.get("country") || params.get("countryCode") || params.get("country_code") || "";
@@ -889,15 +900,37 @@ function JobsPageInner() {
         // allSettled: a slow or failing Pro/profile read must never strand the signed-in state.
         // On a cold hard navigation the cookie session restore is the slowest read here, and one
         // rejection used to drop every setState below it (permanent guest render until remount).
-        const [authResult, candidateResult] = await Promise.allSettled([
-          getAuthUser(),
-          getCandidateProfile(),
-        ]);
+        // Started together, but only the session gates a guest's first page: a guest has no resume profile and no
+        // saved preferences, so those reads can only return null and the feed must not wait for them. Measured
+        // 12 Dec on a phone-sized guest load: the profile read held the first page request to 1.2s warm and 4.8s
+        // cold, and it could not have changed the request either way.
+        const candidatePromise = getCandidateProfile();
+        const [authResult] = await Promise.allSettled([getAuthUser()]);
         if (cancelled) return;
         const u = authResult.status === "fulfilled" ? authResult.value : null;
-        const cp = candidateResult.status === "fulfilled" ? candidateResult.value : null;
         hasUser = Boolean(u);
         if (!cancelled) setSessionResolved(true);
+        if (!u) {
+          // Nothing the request carries is still in flight. Open the gate now and let the profile read settle on
+          // its own (it is drained so a rejection cannot surface as unhandled).
+          candidatePromise.catch(() => null);
+          setUser(null);
+          setResumeState("none");
+          setAccessContextReady(true);
+          // The billing answer still decorates the page for a guest - the Pro badge and the paid filter boxes -
+          // it just must not gate the feed. Awaited by nothing, so a slow read costs the card nothing.
+          void getProAccessStatus(undefined)
+            .then((proRes) => {
+              if (cancelled || !proRes) return;
+              setIsPro(Boolean(proRes.isPro));
+              setIsProDefinitive(Boolean(proRes.isDefinitive));
+            })
+            .catch(() => null);
+          return;
+        }
+        const candidateResult = await Promise.allSettled([candidatePromise]);
+        if (cancelled) return;
+        const cp = candidateResult[0].status === "fulfilled" ? candidateResult[0].value : null;
 
         // Only the auth read and the profile gate the first page. Billing and the tracker are what the page
         // DRAWS (the Pro badge, the saved/applied counts), not what it asks the server for: both job routes
@@ -1352,10 +1385,17 @@ function JobsPageInner() {
           // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
+          setEntitlementUnknown(Boolean((res as { entitlementUnknown?: boolean }).entitlementUnknown));
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded") && !keepRowsOnScreen);
           // A rejected request is not a load failure and not an empty result: it goes to the surface
           // that already answers it. Suspended accounts get the app's blocked-account notice (the same
           // stored flag the auth layer sets), everything else gets the page's own paywall.
+          if (res.error === "unknown-category") {
+            // The server named the category it rejected. Clear it here rather than leaving it pinned in the URL and
+            // the chip - clearing the state re-runs this effect without it, so the reader lands on a usable feed.
+            setRejectedCategory(res.invalidCategory || selectedCategory);
+            setSelectedCategory("");
+          }
           if (res.error === "forbidden") {
             if (res.forbiddenSurface === "suspended") {
               try {
@@ -2093,19 +2133,31 @@ function JobsPageInner() {
           "applied"
         );
         trackFunnelEvent("apply_completed", { path: "/jobs" });
-        toast.success(`Marked "${job.title}" as applied! Added to Tracker.`);
+        // /tracker is Pro-gated, so a Free reader is told what actually happened to the job, not where it went.
+        toast.success(isPro
+          ? `Marked "${job.title}" as applied! Added to Tracker.`
+          : `Marked "${job.title}" as applied.`);
       } else if (existing.stage === "saved") {
         // Existing saved record: move to applied, preserving notes, dates, and other fields
         await updateApplicationStage(existing.id, "applied");
         trackFunnelEvent("apply_completed", { path: "/jobs" });
-        toast.success(`Marked "${job.title}" as applied! Moved to Tracker Applied tab.`);
+        toast.success(isPro
+          ? `Marked "${job.title}" as applied! Moved to Tracker Applied tab.`
+          : `Marked "${job.title}" as applied.`);
       } else if (existing.stage === "applied") {
-        // Already applied: clicking again must NOT demote it
-        toast.info(`"${job.title}" is already marked as applied in Tracker.`);
+        // The inverse of the mark, on the same record it was set on: a mis-click must not be permanent from the
+        // reader's side. deleteApplicationFromTracker is the tracker's own delete, so the row leaves the Applied tab
+        // and the count with it - no second copy of the write.
+        await deleteApplicationFromTracker(existing.id, user.id);
+        toast.success(isPro
+          ? `Cleared the applied mark for "${job.title}". It is no longer in Tracker.`
+          : `Cleared the applied mark for "${job.title}".`);
       } else {
         // Any other stage (interview, offer, rejected): preserve it, notes, dates and other fields
         const stageLabel = existing.stage.charAt(0).toUpperCase() + existing.stage.slice(1);
-        toast.info(`"${job.title}" is currently in ${stageLabel} stage in Tracker.`);
+        toast.info(isPro
+          ? `"${job.title}" is currently in ${stageLabel} stage in Tracker.`
+          : `"${job.title}" is currently marked ${stageLabel.toLowerCase()}.`);
       }
 
       const updatedApps = await getTrackedApplications(user.id);
@@ -2551,7 +2603,10 @@ function JobsPageInner() {
     dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
     if (patch.countryCode !== undefined) setSelectedCountryCode(patch.countryCode);
     if (patch.location !== undefined) setSelectedLocation(patch.location);
-    if (patch.category !== undefined) setSelectedCategory(patch.category);
+    if (patch.category !== undefined) {
+      setSelectedCategory(patch.category);
+      if (patch.category) setRejectedCategory("");
+    }
     if (patch.level !== undefined) setSelectedLevel(patch.level);
     if (patch.jobType !== undefined) setSelectedJobType(patch.jobType);
     if (patch.workModel !== undefined) {
@@ -2901,6 +2956,19 @@ function JobsPageInner() {
               <div className="flex flex-col lg:flex-row gap-8 items-start w-full min-w-0 lg:col-start-1">
                 {/* Left Feed Column: about 1240px max on wide desktop, flex-1 */}
                 <div className="w-full lg:max-w-[1240px] flex-1 space-y-3 min-w-0">
+                  {rejectedCategory && !loadingJobs ? (
+                    <div
+                      data-testid="category-rejected-notice"
+                      role="status"
+                      className="flex items-start gap-2 rounded-[12px] border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-[12px] text-[#475569]"
+                    >
+                      <AlertCircle className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+                      <span>
+                        We don&apos;t have a category called &ldquo;{rejectedCategory}&rdquo;, so these are all jobs. Pick a
+                        category from the filter to narrow them again.
+                      </span>
+                    </div>
+                  ) : null}
                   {loadingJobs || awaitingFirstRows ? (
                     /* Skeleton Loader matching layout exactly */
                     <div className="space-y-3" data-testid="jobs-skeleton-list">
@@ -3071,6 +3139,7 @@ function JobsPageInner() {
                               salaryVisible={proFieldsVisible}
                               isSaved={isSaved}
                               matchScore={matchScore}
+                              scoreUnavailable={entitlementUnknown}
                               cardZeroSkills={cardZeroSkills}
                               isRecent={isRecent}
                               postedRelative={postedRelative}
@@ -3081,6 +3150,7 @@ function JobsPageInner() {
                               isHidden={hiddenJobIds.includes(job.id)}
                               handleUnhideJob={handleUnhideJob}
                               handleToggleApplied={handleToggleApplied}
+                              isApplied={appliedJobIds.includes(job.id)}
                               handleSaveJob={handleSaveJob}
                               handleSelectJob={handleSelectJob}
                               handleLockedAction={handleLockedAction}
