@@ -41,10 +41,47 @@ export function matchScoreSnapshot(candidate: CandidateLike | null | undefined, 
   return [MATCH_SCORE_VERSION, candidateProfileVersion(candidate), prefsUpdatedAt ?? ""].join("|");
 }
 
+/**
+ * Owner, 12 Dec: a version bump writes new keys and leaves every older entry behind forever, so a profile keeps dead
+ * scores - including the old 50 floor - and nothing ever prunes them. Keep only entries that belong to the current
+ * scoring version, drop the whole store when the snapshot (scoring version + profile + preferences) has changed, and
+ * write the pruned store back. One parse and at most one write per page load.
+ */
+export function evictStaleScores(): void {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return;
+    const store = JSON.parse(raw) as Store | null;
+    const scores = store && store.scores && typeof store.scores === "object" ? store.scores : {};
+    const kept: Record<string, number> = {};
+    for (const [key, value] of Object.entries(scores)) {
+      const revision = key.split("|")[1] ?? "";
+      // Only a revision that names a scoring version can be judged stale. Anything else (older formats, test rows) is
+      // kept: this prunes a known-bad version, it does not guess at unknown strings.
+      const version = /^(\d+)\./.exec(revision);
+      const current = !version || Number(version[1]) === MATCH_SCORE_VERSION;
+      if (typeof value === "number" && current) kept[key] = value;
+    }
+    const dropped = Object.keys(scores).length - Object.keys(kept).length;
+    if (!dropped) return;
+    if (Object.keys(kept).length === 0) localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, JSON.stringify({ snap: store!.snap, scores: kept } satisfies Store));
+  } catch {
+    // storage blocked or corrupt: nothing to evict
+  }
+}
+
 function read(snap: string): Record<string, number> {
   try {
+    evictStaleScores();
     const store = JSON.parse(localStorage.getItem(KEY) || "null") as Store | null;
-    return store && store.snap === snap && store.scores && typeof store.scores === "object" ? store.scores : {};
+    if (!store || !store.scores || typeof store.scores !== "object") return {};
+    // A different profile or preference set: every entry was computed from another person's inputs.
+    if (store.snap !== snap) {
+      localStorage.removeItem(KEY);
+      return {};
+    }
+    return store.scores;
   } catch {
     return {};
   }
