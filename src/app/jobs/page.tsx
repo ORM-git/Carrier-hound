@@ -62,6 +62,7 @@ import {
 } from "lucide-react";
 import { toast } from "react-toastify";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
+import { markFirstFeedCardPainted } from "@/lib/analytics/feedPaint";
 import {
   EXPERIENCE_LEVEL_LABELS,
   formatExperienceLevels,
@@ -1957,6 +1958,21 @@ function JobsPageInner() {
   ]);
 
   const displayedJobs = filteredJobs;
+  // Analytics beacons wait for this instead of racing the feed for connections (measured 12 Dec: three
+  // /api/track calls held connections for 2.4-3.0 s each while the first page was still loading).
+  // Two frames after the first card mounts, it is on screen.
+  const hasFirstCard = displayedJobs.length > 0;
+  useEffect(() => {
+    if (!hasFirstCard) return;
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => markFirstFeedCardPainted());
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      if (second) cancelAnimationFrame(second);
+    };
+  }, [hasFirstCard]);
   // True when the #44 policy removed something from this feed. An empty page then still has more to fetch, so it
   // must show the continuation tail (sentinel / Retry / Load More), never a false "no jobs" empty state.
   const logoHidAny = useMemo(() => {

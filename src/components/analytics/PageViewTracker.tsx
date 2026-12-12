@@ -6,6 +6,7 @@ import { COOKIE_CONSENT_EVENT } from "@/components/CookieNotice";
 import { readCookieConsent } from "@/lib/analytics/cookieConsent";
 import { captureAttribution } from "@/lib/analytics/utm";
 import { readClientSession } from "@/lib/analytics/trackAuth";
+import { whenFeedPainted } from "@/lib/analytics/feedPaint";
 
 /**
  * Lightweight, non-blocking, fire-and-forget page view tracker.
@@ -76,17 +77,23 @@ export default function PageViewTracker() {
     let cancelled = false;
     let idleId: number | null = null;
     let fallbackTimeout: ReturnType<typeof setTimeout> | null = null;
+    let cancelFeedGate: (() => void) | null = null;
 
+    // On the feed the page view waits for the first card to paint instead of competing with the
+    // requests that produce it (see lib/analytics/feedPaint.ts). Everywhere else it is unchanged.
     if (typeof window !== "undefined") {
-      if ("requestIdleCallback" in window) {
-        idleId = (window as any).requestIdleCallback(() => {
-          if (!cancelled) track();
-        }, { timeout: 1500 });
-      } else {
-        fallbackTimeout = setTimeout(() => {
-          if (!cancelled) track();
-        }, 100);
-      }
+      cancelFeedGate = whenFeedPainted(pathname, () => {
+        if (cancelled) return;
+        if ("requestIdleCallback" in window) {
+          idleId = (window as any).requestIdleCallback(() => {
+            if (!cancelled) track();
+          }, { timeout: 1500 });
+        } else {
+          fallbackTimeout = setTimeout(() => {
+            if (!cancelled) track();
+          }, 100);
+        }
+      });
     }
 
     // Listen for consent granted event to track immediately once acknowledged
@@ -100,6 +107,7 @@ export default function PageViewTracker() {
 
     return () => {
       cancelled = true;
+      if (cancelFeedGate) cancelFeedGate();
       if (idleId !== null && typeof window !== "undefined" && "cancelIdleCallback" in window) {
         (window as any).cancelIdleCallback(idleId);
       }

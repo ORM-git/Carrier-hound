@@ -163,6 +163,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
                   <Link
                     key={item.id}
                     href={item.href}
+                    prefetch={false}
                     aria-label={item.label}
                     aria-current={active ? "page" : undefined}
                     className={`w-full h-[46px] flex items-center gap-3 px-3 rounded-[12px] transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 relative group ${
@@ -186,6 +187,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
                 <Link
                   key={item.id}
                   href={item.href}
+                  prefetch={false}
                   aria-label={item.label}
                   aria-current={active ? "page" : undefined}
                   className={`w-[56px] h-[56px] flex flex-col items-center justify-center rounded-[12px] transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 relative group ${
@@ -221,6 +223,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
           {isExpanded ? (
             <Link
               href="/settings"
+              prefetch={false}
               aria-label="Settings"
               aria-current={pathname === "/settings" ? "page" : undefined}
               className={`w-full h-[46px] flex items-center gap-3 px-3 rounded-[12px] transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 relative group ${
@@ -237,6 +240,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
           ) : (
             <Link
               href="/settings"
+              prefetch={false}
               aria-label="Settings"
               aria-current={pathname === "/settings" ? "page" : undefined}
               className={`w-[56px] h-[56px] flex items-center justify-center rounded-xl transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 group ${

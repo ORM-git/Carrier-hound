@@ -50,7 +50,7 @@ function LandingFooter() {
                   </Link>
                 </li>
                 <li>
-                  <Link href="/login" className={landingFooterLinkClass}>
+                  <Link href="/login" prefetch={false} className={landingFooterLinkClass}>
                     Member Sign In
                   </Link>
                 </li>

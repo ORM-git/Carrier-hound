@@ -113,6 +113,7 @@ export default function UserMenu({
       return (
         <Link
           href={signInHref}
+          prefetch={false}
           className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 min-h-[44px] rounded-md border border-blue-600 text-blue-600 hover:bg-blue-50 text-xs sm:text-sm font-semibold transition-colors ${className}`}
         >
           <LogIn className="w-3.5 h-3.5" />
@@ -124,6 +125,7 @@ export default function UserMenu({
     return (
       <Link
         href={signInHref}
+        prefetch={false}
         className={`w-[96px] sm:w-[108px] h-[46px] sm:h-[50px] rounded-xl border-2 border-white/90 hover:border-white text-white font-bold text-sm sm:text-base flex items-center justify-center transition-all hover:bg-white/10 shadow-sm ${className}`}
       >
         Sign In
