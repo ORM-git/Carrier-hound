@@ -183,10 +183,14 @@ function FieldClear({ show, label, onClear, text = "Clear" }: { show: boolean; l
   );
 }
 
+// Every section is open when the sheet appears (owner, 12 Dec). Frozen so repeated opens do not change the
+// set's identity and re-trigger the effects that depend on it.
+const OPEN_BY_DEFAULT: ReadonlySet<PreferenceGroup> = new Set<PreferenceGroup>(["basic", "compensation", "interests", "company"]);
+
 // Collapsed-card descriptors, one line with an ellipsis (reference wording).
 const GROUP_SUBTEXT: Record<string, string> = {
   basic: "Job Function / Job Type / Work Model...",
-  compensation: "Annual Salary / H1B Sponsorship",
+  compensation: "Minimum salary / work authorization",
   interests: "Industry / Skill / Role(IC/Manager)...",
   company: "Company Search / Exclude Staffing Agency...",
 };
@@ -341,7 +345,11 @@ function PendingControl({ label, reason }: { label: string; reason: string }) {
 export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, onSave, triggerRef, capabilities, accountPlan = "unknown" }: PreferencesSheetProps) {
   const { present, exiting } = useSheetPresence(isOpen);
   const [draft, setDraft] = useState<PreferencesDraft>(() => draftFromPreferences(committed));
-  const [expanded, setExpanded] = useState<ReadonlySet<PreferenceGroup>>(() => new Set());
+  // Every section starts open (owner, 12 Dec): on a phone the collapsed cards read as a dead sheet - the heading
+  // does not look tappable, so a reader never discovers the filters behind it. The collapse control stays; only
+  // the default changes. One frozen set instance, because a fresh Set on every open would change the identity
+  // `expanded`, re-run the effects that depend on it, and fire a second capabilities fetch for one open.
+  const [expanded, setExpanded] = useState<ReadonlySet<PreferenceGroup>>(OPEN_BY_DEFAULT);
   const [rolePickerOpen, setRolePickerOpen] = useState(false);
   const [chipsExpanded, setChipsExpanded] = useState(false);
   const [roleQuery, setRoleQuery] = useState("");
@@ -475,7 +483,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
     }
     setOpenedFor(ownerId);
     setDraft(draftFromPreferences(committed));
-    setExpanded(new Set());
+    setExpanded(OPEN_BY_DEFAULT);
     setRolePickerOpen(false);
     setRoleQuery("");
     setOpenCategory(null);
@@ -1035,7 +1043,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
 
             {group(
               "compensation",
-              "Compensation & Sponsorship",
+              "Salary and work authorization",
               <>
                 <SummaryLine label="Minimum" items={draft.minSalary && currency ? [`${formatMoney(draft.minSalary, currency)} / year`] : []} />
                 <SummaryLine label="Work authorization" items={workAuthIds.map((id) => WORK_AUTH_OPTIONS.find((o) => o.id === id)!.label)} />
@@ -1099,9 +1107,9 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 </div>
 
                 <fieldset>
-                  <legend className="text-[13px] font-bold text-[#0B1437]">{isUS ? "Work authorization and H-1B sponsorship" : "Work authorization"}</legend>
+                  <legend className="text-[13px] font-bold text-[#0B1437]">"Work authorization"</legend>
                   <p className="mb-2 mt-0.5 text-[12px] leading-snug text-[#8A94AE]">
-                    Saved to your profile. It doesn’t filter jobs yet, and we can’t confirm which employers sponsor visas.
+                    Saved to your profile. It doesn’t filter jobs yet.
                   </p>
                   <div className="space-y-2">
                     {WORK_AUTH_OPTIONS.map((o) => (
