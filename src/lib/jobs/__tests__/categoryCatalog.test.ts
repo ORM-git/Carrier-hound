@@ -16,7 +16,7 @@ describe("category list from the data", () => {
 
   it("offers Data, the category the static drawer could not represent", () => {
     expect(ids).toContain("data");
-    expect(catalog.find((o) => o.id === "data")).toEqual({ id: "data", label: "Data & Analytics", count: 221 });
+    expect(catalog.find((o) => o.id === "data")).toEqual({ id: "data", label: "Data Science & Analytics", count: 221 });
   });
 
   it("offers every category that has jobs, and no empty one", () => {
@@ -24,11 +24,13 @@ describe("category list from the data", () => {
     expect(buildCategoryCatalog({ ...counts, emptycat: 0 }).map((o) => o.id)).not.toContain("emptycat");
   });
 
-  it("labels come from the taxonomy, not from a second hand-kept list", () => {
-    expect(categoryLabel("engineering")).toBe("Software Development");
-    expect(categoryLabel("ai")).toBe("AI & Machine Learning");
-    expect(categoryLabel("data")).toBe("Data & Analytics");
+  it("a settled label is kept; a value the UI never labelled gets the taxonomy's name", () => {
+    // Owner settled these on 5 Dec; this list must not rename them.
+    expect(categoryLabel("engineering")).toBe("Engineering & Software");
     expect(categoryLabel("construction-trades")).toBe("Construction & Skilled Trades");
+    // Data already had a label; what it never had was an OPTION. The list comes from the data now, so it appears.
+    expect(categoryLabel("data")).toBe("Data Science & Analytics");
+    expect(categoryLabel("ai")).toBe("AI & Machine Learning");
   });
 
   it("a value the taxonomy has never heard of still gets a readable option", () => {

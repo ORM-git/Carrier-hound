@@ -15,6 +15,7 @@ import type { JobFilterValues } from "./JobFilterBar";
 import { useSheetPresence } from "./hooks/useSheetPresence";
 import "./phone-video-filters.css";
 import { focusSearchUnlessTouch } from "@/lib/ui/touchFocus";
+import { useCategoryCatalog } from "./useCategoryCatalog";
 
 type Group = "basic" | "interests" | "company";
 type Picker = "countryCode" | "location" | "category" | "company";
@@ -29,26 +30,6 @@ const LIST_CHIP: Record<ListKey, string> = {
   includedCompanies: "Company: ",
   excludedCompanies: "Not company: ",
 };
-const CATEGORIES = [
-  ["ai", "AI & Machine Learning"],
-  ["engineering", "Engineering & Software"],
-  ["product", "Product Management"],
-  ["design", "Design & Creative"],
-  ["data", "Data Science & Analytics"],
-  ["marketing", "Marketing & Growth"],
-  ["sales", "Sales & Business Development"],
-  ["operations", "Operations & Support"],
-  ["finance", "Finance & Accounting"],
-  ["healthcare", "Healthcare"],
-  ["legal", "Legal & Compliance"],
-  ["customer-support", "Customer Support"],
-  ["education", "Education & Teaching"],
-  ["logistics", "Logistics & Supply Chain"],
-  ["construction-trades", "Construction & Skilled Trades"],
-  ["hospitality", "Hospitality & Food Service"],
-  ["retail", "Retail"],
-  ["other", "Other"],
-];
 const GROUPS: Array<[Group, string, string]> = [
   ["basic", "Basic Job Criteria", "Job type / Work model / Location / Level"],
   ["interests", "Areas of Interests", "Job category"],
@@ -187,11 +168,14 @@ export default function PhoneVideoFilters({
       </div>
     </fieldset>
   );
+  // The same category list the desktop drawer reads (owner report, 12 Dec: the two hand-kept lists had drifted, and
+  // neither offered Data). Counted under the filters in the draft, so an option with nothing behind it never appears.
+  const categoryCatalog = useCategoryCatalog({ countryCode: draft.countryCode, jobType: draft.jobType });
   const picked = (key: Picker) =>
     key === "countryCode"
       ? SUPPORTED_COUNTRIES.find((c) => c.code === draft.countryCode)?.name || draft.countryCode
       : key === "category"
-        ? CATEGORIES.find((c) => c[0] === draft.category)?.[1] || draft.category
+        ? categoryCatalog.options.find((c) => c.id === draft.category)?.label || draft.category
         : draft[key];
   const listField = (key: Picker) => (
     <div className="cm-vf-field">
@@ -350,7 +334,7 @@ export default function PhoneVideoFilters({
   );
   const pickerOptions =
     picker === "category"
-      ? CATEGORIES
+      ? categoryCatalog.options.map((c) => [c.id, c.label] as [string, string])
       : picker === "countryCode"
         ? SUPPORTED_COUNTRIES.map((c) => [c.code, c.name])
         : [];

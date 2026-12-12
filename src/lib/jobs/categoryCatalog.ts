@@ -20,16 +20,25 @@
  *   "other", not for a list that forgot them.
  */
 import { CANONICAL_CATEGORIES, resolveCategorySlug } from "@/lib/taxonomy";
+import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 
 export type CategoryOption = { id: string; label: string; count: number };
 
 const OTHER = "other";
 
-/** The name the data side gives a category value, or a readable fallback for one it has never heard of. */
+/**
+ * The name for a category value, resolved from the value itself.
+ *
+ * The owner settled the chip wording on 5 Dec ("Engineering & Software", not the taxonomy's "Software
+ * Development"), so a value with a settled label keeps it - that decision is his, not this list's. A value the UI has
+ * never labelled (Data today) gets the taxonomy's own name, which is the point: the data can introduce a category
+ * without anyone hand-editing an array. A value neither knows still gets a readable option instead of vanishing.
+ */
 export function categoryLabel(id: string): string {
+  const settled = jobFunctionLabel(id);
+  if (settled && settled !== id) return settled;
   const canonical = resolveCategorySlug(id);
   if (canonical) {
-    // resolveCategorySlug returns the canonical slug; the taxonomy's display name is what a reader should see.
     const name = CANONICAL_CATEGORIES.find((c) => c.slug === canonical)?.name;
     if (name) return name;
   }
