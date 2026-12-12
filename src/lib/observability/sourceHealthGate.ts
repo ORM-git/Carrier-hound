@@ -1,0 +1,105 @@
+/**
+ * The source-health gate's decision, kept apart from the side effects that carry it out.
+ *
+ * scripts/check-source-health.ts used to decide its exit code inline and ended with a catch-all
+ * `status !== "healthy"` branch. That branch caught the amber "incomplete" verdict the classifier had just
+ * produced: on 2026-12-12 four cancelled dispatches left cycles that never finished and no shard that failed,
+ * the classifier said "incomplete", the script printed its notice, fell through to the catch-all, attempted an
+ * unavailable alert and exited 2 - so the cron job stayed red and the amber verdict meant nothing. 45 classifier
+ * tests and a green CI run coexisted with that red job, because nothing tested the exit path the workflow
+ * actually depends on. The decision lives here so one test can pin it.
+ *
+ * Exit codes, unchanged where they were already right:
+ *   1  degraded evidence - a failing shard, a stale success, or a stale per-source record;
+ *   2  missing or unavailable evidence - no data, invalid input, or freshness that cannot be judged;
+ *   0  healthy, or an amber "incomplete" verdict whose freshness was judged and is fine.
+ */
+import type { SourceFreshnessResult, SourceHealthResult } from "@/lib/observability/sourceHealth";
+import type { SourceHealthAlertKind } from "@/lib/observability/sourceHealthEmail";
+
+export interface SourceHealthGateInput {
+  health: SourceHealthResult;
+  freshness: SourceFreshnessResult;
+  /** Configured expected sources, named only in the healthy line. */
+  expectedSourceCount?: number;
+}
+
+export interface SourceHealthGateDecision {
+  exitCode: 0 | 1 | 2;
+  /** Amber record, printed with ::notice::. Never a failure on its own. */
+  notice?: string;
+  /** The line the log shows when the gate fails. */
+  error?: string;
+  /** The alert to attempt. Absent means no alert is attempted at all. */
+  alert?: { kind: SourceHealthAlertKind; summary: string };
+  /** The line the log shows when the gate passes. */
+  message?: string;
+}
+
+function freshnessParts(freshness: SourceFreshnessResult): string {
+  return [
+    freshness.staleSources.length
+      ? `stale: ${freshness.staleSources.map((s) => `${s.source} (last success ${s.lastSuccessAt})`).join(", ")}`
+      : "",
+    freshness.neverSeenSources.length ? `never seen: ${freshness.neverSeenSources.join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join("; ");
+}
+
+function freshnessUnavailableError(freshness: SourceFreshnessResult): string {
+  return (
+    `[SOURCE-HEALTH-UNAVAILABLE] per-source freshness ${freshness.status}` +
+    (freshness.insufficientEvidenceSources.length ? `: ${freshness.insufficientEvidenceSources.join(", ")}` : "")
+  );
+}
+
+export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHealthGateDecision {
+  const { health, freshness } = input;
+  const expected = input.expectedSourceCount ?? 0;
+
+  // A failing shard or a stale success is red, whatever freshness says. These two keep their own exit code and
+  // their own alert: one signal must not swallow the other.
+  if (health.status === "degraded") {
+    const reason = String(health.reason ?? "degraded");
+    return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${reason}`, alert: { kind: "degraded", summary: reason } };
+  }
+
+  if (freshness.status === "degraded") {
+    const summary = `per-source freshness degraded - ${freshnessParts(freshness)}`;
+    return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
+  }
+
+  // The only two freshness states in which an amber verdict may pass: judged healthy, or deliberately not
+  // configured. Anything else means the freshness question is still open, so it decides on its own terms below.
+  const freshnessJudged = freshness.status === "healthy" || freshness.status === "not_configured";
+
+  if (health.status === "incomplete") {
+    const notice = `source-health incomplete: ${
+      health.reason ?? "cycles did not complete"
+    } - no shard failed; amber, the job passes.`;
+    if (freshnessJudged) return { exitCode: 0, notice };
+    return { exitCode: 2, notice, error: freshnessUnavailableError(freshness) };
+  }
+
+  if (health.status !== "healthy") {
+    const reason = String(health.reason || health.status);
+    return {
+      exitCode: 2,
+      error: `[SOURCE-HEALTH-UNAVAILABLE] ${reason}`,
+      alert: { kind: "unavailable", summary: reason },
+    };
+  }
+
+  if (freshness.status === "insufficient_evidence" || freshness.status === "invalid") {
+    return { exitCode: 2, error: freshnessUnavailableError(freshness) };
+  }
+
+  return {
+    exitCode: 0,
+    message:
+      freshness.status === "healthy"
+        ? `Source health is healthy; per-source freshness healthy for ${expected} configured source(s).`
+        : "Source health is healthy.",
+  };
+}
