@@ -127,6 +127,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Owner decision: saved preferred skills feed ranking (also needs the saved-constraints gate and service key). Global, not per account." },
   { envVar: "PREFERENCE_EXCLUSIONS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Owner 9 Dec: Preference-sheet exclusions (clearance, citizen-only, IC/manager, staffing agencies) apply as SQL filters on search/recommended. Unknown/unclear rows stay visible." },
+  { envVar: "INGEST_AI_ENRICHMENT_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Scheduled ingestion: rows the rules left without a category (empty, or the neutral 'other') get one model answer from the Groq key pool, gated on a verbatim quote from the posting. Rows the rules settled are never sent. The row cap, wall-clock budget and key quota all end the pass and leave the rest on rules, and the run summary states the rules-only count. OFF = ingest uses rules only." },
   // Platform kill switches. Default OFF = today's behavior. These five are also the flags an admin can flip at
   // runtime from /admin/flags (public.admin_flag_overrides); see src/lib/flags/flagOverrides.ts.
   { envVar: "PLATFORM_JOBS_API_PAUSED", rule: "strict_true", defaultEnabled: false, scope: "server",

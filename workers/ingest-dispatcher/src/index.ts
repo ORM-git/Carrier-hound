@@ -40,18 +40,18 @@ export interface DeclaredFire {
   profile: "light" | "full" | "python";
 }
 
-// 17 1-17/3 * * *: every third hour from 01 through 16 UTC (owner-approved throttle, 11 Dec 2026).
-const INGEST_LIGHT_HOURS = [1, 4, 7, 10, 13, 16];
+// 17 0-23/2 * * *: every second hour from 00 UTC, twelve fires a day, one shard each. 12 Dec 2026: the two full
+// fires are gone (a full pass is twelve waves and cannot finish inside the job timeout) and every fire is one
+// wave, so there is no full profile left to schedule.
+const INGEST_HOURS = [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22];
 // 20 0-23/6 * * *: every sixth hour from 00 UTC (owner-approved throttle, 11 Dec 2026).
 const PYTHON_HOURS = [0, 6, 12, 18];
 
 /** Every fire the two workflow files declare, in UTC. */
 export const DECLARED_FIRES: DeclaredFire[] = [
-  { workflow: "ingest.yml", cron: "0 20 * * *", minute: 0, hour: 20, profile: "full" },
-  { workflow: "ingest.yml", cron: "0 22 * * *", minute: 0, hour: 22, profile: "full" },
-  ...INGEST_LIGHT_HOURS.map((hour) => ({
+  ...INGEST_HOURS.map((hour) => ({
     workflow: "ingest.yml" as Workflow,
-    cron: "17 1-17/3 * * *",
+    cron: "17 0-23/2 * * *",
     minute: 17,
     hour,
     profile: "light" as const,

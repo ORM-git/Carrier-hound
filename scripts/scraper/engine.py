@@ -26,7 +26,8 @@ from .fetchers import (
     fetch_workday_cxs,
     enrich_greenhouse_pay_transparency,
 )
-from .persistence import db_error_diagnostic, is_duplicate_apply_url, key_set_summary, prevalidate_jobs, rejection, sanitize_salaries
+from .persistence import (POSTED_AT_CLAMPED, db_error_diagnostic, is_duplicate_apply_url, key_set_summary,
+                          parse_timestamp, prevalidate_jobs, rejection, sanitize_future_posted_at, sanitize_salaries)
 from .rate_limiter import PerHostRateLimiter, redact_sensitive_params
 from .salary_normalization import SALARY_NORMALIZATION_FIELDS, salary_normalization_columns
 
@@ -166,6 +167,13 @@ def load_company_seeds(path: str | Path = DEFAULT_SEEDS_PATH) -> dict[str, Any]:
 
 YEARS_COLUMNS_ENV = "CM_REQUIRED_YEARS_COLUMNS"
 YEARS_FIELDS = ("min_experience_years", "max_experience_years", "experience_years_source")
+
+# Columns with a value the payload never states, only the database default. A payload that leaves one None is
+# not claiming it changed, so the stored value is carried instead of compared against it. Measured 12 Dec 2026:
+# remote_eligibility defaults to 'unknown', no Workday payload sets it, and None rendered as "" against "unknown"
+# in the content fingerprint, so all 40 heidelberg rows re-fetched minutes after a write came back to_update and
+# none unchanged while every persisted column matched. "Unchanged 0" was structural, not a change count.
+UNSTATED_FIELDS = ("remote_eligibility",)
 YEARS_SELECT = ",min_experience_years,max_experience_years,experience_years_source"
 
 
@@ -390,6 +398,10 @@ def partition_set_diff(
 
         ex_id = str(existing["id"])
         job["_existing_id"] = ex_id
+        if job.pop(POSTED_AT_CLAMPED, False) and parse_timestamp(existing.get("posted_at")) is not None:
+            # The feed keeps publishing a future date. A row that already has a usable date keeps it rather than
+            # being re-dated to this run's fetch time on every cycle; only a row with nothing better takes the clamp.
+            job.pop("posted_at", None)
         if not job.get("posted_at") and existing.get("posted_at"):
             job["posted_at"] = existing["posted_at"]
         if years_columns_enabled():
@@ -401,6 +413,12 @@ def partition_set_diff(
         if in_priority > ex_priority:
             unchanged_ids.append(ex_id)
             continue
+
+        # A field this payload does not state cannot be a change (see UNSTATED_FIELDS). Carried before the
+        # comparison so it neither forces an update nor gets blanked by the write that follows.
+        for field in UNSTATED_FIELDS:
+            if job.get(field) is None and existing.get(field) is not None:
+                job[field] = existing[field]
 
         if compute_content_fingerprint(job) == compute_content_fingerprint(existing):
             unchanged_ids.append(ex_id)
@@ -907,6 +925,9 @@ class SupabaseSetDiffWriter:
         stats.setdefault("diff_columns_dropped", 0)
         # Shared CHECK-constraint validator: invalid rows are reported individually, valid rows continue.
         jobs, stats["salary_sanitized"] = sanitize_salaries(jobs)
+        # A posted_at ahead of the clock is not a posting time: replace it with the row's first seen (see
+        # sanitize_future_posted_at). Applied here so every Python-written source passes through it once.
+        jobs, stats["posted_at_sanitized"] = sanitize_future_posted_at(jobs)
         jobs, stats["rejected"] = prevalidate_jobs(jobs)
         if years_columns_enabled():
             apply_required_years(jobs)

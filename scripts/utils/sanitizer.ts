@@ -1185,6 +1185,12 @@ export function detectJobType(title: string = '', rawType: string = ''): 'job' |
   if (/\b(director|head|vp|vice president|manager)\s+of\s+.*intern/i.test(title)) {
     return 'job';
   }
+  // The person who runs the programme is not an intern. "Internship Program Manager", "Intern Recruiting
+  // Coordinator", "Campus Internship Lead": the intern word names what the role administers, not what it is.
+  // Found by this suite after a title that says Intern started outranking a stated type.
+  if (/\b(intern|interns|internship|internships)\b[^,;]{0,40}\b(manager|coordinator|director|lead|head)\b/i.test(title)) {
+    return 'job';
+  }
 
   return 'internship';
 }
@@ -1247,6 +1253,24 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   ) {
     return 'ai';
   }
+  // Owner, 12 Dec: program and project management is its own family, not a kind of product management. It sits
+  // before the devops rule on purpose: a "Technical Program Manager, Infrastructure" is a program role, and the
+  // platform/infrastructure terms used to claim it first. Construction keeps its own project managers - a site
+  // project manager is construction, not delivery.
+  if (
+    !/construction/i.test((title || '').toLowerCase()) &&
+    (combined.includes('program manager') ||
+      combined.includes('program management') ||
+      combined.includes('project manager') ||
+      combined.includes('project management') ||
+      /\btpm\b/i.test(combined) ||
+      combined.includes('scrum master') ||
+      combined.includes('delivery manager') ||
+      /\bpmo\b/i.test(combined))
+  ) {
+    return 'program-management';
+  }
+
   if (
     combined.includes('devops') ||
     /\bsre\b/i.test(combined) ||
@@ -1274,13 +1298,7 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   if (
     combined.includes('product manager') ||
     combined.includes('product management') ||
-    combined.includes('head of product') ||
-    (combined.includes('program manager') && !/construction/i.test((title || '').toLowerCase())) ||
-    (combined.includes('program management') && !/construction/i.test((title || '').toLowerCase())) ||
-    (combined.includes('project manager') && !/construction/i.test((title || '').toLowerCase())) ||
-    (combined.includes('project management') && !/construction/i.test((title || '').toLowerCase())) ||
-    /\btpm\b/i.test(combined) ||
-    combined.includes('scrum master')
+    combined.includes('head of product')
   ) {
     return 'product';
   }

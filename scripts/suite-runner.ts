@@ -41,8 +41,10 @@ export { executeSuiteList };
 export const SUITES: SuiteSpec[] = [
   // Pure offline unit & regression suites (always safe to run locally and in CI)
   { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
+  { name: "scripts/test-ingest-ai-enrichment-wiring.ts", command: "npx tsx scripts/test-ingest-ai-enrichment-wiring.ts", classification: "offline" },
   { name: "scripts/test-normalize-date-naive-utc.ts", command: "npx tsx scripts/test-normalize-date-naive-utc.ts", classification: "offline" },
   { name: "scripts/test-first-seen-provenance.ts", command: "npx tsx scripts/test-first-seen-provenance.ts", classification: "offline" },
+  { name: "scripts/test-ingest-change-detection.ts", command: "npx tsx scripts/test-ingest-change-detection.ts", classification: "offline" },
   { name: "scripts/test-ingest-pglite-integration.ts", command: "npx tsx scripts/test-ingest-pglite-integration.ts", classification: "offline" },
   { name: "scripts/test-source-date-legacy-cli.ts", command: "npx tsx scripts/test-source-date-legacy-cli.ts", classification: "offline" },
   { name: "scripts/test-employment-type-ingestion.ts", command: "npx tsx scripts/test-employment-type-ingestion.ts", classification: "offline" },
@@ -52,6 +54,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-salary-parser.ts", command: "npx tsx scripts/test-salary-parser.ts", classification: "offline" },
   { name: "scripts/test-ingestion-safety.ts", command: "npx tsx scripts/test-ingestion-safety.ts", classification: "offline" },
   { name: "scripts/test-ingest-regressions.ts", command: "npx tsx scripts/test-ingest-regressions.ts", classification: "offline" },
+  { name: "scripts/test-ingest-heartbeat-wiring.ts", command: "npx tsx scripts/test-ingest-heartbeat-wiring.ts", classification: "offline" },
   { name: "scripts/verify-careerops-port.ts", command: "npx tsx scripts/verify-careerops-port.ts", classification: "offline" },
   { name: "scripts/test-scrape.mjs", command: "node scripts/test-scrape.mjs", classification: "offline" },
   { name: "scripts/test-admin-analytics-reads.ts", command: "npx tsx scripts/test-admin-analytics-reads.ts", classification: "offline" },

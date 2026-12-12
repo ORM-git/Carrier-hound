@@ -46,7 +46,6 @@ export interface JobFilterValues {
   salaryMin?: string | number;
   sourceType?: string;
   company?: string;
-  industry?: string; // GAP: unindexed in DB; omitted from active search predicates
   experience?: string; // GAP: unindexed in DB; omitted from active search predicates
   // Repeatable list filters (excludeTitle / includeCompany / excludeCompany). Sent only when the owner
   // flag NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS is on (see feedConstraints.ts).

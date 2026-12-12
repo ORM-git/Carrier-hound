@@ -117,11 +117,23 @@ export interface AdvancedCapabilities {
    * Owner 9 Dec preference exclusions (clearance, citizen-only, IC/manager, staffing agencies) are applied:
    * owner gate + service key + PREFERENCE_EXCLUSIONS_ENABLED=true. Same for Free and Pro.
    */
-  preferenceExclusions: boolean;
+  /**
+   * Title-based exclusions (IC/manager via the title rule, staffing agencies via the curated company list) are
+   * applied: owner gate + service key. Measured live on 12 Dec - roleTrack=manager returns only manager-titled
+   * rows, roleTrack=ic returns none - so this one is true when its gate is.
+   */
+  titleExclusions: boolean;
+  /**
+   * Work-authorization exclusions (security clearance, citizen-only) are applied. These need
+   * jobs.work_authorization_requirements populated for the rows: measured live on 12 Dec, excludeClearance=true
+   * and excludeCitizenOnly=true returned the identical id set, including rows whose titles say "Active Secret
+   * Clearance". The server logic is in place and stays; this flag is false until that classification is
+   * backfilled AND CM_WORK_AUTH_EXCLUSIONS is set, so nobody quotes a flag that promises a no-op.
+   */
+  workAuthExclusions: boolean;
   /**
    * Live read-only probe that jobs.work_authorization_requirements is queryable (migration 20261204e).
-   * While false the clearance/citizen exclusions degrade to no-ops server-side; the title/staffing exclusions
-   * do not depend on this column.
+   * A queryable column is not populated data: see workAuthExclusions for the difference.
    */
   workAuthRequirementsQueryable: boolean;
   /**
@@ -142,6 +154,8 @@ export function computeAdvancedCapabilities(input: {
   requiredYearsQueryable?: boolean;
   /** PREFERENCE_EXCLUSIONS_ENABLED value (strict "true"). */
   preferenceExclusionsFlag?: string | undefined | null;
+  /** CM_WORK_AUTH_EXCLUSIONS value (strict "1"): set by the owner once the work-authorization data is backfilled. */
+  workAuthExclusionsFlag?: string | undefined | null;
   /** Result of probeWorkAuthRequirementsColumn; false when not probed. */
   workAuthRequirementsQueryable?: boolean;
   /** The server's own countryEqualityOnly() answer, resolved from the deployment env by the caller. */
@@ -153,7 +167,13 @@ export function computeAdvancedCapabilities(input: {
     industryFilter: input.enforced && input.hasServiceKey && industryFilterRpcReady(input.industryFilterRpcFlag),
     preferredSkillsRanking: input.enforced && input.hasServiceKey && input.preferredSkillsRankingFlag === "1",
     requiredYearsFilter: input.enforced && input.hasServiceKey && input.requiredYearsQueryable === true,
-    preferenceExclusions: input.enforced && input.hasServiceKey && input.preferenceExclusionsFlag === "true",
+    titleExclusions: input.enforced && input.hasServiceKey && input.preferenceExclusionsFlag === "true",
+    workAuthExclusions:
+      input.enforced &&
+      input.hasServiceKey &&
+      input.preferenceExclusionsFlag === "true" &&
+      input.workAuthRequirementsQueryable === true &&
+      input.workAuthExclusionsFlag === "1",
     workAuthRequirementsQueryable: input.workAuthRequirementsQueryable === true,
     // Not an owner gate on a filter: this is the country rule the SERVER applies, published so the client's
     // own jobs_public pool applies the same one. Without it the two resolve the flag from different places

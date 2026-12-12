@@ -40,7 +40,7 @@ import { isAuthorizedAtsUrl } from './board-ingest';
 import { SourceConfig } from './types';
 import { GemAdapter } from './adapters/gem';
 import { KekaAdapter } from './adapters/keka';
-import { ZohoRecruitAdapter } from './adapters/zohorecruit';
+import { ZohoRecruitAdapter, clampFutureDate } from './adapters/zohorecruit';
 import { JazzHRAdapter } from './adapters/jazzhr';
 import { BambooHRAdapter } from './adapters/bamboohr';
 import { RipplingAdapter } from './adapters/rippling';
@@ -689,6 +689,10 @@ async function runTests() {
     const zoho = await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'Acme (Zoho Recruit)'));
     assert(zoho.length === 2 && zoho[0].source_job_id === 'acme-789504000037419717', 'zoho_recruit: unpublished rows skipped', zoho);
     assert(zoho[0].apply_url === 'https://acme.zohorecruit.com/jobs/Careers/789504000037419717/director-of-global-customer-experience-talent-pool' && zoho[0].location === 'Hanoi, Ha Noi, Vietnam' && zoho[0].posted_at !== null, 'zoho_recruit: URL and location built');
+    // A date-only field ahead of the clock is a placeholder, not a posting time (row 848a1c7a, 2026-12-30).
+    const nowIso = new Date().toISOString();
+    assert(clampFutureDate('2026-12-30T00:00:00.000Z', nowIso) === nowIso, 'zoho_recruit: a future Date_Opened is replaced by first seen');
+    assert(clampFutureDate('2026-11-27T00:00:00.000Z', nowIso) === '2026-11-27T00:00:00.000Z', 'zoho_recruit: a past midnight date is untouched');
     zohoMode = 'missing';
     let zohoFail = false; try { await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'A')); } catch { zohoFail = true; }
     assert(zohoFail, 'zoho_recruit: missing jobs input fails the run instead of returning an empty board');
@@ -777,7 +781,12 @@ async function runTests() {
     assert(bj[0].location === 'Nashville, Tennessee', 'bamboohr: display location used when atsLocation is empty', bj[0].location);
     assert(bj[1].location === 'Huntsville, Alabama, United States', 'bamboohr: atsLocation used when location is empty', bj[1].location);
     assert(bj[2].remote === true && bj[0].remote === false, 'bamboohr: remote from isRemote (null is not remote)');
-    assert(bj[0].job_type === 'full-time' && bj[2].job_type === 'part-time', 'bamboohr: job_type from employmentStatusLabel', [bj[0].job_type, bj[2].job_type]);
+    // Row 3 states Part-Time but its title says "Intern, Marketing", and a title that says Intern outranks a stated
+    // employment type: internship is a specialization sources routinely contradict, not a peer of the other types.
+    // That is the owner's decision (12 Dec 2026, the backfill that moved 1,242 intern-titled rows to internship), so
+    // this row is internship by that rule, not a regression in the employmentStatusLabel mapping - row 1 still maps
+    // Full-Time to full-time through the same field.
+    assert(bj[0].job_type === 'full-time' && bj[2].job_type === 'internship', 'bamboohr: job_type from employmentStatusLabel, title wins for an intern title', [bj[0].job_type, bj[2].job_type]);
     assert(bj[0].apply_url === 'https://acme.bamboohr.com/careers/27' && bj[0].source_job_id === 'acme-27', 'bamboohr: apply_url and id built from slug + id');
     assert(!bj[0].description && !bj[0].posted_at, 'bamboohr: list feed has no description/date, none invented', [bj[0].description, bj[0].posted_at]);
     assert(report.reportedTotal === 3 && report.pages.length === 1 && report.pages[0].jobsReturned === 3, 'bamboohr: fetch report carries provider totalCount', report);

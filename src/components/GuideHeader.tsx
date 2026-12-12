@@ -261,9 +261,8 @@ export default function GuideHeader() {
               <Link href="/worldwide" prefetch={false} className={navLinkClass(isWorldwideActive)}>
                 Worldwide
               </Link>
-              <Link href="/radar" prefetch={false} className={navLinkClass(isRadarActive)}>
-                Radar
-              </Link>
+              {/* /radar is a protected route: a guest who followed it was bounced to /login, so the guest nav
+                  does not offer it. Signed-in readers keep their Radar link below. */}
             </nav>
           )}
 
@@ -464,9 +463,7 @@ export default function GuideHeader() {
                 <Link href="/worldwide" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isWorldwideActive)}>
                   Worldwide Remote
                 </Link>
-                <Link href="/radar" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isRadarActive)}>
-                  3D Job Radar
-                </Link>
+                {/* No Radar entry for guests: /radar is in PROTECTED_ROUTES and sends them to /login. */}
               </>
             )}
           </nav>

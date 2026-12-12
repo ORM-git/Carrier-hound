@@ -5,6 +5,7 @@ import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, should
 import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/idFirstPage";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
+import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -12,6 +13,7 @@ import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { NextResponse } from "next/server";
+import { isTransientUpstreamError } from "@/lib/jobs/transientUpstreamError";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
@@ -42,7 +44,7 @@ import {
   detectRoleCategory,
   extractTopKeywords,
 } from "@/lib/jobs/highVolumeEnrichment";
-import { isContradictoryLevelExperience } from "@/lib/jobs/contradictoryFilters";
+import { isContradictoryLevelExperience, isContradictoryLevelSearch } from "@/lib/jobs/contradictoryFilters";
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
@@ -57,6 +59,7 @@ import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/s
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
 import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
@@ -429,11 +432,24 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       });
     }
 
+    // A search term naming a level the facet excludes is the same kind of contradiction: "Senior Software Engineer"
+    // with level=entry has no row that satisfies both. Answer the empty page and say which conflict emptied it, rather
+    // than serving the rows that satisfied only the level half.
+    if (isContradictoryLevelSearch(levelParam, rawQuery)) {
+      return NextResponse.json({
+        ...occupationSearchFields([], getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
+        totalCount: 0, totalCountScope: "matched", nextCursor: null, hasNextPage: false, hasMore: false,
+        page, pageSize, isPro: Boolean(isPro && hasServiceKey), appliedEligibility: null,
+        emptyReason: "level-search-conflict",
+      });
+    }
+
     // Saved feed constraints (Preferences sheet). Company ones need jobs.company: fail rather than broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
-    // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it is
-    // paid-only. For guests and Free the server drops it; the UI shows a lock. Paid is unchanged.
-    if (!isPro) feedConstraints.includedCompanies = [];
+    // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it is paid-only.
+    // For guests and Free the server drops it and the UI shows a lock. COMPANY_FILTER_REQUIRES_PRO is the one
+    // gate both routes and both clients read, and it is ON: do not read this branch as dead code.
+    if (!companyFilterAllowed(isPro)) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -642,8 +658,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // "production" was product). Exact category value, or a whole-word term from the shared list.
         query = applyCategoryFallback(query, c);
       } else if (c === "other") {
-        // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
-        query = query.eq("category", "other");
+        // A title ilike '%other%' would match 'Mother'/'Brother', so this never matches on the title. It is the
+        // REMAINDER: a null category, an empty one, or a value the list does not represent (owner report, 12 Dec -
+        // Other held exactly one job). Falls back to the exact value when the catalog could not be read.
+        const otherClause = otherCategoryClause(null);
+        query = otherClause ? query.or(otherClause) : query.eq("category", "other");
       } else {
         // Resolved category: exact values only. The wildcard on the category column was the accidental match
         // ("Mobile, AL" for the mobile chip, "Production" for product) and the expensive plan.
@@ -731,9 +750,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Owner 9 Dec preference exclusions: SQL-side so paging/counts stay exact; unknown rows stay visible.
     if (preferenceExclusionsActive(prefExclusions)) query = applyPreferenceExclusions(query, prefExclusions);
 
-    // Company filter (server-side). Paid-only (owner, 6 Dec): for guests and Free the param is
-    // ignored - filtering by employer would unmask the locked company.
-    if (isPro && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
+    // Company filter (server-side). Paid-only (owner, 6 Dec): COMPANY_FILTER_REQUIRES_PRO is ON, so a guest or
+    // Free account's company param is dropped here and the drawer shows a lock instead of a control that
+    // cannot change the feed. One gate, one line to change the policy.
+    if (companyFilterAllowed(isPro) && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
       if (hasServiceKey) {
         const cleanComp = sanitizeSearchQuery(companyParam).trim();
         if (cleanComp) {
@@ -1141,6 +1161,21 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (queryResult.error && isRangePastEndError(queryResult.error)) {
         queryResult = { ...queryResult, data: [], count: 0, error: null } as typeof queryResult;
       }
+      // One bounded retry for a transient upstream failure on the first page. Everything with a better answer
+      // than a retry is handled above (the 57014 ladder, the FTS fallback, 416 as an empty page); this is the
+      // gateway/socket blip that otherwise turns a single bad answer into "Couldn't load jobs". Page 1 only:
+      // a continuation has its own recovery on the client, and a retry must not change a cursor's shape.
+      if (queryResult.error && page === 1 && !cursorParam && isTransientUpstreamError(queryResult.error)) {
+        log.warn("page query failed with a transient upstream error; one retry before the degraded answer", {
+          error: (queryResult.error as { message?: string })?.message || String(queryResult.error),
+        });
+        queryResult = await fetchPageRows(
+          "estimated",
+          windowDaysApplied ? new Date(Date.now() - windowDaysApplied * 86_400_000).toISOString() : undefined
+        );
+        usedCountMode = "estimated";
+      }
+
       const { data, count, error } = queryResult;
 
       if (error) {

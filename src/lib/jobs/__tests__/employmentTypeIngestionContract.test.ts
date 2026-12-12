@@ -4,6 +4,22 @@ import { jobTypeOrClause, matchesJobTypeFilter } from '../jobFilters';
 import { matchesPostgrestOr } from './postgrestLogicTree';
 import { formatJobType } from '../formatJobType';
 
+describe('a title that says Intern outranks a stated employment type', () => {
+  // 1,242 active rows carried the wrong job_type on 12 Dec 2026 because the source's stated type won and the
+  // title was never read. Internship is a specialization sources routinely contradict, not a peer of full-time.
+  it('recovers an intern title that the source typed as Full Time', () => {
+    expect(sourceEmploymentType('Intern Validation Engineer', 'Full Time')).toBe('internship');
+    expect(sourceEmploymentType('Data Science Internship - 6 months', 'Full Time')).toBe('internship');
+  });
+  it('does not turn Internal or International into an internship', () => {
+    expect(sourceEmploymentType('Internal Audit Manager', undefined)).toBe('job');
+    expect(sourceEmploymentType('International Sales Lead', 'Full Time')).toBe('full-time');
+  });
+  it('still lets a stated type decide when the title says nothing', () => {
+    expect(sourceEmploymentType('Software Engineer', 'Contract')).toBe('contract');
+  });
+});
+
 describe('structured ingestion values through existing employment filters and formatter', () => {
   const rows = [
     ['Full Time', 'full-time', 'Full-time'],

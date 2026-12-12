@@ -1,3 +1,4 @@
+import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
@@ -1399,6 +1400,43 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     expect(got).not.toContain("below-floor");
   });
 
+  // 12 Dec: the saved-country superset used to reach the database as one or() whose country half is an
+  // equality and whose remote half is three unindexed booleans. That shape seq-scans the visible table
+  // (measured on jobs_public: 873-1613 ms, 642,459 rows removed) because no index can serve either half in
+  // list order. The strict pool now reads it as two ordered arms - the country in-list and the remote trio -
+  // and merges them. The arms overlap on a remote job that also carries a saved country code, so the merge
+  // must dedupe by id; without that, the duplicate eats a slot and a row that belongs in the pool goes
+  // missing (measured: 47 rows short of the or() shape before the dedupe, 0 after).
+  it("the saved-country pool is read as two ordered arms, merged without a duplicate card", async () => {
+    process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
+    try {
+      const inBoth = mk("in-remote", "Software Engineer", { location: "Bengaluru, India", country_code: "IN", remote: true, remote_scope: "worldwide" });
+      const countryOnly = mk("in-onsite", "Software Engineer", { location: "Pune, India", country_code: "IN", remote: false, remote_scope: "onsite" });
+      const remoteOnly = mk("us-remote", "Software Engineer", { location: "Austin, TX", country_code: "US", remote: true, remote_scope: "worldwide" });
+      const neither = mk("us-onsite", "Software Engineer", { location: "Austin, TX", country_code: "US", remote: false, remote_scope: "onsite" });
+      state.tables.jobs = [inBoth, countryOnly, remoteOnly, neither];
+      state.tables.jobs_public = [inBoth, countryOnly, remoteOnly, neither];
+
+      const before = state.queries.length;
+      const body = await (
+        await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&roles=Software%20Engineer&locations=India&countryCode=IN", TOKEN))
+      ).json();
+
+      const poolReads = state.queries.slice(before).filter((q) => q.table.startsWith("jobs"));
+      expect(poolReads.length, "the superset is read as two arms, not one or()").toBe(2);
+      const [countryArm, remoteArm] = poolReads.map((q) => q.ids);
+      // Both arms really returned the overlapping row: this is what makes the dedupe load-bearing.
+      expect(countryArm.filter((id) => remoteArm.includes(id))).toEqual(["in-remote"]);
+
+      const served = body.jobs.map((j: any) => j.id);
+      expect(new Set(served).size, "no card twice").toBe(served.length);
+      expect(served).toEqual(expect.arrayContaining(["in-remote", "in-onsite", "us-remote"]));
+      expect(served).not.toContain("us-onsite"); // neither arm matches a US on-site job
+    } finally {
+      delete process.env.CM_COUNTRY_EQUALITY_ONLY;
+    }
+  });
+
   const ids = (jobs: any[]) => new Set(jobs.map((j) => j.id));
   const expectEligibleMasked = (jobs: any[]) => {
     const got = ids(jobs);
@@ -2216,23 +2254,37 @@ describe("guest cache with tier continuation ON (owner, 6 Dec, option b)", () =>
 
 });
 
-describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filters ignored, paid unchanged", () => {
+// Owner, 6 Dec: company filters were paid-only. Owner, 12 Dec: the lock is off, so these assertions read
+// COMPANY_FILTER_REQUIRES_PRO - flipping it back restores the 6 Dec policy and these tests assert it again.
+describe("Company filter plan gate (owner, 6 Dec; opened 12 Dec)", () => {
   // The corpus has exactly one "Frontend Masters Inc" job; filtering by it yields a 1-row feed.
   const COMPANY = "Frontend Masters Inc";
 
-  it("guest: ?company is ignored - full page, not the 1 matching row", async () => {
+  it("guest: ?company follows the gate", async () => {
     const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&company=${encodeURIComponent(COMPANY)}`));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.jobs.length).toBe(25);
+    if (COMPANY_FILTER_REQUIRES_PRO) {
+      expect(body.jobs.length).toBe(25);
+    } else {
+      // Filtered: the corpus has one row for this company. A non-Pro row's company name is still masked
+      // ("Verified Employer"), so the shape is asserted, not the name.
+      expect(body.jobs.length).toBeGreaterThan(0);
+      expect(body.jobs.length).toBeLessThan(25);
+    }
   });
 
-  it("Free user: ?company is ignored - full page, not the 1 matching row", async () => {
+  it("Free user: ?company follows the gate", async () => {
     const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&company=${encodeURIComponent(COMPANY)}`, "tok-free-with-answers"));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.isPro).toBe(false);
-    expect(body.jobs.length).toBe(25);
+    if (COMPANY_FILTER_REQUIRES_PRO) {
+      expect(body.jobs.length).toBe(25);
+    } else {
+      expect(body.jobs.length).toBeGreaterThan(0);
+      expect(body.jobs.length).toBeLessThan(25);
+    }
   });
 
   it("Pro user: ?company filters to the named company only", async () => {
@@ -2247,19 +2299,19 @@ describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filte
     }
   });
 
-  it("guest: includeCompany is ignored - full page, not the 1 matching row", async () => {
+  it("guest: includeCompany follows the gate", async () => {
     const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&includeCompany=${encodeURIComponent(COMPANY)}`));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.jobs.length).toBe(25);
+    expect(body.jobs.length).toBe(COMPANY_FILTER_REQUIRES_PRO ? 25 : 1);
   });
 
-  it("Free user: includeCompany is ignored - full page, not the 1 matching row", async () => {
+  it("Free user: includeCompany follows the gate", async () => {
     const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&includeCompany=${encodeURIComponent(COMPANY)}`, "tok-free-with-answers"));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.isPro).toBe(false);
-    expect(body.jobs.length).toBe(25);
+    expect(body.jobs.length).toBe(COMPANY_FILTER_REQUIRES_PRO ? 25 : 1);
   });
 
   // Free-text search (owner, 6 Dec): company matching in the search box is paid-only.

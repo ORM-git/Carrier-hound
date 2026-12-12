@@ -58,6 +58,14 @@ import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/inges
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { loadPausedSources, partitionPaused } from '../src/lib/admin/sourceControls';
 import { runtimeFlagOn } from "../src/lib/flags/flagOverrides";
+import { isFlagEnabled } from '../src/lib/flags/flags';
+import { GroqKeyPool } from '../src/lib/ai/groqKeyPool';
+import {
+  INGEST_AI_ENRICHMENT_FLAG,
+  createAiEnrichmentRunner,
+  describeAiEnrichment,
+  type AiEnrichmentRunner,
+} from '../src/lib/ingest/aiEnrichment';
 import { runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
 import {
   IngestionRunSummary,
@@ -82,7 +90,8 @@ import {
   stripBoardTypeSuffix,
 } from '../src/lib/jobs/atsSourceTypes';
 import { writeJobLocations } from './utils/jobLocationsWrite';
-import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
+import { findExistingJobs, probeJobsColumn, type ExistingJobRef } from './utils/canonicalJobWrite';
+import { comparableJobColumns, diffJobFields, isRowLive, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
@@ -119,6 +128,36 @@ if (fs.existsSync(envLocalPath)) {
 // CLI argument parsing
 const args = process.argv.slice(2);
 const isDryRun = args.includes('--dry') || args.includes('-d');
+
+/**
+ * Ingest-side AI enrichment (category only). One runner per process, built after dotenv has run.
+ *
+ * Built even when the flag is off, because the run summary must state the rules-only share either way: an
+ * "off" run says every row came from the rules rather than staying silent about coverage. Nothing in this
+ * path can fail a source or a run - the pool's own errors end the pass, they do not raise.
+ */
+let aiEnrichmentRunner: AiEnrichmentRunner | null = null;
+function aiNumber(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return raw !== undefined && raw !== '' && Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+function getAiEnrichmentRunner(): AiEnrichmentRunner {
+  if (aiEnrichmentRunner) return aiEnrichmentRunner;
+  let enabled = false;
+  try {
+    enabled = isFlagEnabled(INGEST_AI_ENRICHMENT_FLAG);
+  } catch {
+    enabled = false; // unknown flag definition is an off switch, never a crash at ingest start
+  }
+  aiEnrichmentRunner = createAiEnrichmentRunner({
+    enabled,
+    pool: enabled ? GroqKeyPool.fromEnv(process.env) : null,
+    model: process.env.INGEST_AI_MODEL || undefined,
+    maxRows: aiNumber(process.env.INGEST_AI_MAX_ROWS, 200),
+    budgetMs: aiNumber(process.env.INGEST_AI_BUDGET_MS, 120_000),
+  });
+  return aiEnrichmentRunner;
+}
 const isCleanupOnly = args.includes('--cleanup-only');
 const isSkipCleanup = args.includes('--skip-cleanup');
 const isSeedRun = args.includes('--seed') || args.includes('-s');
@@ -340,6 +379,47 @@ export function __setSourceIdColumnForTests(value: boolean): void {
 export function __setDegradedFeatureForTests(feature: string, reason: string | null): void {
   if (reason === null) degradedFeatures.delete(feature);
   else degradedFeatures.set(feature, reason);
+}
+
+/** Test seam: read what the run has recorded as degraded, so a suite can prove a throw was recorded and not lost. */
+export function __getDegradedFeaturesForTests(): Map<string, string> {
+  return new Map(degradedFeatures);
+}
+
+/**
+ * Applies model category answers to the rows that are about to be written.
+ *
+ * This is the only place an AI answer becomes a job row, so it is a separate, exported step rather than a block
+ * inline in the source loop: scripts/test-ingest-ai-enrichment-wiring.ts drives it with a stub runner and proves
+ * an answer lands on the right row, role_category is recomputed from it, a settled row is untouched, and a throw
+ * is recorded as a degradation. The loop's call to it is asserted in that suite too, from this file's source,
+ * because a perfect step that nothing calls is the same bug as no step at all.
+ *
+ * A throwing runner is never a source failure: the rows keep their rules answers and the run records why.
+ */
+export async function applyAiCategoryEnrichment(
+  jobs: NormalizedJob[],
+  runner: Pick<AiEnrichmentRunner, 'enrich'>
+): Promise<{ applied: number; degraded: string | null }> {
+  if (jobs.length === 0) return { applied: 0, degraded: null };
+  try {
+    const assignments = await runner.enrich(jobs);
+    let applied = 0;
+    for (const a of assignments) {
+      const target = jobs[a.index];
+      // A runner that answers for a row it was not given cannot write anywhere.
+      if (!target) continue;
+      target.category = a.category;
+      // role_category is derived from the category, so it is recomputed from the model's answer rather than
+      // left as the rules derived it from 'other'.
+      target.role_category = detectRoleCategory(target.title, a.category, target.skills);
+      applied++;
+    }
+    return { applied, degraded: null };
+  } catch (err) {
+    recordDegradation('ai category enrichment', err);
+    return { applied: 0, degraded: err instanceof Error ? err.message : String(err) };
+  }
 }
 let hasSourceIdColumn = false;
 let hasNormalizationColumns = false; // proposal 20261127 (checklist #21, #27), NOT APPLIED until the owner applies it
@@ -1081,6 +1161,22 @@ export function writeErrorBudget(rowsInSource: number): number {
 }
 
 /**
+ * The row count a source's write-error budget is computed from.
+ *
+ * Heartbeats are writes: a source whose rows are all unchanged still issues one heartbeat statement
+ * per 50 rows. Leaving them out judges such a source on the rows it inserted and updated - which is
+ * zero when nothing changed - and gives it a budget of max(1, floor(0 * 0.01)) = 1. One failed
+ * heartbeat chunk is 50 rows, so the first transient timeout would fail the shard on the very path
+ * that now carries almost every row. Counting them keeps the tolerance the source had before change
+ * detection existed, when those same rows were full-row updates.
+ */
+export function rowsInSourceForBudget(
+  stats: Pick<SourceStats, 'inserted' | 'updated' | 'skipped' | 'failed'> & { unchanged?: number }
+): number {
+  return stats.inserted + stats.updated + (stats.unchanged || 0) + stats.skipped + stats.failed;
+}
+
+/**
  * Only a source crossing its write-error budget fails a shard. Source warnings do not, and
  * neither does a single failed row that stayed inside the budget: one slow statement must not
  * cost a shard its whole ingest.
@@ -1090,6 +1186,153 @@ export function shouldFailShard(summary: Pick<IngestionRunSummary, 'totalFailed'
 }
 
 const UPDATE_RETRY_DELAY_MS = 500;
+
+/** The heartbeat is the one write that runs for almost every row on every run, so its retry is bounded twice:
+ *  per call (this ladder) and per run (HEARTBEAT_MAX_RETRIES_PER_RUN). One failed chunk costs `chunkSize` rows of
+ *  the source's write-error budget, and that budget is max(1, floor(rows * 0.01)), so a single 50-id chunk failure
+ *  exceeds it for any source under 5,000 rows in the run and is tolerated at exactly 5,000 only because 50 > 50
+ *  is false. A transient statement timeout here must not fail a shard; a genuine lookup failure still must. */
+const HEARTBEAT_MAX_ATTEMPTS = 3;
+const HEARTBEAT_MAX_RETRIES_PER_RUN = 20;
+
+const isStatementTimeout = (e: any): boolean =>
+  e?.code === "57014" || String(e?.code) === "57014" ||
+  (typeof e?.message === "string" &&
+    (e.message.includes("57014") || e.message.toLowerCase().includes("statement timeout")));
+
+/** Per-run heartbeat retry budget, shared across sources: a bad minute of IO must not become a long shard. */
+export const heartbeatRetryBudget = { remaining: HEARTBEAT_MAX_RETRIES_PER_RUN };
+export function resetHeartbeatRetryBudget(): void {
+  heartbeatRetryBudget.remaining = HEARTBEAT_MAX_RETRIES_PER_RUN;
+}
+
+/**
+ * The exact payload an update writes, and therefore the exact payload a change decision compares.
+ * Both callers share it so the two can never drift: an unknown source date means posted_at is not
+ * written at all (it must not erase a known date), and discovered_at is insert-only (the daily
+ * digest treats it as "new job" time).
+ */
+export function buildJobUpdatePayload(item: any): any {
+  const updateItem = { ...item };
+  const sourcePostedAt = normalizeDate(item.posted_at);
+  if (sourcePostedAt === null) delete updateItem.posted_at;
+  else updateItem.posted_at = sourcePostedAt;
+  delete updateItem.discovered_at;
+  return updateItem;
+}
+
+/** Unchanged rows are heartbeaten in batches of this many ids per statement. */
+export const UNCHANGED_TOUCH_CHUNK = 50;
+
+export interface PlannedUpdate {
+  id: string;
+  item: any;
+  original: NormalizedJob;
+  /** Compared columns that differ, for the run log. Empty is impossible: an empty diff is unchanged. */
+  changedColumns?: string[];
+}
+
+export interface PlannedWrites {
+  toInsert: any[];
+  toUpdate: PlannedUpdate[];
+  /** Existing rows whose compared content already matches: heartbeat only, never a full-row write. */
+  unchanged: Array<{ id: string; item: any; original: NormalizedJob }>;
+}
+
+/**
+ * Splits one batch into insert / update / unchanged.
+ *
+ * Before this, every existing hit went to toUpdate, so a run that re-read 14,775 unchanged rows
+ * wrote 14,775 full rows plus a job_descriptions upsert each (run 48929928832: 15,023 fetched,
+ * 217 new, 14,775 updated). A row whose compared columns already hold the payload's values needs
+ * no content write; it still needs its last_seen_at heartbeat, which touchUnchangedLastSeen does
+ * in batches (cleanup.ts expires at 7 unseen days, purges at 14 - a skipped heartbeat would expire
+ * a job that is still listed).
+ *
+ * A row that is not currently live is never unchanged: the write reactivates it (is_active: true,
+ * status: 'active'), and that has to keep happening for a job cleanup expired but the source still
+ * lists. A hit with no compared row (plain identity lookup) is also treated as changed, because
+ * without the stored values nothing can be proven equal.
+ */
+export function planExistingWrites(
+  jobsPayload: any[],
+  batchChunk: NormalizedJob[],
+  existing: Array<ExistingJobRef | undefined>,
+  compareColumns: string[]
+): PlannedWrites {
+  const plan: PlannedWrites = { toInsert: [], toUpdate: [], unchanged: [] };
+  for (let i = 0; i < jobsPayload.length; i++) {
+    const item = jobsPayload[i];
+    const originalJob = batchChunk[i];
+    const hit = existing[i];
+    if (!hit) {
+      plan.toInsert.push(item);
+      continue;
+    }
+    // Keep the existing row's source so the legacy (source, source_job_id) key never collides.
+    const merged = { ...item, source: hit.source };
+    // Compare exactly what the update would write. A column the write leaves alone (posted_at on an
+    // unknown source date, insert-only columns) can never justify a write, and a null value on a
+    // defaulted column says nothing rather than "changed" (#1862).
+    const updatePayload = buildJobUpdatePayload(merged);
+    const row = hit.row;
+    if (row && isRowLive(row)) {
+      const columns = compareColumns.filter(
+        (col) => col in updatePayload && !isUnstatedPayloadValue(col, updatePayload[col])
+      );
+      const changed = diffJobFields(row, updatePayload, columns);
+      if (changed.length === 0) {
+        plan.unchanged.push({ id: hit.id, item: merged, original: originalJob });
+        continue;
+      }
+      plan.toUpdate.push({ id: hit.id, item: merged, original: originalJob, changedColumns: changed });
+      continue;
+    }
+    plan.toUpdate.push({ id: hit.id, item: merged, original: originalJob, changedColumns: ['not-live'] });
+  }
+  return plan;
+}
+
+/**
+ * The heartbeat for unchanged rows: one statement per chunk of ids instead of a full-row write per
+ * job. A failed touch counts against the source's write-error budget, because a row that was seen
+ * and not heartbeaten is the one case where skipping the write could later expire a live job.
+ */
+export async function touchUnchangedLastSeen(
+  supabase: any,
+  ids: string[],
+  stats: SourceStats,
+  retryDelayMs: number = UPDATE_RETRY_DELAY_MS,
+  chunkSize: number = UNCHANGED_TOUCH_CHUNK,
+  sourceName: string = 'source'
+): Promise<string | null> {
+  let firstError: string | null = null;
+  const touchedAt = new Date().toISOString();
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize);
+    const doTouch = () => supabase.from('jobs').update({ last_seen_at: touchedAt }).in('id', chunk);
+    let { error } = await doTouch();
+    // Only a statement timeout is retried, and only inside the ladder and the run's budget: a heartbeat that is
+    // slow is not a heartbeat that failed, and a non-timeout error will not improve by being sent again.
+    for (let attempt = 0; error && isStatementTimeout(error) && attempt < HEARTBEAT_MAX_ATTEMPTS - 1; attempt++) {
+      if (heartbeatRetryBudget.remaining <= 0) {
+        console.warn(`   \u26a0\ufe0f [Heartbeat Retry Cap] ${sourceName}: per-run heartbeat retry budget spent; `
+          + `${chunk.length} row(s) were not heartbeaten and were not retried again.`);
+        break;
+      }
+      heartbeatRetryBudget.remaining--;
+      await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
+      ({ error } = await doTouch());
+    }
+    if (error) {
+      stats.failed += chunk.length;
+      if (!firstError) firstError = error.message || String(error);
+    } else {
+      stats.unchangedTouched = (stats.unchangedTouched || 0) + chunk.length;
+    }
+  }
+  return firstError;
+}
 
 /**
  * Updates existing jobs row by row. A failed update is retried once (transient statement timeouts),
@@ -1109,13 +1352,9 @@ export async function updateExistingJobs(
     const descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>> = [];
     await Promise.all(
       chunk.map(async ({ id, item, original }) => {
-        // An unknown source date must not erase a previously known posting date.
-        const updateItem = { ...item };
-        const sourcePostedAt = normalizeDate(item.posted_at);
-        if (sourcePostedAt === null) delete updateItem.posted_at;
-        else updateItem.posted_at = sourcePostedAt;
-        // discovered_at is insert-only: the daily digest treats it as "new job" time (dailyDigestCron.ts).
-        delete updateItem.discovered_at;
+        // An unknown source date must not erase a previously known posting date; discovered_at is
+        // insert-only. Same builder the change decision compares against, so the two cannot drift.
+        const updateItem = buildJobUpdatePayload(item);
         const doUpdate = () =>
           supabase
             .from('jobs')
@@ -1196,6 +1435,8 @@ export async function recordIngestRun(
       totalShards: TOTAL_SHARDS,
       isScheduledRun: opts.isScheduledRun,
       coveredShards: COVERED_SHARDS,
+      // The fire's own start, so the cycle's completion estimate is anchored to a time the record can show.
+      shardStartedAt: summary.startedAt,
     });
     const runRecord: Record<string, any> = {
       started_at: summary.startedAt,
@@ -1214,6 +1455,9 @@ export async function recordIngestRun(
         coverage: opts.selfHealOn && opts.boardRecordsOut && Object.keys(opts.boardRecordsOut).length > 0
           ? { ...coverageData, board_health: opts.boardRecordsOut }
           : coverageData,
+        // Coverage of the AI pass, beside the source coverage it qualifies: rows the model covered and rows
+        // that stayed on rules. Present only when the pass was built.
+        ...(summary.aiEnrichment ? { ai_enrichment: summary.aiEnrichment } : {}),
       },
       status: opts.forcedStatus
         ? 'failed'
@@ -1257,6 +1501,7 @@ async function main() {
     // not a degraded feature - there is nothing a reader would act on.
   }
 
+  resetHeartbeatRetryBudget();  // one budget per run, shared across sources
   const startTime = Date.now();
   console.log(`\n======================================================`);
   console.log(`🚀 CareerMonke Large-Scale Storage-Optimized Ingestion`);
@@ -1613,6 +1858,14 @@ async function main() {
         }
       }
 
+      // AI category enrichment: only the rows the rules left empty (no category, or the neutral 'other').
+      // The step is exported and driven by scripts/test-ingest-ai-enrichment-wiring.ts, because this call is
+      // the only thing standing between a model answer and a real job row.
+      const enriched = await applyAiCategoryEnrichment(validJobs, getAiEnrichmentRunner());
+      if (enriched.applied > 0) {
+        console.log(`   [AI Enrichment] ${enriched.applied} of ${validJobs.length} row(s) took a model category`);
+      }
+
       stats.normalized = validJobs.length;
       console.log(`   Fetched: ${stats.fetched} | Valid: ${stats.normalized} | Skipped: ${stats.skipped}`);
 
@@ -1814,21 +2067,35 @@ async function main() {
             } else {
               // Identity-scoped lookup: canonical (source_id, source_job_id), or (source, source_job_id) on the
               // legacy schema. Never by apply URL, so it cannot pick a row that belongs to another identity.
-              const existing = await findExistingJobs(supabase, jobsPayload, { canonical: hasSourceIdColumn });
+              // The compared columns ride along with the identity lookup, so the change decision costs
+              // no extra read: one select per 100 ids, same as before, just wider rows.
+              const compareColumns = comparableJobColumns(jobsPayload.flatMap((item) => Object.keys(item)));
+              const existing = await findExistingJobs(supabase, jobsPayload, {
+                canonical: hasSourceIdColumn,
+                compareColumns,
+              });
 
-              const toInsert: any[] = [];
-              const toUpdate: Array<{ id: string; item: any; original: NormalizedJob }> = [];
-
-              for (let jIdx = 0; jIdx < jobsPayload.length; jIdx++) {
-                const item = jobsPayload[jIdx];
-                const originalJob = batchChunk[jIdx];
-                const hit = existing[jIdx];
-
-                if (hit) {
-                  // Keep the existing row's source so the legacy (source, source_job_id) key never collides.
-                  toUpdate.push({ id: hit.id, item: { ...item, source: hit.source }, original: originalJob });
-                } else {
-                  toInsert.push(item);
+              const { toInsert, toUpdate, unchanged } = planExistingWrites(jobsPayload, batchChunk, existing, compareColumns);
+              // What was actually changing, per source. This is the measurement: without it "updated"
+              // cannot be told apart from "rewritten because nothing compared the row".
+              for (const row of toUpdate) {
+                for (const col of row.changedColumns || []) {
+                  stats.changedColumns = stats.changedColumns || {};
+                  stats.changedColumns[col] = (stats.changedColumns[col] || 0) + 1;
+                }
+              }
+              if (unchanged.length > 0) {
+                stats.unchanged = (stats.unchanged || 0) + unchanged.length;
+                const touchError = await touchUnchangedLastSeen(
+                  supabase,
+                  unchanged.map((row) => row.id),
+                  stats,
+                  UPDATE_RETRY_DELAY_MS,
+                  UNCHANGED_TOUCH_CHUNK,
+                  source.name
+                );
+                if (touchError) {
+                  console.warn(`   \u26a0\ufe0f [Heartbeat Error] ${source.name}: last_seen_at touch failed after retry: ${touchError}`);
                 }
               }
 
@@ -1911,7 +2178,7 @@ async function main() {
               }
             }
           }
-          console.log(`   ✅ Synced ${stats.inserted + stats.updated} jobs (${stats.inserted} new, ${stats.updated} updated).`);
+          console.log(`   ✅ Synced ${stats.inserted + stats.updated} jobs (${stats.inserted} new, ${stats.updated} updated, ${stats.unchanged || 0} unchanged - heartbeat only).`);
 
           // Board success tracking & Job Disappearance Detection for ATS boards are queued here and
           // written in batches by flushIngestBookkeeping. The decisions are unchanged; only the
@@ -1980,18 +2247,27 @@ async function main() {
       const written = stats.inserted + stats.updated;
       const warnings = stats.warnings || 0;
       console.log(
-        `   📋 [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}`
+        `   📋 [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, unchanged=${stats.unchanged || 0}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}`
       );
+      if (stats.changedColumns && Object.keys(stats.changedColumns).length > 0) {
+        const top = Object.entries(stats.changedColumns)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 5)
+          .map(([col, n]) => `${col}=${n}`)
+          .join(', ');
+        console.log(`   [Change Detail] ${source.name}: ${top}`);
+      }
     }
 
     await maybeFlushBookkeeping();
     summary.sources.push(stats);
     summary.totalInserted += stats.inserted;
     summary.totalUpdated += stats.updated;
+    summary.totalUnchanged = (summary.totalUnchanged || 0) + (stats.unchanged || 0);
     summary.totalSkipped += stats.skipped;
     summary.totalFailed += stats.failed;
     // Per-source write-error budget: tolerate a failed row, fail the shard only when the budget is crossed.
-    const rowsInSource = stats.inserted + stats.updated + stats.skipped + stats.failed;
+    const rowsInSource = rowsInSourceForBudget(stats);
     const sourceBudget = writeErrorBudget(rowsInSource);
     if (stats.failed > sourceBudget) {
       summary.writeErrorBudgetExceeded = true;
@@ -2103,6 +2379,10 @@ async function main() {
     }
   }
 
+  // The rules-only share is part of the summary whether the pass ran or not: a shortfall in coverage must
+  // never read as full coverage.
+  if (aiEnrichmentRunner) summary.aiEnrichment = aiEnrichmentRunner.summary();
+
   // Print Summary Table
   console.log(`\n======================================================`);
   console.log(`📊 INGESTION SUMMARY REPORT`);
@@ -2113,6 +2393,7 @@ async function main() {
       Type: s.type,
       Fetched: s.fetched,
       Written: s.inserted + s.updated,
+      Unchanged: s.unchanged || 0,
       Skipped: s.skipped,
       Warnings: s.warnings || 0,
       Errors: s.failed,
@@ -2121,6 +2402,7 @@ async function main() {
 
   console.log(`Total Fetched:    ${summary.totalFetched}`);
   console.log(`Total Written:    ${summary.totalInserted + summary.totalUpdated} ${isDryRun ? '(dry-run)' : ''}`);
+  console.log(`Total Unchanged:  ${summary.totalUnchanged || 0} (heartbeat only, no content write)`);
   console.log(`Total Skipped:    ${summary.totalSkipped}`);
   console.log(`Total Warnings:   ${summary.totalWarnings || 0}`);
   console.log(`Duplicate Skipped: ${summary.totalDuplicateSkipped || 0}`);
@@ -2131,6 +2413,9 @@ async function main() {
   }
   if (snapshotsOn) {
     console.log(`Raw Snapshots:    written=${snapshotTotals.written} duplicate=${snapshotTotals.duplicate} skipped=${snapshotTotals.skipped} failed=${snapshotTotals.failed}`);
+  }
+  if (summary.aiEnrichment) {
+    console.log(`AI Enrichment:    ${describeAiEnrichment(summary.aiEnrichment)}`);
   }
   console.log(`Duration:         ${summary.durationSeconds}s`);
   console.log(`======================================================\n`);

@@ -14,7 +14,7 @@ export default function RootError({
     <BrandedErrorFallback
       error={error}
       reset={reset}
-      badgeLabel="Error \u2022 Something went wrong"
+      badgeLabel={"Error \u2022 Something went wrong"}
       title="Something went wrong"
       description="An unexpected error occurred while loading this page. You can try again or return to the homepage."
       showHomeLink={true}

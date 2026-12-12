@@ -1,3 +1,4 @@
+import type { AiEnrichmentSummary } from '../src/lib/ingest/aiEnrichment';
 export type SourceType =
   | 'greenhouse'
   | 'lever'
@@ -102,6 +103,15 @@ export interface SourceStats {
   normalized: number;
   inserted: number;
   updated: number;
+  /**
+   * Existing rows whose compared content already matched the payload: no content write, only a
+   * batched last_seen_at heartbeat. Kept apart from `updated` so "written" keeps meaning written.
+   */
+  unchanged?: number;
+  /** Unchanged rows whose heartbeat actually landed (unchanged - unchangedTouched = touch failures). */
+  unchangedTouched?: number;
+  /** Per compared column, how many rows in this source actually differed. The churn measurement. */
+  changedColumns?: Record<string, number>;
   skipped: number;
   failed: number;
   warnings?: number;
@@ -117,6 +127,8 @@ export interface IngestionRunSummary {
   totalFetched: number;
   totalInserted: number;
   totalUpdated: number;
+  /** Rows seen and already current: heartbeat only. The count a run would have rewritten before. */
+  totalUnchanged?: number;
   totalSkipped: number;
   totalFailed: number;
   /** True when one source's failed writes crossed its write-error budget (1% of its rows, floor of one row). */
@@ -130,6 +142,8 @@ export interface IngestionRunSummary {
     markedExpired: number;
     permanentlyDeleted: number;
   };
+  /** Ingest-side AI enrichment (category only): rows the model covered, rows left on rules, and why it stopped. */
+  aiEnrichment?: AiEnrichmentSummary;
   /** Company-logo contract: companies handed to the repair loop this run and current coverage counts. */
   logos?: { companiesSeen: number; enqueued: number | null; status: string; affectedIds: string[]; coverage: Record<string, number> | null };
 }

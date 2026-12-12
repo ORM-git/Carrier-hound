@@ -6,12 +6,13 @@ import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useR
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
-import { getLiveJobs, getLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
+import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
 import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/client";
 import { getCandidateProfile } from "@/lib/resume/storage";
+import { fetchOnboardingResumePresence, resumeStateFrom } from "@/lib/resume/presence";
 import { CandidateProfile } from "@/lib/resume/types";
 import { UserPreferences } from "@/lib/auth/types";
 import { TrackedApplication } from "@/lib/tracker/types";
@@ -39,12 +40,9 @@ import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
 import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
 import JobCardContent from "@/components/jobs/JobCardContent";
-import { applyLogoHidePolicy, isLogoHidden, welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
+import { welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
 import { phCapture } from "@/lib/analytics/posthog";
-import { FAILED_LOGO_TTL_MS } from "@/components/CompanyLogo";
 
-/** Extra network pages (one per automatic continuation) allowed per empty-feed incident under the #44 policy. */
-const MAX_AUTO_HIDDEN_FETCHES = 3;
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { computeFitDiagnostics, FitDiagnosticsResult, compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
 import { jobMatchScore } from "@/lib/matcher/displayScore";
@@ -101,6 +99,10 @@ import {
 } from "@/lib/onboarding/firstJobsExperience";
 
 const PaywallModal = dynamic(() => import("@/components/PaywallModal"), { ssr: false });
+
+// Handed to the All Filters drawer while the capability answer is not known (in flight or failed): every control that
+// depends on it is then offered as unavailable, so the drawer never reads a stale yes.
+const NO_CAPABILITIES = { industryFilter: false, titleExclusions: false, excludedSkillsFilter: false, preferredSkillsRanking: false } as const;
 
 const GUEST_HIDDEN_JOBS_KEY = "cm_hidden_jobs_guest";
 
@@ -345,7 +347,6 @@ function JobsPageInner() {
   }, []);
   const [selectedExperience, setSelectedExperience] = useState("");
   const [selectedWorkModel, setSelectedWorkModel] = useState("");
-  const [selectedIndustry, setSelectedIndustry] = useState("");
   const [selectedSalaryMin, setSelectedSalaryMin] = useState("");
   const [selectedSourceType, setSelectedSourceType] = useState("");
   const [selectedCompany, setSelectedCompany] = useState("");
@@ -356,7 +357,7 @@ function JobsPageInner() {
   // Commit epoch for async years Apply: any newer Apply/Clear/URL restore/tab change/unmount invalidates a pending commit.
   const yearsEpoch = useRef(0);
   const activeTabRef = useRef<JobTab>("recommended");
-  const { ready: yearsFilterReady, checking: yearsChecking, refresh: refreshYearsCapability } = useRequiredYearsCapability();
+  const { ready: yearsFilterReady, checking: yearsChecking, capabilities: serverCapabilities, refresh: refreshYearsCapability } = useRequiredYearsCapability();
   // The years choice is applied only on the Recommended feed (saved/applied tabs have no numeric years predicate)
   // and only when the server says it can. Otherwise nothing is sent, nothing counts as active, the URL drops it.
   activeTabRef.current = activeTab;
@@ -368,7 +369,7 @@ function JobsPageInner() {
     const onAuth = () => {
       yearsEpoch.current++;
       setSelectedYears(INHERIT_YEARS);
-      void refreshYearsCapability();
+      void refreshYearsCapability({ fresh: true }); // a different identity: the previous answer belongs to the old one
     };
     window.addEventListener("careermonke_auth_updated", onAuth);
     return () => window.removeEventListener("careermonke_auth_updated", onAuth);
@@ -581,7 +582,6 @@ function JobsPageInner() {
     const qDate = params.get("datePosted") || params.get("date") || "";
     const qExp = params.get("experience") || params.get("exp") || "";
     const qWorkModel = params.get("workModel") || "";
-    const qIndustry = params.get("industry") || "";
     const qCountry = params.get("country") || params.get("countryCode") || params.get("country_code") || "";
     const qSalaryMin = params.get("salaryMin") || params.get("salary") || "";
     const qSourceType = params.get("sourceType") || params.get("source") || "";
@@ -603,7 +603,6 @@ function JobsPageInner() {
     if (qDate) setSelectedDatePosted(qDate);
     if (qExp) setSelectedExperience(qExp);
     if (qWorkModel) setSelectedWorkModel(qWorkModel);
-    if (qIndustry) setSelectedIndustry(qIndustry);
     if (qSalaryMin) setSelectedSalaryMin(qSalaryMin);
     if (qCountry) setSelectedCountryCode(qCountry);
     if (qSourceType) setSelectedSourceType(qSourceType);
@@ -627,25 +626,31 @@ function JobsPageInner() {
       pendingJobIdRef.current = restoreId;
       setDetailLoading(true);
       setDetailStatus(null);
-      getLiveJobById(restoreId, isPro)
-        .then((job) => {
+      readLiveJobById(restoreId, isPro)
+        .then((result) => {
           if (attempt !== detailReadAttemptRef.current) return;
-          pendingJobIdRef.current = null;
           setDetailLoading(false);
-          if (job) {
-            if (job.isExpired || job.status === "expired" || job.status === "closed") {
+          if (result.status === "found") {
+            pendingJobIdRef.current = null;
+            if (result.job.isExpired || result.job.status === "expired" || result.job.status === "closed") {
               setDetailStatus("expired");
             }
-            setSelectedJob(job);
-          } else {
+            setSelectedJob(result.job);
+          } else if (result.status === "missing") {
+            // The server said there is no such job: this is the only answer that may clear the id.
+            pendingJobIdRef.current = null;
             setDetailStatus("not-found");
+          } else {
+            // Withheld, not absent. Keep the id so the reader does not lose their place, and do not claim the
+            // job is missing; whatever this state renders today, it is not a 404.
+            setDetailStatus(null);
           }
         })
         .catch(() => {
           if (attempt !== detailReadAttemptRef.current) return;
-          pendingJobIdRef.current = null;
           setDetailLoading(false);
-          setDetailStatus("not-found");
+          // A failed read is not an absent job either.
+          setDetailStatus(null);
         });
     }
 
@@ -676,7 +681,6 @@ function JobsPageInner() {
     syncParam("experience", selectedExperience);
     syncParam("remote", remoteOnly ? "true" : null);
     syncParam("workModel", selectedWorkModel);
-    syncParam("industry", selectedIndustry);
     syncParam("salaryMin", selectedSalaryMin);
     syncParam("sourceType", selectedSourceType);
     syncParam("company", selectedCompany);
@@ -713,7 +717,6 @@ function JobsPageInner() {
     effectiveViewHiddenJobs,
     sortBy,
     selectedWorkModel,
-    selectedIndustry,
     selectedSalaryMin,
     selectedSourceType,
     selectedCompany,
@@ -790,8 +793,7 @@ function JobsPageInner() {
       const qExp = params.get("experience") || params.get("exp") || "";
       const qCountry = params.get("country") || params.get("countryCode") || params.get("country_code") || "";
       const qWorkModel = params.get("workModel") || "";
-      const qIndustry = params.get("industry") || "";
-      const qSalaryMin = params.get("salaryMin") || params.get("salary") || "";
+        const qSalaryMin = params.get("salaryMin") || params.get("salary") || "";
       const qSourceType = params.get("sourceType") || params.get("source") || "";
       const qCompany = params.get("company") || "";
       const qHidden = params.get("hidden") === "true";
@@ -816,7 +818,6 @@ function JobsPageInner() {
       setSelectedExperience(qExp);
       setSelectedCountryCode(qCountry);
       setSelectedWorkModel(qWorkModel);
-      setSelectedIndustry(qIndustry);
       setSelectedSalaryMin(qSalaryMin);
       setSelectedSourceType(qSourceType);
       setSelectedCompany(qCompany);
@@ -843,25 +844,28 @@ function JobsPageInner() {
         } else {
           setDetailLoading(true);
           setDetailStatus(null);
-          getLiveJobById(qId, isPro)
-            .then((job) => {
+          readLiveJobById(qId, isPro)
+            .then((result) => {
               if (!popStillCurrent()) return;
-              pendingJobIdRef.current = null;
               setDetailLoading(false);
-              if (job) {
-                if (job.isExpired || job.status === "expired" || job.status === "closed") {
+              if (result.status === "found") {
+                pendingJobIdRef.current = null;
+                if (result.job.isExpired || result.job.status === "expired" || result.job.status === "closed") {
                   setDetailStatus("expired");
                 }
-                setSelectedJob(job);
-              } else {
+                setSelectedJob(result.job);
+              } else if (result.status === "missing") {
+                pendingJobIdRef.current = null;
                 setDetailStatus("not-found");
+              } else {
+                // Same rule on Back/Forward: a withheld read keeps the id and is never called missing.
+                setDetailStatus(null);
               }
             })
             .catch(() => {
               if (!popStillCurrent()) return;
-              pendingJobIdRef.current = null;
               setDetailLoading(false);
-              setDetailStatus("not-found");
+              setDetailStatus(null);
             });
         }
       } else {
@@ -942,7 +946,17 @@ function JobsPageInner() {
         setAccessContextReady(true);
         setCandidate(cp && cp.confirmedAt ? cp : null);
         setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
-        if (u) setPreferences(prefs);
+        if (u) {
+          setPreferences(prefs);
+          // The other door: a resume uploaded at onboarding Step 2 ranks the feed but leaves no
+          // candidate_profiles row, so the detail used to tell that user they had no resume. Read beside the
+          // rest of the context, never in front of the feed gate: the state above is already drawn.
+          fetchOnboardingResumePresence(u.id)
+            .then((presence) => {
+              if (!cancelled) setResumeState(resumeStateFrom(Boolean(cp?.confirmedAt), presence));
+            })
+            .catch(() => {});
+        }
 
         const proRes = await proRead;
         if (cancelled) return;
@@ -1004,13 +1018,15 @@ function JobsPageInner() {
 
     const handleProfileUpdate = () => {
       handlePreferencesUpdate();
-      getCandidateProfile().then((cp) => {
+      getCandidateProfile().then(async (cp) => {
         if (cp && cp.confirmedAt) {
           setCandidate(cp);
         } else {
           setCandidate(null);
         }
-        setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
+        const presence = await fetchOnboardingResumePresence().catch(() => null);
+        if (cancelled) return;
+        setResumeState(resumeStateFrom(Boolean(cp && cp.confirmedAt), presence));
       });
     };
 
@@ -1351,7 +1367,6 @@ function JobsPageInner() {
       .then((res) => {
         if (isCurrentAttempt()) {
           liveJobsRef.current = res.jobs;
-          resetUnresolvedLogos(); // new query/source: logo failures from the previous list do not carry over
           setLiveJobs(res.jobs);
           setTotalCount(res.totalCount);
           setTotalCountScope(res.totalCountScope ?? "matched");
@@ -1434,7 +1449,6 @@ function JobsPageInner() {
             .then((res) => {
               if (isCurrentAttempt() && !res.error && !res.isDegraded) {
                 liveJobsRef.current = res.jobs;
-                resetUnresolvedLogos();
                 setLiveJobs(res.jobs);
                 setTotalCount(res.totalCount);
                 setTotalCountScope(res.totalCountScope ?? "matched");
@@ -1790,56 +1804,6 @@ function JobsPageInner() {
     };
   }, [activeTab, savedApps, appliedApps, liveJobs, resolvedJobsMap, isPro]);
 
-  // #44: jobs whose logo has nothing left to show (every candidate failed to load), reported by the rendered cards.
-  const [unresolvedLogoIds, setUnresolvedLogoIds] = useState<ReadonlySet<string>>(() => new Set());
-  const autoHiddenFetchesRef = useRef(0);
-  const [hiddenFetchCapped, setHiddenFetchCapped] = useState(false);
-  // Expiry time per unresolved job, drained by ONE sweep timer (kept in a ref and cleared on reset and unmount).
-  const logoUnresolvedExpiryRef = useRef<Map<string, number>>(new Map());
-  const logoSweepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scheduleLogoSweep = useCallback((delayMs: number) => {
-    if (logoSweepTimerRef.current !== null) clearTimeout(logoSweepTimerRef.current);
-    logoSweepTimerRef.current = setTimeout(() => {
-      logoSweepTimerRef.current = null;
-      const now = Date.now();
-      const expired: string[] = [];
-      let nextAt = Infinity;
-      logoUnresolvedExpiryRef.current.forEach((at, id) => {
-        if (at <= now) expired.push(id);
-        else if (at < nextAt) nextAt = at;
-      });
-      expired.forEach((id) => logoUnresolvedExpiryRef.current.delete(id));
-      if (expired.length) {
-        setUnresolvedLogoIds((prev) => {
-          const next = new Set(prev);
-          expired.forEach((id) => next.delete(id));
-          return next.size === prev.size ? prev : next;
-        });
-      }
-      if (nextAt !== Infinity) scheduleLogoSweep(Math.max(0, nextAt - now));
-    }, delayMs);
-  }, []);
-  const markLogoUnresolved = useCallback((id: string) => {
-    setUnresolvedLogoIds((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
-    // Same memory as CompanyLogo's failed-image cache: after FAILED_LOGO_TTL_MS the job is shown again and its
-    // logo is retried (a fresh failure hides it again).
-    if (!logoUnresolvedExpiryRef.current.has(id)) {
-      logoUnresolvedExpiryRef.current.set(id, Date.now() + FAILED_LOGO_TTL_MS);
-      if (logoSweepTimerRef.current === null) scheduleLogoSweep(FAILED_LOGO_TTL_MS);
-    }
-  }, [scheduleLogoSweep]);
-  const resetUnresolvedLogos = useCallback(() => {
-    if (logoSweepTimerRef.current !== null) clearTimeout(logoSweepTimerRef.current);
-    logoSweepTimerRef.current = null;
-    logoUnresolvedExpiryRef.current.clear();
-    autoHiddenFetchesRef.current = 0;
-    setHiddenFetchCapped(false);
-    setUnresolvedLogoIds((prev) => (prev.size ? new Set() : prev));
-  }, []);
-  useEffect(() => () => {
-    if (logoSweepTimerRef.current !== null) clearTimeout(logoSweepTimerRef.current);
-    logoSweepTimerRef.current = null;
-  }, []);
 
   // Filtered Jobs based on activeTab, client-side secondary filters, and hidden ids
   const filteredJobs = useMemo(() => {
@@ -1867,9 +1831,6 @@ function JobsPageInner() {
       }
       return !hiddenJobIds.includes(job.id);
     });
-
-    // #44 hide policy: display-only, Pro (employer visible) feed tabs only.
-    result = applyLogoHidePolicy(result, { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs), unresolvedIds: unresolvedLogoIds });
 
     if (selectedCountryCode && selectedCountryCode.toLowerCase() !== "all") {
       result = result.filter((job) =>
@@ -1943,7 +1904,6 @@ function JobsPageInner() {
     viewHiddenJobs,
     effectiveViewHiddenJobs,
     isPro,
-    unresolvedLogoIds,
     selectedCountryCode,
     selectedLocation,
     selectedWorkModel,
@@ -1957,29 +1917,23 @@ function JobsPageInner() {
   ]);
 
   const displayedJobs = filteredJobs;
-  // True when the #44 policy removed something from this feed. An empty page then still has more to fetch, so it
-  // must show the continuation tail (sentinel / Retry / Load More), never a false "no jobs" empty state.
-  const logoHidAny = useMemo(() => {
-    const args = { isPro, activeTab, viewingHidden: Boolean(effectiveViewHiddenJobs), unresolvedIds: unresolvedLogoIds };
-    return applyLogoHidePolicy(liveJobs, args).length < liveJobs.length;
-  }, [liveJobs, isPro, activeTab, effectiveViewHiddenJobs, unresolvedLogoIds]);
   // The continuation tail (sentinel, "Loading Positions...", Retry / Load More) belongs under cards. With nothing
   // on screen it is an empty column carrying one line of status, so it renders only when it has cards above it, or
   // when it is the recovery the empty state is suppressed for (see the empty-state gate below).
   const showLoadMoreTail =
-    canLoadMore && (displayedJobs.length > 0 || loadMoreError || autoLoadPaused || hiddenFetchCapped || logoHidAny);
-  // A continuation that can still produce content is in flight while the column is still empty: the #44 policy hid
-  // the whole page, or a client-side filter did. The first-page skeleton stays up until that attempt settles, so an
-  // empty column never reads as "nothing here" while rows may still arrive.
+    canLoadMore && (displayedJobs.length > 0 || loadMoreError || autoLoadPaused);
+  // A continuation that can still produce content is in flight while the column is still empty: a client-side
+  // filter hid every row. The first-page skeleton stays up until that attempt settles, so an empty column never
+  // reads as "nothing here" while rows may still arrive.
   const awaitingFirstRows =
     displayedJobs.length === 0 && !isDegraded && canLoadMore && (loadingJobs || loadingMore);
   // A stall the gate deadlines cannot see: the page-1 call can hang, and a hung fetch leaves no resource-timing
   // entry, so the page looks exactly like one that is still loading. Measured on a signed-in profile 11 Dec, the
   // first card landed at 10.4s and at 22.0s, so the ceiling sits above that band and a slow page still paints.
   // Past it, show the honest error card (it carries Retry) instead of skeletons that never resolve. No length
-  // check disarms it: rows held in memory are not rows on screen (the #44 logo policy can hide every one of them,
-  // and a filter change keeps the old rows while the list shows skeletons), and in both of those states a request
-  // that never returns must end in the error card rather than in skeletons forever.
+  // check disarms it: rows held in memory are not rows on screen (a filter change keeps the old rows while the
+  // list shows skeletons), and in that state a request that never returns must end in the error card rather than
+  // in skeletons forever.
   useEffect(() => {
     if (isDegraded) return;
     if (!loadingJobs && !awaitingFirstRows) return;
@@ -1989,35 +1943,6 @@ function JobsPageInner() {
     }, FEED_STALL_DEADLINE_MS);
     return () => clearTimeout(stallTimer);
   }, [isDegraded, loadingJobs, awaitingFirstRows]);
-  // Every loaded card was hidden by the policy and more pages exist: fetch the next one ourselves. With no cards on
-  // screen there is nothing to scroll, so the sentinel (which needs a fresh scroll gesture) would never fire.
-  // Bounded: at most MAX_AUTO_HIDDEN_FETCHES single-page requests per incident, then the Load More button (desktop and
-  // phone). Only a deliberate click or a new query re-arms the budget; a click fetches the normal refill batch.
-  useEffect(() => {
-    if (displayedJobs.length > 0) {
-      // The budget is NOT reset here: a card that shows briefly and then fails to load must not re-arm it.
-      if (hiddenFetchCapped) setHiddenFetchCapped(false);
-      return;
-    }
-    if (!logoHidAny || !canLoadMore || loadingMore || loadingJobs || loadMoreError || autoLoadPaused || hiddenFetchCapped) return;
-    if (autoHiddenFetchesRef.current >= MAX_AUTO_HIDDEN_FETCHES) {
-      setHiddenFetchCapped(true);
-      return;
-    }
-    autoHiddenFetchesRef.current += 1; // one increment = exactly one network page requested below
-    autoLoadArmedRef.current = false;
-    refillTargetRef.current = loadedPageRef.current + 1;
-    void loadAhead();
-    // handleLoadMore is a fresh closure each render over the same refs; the guards above own re-running.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [logoHidAny, displayedJobs.length, canLoadMore, loadingMore, loadingJobs, loadMoreError, autoLoadPaused, hiddenFetchCapped]);
-  const handleLoadMoreClick = () => {
-    // A deliberate click buys exactly one normal refill batch; if every card is still hidden afterwards the
-    // budget is spent again (no new automatic pages) and the button returns. A new query resets the budget.
-    autoHiddenFetchesRef.current = MAX_AUTO_HIDDEN_FETCHES;
-    setHiddenFetchCapped(false);
-    handleLoadMore();
-  };
   // A background page re-ranked into the list must not move the card the reader is looking at: after the
   // DOM updates and before paint, scroll by however far that card moved (a no-op when nothing moved or
   // the browser's own scroll anchoring already held it).
@@ -2057,13 +1982,8 @@ function JobsPageInner() {
     const sameCategory = pool.filter((j) => j.id !== selectedJob.id && selectedJob.category && j.category && j.category.toLowerCase() === selectedJob.category.toLowerCase());
     const sameCountryFallback = pool.filter((j) => j.id !== selectedJob.id && (!selectedJob.category || !j.category || j.category.toLowerCase() !== selectedJob.category.toLowerCase()) && selectedJob.country && j.country && j.country.toUpperCase() === selectedJob.country.toUpperCase());
     const merged = [...sameCategory, ...sameCountryFallback];
-    // Row 44 rollout: the Similar rail is a discovery feed, never the viewer's own records, so the settled hide
-    // policy applies on it wherever the employer is shown (Pro with a working unlock), on any list tab.
-    const visible = isPro && !selectedJob.proUnlockError
-      ? merged.filter((j) => !isLogoHidden(j, { isPro: true, activeTab: "similar", viewingHidden: false, unresolvedIds: unresolvedLogoIds }))
-      : merged;
-    return visible.slice(0, 5);
-  }, [selectedJob, liveJobs, apiSimilarJobs, isPro, unresolvedLogoIds]);
+    return merged.slice(0, 5);
+  }, [selectedJob, liveJobs, apiSimilarJobs]);
 
   // When opened by direct link (liveJobs is empty/minimal), fetch similar jobs from API
   useEffect(() => {
@@ -2105,8 +2025,11 @@ function JobsPageInner() {
     );
   }, [selectedJob, trackedApplications]);
 
-  const handleResetFilters = () => {
-    dismissSaved(SAVED_CONTROL_KEYS);
+  // The controls on this screen only. Saved (onboarding) preferences are a separate thing the reader has to
+  // dismiss deliberately: pressing "Reset active filters" to widen a search must not also throw away the saved
+  // country and job type that were narrowing it, and doing so silently was invisible in a single session because
+  // the dismissal is state only - a reload brought the saved values straight back.
+  const resetSessionFilters = () => {
     setSearch("");
     setSelectedCategory("");
     setSelectedCountryCode("");
@@ -2116,7 +2039,6 @@ function JobsPageInner() {
     setSelectedJobType("");
     setSelectedWorkModel("");
     setSelectedDatePosted("");
-    setSelectedIndustry("");
     setSelectedExperience("");
     setSelectedSalaryMin("");
     setSelectedSourceType("");
@@ -2162,9 +2084,18 @@ function JobsPageInner() {
     }
   };
 
+  // Everything: the session's filters and the saved preferences behind them. This is the action labelled
+  // "Clear saved preferences" in the empty state, and the drawer's Reset All. The comment sits above the
+  // arrow body on purpose: savedPreselectContract asserts that dismissSaved(SAVED_CONTROL_KEYS) is the
+  // first statement, so a comment between the brace and the call reads as a missing dismissal.
+  const handleResetFilters = () => {
+    dismissSaved(SAVED_CONTROL_KEYS);
+    resetSessionFilters();
+  };
+
   const handleToggleApplied = async (job: LiveJob) => {
     if (!user) {
-      handleLockedAction();
+      handleLockedAction(undefined, job.id);
       return;
     }
     // Synchronous lock check: immediately aborts duplicate same-tick invocations
@@ -2307,6 +2238,14 @@ function JobsPageInner() {
       if (typeof window !== "undefined") {
         scrollPositionRef.current = window.scrollY;
         window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+        // The upgrade screen keeps the job in the URL, so the card is shareable and reloadable.
+        const params = new URLSearchParams(window.location.search);
+        params.set("id", job.id);
+        window.history.pushState(
+          { jobId: job.id, scrollPos: scrollPositionRef.current },
+          "",
+          `${window.location.pathname}?${params.toString()}`
+        );
       }
       setJobTapUpgradeOpen(true);
       return;
@@ -2369,6 +2308,11 @@ function JobsPageInner() {
   const handleUpgradeBackToList = () => {
     setJobTapUpgradeOpen(false);
     if (typeof window !== "undefined") {
+      // Leaving the upgrade screen drops the job id it put in the URL.
+      const params = new URLSearchParams(window.location.search);
+      params.delete("id");
+      const qs = params.toString();
+      window.history.pushState(null, "", qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
       requestAnimationFrame(() => {
         window.scrollTo(0, scrollPositionRef.current || 0);
       });
@@ -2406,17 +2350,15 @@ function JobsPageInner() {
     );
   };
 
-  const handleLockedAction = (e?: React.MouseEvent) => {
+  const handleLockedAction = (e?: React.MouseEvent, jobId?: string) => {
     if (e) {
       e.preventDefault();
       e.stopPropagation();
     }
     if (!user) {
-      const currentPath =
-        typeof window !== "undefined"
-          ? window.location.pathname + window.location.search
-          : "/jobs";
-      router.push(`/login?returnTo=${encodeURIComponent(currentPath)}`);
+      // Keep the job in the return path: signing in lands the reader back on that job, not the feed top.
+      const target = jobId ? `/jobs?id=${encodeURIComponent(jobId)}` : "/jobs";
+      router.push(`/login?returnTo=${encodeURIComponent(target)}`);
     } else {
       setIsPaywallOpen(true);
     }
@@ -2577,7 +2519,6 @@ function JobsPageInner() {
     return out;
   }, [activeTab, user, preferences, selectedCountryCode, selectedJobType, savedDisplay]);
   const savedNarrowingActive = savedNarrowing.length > 0;
-  const clearSavedNarrowing = () => dismissSaved(["countryCode", "jobType"]);
 
   // Saved onboarding priorities shown dashed on the filter bar are display-only (they rank, never filter),
   // but the panel must not claim "No filters applied" while the bar shows them: list them, labelled as saved.
@@ -2693,7 +2634,7 @@ function JobsPageInner() {
     const nextYears = normalizeExplicitYears(updated.requiredYears);
     if (nextYears.mode === "inherit") { handleApplyAllFiltersNow(updated, nextYears); return true; }
     return refreshYearsCapability().catch(() => false).then((ok) => {
-      if (epoch !== yearsEpoch.current || activeTabRef.current !== "recommended") return false;
+      if (epoch !== yearsEpoch.current) return false;
       if (!ok) {
         toast.info("Required-years filter is not available right now, so nothing was applied. Your choices are kept.");
         return false;
@@ -2851,7 +2792,7 @@ function JobsPageInner() {
                     }) ||
                     selectedJob?.proUnlockError
                   ) {
-                    handleLockedAction(e);
+                    handleLockedAction(e, selectedJob?.id);
                   }
                 }}
                 onBack={handleBackToList}
@@ -2866,7 +2807,6 @@ function JobsPageInner() {
                   void handleSelectJob(job);
                   window.scrollTo({ top: 0, behavior: "smooth" });
                 }}
-                onSimilarLogoUnresolved={markLogoUnresolved}
                 isExpired={detailStatus === "expired" || selectedJob.isExpired}
                 onLoadCompanyProfile={handleLoadCompanyProfile}
               />
@@ -2928,19 +2868,33 @@ function JobsPageInner() {
                   triggerRef={allFiltersTriggerRef}
                   yearsControl={{
                     ready: yearsFilterReady === true,
-                    tabSupported: activeTab === "recommended",
+                    // Both feeds apply required years: the search route calls applyRequiredYears on the same
+                    // params the recommended route does (owner report, 12 Dec: the control was hidden on All Jobs).
+                    tabSupported: true,
                     checking: yearsChecking,
                     saved: preferences && (preferences.requiredYearsMin != null || preferences.requiredYearsMax != null)
                       ? { min: preferences.requiredYearsMin ?? null, max: preferences.requiredYearsMax ?? null }
                       : null,
                   }}
-                  onYearsRecheck={() => { void refreshYearsCapability(); }}
+                  onYearsRecheck={() => { void refreshYearsCapability({ fresh: true }); }}
+                  // The drawer's Areas of Interests controls read the same capability answer the readiness check just
+                  // fetched, so opening the drawer costs one request, not two that could disagree.
+                  capabilities={serverCapabilities ?? NO_CAPABILITIES}
                   savedPriorities={
                     savedSummary
                       ? { summary: savedSummary, onEdit: () => { yearsEpoch.current++; setAllFiltersDrawerOpen(false); setPreferencesOpen(true); } }
                       : undefined
                   }
                   isPro={isPro}
+                  preferences={preferences}
+                  accountPlan={isPro ? "pro" : isProDefinitive ? "free" : "unknown"}
+                  onSavePreferences={async (next) => {
+                    // Areas of Interests / Company Insights are saved preferences: one write, then the saved-event
+                    // re-read changes the feed query key and the list reloads with them applied on every tab.
+                    if (!user) return;
+                    await saveUserPreferences(next, user.id);
+                    toast.success("Filters saved. Refreshing your feed.");
+                  }}
                 />
 
                 <PhoneVideoFilters
@@ -3029,7 +2983,7 @@ function JobsPageInner() {
                         </button>
                       </div>
                     </div>
-                  ) : displayedJobs.length === 0 && !(canLoadMore && (loadingMore || loadMoreError || autoLoadPaused || logoHidAny)) ? (
+                  ) : displayedJobs.length === 0 && !(canLoadMore && (loadingMore || loadMoreError || autoLoadPaused)) ? (
                     /* With zero cards but a running, failed or paused continuation, the list branch below renders
                        its tail (loading, Retry or Load More) instead of an empty state that would hide recovery. */
                     /* Empty state distinguishing no saved vs filtered vs no applied */
@@ -3081,7 +3035,9 @@ function JobsPageInner() {
                         <div className="pt-2">
                           <button
                             type="button"
-                            onClick={savedNarrowingActive && !hasActiveFilters ? clearSavedNarrowing : handleResetFilters}
+                            /* Each label does what it says: resetting the session's filters leaves the saved
+                               preferences alone, and only "Clear saved preferences" dismisses them too. */
+                            onClick={savedNarrowingActive && !hasActiveFilters ? handleResetFilters : resetSessionFilters}
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
                           >
                             <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -3160,7 +3116,6 @@ function JobsPageInner() {
                               handleSaveJob={handleSaveJob}
                               handleSelectJob={handleSelectJob}
                               handleLockedAction={handleLockedAction}
-                              onLogoUnresolved={() => markLogoUnresolved(job.id)}
                             />
                           </motion.article>
                         );
@@ -3177,10 +3132,10 @@ function JobsPageInner() {
                             <p className="text-xs text-[#B91C1C] pb-2" role="alert">Couldn&apos;t load more jobs.</p>
                           )}
                           {loadingMore && <p className="text-xs text-[#475569] py-3" role="status">Loading Positions...</p>}
-                          {(isPhone ? !loadingMore : (loadMoreError || autoLoadPaused || hiddenFetchCapped)) && (
+                          {(isPhone ? !loadingMore : (loadMoreError || autoLoadPaused)) && (
                             <button
                               type="button"
-                              onClick={handleLoadMoreClick}
+                              onClick={handleLoadMore}
                               disabled={loadingMore}
                               className="px-6 py-3 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#0F172A] text-xs font-bold transition shadow-none cursor-pointer disabled:opacity-60 min-h-[44px]"
                             >
@@ -3192,7 +3147,7 @@ function JobsPageInner() {
                       {/* Only claim the end when we know it: with an unknown count a short page is not proof of
                           the end, and "You've reached the end of this list" over a truncated feed is a lie the
                           reader cannot check. */}
-                      {activeTab === "recommended" && !canLoadMore && totalCount !== null && (isPhone ? (!loadingJobs && !isDegraded && displayedJobs.length > 0) : page > 1) && (
+                      {activeTab === "recommended" && !canLoadMore && totalCount !== null && displayedJobs.length > 0 && (isPhone ? !loadingJobs && !isDegraded : page > 1) && (
                         <p data-testid="jobs-list-end" className="pt-4 text-center text-xs text-[#475569]">
                           {isPhone ? "You've reached the end of this recommended list for your current search and filters." : "You've reached the end of this list."}
                         </p>
@@ -3343,7 +3298,7 @@ function JobsPageInner() {
             isOpen={welcomeOpen}
             onClose={() => finishWelcome(null)}
             onConfirm={(levels) => finishWelcome(levels)}
-            recommendedCount={welcomeRecommendedCount({ isDegraded, logoHidAny, totalCount, totalCountScope, loaded: liveJobs.length })}
+            recommendedCount={welcomeRecommendedCount({ isDegraded, totalCount, totalCountScope, loaded: liveJobs.length })}
             initialLevels={selectedLevel}
             savedExperienceLevel={preferences?.experienceLevel}
           />

@@ -223,6 +223,45 @@ export function serializeJobUrlParams(state: Partial<ParsedJobUrlState>): string
   return params.toString();
 }
 
+/**
+ * Wait for a browser condition and FAIL on it, rather than waiting and then reading state to assert on.
+ *
+ * The old shape was `settle(page, predicate)` followed by `const url = page.url(); assert.ok(url.includes("id="))`.
+ * settle() deliberately returns without throwing when its deadline passes ("the following assertion reports the real
+ * state"), so on a loaded runner the read happened before the /jobs URL-sync effect had written id= and the step failed
+ * for being slow, not for being wrong. Same tree, same script, different outcome - main passed this file at ea8e355d
+ * and a Python-only head based on it failed the same assertion, which is what nondeterminism looks like.
+ *
+ * This waiter keeps the same deadline and the same document-replacement tolerance (a waitForFunction injected into a
+ * document that is being replaced is not a false predicate), but when the predicate never becomes true it throws an
+ * AssertionError carrying the step label, so a real regression still fails and a slow box just waits.
+ */
+async function expectCondition(page: any, predicate: () => boolean, label: string, timeoutMs = 20_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = "";
+  for (;;) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      throw new assert.AssertionError({
+        message: `${label} (waited ${timeoutMs}ms${lastError ? `; last error: ${lastError}` : ""})`,
+        actual: false,
+        expected: true,
+        operator: "==",
+      });
+    }
+    try {
+      await page.waitForFunction(predicate, { timeout: remaining, polling: 100 });
+      return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      lastError = msg;
+      // Document replaced under the injected function: keep waiting on the new one. Anything else is the predicate
+      // still being false, and the deadline check above decides when that becomes a failure.
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+}
+
 async function runSuite() {
   const isNegativeControl = process.argv.includes("--negative-control");
 
@@ -232,6 +271,21 @@ async function runSuite() {
 
   if (isNegativeControl) {
     console.log("[NEGATIVE CONTROL MODE] Proving assertions fail with non-zero exit on mismatch...");
+    // The waiter itself is part of the proof: if it could not fail, a real regression would be indistinguishable from
+    // a slow runner. A stub page whose waitForFunction always times out stands in for "the id never appears".
+    const neverSatisfiedPage = {
+      waitForFunction: async () => {
+        throw new Error("Timeout 100ms exceeded.");
+      },
+    };
+    let waiterThrew = false;
+    try {
+      await expectCondition(neverSatisfiedPage, () => false, "negative control: id never appears", 300);
+    } catch (err) {
+      waiterThrew = err instanceof assert.AssertionError;
+    }
+    assert.strictEqual(waiterThrew, true, "expectCondition must throw when the condition never becomes true");
+    console.log("  -> [NEGATIVE CONTROL] expectCondition throws when the condition never becomes true.");
     assert.strictEqual(
       parseJobUrlParams("?tab=saved").activeTab,
       "recommended",
@@ -344,32 +398,6 @@ async function runSuite() {
   }
   const browser = await launchBrowser(1);
 
-  // Wait (up to timeoutMs) for a page condition, then return WITHOUT throwing: the assertion that follows still
-  // decides pass/fail with its own message. This replaces fixed sleeps after history navigation, which raced
-  // the client router on a loaded CI runner (same tree passed on the push event and failed on pull_request).
-  async function settle(page: any, predicate: () => boolean, timeoutMs = 10_000): Promise<void> {
-    // A waitForFunction started right after a history step or a reload can throw because the document it was
-    // injected into is being replaced. That is not the predicate being false: returning on it made this gate a
-    // no-op, so the step's real wait became the following selector timeout (CI flake, 10 Dec - the 35s reload
-    // failures had no room in their runtime for this 20s gate to have run at all). Keep waiting on the new
-    // document instead, up to the same deadline.
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) return; // the following assertion reports the real state
-      try {
-        await page.waitForFunction(predicate, { timeout: remaining, polling: 100 });
-        return;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const documentReplaced = /Execution context was destroyed|Cannot find context|frame was detached|Target closed|navigat/i.test(msg);
-        // A plain timeout means the predicate is still false: the following assertion reports the real state.
-        if (!documentReplaced) return;
-        await new Promise((r) => setTimeout(r, 100));
-      }
-    }
-  }
-
   // Wait until location.href has not changed for `quietMs`. The /jobs URL-sync effect writes the query string through the
   // async router.replace, so a history step taken while a write is still in flight can be overwritten by it. Observed CI
   // flake (main, 2026-12-07/08): Back/Forward/Reload assertions failing only on the first attempt. Cause not reproduced
@@ -414,9 +442,7 @@ async function runSuite() {
     // The detail view renders from local state; the /jobs URL sync writes `id=` through an async
     // router.replace, so the selector can appear before the URL carries the id. Wait for the URL
     // itself, the same way Back, Forward and Reload below already do (main flake, 10 Dec).
-    await settle(page, () => location.href.includes("id="));
-    const detailUrl = page.url();
-    assert.ok(detailUrl.includes("id="), `URL updated with job id on click: ${detailUrl}`);
+    await expectCondition(page, () => location.href.includes("id="), "URL updated with job id on click");
     const isBackBtnVisible = await page.$eval('[aria-label="Back to jobs list"]', (el) => Boolean(el));
     assert.ok(isBackBtnVisible, "Back to jobs list button visible in detail view");
     console.log("  -> [PASS-LOCAL] Detail view opened; URL synchronized with id parameter.");
@@ -424,9 +450,12 @@ async function runSuite() {
     // Step C: Real Browser Back Navigation
     await waitForUrlQuiet(page);
     await page.goBack();
-    await settle(page, () => !location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') === null, 20_000);
-    const urlAfterBack = page.url();
-    assert.ok(!urlAfterBack.includes("id="), `Browser Back removed id param: ${urlAfterBack}`);
+    await expectCondition(
+      page,
+      () => !location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') === null,
+      "Browser Back removed id param and dismissed the detail view",
+      20_000
+    );
     const backBtnGone = (await page.$('[aria-label="Back to jobs list"]')) === null;
     assert.ok(backBtnGone, "Detail view dismissed; list feed restored on browser Back");
     console.log("  -> [PASS-LOCAL] Browser Back restored feed and dismissed detail view.");
@@ -434,18 +463,24 @@ async function runSuite() {
     // Step D: Real Browser Forward Navigation
     await waitForUrlQuiet(page);
     await page.goForward();
-    await settle(page, () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null, 20_000);
-    const urlAfterForward = page.url();
-    assert.ok(urlAfterForward.includes("id="), `Browser Forward restored id param: ${urlAfterForward}`);
+    await expectCondition(
+      page,
+      () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null,
+      "Browser Forward restored id param and the detail view",
+      20_000
+    );
     await page.waitForSelector('[aria-label="Back to jobs list"]', { timeout: 15000 });
     console.log("  -> [PASS-LOCAL] Browser Forward restored detail view and URL id parameter.");
 
     // Step E: Real Browser Page Reload
     await waitForUrlQuiet(page);
     await page.reload({ waitUntil: "domcontentloaded" });
-    await settle(page, () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null, 20_000);
-    const urlAfterReload = page.url();
-    assert.ok(urlAfterReload.includes("id="), `Page reload preserved id param: ${urlAfterReload}`);
+    await expectCondition(
+      page,
+      () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null,
+      "Page reload preserved id param and the detail view",
+      20_000
+    );
     await page.waitForSelector('[aria-label="Back to jobs list"]', { timeout: 30000 });
     console.log("  -> [PASS-LOCAL] Page reload preserved selected job detail view.");
 

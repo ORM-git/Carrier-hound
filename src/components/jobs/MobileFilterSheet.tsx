@@ -153,7 +153,6 @@ export default function MobileFilterSheet({
       jobType: "",
       workModel: "",
       datePosted: "",
-      industry: "",
       experience: "",
       salaryMin: "",
       sourceType: "",
