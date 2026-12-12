@@ -110,12 +110,58 @@ describe("ai enrichment: the answer gate", () => {
     expect(runner.summary().rejectedBy["empty-answer"]).toBe(1);
   });
 
+  it("counts an empty answer body as no-content, not as a parse failure", async () => {
+    // This is the shape a reasoning model returns when its whole token budget went to thinking: finish_reason
+    // "length" and content "". It came back "unparsable" for every row of a real probe, which read as a parser bug.
+    const { impl } = answering([""]);
+    const runner = createAiEnrichmentRunner({ enabled: true, pool: pool(), fetchImpl: impl });
+    expect(await runner.enrich([job()])).toEqual([]);
+    expect(runner.summary().rejectedBy["no-content"]).toBe(1);
+    expect(runner.summary().rejectedBy.unparsable).toBe(0);
+    expect(readAnswer("", POSTING)).toEqual({ ok: false, reason: "no-content" });
+    expect(readAnswer("   \n ", POSTING)).toEqual({ ok: false, reason: "no-content" });
+    expect(readAnswer(null, POSTING)).toEqual({ ok: false, reason: "no-content" });
+  });
+
+  it("asks for an answer the model can finish: room behind the reasoning and low effort", async () => {
+    // The regression this pins: max_tokens 80 with gpt-oss-20b spent 78 tokens reasoning and returned no content,
+    // so nothing ever parsed. The answer object needs room of its own.
+    const { impl, calls } = answering(['{"category":"engineering","evidence":"Senior Backend Engineer"}']);
+    const runner = createAiEnrichmentRunner({ enabled: true, pool: pool(), fetchImpl: impl });
+    await runner.enrich([job()]);
+    const body = JSON.parse(String(calls[0]?.init?.body ?? "{}"));
+    expect(body.max_tokens).toBeGreaterThanOrEqual(512);
+    expect(body.reasoning_effort).toBe("low");
+  });
+
   it("rejects prose that carries no JSON at all", async () => {
     const { impl } = answering(["I think this is an engineering role."]);
     const runner = createAiEnrichmentRunner({ enabled: true, pool: pool(), fetchImpl: impl });
     expect(await runner.enrich([job()])).toEqual([]);
     expect(runner.summary().rejectedBy.unparsable).toBe(1);
   });
+
+  it("deliberate rejections do not stop the pass, transport failures still do", async () => {
+    // Five empty answers in a row is the model declining, not a broken provider. It halted a real pass on the
+    // 'other' bucket, where the model declines 37% of the time.
+    const declining = answering(['{"category":"","evidence":""}']);
+    const runnerA = createAiEnrichmentRunner({ enabled: true, pool: pool(), fetchImpl: declining.impl });
+    const rows = Array.from({ length: 8 }, () => job());
+    expect(await runnerA.enrich(rows)).toEqual([]);
+    expect(runnerA.summary()).toMatchObject({ sent: 8, rejected: 8, failed: 0, stopReason: "done" });
+
+    const broken = failing(500);
+    const runnerB = createAiEnrichmentRunner({
+      enabled: true,
+      pool: pool(),
+      fetchImpl: broken.impl,
+      maxConsecutiveFailures: 2,
+    });
+    expect(await runnerB.enrich(rows.slice(0, 4))).toEqual([]);
+    expect(runnerB.summary().stopReason).toBe("failing");
+    expect(runnerB.summary().sent).toBe(2);
+  }, 20_000);
+
 
   it("a single word is not evidence, even when it is in the posting", () => {
     // QA's finding: a three-character floor let "the" through as proof of a category.
