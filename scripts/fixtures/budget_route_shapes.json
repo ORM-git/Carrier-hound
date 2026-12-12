@@ -1,0 +1,63 @@
+{
+  "_comment": "Route-shape doubles for scripts/analysis/test_budget_audit.py. Synthetic TypeScript, not real routes.",
+  "sequential_awaits": [
+    "export async function GET(req: Request) {",
+    "  const profile = await loadProfile(userId);",
+    "  const prefs = await loadPreferences(userId);",
+    "  return NextResponse.json({ profile, prefs });",
+    "}"
+  ],
+  "dependent_awaits": [
+    "export async function GET(req: Request) {",
+    "  const { data: user } = await getUser(req);",
+    "  const prefs = await loadPreferences(user.id);",
+    "  return NextResponse.json({ prefs });",
+    "}"
+  ],
+  "loop_await": [
+    "export async function POST(req: Request) {",
+    "  const body = await req.json();",
+    "  for (const id of body.ids) {",
+    "    await supabase.from(\"jobs\").update({ seen: true }).eq(\"id\", id);",
+    "  }",
+    "  return NextResponse.json({ ok: true });",
+    "}"
+  ],
+  "retry_loop": [
+    "async function withRetry() {",
+    "  for (let attempt = 0; attempt < 3; attempt++) {",
+    "    const res = await callProvider();",
+    "    if (res.ok) return res;",
+    "  }",
+    "}"
+  ],
+  "unbounded_read": [
+    "export async function GET(req: Request) {",
+    "  const { data } = await supabase",
+    "    .from(\"saved_jobs\")",
+    "    .select(\"id, job_id\")",
+    "    .eq(\"user_id\", userId);",
+    "  return NextResponse.json({ data });",
+    "}"
+  ],
+  "clean": [
+    "import { measureRouteBudget } from \"@/lib/api/routeBudget\";",
+    "import { withRouteSpan } from \"@/lib/monitoring/tracing\";",
+    "async function getHandler(req: Request) {",
+    "  const [a, b] = await Promise.all([loadA(), loadB()]);",
+    "  const { data } = await supabase",
+    "    .from(\"jobs\")",
+    "    .select(\"id\")",
+    "    .eq(\"company_id\", a.id)",
+    "    .order(\"posted_at\")",
+    "    .limit(50);",
+    "  const results = await Promise.all(data.map(async (row) => enrich(row)));",
+    "  return NextResponse.json({ a, b, results });",
+    "}",
+    "export async function GET(req: Request) {",
+    "  return withRouteSpan(\"/api/clean\", () =>",
+    "    measureRouteBudget(\"/api/clean\", () => getHandler(req))",
+    "  );",
+    "}"
+  ]
+}
