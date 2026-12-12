@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Search, Menu, X, LogOut, Settings, User as UserIcon, ChevronDown } from "lucide-react";
 import BrandIcon from "@/components/BrandIcon";
-import { NAV_ITEMS } from "./AppIconRail";
+import { NAV_ITEMS, NO_PREFETCH_HREFS } from "./AppIconRail";
 import { signOutUser } from "@/lib/auth/session";
 import type { User } from "@supabase/supabase-js";
 
@@ -579,6 +579,7 @@ export default function AppTopBar({
                 <Link
                   key={item.id}
                   href={item.href}
+                  prefetch={NO_PREFETCH_HREFS.has(item.href) ? false : undefined}
                   onClick={() => setDrawerOpen(false)}
                   aria-current={active ? "page" : undefined}
                   className={`flex items-center gap-3 px-3 py-2 min-h-[44px] rounded-xl text-[14px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${

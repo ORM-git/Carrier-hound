@@ -27,7 +27,7 @@ export interface NavItem {
 
 // Routes a signed-out visitor is not about to open: prefetching them costs bytes
 // on the feed's first load for no benefit, so the rail links to them cold.
-const NO_PREFETCH_HREFS = new Set(["/pricing", "/privacy", "/privacy-policy", "/login", "/signup"]);
+export const NO_PREFETCH_HREFS = new Set(["/pricing", "/privacy", "/privacy-policy", "/login", "/signup"]);
 
 export const NAV_ITEMS: NavItem[] = [
   {
