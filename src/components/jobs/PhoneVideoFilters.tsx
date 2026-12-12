@@ -86,6 +86,10 @@ export default function PhoneVideoFilters({
   // Owner flag (default off): when off the list params are never sent, so their controls are not shown.
   const listsEnabled = savedFeedConstraintsEnforced();
   const [draft, setDraft] = useState<JobFilterValues>(filters);
+  // The same category list the desktop drawer reads (owner report, 12 Dec: the two hand-kept lists had drifted, and
+  // neither offered Data). Called unconditionally, above the early return, or the hook order changes between renders.
+  // Counted under the draft's own filters, so an option with nothing behind it never appears.
+  const categoryCatalog = useCategoryCatalog({ countryCode: draft.countryCode, jobType: draft.jobType });
   const [expanded, setExpanded] = useState<Group | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [query, setQuery] = useState("");
@@ -168,9 +172,6 @@ export default function PhoneVideoFilters({
       </div>
     </fieldset>
   );
-  // The same category list the desktop drawer reads (owner report, 12 Dec: the two hand-kept lists had drifted, and
-  // neither offered Data). Counted under the filters in the draft, so an option with nothing behind it never appears.
-  const categoryCatalog = useCategoryCatalog({ countryCode: draft.countryCode, jobType: draft.jobType });
   const picked = (key: Picker) =>
     key === "countryCode"
       ? SUPPORTED_COUNTRIES.find((c) => c.code === draft.countryCode)?.name || draft.countryCode
