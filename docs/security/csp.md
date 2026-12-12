@@ -8,7 +8,7 @@ script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://checkout.
 style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
 font-src 'self' data: https://fonts.gstatic.com;
 img-src 'self' data: blob: https://images.unsplash.com https://randomuser.me https://avatar.iran.liara.run https://i.pravatar.cc https://unavatar.io https://t3.gstatic.com https://*.googleusercontent.com https://*.supabase.co;
-connect-src 'self' https://szakevhxhwpeskidvtfs.supabase.co https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://*.googleapis.com https://checkout.razorpay.com https://api.razorpay.com https://unavatar.io https://t3.gstatic.com https://us.i.posthog.com https://us-assets.i.posthog.com;
+connect-src 'self' https://szakevhxhwpeskidvtfs.supabase.co https://*.supabase.co wss://*.supabase.co https://accounts.google.com https://*.googleapis.com https://checkout.razorpay.com https://api.razorpay.com https://unavatar.io https://t3.gstatic.com https://us.i.posthog.com https://us-assets.i.posthog.com https://o4512287207849984.ingest.us.sentry.io;
 frame-src 'self' https://accounts.google.com https://*.supabase.co https://api.razorpay.com;
 worker-src 'self' blob: https://cdnjs.cloudflare.com;
 object-src 'none';
@@ -36,7 +36,7 @@ frame-ancestors 'none';
 PostHog (merged in #1045, session replay in #1050) needs exactly these hosts, no wildcards:
 
 - `script-src`: `https://us-assets.i.posthog.com` — the session-replay recorder (`recorder.js`) is lazy-loaded by the bundled posthog-js slim build from the PostHog CDN, SRI-pinned by the library itself. The posthog-js library code ships in our own bundle (`'self'`).
-- `connect-src`: `https://us.i.posthog.com` (API host: decide config, event capture, replay uploads) and `https://us-assets.i.posthog.com` (recorder fetch and remote config assets).
+- `connect-src`: `https://o4512287207849984.ingest.us.sentry.io` (Sentry browser crash reports, added 5 Dec 2026; without it the CSP blocked them) and `https://us.i.posthog.com` (API host: decide config, event capture, replay uploads) and `https://us-assets.i.posthog.com` (recorder fetch and remote config assets).
 - `worker-src` needs no change: the existing `blob:` entry covers the recorder's snapshot worker.
 
 Both PostHog calls fire only after cookie consent (and after window load + idle), so a browser that never consents makes no PostHog connections at all.
