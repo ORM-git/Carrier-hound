@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
 -- Freshness Header: Generated on 2026-12-12
--- Migrations Count: 118
+-- Migrations Count: 119
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -15936,4 +15936,40 @@ grant execute on function public.jobs_category_counts(text, text) to anon, authe
 --   DROP FUNCTION IF EXISTS public.jobs_category_counts(text, text);
 -- The function holds no data and nothing depends on it: dropping it returns the caller to whatever
 -- the category list was built from before, which was a hand-kept list in the client. No rows to restore.
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261212a_user_preferences_city.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: a saved city filter on user_preferences, beside the saved country
+-- Description: one optional city / area, saved from the Preferences sheet's
+--   Location section. The feed narrows to jobs whose location text contains it,
+--   the same way the saved country narrows on country_code.
+--
+--   NULL means "no city saved": the feed is not narrowed by place.
+--   Single value on purpose. The query is one `location ILIKE %city%` ANDed
+--   with the country clause, which is the exact shape the explicit city filter
+--   already runs; a list would become an OR of ILIKEs, a new query shape on the
+--   route that has been 503ing.
+--
+-- Owner-applied. Until it is applied the app reads without the column and the
+-- City control is shown as unavailable; a save that sets a city fails loudly
+-- instead of silently dropping it.
+-- ============================================================================
+
+ALTER TABLE public.user_preferences
+ADD COLUMN IF NOT EXISTS city TEXT;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_preferences_city_check') THEN
+    ALTER TABLE public.user_preferences
+      ADD CONSTRAINT user_preferences_city_check
+      CHECK (
+        city IS NULL
+        OR (length(btrim(city)) BETWEEN 2 AND 80 AND city !~ '[%_]')
+      );
+  END IF;
+END $$;
 

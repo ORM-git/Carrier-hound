@@ -693,6 +693,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
+    const cityParam = searchParams.get("city") || "";
+    const cityCleared = cityParam.trim().toLowerCase() === "all";
+    const explicitLocation = Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all");
+    const savedCityParam = cityCleared || !cityParam.trim() || cityParam.trim().toLowerCase() === "all" ? "" : cityParam.trim();
+    if (!explicitLocation && savedCityParam) {
+      // The saved city narrows this feed too, so switching to Newest does not silently drop it. Same single
+      // `location ILIKE` the explicit city filter runs.
+      const savedCity = sanitizeSearchQuery(savedCityParam);
+      if (savedCity) query = query.ilike("location", "%" + savedCity + "%");
+    }
     if (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") {
       const loc = sanitizeSearchQuery(locationParam);
       if (loc.toLowerCase() === "remote") {

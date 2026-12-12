@@ -567,6 +567,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
       employmentTypes: [],
       workModels: [],
       locations: [],
+      city: "",
       experienceLevel: "",
       datePosted: null,
       minSalary: null,
@@ -607,7 +608,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
     ...(advancedAvailable ? draft.excludedSkills.map((t) => ({ kind: "skill" as const, text: `Not skill: ${t}${excludedSkillsApplied ? "" : " (saved, not applied)"}` })) : []),
     ...(yearsActive ? [{ kind: "years" as const, text: `Years: ${describeRange(yearsRange)}${notAppliedTag}` }] : []),
     ...(constraintsAvailable && draft.datePosted ? [{ kind: "posted" as const, text: `${DATE_OPTIONS.find((o) => o.id === draft.datePosted)!.label}${notAppliedTag}` }] : []),
-    ...normalizeTextList([countryName, ...draft.locations]).map((text) => ({ kind: "location" as const, text })),
+    ...normalizeTextList([countryName, draft.city, ...draft.locations]).map((text) => ({ kind: "location" as const, text })),
   ];
 
   const group = (id: PreferenceGroup, title: string, summary: React.ReactNode, body: React.ReactNode) => {
@@ -908,6 +909,23 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                         <option key={c.code || "ww"} value={c.code}>{c.code ? c.name : "Worldwide"}</option>
                       ))}
                     </select>
+                  </div>
+                  <div className="mt-3">
+                    <label htmlFor="pref-city" className="text-[13px] font-bold text-[#0B1437]">City</label>
+                    <input
+                      id="pref-city"
+                      type="text"
+                      value={draft.city}
+                      onChange={(e) => set("city", e.target.value)}
+                      maxLength={80}
+                      placeholder="e.g. Pune, Bengaluru, London"
+                      className="mt-1.5 h-11 w-full rounded-lg border border-[#E1E7F3] bg-white px-3 text-[16px] text-[#0B1437] placeholder:text-[#94A3B8] focus:border-[#1C41BA] focus:outline-none focus:ring-2 focus:ring-[#DCE5FF] sm:text-[14px]"
+                    />
+                    <p className="mt-1.5 text-[12px] text-[#8A94AE]">
+                      {draft.city.trim()
+                        ? `Your feed shows jobs whose location mentions ${draft.city.trim()}. Clear it to see the whole country.`
+                        : "Optional. Narrows your feed to jobs that mention this city; leave it empty to see the whole country."}
+                    </p>
                   </div>
                   {draft.countryCode !== committedCountry && draft.locations.length > 0 && (
                     <p className="mt-1.5 text-[12px] text-[#92400E]">Your cities below are kept. Remove any that are outside {countryName || "your new choice"}.</p>

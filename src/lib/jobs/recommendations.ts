@@ -35,6 +35,8 @@ export interface OnboardingAnswers {
   salaryCurrency?: string | null;
   country?: string | null;
   countryCode?: string | null;
+  /** Saved city (Preferences Location section). Narrowed in the route; ranking ignores it. */
+  city?: string | null;
   /**
    * Signals parsed from the user's onboarding resume / LinkedIn PDF
    * (public.onboarding_resume_profiles). Soft ranking boost only: never a hard filter.

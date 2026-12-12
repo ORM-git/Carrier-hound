@@ -83,6 +83,7 @@ const MAPPER_NAMES = [
   "mapAdvancedColumns",
   "mapIndustryColumns",
   "mapPreferenceExclusionColumns",
+  "mapCityColumn",
 ];
 
 /** One top-level function's source: from its `function` line to the next top-level function. */

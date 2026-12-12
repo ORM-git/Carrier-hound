@@ -297,10 +297,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const querySalaryCurrency = searchParams.get("salaryCurrency") || searchParams.get("salary_currency") || "";
     const queryCountry = searchParams.get("country") || "";
     const queryCountryCode = searchParams.get("countryCode") || searchParams.get("country_code") || "";
+    const queryCity = searchParams.get("city") || "";
 
     // An explicit clear ("all"/"any", what the filter bar sends when a saved chip is removed) beats the saved
     // row: without this the saved country or job type came straight back and the chip could not be dismissed.
     const countryCleared = isExplicitClear(queryCountryCode);
+    const cityCleared = isExplicitClear(queryCity);
     const employmentCleared = isExplicitClear(queryEmployment);
     const answers: OnboardingAnswers = {
       roles: queryRoles ? queryRoles.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.roles || []),
@@ -313,6 +315,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       salaryCurrency: querySalaryCurrency || dbAnswers.salaryCurrency || "USD",
       country: countryCleared ? null : (queryCountry || dbAnswers.country || null),
       countryCode: countryCleared ? null : (queryCountryCode || dbAnswers.countryCode || null),
+      city: cityCleared ? null : (queryCity && queryCity.toLowerCase() !== "all" ? queryCity.trim() : null),
       resumeProfile: dbAnswers.resumeProfile ?? null,
       preferredSkills: dbAnswers.preferredSkills ?? [],
     };
@@ -570,13 +573,19 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
 
     // 4. Location hard filter
-    if (filters.location && filters.location.trim() && filters.location.toLowerCase() !== "all") {
+    const explicitLocation = Boolean(filters.location && filters.location.trim() && filters.location.toLowerCase() !== "all");
+    if (explicitLocation) {
       const loc = sanitizeSearchQuery(filters.location);
       if (loc.toLowerCase() === "remote") {
         query = query.or("remote.eq.true,location.ilike.%remote%");
       } else if (loc) {
         query = query.ilike("location", "%" + loc + "%");
       }
+    } else if (answers.city) {
+      // 4b. Saved city (Preferences Location section): the same single `location ILIKE` the explicit city filter
+      // runs, so it adds no query shape of its own. An explicit city in the bar always wins over the saved one.
+      const savedCity = sanitizeSearchQuery(String(answers.city));
+      if (savedCity) query = query.ilike("location", "%" + savedCity + "%");
     }
 
     // 5. Job type hard filter
