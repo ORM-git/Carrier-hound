@@ -28,7 +28,7 @@ beforeEach(() => {
   sessionStorage.clear();
   h.user = null; // a guest
   h.isPro = false;
-  h.transport = async ({ page: pg }: any) => pg([fixtureJob(1)], true);
+  h.transport = async () => page([fixtureJob(1)], true);
 });
 afterEach(() => cleanup());
 
