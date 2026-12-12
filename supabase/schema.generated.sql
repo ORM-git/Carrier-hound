@@ -16111,22 +16111,26 @@ WHERE is_active = true OR status = 'active';
 COMMIT;
 
 -- ==============================================================================
--- The browse index, built OUTSIDE the transaction above.
+-- NO INDEX IN THIS FILE, DELIBERATELY.
 --
--- CREATE INDEX CONCURRENTLY cannot run inside a transaction block, and a plain build on public.jobs takes a
--- SHARE lock that blocks every write for the duration - ingest, cleanup and the applicant counters all wait
--- on it. That is what scripts/test-migration-index-lock-safety.ts exists to stop, and the shape follows the
--- precedent in 20261116e_repair_642_concurrent_indexes.sql.
+-- The browse wants (country_code, city) WHERE city IS NOT NULL AND is_active. It cannot be built here:
+--   * a plain CREATE INDEX on public.jobs takes a SHARE lock that blocks every write for the build, which is
+--     what scripts/test-migration-index-lock-safety.ts exists to stop; and
+--   * CREATE INDEX CONCURRENTLY cannot run inside a transaction block, and this file is replayed as one
+--     statement by the migration harness (scripts/test-resumes-direct-write-block.ts applies it in a single
+--     transaction and fails on CONCURRENTLY).
 --
--- At this moment `city IS NOT NULL` is false for every row, so this builds an empty index and the backfill
--- grows it. The scan is cheap now and non-blocking either way, which is the point: build it before the
--- backfill rather than after, when it would have 600k+ entries to write under a lock.
+-- So the index is a separate, deliberate step for whoever applies this migration, run on its own after the
+-- COMMIT above and not wrapped in a transaction:
 --
--- Run this statement on its own, after the COMMIT above, and not wrapped in another transaction.
+--   CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_city_active_idx
+--     ON public.jobs (country_code, city)
+--     WHERE city IS NOT NULL AND is_active;
+--
+-- It can be created before or after the backfill. Before, it builds empty (every row is NULL) and the backfill
+-- grows it; after, it writes 600k+ entries under a concurrent build. Either way it must not be a plain build.
+-- The read path is correct without it - it is a performance index, not a correctness one.
 -- ==============================================================================
-CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_city_active_idx
-  ON public.jobs (country_code, city)
-  WHERE city IS NOT NULL AND is_active;
 
 -- ============================================================================
 -- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
