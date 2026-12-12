@@ -50,6 +50,7 @@ export default function ProfilePage() {
   const [activeDrawer, setActiveDrawer] = useState<ProfileSection | null>(null);
   const [openerElement, setOpenerElement] = useState<HTMLElement | null>(null);
 
+
   // Load user session and candidate profile
   const loadProfileData = useCallback(async (userId?: string) => {
     try {

@@ -275,7 +275,7 @@ async function runSuite() {
       }
       if (url.includes("/rest/v1/subscriptions")) {
         return new Response(
-          JSON.stringify([{ status: "active", plan_id: "domestic_monthly_199" }]),
+          JSON.stringify([{ status: "active", plan_id: "domestic_monthly_199", provider: "manual", current_period_end: null }]),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }
@@ -496,7 +496,7 @@ async function runSuite() {
       }
       if (url.includes("/rest/v1/subscriptions")) {
         return new Response(
-          JSON.stringify([{ status: "active", plan_id: "domestic_monthly_199" }]),
+          JSON.stringify([{ status: "active", plan_id: "domestic_monthly_199", provider: "manual", current_period_end: null }]),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }

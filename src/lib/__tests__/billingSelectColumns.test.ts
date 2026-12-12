@@ -19,6 +19,9 @@ interface Case {
   readStart: string;
   readEnd: string;
   vars: string[];
+  /** Extra windows whose field reads also count: a reader that hands its row to shared code
+   *  still has to select every field that code reads. */
+  extraReadFiles?: Array<{ file: string; start: string; end: string }>;
 }
 
 const CASES: Case[] = [
@@ -54,6 +57,7 @@ const CASES: Case[] = [
     readStart: "export async function getProAccessStatus",
     readEnd: "export function setLocalProActive",
     vars: ["sub"],
+    extraReadFiles: [{ file: "src/lib/billing/entitlementRules.ts", start: "export function decideEntitlement", end: "// --- end of decision table ---" }],
   },
   {
     // The select lives in readUserSubscription; getUserSubscription is a wrapper over it.
@@ -77,6 +81,9 @@ const CASES: Case[] = [
     readStart: "export async function getServerEntitlement",
     readEnd: "catch (err)",
     vars: ["sub"],
+    // The row's meaning is decided by the shared table now, so the fields it reads are part of
+    // what the select list must cover. Same rule as before, one file further in.
+    extraReadFiles: [{ file: "src/lib/billing/entitlementRules.ts", start: "export function decideEntitlement", end: "// --- end of decision table ---" }],
   },
   {
     label: "verify route order lookup",
@@ -111,14 +118,19 @@ describe("billing narrowed select lists (DB sheet rank 72)", () => {
 
       const readWin = windowOf(c.readFile, c.readStart, c.readEnd);
       const read: string[] = [];
-      c.vars.forEach((v) => {
-        const rr = new RegExp("\\b" + v + "\\??\\.([a-z_]+)", "g");
-        let r: RegExpExecArray | null;
-        while ((r = rr.exec(readWin)) !== null) {
-          if (read.indexOf(r[1]) === -1) read.push(r[1]);
-        }
-      });
-      expect(selected, `${c.label}: select list must equal the fields read`).toEqual(read.sort());
+      const collect = (win: string) => {
+        c.vars.forEach((v) => {
+          const rr = new RegExp("\\b" + v + "\\??\\.([a-z_]+)", "g");
+          let r: RegExpExecArray | null = null;
+          while ((r = rr.exec(win)) !== null) {
+            if (read.indexOf(r[1]) === -1) read.push(r[1]);
+          }
+        });
+      };
+      collect(readWin);
+      for (const extra of c.extraReadFiles || []) {
+        collect(windowOf(extra.file, extra.start, extra.end));
+      }      expect(selected, `${c.label}: select list must equal the fields read`).toEqual(read.sort());
     });
   });
 
