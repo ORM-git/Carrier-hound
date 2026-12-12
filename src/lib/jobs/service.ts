@@ -218,6 +218,8 @@ export interface GetJobsResult {
   /** The server's own entitlement answer for this request (recommended feed). Used while the client's
    *  billing read is still unknown, so the page never has to gate the feed on it. */
   isPro?: boolean;
+  /** Recommended feed, signed-in viewer, no resume on file: show the inline prompt to add one. */
+  needsResume?: boolean;
 }
 
 /**
@@ -833,6 +835,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               // The server's entitlement answer for this request, so the page never has to gate the feed on
               // the client's own billing read.
               ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
+              ...(typeof json.needsResume === "boolean" ? { needsResume: json.needsResume } : {}),
             },
           };
         };

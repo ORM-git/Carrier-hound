@@ -40,7 +40,7 @@ import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, normalizeUserCountries, savedCountriesOrClause } from "@/lib/countries";
 import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
-import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
+import { loadResumeForRanking } from "@/lib/onboarding/resumeParse";
 import { applyExperienceLevelQuery, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
@@ -170,6 +170,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Check optional Pro entitlement and user preferences via Bearer token
     let isPro = false;
     let isSignedIn = false;
+    // Step 2 flag, read once: it decides whether a resume profile was loaded at all, and the response
+    // reports whether a signed-in viewer still needs a resume (the guest-feed nudge).
+    const step2Enabled = isOnboardingStep2EnabledServer(cfEnv);
+    /** true/false = a resume is / is not on file; null = the pointer read failed, so say nothing. */
+    let resumeUploadOnFile: boolean | null = null;
     let signedInUserId: string | null = null;
     let dbAnswers: OnboardingAnswers = {};
     let displayAnswers: OnboardingAnswers | null = null;
@@ -186,7 +191,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           // 16.9s vs 0.65-1.09s plain). Entitlement, the display-score profile, the onboarding
           // preferences and the flag-gated resume profile used to be 3-5 sequential round trips
           // before the pool query could even start.
-          const [entitlement, loadedDisplayAnswers, prefsResult, resumeProfile] = await Promise.all([
+          const [entitlement, loadedDisplayAnswers, prefsResult, resumeState] = await Promise.all([
             getServerEntitlement(user.id),
             loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv),
             supabaseAdmin
@@ -194,8 +199,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
               .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency")
               .eq("user_id", user.id)
               .maybeSingle(),
-            isOnboardingStep2EnabledServer(cfEnv) ? loadResumeProfileForRanking(supabaseAdmin, user.id) : Promise.resolve(null),
+            step2Enabled ? loadResumeForRanking(supabaseAdmin, user.id) : Promise.resolve({ profile: null, hasUpload: null }),
           ]);
+          // Whether a resume is on file at all is a different question from whether it could be read, and it
+          // comes from the upload pointer row - the same signal the Step 2 gate treats as saved. null (read
+          // failed) is never turned into a prompt.
+          resumeUploadOnFile = resumeState.hasUpload;
           isPro = Boolean(entitlement.isPro);
           displayAnswers = loadedDisplayAnswers;
           const prefs = prefsResult.data;
@@ -218,8 +227,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           // Parsed onboarding resume / LinkedIn PDF: soft ranking boost, behind the Step 2 flag.
           // Read server-side for this user only (loaded above with the other per-user reads);
           // null on any error, so ranking never breaks.
-          if (isOnboardingStep2EnabledServer(cfEnv)) {
-            dbAnswers.resumeProfile = resumeProfile;
+          if (step2Enabled) {
+            dbAnswers.resumeProfile = resumeState.profile;
           }
           // Preferred skills: ranking only. ONE read per request (the display answers above), reused for ordering so a
           // transient second-read failure cannot split rank from display. Free: skills are a paid scoring input, so
@@ -1309,6 +1318,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             ? page * pageSize < cachedIds.length
             : formattedJobs.length >= pageSize,
       personalized: isPersonalized || hasResume,
+      // Signed-in viewer with no resume: the feed shows one inline prompt to add one. Derived from the
+      // profile this request already loaded, so no extra query and nothing on the hot path. Present only
+      // when true, so every other response body stays byte-identical.
+      ...(isSignedIn && step2Enabled && resumeUploadOnFile === false ? { needsResume: true } : {}),
       isPro,
       page,
       pageSize,

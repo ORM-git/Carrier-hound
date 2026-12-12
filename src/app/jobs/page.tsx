@@ -81,6 +81,7 @@ import {
   salaryFloorLabel,
 } from "@/lib/jobs/filterValueLabels";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
+import ResumeNudge from "@/components/jobs/ResumeNudge";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
@@ -507,6 +508,9 @@ function JobsPageInner() {
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
+  // Signed-in viewer with no resume on file: one inline prompt, dismissible for this session.
+  const [needsResume, setNeedsResume] = useState<boolean>(false);
+  const [resumeNudgeDismissed, setResumeNudgeDismissed] = useState<boolean>(false);
   const [retryNonce, setRetryNonce] = useState<number>(0);
 
   // First-run welcome + guided tour: desktop (>=1024px) only; mobile/tablet Jobs is unchanged.
@@ -1382,6 +1386,7 @@ function JobsPageInner() {
             }
           }
           setAppliedEligibility(res.appliedEligibility || null);
+          setNeedsResume(Boolean(res.needsResume));
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
           if (isRecommended && res.hasNextPage && !res.isDegraded && !res.error) {
@@ -3100,6 +3105,9 @@ function JobsPageInner() {
                               "N hidden" here claimed a corpus total it never had. The sentence alone is true. */}
                           Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote)
                         </div>
+                      )}
+                      {activeTab === "recommended" && needsResume && !resumeNudgeDismissed && (
+                        <ResumeNudge onDismiss={() => setResumeNudgeDismissed(true)} />
                       )}
                       {displayedJobs.map((job, index) => {
                         const isSaved = savedJobIds.includes(job.id);
