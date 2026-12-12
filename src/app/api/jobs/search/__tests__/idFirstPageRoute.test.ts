@@ -85,7 +85,10 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     const res = await get(QS);
     expect(res.status).toBe(200);
     const jobsSelects = state.selects.filter((s) => s.table.startsWith("jobs"));
-    expect(jobsSelects.length).toBe(1);
+    // The count is not a shape guarantee any more: on a short page 1 the feed ladder runs one query per relaxation
+    // rung after the strict pass (owner, 11 Dec), so three jobs against a pageSize of 25 means extra queries. What
+    // this test pins is the SHAPE of the strict pass and the absence of an id-only pass.
+    expect(jobsSelects.length).toBeGreaterThanOrEqual(1);
     expect(jobsSelects[0].cols).not.toBe("id");
     expect(jobsSelects[0].cols).toContain("title");
     expect(state.inFilters.filter((f) => f.table.startsWith("jobs")).length).toBe(0);
@@ -97,11 +100,11 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     const res = await get(QS);
     expect(res.status).toBe(200);
     const jobsSelects = state.selects.filter((s) => s.table.startsWith("jobs"));
-    expect(jobsSelects.length).toBe(2);
+    expect(jobsSelects.length).toBeGreaterThanOrEqual(2);
     expect(jobsSelects[0].cols).toBe("id");
     expect(jobsSelects[1].cols).toContain("title");
     const inF = state.inFilters.filter((f) => f.table.startsWith("jobs"));
-    expect(inF.length).toBe(1);
+    expect(inF.length).toBeGreaterThanOrEqual(1);
     expect(inF[0].col).toBe("id");
     expect(inF[0].vals).toEqual(state.tables.jobs.map((r) => r.id));
     expect(await ids(res)).toEqual(state.tables.jobs.map((r) => r.id));

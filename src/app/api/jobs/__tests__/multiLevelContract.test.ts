@@ -168,6 +168,11 @@ async function viaNetlify(qs: string, token?: string) {
   return JSON.parse(res.body);
 }
 const titles = (body: any) => (body.jobs as any[]).map((j) => j.title).sort();
+// The ladder runs for signed-in readers only (main's ruling, 11 Dec), so a Pro body can carry rows the filters did not
+// match, appended after the strict ones and marked with the rung that let them in. A set assertion is about the strict
+// rows; a row without a rung is a defect, not a relaxation.
+const isRelaxed = (j: any) => Boolean(j?.relaxation);
+const strictTitles = (body: any) => (body.jobs as any[]).filter((j) => !isRelaxed(j)).map((j) => j.title).sort();
 
 describe("Level facet OR through the real search handlers", () => {
   it("entry+senior returns exactly the entry and senior jobs (guest), matching the shared client predicate", async () => {
@@ -182,8 +187,12 @@ describe("Level facet OR through the real search handlers", () => {
     const guest = await viaNext("level=entry,senior&pageSize=50");
     const free = await viaNext("level=entry,senior&pageSize=50", "tok-free");
     const pro = await viaNext("level=entry,senior&pageSize=50", "tok-pro");
-    expect(titles(free)).toEqual(titles(guest));
-    expect(titles(pro)).toEqual(titles(guest));
+    // Guest is strict (no ladder at all). Free and Pro may carry relaxed rows; their strict rows are the guest set,
+    // and every extra row names the rung that let it in.
+    expect(strictTitles(free)).toEqual(titles(guest));
+    expect(strictTitles(pro)).toEqual(titles(guest));
+    for (const body of [free, pro]) for (const j of (body.jobs as any[]).filter(isRelaxed)) expect(j.relaxation).toBeTruthy();
+    expect((guest.jobs as any[]).filter(isRelaxed)).toEqual([]); // a guest never gets a relaxed row
     const leaks = (b: any) => (b.jobs as any[]).some((j) => String(j.company || "").startsWith("Company "));
     expect(leaks(guest)).toBe(false);
     expect(leaks(free)).toBe(false);
@@ -226,12 +235,36 @@ describe("Level facet OR through the real search handlers", () => {
   });
 
   it("Netlify routed search returns the same filtered set as Next for guest and Pro", async () => {
+    // Strict rows on both paths. Whether the Netlify handler runs the ladder at all is a separate question and is not
+    // settled by this assertion: it compares what the two paths agree on, which is the filtered set.
     for (const level of ["entry,senior", "senior", "intern,lead", "mid"]) {
-      expect(titles(await viaNetlify(`level=${level}&pageSize=50`)), level).toEqual(titles(await viaNext(`level=${level}&pageSize=50`)));
+      expect(strictTitles(await viaNetlify(`level=${level}&pageSize=50`)), level).toEqual(strictTitles(await viaNext(`level=${level}&pageSize=50`)));
     }
-    expect(titles(await viaNetlify("level=entry,senior&pageSize=50", "tok-pro"))).toEqual(
-      titles(await viaNext("level=entry,senior&pageSize=50", "tok-pro"))
+    expect(strictTitles(await viaNetlify("level=entry,senior&pageSize=50", "tok-pro"))).toEqual(
+      strictTitles(await viaNext("level=entry,senior&pageSize=50", "tok-pro"))
     );
+  });
+
+  // Measured 11 Dec, and pinned so nobody rediscovers it during an outage: the ladder runs on the Next route and not in
+  // the Netlify handler, so for a signed-in reader the same filters return different sets depending on which path serves
+  // them. That divergence is a defect with its own fix; this case records it rather than endorsing it.
+  it("signed in, the Netlify path relaxes nothing and the Next path does", async () => {
+    const rows = JOBS.map((j) => ({ ...j, remote: false, remote_scope: "onsite" }));
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+    const qs = "remoteOnly=true&sortBy=match&pageSize=10";
+
+    const next = await viaNext(qs, "tok-pro");
+    const netlify = await viaNetlify(qs, "tok-pro");
+    const relaxed = (b: any) => (b.jobs as any[]).filter((j) => j.relaxation).length;
+
+    expect(relaxed(next)).toBeGreaterThan(0); // the Next route continues past the strict miss
+    expect(relaxed(netlify)).toBe(0); // the Netlify handler never learned about the ladder
+    expect((netlify.jobs as any[]).length).toBe(0);
+
+    // Guests agree on both paths: the ladder is signed-in only, so there is nothing to diverge.
+    expect(relaxed(await viaNext(qs))).toBe(0);
+    expect(relaxed(await viaNetlify(qs))).toBe(0);
   });
 
   it("evaluator sanity: the fake honors nested clauses the way Postgres would", () => {

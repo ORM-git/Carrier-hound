@@ -12,6 +12,7 @@ import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclus
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { leanProListFields } from "@/lib/jobs/leanList";
+import { FEED_LADDER_BUDGET_MS, FEED_RUNG_LABEL, declaredRungs, tierContinuationEnabled, type FeedRung } from "@/lib/jobs/feedLadder";
 import { NextResponse } from "next/server";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
@@ -577,6 +578,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // feed anomaly can be pinned from one load instead of from guesswork.
     let queryShape = "unset";
 
+    // The ladder (owner, 11 Dec): when the strict filters return less than a page, lighten them one rung at a time
+    // instead of ending the list. The flag defaults ON and an explicit off value disables it (feedLadder.ts), so the
+    // behaviour ships with the deploy instead of waiting on an environment variable nobody can read.
+    const ladderOn = tierContinuationEnabled(getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv));
+    const ladderRungs = declaredRungs({
+      salary: Boolean(salaryMinParam && parseInt(salaryMinParam, 10) > 0),
+      date: Boolean(dateParam && datePostedCutoff(dateParam)),
+      work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
+      job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
+      seniority: Boolean(
+        (levelParam && levelParam.trim() && levelParam.toLowerCase() !== "all") ||
+        (experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience")
+      ),
+      category: Boolean((category && category !== "all") || jobFunctionExpr),
+    });
+
     const buildSearchQuery = (
       countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
@@ -584,8 +601,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       activeLimit?: number,
       selectOverride?: string,
       titleOnlyOr?: string,
-      postedAfter?: string | null
+      postedAfter?: string | null,
+      relaxed?: ReadonlySet<FeedRung>
     ) => {
+      // The ladder re-runs this builder with one more rung in `relaxed` each time. Nothing else about the query
+      // changes: same table, same columns, same count mode, same ordering.
+      const relaxedRung = (rung: FeedRung) => relaxed?.has(rung) === true;
       const relationRpc = excludedSkillKeys.length > 0 || industryActive;
       let query = (excludedSkillKeys.length
         ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys }, countMode ? { count: countMode } : undefined)
@@ -599,9 +620,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (yearsBandsExpr) query = query.or(yearsBandsExpr);
 
       // Category filter matching getLiveJobs logic
-      if (jobFunctionExpr) {
+      if (!relaxedRung("category") && jobFunctionExpr) {
         query = query.or(jobFunctionExpr);
-      } else if (category && category !== "all") {
+      } else if (!relaxedRung("category") && category && category !== "all") {
+        // The ladder's gate in front of the category predicate, with main's slug resolution inside it: #1790
+        // resolves the category through the alias map, and this branch decides whether the rung runs at all.
         const c = resolveCategoryParam(sanitizeSearchQuery(category)).key;
         if (c === "trending") {
           query = query.in("category", ["ai", "engineering", "devops"]);
@@ -655,7 +678,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    if (remoteOnly) {
+    if (!relaxedRung("work_model") && remoteOnly) {
       query = query.eq("remote", true);
     }
 
@@ -685,13 +708,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     }
 
     const jobTypeClause = jobTypeOrClause(jobTypeParam);
-    if (jobTypeClause) query = query.or(jobTypeClause);
+    if (!relaxedRung("job_type") && jobTypeClause) query = query.or(jobTypeClause);
 
-    if (levelParam && levelParam.trim() && levelParam.toLowerCase() !== "all") {
+    if (!relaxedRung("seniority") && levelParam && levelParam.trim() && levelParam.toLowerCase() !== "all") {
       query = applyExperienceLevelQuery(query, levelParam);
     }
 
-    if (experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience") {
+    if (!relaxedRung("seniority") && experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience") {
       const exp = experienceParam.trim().toLowerCase();
       if (exp.includes("8") || exp.includes("lead") || exp.includes("staff") || exp.includes("principal")) {
         query = query.or("title.ilike.%staff%,title.ilike.%principal%,title.ilike.%lead%");
@@ -718,12 +741,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     }
 
     const workModelClause = workModelOrClause(workModelParam);
-    if (workModelClause) query = query.or(workModelClause);
+    if (!relaxedRung("work_model") && workModelClause) query = query.or(workModelClause);
 
     // 24h / 3d / 7d / 30d. A NULL posted_at (unknown source date) never passes an active window.
     const postedCutoff = datePostedCutoff(dateParam);
     // Statement-timeout retry window (see the ladder below). Only ever set on a retry after a 57014.
 
+    // The date window is never relaxed: an explicit 3-day window that runs out is a true end of the feed.
     if (postedCutoff) query = query.gte("posted_at", postedCutoff);
     // Retry-only window floor: set by the statement-timeout ladder, never on a normal search.
     if (postedAfter) query = query.gte("posted_at", postedAfter);
@@ -753,7 +777,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Salary Min filter (only where salary exists). The threshold is converted to USD-yearly first, because the number
     // the user chose carries their own currency (Preferences target salary) and comparing an INR target as if it were
     // USD let almost every rupee row through. A request without salaryMinCurrency keeps the old behaviour exactly.
-    if (salaryMinParam) {
+    if (!relaxedRung("salary") && salaryMinParam) {
       if (hasServiceKey) {
         const minVal = parseInt(salaryMinParam, 10);
         if (!isNaN(minVal) && minVal > 0) {
@@ -1294,6 +1318,53 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     // Cap jobs per company server-side (max 3 per company in visible top-30)
     // Ensures mass postings are capped even for free users using opaque company_id
+    // Ladder: first page, no cursor. A cursor never spans tiers - that is where load-more duplicates come from - so a
+    // page the ladder filled is the last page of this list and says so (no cursor, no next page).
+    let relaxedRungs: string[] = [];
+    // Which rung put each relaxed row on the page. Carried per row so a client can label it, and so a test can prove
+    // which rows came from a relaxation rather than from the reader's own filters. Strict rows carry nothing.
+    const relaxedByJobId = new Map<string, string>();
+    // Signed-in only, the same condition the recommended route's ladder carries. The owner's ask was about his own
+    // feed; a guest already gets 25-50 cards in 1-3 seconds signed out, and changing what a guest sees (and caches) is
+    // an unasked change.
+    if (ladderOn && Boolean(userId) && !cursorParam && page === 1 && rows.length < pageSize && ladderRungs.length > 0) {
+      const ladderDeadline = Date.now() + FEED_LADDER_BUDGET_MS;
+      // Every other read in this route runs under an abort signal (budgetQuery above). The ladder's queries are the
+      // ones that run exactly when a page came up short, on a database that has been at 91-94% CPU all night, and the
+      // only bound here was a Date.now() check between rungs: one slow rung ran to the statement timeout with no
+      // abort, holding a connection everything else shares. One signal for the ladder's own budget, same treatment.
+      const ladderSignal = AbortSignal.timeout(FEED_LADDER_BUDGET_MS);
+      const underLadderBudget = (q: any) => (typeof q?.abortSignal === "function" ? q.abortSignal(ladderSignal) : q);
+      const seenIds = new Set(rows.map((r: any) => String(r.id)));
+      const relaxed = new Set<FeedRung>();
+      for (const rung of ladderRungs) {
+        if (rows.length >= pageSize || Date.now() > ladderDeadline) break;
+        relaxed.add(rung);
+        let data: any[] = [];
+        try {
+          const outcome: any = await underLadderBudget(buildSearchQuery(null, null, 0, pageSize, undefined, undefined, undefined, relaxed));
+          data = (outcome?.data as any[]) || [];
+        } catch {
+          continue;
+        }
+        let added = 0;
+        for (const row of data) {
+          if (rows.length >= pageSize) break;
+          const id = String(row.id);
+          if (seenIds.has(id)) continue;
+          seenIds.add(id);
+          rows.push(row);
+          relaxedByJobId.set(id, FEED_RUNG_LABEL[rung]);
+          added += 1;
+        }
+        if (added > 0) relaxedRungs.push(FEED_RUNG_LABEL[rung]);
+      }
+      if (relaxedRungs.length > 0) {
+        hasNextPage = false;
+        nextCursor = null;
+      }
+    }
+
     rows = capJobsPerCompany(rows, 3, 30);
 
     // One structured line per load, only when asked for, so a feed anomaly is pinned from the request itself: the
@@ -1347,7 +1418,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    const formattedJobs = rows.map((row: any) => {
+    const rowsWithRelaxation = rows.map((row: any) => {
+      const rung = relaxedByJobId.get(String(row.id));
+      return rung ? { ...row, relaxation: rung } : row;
+    });
+
+    const formattedJobs = rowsWithRelaxation.map((row: any) => {
       const resolvedLogo =
         row.logo_url || row.logoUrl || row.companies?.logo_url || null;
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
@@ -1381,6 +1457,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           row.companies?.domain ||
           null;
         return withLockedFields({
+          // The rung that put this row on the page, when it came from the ladder rather than the reader's filters.
+          ...(row.relaxation ? { relaxation: row.relaxation } : {}),
           id: row.id,
           title: row.title || "Untitled Position",
           company: row.company || row.companies?.name || "Verified Employer",
@@ -1422,6 +1500,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
       // Guest / Free preview format — ZERO paid data leakage
       return withLockedFields({
+        ...(row.relaxation ? { relaxation: row.relaxation } : {}),
         id: row.id,
         title: row.title || "Untitled Position",
         company: "Verified Employer",
@@ -1477,6 +1556,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       pageSize,
       isPro: Boolean(isPro && hasServiceKey),
       appliedEligibility,
+      // Named, never silent: a reader can see the page is wider than what they asked for.
+      ...(relaxedRungs.length > 0 ? { relaxed: relaxedRungs } : {}),
       ...(sessionOpened ? { session: sessionOpened } : sessionServed !== null ? { session: { page: sessionServed } } : {}),
     }, {
       headers: {
@@ -1484,6 +1565,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         ...(diagHeader ? { "X-Jobs-Diag": diagHeader } : {}),
         // Same header the recommended route emits for a windowed page (#1573): one signal for both routes.
         ...(windowDaysApplied !== null ? { "x-cm-windowed": String(windowDaysApplied) } : {}),
+        ...(relaxedRungs.length > 0
+          ? { "x-cm-relaxed": relaxedRungs.join(","), "Server-Timing": `relaxed;desc="${relaxedRungs.join("+")}"` }
+          : {}),
       },
     }));
   } catch (err: any) {

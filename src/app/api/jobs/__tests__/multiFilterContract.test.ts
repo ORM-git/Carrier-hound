@@ -210,7 +210,18 @@ async function viaNetlify(qs: string, token?: string) {
   expect(res.statusCode).toBe(200);
   return JSON.parse(res.body);
 }
-const titles = (body: any) => (body.jobs as any[]).map((j) => j.title).sort();
+// Strict rows are the ones that satisfy the filters as written. The ladder may append relaxed rows after them (signed-in
+// readers only), and those carry the rung that let them in: `relaxation` on /api/jobs/search, `tierProvenance` on
+// /api/jobs/recommended. So a set assertion here is about the strict rows, and the rung marker is what keeps a relaxed
+// row honest - an exact-set oracle cannot express "relaxed on purpose", and dropping the marker check would let
+// anything through.
+// On /api/jobs/recommended every row carries tierProvenance, strict rows included (tier 0, no relaxations), so the
+// marker alone is not the test: a row is relaxed when it names at least one rung, or sits in a tier above 0.
+const isRelaxed = (j: any) =>
+  Boolean(j?.relaxation) ||
+  Boolean(j?.tierProvenance && ((j.tierProvenance.relaxations?.length ?? 0) > 0 || (j.tierProvenance.tier ?? 0) > 0));
+const titles = (body: any) => (body.jobs as any[]).filter((j) => !isRelaxed(j)).map((j) => j.title).sort();
+const relaxedRows = (body: any) => (body.jobs as any[]).filter(isRelaxed);
 const ALL = JOBS.map((j) => j.title).sort();
 const qs = (o: Record<string, string>) => new URLSearchParams(o).toString();
 
@@ -451,7 +462,12 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
     process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
     const on = [await page(1, 50), await page(1, 50, "tok-free")];
     for (let i = 0; i < 2; i++) {
-      expect(on[i].jobs.map((j: any) => ({ ...j, matchScore: 0, scoreRevision: 0 }))).toEqual(off[i].jobs.map((j: any) => ({ ...j, matchScore: 0, scoreRevision: 0 })));
+      // Same rows, same formatting and lock rules. The ranked path may carry ladder rows for a signed-in reader and
+      // the db-paged path does not run the ladder at all, so the comparison is over the strict rows - which is what
+      // "formatted exactly as on the ranked path" was ever about.
+      // Provenance is the ranked path's own addition (tier 0 on a strict row) and is not part of what this compares.
+      const strict = (b: any) => b.jobs.filter((j: any) => !isRelaxed(j)).map(({ tierProvenance: _t, relaxation: _r, ...j }: any) => ({ ...j, matchScore: 0, scoreRevision: 0 }));
+      expect(strict(on[i])).toEqual(strict(off[i]));
     }
   });
   it("flag off leaves the ranked-pool answer unchanged", async () => {
@@ -635,5 +651,39 @@ describe("For You free-text search: Pro matches title+company first, description
     expect(res.status).toBe(200);
     expect(res.headers.get("x-cm-degraded")).toBeNull();
     expect((await res.json()).jobs).toHaveLength(0);
+  });
+});
+
+// The ladder's contract in one place: strict rows first, every row after them names the rung that let it in, and no
+// row is served twice. Signed in, on both routes, because that is the only place the ladder runs.
+describe("relaxed rows are marked and come last", () => {
+  it("every relaxed row names its rung and none precedes a strict row", async () => {
+    // Seeded so the strict query misses on purpose: every job is on-site and the request asks for remote only, so the
+    // ladder has a rung to relax. Without this the case skipped when it found no relaxed row and would have passed
+    // forever while the marking was gone.
+    const rows = JOBS.map((j) => ({ ...j, remote: false, remote_scope: "onsite" }));
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+
+    let relaxedSeen = 0;
+    for (const [route, body] of [
+      ["recommended", await viaRecommended("remoteOnly=true&pageSize=10", "tok-pro")],
+      ["search", await viaNext("remoteOnly=true&sortBy=match&pageSize=10", "tok-pro")],
+    ] as const) {
+      const jobs = (body.jobs as any[]) ?? [];
+      const firstRelaxed = jobs.findIndex(isRelaxed);
+      // Per route, before any early exit: this seed must make each route relax a row. Without this the case skipped
+      // when it found nothing and passed while the marking was gone.
+      expect(firstRelaxed, `${route} must relax at least one row in this case`).toBeGreaterThanOrEqual(0);
+      if (firstRelaxed === -1) continue;
+      expect(jobs.slice(firstRelaxed).every(isRelaxed), route).toBe(true); // strict first, relaxed after
+      for (const j of jobs.slice(firstRelaxed)) expect(isRelaxed(j), route).toBe(true); // and every one names a rung
+      const ids = jobs.map((j: any) => j.id);
+      expect(new Set(ids).size, route).toBe(ids.length); // no row served twice
+      relaxedSeen += jobs.length - firstRelaxed;
+      // Each route on its own: one route relaxing must not mask the other's marking going missing.
+      expect(jobs.length - firstRelaxed, `${route} relaxed rows`).toBeGreaterThan(0);
+    }
+    expect(relaxedSeen, "this case must actually relax a row, or it passes while the marking is gone").toBeGreaterThan(0);
   });
 });

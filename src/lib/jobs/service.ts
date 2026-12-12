@@ -57,6 +57,11 @@ export interface LiveJob {
   location: string;
   date: string;
   salary: string;
+  /** The rung that put this row on the page when it came from the feed ladder, not the reader's own filters.
+   *  Emitted per row by /api/jobs/search; absent on strict rows. */
+  relaxation?: string | null;
+  /** Same information from /api/jobs/recommended, which carries tier provenance instead of a single rung. */
+  tierProvenance?: { tier: number; relaxations: string[] } | null;
   /** Experience bounds (jobs.min/max_experience_years). Absent until the part-B migration and the select change; the card falls back to "0+ years exp". */
   min_experience_years?: number | null;
   max_experience_years?: number | null;
@@ -1542,6 +1547,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           skills: [],
           postedAt: row.posted_at || row.created_at,
           firstSeenAt: row.first_seen_at ?? null,
+          relaxation: row.relaxation ?? null,
+          tierProvenance: row.tierProvenance ?? null,
           logoUrl: resolvedLogo,
           logo_url: resolvedLogo,
           scoreRevision: scoreInputRevision(row, isPro, scoredAt),
@@ -1804,6 +1811,8 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 skills: job.skills || [],
                 postedAt: job.posted_at || job.first_seen_at || job.created_at,
                 firstSeenAt: job.first_seen_at ?? null,
+                relaxation: job.relaxation ?? null,
+                tierProvenance: job.tierProvenance ?? null,
                 ...(job.workAuthorizationRequirements ? { workAuthorizationRequirements: job.workAuthorizationRequirements as WorkAuthRequirements } : {}),
                 ...(job.supplemental ? { supplemental: job.supplemental as SupplementalJobFieldsWire } : {}),
                 isExpired: isInactive,
@@ -1936,6 +1945,8 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
         scoreRevision: scoreInputRevision(row, false, scoredAt),
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
+        relaxation: row.relaxation ?? null,
+        tierProvenance: row.tierProvenance ?? null,
         isExpired: expired,
         status: expired ? "expired" : (row.status || "active"),
         proUnlockError,
@@ -2024,6 +2035,8 @@ async function loadAllActiveJobs(): Promise<LiveJob[]> {
         skills: [],
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
+        relaxation: row.relaxation ?? null,
+        tierProvenance: row.tierProvenance ?? null,
       }));
 
       cachedAllActiveJobs = mapped;

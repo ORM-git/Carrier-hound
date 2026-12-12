@@ -96,6 +96,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   for (const f of FLAGS) delete process.env[f];
+  // Off is an explicit value now (owner, 11 Dec: the ladder is on by default), so "unset" no longer means off.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   state.jobQueries = []; state.redis.clear(); state.redisCalls = [];
   state.tables = {
     jobs: JOBS, jobs_public: JOBS, subscriptions: [],
@@ -144,7 +146,7 @@ describe("#995 tier continuation (TIER_CONTINUATION_ENABLED)", () => {
     const before = JSON.stringify(await call());
     process.env.TIER_CONTINUATION_ENABLED = "true";
     await call();
-    delete process.env.TIER_CONTINUATION_ENABLED;
+    process.env.TIER_CONTINUATION_ENABLED = "false";
     expect(JSON.stringify(await call())).toBe(before);
   });
 });
@@ -181,6 +183,8 @@ describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING
     Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-42" });
     await call();
     for (const f of FLAGS) delete process.env[f];
+    // Off is an explicit value now: unset means the ladder is ON, which is a different body.
+    process.env.TIER_CONTINUATION_ENABLED = "false";
     state.redisCalls = [];
     expect(JSON.stringify(await call())).toBe(off);
     expect(state.redisCalls).toEqual([]);

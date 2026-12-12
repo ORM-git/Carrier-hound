@@ -223,8 +223,11 @@ describe("A2 identical job ids across guest / Free / Pro", () => {
     expect(Object.keys(f).sort()).toEqual(ALL);
     expect(Object.keys(p).sort()).toEqual(ALL);
     const drop = (j: any, keys: string[]) => Object.fromEntries(Object.entries(j).filter(([k]) => !keys.includes(k)));
+    // The rung marker is a signed-in reader's own addition (tierProvenance on recommended, relaxation on search),
+    // not a public field: it is dropped here alongside the salary and score differences this case already excludes.
+    const MARKERS = ["tierProvenance", "relaxation"];
     for (const id of ALL) {
-      expect(drop(f[id], [...SALARY_KEYS, "matchScore"])).toEqual(drop(g[id], [...SALARY_KEYS, "matchScore"]));
+      expect(drop(f[id], [...SALARY_KEYS, "matchScore", ...MARKERS])).toEqual(drop(g[id], [...SALARY_KEYS, "matchScore", ...MARKERS]));
       for (const k of PUBLIC) expect(p[id][k], `${route} ${id} ${k}`).toEqual(f[id][k]);
       expect(p[id].salary).toBe(f[id].salary);
     }
@@ -250,6 +253,8 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
   const SINGLE: Array<[string, Record<string, string | string[]>, string[]]> = [
     ["excludeTitle", { excludeTitle: "platform" }, [IDA, IDB]],
     ["excludeCompany", { excludeCompany: "ACMEQXID CORP" }, [IDB, IDC]],
+    // Owner, 11 Dec: an explicit date window is never relaxed, so the 48h-old row no longer fills the page.
+    // This supersedes the 9 Dec T6 decision below, which is kept and rewritten to assert the exemption.
     ["datePosted 24h (IDC is 48h old)", { datePosted: "24h" }, [IDA, IDB]],
     ["all combined (AND)", CONSTRAINT_QS, [IDA]],
   ];
@@ -270,18 +275,21 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
     "%s / %s: %s", async (route, tier, _n, qs, want) => {
       const { status, body } = await ROUTES[route](tier, qs);
       expect(status).toBe(200);
-      // Owner 9 Dec (reading B): on recommended with tiers on, an explicit datePosted relaxes as its own
-      // continuation tier (T6) once the strict list is exhausted, so the 48h-old row follows as a date-tier row.
-      const wantIds = route === "recommended" && _n.startsWith("datePosted") ? [...want, IDC] : want;
-      expect(ids(body)).toEqual([...wantIds].sort());
+      // Owner 11 Dec supersedes 9 Dec (T6): an explicit datePosted window is never relaxed, so the 48h-old row does
+      // not follow as a continuation row on any route. The window's own rows are the whole answer.
+      expect(ids(body)).toEqual([...want].sort());
     });
 
-  it.each(["free", "pro"] as const)("recommended / %s: the relaxed datePosted row is continuation-only, with date provenance (owner 9 Dec, T6)", async (tier) => {
+  // Owner, 11 Dec: the date window is exempt from the ladder. This case used to pin the opposite (9 Dec, T6: the
+  // 48h-old row appears as a continuation tier with `date` provenance). It is rewritten rather than deleted so the
+  // supersession is visible: the row must NOT appear, and no row may name `date` as a relaxation.
+  it.each(["free", "pro"] as const)("recommended / %s: an explicit datePosted window is never relaxed (supersedes 9 Dec T6)", async (tier) => {
     const { body } = await ROUTES.recommended(tier, { datePosted: "24h" });
-    const idc = body.jobs.find((j: any) => j.id === IDC);
-    expect(idc.tierProvenance.tier).toBeGreaterThan(0);
-    expect(idc.tierProvenance.relaxations).toEqual(["date"]);
-    for (const j of body.jobs.filter((x: any) => x.id !== IDC)) expect(j.tierProvenance.tier).toBe(0);
+    expect(body.jobs.find((j: any) => j.id === IDC)).toBeUndefined();
+    for (const j of body.jobs) {
+      expect((j.tierProvenance?.relaxations ?? [])).not.toContain("date");
+      expect(j.tierProvenance?.tier ?? 0).toBe(0); // and nothing else fills in behind the window either
+    }
   });
 
   it.each(ROUTE_NAMES)("%s: includeCompany without the service key never broadens and never narrows for Free", async (route) => {
