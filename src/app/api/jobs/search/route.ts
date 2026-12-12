@@ -1299,9 +1299,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Declared here so the response below can echo it: the header is what a load reads without anyone needing to tail
     // logs. Temporary diagnostic surface, gated on the same explicit param, and it goes when the engine question does.
     let diagHeader: string | null = null;
+    // The facts collected here are stamped onto the header once the timing split is known, at the same point the
+    // search_timing line is logged. Everything else in it is settled by then.
+    let diagFacts: Record<string, unknown> | null = null;
 
     if (searchParams.get("diag") === "1") {
-      const diagFacts = {
+      diagFacts = {
         params: {
           // Aliases included: a caller using search/salary_min/source_type would otherwise report null for a param
           // the route did resolve, which would mislead whoever reads this line.
@@ -1323,11 +1326,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         ids: rows.map((r: any) => String(r.id)),
       };
       log.info("[jobs/search] feed shape", diagFacts);
-      // A Response header value must be Latin-1, and JSON.stringify leaves non-Latin1 characters raw, so a Hindi or
-      // Chinese query would throw here and the catch would turn an instrument into a 500. The product's market is
-      // India: a feed investigation hits a Hindi query within minutes. URI-encoded JSON is plain ASCII and decodes
-      // back to the same object.
-      diagHeader = encodeURIComponent(JSON.stringify(diagFacts));
     }
 
     // Non-Pro responses never carry the real company_id: they get an opaque keyed hash instead (fails closed).
@@ -1453,14 +1451,32 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }, lockOn, false);
     });
 
+    const preQueryMs = tAfterCache - tStart;
+    const queryAndShapeMs = Date.now() - tAfterCache;
+
     log.info("search_timing", {
       cache: opts.revalidate ? "revalidate" : "miss",
-      preQueryMs: tAfterCache - tStart,
-      queryAndShapeMs: Date.now() - tAfterCache,
-      totalMs: Date.now() - tStart,
+      preQueryMs,
+      queryAndShapeMs,
+      totalMs: preQueryMs + queryAndShapeMs,
       countMode: initialCountMode,
       pageSize,
     });
+
+    if (diagFacts) {
+      // Row 17: the split between fixed per-request work (the two cache/limiter round trips and everything before the
+      // jobs read) and the query plus response shaping is what separates the two Redis round trips from the database
+      // read. It only existed in a server log nobody can read, so an outside caller could not attribute the ~1.1-1.7 s
+      // floor. Same two numbers as the log line above, on the header that already exists behind ?diag=1.
+      diagFacts.preQueryMs = preQueryMs;
+      diagFacts.queryAndShapeMs = queryAndShapeMs;
+      diagFacts.totalMs = preQueryMs + queryAndShapeMs;
+      // A Response header value must be Latin-1, and JSON.stringify leaves non-Latin1 characters raw, so a Hindi or
+      // Chinese query would throw here and the catch would turn an instrument into a 500. The product's market is
+      // India: a feed investigation hits a Hindi query within minutes. URI-encoded JSON is plain ASCII and decodes
+      // back to the same object.
+      diagHeader = encodeURIComponent(JSON.stringify(diagFacts));
+    }
     return sharedCache.store(NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
       totalCount: approximateTotalCount,
