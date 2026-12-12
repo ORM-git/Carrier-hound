@@ -41,7 +41,12 @@ def fetch(responses: list[httpx.Response], max_pages: int = 2):
     queue = list(responses)
 
     def handler(_request):
-        return queue.pop(0) if queue else page(0, 0)
+        if not queue:
+            # An exhausted mock used to answer page(0, 0), and a total of 0 completes a board through the total
+            # branch: a test could then pass without ever reaching the branch it was written for. Ask for a page
+            # this test did not supply and the test says so.
+            raise AssertionError("the board asked for a page this test did not supply")
+        return queue.pop(0)
 
     async def run():
         transport = httpx.MockTransport(handler)
@@ -115,12 +120,18 @@ class ResumablePageThrough(unittest.TestCase):
         self.assertTrue(metrics["truncated"], "the budget stopped it short of the board's total")
 
     def test_a_total_at_the_cap_is_at_least_not_a_finish(self):
-        # nvidia and walmart both report exactly 2000 and both are larger than that. A page-through that trusted
-        # the number would stop at the cap and call the board complete, which is the bug being fixed.
-        metrics, jobs = fetch([page(20, 2000), page(20, 2000)], max_pages=2)
-        self.assertEqual(len(jobs), 40)
-        self.assertFalse(metrics["pagination_complete"])
-        self.assertTrue(metrics["truncated"])
+        # nvidia and walmart both report exactly 2000 and both are larger than that. Trusting the number ends the
+        # board at 2,000 postings and calls it complete, so this walks past 2,000 - 101 full pages, then a short one -
+        # and requires the end to come from the short page rather than from the stated total.
+        responses = [page(20, 2000)] * 101 + [page(7, 2000)]
+        metrics, jobs = fetch(responses, max_pages=200)
+        self.assertEqual(len(jobs), 2027, "101 full pages plus a short one is 2,027 postings")
+        self.assertGreater(len(jobs), 2000, "the stated 2,000 must not end the board")
+        self.assertEqual(metrics["pages_done"], 102, "the 102nd page is the short one; stopping at 100 means the total ended it")
+        self.assertEqual(metrics["next_offset"], 2027)
+        self.assertTrue(metrics["pagination_complete"])
+        self.assertFalse(metrics["truncated"])
+        self.assertEqual(metrics["source_total"], 2000)
 
     def test_a_short_page_ends_the_board_whatever_the_total_says(self):
         metrics, jobs = fetch([page(20, 2000), page(3, 2000)], max_pages=5)
