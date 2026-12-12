@@ -1149,10 +1149,17 @@ export function compareByRecommendedRanking(
 ): number {
   // The feed already ranked these with the shared recommendation score: keep that order (one scoring path).
   // The weighted local score below only orders lists that carry no shared score.
+  //
+  // The two scales are not comparable: the shared score is the server's remapped display score and the local
+  // one is the browser-side estimate. Comparing one against the other made the comparator non-transitive, which
+  // is how a higher score ends up below a lower one (owner report 12 Dec: "highest score uper ana chyiye").
+  // A row the server did not score therefore never outranks one it did; unscored rows keep their own order below.
   const sharedA = typeof a.matchScore === "number" && Number.isFinite(a.matchScore) ? a.matchScore : null;
   const sharedB = typeof b.matchScore === "number" && Number.isFinite(b.matchScore) ? b.matchScore : null;
-  const scoreA = sharedA !== null && sharedB !== null ? sharedA : computeRecommendedRankingScore(a, candidate, preferences, now);
-  const scoreB = sharedA !== null && sharedB !== null ? sharedB : computeRecommendedRankingScore(b, candidate, preferences, now);
+  if (sharedA !== null && sharedB === null) return -1;
+  if (sharedA === null && sharedB !== null) return 1;
+  const scoreA = sharedA !== null ? sharedA : computeRecommendedRankingScore(a, candidate, preferences, now);
+  const scoreB = sharedB !== null ? sharedB : computeRecommendedRankingScore(b, candidate, preferences, now);
   if (scoreB !== scoreA) return scoreB - scoreA;
 
   const dateA = a.postedAt ? new Date(a.postedAt).getTime() : 0;

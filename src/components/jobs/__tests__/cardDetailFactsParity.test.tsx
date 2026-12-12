@@ -35,14 +35,14 @@ const base = {
   directSource: true,
 } as unknown as LiveJob;
 
-function renderCard(job: LiveJob) {
+function renderCard(job: LiveJob, matchScore: number | null = null) {
   return render(
     <JobCardContent
       job={job}
       index={0}
       isPro
       isSaved={false}
-      matchScore={null}
+      matchScore={matchScore}
       cardZeroSkills={false}
       isRecent={false}
       postedRelative={null}
@@ -139,5 +139,20 @@ describe("card and detail print the same facts", () => {
     const card = cardFacts();
     expect(detail).toContain("Senior Level");
     expect(card).toEqual(detail);
+  });
+});
+
+describe("a card prints only a score the feed's order used", () => {
+  it("no server score: no percentage anywhere on the card", () => {
+    // Owner decision 12 Dec. The card used to fall back to a browser fit estimate, a different formula from the one the
+    // feed is ordered by, so the number could contradict the order. It now prints none, and the CTA panel prompts instead.
+    renderCard(base, null);
+    expect(document.body.textContent || "").not.toMatch(/\d+%/);
+    expect(screen.getAllByText(/Match Score/).length).toBeGreaterThan(0);
+  });
+
+  it("server score: the card prints that exact number", () => {
+    renderCard(base, 97);
+    expect(document.body.textContent || "").toMatch(/97%/);
   });
 });
