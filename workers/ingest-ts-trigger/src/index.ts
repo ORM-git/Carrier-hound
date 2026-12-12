@@ -67,6 +67,23 @@ export function decide(runs: RunInfo[], realRunIds: Set<number>, nowMs: number, 
   return { action: "dispatch", reason: `last real run ${lastReal.id} is ${age} min old (>= ${staleMinutes})`, ageMinutes: age };
 }
 
+/**
+ * Config for the multi-workflow path. Deliberately separate from readConfig: STALE_MINUTES belongs to the legacy
+ * single-workflow entry point, and letting its range check run per workflow meant one bad value errored all ten
+ * dispatches at once. This path has no staleness constant to validate; each rule carries its own cadence and slack.
+ */
+export function readWorkerConfig(env: Env, workflow: string) {
+  const token = env.GITHUB_TOKEN?.trim();
+  if (!token) throw new Error("Missing GITHUB_TOKEN secret");
+  return {
+    token,
+    owner: env.REPO_OWNER?.trim() || "ORM-git",
+    repo: env.REPO_NAME?.trim() || "Carrier-hound",
+    workflow,
+    branch: env.TARGET_BRANCH?.trim() || "main",
+  };
+}
+
 export function readConfig(env: Env) {
   const token = env.GITHUB_TOKEN?.trim();
   if (!token) throw new Error("Missing GITHUB_TOKEN secret");
@@ -282,7 +299,7 @@ export async function checkWorkflow(
   nowMs: number = Date.now(),
   opts: { skipStateCheck?: boolean } = {}
 ): Promise<WorkflowOutcome> {
-  const c = readConfig({ ...env, WORKFLOW_FILE: rule.workflow });
+  const c = readWorkerConfig(env, rule.workflow);
   const base = `https://api.github.com/repos/${c.owner}/${c.repo}/actions`;
   const state = opts.skipStateCheck ? "unchecked" : await workflowState(fetchFn, c.token, base, c.workflow);
   if (state === "disabled_manually" || state === "disabled_inactivity") {
