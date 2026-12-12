@@ -17,9 +17,14 @@
  * 3. public.user_preferences:
  *    - STRICT: onboarding_completed === true -> completed.
  *    - A partial answer (roles saved with onboardingCompleted=false) must NOT count as completed.
- * 4. Brand new accounts (no profile, no resume, no preferences) -> false (shows onboarding).
+ * 4. public.onboarding_resume_uploads / onboarding_resume_profiles:
+ *    - A resume file on record from onboarding Step 2 -> completed, whichever store the file is recorded in.
+ *      Someone who uploaded and closed the tab before Finish has done the work; sending them back to the
+ *      start of onboarding is the bug this closes.
  *
- * 5. Soft-deleted candidate_profiles / user_preferences rows never count, and the check never writes.
+ * 5. Brand new accounts (no profile, no resume, no preferences) -> false (shows onboarding).
+ *
+ * 6. Soft-deleted candidate_profiles / user_preferences rows never count, and the check never writes.
  *
  * Error Handling:
  * - Supabase errors in markAccountOnboardingCompleted are handled and surfaced (thrown)
@@ -29,6 +34,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createLogger } from "@/lib/observability/logger";
 import { getValidReturnUrl } from "./returnTo";
+import { presenceFromRows } from "@/lib/resume/presenceRules";
 
 const log = createLogger({ context: { module: "auth/onboarding" } });
 
@@ -177,6 +183,27 @@ export async function checkAccountOnboardingCompleted(
     }
   } catch (err) {
     log.warn("Error querying user_preferences for onboarding check", { error: err });
+  }
+
+  // 4. Onboarding Step 2 resume (upload pointer or parsed profile). Read last, so it only decides the case
+  // where nothing above answered: a resume uploaded at Step 2 counts as onboarding work on its own.
+  try {
+    const [uploadRes, profileRes] = await Promise.all([
+      supabase.from("onboarding_resume_uploads").select("storage_path").eq("user_id", userId).maybeSingle(),
+      supabase
+        .from("onboarding_resume_profiles")
+        .select("parse_status, source_storage_path")
+        .eq("user_id", userId)
+        .maybeSingle(),
+    ]);
+    const presence = presenceFromRows(
+      uploadRes?.error ? null : uploadRes?.data,
+      !uploadRes?.error,
+      profileRes?.error ? null : profileRes?.data
+    );
+    if (presence.hasUpload) return true;
+  } catch (err) {
+    log.warn("Error querying the onboarding resume for onboarding check", { error: err });
   }
 
   return false;
