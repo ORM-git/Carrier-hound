@@ -507,13 +507,13 @@ async function runTests() {
 
   // Enable live shared rate limiting check
   process.env.__CAREERMONKE_LEGACY_RATE_LIMIT = "false";
-  const { _resetTrackRateLimitStore, TRACK_RATE_LIMIT } = await import("../src/lib/api/sharedRateLimit");
+  const { _resetTrackRateLimitStore, TRACK_CLIENT_RATE_LIMIT } = await import("../src/lib/api/sharedRateLimit");
   _resetTrackRateLimitStore();
 
   const rateLimitIp = "198.51.100.77";
 
   // Send max allowed requests
-  for (let i = 1; i <= TRACK_RATE_LIMIT.maxRequests; i++) {
+  for (let i = 1; i <= TRACK_CLIENT_RATE_LIMIT.maxRequests; i++) {
     const req = new Request("http://localhost:3000/api/track", {
       method: "POST",
       headers: {
@@ -530,7 +530,7 @@ async function runTests() {
     assert.strictEqual(res.status, 200, `Request #${i} within rate limit must return 200`);
   }
 
-  // Request #31 must be rate limited with HTTP 429
+  // The next request past the budget must be rate limited with HTTP 429
   const limitedReq = new Request("http://localhost:3000/api/track", {
     method: "POST",
     headers: {
@@ -544,7 +544,7 @@ async function runTests() {
     }),
   });
   const limitedRes = await trackPost(limitedReq);
-  assert.strictEqual(limitedRes.status, 429, `Request #31 must return 429, got ${limitedRes.status}`);
+  assert.strictEqual(limitedRes.status, 429, `Request #${TRACK_CLIENT_RATE_LIMIT.maxRequests + 1} must return 429, got ${limitedRes.status}`);
 
   const retryHeader = limitedRes.headers.get("Retry-After");
   assert.ok(retryHeader, "429 response must include Retry-After header");

@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { recordPageView } from "@/lib/admin/analytics";
-import { checkSharedRateLimit, TRACK_RATE_LIMIT, trackRateLimitStore } from "@/lib/api/sharedRateLimit";
+import {
+  checkSharedRateLimit,
+  TRACK_CLIENT_RATE_LIMIT,
+  TRACK_IP_CEILING_RATE_LIMIT,
+  TRACK_UNIDENTIFIED_RATE_LIMIT,
+  trackRateLimitStore,
+} from "@/lib/api/sharedRateLimit";
 import { getClientIpFromRequest, checkRateLimit, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { extractToken } from "@/lib/admin/auth";
 
@@ -64,6 +70,90 @@ async function getSessionUserId(req: Request): Promise<string | null> {
   }
 }
 
+const UNIDENTIFIED_CLIENT = "anonymous-client";
+
+/**
+ * Which bucket a track request belongs to (owner 10 Dec).
+ *
+ * The limit used to key on the client IP alone, so every page load behind one address shared five page loads a
+ * minute. It now keys on the client: a hash of the session JWT when the request carries one (the Authorization
+ * header, or the auth cookie that web-vitals beacons carry because sendBeacon cannot set headers), and the IP
+ * only when it does not.
+ *
+ * The token is hashed, never verified. The key only has to separate clients, not authenticate them: a forged
+ * token buys its own bucket, which the IP ceiling below bounds, and the rate-limit table never sees a raw user
+ * id - web-vitals rows are deliberately stored with zero user identifiers. Verifying instead would cost one
+ * Supabase auth round trip per request, and five more per page load than the route makes today.
+ */
+async function trackBucketKey(req: Request, clientIp: string): Promise<{ key: string; tokenKeyed: boolean }> {
+  const token = extractToken(req);
+  if (token) return { key: `track:client:${await sha256Hex16(token)}`, tokenKeyed: true };
+  if (clientIp === UNIDENTIFIED_CLIENT) return { key: "track:unidentified", tokenKeyed: false };
+  return { key: `track:ip:${clientIp}`, tokenKeyed: false };
+}
+
+function rateLimitedResponse(retryAfter: number): NextResponse {
+  return NextResponse.json(
+    {
+      ok: false,
+      error: "Rate limit exceeded. Please try again shortly.",
+      retryAfter: retryAfter,
+    },
+    {
+      status: 429,
+      headers: {
+        "Retry-After": String(retryAfter),
+      },
+    }
+  );
+}
+
+let unidentifiedWarnedAt = 0;
+
+/**
+ * Decided before the body is read, so a bogus Bearer token never buys work. A token-keyed request also pays the
+ * address ceiling, which is what keeps a rotated or forged token from minting unlimited buckets.
+ */
+async function checkTrackRateLimit(
+  req: Request,
+  clientIp: string,
+  log: { warn: (msg: string, detail?: Record<string, unknown>) => void }
+): Promise<NextResponse | null> {
+  const { key, tokenKeyed } = await trackBucketKey(req, clientIp);
+  const budget = key === "track:unidentified" ? TRACK_UNIDENTIFIED_RATE_LIMIT : TRACK_CLIENT_RATE_LIMIT;
+
+  if (key === "track:unidentified" && Date.now() - unidentifiedWarnedAt > 5 * 60 * 1000) {
+    unidentifiedWarnedAt = Date.now();
+    log.warn("[TRACK-UNIDENTIFIED-CLIENT] /api/track request with no client IP header; using the shared unidentified bucket");
+  }
+
+  const primary = await checkSharedRateLimit(
+    key,
+    budget.maxRequests,
+    budget.windowSeconds,
+    () => checkRateLimit(key, trackRateLimitStore, budget.maxRequests, budget.windowSeconds * 1000)
+  );
+  if (!primary.allowed) return rateLimitedResponse(primary.retryAfter);
+
+  if (!tokenKeyed) return null;
+
+  const ceiling = await checkSharedRateLimit(
+    `track:ip-ceiling:${clientIp}`,
+    TRACK_IP_CEILING_RATE_LIMIT.maxRequests,
+    TRACK_IP_CEILING_RATE_LIMIT.windowSeconds,
+    () =>
+      checkRateLimit(
+        `track:ip-ceiling:${clientIp}`,
+        trackRateLimitStore,
+        TRACK_IP_CEILING_RATE_LIMIT.maxRequests,
+        TRACK_IP_CEILING_RATE_LIMIT.windowSeconds * 1000
+      )
+  );
+  if (!ceiling.allowed) return rateLimitedResponse(ceiling.retryAfter);
+
+  return null;
+}
+
 /**
  * Fire-and-forget for analytics writes: on Cloudflare the response returns at once and the write finishes under
  * ctx.waitUntil. Without a request context (tests, local dev) the write is awaited, so behaviour there is unchanged.
@@ -100,36 +190,10 @@ export async function POST(req: Request) {
 
     const clientIp = getClientIpFromRequest(req);
 
-    // 2. Shared rate limiting
+    // 2. Shared rate limiting, keyed on the client rather than the address (see trackBucketKey).
     if (!isLegacy) {
-      const ipLimit = await checkSharedRateLimit(
-        `track:ip:${clientIp}`,
-        TRACK_RATE_LIMIT.maxRequests,
-        TRACK_RATE_LIMIT.windowSeconds,
-        () =>
-          checkRateLimit(
-            clientIp,
-            trackRateLimitStore,
-            TRACK_RATE_LIMIT.maxRequests,
-            TRACK_RATE_LIMIT.windowSeconds * 1000
-          )
-      );
-
-      if (!ipLimit.allowed) {
-        return NextResponse.json(
-          {
-            ok: false,
-            error: "Rate limit exceeded. Please try again shortly.",
-            retryAfter: ipLimit.retryAfter,
-          },
-          {
-            status: 429,
-            headers: {
-              "Retry-After": String(ipLimit.retryAfter),
-            },
-          }
-        );
-      }
+      const limited = await checkTrackRateLimit(req, clientIp, log);
+      if (limited) return limited;
     }
 
     // 3. Read body text and enforce body size cap

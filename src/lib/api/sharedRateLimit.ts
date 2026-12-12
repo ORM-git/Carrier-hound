@@ -302,8 +302,42 @@ export const SEARCH_RATE_LIMIT = {
   windowSeconds: 60,
 };
 
+/** /api/events keeps its own budget; the track limits below are the feed's page-view traffic. */
 export const TRACK_RATE_LIMIT = {
   maxRequests: 30,
+  windowSeconds: 60,
+};
+
+/**
+ * One page load fires up to six /api/track requests: one page view plus one web-vitals beacon per metric
+ * (LCP, INP, CLS, TTFB, FCP), measured 3-4 in the wild. At 30/min that is five page loads a minute for a whole
+ * address, so one office NAT, one carrier NAT, two tabs or one crawler starved everyone behind it and analytics
+ * were dropped silently.
+ *
+ * 120/min is twenty page loads a minute for one client - faster than a person can click - with room for SPA
+ * transitions and a retry, and it is still a bound.
+ */
+export const TRACK_CLIENT_RATE_LIMIT = {
+  maxRequests: 120,
+  windowSeconds: 60,
+};
+
+/**
+ * Ceiling for a whole address, applied to signed-in traffic whose client bucket is a session hash. A NAT of
+ * twenty signed-in people browsing flat out is well under this; a script rotating tokens is not.
+ */
+export const TRACK_IP_CEILING_RATE_LIMIT = {
+  maxRequests: 600,
+  windowSeconds: 60,
+};
+
+/**
+ * Requests that arrived with no IP header at all (the "anonymous-client" fallback). Cloudflare and Netlify both
+ * always set one, so this should be near-zero traffic: a real bucket rather than no bucket, because unlimited
+ * writes are the worse failure, but a warn log when it is used so a header rename cannot silently pool everyone.
+ */
+export const TRACK_UNIDENTIFIED_RATE_LIMIT = {
+  maxRequests: 120,
   windowSeconds: 60,
 };
 

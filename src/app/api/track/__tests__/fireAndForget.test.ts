@@ -25,7 +25,10 @@ vi.mock("@/lib/admin/analytics", () => ({
 }));
 vi.mock("@/lib/api/sharedRateLimit", () => ({
   TRACK_RATE_LIMIT: { limit: 1000, windowMs: 60000 },
-  trackRateLimitStore: {},
+  TRACK_CLIENT_RATE_LIMIT: { maxRequests: 1000, windowSeconds: 60 },
+  TRACK_IP_CEILING_RATE_LIMIT: { maxRequests: 1000, windowSeconds: 60 },
+  TRACK_UNIDENTIFIED_RATE_LIMIT: { maxRequests: 1000, windowSeconds: 60 },
+  trackRateLimitStore: new Map(),
   checkSharedRateLimit: async () => ({ allowed: true }),
 }));
 vi.mock("@/lib/ai/serviceHandler", () => ({
