@@ -9,6 +9,12 @@ export interface AdapterFetchReport {
   pages: { index: number; status: 'ok' | 'error' | 'rate_limited' | 'timeout'; httpStatus: number | null; jobsReturned: number }[];
   /** Total the provider reported for the whole board, or null when it reports none. */
   reportedTotal: number | null;
+  /**
+   * Set when the adapter stopped before the end of the board (page cap, size cap). Absent = not truncated.
+   * `reportedTotal` is null when the provider reported no usable total: a board that fills every page without
+   * saying how many jobs it has is treated as incomplete rather than complete.
+   */
+  truncated?: { fetched: number; reportedTotal: number | null } | null;
 }
 /** What we already hold for one posting, so an adapter can reuse a detail instead of refetching it. */
 export interface KnownJob {

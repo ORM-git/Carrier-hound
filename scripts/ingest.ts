@@ -1559,6 +1559,16 @@ async function main() {
           throw fetchErr;
         }
       }
+      // A provider-reported total above what the adapter fetched means the board was cut short (page or size cap).
+      // Report it in the run output, and never let a capped fetch expire the jobs it could not see.
+      const truncated = fetchCtx.report?.truncated ?? null;
+      if (truncated) {
+        console.warn(
+          truncated.reportedTotal === null
+            ? `   \u26a0\ufe0f [Capped] ${source.name}: fetched ${truncated.fetched} jobs and ran out of pages; the provider reported no total, so the board is treated as incomplete.`
+            : `   \u26a0\ufe0f [Capped] ${source.name}: fetched ${truncated.fetched} of ${truncated.reportedTotal} jobs the provider reports (board cap reached).`,
+        );
+      }
       if (capture) {
         const results = await writeCapturedSnapshots(supabase!, buildSourceId(source.type, source.target), capture, snapshotCfg, snapshotTotals);
         const problem = results.find((r) => r.status === 'failed' || (r.status === 'skipped' && r.reason === 'table_missing'));
@@ -1927,9 +1937,11 @@ async function main() {
               returned: new Set(validJobs.map((j) => j.source_job_id).filter(Boolean) as string[]),
               skipReason: validJobs.length === 0
                 ? 'empty'
-                : (MAX_PER_SOURCE || totalAccumulatedJobs >= MAX_RUN_JOBS || stats.failed > 0)
+                : truncated
                   ? 'incomplete'
-                  : null,
+                  : (MAX_PER_SOURCE || totalAccumulatedJobs >= MAX_RUN_JOBS || stats.failed > 0)
+                    ? 'incomplete'
+                    : null,
             });
           }
         }
