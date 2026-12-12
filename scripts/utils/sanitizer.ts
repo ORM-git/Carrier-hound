@@ -1231,6 +1231,15 @@ export function normalizeDate(input: string | number | Date | null | undefined):
 /**
  * Classifies job role into category tags compatible with CareerMonke frontend pills.
  */
+/**
+ * A row with no link to the posting is not a job listing: nobody can open it. Owner report, 12 Dec - one role showed
+ * five times in the feed, and all five rows had no apply_url, no location and no salary: a re-ingest of an empty
+ * record. Ingest refuses these so a bare record cannot become a row again.
+ */
+export function hasLinkablePosting(job: { apply_url?: string | null; source_url?: string | null }): boolean {
+  return Boolean(`${job.apply_url || ''}${job.source_url || ''}`.trim());
+}
+
 export function detectCategory(title: string = '', tags: string[] = []): string {
   const combined = `${title} ${tags.join(' ')}`.toLowerCase();
   const titleOnly = (title || '').toLowerCase();
