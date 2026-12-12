@@ -29,6 +29,7 @@ import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields 
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
+import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -596,18 +597,20 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
 
     // 12. Source type hard filter (server-side, jobs table only)
-    if (sourceTypeParam && sourceTypeParam.trim() && sourceTypeParam.toLowerCase() !== "all") {
-      if (hasServiceKey) {
-        const st = sanitizeSearchQuery(sourceTypeParam).toLowerCase().trim();
-        if (st === "ats") {
-          query = query.or("source_type.eq.ats,source.ilike.%board%,source.ilike.%greenhouse%,source.ilike.%lever%,source.ilike.%ashby%");
-        } else if (st === "direct") {
-          query = query.or("source_type.eq.direct,source_type.eq.ats");
-        } else if (st === "aggregator") {
-          query = query.or("source_type.eq.aggregator,source_type.eq.feed,source_type.eq.api");
-        } else if (st) {
-          query = query.eq("source_type", st);
-        }
+    const sourceTypeParse = parseSourceTypeParam(sourceTypeParam);
+    if (sourceTypeParse.kind === "unknown") {
+      // A value outside the three the UI offers is a caller's mistake, not a search: answer it, do not return an
+      // empty list that reads as "nothing matches".
+      return respond({ error: "Unknown source type", code: "UNKNOWN_SOURCE_TYPE", sourceType: sourceTypeParse.raw, jobs: [], totalCount: null }, { status: 400 });
+    }
+    if (sourceTypeParse.kind === "ok" && hasServiceKey) {
+      const st = sourceTypeParse.value;
+      if (st === "ats") {
+        query = query.or("source_type.eq.ats,source.ilike.%board%,source.ilike.%greenhouse%,source.ilike.%lever%,source.ilike.%ashby%");
+      } else if (st === "direct") {
+        query = query.or("source_type.eq.direct,source_type.eq.ats");
+      } else {
+        query = query.or("source_type.eq.aggregator,source_type.eq.feed,source_type.eq.api");
       }
     }
 

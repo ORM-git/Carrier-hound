@@ -59,6 +59,7 @@ import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
 import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
+import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
@@ -763,19 +764,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    // Source Type filter (ats, direct, aggregator, etc.)
-    if (sourceTypeParam && sourceTypeParam.trim() && sourceTypeParam.toLowerCase() !== "all") {
-      if (hasServiceKey) {
-        const st = sanitizeSearchQuery(sourceTypeParam).toLowerCase().trim();
-        if (st === "ats") {
-          query = query.or("source_type.eq.ats,source.ilike.%board%,source.ilike.%greenhouse%,source.ilike.%lever%,source.ilike.%ashby%");
-        } else if (st === "direct") {
-          query = query.or("source_type.eq.direct,source_type.eq.ats");
-        } else if (st === "aggregator") {
-          query = query.or("source_type.eq.aggregator,source_type.eq.feed,source_type.eq.api");
-        } else if (st) {
-          query = query.or(`source_type.eq.${st},source.ilike.%${st}%`);
-        }
+    // Source Type filter (ats, direct, aggregator). One parse rule with the recommended route: a value outside the
+    // three the UI offers is a 400, never a substring OR that quietly matches something else.
+    const sourceTypeParse = parseSourceTypeParam(sourceTypeParam);
+    if (sourceTypeParse.kind === "unknown") {
+      return NextResponse.json({ error: "Unknown source type", code: "UNKNOWN_SOURCE_TYPE", sourceType: sourceTypeParse.raw, jobs: [], totalCount: null }, { status: 400 });
+    }
+    if (sourceTypeParse.kind === "ok" && hasServiceKey) {
+      const st = sourceTypeParse.value;
+      if (st === "ats") {
+        query = query.or("source_type.eq.ats,source.ilike.%board%,source.ilike.%greenhouse%,source.ilike.%lever%,source.ilike.%ashby%");
+      } else if (st === "direct") {
+        query = query.or("source_type.eq.direct,source_type.eq.ats");
+      } else {
+        query = query.or("source_type.eq.aggregator,source_type.eq.feed,source_type.eq.api");
       }
     }
 
