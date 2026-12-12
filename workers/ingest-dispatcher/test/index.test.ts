@@ -285,3 +285,40 @@ describe("config", () => {
     expect(readConfig({ GITHUB_TOKEN: "t" }).lightFiresEnabled).toBe(false);
   });
 });
+
+describe("deployed ticks reach every declared fire", () => {
+  /** Expand the simple cron shapes this worker uses: a minute list and an hour list with an optional step. */
+  function expand(cron: string): Array<{ minute: number; hour: number }> {
+    const [minSpec, hourSpec] = cron.trim().split(/\s+/);
+    const minutes = minSpec.split(",").map(Number);
+    const m = hourSpec.match(/^(\d+)-(\d+)\/(\d+)$/);
+    const hours = m
+      ? Array.from({ length: (Number(m[2]) - Number(m[1])) / Number(m[3]) + 1 }, (_, i) => Number(m[1]) + i * Number(m[3]))
+      : hourSpec.split(",").map(Number);
+    return minutes.flatMap((minute) => hours.map((hour) => ({ minute, hour })));
+  }
+
+  it("every declared fire lands on a minute and hour the worker is actually scheduled for", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const toml = fs.readFileSync(path.resolve(__dirname, "../wrangler.toml"), "utf8");
+    const crons = [...toml.matchAll(/crons\s*=\s*\[([^\]]+)\]/g)]
+      .flatMap((m) => [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]));
+    expect(crons.length).toBeGreaterThan(0);
+    const ticks = new Set(crons.flatMap(expand).map((t) => `${t.hour}:${t.minute}`));
+    const unreachable = DECLARED_FIRES.filter((f) => !ticks.has(`${f.hour}:${f.minute}`)).map((f) => `${f.workflow} at ${f.hour}:${f.minute}`);
+    expect(unreachable).toEqual([]);
+  });
+
+  it("and no tick is wasted on a fire that does not exist", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const toml = fs.readFileSync(path.resolve(__dirname, "../wrangler.toml"), "utf8");
+    const crons = [...toml.matchAll(/crons\s*=\s*\[([^\]]+)\]/g)]
+      .flatMap((m) => [...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]));
+    const ticks = new Set(crons.flatMap(expand).map((t) => `${t.hour}:${t.minute}`));
+    const declared = new Set(DECLARED_FIRES.map((f) => `${f.hour}:${f.minute}`));
+    const wasted = [...ticks].filter((t) => !declared.has(t));
+    expect(wasted).toEqual([]);
+  });
+});
