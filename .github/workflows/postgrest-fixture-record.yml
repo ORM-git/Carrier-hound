@@ -1,0 +1,182 @@
+name: PostgREST fixture re-record (manual, reviewed as a diff)
+
+# Why this job exists, for whoever finds it next:
+#
+# src/lib/jobs/__tests__/sourceVisibility.postgrest.test.ts replays
+# fixtures/postgrest-source-visibility/recorded.json in CI. A replay proves the routes still send
+# the recorded requests; it cannot produce a new recording. Producing one needs a real PostgREST in
+# front of a real Postgres, which the normal CI runner does not have - so a filter change that the
+# recording does not already cover fails the suite with "request not verified against real
+# PostgREST (re-record)" and the only way forward was a developer's laptop.
+#
+# This job supplies that environment: Postgres 17 as a service container, the pinned PostgREST
+# 16.6 static binary, the fixture schema with its seeded rows, then RECORD=1, then a live run, then
+# the replay CI actually uses. It never commits anything. The recorded fixture and the diff against
+# the committed one are printed in the run summary and uploaded as an artifact, so the change to
+# recorded.json is reviewed like any other change.
+#
+# Seed data only: schema.sql in the fixture directory creates two example companies (Acme, Globex)
+# and synthetic rows on jobs.example URLs. No production rows, titles, companies or credentials are
+# involved, and a guard step below fails the job if anything production-shaped appears in the files.
+#
+# One thing the diff will show that is not a change: a fresh recording renders each array element in a
+# body on its own indented line, while the committed file carries them compact. That is formatting
+# inside the recorded body strings, and the replay test parses them, so it changes nothing. The
+# semantic diff step separates that churn from a request key that appeared, disappeared or answers
+# differently, so a reviewer does not have to read 20KB of JSON to find the two lines that matter.
+#
+# Deliberately workflow_dispatch only. It is not on push or pull_request, so it adds nothing to the
+# CI gate; the main suite keeps replaying the committed fixture.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FIXTURE_DIR: src/lib/jobs/__tests__/fixtures/postgrest-source-visibility
+  SUITE: src/lib/jobs/__tests__/sourceVisibility.postgrest.test.ts
+  POSTGREST_URL: http://127.0.0.1:54330
+  POSTGREST_VERSION: v16.6
+  POSTGREST_SHA256: 335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1
+
+jobs:
+  record:
+    name: Re-record source visibility fixture (Postgres 17 + PostgREST 16.6, seed data only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: postgres
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Guard - the fixture carries seed data only
+        run: |
+          set -euo pipefail
+          # Fail loudly if anything production-shaped has been pasted into the fixture inputs.
+          if grep -nEi 'careermonke\.com|\.supabase\.co|supabase\.in|service_role_key|eyJhbGciOi' \
+              "$FIXTURE_DIR/schema.sql" "$FIXTURE_DIR/postgrest.conf"; then
+            echo "::error::fixture inputs contain something that looks like production data or a real key"
+            exit 1
+          fi
+          echo "fixture inputs are seed data only"
+
+      - name: Load the fixture schema and its seeded rows
+        run: |
+          set -euo pipefail
+          psql "postgres://postgres@127.0.0.1:54329/postgres" \
+            -v ON_ERROR_STOP=1 \
+            -f "$FIXTURE_DIR/schema.sql"
+          psql "postgres://postgres@127.0.0.1:54329/postgres" -Atc \
+            "select 'companies=' || (select count(*) from public.companies) || ' jobs=' || (select count(*) from public.jobs)"
+
+      - name: Install PostgREST 16.6 (pinned, checksum verified)
+        run: |
+          set -euo pipefail
+          asset="postgrest-${POSTGREST_VERSION}-linux-static-x86-64.tar.xz"
+          url="https://github.com/PostgREST/postgrest/releases/download/${POSTGREST_VERSION}/${asset}"
+          curl -fsSL -o /tmp/postgrest.tar.xz "$url"
+          echo "${POSTGREST_SHA256}  /tmp/postgrest.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/postgrest"
+          tar -xJf /tmp/postgrest.tar.xz -C "$RUNNER_TEMP/postgrest"
+          "$RUNNER_TEMP/postgrest/postgrest" --version
+          echo "$RUNNER_TEMP/postgrest" >> "$GITHUB_PATH"
+
+      - name: Start PostgREST against the fixture database
+        run: |
+          set -euo pipefail
+          postgrest "$FIXTURE_DIR/postgrest.conf" > /tmp/postgrest.log 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl -fsS "$POSTGREST_URL/" > /dev/null 2>&1; then
+              echo "PostgREST is answering on $POSTGREST_URL"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::PostgREST did not become ready in 30s"
+          cat /tmp/postgrest.log
+          exit 1
+
+      - name: Re-record the fixture (RECORD=1)
+        env:
+          RECORD: '1'
+        run: npx vitest run "$SUITE"
+
+      - name: Live run against the local stack (no recording, requests still go to PostgREST)
+        run: npx vitest run "$SUITE"
+
+      - name: Replay run (exactly what CI does)
+        env:
+          POSTGREST_URL: ''
+        run: npx vitest run "$SUITE"
+
+      - name: Fixture diff, for review
+        run: |
+          set -euo pipefail
+          {
+            echo "## Recorded fixture diff"
+            echo
+            if git diff --quiet -- "$FIXTURE_DIR/recorded.json"; then
+              echo "No change: the committed recording already matches what this stack returns."
+            else
+              echo '```diff'
+              git diff -- "$FIXTURE_DIR/recorded.json"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          git diff -- "$FIXTURE_DIR/recorded.json" > /tmp/fixture.diff || true
+          wc -l /tmp/fixture.diff
+
+      - name: Semantic diff (formatting churn separated from the real change)
+        run: |
+          set -o pipefail
+          {
+            echo "### Semantic diff"
+            echo '```'
+            python3 scripts/compare-recorded-fixture.py
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the recorded fixture and its diff
+        uses: actions/upload-artifact@v4
+        with:
+          name: postgrest-source-visibility-recording
+          path: |
+            src/lib/jobs/__tests__/fixtures/postgrest-source-visibility/recorded.json
+            /tmp/fixture.diff
+            /tmp/postgrest.log
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Stop PostgREST
+        if: always()
+        run: |
+          if pkill -f 'postgrest .*postgrest.conf'; then
+            echo "PostgREST stopped"
+          else
+            echo "no PostgREST process was running"
+          fi
