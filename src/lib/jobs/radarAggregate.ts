@@ -288,3 +288,6 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
     return payload;
 }
 
+
+// 668 offset pages for 667k active jobs, and every page after the first makes Postgres skip
+// everything before it: the reason a rebuild cannot finish inside the route 12s budget.
