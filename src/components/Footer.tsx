@@ -208,11 +208,8 @@ export default function Footer({ isGuide = false }: FooterProps) {
               Platform
             </h3>
             <ul className="space-y-0">
-              <li>
-                <Link href="/tracker" prefetch={false} className={publicFooterLinkClass}>
-                  Applications Tracker
-                </Link>
-              </li>
+              {/* Same rule as /radar above: /tracker is a protected route, so a signed-out reader sent there
+                  bounces to login. Signed-in readers reach the tracker from the app rail. */}
               <li>
                 <Link href="/pricing" prefetch={false} className={publicFooterLinkClass}>
                   Pricing & Plans

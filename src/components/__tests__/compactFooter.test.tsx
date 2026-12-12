@@ -22,7 +22,6 @@ describe('public footer', () => {
       ['Live Job Search', '/jobs'],
       ['Worldwide Remote', '/worldwide'],
       ['Remote Guides', '/remote'],
-      ['Applications Tracker', '/tracker'],
       ['Pricing & Plans', '/pricing'],
       ['Log In', '/login'],
       ['Get Started', '/signup'],
@@ -37,6 +36,7 @@ describe('public footer', () => {
     // /radar is a protected route: a signed-out reader sent there bounces to login, so the public footer
     // does not offer it (signed-in readers reach it from the app rail).
     expect(screen.queryByRole('link', { name: '3D Job Radar' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Applications Tracker' })).toBeNull();
   });
 
   it('reserves the measured cookie notice height at the bottom', () => {

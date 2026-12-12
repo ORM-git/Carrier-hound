@@ -55,7 +55,8 @@ const BASELINE_FOOTER_HREFS: Record<string, number> = {
   // The public footer no longer offers /radar (a guest bounces off it to login), so 1 -> 0 (audit group 5).
   "/radar": 0,
   "/remote": 1,
-  "/tracker": 1,
+  // /tracker is a protected route too, so it left the public footer with /radar: 1 -> 0 (audit group 5).
+  "/tracker": 0,
   "/signup": 1,
   "/privacy": 1,
 };
