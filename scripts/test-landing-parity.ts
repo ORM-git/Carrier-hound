@@ -102,7 +102,12 @@ async function runParityTests() {
   console.log("\nTest 8: sticky View Jobs bar + deck click + previous photo sizing (owner 12-04)...");
   assert.ok(page.includes('className="sb"'), "sticky bar markup present");
   assert.ok(page.includes('aria-label="View jobs"'), "sticky bar aria label");
-  assert.ok(page.includes("/careermonke-logo-final.png"), "sticky bar logo asset");
+  // The mark itself is unchanged; only the file format moved (PNG -> WebP). Accept
+  // either format so the guard pins the asset, not the encoding.
+  assert.ok(
+    page.includes("/careermonke-logo-final.webp") || page.includes("/careermonke-logo-final.png"),
+    "sticky bar logo asset",
+  );
   assert.ok(css.includes(".cmv2 .sb{"), "sticky bar CSS present");
   assert.ok(css.includes(".cmv2 .sb.on{"), "sticky bar shown state CSS");
   assert.ok(css.includes(".cmv2 .jobs{cursor:pointer}"), "deck click cursor");
