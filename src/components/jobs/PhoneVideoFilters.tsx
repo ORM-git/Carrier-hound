@@ -105,7 +105,10 @@ export default function PhoneVideoFilters({
   // Owner flag (default off): when off the list params are never sent, so their controls are not shown.
   const listsEnabled = savedFeedConstraintsEnforced();
   const [draft, setDraft] = useState<JobFilterValues>(filters);
-  const [expanded, setExpanded] = useState<Group | null>(null);
+  // Every group starts open (owner, 12 Dec: the lists must not be closed at all). This sheet is what a phone
+  // reader without saved preferences gets from the filter button, so it carries the same requirement as
+  // PreferencesSheet: nothing behind a tap, and the collapse control still folds a group away.
+  const [collapsed, setCollapsed] = useState<ReadonlySet<Group>>(() => new Set<Group>());
   const [picker, setPicker] = useState<Picker | null>(null);
   const [query, setQuery] = useState("");
   const panel = useRef<HTMLDivElement>(null),
@@ -123,7 +126,7 @@ export default function PhoneVideoFilters({
       excludedCompanies: filters.excludedCompanies ?? [],
       hidden: false,
     });
-    setExpanded(null);
+    setCollapsed(new Set<Group>());
     setPicker(null);
     setQuery("");
     panel.current?.querySelector<HTMLButtonElement>("button")?.focus();
@@ -487,27 +490,32 @@ export default function PhoneVideoFilters({
                   <h3>
                     <button
                       type="button"
-                      aria-expanded={expanded === id}
+                      aria-expanded={!collapsed.has(id)}
                       aria-controls={`phone-filter-${id}`}
                       onClick={() => {
-                        setExpanded(expanded === id ? null : id);
+                        setCollapsed((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(id)) next.delete(id);
+                          else next.add(id);
+                          return next;
+                        });
                         panel.current?.querySelector(".cm-vf-scroll")?.scrollTo?.({ top: 0 });
                       }}
                     >
                       <span>
                         {title}
-                        {expanded !== id && <small>{summary}</small>}
+                        {collapsed.has(id) && <small>{summary}</small>}
                       </span>
-                      <ChevronDown size={15} className={expanded === id ? "cm-vf-rotated" : ""} />
+                      <ChevronDown size={15} className={collapsed.has(id) ? "" : "cm-vf-rotated"} />
                     </button>
                   </h3>
                   <div
                     className="cm-vf-expand"
                     id={`phone-filter-${id}`}
-                    data-expanded={expanded === id}
-                    aria-hidden={expanded !== id}
+                    data-expanded={!collapsed.has(id)}
+                    aria-hidden={collapsed.has(id)}
                     ref={(e) => {
-                      if (e) e.inert = expanded !== id;
+                      if (e) e.inert = collapsed.has(id);
                     }}
                   >
                     <div>
