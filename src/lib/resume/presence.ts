@@ -1,0 +1,61 @@
+/**
+ * src/lib/resume/presence.ts
+ *
+ * Browser read of the two resume doors. The rule itself lives in presenceRules.ts, which the server onboarding
+ * check also uses; this module only fetches the rows. The onboarding tables grant SELECT on the owner's own row
+ * (20261118, 20261119), so this runs on the user's client like the other profile reads. Every failure reads as
+ * "nothing there", never as an error the page shows.
+ */
+
+import { createClient } from "@/lib/supabase/client";
+import {
+  NO_ONBOARDING_RESUME,
+  presenceFromRows,
+  type OnboardingResumePresence,
+} from "@/lib/resume/presenceRules";
+
+export { NO_ONBOARDING_RESUME, presenceFromRows, resumeStateFrom } from "@/lib/resume/presenceRules";
+export type { OnboardingResumePresence, ResumePresenceState } from "@/lib/resume/presenceRules";
+
+/**
+ * Reads the onboarding store for the signed-in user (or `userId`). Never throws; a missing table, a policy
+ * denial or a timeout all read as "no onboarding resume", which is the same answer this had before the two
+ * doors were joined.
+ */
+export async function fetchOnboardingResumePresence(
+  userId?: string,
+  clientOverride?: any
+): Promise<OnboardingResumePresence> {
+  try {
+    const supabase = clientOverride || createClient();
+    let resolvedUserId = userId;
+    if (!resolvedUserId) {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      resolvedUserId = session?.user?.id;
+    }
+    if (!resolvedUserId) return NO_ONBOARDING_RESUME;
+
+    const [uploadRes, profileRes] = await Promise.all([
+      supabase
+        .from("onboarding_resume_uploads")
+        .select("storage_path")
+        .eq("user_id", resolvedUserId)
+        .maybeSingle(),
+      supabase
+        .from("onboarding_resume_profiles")
+        .select("parse_status, source_storage_path")
+        .eq("user_id", resolvedUserId)
+        .maybeSingle(),
+    ]);
+
+    return presenceFromRows(
+      uploadRes?.error ? null : uploadRes?.data,
+      !uploadRes?.error,
+      profileRes?.error ? null : profileRes?.data
+    );
+  } catch {
+    return NO_ONBOARDING_RESUME;
+  }
+}

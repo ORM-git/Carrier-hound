@@ -12,6 +12,7 @@ import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
 import { createClient } from "@/lib/supabase/client";
 import { getCandidateProfile } from "@/lib/resume/storage";
+import { fetchOnboardingResumePresence, resumeStateFrom } from "@/lib/resume/presence";
 import { CandidateProfile } from "@/lib/resume/types";
 import { UserPreferences } from "@/lib/auth/types";
 import { TrackedApplication } from "@/lib/tracker/types";
@@ -936,7 +937,17 @@ function JobsPageInner() {
         setAccessContextReady(true);
         setCandidate(cp && cp.confirmedAt ? cp : null);
         setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
-        if (u) setPreferences(prefs);
+        if (u) {
+          setPreferences(prefs);
+          // The other door: a resume uploaded at onboarding Step 2 ranks the feed but leaves no
+          // candidate_profiles row, so the detail used to tell that user they had no resume. Read beside the
+          // rest of the context, never in front of the feed gate: the state above is already drawn.
+          fetchOnboardingResumePresence(u.id)
+            .then((presence) => {
+              if (!cancelled) setResumeState(resumeStateFrom(Boolean(cp?.confirmedAt), presence));
+            })
+            .catch(() => {});
+        }
 
         const proRes = await proRead;
         if (cancelled) return;
@@ -998,13 +1009,15 @@ function JobsPageInner() {
 
     const handleProfileUpdate = () => {
       handlePreferencesUpdate();
-      getCandidateProfile().then((cp) => {
+      getCandidateProfile().then(async (cp) => {
         if (cp && cp.confirmedAt) {
           setCandidate(cp);
         } else {
           setCandidate(null);
         }
-        setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
+        const presence = await fetchOnboardingResumePresence().catch(() => null);
+        if (cancelled) return;
+        setResumeState(resumeStateFrom(Boolean(cp && cp.confirmedAt), presence));
       });
     };
 
