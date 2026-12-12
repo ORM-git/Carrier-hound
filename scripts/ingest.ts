@@ -220,8 +220,16 @@ export const DEFAULT_SOURCE_TIMEOUT_MS =
   CLI_SOURCE_TIMEOUT_MS ?? timeoutFromEnvOrDefault('INGEST_SOURCE_TIMEOUT_MS', 60_000); // default 60s
 export const LARGE_BOARD_TIMEOUT_MS = timeoutFromEnvOrDefault('INGEST_LARGE_BOARD_TIMEOUT_MS', 180_000); // 180s (3m)
 
-// Comprehensive list of high-volume / enterprise boards needing extended fetch timeouts
+// Boards needing the extended fetch timeout. MAINTAINED BY HAND: a board belongs here when its
+// provider-reported total cannot be paged inside the default budget at the polite 1 req/s pacing -
+// roughly 4,000 postings or more. Add the lowercase target, id fragment or name fragment; the match
+// below lowercases all three and accepts a substring. When a board crosses that size and is missing
+// here, the adapter stops at whatever the wall clock allowed and certifies nothing, which is silent.
 export const LARGE_BOARD_IDENTIFIERS = new Set([
+  // smartrecruiters: measured live 12 Dec 2026 - AECOM2 totalFound 5,945, AccorHotel 5,584. These two
+  // are the only configured smartrecruiters boards above 4,000 today (all 217 were queried).
+  'aecom',
+  'accorhotel',
   'doordash',
   'doordashusa',
   'doordashaustralia',
