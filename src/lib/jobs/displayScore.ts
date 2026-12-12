@@ -1,4 +1,4 @@
-import { hasOnboardingAnswers, hasResumeSignals, scoreJobRecommendation, type OnboardingAnswers } from "./recommendations";
+import { hasOnboardingAnswers, hasResumeSignals, scoreJobRecommendation, NO_FIT_GENERIC_FACTOR, type OnboardingAnswers } from "./recommendations";
 import { normalizeUserCountries } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
@@ -107,9 +107,14 @@ export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | nu
   const scored = scoreJobRecommendation(input, answers, now, "display");
   const b = scored.breakdown;
   const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
+  // The ring damps the generic parts when nothing about the role, resume or preferred skills matched (see
+  // NO_FIT_GENERIC_FACTOR), so the tiles have to show the damped points. Tiles that ignored it would read 0/60/50/50/50
+  // next to a ring of 21%, which is the same disagreement as the old floor.
+  const fitPoints = (b.roleScore ?? 0) + ((b as any).resumeScore ?? 0) + ((b as any).preferredSkillsScore ?? 0);
+  const damp = fitPoints > 0 ? 1 : NO_FIT_GENERIC_FACTOR;
   return {
-    role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct(b.locationScore, BREAKDOWN_MAX.location), level: pct(b.experienceScore, BREAKDOWN_MAX.level),
-    jobType: pct(b.jobTypeScore, BREAKDOWN_MAX.jobType), recency: pct(b.recencyScore, BREAKDOWN_MAX.recency),
+    role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct((b.locationScore ?? 0) * damp, BREAKDOWN_MAX.location), level: pct((b.experienceScore ?? 0) * damp, BREAKDOWN_MAX.level),
+    jobType: pct((b.jobTypeScore ?? 0) * damp, BREAKDOWN_MAX.jobType), recency: pct((b.recencyScore ?? 0) * damp, BREAKDOWN_MAX.recency),
     reasons: scored.reasons,
   };
 }
