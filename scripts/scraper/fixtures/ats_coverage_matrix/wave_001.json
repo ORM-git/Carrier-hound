@@ -1,0 +1,112 @@
+{
+  "contract_version": "verified-board-pipeline-v1",
+  "kind": "verified_board_proposal_wave",
+  "wave": 1,
+  "cap": 200,
+  "count": 2,
+  "note": "Proposal only: not in the registry, not enabled, not live. Review before any registry change.",
+  "records": [
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Acme Robotics",
+      "source_row": 2,
+      "source_version": "sheet-export-v1",
+      "original_website_url": "https://acme-robotics.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "greenhouse",
+      "token": "acmerobotics",
+      "identifiers": {
+        "token": "acmerobotics"
+      },
+      "board_id": "greenhouse:acmerobotics",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 14,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://boards.greenhouse.io/acmerobotics",
+      "evidence_kind": "fixture",
+      "evidence_hash": "f59dec41fd087c14ddc88eeb6558f04a1016779785d64ab24f7f78573714ed36",
+      "candidates": [
+        {
+          "provider": "greenhouse",
+          "identifiers": {
+            "token": "acmerobotics"
+          },
+          "board_id": "greenhouse:acmerobotics",
+          "board_key": "greenhouse:acmerobotics",
+          "from_field": "known_ats_url",
+          "from_row": 2,
+          "original_url": "https://boards.greenhouse.io/acmerobotics",
+          "normalized_url": "https://boards.greenhouse.io/acmerobotics"
+        }
+      ],
+      "evidence": [
+        {
+          "source_row": 2,
+          "provider": "greenhouse",
+          "token": "acmerobotics",
+          "board_url": "https://boards.greenhouse.io/acmerobotics",
+          "http_status": 200,
+          "sample_job_count": 14,
+          "evidence_kind": "fixture",
+          "note": "synthetic"
+        }
+      ]
+    },
+    {
+      "contract_version": "verified-board-pipeline-v1",
+      "company_name": "Hotel Cloud",
+      "source_row": 9,
+      "source_version": "sheet-export-v1",
+      "original_website_url": "https://hotel-cloud.example",
+      "checked_at": "2026-11-30T00:00:00Z",
+      "provider": "ashby",
+      "token": "hotelcloud",
+      "identifiers": {
+        "token": "hotelcloud"
+      },
+      "board_id": "ashby:hotelcloud",
+      "status": "verified",
+      "reason": null,
+      "sample_job_count": 3,
+      "http_status": 200,
+      "retry": {
+        "retry": false,
+        "cooldown_seconds": null
+      },
+      "board_url": "https://jobs.ashbyhq.com/hotelcloud",
+      "evidence_kind": "fixture",
+      "evidence_hash": "5abfe5201b9a1fc9eb6a9e8aa971dee6ab1288e36177d81c043426bce47382b2",
+      "candidates": [
+        {
+          "provider": "ashby",
+          "identifiers": {
+            "token": "hotelcloud"
+          },
+          "board_id": "ashby:hotelcloud",
+          "board_key": "ashby:hotelcloud",
+          "from_field": "known_ats_url",
+          "from_row": 9,
+          "original_url": "https://jobs.ashbyhq.com/hotelcloud",
+          "normalized_url": "https://jobs.ashbyhq.com/hotelcloud"
+        }
+      ],
+      "evidence": [
+        {
+          "source_row": 9,
+          "provider": "ashby",
+          "token": "hotelcloud",
+          "board_url": "https://jobs.ashbyhq.com/hotelcloud",
+          "http_status": 200,
+          "sample_job_count": 3,
+          "evidence_kind": "fixture",
+          "note": "synthetic"
+        }
+      ]
+    }
+  ]
+}
