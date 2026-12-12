@@ -87,6 +87,36 @@ export function canonicalRoutePath(pathname: string): string {
 }
 
 /** True when this request is the .html alias of a gated route, so it must not take the static passthrough. */
+/**
+ * Sub-paths of /jobs the app actually serves. Empty today: the only /jobs page is the feed itself, so every
+ * /jobs/<something> path is a retired link. Add a name here when a real sub-route is introduced, or the
+ * catch-all in middlewareImpl will redirect it away.
+ */
+export const KNOWN_JOBS_SUBROUTES: readonly string[] = [];
+
+/** True when the first segment under /jobs/ names a route the app serves. */
+export function isKnownJobsSubroute(pathname: string, known: readonly string[] = KNOWN_JOBS_SUBROUTES): boolean {
+  const first = pathname.replace(/^\/jobs\/+/, "").split("/")[0] ?? "";
+  return first.length > 0 && known.includes(first);
+}
+
+/**
+ * Destination for a retired /jobs/<slug> link, or null when the path is the feed or a route the app serves.
+ * Separated from middlewareImpl so the rule can be tested as a decision, including the day the first real
+ * sub-route is added and must be left alone.
+ */
+export function retiredJobsPathRedirect(
+  pathname: string,
+  known: readonly string[] = KNOWN_JOBS_SUBROUTES,
+): "/jobs" | null {
+  if (!pathname.startsWith("/jobs/")) return null;
+  // "/jobs/" is the feed with a trailing slash, not a retired sub-path: scripts/test-early-access.ts pins that a
+  // guest request to it is not redirected, and a redirect here would add a hop to every existing link to the feed.
+  if (pathname.replace(/\/+$/, "") === "/jobs") return null;
+  if (isKnownJobsSubroute(pathname, known)) return null;
+  return "/jobs";
+}
+
 export function isGatedHtmlAlias(pathname: string): boolean {
   const canonical = canonicalRoutePath(pathname);
   if (canonical === pathname) return false;
@@ -588,6 +618,16 @@ async function middlewareImpl(request: NextRequest) {
   // gone. scripts/check-jobs-detail-route.cjs asserts exactly that against a live host.
   if (pathname === "/jobs/detail" || pathname === "/jobs/detail/") {
     return NextResponse.redirect(new URL(`/jobs${search}`, request.url), 301);
+  }
+
+  // 1a''''. Every other retired /jobs/<slug> link: /jobs/:id and /jobs/* were redirect sources in
+  // public/_redirects, and this host ignores that file, so #1833 closed /jobs/detail and left the rest of the
+  // class open. A legacy /jobs/legacy-slug-123 link therefore dead-ends at a 404 - the same failure one path
+  // over. Anything under /jobs/ that is not a route the app serves goes to the feed with its query string.
+  // The interview-pack rule above stays ahead of this one, so /jobs/<slug>/interview-pack still resolves there.
+  const retiredJobsPath = retiredJobsPathRedirect(pathname);
+  if (retiredJobsPath) {
+    return NextResponse.redirect(new URL(`${retiredJobsPath}${search}`, request.url), 301);
   }
 
   // 1b. CSRF same-origin barrier (Backend sheet rank 60): reject mutating
