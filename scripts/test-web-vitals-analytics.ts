@@ -18,6 +18,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import assert from "assert";
+import { flushTrackEvents, resetTrackQueue } from "../src/lib/analytics/trackQueue";
 
 const isNegativeControl = process.argv.includes("--negative-control");
 
@@ -63,9 +64,16 @@ async function runTests() {
       componentContent.includes('"FCP"'),
     "WebVitalsTracker must track LCP, INP, CLS, TTFB, and FCP"
   );
+  // Delivery moved into the track queue (owner, 11 Dec): the tracker hands the payload over and the queue owns the
+  // request, the token and the flush. Asserting the component's source contains "sendBeacon" was checking a comment
+  // string, not behaviour - the runtime check further down is what proves a metric actually leaves.
   assert.ok(
-    componentContent.includes("sendBeacon"),
-    "WebVitalsTracker must use navigator.sendBeacon first-party delivery"
+    componentContent.includes("enqueueTrackEvent"),
+    "WebVitalsTracker must hand the payload to the track queue instead of sending it itself"
+  );
+  assert.ok(
+    !componentContent.includes("navigator.sendBeacon("),
+    "WebVitalsTracker must not send its own beacon request"
   );
   pass("WebVitalsTracker component implements useReportWebVitals and consent-gated first-party delivery");
 
@@ -195,19 +203,42 @@ async function runTests() {
     },
   };
 
+  // Owner, 11 Dec: metrics are queued and leave in ONE request with the page view, instead of one beacon each - five
+  // beacons held every browser connection and starved the feed. This still proves the same property: every metric
+  // reaches /api/track, now in a single body.
+  const trackCalls: Array<{ url: string; body: any }> = [];
+  const originalFetch = globalThis.fetch;
+  (globalThis as any).fetch = async (url: any, init?: any) => {
+    trackCalls.push({ url: String(url), body: init?.body ? JSON.parse(String(init.body)) : null });
+    return new Response(null, { status: 204 });
+  };
+
   const sent = sendWebVitalsPayload(testPayload);
-  assert.strictEqual(sent, true, "sendWebVitalsPayload must successfully dispatch via sendBeacon");
-  assert.strictEqual(beaconCalls.length, 1, "Exactly 1 beacon call must be recorded");
-  assert.strictEqual(beaconCalls[0].url, "/api/track");
+  assert.strictEqual(sent, true, "sendWebVitalsPayload must queue the metric");
+  const secondPayload = { ...testPayload, metric: { ...testPayload.metric, id: "wv-67890", name: "CLS", value: 0.04 } };
+  assert.strictEqual(sendWebVitalsPayload(secondPayload as any), true, "a second metric must queue too");
+  assert.strictEqual(trackCalls.length, 0, "nothing is sent before the queue flushes");
+  flushTrackEvents();
 
-  const serialized = JSON.stringify(testPayload);
-  const parsed = JSON.parse(serialized);
-  assert.strictEqual((parsed as any).userId, undefined, "Payload must not contain userId");
-  assert.strictEqual((parsed as any).email, undefined, "Payload must not contain email");
-  assert.strictEqual((parsed as any).ip, undefined, "Payload must not contain ip");
-  assert.strictEqual(parsed.path.includes("?"), false, "Payload path must not contain query parameters");
+  assert.strictEqual(trackCalls.length, 1, "both metrics must leave in exactly one /api/track request");
+  assert.strictEqual(trackCalls[0].url, "/api/track");
+  const events = Array.isArray(trackCalls[0].body?.events) ? trackCalls[0].body.events : [trackCalls[0].body];
+  assert.strictEqual(events.length, 2, "the single body must carry both metrics");
+  assert.deepStrictEqual(
+    events.map((e: any) => e.metric.name).sort(),
+    ["CLS", "LCP"],
+    "both metrics must reach /api/track"
+  );
+  for (const event of events) {
+    assert.strictEqual(event.userId, undefined, "Payload must not contain userId");
+    assert.strictEqual(event.email, undefined, "Payload must not contain email");
+    assert.strictEqual(event.ip, undefined, "Payload must not contain ip");
+    assert.strictEqual(event.path.includes("?"), false, "Payload path must not contain query parameters");
+  }
+  (globalThis as any).fetch = originalFetch;
+  resetTrackQueue();
 
-  pass("Consent check correctly gates tracking; payload contains zero PII and zero query strings");
+  pass("Consent check correctly gates tracking; both metrics reach /api/track in one body, zero PII, zero query strings");
 
   // ---------------------------------------------------------------------------
   // 4. /api/track Validation & Bad Payload Handling (204 No Content)
