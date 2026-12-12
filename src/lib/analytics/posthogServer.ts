@@ -24,10 +24,16 @@
  *
  * Contract
  * --------
- * Best effort and never blocking: one short-timeout POST, every failure swallowed, the caller's response is
- * unchanged either way. Exactly once per order comes from the caller (the fulfilment RPC's already_paid /
- * already_processed paths return before calling this) with `$insert_id` as a second line of defence against
- * a provider retry landing twice.
+ * Best effort and never blocking: one short-timeout POST, the caller's response is unchanged whatever happens.
+ * Exactly once per order comes from the caller (the fulfilment RPC's already_paid / already_processed paths
+ * return before calling this) with `$insert_id` as a second line of defence against a provider retry landing
+ * twice.
+ *
+ * A capture that does not reach PostHog is a payment that happened and left no record, so it is not swallowed
+ * silently any more: the attempt returns the reason, and the failure is written through the failed_events
+ * dead-letter path (source `posthog_capture`) where the same replay machinery that recovers webhooks retries
+ * it. Nothing is retried inline here - the webhook has its own budget and a slow PostHog must never delay a
+ * fulfilment.
  */
 
 export type PaymentEventName = "payment_completed" | "payment_failed";
@@ -60,7 +66,36 @@ export interface PaymentEventInput {
   /** Test seam. */
   fetchFn?: typeof fetch;
   now?: () => Date;
+  /** Service-role Supabase client, so a failed capture can be recorded for replay. */
+  supabaseClient?: any;
+  /**
+   * Set false while replaying a recorded failure: the replay loop owns the row's attempt bookkeeping, so a
+   * retry must never write a second row (or bump the first one) for the same payment.
+   */
+  recordFailure?: boolean;
 }
+
+export type PaymentCaptureFailureCode =
+  | "no_distinct_id"
+  | "test_mode"
+  | "no_project_key"
+  | "no_fetch"
+  | "timeout"
+  | "network_error"
+  | "http_error";
+
+/** Outcome of one capture attempt. `reason` is one line, safe for logs and for a failed_events row. */
+export interface PaymentCaptureResult {
+  ok: boolean;
+  code?: PaymentCaptureFailureCode;
+  reason?: string;
+  status?: number;
+  /** failed_events row id when the failure was recorded for the replay path. */
+  failedEventId?: string;
+}
+
+/** failed_events source for a billing event PostHog never accepted. Replayed by replayFailedEvents. */
+export const POSTHOG_CAPTURE_SOURCE = "posthog_capture";
 
 const CAPTURE_TIMEOUT_MS = 3000;
 const DEFAULT_HOST = "https://us.i.posthog.com";
@@ -128,38 +163,120 @@ export function buildPaymentEventPayload(input: PaymentEventInput, apiKey: strin
   };
 }
 
-/**
- * Send one billing event. Returns true only when PostHog accepted it; every other outcome (no key, test
- * mode, no user id, network error, timeout, non-2xx) returns false and changes nothing for the caller.
- */
-export async function capturePaymentEvent(input: PaymentEventInput): Promise<boolean> {
-  try {
-    if (!input.distinctId) return false;
-    // A test-mode order is a checkout rehearsal, not a payment: never counted, never a person property.
-    if (input.mode !== "live") return false;
-    const config = resolvePostHogConfig(input.env);
-    if (!config) return false;
+/** Everything a replay needs to rebuild the exact event that was lost. */
+export function buildCaptureFailurePayload(
+  input: PaymentEventInput,
+  failure: PaymentCaptureResult,
+): Record<string, unknown> {
+  return {
+    event: input.event,
+    distinct_id: input.distinctId || null,
+    plan: input.plan || null,
+    kind: input.kind || null,
+    mode: input.mode,
+    amount_paise: typeof input.amountPaise === "number" && Number.isFinite(input.amountPaise) ? input.amountPaise : null,
+    currency: input.currency || null,
+    transaction_key: input.transactionKey || null,
+    reason: input.reason || null,
+    person_properties: input.personProperties || null,
+    error_code: failure.code || null,
+    error_detail: failure.reason || null,
+  };
+}
 
-    const body = JSON.stringify(buildPaymentEventPayload(input, config.key));
-    const fetchFn = input.fetchFn || (typeof fetch === "function" ? fetch : null);
-    if (!fetchFn) return false;
-
-    const init: RequestInit = {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body,
-    };
-    try {
-      if (typeof AbortSignal !== "undefined" && typeof (AbortSignal as any).timeout === "function") {
-        init.signal = (AbortSignal as any).timeout(CAPTURE_TIMEOUT_MS);
-      }
-    } catch {
-      // no timeout support in this runtime; the request still goes out
-    }
-
-    const res = await fetchFn(`${config.host}/capture/`, init);
-    return Boolean(res && (res as Response).ok);
-  } catch {
-    return false;
+/** One POST. Never throws: every outcome comes back as a result the caller can log. */
+async function sendPaymentEvent(input: PaymentEventInput): Promise<PaymentCaptureResult> {
+  if (!input.distinctId) {
+    return { ok: false, code: "no_distinct_id", reason: "the order carries no Supabase user id" };
   }
+  // A test-mode order is a checkout rehearsal, not a payment: never counted, never a person property.
+  if (input.mode !== "live") {
+    return { ok: false, code: "test_mode", reason: "test-mode order, not a live payment" };
+  }
+  const config = resolvePostHogConfig(input.env);
+  if (!config) {
+    return { ok: false, code: "no_project_key", reason: "NEXT_PUBLIC_POSTHOG_KEY is not configured" };
+  }
+  const fetchFn = input.fetchFn || (typeof fetch === "function" ? fetch : null);
+  if (!fetchFn) {
+    return { ok: false, code: "no_fetch", reason: "no fetch implementation in this runtime" };
+  }
+
+  const body = JSON.stringify(buildPaymentEventPayload(input, config.key));
+  const init: RequestInit = {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+  };
+  try {
+    if (typeof AbortSignal !== "undefined" && typeof (AbortSignal as any).timeout === "function") {
+      init.signal = (AbortSignal as any).timeout(CAPTURE_TIMEOUT_MS);
+    }
+  } catch {
+    // no timeout support in this runtime; the request still goes out
+  }
+
+  try {
+    const res = await fetchFn(`${config.host}/capture/`, init);
+    if (res && (res as Response).ok) return { ok: true };
+    const status = res ? (res as Response).status : undefined;
+    return {
+      ok: false,
+      code: "http_error",
+      status,
+      reason: `PostHog rejected the capture with HTTP ${status ?? "unknown"}`,
+    };
+  } catch (err: any) {
+    const name = String(err?.name || "");
+    if (name === "TimeoutError" || name === "AbortError") {
+      return { ok: false, code: "timeout", reason: `PostHog did not answer within ${CAPTURE_TIMEOUT_MS}ms` };
+    }
+    return {
+      ok: false,
+      code: "network_error",
+      reason: err?.message ? String(err.message) : "network error reaching PostHog",
+    };
+  }
+}
+
+/**
+ * Record a lost billing fact through the failed_events dead-letter path so replayFailedEvents can recover it.
+ * Imported dynamically: failedEvents imports this module for the replay handler, and a static import here
+ * would close the cycle at module load.
+ */
+async function recordCaptureFailure(
+  input: PaymentEventInput,
+  failure: PaymentCaptureResult,
+): Promise<string | undefined> {
+  try {
+    const { recordFailedEvent } = await import("@/lib/events/failedEvents");
+    const res = await recordFailedEvent({
+      source: POSTHOG_CAPTURE_SOURCE,
+      eventId: `${input.event}:${input.transactionKey || "unknown"}`,
+      payload: buildCaptureFailurePayload(input, failure),
+      error: `${failure.code || "capture_failed"}: ${failure.reason || "PostHog did not accept the event"}`,
+      supabaseClient: input.supabaseClient,
+      cfEnv: input.env ?? undefined,
+    });
+    return res?.ok ? res.id : undefined;
+  } catch {
+    // Recording the failure must never break the payment response either.
+    return undefined;
+  }
+}
+
+/**
+ * Send one billing event. Returns `ok: true` only when PostHog accepted it. Every other outcome (no user id,
+ * test mode, no key, network error, timeout, non-2xx) comes back with a code and a reason, and - unless this
+ * is a replay or a test-mode rehearsal - is recorded for replay so the payment does not vanish from the
+ * funnel.
+ */
+export async function capturePaymentEvent(input: PaymentEventInput): Promise<PaymentCaptureResult> {
+  const result = await sendPaymentEvent(input);
+  if (result.ok) return result;
+  // A rehearsal is not a payment fact: nothing was lost, so there is nothing to recover.
+  if (result.code === "test_mode") return result;
+  if (input.recordFailure === false) return result;
+  const failedEventId = await recordCaptureFailure(input, result);
+  return failedEventId ? { ...result, failedEventId } : result;
 }

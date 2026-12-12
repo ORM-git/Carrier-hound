@@ -25,6 +25,43 @@ function okFetch() {
   return vi.fn(async () => ({ ok: true, status: 200 }) as unknown as Response);
 }
 
+/**
+ * Minimal Supabase stand-in for the failed_events dead-letter path: enough of the query builder for
+ * recordFailedEvent (select -> eq -> maybeSingle, then insert -> select -> maybeSingle). Rows stay plain
+ * objects so a test can assert exactly what was written for replay.
+ */
+function fakeSupabase() {
+  const rows: any[] = [];
+  const client: any = {
+    from(table: string) {
+      if (table !== "failed_events") throw new Error(`unexpected table: ${table}`);
+      const filters: Record<string, any> = {};
+      const builder: any = {
+        select: () => builder,
+        eq: (key: string, value: any) => {
+          filters[key] = value;
+          return builder;
+        },
+        maybeSingle: async () => ({
+          data: rows.find((row) => Object.entries(filters).every(([k, v]) => row[k] === v)) ?? null,
+          error: null,
+        }),
+        insert: (row: any) => {
+          const stored = { ...row, id: `fe-${rows.length + 1}` };
+          rows.push(stored);
+          const inserted: any = {
+            select: () => inserted,
+            maybeSingle: async () => ({ data: { id: stored.id }, error: null }),
+          };
+          return inserted;
+        },
+      };
+      return builder;
+    },
+  };
+  return { client, rows };
+}
+
 describe("buildPaymentEventPayload", () => {
   it("pins the payment_completed shape, with person properties and a dedupe insert id", () => {
     const payload = buildPaymentEventPayload(BASE, "phc_test_key");
@@ -122,11 +159,13 @@ describe("capturePaymentEvent", () => {
     else process.env.NEXT_PUBLIC_POSTHOG_KEY = savedKey;
     if (savedHost === undefined) delete process.env.NEXT_PUBLIC_POSTHOG_HOST;
     else process.env.NEXT_PUBLIC_POSTHOG_HOST = savedHost;
+    vi.unstubAllGlobals();
   });
 
   it("posts the event to /capture/ on the configured host", async () => {
     const fetchFn = okFetch();
-    await expect(capturePaymentEvent({ ...BASE, env: ENV, fetchFn })).resolves.toBe(true);
+    const result = await capturePaymentEvent({ ...BASE, env: ENV, fetchFn });
+    expect(result.ok).toBe(true);
     expect(fetchFn).toHaveBeenCalledTimes(1);
     const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe("https://us.i.posthog.com/capture/");
@@ -138,33 +177,102 @@ describe("capturePaymentEvent", () => {
     expect(body.properties.$set.is_paid).toBe(true);
   });
 
-  it("does nothing in test mode - a rehearsal is not a payment", async () => {
+  it("does nothing in test mode - a rehearsal is not a payment, so nothing is recorded", async () => {
     const fetchFn = okFetch();
-    await expect(capturePaymentEvent({ ...BASE, mode: "test", env: ENV, fetchFn })).resolves.toBe(false);
+    const { client, rows } = fakeSupabase();
+    const result = await capturePaymentEvent({ ...BASE, mode: "test", env: ENV, fetchFn, supabaseClient: client });
+    expect(result).toMatchObject({ ok: false, code: "test_mode" });
     expect(fetchFn).not.toHaveBeenCalled();
+    expect(rows).toHaveLength(0);
   });
 
   it("does nothing without a user id", async () => {
     const fetchFn = okFetch();
-    await expect(capturePaymentEvent({ ...BASE, distinctId: null, env: ENV, fetchFn })).resolves.toBe(false);
+    const result = await capturePaymentEvent({ ...BASE, distinctId: null, env: ENV, fetchFn, recordFailure: false });
+    expect(result).toMatchObject({ ok: false, code: "no_distinct_id" });
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it("does nothing when the project key is not configured", async () => {
     const fetchFn = okFetch();
-    await expect(capturePaymentEvent({ ...BASE, env: {}, fetchFn })).resolves.toBe(false);
+    const result = await capturePaymentEvent({ ...BASE, env: {}, fetchFn, recordFailure: false });
+    expect(result).toMatchObject({ ok: false, code: "no_project_key" });
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
-  it("swallows a network failure instead of breaking the payment response", async () => {
+  it("returns the failure instead of breaking the payment response on a network error", async () => {
     const fetchFn = vi.fn(async () => {
       throw new Error("socket hang up");
     }) as unknown as typeof fetch;
-    await expect(capturePaymentEvent({ ...BASE, env: ENV, fetchFn })).resolves.toBe(false);
+    const result = await capturePaymentEvent({ ...BASE, env: ENV, fetchFn, recordFailure: false });
+    expect(result).toMatchObject({ ok: false, code: "network_error", reason: "socket hang up" });
   });
 
-  it("reports false on a non-2xx response", async () => {
+  it("reports the HTTP status when PostHog rejects the capture", async () => {
     const fetchFn = vi.fn(async () => ({ ok: false, status: 401 }) as unknown as Response);
-    await expect(capturePaymentEvent({ ...BASE, env: ENV, fetchFn })).resolves.toBe(false);
+    const result = await capturePaymentEvent({ ...BASE, env: ENV, fetchFn, recordFailure: false });
+    expect(result).toMatchObject({ ok: false, code: "http_error", status: 401 });
+  });
+
+  describe("a payment PostHog never accepted", () => {
+    it("is recorded through failed_events so the replay path can recover it", async () => {
+      const fetchFn = vi.fn(async () => ({ ok: false, status: 500 }) as unknown as Response);
+      const { client, rows } = fakeSupabase();
+
+      const result = await capturePaymentEvent({ ...BASE, env: ENV, fetchFn, supabaseClient: client });
+
+      expect(result.ok).toBe(false);
+      expect(result.failedEventId).toBe("fe-1");
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        source: "posthog_capture",
+        event_id: "payment_completed:order_RZP123",
+        status: "pending",
+        attempts: 1,
+      });
+      expect(rows[0].payload).toMatchObject({
+        event: "payment_completed",
+        distinct_id: BASE.distinctId,
+        plan: "pro_monthly",
+        kind: "plan",
+        mode: "live",
+        amount_paise: 79900,
+        currency: "inr",
+        transaction_key: "order_RZP123",
+        error_code: "http_error",
+      });
+      expect(String(rows[0].error)).toContain("http_error");
+    });
+
+    it("records a timeout the same way", async () => {
+      const timeoutErr = Object.assign(new Error("The operation timed out."), { name: "TimeoutError" });
+      const fetchFn = vi.fn(async () => {
+        throw timeoutErr;
+      }) as unknown as typeof fetch;
+      const { client, rows } = fakeSupabase();
+
+      const result = await capturePaymentEvent({ ...BASE, env: ENV, fetchFn, supabaseClient: client });
+
+      expect(result).toMatchObject({ ok: false, code: "timeout" });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].payload.error_code).toBe("timeout");
+    });
+
+    it("does not write a second row while replaying one", async () => {
+      const fetchFn = vi.fn(async () => ({ ok: false, status: 500 }) as unknown as Response);
+      const { client, rows } = fakeSupabase();
+
+      const result = await capturePaymentEvent({
+        ...BASE,
+        env: ENV,
+        fetchFn,
+        supabaseClient: client,
+        recordFailure: false,
+      });
+
+      expect(result.ok).toBe(false);
+      expect(result.failedEventId).toBeUndefined();
+      expect(rows).toHaveLength(0);
+    });
   });
 });
