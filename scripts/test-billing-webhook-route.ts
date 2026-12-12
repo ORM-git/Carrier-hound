@@ -61,6 +61,7 @@ interface MockDbState {
   failedEvents: Array<any>;
   bannedUsers?: Set<string>;
   rpcFulfilCalls: Array<{ orderId: string; userId: string; expectedMode: string }>;
+  rpcLifecycleCalls?: Array<{ subId: string; eventType?: string }>;
   rpcRenewalCalls?: Array<{
     subId: string;
     paymentId?: string | null;
@@ -75,6 +76,7 @@ interface MockDbState {
     webhookEventsInsert?: Error;
   };
   customRpcHandler?: (fnName: string, args: any) => Promise<any> | any;
+  beforeRpc?: (fnName: string, args: any) => Promise<void> | void;
 }
 
 function computeHmacSignature(rawBytes: Uint8Array | string, secret: string): string {
@@ -90,6 +92,7 @@ function createMockSupabase(db: MockDbState) {
       let filterUserId: string | null = null;
       let filterOrExpr: string | null = null;
       let updatePayloadData: any = null;
+      let deleteRequested = false;
 
       const queryObj: any = {
         select: () => queryObj,
@@ -110,7 +113,15 @@ function createMockSupabase(db: MockDbState) {
           updatePayloadData = data;
           return queryObj;
         },
+        delete: () => {
+          deleteRequested = true;
+          return queryObj;
+        },
         then: (resolve: any, reject: any) => {
+          if (deleteRequested) {
+            if (table === "webhook_events" && filterEventId) db.webhookEvents.delete(filterEventId);
+            return resolve({ data: null, error: null });
+          }
           if (table === "subscriptions" && updatePayloadData) {
             if (db.errors?.subscriptionsUpdate) {
               return resolve({ data: null, error: db.errors.subscriptionsUpdate });
@@ -191,27 +202,48 @@ function createMockSupabase(db: MockDbState) {
           }
           return { data: null, error: null };
         },
-        insert: async (row: any) => {
+        insert: (row: any, options?: { ignoreDuplicates?: boolean }) => {
+          // PostgREST: ignoreDuplicates sends `ON CONFLICT DO NOTHING`, and with .select() only the
+          // rows actually inserted come back. That empty result is what marks a duplicate claim.
+          let result: { data: any[] | null; error: any };
           if (table === "webhook_events") {
             if (db.errors?.webhookEventsInsert) {
-              return { error: db.errors.webhookEventsInsert };
+              result = { data: null, error: db.errors.webhookEventsInsert };
+            } else if (db.webhookEvents.has(row.event_id)) {
+              result = options?.ignoreDuplicates
+                ? { data: [], error: null }
+                : {
+                    data: null,
+                    error: {
+                      code: "23505",
+                      message: `duplicate key value violates unique constraint "webhook_events_pkey"`,
+                    },
+                  };
+            } else {
+              db.webhookEvents.add(row.event_id);
+              result = { data: [{ event_id: row.event_id }], error: null };
             }
-            if (db.webhookEvents.has(row.event_id)) {
-              return {
-                error: {
-                  code: "23505",
-                  message: `duplicate key value violates unique constraint "webhook_events_pkey"`,
-                },
-              };
-            }
-            db.webhookEvents.add(row.event_id);
-            return { error: null };
-          }
-          if (table === "failed_events") {
+          } else if (table === "failed_events") {
             db.failedEvents.push(row);
-            return { error: null };
+            result = { data: [{ ...row }], error: null };
+          } else {
+            result = { data: null, error: null };
           }
-          return { error: null };
+          const builder: any = {
+            maybeSingle: () =>
+              Promise.resolve({
+                data: Array.isArray(result.data) && result.data.length > 0 ? result.data[0] : null,
+                error: result.error,
+              }),
+            single: () =>
+              Promise.resolve({
+                data: Array.isArray(result.data) && result.data.length > 0 ? result.data[0] : null,
+                error: result.error,
+              }),
+            then: (resolve: any, reject: any) => Promise.resolve(result).then(resolve, reject),
+          };
+          builder.select = () => builder;
+          return builder;
         },
         upsert: async (row: any) => {
           if (table === "webhook_events") {
@@ -232,6 +264,7 @@ function createMockSupabase(db: MockDbState) {
       return queryObj;
     },
     rpc: async (fnName: string, args: any) => {
+      if (db.beforeRpc) await db.beforeRpc(fnName, args);
       if (db.customRpcHandler) {
         return db.customRpcHandler(fnName, args);
       }
@@ -449,6 +482,8 @@ function createMockSupabase(db: MockDbState) {
 
       if (fnName === "handle_subscription_lifecycle_event") {
         const subId = args.p_razorpay_subscription_id;
+        db.rpcLifecycleCalls = db.rpcLifecycleCalls || [];
+        db.rpcLifecycleCalls.push({ subId, eventType: args.p_event_type });
         const eventType = args.p_event_type;
         const eventTimestamp = args.p_event_timestamp;
         const expectedMode = args.p_expected_mode || "live";
@@ -928,7 +963,7 @@ async function runTestSuite() {
   });
 
   // 13. webhook_events DB errors
-  await runTest("19. DB error querying webhook_events dedupe returns 500", async () => {
+  await runTest("19. DB error claiming the event returns 500 DATABASE_ERROR and processes nothing", async () => {
     const mockDb: MockDbState = {
       orders: new Map([
         [
@@ -948,7 +983,7 @@ async function runTestSuite() {
       failedEvents: [],
       rpcFulfilCalls: [],
       errors: {
-        webhookEventsLookup: new Error("I/O error reading replica"),
+        webhookEventsInsert: new Error("I/O error writing the claim row"),
       },
     };
     const body = JSON.stringify({
@@ -964,44 +999,8 @@ async function runTestSuite() {
     assert.strictEqual(res.status, 500);
     const json = await res.json();
     assert.strictEqual(json.code, "DATABASE_ERROR");
-  });
-
-  await runTest("20. DB error writing webhook_events receipt returns 500 so provider retries", async () => {
-    const mockDb: MockDbState = {
-      orders: new Map([
-        [
-          "order_test_receipt_err",
-          {
-            id: "row_receipt_1",
-            provider_order_id: "order_test_receipt_err",
-            user_id: "user_receipt_1",
-            provider: "razorpay",
-            mode: "test",
-            status: "created",
-            amount_paise: 9900,
-          },
-        ],
-      ]),
-      webhookEvents: new Set(),
-      failedEvents: [],
-      rpcFulfilCalls: [],
-      errors: {
-        webhookEventsInsert: new Error("Disk full: cannot write receipt row"),
-      },
-    };
-    const body = JSON.stringify({
-      event: "order.paid",
-      payload: { order: { entity: { id: "order_test_receipt_err" } } },
-    });
-    const req = buildMockRequest({
-      body,
-      signature: computeHmacSignature(body, TEST_WEBHOOK_SECRET),
-      mockDb,
-    });
-    const res = await POST(req);
-    assert.strictEqual(res.status, 500);
-    const json = await res.json();
-    assert.strictEqual(json.code, "RECEIPT_WRITE_FAILED");
+    assert.strictEqual(mockDb.rpcFulfilCalls.length, 0, "no claim, no fulfillment");
+    assert.strictEqual(mockDb.webhookEvents.size, 0);
   });
 
   // 14. Happy Path, Concurrent Duplicates & Retry Lifecycle
@@ -1129,7 +1128,7 @@ async function runTestSuite() {
     });
     const res1 = await POST(req1);
     assert.strictEqual(res1.status, 500);
-    assert.strictEqual(mockDb.webhookEvents.has("evt_retry_flow_1"), false); // No receipt!
+    assert.strictEqual(mockDb.webhookEvents.has("evt_retry_flow_1"), false); // claim released, no receipt
     assert.strictEqual(mockDb.failedEvents.length, 1);
 
     // Attempt 2 (Retry after transient lock release): Succeeds
@@ -2011,6 +2010,56 @@ async function runTestSuite() {
     assert.strictEqual(res.status, 200);
     const json = await res.json();
     assert.strictEqual(json.alreadyProcessed, true);
+  });
+
+  await runTest("38. Duplicate delivery arriving mid-flight is acknowledged: one transition, one receipt", async () => {
+    const sub: MockSubscription = {
+      id: "sub_row_concurrent",
+      subscription_id: "sub_rzp_concurrent",
+      user_id: "user_concurrent",
+      plan_id: "monthly",
+      status: "active",
+      metadata: { mode: "test" },
+    };
+    const mockDb: MockDbState = {
+      orders: new Map(),
+      subscriptions: new Map([["sub_row_concurrent", sub]]),
+      webhookEvents: new Set(),
+      failedEvents: [],
+      rpcFulfilCalls: [],
+    };
+    const body = JSON.stringify({
+      event: "subscription.halted",
+      payload: { subscription: { entity: { id: "sub_rzp_concurrent" } } },
+    });
+    const signature = computeHmacSignature(body, TEST_WEBHOOK_SECRET);
+
+    // The second delivery arrives in the window that used to be open: the first delivery has passed
+    // its idempotency check and is inside the transition RPC, so no receipt row exists yet. It is
+    // fired from inside the RPC, which is the exact moment the old select-then-write could not see.
+    let midFlight: Response | null = null;
+    let firing = false;
+    mockDb.beforeRpc = async (fnName: string) => {
+      if (fnName !== "handle_subscription_lifecycle_event" || firing) return;
+      firing = true;
+      midFlight = await POST(
+        buildMockRequest({ body, eventId: "evt_concurrent_1", signature, mockDb })
+      );
+      firing = false;
+    };
+
+    const first = await POST(
+      buildMockRequest({ body, eventId: "evt_concurrent_1", signature, mockDb })
+    );
+    assert.ok(midFlight, "the duplicate delivery ran while the first was mid-flight");
+
+    assert.strictEqual(first.status, 200);
+    assert.strictEqual((await first.json()).applied, true);
+    assert.strictEqual(mockDb.rpcLifecycleCalls?.length, 1, "one lifecycle transition");
+    assert.strictEqual((midFlight as Response).status, 200);
+    assert.strictEqual((await (midFlight as Response).json()).alreadyProcessed, true);
+    assert.strictEqual(mockDb.webhookEvents.size, 1, "one receipt");
+    assert.strictEqual(sub.status, "past_due");
   });
 
   // Finish
