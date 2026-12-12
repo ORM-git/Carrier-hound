@@ -34,7 +34,7 @@ beforeEach(() => {
   h.router.replace.mockImplementation((u: string) => window.history.replaceState(null, "", u));
   // First request: the server rejects the category. Every request after the page clears it: a normal feed.
   let calls = 0;
-  h.transport = async (opts: any) => {
+  h.transport = async (_opts: any) => {
     calls += 1;
     if (calls === 1) {
       return { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "unknown-category", invalidCategory: BAD };

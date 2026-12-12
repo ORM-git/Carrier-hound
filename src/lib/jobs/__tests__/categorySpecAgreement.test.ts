@@ -16,9 +16,6 @@ import {
  * into counts. These tests pin the definition, and they fail if either side grows a list of its own.
  */
 
-const wholeWord = (title: string, term: string) =>
-  new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(title);
-
 describe("the clause and the JS twin come from the same definition", () => {
   const slugs = ["healthcare", "legal", "operations", "customer-support", "logistics", "data", "hr", "construction-trades", "ai", "engineering"];
 

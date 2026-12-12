@@ -46,7 +46,7 @@ import {
 } from "./experienceLevels";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { withStallGuard, withStallGuardRetry } from "./stallGuard";
-import { applyCategoryFallback, categoryFilterOrClause, categoryFilterSpec, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { applyCategoryFallback, categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 
 export interface LiveJob {
   id: string;
@@ -594,22 +594,6 @@ export interface FeedTailCursor {
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 export { encodeFeedTailCursor, parseFeedTailCursor };
-
-/** The row the next page continues after: the oldest row this page actually served. */
-function oldestFeedKey(rows: any[]): FeedTailCursor | null {
-  let oldest: FeedTailCursor | null = null;
-  for (const row of rows) {
-    const at = row?.posted_at ?? null;
-    const id = String(row?.id ?? "");
-    if (!id) continue;
-    if (!oldest) { oldest = { at, id }; continue; }
-    const older =
-      (at === null && oldest.at !== null) ||
-      (at !== null && oldest.at !== null && (at < oldest.at || (at === oldest.at && id < oldest.id)));
-    if (older) oldest = { at, id };
-  }
-  return oldest;
-}
 
 /** Everything strictly older than the anchor row, in the tail's own order (posted_at desc, nulls last, id desc). */
 function applyFeedTailKeyset<T>(query: T, anchor: { at: string | null; id: string }): T {

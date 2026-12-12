@@ -6,7 +6,7 @@ import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { applyFeedConstraints, datePostedCutoff } from "@/lib/preferences/feedConstraints";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { applyRequiredYears } from "@/lib/preferences/advancedFilters";
-import { applyCategoryFallback, categoryFilterOrClause, categoryFilterSpec, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 
 export function sanitizeSearchQuery(input: string): string {

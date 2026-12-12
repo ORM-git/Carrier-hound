@@ -53,7 +53,7 @@ import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContin
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
-import { applyCategoryFallback, categoryFilterOrClause, categoryFilterSpec, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { applyCategoryFallback, categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
 
@@ -1019,9 +1019,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let cappedJobs = dbPaging ? dbPageRows : cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
 
     // Guest cache miss above: freeze this request's composed order for follow-up pages.
-    // Never a degraded answer, and never a list shorter than a page: a slow request that served one cheap row used to
-    // be frozen here for the whole TTL, so the next request read that single row back and the slug appeared to answer
-    // differently seconds apart (QA, 12 Dec: ai answered 1 row and then 25).
+    // Never a degraded answer: a slow request that served one cheap row used to be frozen here for the whole TTL, so
+    // the next request read that single row back and the slug appeared to answer differently seconds apart (QA, 12 Dec:
+    // ai answered 1 row and then 25). Length is deliberately not part of the test. A narrow filter really does have
+    // three matches, and refusing to cache it meant every repeat went back to a pool query for the same three rows.
     const cacheableList = !degradedReason && cappedJobs.length >= pageSize;
     if (guestCacheKey && !cachedIds && cacheableList) {
       await createGuestRankedListStore({
@@ -1166,7 +1167,6 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // (no empty trailing page): take = rows this page needs from the tail (0 when the page ends exactly at the pool end).
       // Owner, 11 Dec: the tail is the browser's tail, served here instead - same 200-card budget, and a cursor that
       // survives across pages so page 3 continues the walk instead of re-reading from the pool's last row.
-      const tailServed = Math.max(0, from - matched);
       // The tail advances by OFFSET within itself (tailFrom), anchored at the pool's last row. It deliberately does
       // NOT take a cursor yet: advancing the anchor and the offset together would skip a page of rows. The keyset
       // version is parked in /downloads/keyset-paging-state.md.
