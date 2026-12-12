@@ -53,8 +53,13 @@ function run() {
   }
 
   // 2. Header Body with 2x3 metadata and Match card
+  // The detail no longer names inferJobLevel: all six facts come from one call, so this requires the shared source
+  // instead of an identifier a refactor is free to remove. Everything else in the check is unchanged, including the
+  // Industry absence, which is doing real work. The facts themselves are asserted inside the mobile region below,
+  // where the slice makes a deletion visible - a whole-file includes() would pass as long as any of the three places
+  // that draw the level survived.
   const hasHeaderBody =
-    detailCode.includes("inferJobLevel") &&
+    detailCode.includes("jobFacts(job)") &&
     detailCode.includes("formatRelativeTime") &&
     detailCode.includes("Experience Level") &&
     detailCode.includes("Skill") &&
@@ -227,7 +232,12 @@ function run() {
     detailCode.includes("w-16 h-16 rounded-2xl") &&
     detailCode.includes("{/* Mobile pills: posted time + category (real data only) */}") &&
     detailCode.includes("max-md:bg-[#F1F5F9]") &&
-    mobileFacts.includes("Not disclosed") &&
+    // The salary string is UNKNOWN_SALARY from jobFacts at runtime, so the literal is not in the file. Requiring the
+    // rendered fact keeps this a behaviour check: a detail that stops printing the salary still fails (verified by
+    // deleting {facts.salary} from the slice). The level is deliberately NOT asserted here: three separate places
+    // draw facts.level, so a whole-file or slice-level includes() survives deleting any one of them and would only
+    // look like coverage. The rendered level is pinned by cardDetailFactsParity, which compares printed text.
+    mobileFacts.includes("facts.salary") &&
     mobileFacts.includes("aria-label=\"Location locked\"") &&
     mobileFacts.includes("mobile-job-salary");
 
