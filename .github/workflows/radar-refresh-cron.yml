@@ -4,6 +4,13 @@ name: Radar Aggregate Refresh
 # The edge route can only start this build and then serve the old row, so the stored row needs a
 # scheduled writer with no request budget. Without it the Radar header goes stale and the counts
 # stop tracking ingest.
+#
+# 2026-12-11: comment-only change, a re-registration experiment. The schedule event has never fired: the
+# workflow is active and this file is on main since ee8c6930 (2026-12-10T09:00Z), the cron is a valid quoted
+# five-field expression, there are no required inputs and no branch or path filters, yet the API reports zero
+# runs for event=schedule and the only run on record is a manual dispatch. This commit changes nothing but a
+# comment so GitHub re-scans the default branch's schedules. If the next :15 slot produces a scheduled run,
+# the schedule had simply never registered and no scheduler change is needed.
 
 on:
   schedule:
