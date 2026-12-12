@@ -40,7 +40,7 @@ import { isAuthorizedAtsUrl } from './board-ingest';
 import { SourceConfig } from './types';
 import { GemAdapter } from './adapters/gem';
 import { KekaAdapter } from './adapters/keka';
-import { ZohoRecruitAdapter } from './adapters/zohorecruit';
+import { ZohoRecruitAdapter, clampFutureDate } from './adapters/zohorecruit';
 import { JazzHRAdapter } from './adapters/jazzhr';
 import { BambooHRAdapter } from './adapters/bamboohr';
 import { RipplingAdapter } from './adapters/rippling';
@@ -689,6 +689,10 @@ async function runTests() {
     const zoho = await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'Acme (Zoho Recruit)'));
     assert(zoho.length === 2 && zoho[0].source_job_id === 'acme-789504000037419717', 'zoho_recruit: unpublished rows skipped', zoho);
     assert(zoho[0].apply_url === 'https://acme.zohorecruit.com/jobs/Careers/789504000037419717/director-of-global-customer-experience-talent-pool' && zoho[0].location === 'Hanoi, Ha Noi, Vietnam' && zoho[0].posted_at !== null, 'zoho_recruit: URL and location built');
+    // A date-only field ahead of the clock is a placeholder, not a posting time (row 848a1c7a, 2026-12-30).
+    const nowIso = new Date().toISOString();
+    assert(clampFutureDate('2026-12-30T00:00:00.000Z', nowIso) === nowIso, 'zoho_recruit: a future Date_Opened is replaced by first seen');
+    assert(clampFutureDate('2026-11-27T00:00:00.000Z', nowIso) === '2026-11-27T00:00:00.000Z', 'zoho_recruit: a past midnight date is untouched');
     zohoMode = 'missing';
     let zohoFail = false; try { await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'A')); } catch { zohoFail = true; }
     assert(zohoFail, 'zoho_recruit: missing jobs input fails the run instead of returning an empty board');
