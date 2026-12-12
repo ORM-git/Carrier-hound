@@ -59,6 +59,7 @@ import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/s
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
 import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
@@ -657,8 +658,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // "production" was product). Exact category value, or a whole-word term from the shared list.
         query = applyCategoryFallback(query, c);
       } else if (c === "other") {
-        // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
-        query = query.eq("category", "other");
+        // A title ilike '%other%' would match 'Mother'/'Brother', so this never matches on the title. It is the
+        // REMAINDER: a null category, an empty one, or a value the list does not represent (owner report, 12 Dec -
+        // Other held exactly one job). Falls back to the exact value when the catalog could not be read.
+        const otherClause = otherCategoryClause(null);
+        query = otherClause ? query.or(otherClause) : query.eq("category", "other");
       } else {
         // Resolved category: exact values only. The wildcard on the category column was the accidental match
         // ("Mobile, AL" for the mobile chip, "Production" for product) and the expensive plan.
