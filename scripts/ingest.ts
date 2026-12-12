@@ -82,7 +82,8 @@ import {
   stripBoardTypeSuffix,
 } from '../src/lib/jobs/atsSourceTypes';
 import { writeJobLocations } from './utils/jobLocationsWrite';
-import { findExistingJobs, probeJobsColumn } from './utils/canonicalJobWrite';
+import { findExistingJobs, probeJobsColumn, type ExistingJobRef } from './utils/canonicalJobWrite';
+import { comparableJobColumns, diffJobFields, isRowLive, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
@@ -1092,6 +1093,125 @@ export function shouldFailShard(summary: Pick<IngestionRunSummary, 'totalFailed'
 const UPDATE_RETRY_DELAY_MS = 500;
 
 /**
+ * The exact payload an update writes, and therefore the exact payload a change decision compares.
+ * Both callers share it so the two can never drift: an unknown source date means posted_at is not
+ * written at all (it must not erase a known date), and discovered_at is insert-only (the daily
+ * digest treats it as "new job" time).
+ */
+export function buildJobUpdatePayload(item: any): any {
+  const updateItem = { ...item };
+  const sourcePostedAt = normalizeDate(item.posted_at);
+  if (sourcePostedAt === null) delete updateItem.posted_at;
+  else updateItem.posted_at = sourcePostedAt;
+  delete updateItem.discovered_at;
+  return updateItem;
+}
+
+/** Unchanged rows are heartbeaten in batches of this many ids per statement. */
+export const UNCHANGED_TOUCH_CHUNK = 50;
+
+export interface PlannedUpdate {
+  id: string;
+  item: any;
+  original: NormalizedJob;
+  /** Compared columns that differ, for the run log. Empty is impossible: an empty diff is unchanged. */
+  changedColumns?: string[];
+}
+
+export interface PlannedWrites {
+  toInsert: any[];
+  toUpdate: PlannedUpdate[];
+  /** Existing rows whose compared content already matches: heartbeat only, never a full-row write. */
+  unchanged: Array<{ id: string; item: any; original: NormalizedJob }>;
+}
+
+/**
+ * Splits one batch into insert / update / unchanged.
+ *
+ * Before this, every existing hit went to toUpdate, so a run that re-read 14,775 unchanged rows
+ * wrote 14,775 full rows plus a job_descriptions upsert each (run 48929928832: 15,023 fetched,
+ * 217 new, 14,775 updated). A row whose compared columns already hold the payload's values needs
+ * no content write; it still needs its last_seen_at heartbeat, which touchUnchangedLastSeen does
+ * in batches (cleanup.ts expires at 7 unseen days, purges at 14 - a skipped heartbeat would expire
+ * a job that is still listed).
+ *
+ * A row that is not currently live is never unchanged: the write reactivates it (is_active: true,
+ * status: 'active'), and that has to keep happening for a job cleanup expired but the source still
+ * lists. A hit with no compared row (plain identity lookup) is also treated as changed, because
+ * without the stored values nothing can be proven equal.
+ */
+export function planExistingWrites(
+  jobsPayload: any[],
+  batchChunk: NormalizedJob[],
+  existing: Array<ExistingJobRef | undefined>,
+  compareColumns: string[]
+): PlannedWrites {
+  const plan: PlannedWrites = { toInsert: [], toUpdate: [], unchanged: [] };
+  for (let i = 0; i < jobsPayload.length; i++) {
+    const item = jobsPayload[i];
+    const originalJob = batchChunk[i];
+    const hit = existing[i];
+    if (!hit) {
+      plan.toInsert.push(item);
+      continue;
+    }
+    // Keep the existing row's source so the legacy (source, source_job_id) key never collides.
+    const merged = { ...item, source: hit.source };
+    // Compare exactly what the update would write. A column the write leaves alone (posted_at on an
+    // unknown source date, insert-only columns) can never justify a write, and a null value on a
+    // defaulted column says nothing rather than "changed" (#1862).
+    const updatePayload = buildJobUpdatePayload(merged);
+    const row = hit.row;
+    if (row && isRowLive(row)) {
+      const columns = compareColumns.filter(
+        (col) => col in updatePayload && !isUnstatedPayloadValue(col, updatePayload[col])
+      );
+      const changed = diffJobFields(row, updatePayload, columns);
+      if (changed.length === 0) {
+        plan.unchanged.push({ id: hit.id, item: merged, original: originalJob });
+        continue;
+      }
+      plan.toUpdate.push({ id: hit.id, item: merged, original: originalJob, changedColumns: changed });
+      continue;
+    }
+    plan.toUpdate.push({ id: hit.id, item: merged, original: originalJob, changedColumns: ['not-live'] });
+  }
+  return plan;
+}
+
+/**
+ * The heartbeat for unchanged rows: one statement per chunk of ids instead of a full-row write per
+ * job. A failed touch counts against the source's write-error budget, because a row that was seen
+ * and not heartbeaten is the one case where skipping the write could later expire a live job.
+ */
+export async function touchUnchangedLastSeen(
+  supabase: any,
+  ids: string[],
+  stats: SourceStats,
+  retryDelayMs: number = UPDATE_RETRY_DELAY_MS,
+  chunkSize: number = UNCHANGED_TOUCH_CHUNK
+): Promise<string | null> {
+  let firstError: string | null = null;
+  const touchedAt = new Date().toISOString();
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize);
+    const doTouch = () => supabase.from('jobs').update({ last_seen_at: touchedAt }).in('id', chunk);
+    let { error } = await doTouch();
+    if (error) {
+      await new Promise((r) => setTimeout(r, retryDelayMs));
+      ({ error } = await doTouch());
+    }
+    if (error) {
+      stats.failed += chunk.length;
+      if (!firstError) firstError = error.message || String(error);
+    } else {
+      stats.unchangedTouched = (stats.unchangedTouched || 0) + chunk.length;
+    }
+  }
+  return firstError;
+}
+
+/**
  * Updates existing jobs row by row. A failed update is retried once (transient statement timeouts),
  * and only a second failure counts as a failed job. The first error message is returned so it can be logged.
  */
@@ -1109,13 +1229,9 @@ export async function updateExistingJobs(
     const descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>> = [];
     await Promise.all(
       chunk.map(async ({ id, item, original }) => {
-        // An unknown source date must not erase a previously known posting date.
-        const updateItem = { ...item };
-        const sourcePostedAt = normalizeDate(item.posted_at);
-        if (sourcePostedAt === null) delete updateItem.posted_at;
-        else updateItem.posted_at = sourcePostedAt;
-        // discovered_at is insert-only: the daily digest treats it as "new job" time (dailyDigestCron.ts).
-        delete updateItem.discovered_at;
+        // An unknown source date must not erase a previously known posting date; discovered_at is
+        // insert-only. Same builder the change decision compares against, so the two cannot drift.
+        const updateItem = buildJobUpdatePayload(item);
         const doUpdate = () =>
           supabase
             .from('jobs')
@@ -1814,21 +1930,32 @@ async function main() {
             } else {
               // Identity-scoped lookup: canonical (source_id, source_job_id), or (source, source_job_id) on the
               // legacy schema. Never by apply URL, so it cannot pick a row that belongs to another identity.
-              const existing = await findExistingJobs(supabase, jobsPayload, { canonical: hasSourceIdColumn });
+              // The compared columns ride along with the identity lookup, so the change decision costs
+              // no extra read: one select per 100 ids, same as before, just wider rows.
+              const compareColumns = comparableJobColumns(jobsPayload.flatMap((item) => Object.keys(item)));
+              const existing = await findExistingJobs(supabase, jobsPayload, {
+                canonical: hasSourceIdColumn,
+                compareColumns,
+              });
 
-              const toInsert: any[] = [];
-              const toUpdate: Array<{ id: string; item: any; original: NormalizedJob }> = [];
-
-              for (let jIdx = 0; jIdx < jobsPayload.length; jIdx++) {
-                const item = jobsPayload[jIdx];
-                const originalJob = batchChunk[jIdx];
-                const hit = existing[jIdx];
-
-                if (hit) {
-                  // Keep the existing row's source so the legacy (source, source_job_id) key never collides.
-                  toUpdate.push({ id: hit.id, item: { ...item, source: hit.source }, original: originalJob });
-                } else {
-                  toInsert.push(item);
+              const { toInsert, toUpdate, unchanged } = planExistingWrites(jobsPayload, batchChunk, existing, compareColumns);
+              // What was actually changing, per source. This is the measurement: without it "updated"
+              // cannot be told apart from "rewritten because nothing compared the row".
+              for (const row of toUpdate) {
+                for (const col of row.changedColumns || []) {
+                  stats.changedColumns = stats.changedColumns || {};
+                  stats.changedColumns[col] = (stats.changedColumns[col] || 0) + 1;
+                }
+              }
+              if (unchanged.length > 0) {
+                stats.unchanged = (stats.unchanged || 0) + unchanged.length;
+                const touchError = await touchUnchangedLastSeen(
+                  supabase,
+                  unchanged.map((row) => row.id),
+                  stats
+                );
+                if (touchError) {
+                  console.warn(`   \u26a0\ufe0f [Heartbeat Error] ${source.name}: last_seen_at touch failed after retry: ${touchError}`);
                 }
               }
 
@@ -1911,7 +2038,7 @@ async function main() {
               }
             }
           }
-          console.log(`   ✅ Synced ${stats.inserted + stats.updated} jobs (${stats.inserted} new, ${stats.updated} updated).`);
+          console.log(`   ✅ Synced ${stats.inserted + stats.updated} jobs (${stats.inserted} new, ${stats.updated} updated, ${stats.unchanged || 0} unchanged - heartbeat only).`);
 
           // Board success tracking & Job Disappearance Detection for ATS boards are queued here and
           // written in batches by flushIngestBookkeeping. The decisions are unchanged; only the
@@ -1980,14 +2107,23 @@ async function main() {
       const written = stats.inserted + stats.updated;
       const warnings = stats.warnings || 0;
       console.log(
-        `   📋 [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}`
+        `   📋 [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, unchanged=${stats.unchanged || 0}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}`
       );
+      if (stats.changedColumns && Object.keys(stats.changedColumns).length > 0) {
+        const top = Object.entries(stats.changedColumns)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 5)
+          .map(([col, n]) => `${col}=${n}`)
+          .join(', ');
+        console.log(`   [Change Detail] ${source.name}: ${top}`);
+      }
     }
 
     await maybeFlushBookkeeping();
     summary.sources.push(stats);
     summary.totalInserted += stats.inserted;
     summary.totalUpdated += stats.updated;
+    summary.totalUnchanged = (summary.totalUnchanged || 0) + (stats.unchanged || 0);
     summary.totalSkipped += stats.skipped;
     summary.totalFailed += stats.failed;
     // Per-source write-error budget: tolerate a failed row, fail the shard only when the budget is crossed.
@@ -2113,6 +2249,7 @@ async function main() {
       Type: s.type,
       Fetched: s.fetched,
       Written: s.inserted + s.updated,
+      Unchanged: s.unchanged || 0,
       Skipped: s.skipped,
       Warnings: s.warnings || 0,
       Errors: s.failed,
@@ -2121,6 +2258,7 @@ async function main() {
 
   console.log(`Total Fetched:    ${summary.totalFetched}`);
   console.log(`Total Written:    ${summary.totalInserted + summary.totalUpdated} ${isDryRun ? '(dry-run)' : ''}`);
+  console.log(`Total Unchanged:  ${summary.totalUnchanged || 0} (heartbeat only, no content write)`);
   console.log(`Total Skipped:    ${summary.totalSkipped}`);
   console.log(`Total Warnings:   ${summary.totalWarnings || 0}`);
   console.log(`Duplicate Skipped: ${summary.totalDuplicateSkipped || 0}`);
