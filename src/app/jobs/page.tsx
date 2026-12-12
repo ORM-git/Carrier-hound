@@ -472,7 +472,14 @@ function JobsPageInner() {
   const inFlightSaveRef = useRef<Set<string>>(new Set());
   const filtersTriggerRef = useRef<HTMLButtonElement | null>(null);
   const filterDialogRef = useRef<HTMLDivElement | null>(null);
+  // The URL-init effect fills the filter state from the URL. The sync-back effect must not run until those updates
+  // have COMMITTED: a ref flipped inside the init effect is already true on the first commit, where the sync effect
+  // still sees the previous (empty) state and rewrites the URL without the reader's filters. Measured on the live
+  // build, 12 Dec: /jobs?category=retail settled with the chip on retail and location.search empty, so a refresh or a
+  // shared link lost the category. It is a first-commit race, which is why it does not happen on every load. A state
+  // flag is set in the same batch as the filter updates, so the sync effect's first run after init sees both.
   const hasInitializedFromUrl = useRef(false);
+  const [urlInitCommitted, setUrlInitCommitted] = useState(false);
   const [isPaywallOpen, setIsPaywallOpen] = useState(false);
   const [jobTapUpgradeOpen, setJobTapUpgradeOpen] = useState(false);
   const [isRetryingUnlock, setIsRetryingUnlock] = useState(false);
@@ -651,11 +658,12 @@ function JobsPageInner() {
     }
 
     hasInitializedFromUrl.current = true;
+    setUrlInitCommitted(true);
   }, [isPro]);
 
   // Synchronize state changes back to URL query parameters
   useEffect(() => {
-    if (!hasInitializedFromUrl.current) return;
+    if (!hasInitializedFromUrl.current || !urlInitCommitted) return;
     if (typeof window === "undefined") return;
 
     const current = new URLSearchParams(window.location.search);
@@ -700,6 +708,7 @@ function JobsPageInner() {
       router.replace(newUrl, { scroll: false });
     }
   }, [
+    urlInitCommitted,
     activeTab,
     debouncedSearch,
     selectedCategory,
