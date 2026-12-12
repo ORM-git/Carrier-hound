@@ -93,16 +93,32 @@ describe("groq key pool: rotation", () => {
     expect(pool.snapshot()).toMatchObject({ ready: 0, cooling: 0, dead: 2 });
   });
 
-  it("5xx is a provider fault: the key is not blamed and another key is tried", async () => {
-    const pool = GroqKeyPool.fromEnv({ GROQ_API_KEYS: `${KEY_A},${KEY_B}` });
+  it("5xx is a provider fault: the same key is retried once, then the call moves on", async () => {
+    const pool = GroqKeyPool.fromEnv({ GROQ_API_KEYS: `${KEY_A},${KEY_B}` }, { sleep: async () => {} });
+    const seen: string[] = [];
     const result = await pool.run(async (_k, label) => {
+      seen.push(label);
       if (label === keyLabel(0)) throw httpError(503);
       return "ok";
     });
     expect(result).toBe("ok");
+    expect(seen).toEqual([keyLabel(0), keyLabel(0), keyLabel(1)]);
     const snap = pool.snapshot();
-    expect(snap.keys[0]).toMatchObject({ state: "ready", transientFailures: 1 });
+    expect(snap.keys[0]).toMatchObject({ state: "ready", transientFailures: 2 });
     expect(snap.keys[1].successes).toBe(1);
+  });
+
+  it("a 5xx that clears on the retry never touches the second key", async () => {
+    const pool = GroqKeyPool.fromEnv({ GROQ_API_KEYS: `${KEY_A},${KEY_B}` }, { sleep: async () => {} });
+    const seen: string[] = [];
+    const result = await pool.run(async (_k, label) => {
+      seen.push(label);
+      if (seen.length === 1) throw httpError(503);
+      return "ok";
+    });
+    expect(result).toBe("ok");
+    expect(seen).toEqual([keyLabel(0), keyLabel(0)]);
+    expect(pool.snapshot().keys[1].successes).toBe(0);
   });
 
   it("a 400 is fatal: it is rethrown at once and no other key is tried", async () => {
@@ -125,6 +141,39 @@ describe("groq key pool: rotation", () => {
     expect(pool.snapshot()).toMatchObject({ ready: 0, cooling: 2 });
     clock += 5_000;
     expect(await pool.run(async () => "back")).toBe("back");
+  });
+
+  it("sticky order: every call goes to key 1 while key 1 is healthy, and key 2 is never touched", async () => {
+    const pool = GroqKeyPool.fromEnv({ GROQ_API_KEYS: `${KEY_A},${KEY_B},${KEY_C}` });
+    const seen: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      await pool.run(async (_k, label) => {
+        seen.push(label);
+        return i;
+      });
+    }
+    expect(seen).toEqual([keyLabel(0), keyLabel(0), keyLabel(0), keyLabel(0), keyLabel(0)]);
+    const snap = pool.snapshot();
+    expect(snap.ordering).toBe("sticky");
+    expect(snap.keys[0].successes).toBe(5);
+    expect(snap.keys[1].successes + snap.keys[2].successes).toBe(0);
+  });
+
+  it("sticky order: a cooled key 1 takes the work back as soon as it is ready, ahead of key 2", async () => {
+    let clock = 0;
+    const pool = GroqKeyPool.fromEnv({ GROQ_API_KEYS: `${KEY_A},${KEY_B}` }, { now: () => clock });
+    const seen: string[] = [];
+    const call = (fail: boolean) =>
+      pool.run(async (_k, label) => {
+        seen.push(label);
+        if (fail && label === keyLabel(0)) throw httpError(429, 10_000);
+        return label;
+      });
+    await call(true); // key 1 cools, this call is served by key 2
+    await call(false); // key 1 is still cooling, so key 2 serves again
+    clock += 10_000; // key 1 is ready again
+    await call(false); // and it takes the work back
+    expect(seen).toEqual([keyLabel(0), keyLabel(1), keyLabel(1), keyLabel(0)]);
   });
 
   it("a pool of one behaves like the single key it replaces", async () => {
