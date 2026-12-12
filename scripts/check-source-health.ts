@@ -30,10 +30,11 @@ const SOURCE_STALE_AFTER_HOURS = Number(process.env.SOURCE_HEALTH_SOURCE_STALE_H
 // a 1.33h median, and four of those eight days carried a gap over 11h (worst 22.9h), so anything near the median would
 // fire constantly and anything above 12h would miss the outages that actually happened. */
 const MAX_SUCCESS_GAP_HOURS = Number(process.env.SOURCE_HEALTH_MAX_GAP_HOURS) || 8;
-// The radar refresh runs ~4-hourly (observed success-to-success 3.80-4.13h) and takes ~70 minutes, so 6h is one interval
-// plus half again: enough slack for a refresh that starts just before a shard finishes and picks it up next pass, tight
-// enough that a globe serving six-hour-old data fails. Measured on 12 Dec: dataAsOf 11:43:37Z while a shard completed
-// 14:37:37Z, which nothing in the repo was watching.
+// The last five successful refreshes before #1937 were workflow_dispatch runs, spaced 3.82-4.20h apart
+// by dispatch time. The last scheduled attempt (11 Dec) failed. The */10 refresh cron landed on main
+// around 17:50 UTC on 12 Dec; the observed cadence may change. The 6h threshold allows a missed refresh
+// against that observed cadence. It is lag versus the newest completed ingest, not wall-clock payload age.
+// This gate samples once daily at 04:30 UTC (source-health-cron.yml: 30 4 * * *), not on every refresh.
 const MAX_RADAR_LAG_HOURS = Number(process.env.SOURCE_HEALTH_MAX_RADAR_LAG_HOURS) || 6;
 const RADAR_URL = process.env.SOURCE_HEALTH_RADAR_URL || "https://careermonke.com/api/radar";
 
