@@ -35,7 +35,45 @@ function check(name: string, cond: boolean) {
 const emptyEnv: Record<string, string | undefined> = {};
 const defaultSnapshot = getFeatureFlagsSnapshot(emptyEnv);
 check("snapshot returns an entry for every registered flag", Object.keys(defaultSnapshot).length === FLAGS.length);
-check("all default flag values evaluate to false", Object.values(defaultSnapshot).every((v) => v === false));
+/**
+ * Every flag defaults to off, with one class of exception: a kill switch.
+ *
+ * A kill switch is on unless someone turns it off - `rule: "off_set"` with `defaultEnabled: true` - because a
+ * switch that ships off protects nothing. Those are allowed, but they are enumerated here by name with the
+ * reason, so "defaults to true" stays a decision somebody made rather than a property a flag can quietly
+ * acquire. Ordinary feature flags are unaffected: anything defaulting to true that is not in this list fails.
+ */
+const ON_BY_DEFAULT_KILL_SWITCHES: Record<string, string> = {
+  // The feed's widening ladder. It ships on so a short page fills, and OFF_SET_WORDS turns it off in one env
+  // value without a deploy. Its registry entry and its runtime gate are pinned to each other in
+  // src/lib/flags/__tests__/tierContinuationFlag.test.ts.
+  TIER_CONTINUATION_ENABLED: "kill switch: the feed widening ladder ships on and is turned off by env",
+};
+
+const defaultsTrue = Object.entries(defaultSnapshot)
+  .filter(([, v]) => v !== false)
+  .map(([k]) => k)
+  .sort();
+check(
+  "only the named kill switches default to true, and each one is registered as an off_set kill switch",
+  defaultsTrue.every((name) => {
+    if (!ON_BY_DEFAULT_KILL_SWITCHES[name]) return false;
+    const def = FLAGS.find((f) => f.envVar === name);
+    return Boolean(def) && (def as any).rule === "off_set" && (def as any).defaultEnabled === true;
+  })
+);
+check(
+  "every flag that defaults to true is named in the kill-switch list",
+  defaultsTrue.every((name) => name in ON_BY_DEFAULT_KILL_SWITCHES)
+);
+check(
+  "every named kill switch is still a registered flag that defaults to true",
+  Object.keys(ON_BY_DEFAULT_KILL_SWITCHES).every((name) => defaultsTrue.includes(name))
+);
+check(
+  "all other default flag values evaluate to false",
+  Object.entries(defaultSnapshot).every(([k, v]) => (k in ON_BY_DEFAULT_KILL_SWITCHES ? true : v === false))
+);
 
 // 2. Strict true rule evaluation
 const strictFlag = "NEXT_PUBLIC_BILLING_ENABLED";
