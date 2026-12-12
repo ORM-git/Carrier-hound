@@ -90,6 +90,10 @@ interface RadarLocationGroup {
  * migration is applied.
  */
 async function fetchLocationGroups(supabase: any): Promise<RadarLocationGroup[] | null> {
+  // A client without .rpc (older supabase-js, or a test double) must fall through to the paged read
+  // rather than throw: this function's contract is that the paged path still works before the
+  // function is applied, and an unconditional call makes that promise unreachable.
+  if (typeof supabase?.rpc !== 'function') return null;
   const { data, error } = await supabase.rpc('radar_location_groups');
   if (error || !Array.isArray(data) || data.length === 0) return null;
   return data.map((g: any) => ({

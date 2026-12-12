@@ -10,9 +10,6 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
-    // The reader asks the database to group locations and falls back to keyed pages when the function
-    // is not there. No function in this fixture keeps these tests on the paged path they were written for.
-    rpc: async () => ({ data: null, error: { message: "no grouping function in this fixture" } }),
     from: (table: string) => {
       const q: any = {};
       for (const m of ["select", "or", "eq", "order", "limit", "range"]) q[m] = () => q;

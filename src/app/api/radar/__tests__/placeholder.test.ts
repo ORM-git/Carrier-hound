@@ -1,5 +1,5 @@
 import {it,expect,vi} from 'vitest';
-vi.mock('@supabase/supabase-js',()=>({createClient:()=>({rpc:async()=>({data:null,error:{message:'no grouping function in this fixture'}}),from:(table:string)=>{let count=false;const b:any=new Proxy({},{get:(_,key)=>{
+vi.mock('@supabase/supabase-js',()=>({createClient:()=>({from:(table:string)=>{let count=false;const b:any=new Proxy({},{get:(_,key)=>{
 if(key==='then')return (resolve:any)=>resolve({data:count?null:rows,count:rows.length,error:null});
 if(key==='maybeSingle')return async()=>({data:null,error:null});
 if(key==='select')return (_:any,o:any)=>{count=!!o?.head;return b};
