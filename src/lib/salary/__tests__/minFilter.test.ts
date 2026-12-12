@@ -39,32 +39,35 @@ describe("min salary normalization ($50k+ means USD per year)", () => {
 
 describe("applySalaryMin flag behavior", () => {
   const rec = () => { const calls: any[] = []; const q: any = new Proxy({}, { get: (_t, k) => (...a: any[]) => { calls.push([k, ...a]); return q; } }); return { q, calls }; };
-  it("OFF: one or() that keeps unknown salaries and applies the floor", () => {
+  it("OFF: the comparability group plus one or() that keeps unknown salaries and applies the floor", () => {
     const { q, calls } = rec();
     applySalaryMin(q, 50000, false);
-    expect(calls).toEqual([["or", "salary_min.is.null,salary_min.gte.50000"]]);
+    expect(calls).toEqual([
+      ["or", "salary_period_inferred.is.null,salary_period_inferred.eq.false"],
+      ["or", "salary_min.is.null,salary_min.gte.50000"],
+    ]);
   });
-  it("ON: one or() that keeps unknown salaries plus the converted branches", () => {
+  it("ON: the same comparability group plus the converted branches", () => {
     const { q, calls } = rec();
     applySalaryMin(q, 50000, true);
-    expect(calls.map((c) => c[0])).toEqual(["or"]);
-    expect(String(calls[0][1]).startsWith("salary_min.is.null,and(")).toBe(true);
+    expect(calls.map((c) => c[0])).toEqual(["or", "or"]);
+    expect(String(calls[1][1]).startsWith("salary_min.is.null,and(")).toBe(true);
   });
   // Both directions, because only the pair proves the filter still filters: a null salary is unknown, not too low,
   // and a stated salary below the floor must still be excluded.
   it("a job with no salary recorded is returned by a minSalary filter", () => {
     const { q, calls } = rec();
     applySalaryMin(q, 50000, false);
-    const expr = String(calls[0][1]);
+    const expr = String(calls[1][1]);
     expect(expr.split(",")).toContain("salary_min.is.null");
     const normalized = rec();
     applySalaryMin(normalized.q, 50000, true);
-    expect(String(normalized.calls[0][1]).split(",")).toContain("salary_min.is.null");
+    expect(String(normalized.calls[1][1]).split(",")).toContain("salary_min.is.null");
   });
   it("a job whose salary is stated but below the floor is still excluded", () => {
     const { q, calls } = rec();
     applySalaryMin(q, 50000, false);
-    const expr = String(calls[0][1]);
+    const expr = String(calls[1][1]);
     const floor = Number(expr.match(/salary_min\.gte\.(\d+)/)![1]);
     expect(floor).toBe(50000);
     expect(49000 >= floor).toBe(false);
