@@ -72,9 +72,14 @@ const CLOUDFLARE_REDIRECTS_CONTENT = [
   '# Cloudflare Pages static redirects (no Netlify function proxies, no /* 404 catch-all)',
   '/job-search /jobs 301',
   '/paywall /jobs 301',
-  '/jobs/detail /jobs/detail.html 200',
-  '/jobs/:id /jobs/detail.html 200',
-  '/jobs/* /jobs/detail.html 200',
+  // Legacy job URLs go to the feed with their query string intact. This used to be a 200 proxy to
+  // /jobs/detail.html, and on this host that is a proxy to a path the host itself 308s back to the clean
+  // URL - so /jobs/detail answered 308 to /jobs/detail forever and every card click landed on
+  // ERR_TOO_MANY_REDIRECTS. Cloudflare preserves the query string across a redirect, so ?id= survives;
+  // scripts/check-jobs-detail-route.cjs proves it against a live host rather than assuming it.
+  '/jobs/detail /jobs 301',
+  '/jobs/:id /jobs 301',
+  '/jobs/* /jobs 301',
   '',
 ].join('\n');
 
