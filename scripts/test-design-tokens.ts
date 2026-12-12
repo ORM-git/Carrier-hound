@@ -28,7 +28,8 @@ const BASELINE_HEADER_HREFS: Record<string, number> = {
   "/applications": 2,
   "/remote": 4,
   "/pricing": 4,
-  "/radar": 4,
+  // /radar is a protected route: the public header keeps only the signed-in entries, so 4 -> 2 (audit group 5).
+  "/radar": 2,
   "/worldwide": 4,
   "/settings?tab=preferences": 1,
   "/settings?tab=notifications": 1,
@@ -51,9 +52,11 @@ const BASELINE_FOOTER_HREFS: Record<string, number> = {
   "https://linkedin.com/company/careermonke": 1,
   "https://github.com": 1,
   "/jobs": 2,
-  "/radar": 1,
+  // The public footer no longer offers /radar (a guest bounces off it to login), so 1 -> 0 (audit group 5).
+  "/radar": 0,
   "/remote": 1,
-  "/tracker": 1,
+  // /tracker is a protected route too, so it left the public footer with /radar: 1 -> 0 (audit group 5).
+  "/tracker": 0,
   "/signup": 1,
   "/privacy": 1,
 };

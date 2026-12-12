@@ -62,12 +62,12 @@ export default function CmJobHub() {
         </svg>
         <dl className="cm-jobhub__stats">
           <div className="cm-jobhub__stat">
-            <dt>Jobs Scanned</dt>
-            <dd data-count="4800000">4,800,000</dd>
+            <dt>Jobs Scanned<span className="sr-only">: 4,800,000</span></dt>
+            <dd aria-hidden="true" data-count="4800000">4,800,000</dd>
           </div>
           <div className="cm-jobhub__stat">
-            <dt>Jobs Added Today</dt>
-            <dd data-count="410000">410,000</dd>
+            <dt>Jobs Added Today<span className="sr-only">: 410,000</span></dt>
+            <dd aria-hidden="true" data-count="410000">410,000</dd>
           </div>
         </dl>
       </div>

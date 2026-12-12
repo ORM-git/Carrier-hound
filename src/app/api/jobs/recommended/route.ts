@@ -65,7 +65,10 @@ const RECOMMENDED_POOL_SIZE = 1000;
 const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 
 /** Cards a signed-in feed may serve past its matches, the same budget the browser tail used. */
-const FEED_TAIL_CARD_BUDGET = 200;
+// The tail used to stop after 200 cards past the pool (FEED_TAIL_CARD_BUDGET), so a matched set larger than
+// 1,000 hit a wall at 1,200 however far the reader scrolled. Owner, 12 Dec: the list must not finish. The
+// bound that remains is per request - a page asks for the rows it needs plus one probe - so no single call
+// can run away, while a session can walk as far as it likes.
 /**
  * Owner, 11 Dec: how long the degraded page waits for its one cheap read. It runs after a budget has already been
  * spent, so it gets a hard cap of its own - a fallback that can hang is not a fallback.
@@ -358,6 +361,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const dbTail = getRuntimeEnv("RECOMMENDED_FILTERED_DB_PAGING", cfEnv) === "1" && !hasExplicitFilterParams(searchParams)
       && excludedSkillKeys.length === 0;
     const tailOn = dbTail;
+    // Two shapes, named rather than inferred: numbered (the client sends `page`; the tail is walked by OFFSET inside
+    // itself from the pool's last row) and cursor (the client sends the anchor the previous page handed back, so the
+    // cost stops growing with depth - measured on jobs_public: 40th page 1,274 ms by OFFSET, 45 ms by cursor,
+    // against 24 ms for the first page either way). A cursor request has no meaningful page, so from/to must not slice.
+    const tailCursor = tailOn ? parseFeedTailCursor(searchParams.get("cursor")) : null;
+    const tailPageByCursor = Boolean(tailCursor);
     // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
     // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
@@ -388,7 +397,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // (the pool pre-filter and the profile's role/field gate) must not narrow it.
     const explicitCategory = Boolean(strictFilters.category && strictFilters.category !== "all");
 
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string; id: string }; from: number; to: number }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote") => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote") => {
     const relationRpc = excludedSkillKeys.length > 0 || industryActive;
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
@@ -654,7 +663,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Bounded candidate pool ensures zero duplicates and zero skips between adjacent pages.
     // dbPaging: one page plus one probe row (hasNextPage without a count), same deterministic order.
     // dbTail: keyset continuation after the ranked pool (rows strictly older than the pool's last row, same order).
-    if (tail) {
+    if (tail && tail.keyset) {
+      // The two-segment walk the paged read uses. A dated anchor still offers the null-posted segment, which sorts
+      // last; a null anchor walks inside that segment by id. Without the second form the nulls would be offered from
+      // their top on every request, which is a repeat, not a page.
+      query = query.or(tail.cursor.postedAt
+        ? `posted_at.lt."${tail.cursor.postedAt}",and(posted_at.eq."${tail.cursor.postedAt}",id.lt.${tail.cursor.id}),posted_at.is.null`
+        : `and(posted_at.is.null,id.lt.${tail.cursor.id})`);
+    } else if (tail) {
       // Quoted timestamp (colons, a +offset). Rows with no posted_at sort last (nullsFirst false), so they belong to the tail too.
       query = query.or(`posted_at.lt."${tail.cursor.postedAt}",and(posted_at.eq."${tail.cursor.postedAt}",id.lt.${tail.cursor.id}),posted_at.is.null`);
     } else if (dbCursor) {
@@ -1100,15 +1116,17 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Owner, 11 Dec: the tail is the browser's tail, served here instead - same 200-card budget, and a cursor that
       // survives across pages so page 3 continues the walk instead of re-reading from the pool's last row.
       const tailServed = Math.max(0, from - matched);
-      const tailRemaining = Math.max(0, FEED_TAIL_CARD_BUDGET - tailServed);
       // The tail advances by OFFSET within itself (tailFrom), anchored at the pool's last row. It deliberately does
       // NOT take a cursor yet: advancing the anchor and the offset together would skip a page of rows. The keyset
       // version is parked in /downloads/keyset-paging-state.md.
-      const tailAnchor = { at: lastPoolRow.posted_at as string, id: String(lastPoolRow.id) };
-      if (to + 1 >= matched && tailRemaining > 0) {
-        const tailFrom = Math.max(0, from - matched);
-        const take = Math.min(tailRemaining, Math.max(0, to + 1 - Math.max(from, matched)));
-        const tailOutcome = await withQueryBudget(buildPoolQuery(answers, true, false, { cursor: { postedAt: tailAnchor.at as string, id: tailAnchor.id }, from: tailFrom, to: tailFrom + take }));
+      const tailAnchor = tailPageByCursor
+        ? { at: tailCursor!.at, id: tailCursor!.id }
+        : { at: lastPoolRow.posted_at as string, id: String(lastPoolRow.id) };
+      if (to + 1 >= matched || tailPageByCursor) {
+        const tailFrom = tailPageByCursor ? 0 : Math.max(0, from - matched);
+        // Rows this page needs from the tail. No session budget any more: the page itself is the bound.
+        const take = tailPageByCursor ? pageSize : Math.max(0, to + 1 - Math.max(from, matched));
+        const tailOutcome = await withQueryBudget(buildPoolQuery(answers, true, false, { cursor: { postedAt: tailAnchor.at, id: tailAnchor.id }, from: tailFrom, to: tailFrom + take, keyset: tailPageByCursor }));
         if (tailOutcome.kind === "ok" && !tailOutcome.result?.error) {
           const seenIds = new Set<string>(cappedJobs.map((j: any) => j.id)); // tier widening can add rows outside the pool
           const rawTail: any[] = tailOutcome.result?.data || [];
@@ -1151,7 +1169,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       moreAfterMatches = to + 1 < composed.length;
       paginatedJobs = composed.slice(from, to + 1);
     } else {
-      paginatedJobs = dbPaging ? dbPageRows : cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
+      // A cursor page is tail rows only: from/to describe a page number this request does not have.
+      paginatedJobs = tailPageByCursor ? [] : dbPaging ? dbPageRows : cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
       if (tailActive) {
         // Owner, 11 Dec review: tail rows already came from a query that selected their columns. Hydrating them
         // stripped them to the narrow detail set ("Untitled Position" over "Verified Employer"), and the refill could
@@ -1347,7 +1366,20 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             }
             return {};
           })()
-        : {}),
+        : tailActive
+          ? (() => {
+              if (!tailHasNext) return {};
+              // The anchor is the OLDEST row served, taken from the rows in the list's own order. tailPageRows is
+              // rankContinuation output - its last element is the lowest-scored, not the oldest - so anchoring on it
+              // re-reads a window the reader has already seen. With no tail rows on this page the last row is a pool
+              // row, and the pool is in list order.
+              const oldest = tailRows.length ? tailRows[tailRows.length - 1] : paginatedJobs[paginatedJobs.length - 1];
+              if (!oldest) return {};
+              return oldest.posted_at
+                ? { nextCursor: encodeFeedTailCursor({ at: oldest.posted_at, id: String(oldest.id) }) }
+                : { nextCursor: encodeFeedTailCursor({ at: null, id: String(oldest.id) }) };
+            })()
+          : {}),
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       // Always present, always a boolean, on every path (QA live, 11 Dec). It used to be omitted unless one of three
       // branches set it, and the feed page reads it as `Boolean(res.hasNextPage)` (page.tsx:1357): an omitted field is
