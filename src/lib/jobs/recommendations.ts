@@ -155,7 +155,7 @@ export function scoreResumeMatch(
 
 function scorePreparedResume(job: JobScoringCandidate, resume: PreparedResume | null): { score: number; reasons: string[] } {
   if (!resume) return { score: 0, reasons: [] };
-  const reasons: string[] = [];
+  let reasons: string[] = [];
   const title = (job.title || "").toLowerCase();
 
   let titleScore = 0;
@@ -659,7 +659,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // Which reject-only gate fired, when the caller asked for a fit score rather than an eligibility answer.
   const gated = { role: false, location: false, experience: false };
   const { answers, userRemote, userExp, userLocations } = p;
-  const reasons: string[] = [];
+  let reasons: string[] = [];
   const title = (job.title || "").toLowerCase();
   const category = (job.category || "").toLowerCase();
   const location = (job.location || "").toLowerCase();
@@ -1061,6 +1061,11 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   if (gated.role) roleScore = 0;
   if (gated.location) locationScore = 0;
   if (gated.experience) experienceScore = 0;
+  // A reason may be individually true and still mislead as an explanation (owner, 12 Dec: a row printed "Senior role
+  // match" beside "no overlap with your target role, field or skills"). When the verdict is that the row does not fit,
+  // the parts that happened to line up do not get to argue with it.
+  const positiveReason = /^(Target role match|Entry\/Junior seniority match|Mid-level seniority match|Senior role match|Director\/Executive role match|Lead\/Principal seniority match|Location match)/;
+  if (gated.role || gated.location || gated.experience) reasons = reasons.filter((r) => !positiveReason.test(r));
 
   // Owner, 12 Dec: a job that does not match the field is a bad match however fresh and however local it is. The
   // generic parts - seniority, job type, recency, location - are things a row shares with thousands of others, so they

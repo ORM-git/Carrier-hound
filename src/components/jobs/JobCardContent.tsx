@@ -9,6 +9,7 @@ import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import { cardMatchParts } from "@/lib/matcher/matchParts";
 
 export interface JobCardContentProps {
   /** Optional landing preview slots. Default Jobs presentation/actions are unchanged. */
@@ -323,6 +324,23 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     </div>
                                   </div>
 
+                                  {/* The three named parts (owner, 12 Dec): a score a reader can inspect instead of one
+                                      label. Names come from lib/matcher/matchParts, the same module the detail and the
+                                      one-line explanation read, so the card cannot describe the number differently. */}
+                                  {(() => {
+                                    const parts = cardMatchParts(job.matchBreakdown);
+                                    if (!parts) return null;
+                                    return (
+                                      <div data-testid="card-match-parts" className="w-full pt-1 space-y-0.5">
+                                        {parts.map((part) => (
+                                          <div key={part.key} className="flex items-center justify-between gap-2 text-[10px] text-slate-300">
+                                            <span className="truncate">{part.label}</span>
+                                            <span className="font-bold text-slate-100 shrink-0">{part.value === 0 ? "off" : `${part.value}%`}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    );
+                                  })()}
                                   {isPro && job.applyUrl && showDestinationLabel && <div data-testid="desktop-apply-destination" className="text-[10px] text-slate-300" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</div>}
                                   <div className="w-full pt-2 border-t border-white/10 mt-2">
                                     <div className="space-y-1 text-[11px] text-slate-300 text-left w-full pl-2">

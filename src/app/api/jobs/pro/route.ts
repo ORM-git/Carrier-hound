@@ -312,6 +312,8 @@ export async function GET(req: Request) {
             description: resolvedDesc,
             scoreRevision: scoreInputRevision(j, true, scoredAt),
             matchScore: sharedDisplayScore(j, displayAnswers, true, scoredAt),
+            // The named parts travel with the number so the card can show what the score is made of (owner, 12 Dec).
+            matchBreakdown: sharedDisplayBreakdown(j, displayAnswers, true, scoredAt),
             role_category: j.role_category || detectRoleCategory(j.title, j.category, j.skills),
             top_keywords: Array.isArray(j.top_keywords) && j.top_keywords.length > 0
               ? j.top_keywords.slice(0, 8)
