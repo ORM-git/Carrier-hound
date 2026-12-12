@@ -52,6 +52,7 @@ describe("getUserPreferences column list (DB sheet rank 72)", () => {
         constValue("ADVANCED_COLUMNS"),
         constValue("INDUSTRY_COLUMNS"),
         constValue("PREFERENCE_EXCLUSION_COLUMNS"),
+        constValue("CITY_COLUMNS"),
       ].join(",")
     );
     expect(one).toEqual(expected);
@@ -61,7 +62,7 @@ describe("getUserPreferences column list (DB sheet rank 72)", () => {
     const one = new Set(columns(constValue("PREFERENCE_ONE_READ_COLUMNS")));
     const base = new Set(columns(constValue("PREFERENCE_BASE_COLUMNS")));
     for (const f of fieldsRead("mapBasePreferenceRow", "data\\.")) expect(base.has(f), `base column ${f}`).toBe(true);
-    for (const fn of ["mapFeedConstraintColumns", "mapAdvancedColumns", "mapIndustryColumns", "mapPreferenceExclusionColumns"]) {
+    for (const fn of ["mapFeedConstraintColumns", "mapAdvancedColumns", "mapIndustryColumns", "mapPreferenceExclusionColumns", "mapCityColumn"]) {
       for (const f of fieldsRead(fn, "row\\?\\.")) expect(one.has(f), `${fn} reads ${f}`).toBe(true);
     }
   });

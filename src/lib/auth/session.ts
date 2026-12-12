@@ -191,6 +191,7 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
           ...mapAdvancedColumns(data),
           ...mapIndustryColumns(data),
           ...mapPreferenceExclusionColumns(data),
+          ...mapCityColumn(data),
         };
         if (typeof window !== "undefined") {
           localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
@@ -245,6 +246,7 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
         Object.assign(prefs, await readAdvancedColumns(supabase, userId));
         Object.assign(prefs, await readIndustryColumns(supabase, userId));
         Object.assign(prefs, await readPreferenceExclusionColumns(supabase, userId));
+        Object.assign(prefs, await readCityColumn(supabase, userId));
         if (typeof window !== "undefined") {
           localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
         }
@@ -325,6 +327,39 @@ async function readFeedConstraintColumns(supabase: any, userId: string, remotePr
     return mapFeedConstraintColumns(row, remotePreference);
   } catch {
     return { ...legacy, feedConstraintsAvailable: false };
+  }
+}
+
+const CITY_COLUMNS = "city";
+export const CITY_MIGRATION = "20261212a_user_preferences_city.sql";
+
+function isMissingCityColumnError(error: any): boolean {
+  const message = String(error?.message || "");
+  return (error?.code === "42703" || error?.code === "PGRST204") && /\bcity\b/i.test(message);
+}
+
+/** A saved city is one place: trimmed, and empty means "not saved" (undefined), never "match nothing". */
+function mapCityColumn(row: any): Partial<UserPreferences> {
+  const city = typeof row?.city === "string" ? row.city.trim() : "";
+  return { city: city || undefined };
+}
+
+async function readCityColumn(supabase: any, userId: string): Promise<Partial<UserPreferences>> {
+  try {
+    const { data: row, error } = await supabase
+      .from("user_preferences")
+      .select(CITY_COLUMNS)
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) {
+      if (isMissingCityColumnError(error)) {
+        log.warn("user_preferences city column missing; reading without it", { migration: CITY_MIGRATION });
+      }
+      return {};
+    }
+    return mapCityColumn(row);
+  } catch {
+    return {};
   }
 }
 
@@ -436,7 +471,7 @@ async function readPreferenceExclusionColumns(supabase: any, userId: string): Pr
  * The one read: the base row plus every slice's columns. A column added to a slice above belongs here too,
  * and a test pins that this list is exactly the union of the constants it is built from.
  */
-const PREFERENCE_ONE_READ_COLUMNS = `${PREFERENCE_BASE_COLUMNS}, ${FEED_CONSTRAINT_COLUMNS}, ${ADVANCED_COLUMNS}, ${INDUSTRY_COLUMNS}, ${PREFERENCE_EXCLUSION_COLUMNS}`;
+const PREFERENCE_ONE_READ_COLUMNS = `${PREFERENCE_BASE_COLUMNS}, ${FEED_CONSTRAINT_COLUMNS}, ${ADVANCED_COLUMNS}, ${INDUSTRY_COLUMNS}, ${PREFERENCE_EXCLUSION_COLUMNS}, ${CITY_COLUMNS}`;
 
 async function writePreferenceExclusionColumns(supabase: any, userId: string, p: UserPreferences): Promise<void> {
   if (p.advancedPreferencesAvailable === false) return;
@@ -533,6 +568,7 @@ export async function saveUserPreferences(prefs: UserPreferences, userId?: strin
       ...(updatedPrefs.countryCode !== undefined
         ? { country_code: updatedPrefs.countryCode ? updatedPrefs.countryCode.toUpperCase() : null }
         : {}),
+      ...(updatedPrefs.city !== undefined ? { city: updatedPrefs.city ? updatedPrefs.city.trim() : null } : {}),
     });
     if (upsertError && isMissingDeletedAtColumnError(upsertError)) {
       upsertError = (await supabase.from("user_preferences").upsert({
@@ -556,6 +592,7 @@ export async function saveUserPreferences(prefs: UserPreferences, userId?: strin
         ...(updatedPrefs.countryCode !== undefined
           ? { country_code: updatedPrefs.countryCode ? updatedPrefs.countryCode.toUpperCase() : null }
           : {}),
+        ...(updatedPrefs.city !== undefined ? { city: updatedPrefs.city ? updatedPrefs.city.trim() : null } : {}),
       })).error;
     }
 
@@ -575,6 +612,10 @@ export async function saveUserPreferences(prefs: UserPreferences, userId?: strin
           migration: COUNTRY_MIGRATION,
         });
         throw new Error("Failed to save preferences: country storage is not available yet. Please try again later.");
+      }
+      if (isMissingCityColumnError(upsertError)) {
+        log.error("user_preferences city column missing; refusing to save without it", { migration: CITY_MIGRATION });
+        throw new Error("Failed to save preferences: city storage is not available yet. Please try again later.");
       }
       log.error("Failed to save user_preferences", { error: upsertError });
       throw new Error(`Failed to save preferences: ${upsertError.message || upsertError}`);

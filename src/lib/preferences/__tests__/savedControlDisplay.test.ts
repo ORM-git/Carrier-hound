@@ -10,6 +10,11 @@ describe("savedControlDisplay", () => {
     expect(d.workModel!.split(",").sort()).toEqual(["hybrid", "remote"]);
     expect(d.countryCode).toBe("IN");
   });
+  it("shows the saved city beside the saved country, trimmed, and never for an empty one", () => {
+    expect(savedControlDisplay(base({ countryCode: "IN", city: "  Pune " })).city).toBe("Pune");
+    expect(savedControlDisplay(base({ countryCode: "IN", city: "   " })).city).toBeUndefined();
+    expect(savedControlDisplay(base({ countryCode: "IN" })).city).toBeUndefined();
+  });
   it("falls back to the legacy single remote preference", () => {
     expect(savedControlDisplay(base({ remotePreference: "remote" })).workModel).toBe("remote");
   });
