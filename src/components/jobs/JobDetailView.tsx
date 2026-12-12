@@ -18,6 +18,7 @@ import { jobFacts } from "@/lib/jobs/jobFacts";
 import { CandidateProfile } from "@/lib/resume/types";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, toFitInput } from "@/lib/matcher/scoring";
 import { barsHaveEvidence } from "@/lib/matcher/prefPartsEvidence";
+import { requirementChecklist } from "@/lib/matcher/requirementList";
 import { companySourceLabel } from "@/lib/company-profile/industryTags";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { jobDescriptionText } from "@/lib/jobs/descriptionText";
@@ -1138,6 +1139,37 @@ export default function JobDetailView({
             className="lg:hidden mt-4 sm:mt-3 pt-3 border-t border-[#E2E8F0]"
           />
         )}
+
+        {/* Requirement checklist (owner, 12 Dec): the requirements this posting states, ticked against the reader's
+            resume. Built by lib/matcher/requirementList so the wording and the rule for a tick live in one place. It
+            describes the posting, not the reason the row was shown - a row can arrive from outside the filter the
+            reader picked, and a list that implied otherwise would be wrong on exactly those rows. */}
+        {(() => {
+          const checklist = requirementChecklist({
+            requiredSkills: diagnostics?.jobRequiredSkills,
+            matchedSkills: diagnostics?.matchedSkills,
+            missingSkills: diagnostics?.missingSkills,
+            hasConfirmedResume: Boolean(resumeFeedsScore),
+            isPro: Boolean(isUnlocked),
+          });
+          return (
+            <div data-testid="requirement-checklist" className="mt-4 sm:mt-3 pt-3 border-t border-[#E2E8F0]">
+              <p className="text-[12px] font-bold text-[#0F172A]">Requirements in this posting</p>
+              <p className="text-[11px] text-[#64748B] mt-0.5">{checklist.line}</p>
+              {checklist.items.length > 0 && (
+                <ul className="mt-2 space-y-1">
+                  {checklist.items.map((item) => (
+                    <li key={item.label} className="flex items-start gap-1.5 text-[11px]">
+                      <span aria-hidden className={item.met ? "text-emerald-600 font-bold" : "text-[#94A3B8] font-bold"}>{item.met ? "\u2713" : "\u2715"}</span>
+                      <span className={item.met ? "text-[#0F172A]" : "text-[#64748B]"}>{item.label}</span>
+                      <span className="sr-only">{item.met ? "met" : "to check"}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       {/* (3) CONTENT ORDER & (4) RIGHT RAIL */}
