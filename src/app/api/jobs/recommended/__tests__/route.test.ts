@@ -2159,4 +2159,62 @@ describe("Company filter plan gate (owner, 6 Dec): guests/Free get company filte
       delete (globalThis as any).__mockSupabaseClient;
     }
   }, 15000);
+
+
+  it("both pools timing out reports an unknown total, never zero", async () => {
+    // The companion test above only hangs the first pool, so a page of rows comes back and the total is known;
+    // the branch that answers with nothing at all was unpinned, and reverting its totalCount to 0 left the whole
+    // suite green. This is that branch: every pool query hangs, so the answer is an empty list with an unknown
+    // total. totalCount: 0 here would claim "no jobs match" when the truth is "we never got an answer", which is
+    // the distinction the owner has been finding wrong in other places all day.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "250";
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
+    const hang = (b: any): any =>
+      new Proxy(b, {
+        get(t, p) {
+          if (p === "abortSignal") return (signal: AbortSignal) => hang((t as any).abortSignal(signal));
+          if (p === "then") {
+            return (onF: any, onR: any) =>
+              new Promise((res2, rej2) =>
+                setTimeout(() => {
+                  try {
+                    Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                  } catch (e) {
+                    rej2(e);
+                  }
+                }, 60000)
+              );
+          }
+          const v = (t as any)[p];
+          if (typeof v !== "function") return v;
+          return (...args: any[]) => {
+            const r = v.apply(t, args);
+            return r && typeof r.then === "function" ? hang(r) : r;
+          };
+        },
+      });
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => {
+        const builder = db.from(table);
+        return table === "jobs" || table === "jobs_public" ? hang(builder) : builder;
+      },
+    };
+    try {
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.degraded).toBe("pool-timeout");
+      expect(body.jobs).toEqual([]);
+      // The assertion this branch was missing. Reverting the route to totalCount: 0 fails right here.
+      expect(body.totalCount).toBeNull();
+    } finally {
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      delete (globalThis as any).__mockSupabaseClient;
+    }
+  }, 15000);
 });
+
