@@ -176,6 +176,26 @@ export default function AppTopBar({
           </Link>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {/* Guests: the Log in / Get started pair lives here, not only in the sticky bar. On /jobs the bar
+              becomes the compact tabs row, which hides that cluster below sm and left guests with no way in. */}
+          {!user && (
+            <>
+              <Link
+                href="/login"
+                data-testid="app-mobile-guest-login"
+                className="inline-flex items-center justify-center h-9 px-3 rounded-full text-[13px] font-medium text-[#0F172A] hover:bg-[#F1F5F9] transition-colors min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+              >
+                Log in
+              </Link>
+              <Link
+                href="/signup"
+                data-testid="app-mobile-guest-signup"
+                className="inline-flex items-center justify-center h-9 px-3.5 rounded-full text-[13px] font-medium bg-[#2563EB] text-white hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-colors min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
+              >
+                Get started
+              </Link>
+            </>
+          )}
           {/* /profile sends a signed-out visitor to login with a return to the profile, so the same link serves guests. */}
           <Link
             href="/profile"
