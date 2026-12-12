@@ -14,7 +14,7 @@
  *   2  missing or unavailable evidence - no data, invalid input, or freshness that cannot be judged;
  *   0  healthy, or an amber "incomplete" verdict whose freshness was judged and is fine.
  */
-import type { SourceFreshnessResult, SourceHealthResult } from "@/lib/observability/sourceHealth";
+import type { SourceFreshnessResult, SourceHealthResult, SuccessGapResult } from "@/lib/observability/sourceHealth";
 import type { SourceHealthAlertKind } from "@/lib/observability/sourceHealthEmail";
 
 export interface SourceHealthGateInput {
@@ -22,6 +22,8 @@ export interface SourceHealthGateInput {
   freshness: SourceFreshnessResult;
   /** Configured expected sources, named only in the healthy line. */
   expectedSourceCount?: number;
+  /** Largest completed-cycle gap in the window. Absent keeps the gate's previous behaviour exactly. */
+  successGaps?: SuccessGapResult;
 }
 
 export interface SourceHealthGateDecision {
@@ -63,6 +65,14 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
   if (health.status === "degraded") {
     const reason = String(health.reason ?? "degraded");
     return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${reason}`, alert: { kind: "degraded", summary: reason } };
+  }
+
+  // A gap that already opened and closed inside the window. The stale-success rule above measures the age of the
+  // newest success at the moment this runs, which is a sample: a 23-hour outage that ended an hour ago reads healthy.
+  if (input.successGaps?.status === "exceeded") {
+    const g = input.successGaps;
+    const summary = `no ingest cycle completed for ${g.maxGapHours}h (${g.from} to ${g.to}), threshold ${g.thresholdHours}h`;
+    return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
   }
 
   if (freshness.status === "degraded") {
