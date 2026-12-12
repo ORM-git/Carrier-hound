@@ -60,14 +60,16 @@ describe('the saved LinkedIn URL survives a reload',()=>{
  it('does not overwrite what the user is typing with the stored value',async()=>{
    vi.stubEnv('NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED','true');
    auth.mockResolvedValue({data:{session:{access_token:'fixture-token'}}});
-   let release:((r:Response)=>void)|null=null;
+   // Held in an object rather than a `let` so the type stays callable: TS narrows a `let` assigned null in the
+   // enclosing scope to `null` at the call site, which is what the type check flagged here.
+   const deferred:{release?:((r:Response)=>void)}={};
    const fetcher=vi.fn((_url:string,init?:any)=>init?.method==='GET'
-     ? new Promise<Response>(r=>{release=r;})
+     ? new Promise<Response>(r=>{deferred.release=r;})
      : Promise.resolve(new Response(JSON.stringify({ok:true}),{status:200})));
    vi.stubGlobal('fetch',fetcher);
    render(<Sources email="fixture@example.test" initialLinkedinUrl="" candidate={null} isPro={false} onProfileConfirmed={vi.fn()}/>);
    fireEvent.change(screen.getByLabelText('LinkedIn profile URL'),{target:{value:'https://www.linkedin.com/in/typed-now'}});
-   release?.(new Response(JSON.stringify({ok:true,linkedinUrl:'https://www.linkedin.com/in/saved-earlier'}),{status:200}));
+   deferred.release?.(new Response(JSON.stringify({ok:true,linkedinUrl:'https://www.linkedin.com/in/saved-earlier'}),{status:200}));
    await waitFor(()=>expect(screen.getByLabelText('LinkedIn profile URL')).toHaveProperty('value','https://www.linkedin.com/in/typed-now'));
  });
  it('refreshes the cached session after a save so the next read sees the value',async()=>{
