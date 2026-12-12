@@ -34,7 +34,7 @@ vi.mock("@/lib/security/progressiveLockout", () => ({
 }));
 
 import { ADMIN_EMAIL } from "@/lib/admin/allowList.server";
-import { PROTECTED_ROUTES, canonicalRoutePath, isGatedHtmlAlias } from "@/middleware";
+import { PROTECTED_ROUTES, canonicalRoutePath, isGatedHtmlAlias, isKnownJobsSubroute, retiredJobsPathRedirect } from "@/middleware";
 
 const ADMIN = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -145,6 +145,58 @@ describe("the retired job detail route redirects in middleware", () => {
   it("leaves the feed itself alone", async () => {
     const res = await mw("/jobs?id=abc123");
     expect(res.status).not.toBe(301);
+  });
+});
+
+describe("every retired /jobs/<slug> link redirects in middleware, not just /jobs/detail", () => {
+  // #1833 closed /jobs/detail and left the rest of its class open: /jobs/:id and /jobs/* are redirect sources
+  // in public/_redirects, which this host ignores, so a legacy /jobs/legacy-slug-123 dead-ended at a 404.
+  it("sends a legacy slug to the feed", async () => {
+    const res = await mw("/jobs/legacy-slug-123");
+    expect(res.status).toBe(301);
+    const location = res.headers.get("location") || "";
+    expect(location).toContain("/jobs");
+    expect(location).not.toContain("legacy-slug-123");
+  });
+
+  it("keeps the query string, the same way /jobs/detail does", async () => {
+    const res = await mw("/jobs/legacy-slug-123?utm_source=chat&id=7");
+    expect(res.status).toBe(301);
+    const location = res.headers.get("location") || "";
+    expect(location).toContain("utm_source=chat");
+    expect(location).toContain("id=7");
+  });
+
+  it("catches a deeper path under /jobs too", async () => {
+    const res = await mw("/jobs/some/deeper/slug");
+    expect(res.status).toBe(301);
+    expect(res.headers.get("location") || "").toContain("/jobs");
+  });
+
+  it("leaves the interview-pack rule in front of the catch-all", async () => {
+    // Both rules currently land on /jobs, so the response cannot tell them apart; what matters is that the
+    // interview-pack rule still claims the path first, so its destination can change without the catch-all
+    // swallowing it. The rule sits above the catch-all in middlewareImpl for exactly that reason.
+    const res = await mw("/jobs/legacy-slug-123/interview-pack");
+    expect(res.status).toBe(301);
+    expect(res.headers.get("location") || "").toContain("/jobs");
+  });
+
+  it("leaves the feed itself alone", async () => {
+    const res = await mw("/jobs");
+    expect(res.status).not.toBe(301);
+  });
+
+  it("would leave a real sub-route alone if one existed", () => {
+    expect(isKnownJobsSubroute("/jobs/detail")).toBe(false);
+    expect(isKnownJobsSubroute("/jobs/detail", ["detail"])).toBe(true);
+    expect(isKnownJobsSubroute("/jobs/detail/deeper", ["detail"])).toBe(true);
+    expect(isKnownJobsSubroute("/jobs/", ["detail"])).toBe(false);
+    // The rule itself, not only the helper: a route the app serves must survive the catch-all.
+    expect(retiredJobsPathRedirect("/jobs/detail", ["detail"])).toBeNull();
+    expect(retiredJobsPathRedirect("/jobs/legacy-slug-123", ["detail"])).toBe("/jobs");
+    expect(retiredJobsPathRedirect("/jobs", ["detail"])).toBeNull();
+    expect(retiredJobsPathRedirect("/jobs.html", ["detail"])).toBeNull();
   });
 });
 
