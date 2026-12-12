@@ -48,7 +48,6 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { searchRadarCities, radarMarkerSize } from "@/lib/jobs/radarView";
 import "./radar-reference.css";
 import RadarFlatMap from "./RadarFlatMap";
-import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 
 // Convert latitude and longitude to 3D Cartesian coordinates on sphere
 function latLngToVector3(lat: number, lng: number, radius: number = 5) {
@@ -532,6 +531,16 @@ export default function JobRadarGlobe() {
     handleResetOrbit();
   };
 
+  // Filters that narrow the drawer below the pin's own bucket. With none applied the pin's count is
+  // exactly this drawer's set; with any applied, no count is claimed.
+  const drawerFilterCount = [
+    countryFilter !== "all",
+    categoryFilter !== "all",
+    remoteFilter,
+    internshipFilter,
+    verifiedOnly,
+  ].filter(Boolean).length;
+
   const hasActiveFilters =
     countryFilter !== "all" ||
     regionFilter !== "all" ||
@@ -565,81 +574,56 @@ export default function JobRadarGlobe() {
       try {
         const supabase = createClient();
         const pageSize = 10;
-        const offset = (page - 1) * pageSize;
 
-        let query = supabase
-          .from("jobs_public")
-          .select(
-            "id, title, company, location, country_code, remote_scope, remote_eligibility, job_type, salary_text, verified, source_type, apply_url, posted_at, discovered_at, last_seen_at, seniority, category",
-            { count: "exact" }
-          )
-          .or(VISIBLE_SOURCE_FILTER)
-          .eq("status", "active");
+        // The drawer reads its rows from the server, not from jobs_public in the browser: that view
+        // masks location to '' for anyone who is not a paying subscriber, so a client-side
+        // `location ilike %City%` matched nothing and the drawer sat empty under the pin's count.
+        // /api/radar/jobs filters on the base table with the same city bucket the pin counts.
+        const { data: { session } } = await supabase.auth.getSession();
+        const token = session?.access_token;
 
-        // Target: City or Worldwide Remote
-        if (target.isWorldwideRemote || target.id === "worldwide-remote") {
-          query = query.or("remote_scope.eq.worldwide,location.ilike.%remote%");
-        } else {
-          query = query.ilike("location", `%${target.name}%`);
-        }
+        const drawerParams = new URLSearchParams();
+        drawerParams.set("city", target.id);
+        drawerParams.set("page", String(page));
+        drawerParams.set("pageSize", String(pageSize));
+        if (countryFilter !== "all") drawerParams.set("country", countryFilter);
+        if (categoryFilter !== "all") drawerParams.set("category", categoryFilter);
+        if (remoteFilter) drawerParams.set("remote", "true");
+        if (internshipFilter) drawerParams.set("internship", "true");
+        if (verifiedOnly) drawerParams.set("verified", "true");
 
-        // Filter 1: Country (if specific country chosen)
-        if (countryFilter !== "all") {
-          query = query.eq("country_code", countryFilter.toUpperCase());
-        }
-
-        // Filter 2: Category
-        if (categoryFilter !== "all") {
-          const cleanCat = categoryFilter.replace(/[%_(),"'`;\\$*]/g, " ").trim();
-          if (cleanCat) {
-            query = query.or(`category.ilike.%${cleanCat}%,title.ilike.%${cleanCat}%`);
-          }
-        }
-
-        // Filter 3: Remote Only
-        if (remoteFilter) {
-          query = query.or(
-            "remote_scope.eq.worldwide,remote_scope.eq.remote,location.ilike.%remote%"
-          );
-        }
-
-        // Filter 4: Internships Only
-        if (internshipFilter) {
-          query = query.or(
-            "job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%"
-          );
-        }
-
-        // Verified Only Toggle
-        if (verifiedOnly) {
-          query = query.eq("verified", true);
-        }
-
-        const { data, count, error } = await query
-          .order("discovered_at", { ascending: false, nullsFirst: false })
-          .range(offset, offset + pageSize - 1)
-          .abortSignal(controller.signal);
+        const drawerRes = await fetch(`/api/radar/jobs?${drawerParams.toString()}`, {
+          signal: controller.signal,
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
 
         if (!isCurrent()) return;
 
-        if (error) throw error;
+        if (!drawerRes.ok) {
+          throw new Error(`Radar jobs request failed with status ${drawerRes.status}`);
+        }
 
-        const cards: RadarJobCard[] = (data || []).map((row: any) => ({
+        const drawerPayload = await drawerRes.json();
+        if (!isCurrent()) return;
+        const data = Array.isArray(drawerPayload.jobs) ? drawerPayload.jobs : [];
+        const hasMoreRows = Boolean(drawerPayload.hasNextPage);
+
+        const cards: RadarJobCard[] = (data as any[]).map((row: any) => ({
           id: row.id,
           title: row.title || "Engineering Role",
           company: row.company || "Verified Company",
           location: row.location || "Remote",
-          countryCode: row.country_code,
-          remoteScope: row.remote_scope || "unknown",
-          remoteEligibility: row.remote_eligibility || "unrestricted",
-          jobType: (row.job_type || "full_time").replace("_", " "),
-          salaryText: row.salary_text || null,
+          countryCode: row.countryCode,
+          remoteScope: row.remoteScope || "unknown",
+          remoteEligibility: row.remoteEligibility || "unrestricted",
+          jobType: (row.jobType || "full_time").replace("_", " "),
+          salaryText: row.salaryText || null,
           verified: Boolean(row.verified),
-          sourceType: row.source_type || "ats",
-          applyUrl: row.apply_url || "#",
-          postedAt: row.posted_at,
-          discoveredAt: row.discovered_at,
-          lastSeenAt: row.last_seen_at,
+          sourceType: row.sourceType || "ats",
+          applyUrl: row.applyUrl || "#",
+          postedAt: row.postedAt,
+          discoveredAt: row.discoveredAt,
+          lastSeenAt: row.lastSeenAt,
           seniority: row.seniority,
         }));
 
@@ -712,9 +696,11 @@ export default function JobRadarGlobe() {
           setDrawerJobs(cards);
         }
 
-        const total = count ?? cards.length;
-        setJobsTotal(total);
-        setJobsHasMore(offset + pageSize < total);
+        // No exact total is counted server-side (a count over the city bucket measured ~10s in
+        // production). Unfiltered, the pin's own count is exactly this drawer's set; filtered, the
+        // panel shows how many rows are loaded rather than a number nothing can confirm.
+        setJobsTotal(drawerFilterCount === 0 ? target.totalCount : 0);
+        setJobsHasMore(hasMoreRows);
         setJobsPage(page);
       } catch (err: any) {
         if (!isCurrent()) return;
@@ -723,7 +709,7 @@ export default function JobRadarGlobe() {
         if (isCurrent()) setJobsLoading(false);
       }
     },
-    [countryFilter, categoryFilter, remoteFilter, internshipFilter, verifiedOnly, isPro]
+    [countryFilter, categoryFilter, remoteFilter, internshipFilter, verifiedOnly, isPro, drawerFilterCount]
   );
 
   // Clear old/unlocked rows before paint and invalidate all old continuations.
@@ -1770,12 +1756,14 @@ export default function JobRadarGlobe() {
     if (selectedCity.isWorldwideRemote) {
       p.set("remote", "true");
     } else {
-      p.set("city", selectedCity.name);
+      // /jobs reads `location`; it never read `city`, so every city click landed on the unfiltered feed.
+      p.set("location", selectedCity.name);
     }
     if (countryFilter !== "all") p.set("country", countryFilter);
-    if (categoryFilter !== "all") p.set("cat", categoryFilter);
+    if (categoryFilter !== "all") p.set("category", categoryFilter);
     if (remoteFilter) p.set("remote", "true");
-    if (internshipFilter) p.set("internship", "true");
+    // /jobs reads `jobType`; `internship=true` was dropped on the hop.
+    if (internshipFilter) p.set("jobType", "internship");
     return `/job-search/all?${p.toString()}`;
   }, [selectedCity, countryFilter, categoryFilter, remoteFilter, internshipFilter]);
 
@@ -1837,7 +1825,7 @@ export default function JobRadarGlobe() {
               {telemetry?.cities.map((city) => (
                 <Link
                   key={city.id}
-                  href={`/job-search/all?city=${encodeURIComponent(city.name)}`}
+                  href={`/job-search/all?location=${encodeURIComponent(city.name)}`}
                   className="p-2.5 rounded-lg bg-slate-800/60 hover:bg-cyan-950/60 border border-slate-700/60 text-left transition-all"
                 >
                   <p className="text-xs font-bold text-white truncate">{city.name}</p>
@@ -2271,14 +2259,22 @@ export default function JobRadarGlobe() {
                     <span>•</span>
                   </>
                 )}
-                <span className="font-semibold text-emerald-400">
-                  {(jobsTotal > 0 ? jobsTotal : selectedCity.totalCount).toLocaleString()} Active
-                </span>
-                <span>•</span>
-                <span className="text-slate-400 font-medium">
-                  {(jobsTotal > 0 ? jobsTotal : selectedCity.verifiedCount).toLocaleString()}{" "}
-                  Verified
-                </span>
+                {drawerFilterCount === 0 ? (
+                  <>
+                    <span className="font-semibold text-emerald-400">
+                      {(jobsTotal > 0 ? jobsTotal : selectedCity.totalCount).toLocaleString()} Active
+                    </span>
+                    <span>•</span>
+                    <span className="text-slate-400 font-medium">
+                      {(jobsTotal > 0 ? jobsTotal : selectedCity.verifiedCount).toLocaleString()}{" "}
+                      Verified
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-slate-400 font-medium">
+                    {drawerFilterCount} filter{drawerFilterCount === 1 ? "" : "s"} applied
+                  </span>
+                )}
               </div>
             </div>
 
@@ -2566,7 +2562,7 @@ export default function JobRadarGlobe() {
                       Loading...
                     </span>
                   ) : (
-                    `Load More (${drawerJobs.length} of ${jobsTotal})`
+                    `Load More (${drawerJobs.length}${drawerFilterCount === 0 ? ` of ${jobsTotal}` : ""})`
                   )}
                 </button>
               </div>
@@ -2576,7 +2572,8 @@ export default function JobRadarGlobe() {
           {/* Drawer Footer Actions with Filter Synchronization */}
           <div className="p-3 bg-slate-950 border-t border-cyan-500/20 flex items-center justify-between text-xs">
             <span className="text-slate-400">
-              Showing {drawerJobs.length} of {jobsTotal} roles
+              Showing {drawerJobs.length}
+              {drawerFilterCount === 0 ? ` of ${jobsTotal}` : ""} roles
             </span>
             <Link
               href={exploreAllUrl}
