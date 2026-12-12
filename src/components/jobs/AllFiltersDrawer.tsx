@@ -86,7 +86,7 @@ interface AllFiltersDrawerProps {
   yearsControl?: { ready: boolean; tabSupported: boolean; checking?: boolean; saved?: { min: number | null; max: number | null } | null };
   /** Called each time the drawer opens so the page can refresh its (fail-closed) readiness before a years choice is made. */
   onYearsRecheck?: () => void;
-  /** Paid account. The company controls read COMPANY_FILTER_REQUIRES_PRO, which is off (owner, 12 Dec). */
+  /** Paid account. The company controls read COMPANY_FILTER_REQUIRES_PRO, which is on: company filtering is paid-only. */
   isPro?: boolean;
   /**
    * Saved preferences. The Areas of Interests and Company Insights controls write here (one source of truth with the
@@ -185,7 +185,7 @@ export default function AllFiltersDrawer({
     excludedSkillsFilter: capabilities?.excludedSkillsFilter ?? fetchedCaps.excludedSkillsFilter,
     preferredSkillsRanking: capabilities?.preferredSkillsRanking ?? fetchedCaps.preferredSkillsRanking,
   };
-  // Company filtering: one gate for the whole product (COMPANY_FILTER_REQUIRES_PRO, currently off).
+  // Company filtering: one gate for the whole product (COMPANY_FILTER_REQUIRES_PRO, on: paid-only, as on 6 Dec).
   const companyLocked = COMPANY_FILTER_REQUIRES_PRO && !isPro;
   // A preference control is only offered when the server would apply it: a visible control that cannot change
   // the feed is the exact thing this change is meant to remove.
@@ -970,25 +970,32 @@ export default function AllFiltersDrawer({
             <section data-section="company" aria-label="Company Insights" className="space-y-4">
               {sectionHead("Company Insights")}
               <div className={CARD}>
-                <label htmlFor="af-company" className={LABEL}>Company</label>
                 {companyLocked ? (
-                  <div className="flex items-center gap-2 text-[13px] text-[#94A3B8]">
-                    <Lock className="w-3.5 h-3.5 shrink-0" />
-                    <span>Pro feature</span>
-                  </div>
+                  <>
+                    {/* No <label> here: with the box gone there is nothing to label, and a label pointing at an
+                        id that is not in the document is announced as an unnamed control. */}
+                    <span className={LABEL}>Company</span>
+                    <div className="flex items-center gap-2 text-[13px] text-[#94A3B8]">
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>Pro feature</span>
+                    </div>
+                  </>
                 ) : (
-                  <div className="relative">
-                    <Building className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="af-company"
-                      aria-label="Company"
-                      type="text"
-                      placeholder="e.g. Stripe, OpenAI, Linear..."
-                      value={draft.company || ""}
-                      onChange={(e) => setDraft((p) => ({ ...p, company: e.target.value }))}
-                      className={INPUT}
-                    />
-                  </div>
+                  <>
+                    <label htmlFor="af-company" className={LABEL}>Company</label>
+                    <div className="relative">
+                      <Building className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="af-company"
+                        aria-label="Company"
+                        type="text"
+                        placeholder="e.g. Stripe, OpenAI, Linear..."
+                        value={draft.company || ""}
+                        onChange={(e) => setDraft((p) => ({ ...p, company: e.target.value }))}
+                        className={INPUT}
+                      />
+                    </div>
+                  </>
                 )}
               </div>
               <div className={CARD}>

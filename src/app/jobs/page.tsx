@@ -102,6 +102,10 @@ import {
 
 const PaywallModal = dynamic(() => import("@/components/PaywallModal"), { ssr: false });
 
+// Handed to the All Filters drawer while the capability answer is not known (in flight or failed): every control that
+// depends on it is then offered as unavailable, so the drawer never reads a stale yes.
+const NO_CAPABILITIES = { industryFilter: false, titleExclusions: false, excludedSkillsFilter: false, preferredSkillsRanking: false } as const;
+
 const GUEST_HIDDEN_JOBS_KEY = "cm_hidden_jobs_guest";
 
 function getScopedHiddenJobsKey(userId?: string | null): string {
@@ -355,7 +359,7 @@ function JobsPageInner() {
   // Commit epoch for async years Apply: any newer Apply/Clear/URL restore/tab change/unmount invalidates a pending commit.
   const yearsEpoch = useRef(0);
   const activeTabRef = useRef<JobTab>("recommended");
-  const { ready: yearsFilterReady, checking: yearsChecking, refresh: refreshYearsCapability } = useRequiredYearsCapability();
+  const { ready: yearsFilterReady, checking: yearsChecking, capabilities: serverCapabilities, refresh: refreshYearsCapability } = useRequiredYearsCapability();
   // The years choice is applied only on the Recommended feed (saved/applied tabs have no numeric years predicate)
   // and only when the server says it can. Otherwise nothing is sent, nothing counts as active, the URL drops it.
   activeTabRef.current = activeTab;
@@ -367,7 +371,7 @@ function JobsPageInner() {
     const onAuth = () => {
       yearsEpoch.current++;
       setSelectedYears(INHERIT_YEARS);
-      void refreshYearsCapability();
+      void refreshYearsCapability({ fresh: true }); // a different identity: the previous answer belongs to the old one
     };
     window.addEventListener("careermonke_auth_updated", onAuth);
     return () => window.removeEventListener("careermonke_auth_updated", onAuth);
@@ -2928,7 +2932,10 @@ function JobsPageInner() {
                       ? { min: preferences.requiredYearsMin ?? null, max: preferences.requiredYearsMax ?? null }
                       : null,
                   }}
-                  onYearsRecheck={() => { void refreshYearsCapability(); }}
+                  onYearsRecheck={() => { void refreshYearsCapability({ fresh: true }); }}
+                  // The drawer's Areas of Interests controls read the same capability answer the readiness check just
+                  // fetched, so opening the drawer costs one request, not two that could disagree.
+                  capabilities={serverCapabilities ?? NO_CAPABILITIES}
                   savedPriorities={
                     savedSummary
                       ? { summary: savedSummary, onEdit: () => { yearsEpoch.current++; setAllFiltersDrawerOpen(false); setPreferencesOpen(true); } }

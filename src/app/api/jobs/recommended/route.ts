@@ -360,9 +360,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
     // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
     const feedConstraints = feedConstraintsFromParams(searchParams);
-    // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it was paid-only.
-    // Owner, 12 Dec: that lock is off (COMPANY_FILTER_REQUIRES_PRO), so a Free account's include-company list
-    // is honoured like everyone else's.
+    // Owner, 6 Dec: include-company (like the company filter) unmasks a locked employer, so it is paid-only.
+    // COMPANY_FILTER_REQUIRES_PRO is ON, so a Free account's include-company list is dropped here and the client
+    // shows the lock: one gate both routes and both clients read, not dead code.
     if (!companyFilterAllowed(isPro)) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
       return respond({ error: "Company preferences unavailable", jobs: [], totalCount: null }, { status: 503 });
@@ -563,8 +563,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
 
-    // 10. Company hard filter (server-side, jobs table only). The paid-only rule is off (owner, 12 Dec);
-    // COMPANY_FILTER_REQUIRES_PRO is the one gate. Matched on `company`, the column `jobs` actually has:
+    // 10. Company hard filter (server-side, jobs table only). Paid-only (owner, 6 Dec): COMPANY_FILTER_REQUIRES_PRO
+    // is ON, so a Free account's company param is dropped here. Matched on `company`, the column `jobs` actually has:
     // the old clause also asked for `company_slug`, which only exists on job_postings, and PostgREST
     // rejected the whole request as an unknown column (the search route carried the same bug).
     if (companyFilterAllowed(isPro) && companyParam && companyParam.trim() && companyParam.toLowerCase() !== "all") {
