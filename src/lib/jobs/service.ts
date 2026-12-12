@@ -907,9 +907,35 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       // Stable search session (server flag OFF by default: no session is ever held, so no header is ever sent).
       const sessionToken = sessionTokenFor(params);
       const searchUrl = `${baseUrl}/api/jobs/search?${params.toString()}`;
-      const requestSearch = () =>
-        fetch(searchUrl, { headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers, signal: options.signal });
-      let res = await requestSearch();
+      const requestSearch = (signal?: AbortSignal) =>
+        fetch(searchUrl, {
+          headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers,
+          signal: signal ?? options.signal,
+        });
+
+      // Composition, decided by main and recorded here so it is not re-derived: the bounded 503 retry stays inside,
+      // the stall guard wraps the whole attempt. They are different failures - a 503 is an answer that comes back
+      // quickly and may recover on one retry, a stall is a request that never answers at all - and they compose in
+      // one direction only. The guard must time the total including the retry, because a search that stalls on the
+      // first attempt and again on the retry is one slow search to the reader. A stall answers the same degraded
+      // shape the retry path answers, so the page has one degraded contract and not two.
+      let res: Response;
+      try {
+        res = await withStallGuard(options.signal, async (signal) => {
+          let attempt = await requestSearch(signal);
+          if (attempt.status === 503) attempt = await requestSearch(signal);
+          return attempt;
+        });
+      } catch {
+        return {
+          jobs: [],
+          totalCount: null,
+          nextCursor: null,
+          hasNextPage: false,
+          isDegraded: true,
+          error: "degraded",
+        };
+      }
       let json: any = null;
       let bodyUnreadable = false;
       if (res.ok) {
@@ -933,34 +959,19 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           }
         }
       }
-      // A 503 is the search route's own degraded answer - which is exactly what one transient upstream blip
-      // becomes (a gateway 5xx, a dropped connection) - and it used to be final here while every other non-ok
-      // status got the public-preview fallback below. One bounded re-request first: a single blip must not turn
-      // into "Couldn't load jobs", and the second answer, whatever it is, then follows the ordinary path.
       if (res.status === 503) {
-        res = await requestSearch();
-        if (res.ok) {
-          try {
-            json = await res.json();
-          } catch (retryReadErr) {
-            if (options.signal?.aborted) throw retryReadErr;
-            bodyUnreadable = true;
-          }
-        }
-        if (res.status === 503) {
-          // Still degraded after one retry: the route really is down. Answer the degraded state directly instead
-          // of dropping to the public-preview fallback - a narrower, staler feed served silently is worse than an
-          // honest "try again", and the page's own Retry is the recovery.
-          await res.json().catch(() => ({}));
-          return {
-            jobs: [],
-            totalCount: null,
-            nextCursor: null,
-            hasNextPage: false,
-            isDegraded: true,
-            error: "degraded",
-          };
-        }
+        // Still 503 after the one retry the guard already covered: the route really is down. Answer the degraded
+        // state directly instead of dropping to the public-preview fallback - a narrower, staler feed served
+        // silently is worse than an honest "try again", and the page's own Retry is the recovery.
+        await res.json().catch(() => ({}));
+        return {
+          jobs: [],
+          totalCount: null,
+          nextCursor: null,
+          hasNextPage: false,
+          isDegraded: true,
+          error: "degraded",
+        };
       }
       if (res.status === 403) {
         return {
@@ -1916,7 +1927,14 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
       const headers: Record<string, string> = {};
       if (token) headers["Authorization"] = `Bearer ${token}`;
 
-      const res = await fetch(`/api/jobs/search?id=${encodeURIComponent(cleanId)}`, { headers });
+      const res = await withStallGuard(undefined, (signal) =>
+        fetch(`/api/jobs/search?id=${encodeURIComponent(cleanId)}`, { headers, signal })
+      ).catch(() => null);
+      // A stall is not an answer about this job - it is not "missing" and not "masked" - so it must not return a
+      // verdict. Throwing here lands in this block's own catch below, which logs and falls through to the direct
+      // query, the same path a failed fetch has always taken. (Returning null was fine before main made the return
+      // type a discriminated JobReadResult with no null member.)
+      if (!res) throw new Error("server search stalled reading a single job");
       if (res.status === 403) {
         // The gate refused this read. That is not evidence the job does not exist.
         return { status: "masked" };
