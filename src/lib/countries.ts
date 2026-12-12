@@ -302,7 +302,7 @@ export function savedCountriesOrClause(codes: string[], equalityOnly: boolean): 
  * A caller that merges them must dedupe by id (see mergePoolArms), or the pool carries that card twice.
  *
  * Only the equality rule has a country arm worth indexing. With the rule off the country half is a
- * location ILIKE, no index serves it, and the caller keeps the single or().
+ * case-insensitive location match, no index serves it, and the caller keeps the single or().
  */
 export function savedCountriesSplitArms(codes: string[], equalityOnly: boolean): { countryCodes: string[]; remoteClause: string } | null {
   if (!equalityOnly || codes.length === 0) return null;
