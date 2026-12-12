@@ -93,6 +93,7 @@ import { normalizeDateWithProvenance } from '../src/lib/jobs/dateProvenance';
 import { WORK_AUTH_REQUIREMENTS_FLAG, workAuthorizationIngestColumns } from '../src/lib/jobs/workAuthorizationRequirements';
 import { applicantCountIngestColumns, applicantKeysUniform } from '../src/lib/jobs/applicantCountIngest';
 import { orderSalaryRange } from '../src/lib/jobs/salaryRangeOrder';
+import { resolveCurrency } from '../src/lib/jobs/currencyClaim';
 import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
 import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
 import { titleWinsCategory } from './utils/categoryPrecedence';
@@ -1686,7 +1687,7 @@ async function main() {
                 // Inverted source ranges are swapped here so the min <= max CHECK (04b) never rejects a write.
                 salary_min: orderSalaryRange({ min: j.salary_min, max: j.salary_max }).min,
                 salary_max: orderSalaryRange({ min: j.salary_min, max: j.salary_max }).max,
-                currency: j.currency || 'USD',
+                currency: resolveCurrency(j),
                 category: titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title),
                 posted_at: normalizeDate(j.posted_at),
                 // Row 38: persist the timezone assumption beside the instant (probe-gated, 20261206i).

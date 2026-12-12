@@ -30,6 +30,7 @@
  */
 
 import { orderSalaryRange } from '../src/lib/jobs/salaryRangeOrder';
+import { resolveCurrency } from '../src/lib/jobs/currencyClaim';
 import { enqueueBoardCompanyLogo } from '../src/lib/companies/logoQueue';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -1536,7 +1537,7 @@ export async function runBoardIngestion(options: IngestionOptions = {}): Promise
         salary_text: j.salary_text,
         salary_min: orderSalaryRange({ min: j.salary_min, max: j.salary_max }).min,
         salary_max: orderSalaryRange({ min: j.salary_min, max: j.salary_max }).max,
-        currency: j.currency || 'USD',
+        currency: resolveCurrency(j),
         category: j.category,
         posted_at: j.posted_at || null,
         last_seen_at: nowIso,
