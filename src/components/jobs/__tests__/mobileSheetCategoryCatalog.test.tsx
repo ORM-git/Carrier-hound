@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import MobileFilterSheet from "../MobileFilterSheet";
 
 /**
@@ -26,7 +26,21 @@ describe("the phone sheet's category select is the catalog", () => {
   beforeEach(() => {
     global.fetch = vi.fn(async () => new Response(JSON.stringify({ categories: CATALOG }), { status: 200, headers: { "content-type": "application/json" } })) as any;
   });
-  afterEach(() => { global.fetch = realFetch; });
+  afterEach(() => { cleanup(); global.fetch = realFetch; });
+
+  it("reads the catalog for the filters the reader has chosen, not for the whole corpus", async () => {
+    // Same arguments the phone panel passes. A bare call would offer a category with nothing behind the country
+    // already chosen, which is a chip that lands on an empty page.
+    const calls: string[] = [];
+    global.fetch = vi.fn(async (input: any) => {
+      calls.push(String(input));
+      return new Response(JSON.stringify({ categories: CATALOG }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as any;
+    render(<MobileFilterSheet isOpen onClose={() => {}} filters={{ ...filters, countryCode: "IN", jobType: "full-time" }} onApply={() => {}} onResetAll={() => {}} activeCount={0} hiddenCount={0} />);
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    expect(calls[0]).toContain("countryCode=IN");
+    expect(calls[0]).toContain("jobType=full-time");
+  });
 
   it("offers the catalog's options with the catalog's labels, including the ones the hand-kept nine lacked", async () => {
     render(<MobileFilterSheet isOpen onClose={() => {}} filters={filters} onApply={() => {}} onResetAll={() => {}} activeCount={0} hiddenCount={0} />);
