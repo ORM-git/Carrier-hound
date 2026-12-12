@@ -28,11 +28,12 @@ describe("category title fallback", () => {
   });
   it("covers the five bridged categories, the six live chips, and the group slugs a chip expands into", () => {
     expect(Object.keys(CATEGORY_TITLE_FALLBACK_TERMS).sort()).toEqual([
-      "analytics", "android", "appsec", "bi", "business-intelligence", "construction-trades", "content-marketing",
-      "data", "data-science", "design", "driving", "education", "finance", "flutter", "growth", "growth-marketing",
-      "hospitality", "hr", "hr-talent", "infosec", "ios", "logistics", "marketing", "mobile", "mobile-dev", "people",
-      "product", "product-marketing", "react-native", "recruiting", "retail", "sales", "security", "seo",
-      "supply-chain", "talent", "transportation", "warehouse",
+      "ai", "ai-ml", "analytics", "android", "appsec", "bi", "business-intelligence", "construction-trades",
+      "content-marketing", "customer-support", "data", "data-analytics", "data-science", "design", "driving",
+      "education", "finance", "flutter", "growth", "growth-marketing", "healthcare", "hospitality", "hr", "hr-talent",
+      "infosec", "ios", "legal", "logistics", "marketing", "mobile", "mobile-dev", "operations", "people", "product",
+      "product-marketing", "react-native", "recruiting", "retail", "sales", "security", "seo", "supply-chain",
+      "talent", "transportation", "warehouse",
     ]);
     expect(categoryFallbackOrClause("engineering")).toBeNull();
   });
@@ -113,18 +114,29 @@ describe("category title fallback", () => {
     expect(calls).toEqual([["eq", "category", "hospitality"]]);
   });
 
-  it("all four filter chains route a live chip through the term-list branch", () => {
+  // 12 Dec: the chains stopped carrying their own per-slug ladders. Each one now asks categoryFilterSpec for the
+  // predicate, which is the same definition the catalog counts with - so a slug cannot be filtered one way and
+  // counted another. This pins that shape: no chain may reintroduce a hand-written per-slug category clause.
+  it("every filter chain builds its category clause from the one shared spec", () => {
     for (const f of [
-      "src/app/api/jobs/search/route.ts",
       "src/app/api/jobs/recommended/route.ts",
+      "src/app/api/jobs/search/route.ts",
       "src/lib/jobs/service.ts",
       "src/lib/jobs/searchFilters.ts",
     ]) {
       const src = readFileSync(f, "utf8");
-      expect(src, f).toContain("TERM_LIST_CATEGORY_SLUGS.has(c)");
-      expect(src, f).toContain("applyCategoryFallback(query, c)");
-      // The accidental else stays for the URL-only slugs on purpose (a separate finding, not this fix).
-      expect(src, f).toContain("category.ilike.%${c}%,title.ilike.%${c}%");
+      expect(src, f).toContain("categoryFilterSpec(c)");
+      expect(src, f).toContain("categoryFilterOrClause(categorySpec)");
+      // No raw substring category match is added by these chains any more (the shared spec never emits an ilike).
+      expect(src, f).not.toContain('title.ilike.%ops%');
+      expect(src, f).not.toContain('title.ilike.%health%');
+      expect(src, f).not.toContain('title.ilike.%support%,title.ilike.%customer%');
+    }
+    // No chain keeps a hand-written per-slug ladder any more.
+    for (const f of ["src/app/api/jobs/search/route.ts", "src/app/api/jobs/recommended/route.ts", "src/lib/jobs/service.ts"]) {
+      const src = readFileSync(f, "utf8");
+      expect(src, f).not.toContain('if (c === "trending")');
+      expect(src, f).not.toContain('c === "ai-machine-learning"');
     }
   });
 });
