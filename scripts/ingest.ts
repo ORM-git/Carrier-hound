@@ -1229,6 +1229,24 @@ export async function recordIngestRun(
     for (const [feature, reason] of degradedFeatures) degradedNotes.push(`${feature}: ${reason}`);
     if (degradedNotes.length > 0) {
       runRecord.error = `degraded: ${degradedNotes.join('; ')}`.slice(0, 500);
+    } else if (runRecord.status !== 'success') {
+      // A warning that cannot say why is why a day of warnings could not be read from the database: every
+      // reason lived in the job log and nothing reached the row. Name the counts and the sources, so
+      // ingest_runs.error answers "why warning" on its own.
+      const failedSources = summary.sources.filter((s) => Number((s as any).failed || 0) > 0);
+      const warnedSources = summary.sources.filter((s) => Number((s as any).warnings || 0) > 0);
+      const reasons: string[] = [];
+      if (summary.totalFailed > 0) {
+        reasons.push(`${summary.totalFailed} failed row(s) across ${failedSources.length} source(s)`);
+      }
+      if ((summary.totalWarnings || 0) > 0) {
+        reasons.push(`${summary.totalWarnings} source warning(s)`);
+      }
+      if (summary.writeErrorBudgetExceeded) reasons.push('write-error budget exceeded');
+      if (failedSources.length > 0) reasons.push(`failed: ${failedSources.slice(0, 3).map((s) => s.sourceId).join(', ')}`);
+      if (warnedSources.length > 0) reasons.push(`warned: ${warnedSources.slice(0, 3).map((s) => s.sourceId).join(', ')}`);
+      if (reasons.length === 0) reasons.push('no per-source reason recorded');
+      runRecord.error = `warning: ${reasons.join('; ')}`.slice(0, 500);
     }
     if (hasCoverageColumn) {
       runRecord.coverage = coverageData;
