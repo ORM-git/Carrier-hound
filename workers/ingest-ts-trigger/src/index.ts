@@ -165,7 +165,9 @@ export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
   { key: "company-logo-repair", workflow: "company-logo-repair.yml", cadenceMinutes: 30, slackMinutes: 30, safety: "writes", realRun: "any-completed" },
   { key: "radar-refresh", workflow: "radar-refresh-cron.yml", cadenceMinutes: 180, slackMinutes: 45, safety: "writes", realRun: "any-completed" },
   { key: "inbound-poll", workflow: "inbound-poll-cron.yml", cadenceMinutes: 240, slackMinutes: 60, safety: "writes", realRun: "any-completed" },
-  { key: "python-ingest", workflow: "python-ingest.yml", cadenceMinutes: 360, slackMinutes: 120, safety: "writes", realRun: "any-completed" },
+  // 6-hourly cron plus an hour of slack. This used to be two hours of slack, which put the backstop at eight
+  // hours against a six-hour cadence: a fallback that far behind is a second schedule, not a backstop.
+  { key: "python-ingest", workflow: "python-ingest.yml", cadenceMinutes: 360, slackMinutes: 60, safety: "writes", realRun: "any-completed" },
   { key: "daily-digest", workflow: "daily-digest-cron.yml", cadenceMinutes: 1440, slackMinutes: 120, safety: "writes", realRun: "any-completed" },
   { key: "source-health", workflow: "source-health-cron.yml", cadenceMinutes: 1440, slackMinutes: 120, safety: "read", realRun: "any-completed" },
   { key: "dunning-dispatch", workflow: "dunning-dispatch-cron.yml", cadenceMinutes: 1440, slackMinutes: 180, safety: "money", realRun: "any-completed" },
