@@ -175,6 +175,52 @@ function isAtsSource(type: string): boolean {
 const capArgIdx = args.findIndex((a) => a === '--cap');
 const MAX_RUN_JOBS = capArgIdx !== -1 && args[capArgIdx + 1] ? parseInt(args[capArgIdx + 1], 10) : 50000;
 
+/**
+ * Jobs per source, measured 12 Dec 2026 from the twelve shards' own logs: the heaviest shard fetched 55,281 jobs for
+ * 1,669 sources (33.1 per source), and the two shards that finished their slice fetched 49,341 and 48,528.
+ *
+ * It is here, not in a config, because it is the number the run cap is derived from: a cap below a shard's own size
+ * does not pace the work, it truncates the work list, and because the slice order comes from a fixed config file the
+ * truncated tail is never fetched in any later cycle. Four shards measured under the 15,000 cap left 4,269 sources -
+ * 4,057 of them holding live jobs, 143,243 active jobs - outside every run.
+ */
+export const JOBS_PER_SOURCE_MEASURED = 33.1;
+
+/** Headroom for a day when more postings are live than on the day it was measured. */
+export const SLOW_DAY_HEADROOM = 1.2;
+
+/**
+ * The cap this run needs to finish its slice. `--cap` still wins whenever it is already large enough, so an operator
+ * bounding a small manual run keeps that bound; it only stops a cap that cannot cover the slice from cutting it.
+ */
+export function effectiveRunJobCap(configured: number, sliceSize: number | null | undefined): number {
+  if (!sliceSize || !Number.isFinite(sliceSize) || sliceSize <= 0) return configured;
+  return Math.max(configured, Math.ceil(sliceSize * JOBS_PER_SOURCE_MEASURED * SLOW_DAY_HEADROOM));
+}
+
+/**
+ * Where a slice resumes: the index just after the last source this run actually attempted, so a cut run continues
+ * instead of starting over. Returns 0 when every source in the slice was attempted.
+ */
+export function resumeIndexForSlice(sliceIds: readonly string[], attemptedIds: readonly string[]): number {
+  const attempted = new Set(attemptedIds);
+  let last = -1;
+  sliceIds.forEach((id, i) => {
+    if (attempted.has(id)) last = i;
+  });
+  return last + 1;
+}
+
+/**
+ * Wall-clock ceiling for the source loop, in minutes. The job timeout is 120 minutes and the run still has to write
+ * what it fetched, record coverage and clean up, so the default leaves 20 minutes for that. The deadline never
+ * interrupts a source that has started: it only stops the next one from starting.
+ */
+const RUN_DEADLINE_MINUTES = (() => {
+  const raw = Number.parseInt(process.env.INGEST_RUN_DEADLINE_MINUTES ?? '', 10);
+  return Number.isFinite(raw) && raw > 0 ? raw : 100;
+})();
+
 const perSourceIdx = args.findIndex((a) => a === '--per-source');
 const MAX_PER_SOURCE = perSourceIdx !== -1 && args[perSourceIdx + 1] ? parseInt(args[perSourceIdx + 1], 10) : null;
 
@@ -1411,6 +1457,56 @@ export interface IngestRunRecordOptions {
   selfHealOn?: boolean;
   /** Set when the row is being written because the run threw: the row says failed, not success. */
   forcedStatus?: 'failed';
+  /** What this visit to its shard covered. Recorded in coverage so the next visit can resume, and so a cut run
+   *  cannot read as a complete one. */
+  shardProgress?: ShardProgress | null;
+}
+
+/** Coverage of one visit to one shard, in numbers rather than in shape. */
+export interface ShardProgress {
+  shard_id: number | null;
+  /** Sources in the shard slice, the whole work list rather than what was left after a resume. */
+  slice_size: number;
+  /** Index into the slice where the next visit starts; 0 once the slice is complete. */
+  next_index: number;
+  sources_attempted: number;
+  sources_with_rows: number;
+  sources_left: number;
+  jobs_fetched: number;
+  jobs_written: number;
+  stopped_by: 'cap' | 'deadline' | null;
+  complete: boolean;
+}
+
+/** The cursor a previous visit left for this shard, read back from ingest_runs. */
+export interface ShardCursor {
+  nextIndex: number;
+  sliceSize: number | null;
+  from: string | null;
+}
+
+/**
+ * Pick the newest recorded progress for this shard out of recent ingest_runs rows.
+ *
+ * The cursor lives in ingest_runs.per_source_counts.coverage.shard_progress - a row and a JSONB column this code
+ * already writes - so it survives a deploy and needs no migration. Anything unreadable means index 0, which is the
+ * old behaviour rather than a wrong resume.
+ */
+export function pickShardCursor(rows: readonly any[], shardId: number | null): ShardCursor {
+  if (shardId === null || !Number.isFinite(shardId)) return { nextIndex: 0, sliceSize: null, from: null };
+  const withProgress = rows
+    .map((row) => ({ row, progress: row?.per_source_counts?.coverage?.shard_progress ?? null, shard: row?.per_source_counts?.coverage?.shard_id }))
+    .filter(({ progress, shard }) => progress && Number(shard) === shardId)
+    .sort((a, b) => String(b.row?.finished_at ?? '').localeCompare(String(a.row?.finished_at ?? '')));
+  const top = withProgress[0];
+  if (!top) return { nextIndex: 0, sliceSize: null, from: null };
+  const next = Number(top.progress.next_index);
+  const size = Number(top.progress.slice_size);
+  return {
+    nextIndex: Number.isSafeInteger(next) && next > 0 ? next : 0,
+    sliceSize: Number.isSafeInteger(size) && size > 0 ? size : null,
+    from: typeof top.row?.finished_at === 'string' ? top.row.finished_at : null,
+  };
 }
 
 /**
@@ -1438,6 +1534,7 @@ export async function recordIngestRun(
       // The fire's own start, so the cycle's completion estimate is anchored to a time the record can show.
       shardStartedAt: summary.startedAt,
     });
+    const coverageWithProgress = opts.shardProgress ? { ...coverageData, shard_progress: opts.shardProgress } : coverageData;
     const runRecord: Record<string, any> = {
       started_at: summary.startedAt,
       finished_at: summary.completedAt || new Date().toISOString(),
@@ -1453,8 +1550,8 @@ export async function recordIngestRun(
           {}
         ),
         coverage: opts.selfHealOn && opts.boardRecordsOut && Object.keys(opts.boardRecordsOut).length > 0
-          ? { ...coverageData, board_health: opts.boardRecordsOut }
-          : coverageData,
+          ? { ...coverageWithProgress, board_health: opts.boardRecordsOut }
+          : coverageWithProgress,
         // Coverage of the AI pass, beside the source coverage it qualifies: rows the model covered and rows
         // that stayed on rules. Present only when the pass was built.
         ...(summary.aiEnrichment ? { ai_enrichment: summary.aiEnrichment } : {}),
@@ -1475,7 +1572,7 @@ export async function recordIngestRun(
       runRecord.error = `degraded: ${degradedNotes.join('; ')}`.slice(0, 500);
     }
     if (hasCoverageColumn) {
-      runRecord.coverage = coverageData;
+      runRecord.coverage = coverageWithProgress;
     }
     const { error } = await supabase.from('ingest_runs').insert([runRecord]);
     if (error) {
@@ -1486,6 +1583,97 @@ export async function recordIngestRun(
   } catch (err: any) {
     console.warn(`   \u26a0\ufe0f ingest_runs record NOT written: ${err?.message || err}`);
     return false;
+  }
+}
+
+/** Read the last visit's cursor for this shard out of ingest_runs. Best effort: anything unreadable starts at the top. */
+async function loadShardCursor(
+  supabase: SupabaseClient | null,
+  shardId: number | null,
+  isSharded: boolean,
+  dryRun: boolean
+): Promise<ShardCursor> {
+  if (!isSharded || !supabase || dryRun || shardId === null || !hasIngestRunsTable) {
+    return { nextIndex: 0, sliceSize: null, from: null };
+  }
+  try {
+    const { data, error } = await supabase
+      .from('ingest_runs')
+      .select('finished_at,per_source_counts')
+      .order('finished_at', { ascending: false })
+      .limit(200);
+    if (error || !data) return { nextIndex: 0, sliceSize: null, from: null };
+    return pickShardCursor(data, shardId);
+  } catch {
+    // ALLOWLISTED: an unreadable cursor means this visit starts at the top, which is the behaviour before the cursor
+    // existed. Starting over costs time; resuming from a wrong index would cost sources.
+    return { nextIndex: 0, sliceSize: null, from: null };
+  }
+}
+
+/**
+ * Write the report the run already prints into reports/, so coverage survives the log.
+ *
+ * The workflow uploads reports/ingest-report.* as an artifact; until this existed the upload step found no files on
+ * two consecutive fires and every coverage claim had to be read out of a job log that expires in 90 days.
+ */
+export function writeIngestReport(summary: IngestionRunSummary, shardProgress: ShardProgress, dir = process.cwd()): string | null {
+  try {
+    const reportsDir = path.join(dir, 'reports');
+    fs.mkdirSync(reportsDir, { recursive: true });
+    const report = {
+      cycle_id: CYCLE_ID,
+      shard_id: SHARD_INDEX,
+      total_shards: TOTAL_SHARDS,
+      started_at: summary.startedAt,
+      finished_at: summary.completedAt,
+      duration_seconds: summary.durationSeconds,
+      dry_run: summary.dryRun,
+      totals: {
+        fetched: summary.totalFetched,
+        written: summary.totalInserted + summary.totalUpdated,
+        inserted: summary.totalInserted,
+        updated: summary.totalUpdated,
+        unchanged: summary.totalUnchanged || 0,
+        skipped: summary.totalSkipped,
+        duplicate_skipped: summary.totalDuplicateSkipped || 0,
+        warnings: summary.totalWarnings || 0,
+        errors: summary.totalFailed,
+      },
+      coverage: shardProgress,
+      sources: summary.sources.map((row) => ({
+        source_id: row.sourceId,
+        name: row.sourceName,
+        type: row.type,
+        fetched: row.fetched,
+        written: row.inserted + row.updated,
+        unchanged: row.unchanged || 0,
+        skipped: row.skipped,
+        warnings: row.warnings || 0,
+        errors: row.failed,
+      })),
+    };
+    const jsonPath = path.join(reportsDir, 'ingest-report.json');
+    fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2));
+    const md = [
+      `# Ingest report${SHARD_INDEX !== null ? ` - shard ${SHARD_INDEX}` : ''}`,
+      '',
+      `- cycle: ${CYCLE_ID ?? '-'}`,
+      `- started: ${summary.startedAt}  finished: ${summary.completedAt}  duration: ${summary.durationSeconds}s`,
+      `- sources: ${shardProgress.sources_attempted} of ${shardProgress.slice_size} attempted, ${shardProgress.sources_with_rows} returned rows, ${shardProgress.sources_left} left${shardProgress.stopped_by ? ` (${shardProgress.stopped_by})` : ''}`,
+      `- next visit starts at source index: ${shardProgress.next_index}`,
+      `- jobs: fetched ${shardProgress.jobs_fetched}, written ${shardProgress.jobs_written}`,
+      '',
+      '| source | type | fetched | written | unchanged | skipped | warnings | errors |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- |',
+      ...report.sources.map((row) => `| ${row.name} | ${row.type} | ${row.fetched} | ${row.written} | ${row.unchanged} | ${row.skipped} | ${row.warnings} | ${row.errors} |`),
+      '',
+    ];
+    fs.writeFileSync(path.join(reportsDir, 'ingest-report.md'), md.join('\n'));
+    return jsonPath;
+  } catch (err) {
+    console.warn(`   \u26a0\ufe0f ingest report NOT written: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
   }
 }
 
@@ -1599,6 +1787,32 @@ async function main() {
   if (OFFSET > 0 || (MAX_SOURCES_LIMIT && MAX_SOURCES_LIMIT > 0)) {
     sources = sources.slice(OFFSET, MAX_SOURCES_LIMIT ? OFFSET + MAX_SOURCES_LIMIT : undefined);
   }
+
+  // Coverage accounting (12 Dec 2026). The slice order comes from a fixed config file, so a cap that cuts the work
+  // list does not cost one run's tail: it costs the tail in every future cycle. Record where this visit stopped and
+  // start the next one there. The cursor rides in ingest_runs.per_source_counts.coverage.shard_progress, the row
+  // this code already writes, so it lives in the database and survives a deploy.
+  const sliceIds = sources.map((s) => s.id);
+  const shardCursor = await loadShardCursor(supabase, SHARD_INDEX, isShardedRun, isDryRun);
+  const resumeAt = Math.min(shardCursor.nextIndex, sliceIds.length);
+  if (resumeAt > 0) {
+    if (shardCursor.sliceSize !== null && shardCursor.sliceSize !== sliceIds.length) {
+      console.warn(`[Shard Cursor] the visit at ${shardCursor.from} saw ${shardCursor.sliceSize} sources in shard ${SHARD_INDEX} and this one has ${sliceIds.length}; resuming at ${resumeAt} anyway.`);
+    }
+    console.log(`[Shard Cursor] shard ${SHARD_INDEX} resumes at source ${resumeAt} of ${sliceIds.length}, where the visit at ${shardCursor.from} stopped.`);
+    sources = sources.slice(resumeAt);
+  }
+  // The work this run has to do, measured before paused sources are dropped: that is the list the cap must cover.
+  const sliceWorkSize = sources.length;
+  const workIds = sources.map((s) => s.id);
+  const runJobCap = effectiveRunJobCap(MAX_RUN_JOBS, sliceWorkSize);
+  if (runJobCap > MAX_RUN_JOBS) {
+    console.log(`[Run Cap] --cap ${MAX_RUN_JOBS} cannot cover this shard: ${sliceWorkSize} sources at the measured ${JOBS_PER_SOURCE_MEASURED} jobs per source needs ${Math.ceil(sliceWorkSize * JOBS_PER_SOURCE_MEASURED)}. Using ${runJobCap} so the shard can finish instead of dropping its tail.`);
+  }
+  const deadlineAt = Date.now() + RUN_DEADLINE_MINUTES * 60_000;
+  let stoppedBy: 'cap' | 'deadline' | null = null;
+  let sourcesAttempted = 0;
+  const attemptedIds: string[] = [];
 
   // Admin-paused source types (source_controls). Fail open: any read problem means nothing is paused.
   try {
@@ -1737,9 +1951,18 @@ async function main() {
   let totalAccumulatedJobs = 0;
 
   async function processSource(source: SourceConfig, sourceIndex: number): Promise<void> {
-    if (totalAccumulatedJobs >= MAX_RUN_JOBS) {
+    // Neither ceiling interrupts a source that has started: it is fetched, written and counted, and only the next
+    // source is refused. That is what stops a cut run from dying mid-board with rows already in hand.
+    if (totalAccumulatedJobs >= runJobCap) {
+      stoppedBy = stoppedBy ?? 'cap';
       return;
     }
+    if (Date.now() >= deadlineAt) {
+      stoppedBy = stoppedBy ?? 'deadline';
+      return;
+    }
+    sourcesAttempted++;
+    attemptedIds.push(source.id);
 
     const stats: SourceStats = {
       sourceId: source.id,
@@ -1843,7 +2066,7 @@ async function main() {
         validJobs.push(job);
         totalAccumulatedJobs++;
         if (MAX_PER_SOURCE && validJobs.length >= MAX_PER_SOURCE) break;
-        if (totalAccumulatedJobs >= MAX_RUN_JOBS) break;
+        if (totalAccumulatedJobs >= runJobCap) break;
       }
 
       // Cross-run dedupe (Backend rank 98): drop feed jobs whose role is already active in the DB
@@ -2288,7 +2511,14 @@ async function main() {
   let nextIdx = 0;
   async function worker() {
     while (nextIdx < sources.length) {
-      if (totalAccumulatedJobs >= MAX_RUN_JOBS) break;
+      if (totalAccumulatedJobs >= runJobCap) {
+        stoppedBy = stoppedBy ?? 'cap';
+        break;
+      }
+      if (Date.now() >= deadlineAt) {
+        stoppedBy = stoppedBy ?? 'deadline';
+        break;
+      }
       const currentIdx = nextIdx++;
       await processSource(sources[currentIdx], currentIdx);
     }
@@ -2326,12 +2556,29 @@ async function main() {
   summary.completedAt = new Date(endTime).toISOString();
   summary.durationSeconds = Math.round((endTime - startTime) / 1000);
 
+  // Coverage in numbers. A run that did not reach the end of its slice says so here, and the next visit to this shard
+  // starts where this one stopped instead of at the top.
+  const sourcesLeft = Math.max(0, sliceWorkSize - sourcesAttempted);
+  const shardProgress: ShardProgress = {
+    shard_id: SHARD_INDEX,
+    slice_size: sliceIds.length,
+    next_index: sourcesLeft > 0 ? resumeAt + resumeIndexForSlice(workIds, attemptedIds) : 0,
+    sources_attempted: sourcesAttempted,
+    sources_with_rows: summary.sources.filter((row) => (row.fetched || 0) > 0).length,
+    sources_left: sourcesLeft,
+    jobs_fetched: summary.totalFetched,
+    jobs_written: summary.totalInserted + summary.totalUpdated,
+    stopped_by: sourcesLeft > 0 ? stoppedBy : null,
+    complete: sourcesLeft === 0,
+  };
+
   await recordIngestRun(supabase, summary, {
     isDryRun,
     isShardedRun,
     isScheduledRun,
     boardRecordsOut,
     selfHealOn: SELF_HEAL_ON,
+    shardProgress,
   });
 
   // Hand new / ineligible-logo companies to the shared logo repair loop (fail-open until the
@@ -2418,7 +2665,11 @@ async function main() {
     console.log(`AI Enrichment:    ${describeAiEnrichment(summary.aiEnrichment)}`);
   }
   console.log(`Duration:         ${summary.durationSeconds}s`);
+  console.log(`Coverage:         ${shardProgress.sources_attempted}/${shardProgress.slice_size} sources attempted, ${shardProgress.sources_with_rows} returned rows, ${shardProgress.sources_left} left${shardProgress.stopped_by ? ` (${shardProgress.stopped_by})` : ''}, next visit resumes at ${shardProgress.next_index}`);
   console.log(`======================================================\n`);
+
+  // The same numbers in a file the workflow uploads, so they outlive the log.
+  writeIngestReport(summary, shardProgress);
 
   if (shouldFailShard(summary)) {
     console.error(
