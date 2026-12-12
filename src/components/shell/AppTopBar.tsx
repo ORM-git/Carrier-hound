@@ -329,6 +329,7 @@ export default function AppTopBar({
               {isPro === false && (
                 <Link
                   href="/pricing"
+                  prefetch={false}
                   aria-label="Upgrade to Pro"
                   className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 text-xs font-bold text-[#1E3A8A] hover:border-blue-300 transition-colors shadow-2xs shrink-0"
                 >
@@ -444,12 +445,14 @@ export default function AppTopBar({
               {/* Guest Action Buttons: Log in + Get started */}
               <Link
                 href="/login"
+                prefetch={false}
                 className="inline-flex items-center justify-center h-9 px-3.5 sm:px-4 rounded-full text-[13px] font-medium text-[#0F172A] hover:bg-[#F1F5F9] transition-all duration-200 min-h-[44px] sm:min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
               >
                 Log in
               </Link>
               <Link
                 href="/signup"
+                prefetch={false}
                 className="inline-flex items-center justify-center h-9 px-4 sm:px-5 rounded-full text-[13px] font-medium bg-[#2563EB] text-white hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-all duration-200 min-h-[44px] sm:min-h-[36px] shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
               >
                 Get started

@@ -17,6 +17,11 @@ const PREFETCH_OPTOUT_ALLOWLIST = new Set([
   "src/components/GuideHeader.tsx",
   "src/components/UserMenu.tsx",
   "src/components/Footer.tsx",
+  // 12 Dec: the app shell's own links. On /jobs the rail and the top bar prefetched eight RSC routes
+  // (five /login?returnTo=..., plus /privacy, /pricing, /signup) in the first two seconds, at ~4.7 KiB
+  // each, while the feed was still fetching - the measured cost of that is in docs/prefetch-strategy.md.
+  "src/components/shell/AppIconRail.tsx",
+  "src/components/shell/AppTopBar.tsx",
 ]);
 const CLIENT_FETCH_ORIGINS = ["unavatar.io"];
 let passed = 0;

@@ -23,3 +23,14 @@ Deliberate strategy (engineering decision, open to owner review):
 `scripts/test-prefetch-strategy.ts` (CI) pins this strategy: no new
 `prefetch={false}` outside the curated allowlist, every curated client-fetch
 origin preconnected, local Inter CSS, class, valid WOFF2 and preload stay wired (including negative controls for missing hints).
+
+## 12 Dec: the app shell's links stop prefetching on sight
+
+Measured on the live build (49b25d9c), `/jobs` signed out: the page prefetched **eight** RSC routes in its first
+two seconds - five `/login?returnTo=...` from the icon rail, plus `/privacy`, `/pricing` and `/signup` from the top
+bar and footer - at roughly 4.7 KiB each, while the feed request itself did not start until 5.76 s and the first job
+card did not paint until 8.28 s. The prefetches compete for the same connections the feed needs.
+
+`src/components/shell/AppIconRail.tsx` and `src/components/shell/AppTopBar.tsx` are now in the opt-out allowlist
+above for that reason: their links set `prefetch={false}`. Navigation itself is unchanged - the route is fetched on
+click, as it already was for every link the allowlist covered before this.
