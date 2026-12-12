@@ -26,9 +26,11 @@ describe("category title fallback", () => {
     expect(c).not.toContain("ilike");
     expect(categoryFallbackOrClause("logistics")).toContain("title.imatch.\\ysupply chain\\y");
   });
-  it("covers the five bridged categories plus the six live chips that had no branch", () => {
+  it("covers the five bridged categories, the six live chips, and the group slugs a chip expands into", () => {
     expect(Object.keys(CATEGORY_TITLE_FALLBACK_TERMS).sort()).toEqual([
-      "construction-trades", "design", "education", "finance", "hospitality", "hr", "logistics", "marketing", "mobile-dev", "product", "retail", "sales",
+      "analytics", "android", "appsec", "bi", "business-intelligence", "construction-trades", "data", "data-science",
+      "design", "education", "finance", "flutter", "hospitality", "hr", "infosec", "ios", "logistics", "marketing",
+      "mobile", "mobile-dev", "product", "react-native", "retail", "sales", "security",
     ]);
     expect(categoryFallbackOrClause("engineering")).toBeNull();
   });
