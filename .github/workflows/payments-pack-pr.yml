@@ -1,0 +1,51 @@
+name: Payments pack + analysis pytest (PR only)
+
+# PR-scoped: runs the offline payment tests (tests/payments/**, not collected by the repo vitest config)
+# and Python tests under scripts/analysis/ (ci.yml only runs scripts/scraper/). No push, no schedule, no secrets.
+# Each step skips with a notice when its tests are not on the PR's tree yet, so the workflow is safe to merge first.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  payments-pack:
+    name: Payments pack (vitest) + scripts/analysis (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Detect test paths
+        id: paths
+        run: |
+          if [ -f tests/payments/vitest.config.ts ]; then echo "payments=true" >> "$GITHUB_OUTPUT"; else echo "::notice::tests/payments/vitest.config.ts not on this tree; payments step skipped"; fi
+          if ls scripts/analysis/test_*.py >/dev/null 2>&1; then echo "analysis=true" >> "$GITHUB_OUTPUT"; else echo "::notice::no scripts/analysis/test_*.py on this tree; pytest step skipped"; fi
+
+      - name: Setup Node.js
+        if: steps.paths.outputs.payments == 'true'
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install dependencies
+        if: steps.paths.outputs.payments == 'true'
+        run: npm ci
+
+      - name: Offline payment tests (fully mocked, no network or keys)
+        if: steps.paths.outputs.payments == 'true'
+        run: npx vitest run --config tests/payments/vitest.config.ts
+
+      - name: Setup Python
+        if: steps.paths.outputs.analysis == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: scripts/analysis pytest
+        if: steps.paths.outputs.analysis == 'true'
+        run: |
+          pip install pytest
+          python -m pytest -q scripts/analysis/
