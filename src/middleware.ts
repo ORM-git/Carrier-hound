@@ -72,6 +72,27 @@ export function isAdminRouteOrApi(pathname: string): boolean {
   );
 }
 
+/**
+ * The canonical route for a static-export alias: "/admin.html" is the same page as "/admin",
+ * "/jobs/index.html" the same as "/jobs". Hosts that serve prerendered files as plain assets
+ * answer "/admin.html" without ever running this middleware, so when the alias does reach us it
+ * has to be gated exactly like the route it aliases.
+ */
+export function canonicalRoutePath(pathname: string): string {
+  if (!pathname.toLowerCase().endsWith(".html")) return pathname;
+  const base = pathname.slice(0, -".html".length);
+  if (base === "" || base === "/index") return "/";
+  if (base.endsWith("/index")) return base.slice(0, -"/index".length) || "/";
+  return base;
+}
+
+/** True when this request is the .html alias of a gated route, so it must not take the static passthrough. */
+export function isGatedHtmlAlias(pathname: string): boolean {
+  const canonical = canonicalRoutePath(pathname);
+  if (canonical === pathname) return false;
+  return isAdminRouteOrApi(canonical) || isProtectedRoute(canonical);
+}
+
 function isStaticAssetPath(pathname: string): boolean {
   if (
     pathname.startsWith("/_next") ||
@@ -528,6 +549,8 @@ async function verifyAuthenticatedRequest(
 
 async function middlewareImpl(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  // Gate the .html alias as its canonical route (see canonicalRoutePath).
+  const gatePath = canonicalRoutePath(pathname);
 
   // 1. Always allow static assets and internal _next paths
   if (isStaticAssetPath(pathname)) {
@@ -576,7 +599,7 @@ async function middlewareImpl(request: NextRequest) {
 
   // 2. Server-side Admin Route & API Gate:
   // Signed-in user's email must be in the admin list AND email must be verified; otherwise 403.
-  if (isAdminRouteOrApi(pathname)) {
+  if (isAdminRouteOrApi(gatePath)) {
     const { hasValidSession, isVerifiedAdmin, signedOutNonAllowedUser } = await verifyAuthenticatedRequest(request);
     if (!hasValidSession || !isVerifiedAdmin || signedOutNonAllowedUser) {
       return NextResponse.json(
@@ -596,7 +619,7 @@ async function middlewareImpl(request: NextRequest) {
   if (
     pathname.startsWith("/api") ||
     pathname.startsWith("/.netlify") ||
-    pathname.includes(".")
+    (pathname.includes(".") && !isGatedHtmlAlias(pathname))
   ) {
     return NextResponse.next({
       request: {
@@ -606,7 +629,7 @@ async function middlewareImpl(request: NextRequest) {
   }
 
   // 4. Guest-facing public routes (/, /remote, /login, /signup, /pricing, legal pages, etc.)
-  if (!isProtectedRoute(pathname)) {
+  if (!isProtectedRoute(gatePath)) {
     // Password-recovery links must reach /auth/reset-password even for an already signed-in browser.
     const isPasswordRecoveryCallback =
       pathname === "/auth/callback" &&

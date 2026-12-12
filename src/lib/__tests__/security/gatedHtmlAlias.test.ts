@@ -1,0 +1,126 @@
+// @vitest-environment node
+//
+// A static-export host serves "/admin.html" as a plain asset, so the request never reaches the
+// middleware and the admin/protected gate is skipped. Two things must hold:
+//   1. public/_redirects sends every gated route's .html alias to the canonical path (so the host
+//      redirects before serving the asset), and
+//   2. if an alias ever does reach the middleware, it is gated exactly like its canonical route.
+// These tests pin both, and pin that an authorised admin and public routes are unaffected.
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { NextRequest } from "next/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const m = vi.hoisted(() => ({ getUser: vi.fn() }));
+
+vi.mock("@supabase/supabase-js", () => {
+  const chain = (): any =>
+    new Proxy(function () {}, {
+      get: (_t, p) => (p === "then" ? (ok: (v: unknown) => void) => ok({ data: [], error: null, count: 0 }) : chain()),
+      apply: () => chain(),
+    });
+  const auth = new Proxy({}, { get: (_t, p) => (p === "getUser" ? (t: string) => m.getUser(t) : chain()) });
+  return { createClient: () => new Proxy({}, { get: (_t, p) => (p === "auth" ? auth : chain()) }) };
+});
+vi.mock("@/lib/admin/auditLog", () => ({ logAdminAction: async () => {} }));
+vi.stubGlobal("fetch", async (u: unknown) => {
+  throw new Error("network disabled in tests: " + String(u).slice(0, 40));
+});
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+vi.mock("@/lib/security/authMonitor", () => ({ noteAdminAuthFailure: async () => {}, getRequestIp: () => "203.0.113.9" }));
+vi.mock("@/lib/security/progressiveLockout", () => ({
+  isLockedOut: async () => ({ locked: false }),
+  recordFailureAndMaybeLock: async () => ({ locked: false }),
+}));
+
+import { ADMIN_EMAIL } from "@/lib/admin/allowList.server";
+import { PROTECTED_ROUTES, canonicalRoutePath, isGatedHtmlAlias } from "@/middleware";
+
+const ADMIN = {
+  id: "00000000-0000-4000-8000-000000000001",
+  email: ADMIN_EMAIL,
+  email_confirmed_at: "2026-01-01T00:00:00Z",
+  app_metadata: { provider: "google", providers: ["google"] },
+};
+
+beforeEach(() => {
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "svc-test";
+  m.getUser.mockReset();
+  m.getUser.mockImplementation(async (t: string) =>
+    t === "tok-admin" ? { data: { user: ADMIN }, error: null } : { data: { user: null }, error: new Error("invalid token") },
+  );
+  (globalThis as any).__mockSupabaseClient = { auth: { getUser: (t: string) => m.getUser(t), signOut: async () => {} } };
+});
+
+const mw = async (p: string, headers: Record<string, string> = {}) => {
+  const { middleware } = await import("@/middleware");
+  return middleware(new NextRequest("http://localhost:3000" + p, { headers }));
+};
+
+describe("canonicalRoutePath", () => {
+  it("maps the .html alias onto its route and leaves everything else alone", () => {
+    expect(canonicalRoutePath("/admin.html")).toBe("/admin");
+    expect(canonicalRoutePath("/admin/users.html")).toBe("/admin/users");
+    expect(canonicalRoutePath("/index.html")).toBe("/");
+    expect(canonicalRoutePath("/jobs/index.html")).toBe("/jobs");
+    expect(canonicalRoutePath("/admin")).toBe("/admin");
+    expect(canonicalRoutePath("/pricing")).toBe("/pricing");
+  });
+
+  it("knows which aliases belong to a gated route", () => {
+    expect(isGatedHtmlAlias("/admin.html")).toBe(true);
+    expect(isGatedHtmlAlias("/admin/users.html")).toBe(true);
+    for (const route of PROTECTED_ROUTES) expect(isGatedHtmlAlias(`${route}.html`), route).toBe(true);
+    expect(isGatedHtmlAlias("/pricing.html")).toBe(false);
+    expect(isGatedHtmlAlias("/jobs.html")).toBe(false);
+    expect(isGatedHtmlAlias("/admin")).toBe(false);
+  });
+});
+
+describe("middleware gates the .html alias exactly like the route", () => {
+  it("anon /admin.html is 403, same as /admin", async () => {
+    const canonical = await mw("/admin");
+    const alias = await mw("/admin.html");
+    expect(canonical.status).toBe(403);
+    expect(alias.status).toBe(canonical.status);
+    expect(await alias.text()).toContain("Admin access only");
+  });
+
+  it("anon /admin/users.html is 403, same as /admin/users", async () => {
+    expect((await mw("/admin/users")).status).toBe(403);
+    expect((await mw("/admin/users.html")).status).toBe(403);
+  });
+
+  it.each([...PROTECTED_ROUTES])("anon %s.html redirects to login, same as %s", async (route) => {
+    const canonical = await mw(route);
+    const alias = await mw(`${route}.html`);
+    expect(canonical.status).toBe(307);
+    expect(alias.status).toBe(canonical.status);
+    expect(alias.headers.get("location") || "").toContain("/login");
+  });
+
+  it("a verified admin still gets through /admin.html - the fix is invisible to him", async () => {
+    const res = await mw("/admin.html", { authorization: "Bearer tok-admin" });
+    expect(res.status).not.toBe(403);
+    expect(res.headers.get("x-middleware-next")).toBe("1");
+  });
+
+  it("public routes are untouched in both forms", async () => {
+    for (const p of ["/jobs", "/jobs.html", "/pricing", "/pricing.html"]) {
+      const res = await mw(p);
+      expect(res.status, p).not.toBe(403);
+      expect(res.headers.get("x-middleware-next"), p).toBe("1");
+    }
+  });
+});
+
+describe("public/_redirects covers every gated .html alias", () => {
+  const redirects = readFileSync(path.resolve(__dirname, "../../../../public/_redirects"), "utf8");
+
+  const forcedRuleFor = (route: string) =>
+    new RegExp(`^${route}\\.html\\s+${route}\\s+301!\\s*$`, "m").test(redirects);
+
+  it.each(["/admin", ...PROTECTED_ROUTES])("%s.html is redirected to %s with a forced rule", (route) => {
+    expect(forcedRuleFor(route), `missing "${route}.html ${route} 301!" in public/_redirects`).toBe(true);
+  });
+});
