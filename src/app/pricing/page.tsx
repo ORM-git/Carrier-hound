@@ -474,7 +474,7 @@ export default function PricingPage() {
   ];
 
   const pricingContent = (
-    <div className="w-full max-w-5xl mx-auto px-4 pt-12 min-[0px]:pt-[49px] pb-8 flex flex-col gap-12 cm-pricing-font">
+    <div data-cm-align="pricing-column" className="w-full max-w-5xl mx-auto px-4 pt-12 min-[0px]:pt-[49px] pb-8 flex flex-col gap-12 cm-pricing-font">
       {/* Header */}
       <header className="text-center max-w-2xl mx-auto">
         <h1 className="text-3xl font-semibold text-[#090E34] dark:text-white tracking-tight leading-tight">
