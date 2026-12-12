@@ -163,10 +163,13 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      # max-parallel is kept at 2 to avoid exhausting Supabase connection pool limits and prevent database lock contention during concurrent bulk job upserts.
-      # 11 Dec 2026: 12 shards -> 4. At max-parallel 2 that is 2 concurrent ingest jobs at peak instead of 2 with a 12-job
-      # queue, and each job covers 3x the boards, so the same work lands in fewer, longer, quieter writes.
-      max-parallel: 2
+      # One shard at a time. Two concurrent ingest jobs took the instance to 99 percent CPU and exhausted its disk
+      # IO budget on 12 Dec while a reader's feed was live, and the database is a two-core shared instance: the
+      # second shard bought wall-clock time by spending the headroom the site needs. Serialising the shards costs
+      # throughput per pass and is the price of a site that stays fast while it runs.
+      # 11 Dec 2026: 12 shards -> 4, so each job covers 3x the boards and the same work lands in fewer, longer,
+      # quieter writes.
+      max-parallel: 1
       matrix:
         include:
           - shard: 0
