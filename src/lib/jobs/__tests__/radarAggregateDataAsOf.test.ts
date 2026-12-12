@@ -43,15 +43,19 @@ function makeClient(runs: Run[]) {
     then(resolve: any) {
       if (this.table !== "ingest_runs") return resolve({ data: [], error: null });
       const col = this.col ?? "started_at";
-      // Postgres sorts NULLs first on a DESC order unless the query says otherwise.
+      // Postgres sorts NULLs first on a DESC order unless the query says otherwise, and the direction
+      // comes from `ascending`. Both are honoured here: a fake that ignores the direction would keep
+      // passing if production asked for the oldest row instead of the newest.
       const nullsFirst = this.opts?.nullsFirst ?? true;
+      const descending = this.opts?.ascending !== true;
       const sorted = [...runs].sort((a: any, b: any) => {
         const av = a[col];
         const bv = b[col];
         if (av === null && bv === null) return 0;
         if (av === null) return nullsFirst ? -1 : 1;
         if (bv === null) return nullsFirst ? 1 : -1;
-        return String(bv).localeCompare(String(av));
+        const cmp = String(av).localeCompare(String(bv));
+        return descending ? -cmp : cmp;
       });
       return resolve({ data: sorted[0] ?? null, error: null });
     }
