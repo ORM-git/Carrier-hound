@@ -18,6 +18,7 @@ import { UserPreferences } from "@/lib/auth/types";
 import { TrackedApplication } from "@/lib/tracker/types";
 import {
   addApplicationToTracker,
+  deleteApplicationFromTracker,
   getTrackedApplications,
   removeApplicationFromTracker,
   updateApplicationStage,
@@ -435,7 +436,7 @@ function JobsPageInner() {
   const [trackedApplications, setTrackedApplications] = useState<TrackedApplication[]>([]);
   const [resolvedJobsMap, setResolvedJobsMap] = useState<Record<string, LiveJob>>({});
   const [savedJobIds, setSavedJobIds] = useState<string[]>([]);
-  const [_appliedJobIds, setAppliedJobIds] = useState<string[]>([]);
+  const [appliedJobIds, setAppliedJobIds] = useState<string[]>([]);
   const [appliedCount, setAppliedCount] = useState<number>(0);
   const [updatingAppliedJobId, setUpdatingAppliedJobId] = useState<string | null>(null);
   const inFlightAppliedRef = useRef<Set<string>>(new Set());
@@ -2115,19 +2116,31 @@ function JobsPageInner() {
           "applied"
         );
         trackFunnelEvent("apply_completed", { path: "/jobs" });
-        toast.success(`Marked "${job.title}" as applied! Added to Tracker.`);
+        // /tracker is Pro-gated, so a Free reader is told what actually happened to the job, not where it went.
+        toast.success(isPro
+          ? `Marked "${job.title}" as applied! Added to Tracker.`
+          : `Marked "${job.title}" as applied.`);
       } else if (existing.stage === "saved") {
         // Existing saved record: move to applied, preserving notes, dates, and other fields
         await updateApplicationStage(existing.id, "applied");
         trackFunnelEvent("apply_completed", { path: "/jobs" });
-        toast.success(`Marked "${job.title}" as applied! Moved to Tracker Applied tab.`);
+        toast.success(isPro
+          ? `Marked "${job.title}" as applied! Moved to Tracker Applied tab.`
+          : `Marked "${job.title}" as applied.`);
       } else if (existing.stage === "applied") {
-        // Already applied: clicking again must NOT demote it
-        toast.info(`"${job.title}" is already marked as applied in Tracker.`);
+        // The inverse of the mark, on the same record it was set on: a mis-click must not be permanent from the
+        // reader's side. deleteApplicationFromTracker is the tracker's own delete, so the row leaves the Applied tab
+        // and the count with it - no second copy of the write.
+        await deleteApplicationFromTracker(existing.id, user.id);
+        toast.success(isPro
+          ? `Cleared the applied mark for "${job.title}". It is no longer in Tracker.`
+          : `Cleared the applied mark for "${job.title}".`);
       } else {
         // Any other stage (interview, offer, rejected): preserve it, notes, dates and other fields
         const stageLabel = existing.stage.charAt(0).toUpperCase() + existing.stage.slice(1);
-        toast.info(`"${job.title}" is currently in ${stageLabel} stage in Tracker.`);
+        toast.info(isPro
+          ? `"${job.title}" is currently in ${stageLabel} stage in Tracker.`
+          : `"${job.title}" is currently marked ${stageLabel.toLowerCase()}.`);
       }
 
       const updatedApps = await getTrackedApplications(user.id);
@@ -3103,6 +3116,7 @@ function JobsPageInner() {
                               isHidden={hiddenJobIds.includes(job.id)}
                               handleUnhideJob={handleUnhideJob}
                               handleToggleApplied={handleToggleApplied}
+                              isApplied={appliedJobIds.includes(job.id)}
                               handleSaveJob={handleSaveJob}
                               handleSelectJob={handleSelectJob}
                               handleLockedAction={handleLockedAction}

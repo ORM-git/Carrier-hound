@@ -679,7 +679,7 @@ export default function JobDetailView({
           </div>
 
           {onHide ? (
-            <JobCardMenu className="-my-1" job={job} locked={!isUnlocked} onRemoveFromList={() => onHide()} onAlreadyApplied={() => onToggleApplied?.()} />
+            <JobCardMenu className="-my-1" job={job} locked={!isUnlocked} onRemoveFromList={() => onHide()} onAlreadyApplied={() => onToggleApplied?.()} isApplied={isApplied} />
           ) : (
             <button
               type="button"
