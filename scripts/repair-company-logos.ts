@@ -305,7 +305,20 @@ async function main() {
     }
   } else {
     const { live } = migrated ? { live: null as Map<string, number> | null } : await coverageReadOnly(sb, supabaseUrl);
-    const { data } = await sb.from("companies").select("id,name,slug,domain,careers_url,ats_type,logo_url").order("id").limit(5000);
+    let allRows: any[] = [];
+    if (args.ids) {
+      const { data: idRows, error: idErr } = await sb.from("companies").select("id,name,slug,domain,careers_url,ats_type,logo_url").in("id", args.ids);
+      if (idErr) throw new Error(`companies read failed: ${idErr.message}`);
+      allRows = (idRows || []) as any[];
+    } else {
+      for (let from = 0; ; from += 1000) {
+        const { data: page, error: pageErr } = await sb.from("companies").select("id,name,slug,domain,careers_url,ats_type,logo_url").order("id").range(from, from + 999);
+        if (pageErr) throw new Error(`companies read failed: ${pageErr.message}`);
+        allRows.push(...((page || []) as any[]));
+        if (!page || page.length < 1000) break;
+      }
+    }
+    const data = allRows;
     let rows = ((data || []) as any[]).filter((r) => !isBlocked(r.id)); // same rule as claim_company_logo_batch
     if (manifest) rows = rows.filter((r) => manifest!.some((m) => m.id === r.id));
     else if (args.ids) rows = rows.filter((r) => args.ids!.includes(String(r.id).toLowerCase()));
