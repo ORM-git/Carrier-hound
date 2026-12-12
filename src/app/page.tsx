@@ -33,7 +33,7 @@ export default function HomePage() {
   }, []);
 
   return (
-    <main className="min-h-screen cmv2">
+    <div className="min-h-screen cmv2">
       <link rel="preload" href="/fonts/sora/sora-1.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
 
 <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
@@ -273,6 +273,6 @@ export default function HomePage() {
 <a href={VIEW_JOBS_AUTH_HREF}>View Jobs <span aria-hidden="true">→</span></a>
 </aside>
 
-    </main>
+    </div>
   );
 }

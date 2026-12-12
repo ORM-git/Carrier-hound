@@ -34,6 +34,9 @@ interface AppTopBarProps {
   /** Jobs feed only: below sm, the bar becomes one compact hamburger + these tabs row (no page label,
    * search or account controls; those stay in the hamburger drawer). sm and up are unchanged. */
   mobileTabs?: TopBarTab[];
+  /** The page below already renders its own <h1>. The bar's page label then stops being a heading,
+   *  so the document keeps one h1 per page (it was serving two on /pricing, /settings and /resume). */
+  hasOwnPageHeading?: boolean;
 }
 
 export default function AppTopBar({
@@ -46,6 +49,7 @@ export default function AppTopBar({
   isPro,
   hidePlanPill = false,
   mobileTabs,
+  hasOwnPageHeading = false,
 }: AppTopBarProps) {
   // Elements replaced by the compact mobile tab row are hidden below sm.
   const mobileHide = mobileTabs ? "hidden sm:flex" : "flex";
@@ -249,9 +253,15 @@ export default function AppTopBar({
             )}
 
             {/* Page identity remains accessible; mobile shows the brand instead. */}
-            <h1 className="sr-only md:not-sr-only font-bold text-[18px] uppercase tracking-wider text-[#0F172A] shrink-0 leading-none">
-              {pageLabel}
-            </h1>
+            {hasOwnPageHeading ? (
+              <p className="sr-only md:not-sr-only font-bold text-[18px] uppercase tracking-wider text-[#0F172A] shrink-0 leading-none">
+                {pageLabel}
+              </p>
+            ) : (
+              <h1 className="sr-only md:not-sr-only font-bold text-[18px] uppercase tracking-wider text-[#0F172A] shrink-0 leading-none">
+                {pageLabel}
+              </h1>
+            )}
 
             {mobileTabs && (
               <nav aria-label="Job lists" data-testid="mobile-feed-tabs" className="sm:hidden flex flex-1 min-w-0 h-14 items-stretch">

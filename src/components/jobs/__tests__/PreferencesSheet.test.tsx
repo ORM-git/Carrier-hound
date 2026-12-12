@@ -736,3 +736,19 @@ describe("Job function selected chips", () => {
   });
 
 });
+
+// QA, 12 Dec: the sheet printed a red "Please select at least one work model" on an account that had never
+// chosen one, and Update saved anyway. Nothing in validateDraft refuses an empty work model, job type, job
+// function or experience level, and an existing row with remote_preference "any" legitimately holds none, so
+// the red line was the side that was wrong and it is gone.
+describe("the empty-field hints no longer claim a requirement the save ignores", () => {
+  it("renders no red 'Please select at least one' line with every one of those fields empty, and still saves", async () => {
+    const onSave = vi.fn(async () => {});
+    setup({ roles: [], workModels: [], remotePreference: "any", employmentTypes: [], experienceLevel: "" }, onSave);
+    expect(screen.queryByText(/Please select at least one/i)).toBeNull();
+    expect(screen.queryByTestId("pref-required-hint")).toBeNull();
+    update();
+    await act(async () => { await Promise.resolve(); });
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+});

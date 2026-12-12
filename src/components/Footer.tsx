@@ -192,11 +192,8 @@ export default function Footer({ isGuide = false }: FooterProps) {
                   Worldwide Remote
                 </Link>
               </li>
-              <li>
-                <Link href="/radar" prefetch={false} className={publicFooterLinkClass}>
-                  3D Job Radar
-                </Link>
-              </li>
+              {/* The public footer is signed-out territory and /radar is a protected route, so it is not
+                  offered here; signed-in readers reach it from the app rail. */}
               <li>
                 <Link href="/remote" prefetch={false} className={publicFooterLinkClass}>
                   Remote Guides
