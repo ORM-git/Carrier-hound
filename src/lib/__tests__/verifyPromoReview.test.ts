@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 const recordFailedEvent = vi.fn(async (..._a: any[]) => ({ ok: true, status: "pending", idempotent: false }));
 vi.mock("@/lib/events/failedEvents", () => ({ recordFailedEvent: (...a: any[]) => (recordFailedEvent as any)(...a) }));
 vi.mock("@/lib/db/rpcRetry", () => ({ rpcWithRetry: (fn: any) => fn() }));
-vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({ reportRequestErrorToSentry: () => {} }));
+vi.mock("@/lib/monitoring/sentryServerReporter", () => ({ reportRequestErrorToSentry: () => {} }));
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 
 import { POST } from "@/app/api/billing/razorpay/verify/route";

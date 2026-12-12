@@ -9,7 +9,7 @@ vi.mock("@/lib/ai/serviceHandler", () => ({
     from: () => ({ insert: async (rows: any[]) => (m.inserted.push(...rows), { error: m.insertError }) }),
   }),
 }));
-vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
+vi.mock("@/lib/monitoring/sentryServerReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
 
 import { POST } from "../route";
 const J = "11111111-1111-4111-8111-111111111111";

@@ -49,7 +49,7 @@ import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
 
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { sharedSearchCache, signedInRowsCache } from "@/lib/cache/sharedResponseCache";
 
