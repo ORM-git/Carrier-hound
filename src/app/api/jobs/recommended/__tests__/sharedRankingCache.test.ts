@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
+import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: [] as string[], redis: new Map<string, string>(), redisCalls: [] as string[] }));
 
@@ -99,7 +100,7 @@ beforeEach(() => {
     user_preferences: ["u1", "u2"].map((user_id) => ({ user_id, roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] })),
   };
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => { vi.useRealTimers(); __setFeedNoCountForTests(null); });
 afterAll(() => { for (const f of FLAGS) delete process.env[f]; });
 
 // Fixed requests whose flag-off bodies are pinned by the golden file.
@@ -110,11 +111,23 @@ const GOLDEN_CASES: Array<[string, string, string | null]> = [
 
 describe("golden: flag-off output equals current main", () => {
   it("every golden case is byte-identical to the main-generated golden", async () => {
+    // The golden was generated on main before FEED_NO_COUNT existed, so the flag (on by default since #1627) is pinned
+    // off for this comparison. The default is pinned by feedNoCountParity.test.ts.
+    __setFeedNoCountForTests(false);
     const out: Record<string, unknown> = {};
     for (const [name, qs, token] of GOLDEN_CASES) out[name] = (await call(qs, token)).body;
     const text = JSON.stringify(out, null, 1);
     if (process.env.GOLDEN_WRITE) { writeFileSync(process.env.GOLDEN_WRITE, text); return; }
-    expect(text).toBe(readFileSync(join(__dirname, "fixtures", "recommended-flag-off.golden.json"), "utf8"));
+    // hasNextPage and nextCursor are stripped from both sides: the paging contract (every path carries hasNextPage as
+    // a boolean) is newer than this golden and is asserted below instead of being re-baselined into it.
+    const withoutPaging = (v: any): any =>
+      Array.isArray(v) ? v.map(withoutPaging)
+      : v && typeof v === "object"
+        ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "hasNextPage" && k !== "nextCursor").map(([k, x]) => [k, withoutPaging(x)]))
+        : v;
+    const g = JSON.parse(readFileSync(join(__dirname, "fixtures", "recommended-flag-off.golden.json"), "utf8"));
+    expect(JSON.stringify(withoutPaging(out), null, 1)).toBe(JSON.stringify(withoutPaging(g), null, 1));
+    for (const [name] of GOLDEN_CASES) expect(typeof (out[name] as any).hasNextPage, name).toBe("boolean");
     expect(state.redisCalls).toEqual([]);
   });
 });
@@ -147,7 +160,11 @@ describe("flag on: #978 contract behavior", () => {
     expect(setCall).toMatch(new RegExp("^set cc:v1:ranking:u-u1:p-[^:]+:pv-[0-9a-f]+:pool-wave-1:sr-" + MATCH_SCORE_VERSION + "\\.f:aud-free$"));
     const stored = JSON.parse(state.redis.get(setCall.slice(4))!);
     expect(stored).toMatchObject({ contractVersion: "shared-cache-contract-v1", ttlSeconds: 300, scoredAt: NOW.toISOString(), revisions: { poolVersion: "wave-1", scoreRevision: MATCH_SCORE_VERSION + ".f", salaryAudience: "free" } });
-    expect(stored.jobIds).toHaveLength(miss.body.totalCount);
+    // The stored ranked list is the whole pool, and the page is its first slice. The response no longer carries a
+    // total to compare against (FEED_NO_COUNT answers null), so the rows are asserted directly.
+    expect(miss.body.totalCount).toBeNull();
+    expect(stored.jobIds.slice(0, miss.body.jobs.length)).toEqual(miss.body.jobs.map((j: any) => j.id));
+    expect(new Set(stored.jobIds).size).toBe(stored.jobIds.length);
     state.jobQueries = [];
     const hit = await call("pageSize=3");
     expect(state.jobQueries).toEqual(["by-id"]);

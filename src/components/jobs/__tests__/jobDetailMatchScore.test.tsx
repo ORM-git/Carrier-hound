@@ -218,6 +218,27 @@ describe("masking", () => {
     expect(screen.getByTestId("mobile-match-resume-nudge")).toBeTruthy();
   });
 
+  it("a resume that ranks from the onboarding upload (confirmed state, no candidate row) is not asked for again", () => {
+    show({
+      isPro: false, candidate: null, resumeState: "confirmed",
+      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40 } },
+    });
+    // The feed is scoring this viewer with the resume they uploaded at onboarding; the detail used to say "Add a
+    // resume to sharpen it" because it only ever read candidate_profiles.
+    expect(screen.queryByTestId("mobile-match-resume-nudge")).toBeNull();
+    expect(screen.queryByTestId("desktop-match-resume-nudge")).toBeNull();
+    // The browser breakdown still needs the rich confirmed fields, which this door does not produce.
+    const section = screen.getByTestId("mobile-pref-score");
+    expect(tileTexts(section)).toEqual(["62% Good match", "80% Role", "67% Location", "50% Level", "100% Job type", "40% Recency"]);
+  });
+
+  it("a resume on record that could not be used keeps the nudge, worded as confirm rather than add", () => {
+    show({ isPro: false, candidate: null, resumeState: "unconfirmed", job: { ...job, matchScore: 62, scoreRevision: "v.f.abc" } });
+    const nudge = screen.getByTestId("mobile-match-resume-nudge");
+    expect(nudge.getAttribute("data-state")).toBe("unconfirmed");
+    expect(nudge.textContent).toMatch(/Confirm your resume/);
+  });
+
   it("Free never shows a stale Pro-tier (.p.) score or a browser fit fallback", () => {
     show({ isPro: false, job: { ...job, matchScore: 91, scoreRevision: "v.p.abc" } });
     expect(document.body.textContent).not.toContain("91%");

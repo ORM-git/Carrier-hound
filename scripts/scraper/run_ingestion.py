@@ -20,10 +20,12 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import signal
 from pathlib import Path
 import sys
 import time
 from typing import Any, Awaitable, Callable
+from urllib.parse import quote
 
 import httpx
 
@@ -160,6 +162,50 @@ async def run_isolated_source(
             "jobs": [],
             "error": f"{type(exc).__name__}: {clean_err}",
         }
+
+
+def apply_write_outcomes(
+    source_reports: list[dict[str, Any]],
+    failed_sources: list[dict[str, Any]],
+    all_failed_sources: list[dict[str, Any]],
+    db_stats: dict[str, Any],
+    *,
+    writes_attempted: bool,
+    dry_run: bool,
+) -> None:
+    """Make each source's status say what happened to its rows, not just whether its fetch worked.
+
+    A source that lost rows to a failed write must never read as "ok": the summary is what people act on.
+    A source stopped by its write-error budget, or one that wrote nothing at all, is failed and is counted
+    in failed_sources. A source that lost rows to a tolerated write error but still wrote the rest is
+    "partial" and is deliberately NOT a failed source, because a write error inside the budget must not
+    fail the cohort - that is the whole point of the budget. Rows withheld before persistence (a salary
+    detail 404, a duplicate URL) are not write failures and do not relabel the source.
+    """
+    if dry_run or not writes_attempted:
+        return
+    stopped = {str(name) for name in (db_stats.get("stopped_sources") or [])}
+    errors_by_source = db_stats.get("write_errors_by_source") or {}
+    for src in source_reports:
+        name = str(src.get("source") or "")
+        lost = int(src.get("failed") or 0)
+        if lost <= 0:
+            continue
+        written = int(src.get("inserted") or 0) + int(src.get("updated") or 0)
+        fetched = int(src.get("fetched") or 0)
+        if name in stopped or (fetched > 0 and lost >= fetched):
+            src["status"] = "failed"
+            src["completed"] = False
+            entry = {
+                "source": src.get("source"),
+                "source_type": src.get("source_type"),
+                "error": f"{lost} of {fetched} fetched rows were not written",
+            }
+            if not any(f.get("source") == entry["source"] for f in failed_sources):
+                failed_sources.append(entry)
+                all_failed_sources.append(entry)
+        elif errors_by_source.get(name) and src.get("status") == "ok":
+            src["status"] = "partial"
 
 
 def _matches_source_filter(source_filter: set[str], *candidates: str) -> bool:
@@ -593,6 +639,11 @@ async def run_master_ingestion(
         expiry_reports: list[dict[str, Any]] = []
         rejected += list(db_stats.get("rejected") or [])
         duplicates = list(db_stats.get("duplicate_skipped") or [])
+        # A skipped race is a write another run landed first. The row IS persisted, by that run, so it is
+        # deliberately NOT added to unpersisted_keys below: marking the board as error would be a false alarm
+        # and would block its expiry. It is reported on its own so "no races" stays distinguishable from
+        # "races nobody counted".
+        races = list(db_stats.get("write_race_skipped") or [])
         row_key = lambda j: f"{j.get('source_id') or j.get('source_type') or '?'}/{j.get('source_job_id') or '?'}"[:160]
         # A board with any rejected or duplicate-skipped (unpersisted) row is not fully persisted: never
         # expire on its behalf (its live job may sit on another row). Mapped through the board's own rows.
@@ -731,6 +782,7 @@ async def run_master_ingestion(
                     for name in ("inserted_source_keys", "updated_source_keys", "persisted_source_keys")}
         rejected_keys = {r["source_key"] for r in rejected}
         duplicate_keys = {d["source_key"] for d in duplicates}
+        race_keys = {r["source_key"] for r in races}
         sanitized_keys = {s["source_key"] for s in sanitized}
         expired_by_source = {e.get("source_id"): int(e.get("expired") or 0) for e in expiry_reports}
         now_dt = datetime.now(timezone.utc)
@@ -747,12 +799,15 @@ async def run_master_ingestion(
             rej = sum(1 for k in keys if key_str[k] in rejected_keys)
             dups = {k for k in keys if key_str[k] in duplicate_keys}
             persisted = keys & key_sets["persisted_source_keys"]
+            # A raced row was written by the other run, so it is neither persisted here nor failed here.
+            raced = sum(1 for k in keys if key_str[k] in race_keys)
             src.update(validated=len(keys) - rej, rejected=rej,
                        salary_sanitized=sum(1 for k in keys if key_str[k] in sanitized_keys),
                        duplicate_skipped=len(dups),
+                       race_skipped=raced,
                        inserted=len(keys & key_sets["inserted_source_keys"]), updated=len(keys & key_sets["updated_source_keys"]),
                        # not persisted for a reason other than rejection/duplicate (stopped writes, withheld writes)
-                       failed=(len(keys) - rej - len(dups) - len(persisted)) if writes_attempted else 0,
+                       failed=(len(keys) - rej - len(dups) - raced - len(persisted)) if writes_attempted else 0,
                        expired=expired_by_source.get(src["source"], 0))
             if "measures" in rep:  # metric only: never an input to the health condition below
                 src.update(rep["measures"], jobs_persisted=len(persisted) if writes_attempted and not dry_run else None)
@@ -770,6 +825,9 @@ async def run_master_ingestion(
                     persisted_keys=key_sets["persisted_source_keys"], board_rejected=rej, board_duplicates=len(dups),
                     global_veto=bool(db_stats.get("persistence_failed")) or bool(duplicates) or orig_identity_dup,
                 )
+        apply_write_outcomes(source_reports, failed_sources, all_failed_sources, db_stats,
+                             writes_attempted=writes_attempted, dry_run=dry_run)
+
         for src in source_reports:
             if src["source_type"] == "workday":
                 entry = wd_boards.get(src["source"], {})
@@ -838,7 +896,10 @@ async def run_master_ingestion(
         elif failed_sources and not writes_attempted:
             guard_block_reason = f"write_withheld: all {len(failed_sources)} attempted Workday board(s) failed; nothing written"
         elif db_stats.get("persistence_failed"):
-            guard_block_reason = "persistence_failed: writes stopped and expiry vetoed"
+            guard_block_reason = (
+                "persistence_failed: a source crossed its write-error budget, its remaining rows were not "
+                "written and expiry is vetoed"
+            )
         elif failed_sources or rate_limited_sources:
             guard_parts = []
             if failed_sources:
@@ -904,6 +965,8 @@ async def run_master_ingestion(
             "salary_sanitized_count": len(sanitized),
             "duplicate_skipped": duplicates[:200],
             "duplicate_skipped_count": len(duplicates),
+            "write_race_skipped": races[:200],
+            "write_race_skipped_count": len(races),
             "skipped_by_cap": max(0, len(unique_jobs) - selected_count),
             "projected_counts": projected_counts,
             "persisted_counts": None if dry_run else {
@@ -933,6 +996,255 @@ async def run_master_ingestion(
 NOOP_EXIT_CODE = 3  # distinct from failure (1) and refusal (2): nothing was written, so never "success"
 
 
+def report_write_races(report: dict[str, Any]) -> None:
+    """Surface lost compare-and-swap writes where a person will see them.
+
+    A race the writer lost is a row another run persisted first: not a failure, so it must not fail the run,
+    but it must not be invisible either - a skip nobody counts is how duplicate_skipped went unnoticed. Emits
+    a workflow annotation and a line in the run's step summary, both of which render on the run page.
+    """
+    count = int(report.get("write_race_skipped_count") or 0)
+    if count <= 0:
+        return
+    keys = sorted({str(r.get("source_key") or "?") for r in report.get("write_race_skipped") or []})
+    shown = ", ".join(keys[:10]) + (f" (+{len(keys) - 10} more)" if len(keys) > 10 else "")
+    line = f"{count} write(s) lost a compare-and-swap race and were skipped; another run persisted them first: {shown}"
+    print(f"::warning::ingest: {line}", file=sys.stderr)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        try:
+            with open(summary, "a", encoding="utf-8") as fh:
+                fh.write(f"- **Write races skipped**: {line}\n")
+        except OSError as exc:
+            print(f"::warning::ingest: step summary not written: {exc}", file=sys.stderr)
+PYTHON_COHORT_SHARDS: dict[str, int] = {"non-workday": 0, "workday": 1}
+
+
+def python_run_coverage(cohort: str | None, run_id: str | None) -> dict[str, Any]:
+    """The coverage block the source-health gate reads.
+
+    evaluateSourceHealth builds a cycle from ingest_runs.coverage: cycle_id, shard_id, expected_shards and
+    covered_shards. The Python pipeline wrote no row at all, so the gate could only ever judge the
+    TypeScript shards and reported green on half the pipeline. This run is two cohorts, so a cycle is
+    complete with two rows, and naming them lets the gate judge it.
+    """
+    covered = sorted(PYTHON_COHORT_SHARDS.values())
+    return {
+        "cycle_id": f"{run_id or 'local'}-python",
+        "shard_id": PYTHON_COHORT_SHARDS.get(str(cohort or ""), 0),
+        "expected_shards": len(covered),
+        "covered_shards": covered,
+    }
+
+
+def ingest_run_status(report: dict[str, Any]) -> str:
+    """The terminal status for a finished run, in the vocabulary the source-health gate reads."""
+    if ingestion_has_errors(report):
+        return "failed"
+    if (report.get("failed_sources") or report.get("rate_limited_sources")
+            or report.get("duplicate_skipped_count") or report.get("write_race_skipped_count")):
+        return "warning"
+    return "success"
+
+
+def record_ingest_run(credentials, report: dict[str, Any], row_id: str | None = None) -> bool:
+    """Write this cohort's row into ingest_runs, the table the source-health gate reads.
+
+    Fail-open on the run's exit code, never silent: a record that cannot be written is announced, because a
+    gate that cannot see the Python pipeline reports green on half a pipeline.
+    """
+    if not credentials:
+        return False
+    base_url, service_key = credentials[0], credentials[1]
+    coverage = python_run_coverage(report.get("cohort"), os.environ.get("GITHUB_RUN_ID"))
+    status = ingest_run_status(report)
+    sources = report.get("sources") or []
+    per_source: dict[str, Any] = {}
+    for src in sources:
+        key = src.get("source")
+        if key:
+            per_source[key] = int(src.get("inserted") or 0) + int(src.get("updated") or 0)
+    per_source["coverage"] = coverage
+    started, finished = report.get("started_at"), report.get("finished_at")
+    duration = None
+    try:
+        duration = int((datetime.fromisoformat(finished) - datetime.fromisoformat(started)).total_seconds())
+    except (TypeError, ValueError):
+        duration = None
+    row = {
+        "started_at": started,
+        "finished_at": finished,
+        "duration_seconds": duration,
+        "companies_processed": len(sources),
+        "total_active": sum(per_source[k] for k in per_source if k != "coverage"),
+        "total_verified": sum(
+            int(s.get("inserted") or 0) + int(s.get("updated") or 0)
+            for s in sources if s.get("source_type") in ("greenhouse", "lever", "ashby")
+        ),
+        "per_source_counts": per_source,
+        "coverage": coverage,
+        "status": status,
+    }
+    # A row opened by start_ingest_run is closed in place; without one (the start write failed) the finished
+    # row is inserted as before, so a run is still recorded exactly once either way.
+    try:
+        if row_id:
+            resp = httpx.patch(
+                f"{base_url}/rest/v1/ingest_runs?id=eq.{row_id}",
+                headers=_ingest_runs_headers(service_key),
+                json=row,
+                timeout=20.0,
+            )
+        else:
+            resp = httpx.post(
+                f"{base_url}/rest/v1/ingest_runs",
+                headers={"apikey": service_key, "Authorization": f"Bearer {service_key}",
+                         "Content-Type": "application/json", "Prefer": "return=minimal"},
+                json=[row],
+                timeout=20.0,
+            )
+    except Exception as exc:  # fail-open, announced
+        print(f"::warning::ingest: ingest_runs record NOT written: {type(exc).__name__}", file=sys.stderr)
+        return False
+    if resp.status_code >= 300:
+        print(f"::warning::ingest: ingest_runs record NOT written: HTTP {resp.status_code}", file=sys.stderr)
+        return False
+    return True
+
+
+RUN_RECORD_STALE_AFTER_MINUTES = 180
+
+
+def _ingest_runs_headers(service_key: str) -> dict[str, str]:
+    return {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+        "Prefer": "return=representation",
+    }
+
+
+def start_ingest_run(credentials, cohort: str | None, run_id: str | None) -> str | None:
+    """Open this cohort's row as "running" before the run starts, and return its id.
+
+    record_ingest_run writes the finished row, and a cancelled or killed run never reaches it: on 11 Dec a
+    dispatched run (48825773115) was cancelled 16 minutes in and left no row at all, so the source-health gate
+    could not see that a run had started and never finished. The row exists from the first second instead, and
+    finish_ingest_run or record_ingest_run closes it. A row a killed process leaves open is closed as
+    "interrupted" by the next run (close_stale_ingest_runs).
+    """
+    if not credentials:
+        return None
+    base_url, service_key = credentials[0], credentials[1]
+    coverage = python_run_coverage(cohort, run_id)
+    row = {
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "status": "running",
+        "coverage": coverage,
+        "per_source_counts": {"coverage": coverage},
+    }
+    try:
+        resp = httpx.post(
+            f"{base_url}/rest/v1/ingest_runs",
+            headers=_ingest_runs_headers(service_key),
+            json=[row],
+            timeout=20.0,
+        )
+    except Exception as exc:  # fail-open, announced: bookkeeping never stops an ingest
+        print(f"::warning::ingest: ingest_runs start row NOT written: {type(exc).__name__}", file=sys.stderr)
+        return None
+    if resp.status_code >= 300:
+        print(f"::warning::ingest: ingest_runs start row NOT written: HTTP {resp.status_code}", file=sys.stderr)
+        return None
+    try:
+        rows = resp.json()
+    except Exception:
+        rows = None
+    if isinstance(rows, list) and rows and isinstance(rows[0], dict) and rows[0].get("id"):
+        return str(rows[0]["id"])
+    print("::warning::ingest: ingest_runs start row returned no id", file=sys.stderr)
+    return None
+
+
+def finish_ingest_run(credentials, row_id: str | None, status: str, *, error: str | None = None) -> bool:
+    """Close a row opened by start_ingest_run when there is no finished report to record."""
+    if not credentials or not row_id:
+        return False
+    base_url, service_key = credentials[0], credentials[1]
+    body: dict[str, Any] = {"status": status, "finished_at": datetime.now(timezone.utc).isoformat()}
+    if error:
+        body["error"] = error
+    try:
+        resp = httpx.patch(
+            f"{base_url}/rest/v1/ingest_runs?id=eq.{row_id}",
+            headers=_ingest_runs_headers(service_key),
+            json=body,
+            timeout=20.0,
+        )
+    except Exception as exc:
+        print(f"::warning::ingest: ingest_runs close NOT written: {type(exc).__name__}", file=sys.stderr)
+        return False
+    if resp.status_code >= 300:
+        print(f"::warning::ingest: ingest_runs close NOT written: HTTP {resp.status_code}", file=sys.stderr)
+        return False
+    return True
+
+
+def close_stale_ingest_runs(credentials, *, max_age_minutes: int = RUN_RECORD_STALE_AFTER_MINUTES) -> bool:
+    """Close a row a killed process left "running", so the next run does not inherit an open attempt.
+
+    Only rows older than any run this pipeline makes, so a live concurrent cohort is never touched.
+    """
+    if not credentials:
+        return False
+    base_url, service_key = credentials[0], credentials[1]
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
+    query = f"status=eq.running&finished_at=is.null&started_at=lt.{quote(cutoff.isoformat(), safe='')}"
+    body = {
+        "status": "interrupted",
+        "finished_at": datetime.now(timezone.utc).isoformat(),
+        "error": "no finish recorded: the run process was killed",
+    }
+    try:
+        resp = httpx.patch(
+            f"{base_url}/rest/v1/ingest_runs?{query}",
+            headers=_ingest_runs_headers(service_key),
+            json=body,
+            timeout=20.0,
+        )
+    except Exception as exc:
+        print(f"::warning::ingest: stale ingest_runs close failed: {type(exc).__name__}", file=sys.stderr)
+        return False
+    if resp.status_code >= 300:
+        print(f"::warning::ingest: stale ingest_runs close failed: HTTP {resp.status_code}", file=sys.stderr)
+        return False
+    return True
+
+
+def _close_run(state: dict[str, Any], status: str, error: str | None = None) -> bool:
+    """Close the open row once. The signal handler and the exception path both come through here."""
+    if state.get("closed") or not state.get("credentials") or not state.get("row"):
+        return False
+    state["closed"] = True
+    return finish_ingest_run(state["credentials"], state["row"], status, error=error)
+
+
+def install_cancel_handler(state: dict[str, Any]) -> None:
+    """Record a cancelled run before the process dies. GitHub cancels with SIGINT, then SIGTERM."""
+    if not state.get("row"):
+        return
+
+    def _handler(signum: int, _frame: Any) -> None:
+        _close_run(state, "cancelled", f"cancelled by signal {signum}: the run did not finish")
+        raise SystemExit(130)
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, _handler)
+        except (ValueError, OSError):
+            print(f"::warning::ingest: could not install a handler for signal {sig}", file=sys.stderr)
+
+
 def exit_code_for(report: dict[str, Any]) -> int:
     if ingestion_has_errors(report):
         return 1
@@ -957,28 +1269,69 @@ def main() -> None:
     parser.add_argument("--baseline-count", type=int, default=0, help="Baseline active job count for 50%% drop guard")
     args = parser.parse_args()
 
+    run_state: dict[str, Any] = {"credentials": None, "row": None, "closed": False}
     try:
         dry_run = dry_run_from_args(args)
         validate_row_cap(
             dry_run=dry_run, max_rows=args.max_rows, no_expire=args.no_expire,
             allow_uncapped=args.production, allow_expire=not args.no_expire,
         )
-        report = asyncio.run(
-            run_master_ingestion(
-                sources=args.source,
-                dry_run=dry_run,
-                max_rows=args.max_rows,
-                no_expire=args.no_expire,
-                allow_uncapped=args.production,
-                allow_expire=not args.no_expire,
-                baseline_active_count=args.baseline_count,
-                cohort=args.cohort,
+        # The row exists before the first source is fetched. record_ingest_run writes the finished row, which a
+        # cancelled or killed run never reaches; this is what makes such a run visible to the health gate.
+        if not dry_run:
+            try:
+                run_state["credentials"] = resolve_write_credentials()
+            except WriteAuthorizationError:
+                run_state["credentials"] = None  # the engine refuses the write itself, with its own message
+            if run_state["credentials"]:
+                close_stale_ingest_runs(run_state["credentials"])
+                run_state["row"] = start_ingest_run(
+                    run_state["credentials"], args.cohort, os.environ.get("GITHUB_RUN_ID")
+                )
+                install_cancel_handler(run_state)
+        try:
+            report = asyncio.run(
+                run_master_ingestion(
+                    sources=args.source,
+                    dry_run=dry_run,
+                    max_rows=args.max_rows,
+                    no_expire=args.no_expire,
+                    allow_uncapped=args.production,
+                    allow_expire=not args.no_expire,
+                    baseline_active_count=args.baseline_count,
+                    cohort=args.cohort,
+                )
             )
-        )
+        except BaseException as exc:  # a cancel or a crash still leaves a closed row
+            _close_run(
+                run_state,
+                "cancelled" if isinstance(exc, (KeyboardInterrupt, SystemExit)) else "failed",
+                f"{type(exc).__name__}: the run did not finish",
+            )
+            raise
     except (WriteAuthorizationError, SourceSelectionError) as exc:
+        _close_run(run_state, "failed", f"{type(exc).__name__}: write mode refused")
         print(str(exc), file=sys.stderr)
         raise SystemExit(2)
     print(json.dumps(report, indent=2))
+    report_write_races(report)
+    # A dry run writes nothing, so it records nothing. Any other run records what it did into the table the
+    # source-health gate reads; a failure here is announced and never changes the exit code.
+    if not dry_run:
+        try:
+            if record_ingest_run(resolve_write_credentials(), report, row_id=run_state["row"]):
+                run_state["closed"] = True
+            else:
+                # The finished report could not be written. Close the row anyway, with the status the run
+                # earned, so it does not sit "running" until the next run's sweep: the gate should judge this
+                # run, not a stale open attempt. It carries no per-source counts, and the error says so.
+                _close_run(
+                    run_state,
+                    ingest_run_status(report),
+                    "the finished report could not be written; closed without per-source counts",
+                )
+        except Exception as exc:
+            print(f"::warning::ingest: ingest_runs record skipped: {type(exc).__name__}", file=sys.stderr)
     code = exit_code_for(report)
     if code == 1:
         print("ingestion failed: source, persistence, or expiry errors were reported", file=sys.stderr)

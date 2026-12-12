@@ -193,7 +193,9 @@ describe("Level facet OR through the real search handlers", () => {
   it("intern/lead aliases, legacy single-level URLs and all/empty behave as before", async () => {
     expect(titles(await viaNext("level=internship,staff&pageSize=50"))).toEqual(titlesFor("intern,lead").sort());
     expect(titles(await viaNext("level=senior&pageSize=50"))).toEqual(["Senior Backend Engineer", "Sr. Frontend Engineer"]);
-    expect(titles(await viaNext("level=mid&pageSize=50"))).toEqual(["Software Engineer"]);
+    // Owner, 12 Dec: senior roles are visible at the mid level, so mid is no longer the mid-only tier. The
+    // expectation follows the client mirror rather than a hand-written list, so the two cannot drift.
+    expect(titles(await viaNext("level=mid&pageSize=50"))).toEqual(titlesFor("mid,senior").sort());
     const all = titles(await viaNext("pageSize=50"));
     expect(all).toHaveLength(JOBS.length);
     expect(titles(await viaNext("level=all&pageSize=50"))).toEqual(all);

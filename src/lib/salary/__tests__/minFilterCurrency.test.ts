@@ -86,10 +86,14 @@ describe("applySalaryMin keeps its two modes", () => {
       },
     };
     applySalaryMin(query, salaryMinToUsdYearly(2_000_000, "INR"), false);
-    expect(calls[0][0]).toBe("gte");
-    expect(calls[0][1]).toBe("salary_min");
-    expect(calls[0][2]).toBeCloseTo(23809.52, 1);
+    // calls[0] is the comparability group; the floor expression is the second or().
+    expect(calls[0][0]).toBe("or");
+    expect(String(calls[0][1])).toContain("salary_period_inferred");
+    const raw = String(calls[1][1]);
+    expect(raw).toContain("salary_min.is.null"); // unknown salaries are kept, not excluded
+    expect(Number(raw.match(/salary_min\.gte\.([\d.]+)/)![1])).toBeCloseTo(23809.52, 1);
     applySalaryMin(query, salaryMinToUsdYearly(2_000_000, "INR"), true);
-    expect(String(calls[1][1])).toContain("salary_min.gte.2000000");
+    expect(String(calls[3][1])).toContain("salary_min.is.null");
+    expect(String(calls[3][1])).toContain("salary_min.gte.2000000");
   });
 });

@@ -16,20 +16,48 @@ import {
   filterValueLabel,
 } from "@/lib/jobs/filterValueLabels";
 import { normalizeTextList, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
+import { COMPANY_CATEGORY_IDS, COMPANY_CATEGORY_LABELS, type CompanyCategoryId } from "@/lib/preferences/advancedFilters";
+import { normalizeSkillList } from "@/lib/jobs/skillKey";
+import type { UserPreferences } from "@/lib/auth/types";
+import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
 
-type SectionId = "basic" | "comp" | "interests" | "company" | "hidden";
+type SectionId = "basic" | "interests" | "company" | "hidden";
 const SECTIONS: Array<{ id: SectionId; title: string; sub: string }> = [
   { id: "basic", title: "Basic Job Criteria", sub: "Job Function / Job Type / Work Model..." },
-  { id: "comp", title: "Compensation & Sponsorship", sub: "Annual Salary / Sponsorship" },
   { id: "interests", title: "Areas of Interests", sub: "Industry / Skill / Role..." },
   { id: "company", title: "Company Insights", sub: "Company Search / Job Source..." },
   { id: "hidden", title: "Preferences & Hidden", sub: "Hidden Positions" },
 ];
-const SALARY_STEPS = ["", "50000", "80000", "100000", "120000", "150000", "200000"];
 const salaryLabel = (v: string) => (v ? `$${Number(v) / 1000}k+` : "Any salary");
 type ListKey = "excludedTitles" | "includedCompanies" | "excludedCompanies";
 const LIST_LABELS: Record<ListKey, string> = { excludedTitles: "Excluded Title", includedCompanies: "Include Company", excludedCompanies: "Exclude Company" };
 const LIST_CHIP: Record<ListKey, string> = { excludedTitles: "Not title: ", includedCompanies: "Company: ", excludedCompanies: "Not company: " };
+
+// --- Saved-preference draft -------------------------------------------------------------------------
+// Areas of Interests and Company Insights are saved preferences, not transient filters: the same values the
+// Preferences sheet edits and the server applies on every tab. The drawer keeps its own copy so Apply can save
+// once and cancel cleanly.
+const industryIds = (values: readonly string[] | null | undefined): CompanyCategoryId[] =>
+  COMPANY_CATEGORY_IDS.filter((id) => (values ?? []).includes(id));
+const prefDraftFrom = (p: UserPreferences | null | undefined) => {
+  const track = p?.preferenceExclusions?.roleTrack;
+  return {
+    preferredIndustries: industryIds(p?.preferredIndustries),
+    excludedIndustries: industryIds(p?.excludedIndustries),
+    preferredSkills: normalizeSkillList(p?.preferredSkills ?? []),
+    excludedSkills: normalizeSkillList(p?.excludedSkills ?? []),
+    roleTrack: (track === "ic" || track === "manager" ? track : null) as "ic" | "manager" | null,
+    excludeStaffingAgencies: p?.preferenceExclusions?.excludeStaffingAgencies === true,
+  };
+};
+type PrefDraft = ReturnType<typeof prefDraftFrom>;
+const samePrefDraft = (a: PrefDraft, b: PrefDraft): boolean =>
+  a.roleTrack === b.roleTrack &&
+  a.excludeStaffingAgencies === b.excludeStaffingAgencies &&
+  a.preferredIndustries.join("|") === b.preferredIndustries.join("|") &&
+  a.excludedIndustries.join("|") === b.excludedIndustries.join("|") &&
+  a.preferredSkills.join("|") === b.preferredSkills.join("|") &&
+  a.excludedSkills.join("|") === b.excludedSkills.join("|");
 
 /** Shared look: white field cards on a pale panel, 13px labels, CM blue instead of Jobright green. */
 const CARD = "rounded-xl bg-white border border-[#E2E6EE] p-4 space-y-3";
@@ -58,8 +86,20 @@ interface AllFiltersDrawerProps {
   yearsControl?: { ready: boolean; tabSupported: boolean; checking?: boolean; saved?: { min: number | null; max: number | null } | null };
   /** Called each time the drawer opens so the page can refresh its (fail-closed) readiness before a years choice is made. */
   onYearsRecheck?: () => void;
-  /** Owner, 6 Dec: include-company is paid-only (it unmasks a locked employer). False shows a lock note. */
+  /** Paid account. The company controls read COMPANY_FILTER_REQUIRES_PRO, which is on: company filtering is paid-only. */
   isPro?: boolean;
+  /**
+   * Saved preferences. The Areas of Interests and Company Insights controls write here (one source of truth with the
+   * Preferences sheet), and Apply saves them, so they are applied by the server on every tab instead of only in the
+   * request this drawer happens to build. Absent = those controls are not shown.
+   */
+  preferences?: UserPreferences | null;
+  /** Persists the merged preferences once; must reject on failure (Apply then keeps the drawer open). */
+  onSavePreferences?: (next: UserPreferences) => Promise<void>;
+  /** What the server can apply now (GET /api/jobs/capabilities). Fetched when omitted; a failure means false. */
+  capabilities?: { industryFilter?: boolean; titleExclusions?: boolean; excludedSkillsFilter?: boolean; preferredSkillsRanking?: boolean };
+  /** This account's plan, for the one control that only acts for Pro (preferred-skill ordering). */
+  accountPlan?: "pro" | "free" | "unknown";
 }
 
 export default function AllFiltersDrawer({
@@ -74,6 +114,10 @@ export default function AllFiltersDrawer({
   yearsControl,
   onYearsRecheck,
   isPro = true,
+  preferences = null,
+  onSavePreferences,
+  capabilities,
+  accountPlan = "unknown",
 }: AllFiltersDrawerProps) {
   const [draft, setDraft] = useState<JobFilterValues>(filters);
   const [activeSection, setActiveSection] = useState<SectionId>("basic");
@@ -103,6 +147,53 @@ export default function AllFiltersDrawer({
   }, [isOpen]);
   const listsEnabled = savedFeedConstraintsEnforced();
   const drawerRef = useRef<HTMLDivElement | null>(null);
+
+  // Saved-preference controls: seeded from the committed preferences on every open, saved on Apply.
+  const [prefDraft, setPrefDraft] = useState<PrefDraft>(() => prefDraftFrom(preferences));
+  const [prefSaveError, setPrefSaveError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isOpen) return;
+    setPrefDraft(prefDraftFrom(preferences));
+    setPrefSaveError(null);
+  }, [isOpen, preferences]);
+
+  // What the server can apply right now. Never carried over: closed, a new open, a failed answer all mean false,
+  // so a control is only shown when the server would honour it.
+  const NO_CAPS = { industryFilter: false, titleExclusions: false, excludedSkillsFilter: false, preferredSkillsRanking: false };
+  const [fetchedCaps, setFetchedCaps] = useState(NO_CAPS);
+  useEffect(() => {
+    setFetchedCaps(NO_CAPS);
+    if (!isOpen || capabilities || typeof fetch !== "function") return;
+    let cancelled = false;
+    fetch("/api/jobs/capabilities", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (cancelled) return;
+        setFetchedCaps(j ? {
+          industryFilter: j.industryFilter === true,
+          titleExclusions: j.titleExclusions === true,
+          excludedSkillsFilter: j.excludedSkillsFilter === true,
+          preferredSkillsRanking: j.preferredSkillsRanking === true,
+        } : NO_CAPS);
+      })
+      .catch(() => { if (!cancelled) setFetchedCaps(NO_CAPS); });
+    return () => { cancelled = true; };
+  }, [isOpen, capabilities]);
+  const caps = {
+    industryFilter: capabilities?.industryFilter ?? fetchedCaps.industryFilter,
+    titleExclusions: capabilities?.titleExclusions ?? fetchedCaps.titleExclusions,
+    excludedSkillsFilter: capabilities?.excludedSkillsFilter ?? fetchedCaps.excludedSkillsFilter,
+    preferredSkillsRanking: capabilities?.preferredSkillsRanking ?? fetchedCaps.preferredSkillsRanking,
+  };
+  // Company filtering: one gate for the whole product (COMPANY_FILTER_REQUIRES_PRO, on: paid-only, as on 6 Dec).
+  const companyLocked = COMPANY_FILTER_REQUIRES_PRO && !isPro;
+  // A preference control is only offered when the server would apply it: a visible control that cannot change
+  // the feed is the exact thing this change is meant to remove.
+  const prefsEditable = Boolean(preferences && onSavePreferences);
+  const industryAvailable = prefsEditable && caps.industryFilter;
+  const exclusionsAvailable = prefsEditable && caps.titleExclusions;
+  const preferredSkillsAvailable = prefsEditable && caps.preferredSkillsRanking && accountPlan === "pro";
+  const excludedSkillsAvailable = prefsEditable && caps.excludedSkillsFilter;
 
   const recheckRef = useRef(onYearsRecheck);
   const confirmingRef = useRef(false);
@@ -225,6 +316,45 @@ export default function AllFiltersDrawer({
   const setList = (key: ListKey, values: string[]) => setDraft((p) => ({ ...p, [key]: values }));
 
   const yearsOn = Boolean(yearsControl?.ready && yearsControl.tabSupported && !yearsControl.checking);
+
+  const toggleIndustry = (field: "preferredIndustries" | "excludedIndustries", id: CompanyCategoryId) =>
+    setPrefDraft((p) => ({ ...p, [field]: p[field].includes(id) ? p[field].filter((x) => x !== id) : [...p[field], id] }));
+
+  // Add/remove a free-text preference list (skills). Values are normalized and capped exactly as the sheet saves them.
+  const tagList = (label: string, values: string[], onChange: (v: string[]) => void, help?: string) => (
+    <div className="space-y-2">
+      <span className={LABEL}>{label}</span>
+      {values.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {values.map((v) => (
+            <span key={v} className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-[#DCE5FF] text-[12px] text-[#0B1437]">
+              {v}
+              <button type="button" aria-label={`Remove ${label} ${v}`} onClick={() => onChange(values.filter((x) => x !== v))} className="text-[#3A4566] hover:text-[#0B1437] cursor-pointer">
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const input = e.currentTarget.elements.namedItem("value") as HTMLInputElement;
+          onChange(normalizeSkillList([...values, input.value]));
+          input.value = "";
+        }}
+      >
+        <input name="value" aria-label={`Add ${label}`} maxLength={100} placeholder={`Add ${label.toLowerCase()}`} className="flex-1 px-3 py-2.5 rounded-lg bg-[#F3F5FA] text-[13px] text-[#0B1437] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#BFCBF3]" />
+        <button type="submit" className="inline-flex items-center gap-1 px-3 rounded-lg bg-[#F3F5FA] hover:bg-[#E2E6EE] text-[13px] text-[#0B1437] cursor-pointer">
+          <Plus className="w-3.5 h-3.5" />
+          Add
+        </button>
+      </form>
+      {help && <p className="text-[11px] leading-snug text-[#8A94AE] italic">{help}</p>}
+    </div>
+  );
+
   const handleConfirm = () => {
     if (confirmingRef.current) return;
     const session = sessionRef.current;
@@ -240,9 +370,37 @@ export default function AllFiltersDrawer({
       if (session === sessionRef.current) confirmingRef.current = false; // rejection: stay open, keep the draft
     };
     confirmingRef.current = true;
+    setPrefSaveError(null);
+    const applyNow = (): ReturnType<typeof onApply> =>
+      onApply({ ...draft, requiredYears: yearsOn ? normalizeExplicitYears(draft.requiredYears) : undefined });
+    // The Areas of Interests / Company Insights controls are saved preferences, not request-only filters: save them
+    // first, once, and only then apply. A failed save keeps the drawer open with the draft instead of applying a
+    // filter whose saved value did not land.
+    const prefsDirty = Boolean(preferences && onSavePreferences && !samePrefDraft(prefDraft, prefDraftFrom(preferences)));
     let result: ReturnType<typeof onApply>;
     try {
-      result = onApply({ ...draft, requiredYears: yearsOn ? normalizeExplicitYears(draft.requiredYears) : undefined });
+      result =
+        prefsDirty && preferences && onSavePreferences
+          ? onSavePreferences({
+              ...preferences,
+              preferredIndustries: prefDraft.preferredIndustries,
+              excludedIndustries: prefDraft.excludedIndustries,
+              preferredSkills: prefDraft.preferredSkills,
+              excludedSkills: prefDraft.excludedSkills,
+              preferenceExclusions: {
+                ...(preferences.preferenceExclusions ?? {}),
+                roleTrack: prefDraft.roleTrack,
+                excludeStaffingAgencies: prefDraft.excludeStaffingAgencies,
+              },
+            })
+              .then(() => applyNow())
+              .catch((err) => {
+                if (session === sessionRef.current && mountedRef.current) {
+                  setPrefSaveError("Your filter changes could not be saved, so nothing was applied. Try again.");
+                }
+                throw err;
+              })
+          : applyNow();
     } catch {
       fail();
       return;
@@ -265,7 +423,6 @@ export default function AllFiltersDrawer({
       jobType: "",
       workModel: "",
       datePosted: "",
-      industry: "",
       experience: "",
       salaryMin: "",
       sourceType: "",
@@ -313,7 +470,6 @@ export default function AllFiltersDrawer({
     (draft.salaryMin ? 1 : 0) +
     (draft.sourceType ? 1 : 0) +
     (draft.company ? 1 : 0) +
-    (draft.industry ? 1 : 0) +
     ((draft.excludedTitles?.length ?? 0) > 0 ? 1 : 0) +
     ((draft.includedCompanies?.length ?? 0) > 0 ? 1 : 0) +
     ((draft.excludedCompanies?.length ?? 0) > 0 ? 1 : 0) +
@@ -410,7 +566,6 @@ export default function AllFiltersDrawer({
       </form>
     </div>
   );
-  const salaryIdx = Math.max(0, SALARY_STEPS.indexOf(String(draft.salaryMin ?? "")));
 
   return (
     <>
@@ -456,6 +611,10 @@ export default function AllFiltersDrawer({
             </button>
           </div>
         </div>
+
+        {prefSaveError && (
+          <p role="alert" className="mx-5 mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-800">{prefSaveError}</p>
+        )}
 
         {/* SELECTED CHIPS */}
         {chips.length > 0 && (
@@ -729,75 +888,115 @@ export default function AllFiltersDrawer({
               </div>
             </section>
 
-            {/* 2. COMPENSATION & SPONSORSHIP */}
-            <section data-section="comp" aria-label="Compensation & Sponsorship" className="space-y-4">
-              {sectionHead("Compensation & Sponsorship")}
-              <div className={CARD}>
-                <div className="flex items-center justify-between">
-                  <span className={LABEL}>
-                    Minimum Annual Salary <span className="font-normal text-[#3A4566]">{salaryLabel(String(draft.salaryMin ?? ""))}</span>
-                  </span>
-                  <div className="inline-flex items-center gap-2 text-sm text-[#0B1437] cursor-pointer">
-                    Open to all
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={!draft.salaryMin}
-                      aria-label="Open to all salaries"
-                      onClick={() => setDraft((p) => ({ ...p, salaryMin: p.salaryMin ? "" : "50000" }))}
-                      className={`w-10 h-[22px] rounded-full transition-colors relative cursor-pointer ${!draft.salaryMin ? "bg-[#1C41BA]" : "bg-[#C5CCDA]"}`}
-                    >
-                      <span className={`block w-[18px] h-[18px] rounded-full bg-white shadow-xs transition-transform ${!draft.salaryMin ? "translate-x-[20px]" : "translate-x-[2px]"}`} />
-                    </button>
-                  </div>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={SALARY_STEPS.length - 1}
-                  step={1}
-                  value={salaryIdx}
-                  aria-label="Minimum annual salary"
-                  aria-valuetext={salaryLabel(SALARY_STEPS[salaryIdx])}
-                  onChange={(e) => setDraft((p) => ({ ...p, salaryMin: SALARY_STEPS[Number(e.target.value)] }))}
-                  className="w-full accent-[#1C41BA] cursor-pointer"
-                />
-                <div className="flex justify-between text-[11px] text-[#8A94AE]">
-                  {SALARY_STEPS.map((v) => (
-                    <span key={v || "any"}>{v ? `$${Number(v) / 1000}k` : "Any"}</span>
-                  ))}
-                </div>
-              </div>
-              {pending("H1B sponsorship")}
-              {pending("Exclude jobs requiring security clearance", "We don't have verified clearance requirements for jobs yet. Unknown isn't the same as \u201cnot required\u201d.")}
-              {pending("Exclude US-citizen-only jobs", "We don't have verified citizenship requirements for jobs yet.")}
-            </section>
-
-            {/* 3. AREAS OF INTERESTS */}
+            {/* 2. AREAS OF INTERESTS */}
             <section data-section="interests" aria-label="Areas of Interests" className="space-y-4">
               {sectionHead("Areas of Interests")}
-              {pending("Industries to include / exclude", "Jobs and companies don't have a verified industry classification yet.")}
-              {pending("Skills")}
-              {pending("Individual contributor or manager", "Jobs aren't classified as people-manager roles yet; seniority alone can't tell.")}
+              {industryAvailable && (
+                <div className={CARD}>
+                  <span className={LABEL}>Industry: include only</span>
+                  <p className="text-[11px] leading-snug text-[#8A94AE]">Covers jobs whose company has a known category. Jobs without one are never matched by Include and are never hidden by Exclude.</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {COMPANY_CATEGORY_IDS.map((id) => (
+                      <label key={`inc-${id}`} className={OPTION_BASE}>
+                        <input
+                          type="checkbox"
+                          checked={prefDraft.preferredIndustries.includes(id)}
+                          onChange={() => toggleIndustry("preferredIndustries", id)}
+                          aria-label={`Include ${COMPANY_CATEGORY_LABELS[id]}`}
+                          className={CHECK}
+                        />
+                        <span>{COMPANY_CATEGORY_LABELS[id]}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <span className={LABEL}>Excluded Industry</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {COMPANY_CATEGORY_IDS.map((id) => (
+                      <label key={`exc-${id}`} className={OPTION_BASE}>
+                        <input
+                          type="checkbox"
+                          checked={prefDraft.excludedIndustries.includes(id)}
+                          onChange={() => toggleIndustry("excludedIndustries", id)}
+                          aria-label={`Exclude ${COMPANY_CATEGORY_LABELS[id]}`}
+                          className={CHECK}
+                        />
+                        <span>{COMPANY_CATEGORY_LABELS[id]}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {(preferredSkillsAvailable || prefsEditable) && (
+                <div className={CARD}>
+                  {preferredSkillsAvailable &&
+                    tagList("Preferred skills", prefDraft.preferredSkills, (v) => setPrefDraft((p) => ({ ...p, preferredSkills: v })), "Skills you want more of. Pro ordering moves jobs that list them up.")}
+                  {/* Excluded skills are stored now and applied once the database function exists: the control is
+                      shown with the truth rather than as a stub that pretends it filters. */}
+                  {tagList(
+                    "Excluded skills",
+                    prefDraft.excludedSkills,
+                    (v) => setPrefDraft((p) => ({ ...p, excludedSkills: v })),
+                    excludedSkillsAvailable
+                      ? "Hides jobs that list one of these skills. Jobs with no skill data stay in."
+                      : "Saved, but not applied to your feed yet: filtering by excluded skill needs a database function that is not deployed."
+                  )}
+                </div>
+              )}
+              {exclusionsAvailable && (
+                <div className={CARD}>
+                  <span className={LABEL}>Role type</span>
+                  <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Role type">
+                    {([["", "Any role"], ["ic", "Individual contributor"], ["manager", "Manager"]] as const).map(([v, label]) => (
+                      <label key={v || "any"} className={OPTION_BASE}>
+                        <input
+                          type="radio"
+                          name="af-role-track"
+                          checked={(prefDraft.roleTrack ?? "") === v}
+                          onChange={() => setPrefDraft((p) => ({ ...p, roleTrack: v === "" ? null : (v as "ic" | "manager") }))}
+                          className={CHECK}
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <p className="text-[11px] leading-snug text-[#8A94AE] italic">Titles decide: manager/head/director/VP titles are manager roles, clear IC titles are individual contributor, anything unclear stays visible under both.</p>
+                </div>
+              )}
+              {!industryAvailable && !preferredSkillsAvailable && !excludedSkillsAvailable && !exclusionsAvailable &&
+                unavailable("Nothing in this section can change your feed right now.")}
             </section>
 
-            {/* 4. COMPANY INSIGHTS */}
+            {/* 3. COMPANY INSIGHTS */}
             <section data-section="company" aria-label="Company Insights" className="space-y-4">
               {sectionHead("Company Insights")}
               <div className={CARD}>
-                <label htmlFor="af-company" className={LABEL}>Company</label>
-                <div className="relative">
-                  <Building className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="af-company"
-                    aria-label="Company"
-                    type="text"
-                    placeholder="e.g. Stripe, OpenAI, Linear..."
-                    value={draft.company || ""}
-                    onChange={(e) => setDraft((p) => ({ ...p, company: e.target.value }))}
-                    className={INPUT}
-                  />
-                </div>
+                {companyLocked ? (
+                  <>
+                    {/* No <label> here: with the box gone there is nothing to label, and a label pointing at an
+                        id that is not in the document is announced as an unnamed control. */}
+                    <span className={LABEL}>Company</span>
+                    <div className="flex items-center gap-2 text-[13px] text-[#94A3B8]">
+                      <Lock className="w-3.5 h-3.5 shrink-0" />
+                      <span>Pro feature</span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <label htmlFor="af-company" className={LABEL}>Company</label>
+                    <div className="relative">
+                      <Building className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="af-company"
+                        aria-label="Company"
+                        type="text"
+                        placeholder="e.g. Stripe, OpenAI, Linear..."
+                        value={draft.company || ""}
+                        onChange={(e) => setDraft((p) => ({ ...p, company: e.target.value }))}
+                        className={INPUT}
+                      />
+                    </div>
+                  </>
+                )}
               </div>
               <div className={CARD}>
                 <span className={LABEL}>Job Source</span>
@@ -816,9 +1015,7 @@ export default function AllFiltersDrawer({
               </div>
               {listsEnabled && (
                 <div className={CARD}>
-                  {isPro ? (
-                    textList("includedCompanies")
-                  ) : (
+                  {companyLocked ? (
                     <div className="space-y-2">
                       <span className={LABEL}>{LIST_LABELS.includedCompanies}</span>
                       <div className="flex items-center gap-2 text-[13px] text-[#94A3B8]">
@@ -826,12 +1023,26 @@ export default function AllFiltersDrawer({
                         <span>Pro feature</span>
                       </div>
                     </div>
+                  ) : (
+                    textList("includedCompanies")
                   )}
                   {textList("excludedCompanies")}
                 </div>
               )}
-              {pending("Company stage (Early, Growth, Late, Public)", "We don't have verified funding-stage data for employers.")}
-              {pending("Exclude staffing agencies", "We don't have a verified staffing-agency classification; consultancies aren't assumed to be agencies.")}
+              {exclusionsAvailable && (
+                <div className={CARD}>
+                  <label className={OPTION_BASE}>
+                    <input
+                      type="checkbox"
+                      checked={prefDraft.excludeStaffingAgencies}
+                      onChange={() => setPrefDraft((p) => ({ ...p, excludeStaffingAgencies: !p.excludeStaffingAgencies }))}
+                      className={CHECK}
+                    />
+                    <span>Exclude staffing agencies</span>
+                  </label>
+                  <p className="text-[11px] leading-snug text-[#8A94AE] italic">Hides jobs from known staffing/recruiting agencies only. Every other company stays visible.</p>
+                </div>
+              )}
             </section>
 
             {/* 5. PREFERENCES & HIDDEN */}

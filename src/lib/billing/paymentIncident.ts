@@ -21,7 +21,9 @@ const DISPUTE_EVENTS = [
   "payment.dispute.under_review",
   "payment.dispute.action_required",
 ];
-export const PAYMENT_INCIDENT_EVENTS: ReadonlySet<string> = new Set(["payment.failed", ...REFUND_EVENTS, ...DISPUTE_EVENTS]);
+/** The one incident event that is also a payment attempt, so it is the only one that can become analytics. */
+export const PAYMENT_FAILED_EVENT = "payment.failed";
+export const PAYMENT_INCIDENT_EVENTS: ReadonlySet<string> = new Set([PAYMENT_FAILED_EVENT, ...REFUND_EVENTS, ...DISPUTE_EVENTS]);
 
 export interface PaymentIncidentSummary {
   event: string;

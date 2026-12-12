@@ -78,6 +78,8 @@ import {
   STABLE_SEARCH_FLAG, SESSION_HEADER, cursorPostedAt, openSearchSession, rememberSearchSession, resetSearchSessionForTests,
   searchBinding, sessionSecret, sessionTokenFor,
 } from "@/lib/pagination/searchSessionWire";
+import { __setFeedNoCountForTests, feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
+afterEach(() => __setFeedNoCountForTests(null));
 
 const SECRET = "s".repeat(40);
 const NOW = Date.now();
@@ -200,14 +202,17 @@ describe("session: neither skipped nor repeated", () => {
     expect(pages[1]).toEqual([uid(5), uid(6)]);
   });
 
-  it("a session page reports {page} and keeps totalCount 0 (the client keeps page 1's total)", async () => {
+  for (const [label, flag] of [["default", null], ["flag off", false]] as const) {
+  it(`a session page reports {page} and keeps totalCount 0 (the client keeps page 1's total) (${label})`, async () => {
+    __setFeedNoCountForTests(flag);
     ON();
     const p1 = await call(NEWEST);
     const p2 = await call(`${NEWEST}&cursor=${encodeURIComponent(p1.json.nextCursor)}`, { [SESSION_HEADER]: p1.json.session.continuation[0] });
     expect(p2.json.session).toEqual({ page: 2 });
-    expect(p2.json.totalCount).toBe(0);
+    expect(p2.json.totalCount).toBe(feedNoCountEnabled() ? null : 0);
     expect(p2.cache).toBe("no-store");
   });
+}
 });
 
 describe("session: rejected safely, falls back to today's keyset path", () => {

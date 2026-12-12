@@ -96,7 +96,7 @@ async function verifyProUser(req: Request) {
   }
 
   // Server-managed subscription check — ONLY source of truth
-  const entitlement = await getServerEntitlement(user.id);
+  const entitlement = await getServerEntitlement(user.id, supabaseAdmin);
   if (!entitlement.isPro) {
     return {
       error: "Pro subscription required to access full job details.",
@@ -426,24 +426,33 @@ export async function POST(req: Request) {
     }
 
     const supabaseAdmin = getSupabaseAdmin();
-    const displayAnswers = await loadDisplayScoreAnswers(supabaseAdmin, authCheck.user.id, await getCfEnv());
+    // One user_preferences read per request. The same row feeds the display score answers and the preferred
+    // currency, and reading it twice put a second round trip on the response path for data already in hand.
+    const displayColumns =
+      "roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, preferred_skills";
+    let preferenceRow: any = null;
+    try {
+      const { data } = await supabaseAdmin
+        .from("user_preferences")
+        .select(displayColumns)
+        .eq("user_id", authCheck.user.id)
+        .maybeSingle();
+      preferenceRow = data ?? null;
+    } catch {}
+
+    const displayAnswers = await loadDisplayScoreAnswers(
+      supabaseAdmin,
+      authCheck.user.id,
+      await getCfEnv(),
+      preferenceRow ? { row: preferenceRow } : undefined,
+    );
     // One reference instant per response: every score and revision below is computed at it.
     const scoredAt = Date.now();
 
-    // Fetch user preferences for preferred currency (convert only when explicitly set, not default 'USD')
-    let userSalaryCurrency: string | undefined;
-
-    try {
-      const { data: prefs } = await supabaseAdmin
-        .from("user_preferences")
-        .select("salary_currency")
-        .eq("user_id", authCheck.user.id)
-        .maybeSingle();
-
-      if (prefs?.salary_currency && prefs.salary_currency.trim().toUpperCase() !== "USD") {
-        userSalaryCurrency = prefs.salary_currency.trim().toUpperCase();
-      }
-    } catch {}
+    // Preferred currency: convert only when explicitly set, never for the default USD.
+    const currencyFromRow =
+      typeof preferenceRow?.salary_currency === "string" ? preferenceRow.salary_currency.trim().toUpperCase() : "";
+    const userSalaryCurrency: string | undefined = currencyFromRow && currencyFromRow !== "USD" ? currencyFromRow : undefined;
 
     const { searchParams } = new URL(req.url);
     const preferredCurrency = searchParams.get("currency") || bodyCurrency || userSalaryCurrency || undefined;
@@ -459,7 +468,12 @@ export async function POST(req: Request) {
 
     const rawJobs = jobs || [];
     const descMap = await loadJobDescriptionsMap(supabaseAdmin, rawJobs.map((j: any) => j.id));
-    const profileMap = await loadCompanyProfiles(supabaseAdmin, rawJobs);
+    // A lean batch is a list response, and no list card reads companyProfile: the detail view fetches the company
+    // block for the job it opens. Four company_profile reads per list request were fetched, joined and shipped for
+    // nothing. The full record (a detail unlock) still carries them.
+    const profileMap = leanBatch
+      ? new Map<string, CompanyProfile>()
+      : await loadCompanyProfiles(supabaseAdmin, rawJobs);
 
     const formattedJobs = rawJobs.map((j: any) => {
       const originalSalary = formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period) || j.salary_text || null;

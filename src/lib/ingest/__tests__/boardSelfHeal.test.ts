@@ -214,9 +214,31 @@ describe("flag, config and wiring", () => {
     expect(ret).toBeGreaterThan(skip);
     expect(ret).toBeLessThan(push);
   });
-  it("ingest.ts: board_health goes only into per_source_counts.coverage, and only when the flag is on", () => {
-    expect(ingest).toContain("coverage: SELF_HEAL_ON && Object.keys(boardRecordsOut).length > 0 ? { ...coverageData, board_health: boardRecordsOut } : coverageData");
-    expect(ingest).not.toMatch(/runRecord\.coverage = [^;]*board_health/);
+  it("ingest.ts: board_health goes only into per_source_counts.coverage, and only when the flag is on", async () => {
+    // Behaviour, not the text of the code: a source-grep pinned to the old inline expression went red when
+    // the record was extracted into recordIngestRun, and would have stayed green if the behaviour broke.
+    const mod = await import("../../../../scripts/ingest");
+    mod.__setIngestRunsCapabilityForTests(true);
+    const inserted: any[] = [];
+    const supabase = {
+      from: () => ({
+        insert: (rows: any[]) => {
+          inserted.push(...rows);
+          return Promise.resolve({ error: null });
+        },
+      }),
+    };
+    const summary = {
+      startedAt: "2026-12-11T06:43:12.652Z", completedAt: "2026-12-11T07:46:57.864Z", durationSeconds: 1,
+      totalInserted: 0, totalUpdated: 0, totalFailed: 0, totalWarnings: 0, writeErrorBudgetExceeded: false, sources: [],
+    };
+    const boardRecordsOut = { "greenhouse:acme": { status: "ok" } };
+    const opts = { isDryRun: false, isShardedRun: true, isScheduledRun: true, boardRecordsOut };
+    await mod.recordIngestRun(supabase as any, summary as any, { ...opts, selfHealOn: true });
+    await mod.recordIngestRun(supabase as any, summary as any, { ...opts, selfHealOn: false });
+    expect(inserted[0].per_source_counts.coverage.board_health).toEqual(boardRecordsOut);
+    expect(inserted[1].per_source_counts.coverage.board_health).toBeUndefined();
+    expect(inserted[0].coverage?.board_health).toBeUndefined();
   });
   it("honest UA: the self-heal module sets no headers and the shared fetch keeps its CareerMonke bot UA", () => {
     expect(readFileSync("src/lib/ingest/boardSelfHeal.ts", "utf8")).not.toMatch(/user-agent|headers/i);

@@ -305,6 +305,65 @@ function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
   return out;
 }
 
+/**
+ * candidate_profiles stores experience dates as "YYYY-MM" (the Resume page's own format), which parseMonthIndex
+ * does not read: it takes "Jan 2020", "01/2020" or "2020" because that is what the AI extraction returns.
+ */
+function candidateMonthIndex(token: string, now: Date): number | null {
+  const m = token.trim().match(/^((?:19|20)\d{2})-(\d{1,2})$/);
+  if (m) {
+    const month = Number(m[2]);
+    if (month >= 1 && month <= 12) return Number(m[1]) * 12 + (month - 1);
+    return null;
+  }
+  return parseMonthIndex(token, now);
+}
+
+/**
+ * The same signals, mapped from a confirmed candidate_profiles row.
+ *
+ * The Resume page and onboarding Step 2 are two doors onto one resume, and until now only the onboarding door
+ * reached ranking. This maps the other door onto the identical shape, so a resume uploaded on the Resume page
+ * ranks the same way: skills as skills, the headline and each experience role as titles, years from the dates.
+ * Pure. Returns an empty profile when the row carries nothing usable, which the caller reads as "no resume".
+ */
+export function profileFromCandidateRow(
+  row: { skills?: unknown; headline?: unknown; location?: unknown; experience_json?: unknown; education_json?: unknown } | null | undefined,
+  now: Date = new Date()
+): OnboardingResumeProfile {
+  if (!row || typeof row !== "object") return { ...EMPTY_RESUME_PROFILE };
+
+  const skills = Array.isArray(row.skills) ? row.skills.filter((s): s is string => typeof s === "string") : [];
+  const experience = Array.isArray(row.experience_json)
+    ? row.experience_json.filter((e): e is Record<string, any> => Boolean(e) && typeof e === "object")
+    : [];
+  const titles = experience.map((e) => String(e.role || "")).filter((t) => t && !PLACEHOLDER.test(t));
+
+  const ranges: Array<[number, number]> = [];
+  for (const e of experience) {
+    const start = candidateMonthIndex(String(e.startDate || ""), now);
+    const end = candidateMonthIndex(String(e.endDate || "") || "present", now);
+    if (start !== null && end !== null) ranges.push([start, end + 1]);
+  }
+
+  const education = Array.isArray(row.education_json)
+    ? row.education_json
+        .filter((e): e is Record<string, any> => Boolean(e) && typeof e === "object")
+        .map((e) => ({ degree: String(e.degree || ""), institution: String(e.institution || ""), year: String(e.year || "") }))
+    : [];
+
+  const headline = row.headline ? String(row.headline) : null;
+
+  return finalize({
+    jobTitles: titles,
+    skills,
+    yearsOfExperience: yearsFromRanges(ranges),
+    education,
+    location: row.location ? String(row.location) : null,
+    preferredRoles: [...rolesFromHeadline(headline), ...titles.slice(0, 2)],
+  });
+}
+
 /** True when the profile carries at least one signal ranking can use. */
 export function hasProfileSignal(p: OnboardingResumeProfile | null | undefined): boolean {
   return Boolean(p && (p.jobTitles.length > 0 || p.skills.length > 0 || p.preferredRoles.length > 0 || p.yearsOfExperience !== null));

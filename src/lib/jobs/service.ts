@@ -18,6 +18,9 @@ import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
+import { isExplicitClear, savedOrExplicit } from "@/lib/preferences/savedValueOverride";
+import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
+import { normalizeUserCountries } from "@/lib/jobs/eligibility";
 import { singleFlight } from "@/lib/cache/singleFlight";
 import { sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
 import {
@@ -43,7 +46,7 @@ import {
 } from "./experienceLevels";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { withStallGuard, withStallGuardRetry } from "./stallGuard";
-import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
+import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
 
 export interface LiveJob {
   id: string;
@@ -148,6 +151,8 @@ export interface GetJobsOptions {
   page?: number;
   pageSize?: number;
   category?: string;
+  /** The category values the reader's list represents, so "other" can be the remainder rather than one column value. */
+  representedCategories?: string[];
   search?: string;
   remoteOnly?: boolean;
   isPro?: boolean;
@@ -177,12 +182,24 @@ export interface GetJobsOptions {
   tailCursor?: string | null;
   eligibility?: "on" | "off" | string;
   currency?: string;
+  /**
+   * The country equality rule, as the SERVER resolved it (GET /api/jobs/capabilities). Inside a "use client"
+   * bundle countryEqualityOnly() reads process.env, which cannot see a flag set on the deployment, so the
+   * client pool and the route would silently disagree the day the flag is switched on. Callers that have the
+   * server's answer pass it here; undefined keeps the old read for server-side callers.
+   */
+  countryEqualityOnly?: boolean;
 }
 
 /** Wire total -> client total. An unfiltered DB estimate is never surfaced as a total (count 0 = unknown, scope kept). */
-export function resolveSearchTotal(json: { totalCount?: number | null; totalCountScope?: string | null; jobs?: unknown[] }): { totalCount: number; totalCountScope: "matched" | "unfiltered_estimate" } {
+export function resolveSearchTotal(json: { totalCount?: number | null; totalCountScope?: string | null; jobs?: unknown[] }): { totalCount: number | null; totalCountScope: "matched" | "unfiltered_estimate" } {
   if (json.totalCountScope === "unfiltered_estimate") return { totalCount: 0, totalCountScope: "unfiltered_estimate" };
-  return { totalCount: json.totalCount ?? (json.jobs?.length || 0), totalCountScope: "matched" };
+  // An explicit null is the server saying "not counted": keep it null. Substituting the loaded row count would
+  // print one page as the whole result ("We found 25 roles"). Only a response that omits totalCount entirely
+  // falls back to the rows it carried.
+  if (json.totalCount === null) return { totalCount: null, totalCountScope: "matched" };
+  if (typeof json.totalCount === "number") return { totalCount: json.totalCount, totalCountScope: "matched" };
+  return { totalCount: json.jobs?.length || 0, totalCountScope: "matched" };
 }
 
 export interface GetJobsResult {
@@ -197,6 +214,8 @@ export interface GetJobsResult {
   hasNextPage?: boolean;
   isDegraded?: boolean;
   error?: string | null;
+  /** Set with error "forbidden": which existing surface the rejection belongs on. */
+  forbiddenSurface?: ForbiddenSurface;
   appliedEligibility?: { countries: string[]; filteredOut: number } | null;
   /** The server's own entitlement answer for this request (recommended feed). Used while the client's
    *  billing read is still unknown, so the page never has to gate the feed on it. */
@@ -486,6 +505,7 @@ import { capJobsPerCompany } from "./capping";
 import { jobTypeOrClause, workModelOrClause } from "./jobFilters";
 
 import { createLogger } from "@/lib/observability/logger";
+import { readForbiddenSurface, type ForbiddenSurface } from "./forbiddenSurface";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { SESSION_HEADER, rememberSearchSession, sessionTokenFor } from "@/lib/pagination/searchSessionWire";
 
@@ -494,7 +514,8 @@ export { capJobsPerCompany };
 
 const DEGRADED_JOBS_RESULT: GetJobsResult = {
   jobs: [],
-  totalCount: 0,
+  // A degraded answer did not count anything, so it reports no total rather than a false zero.
+  totalCount: null,
   nextCursor: null,
   hasNextPage: false,
   isDegraded: true,
@@ -538,6 +559,17 @@ export function mergeFeedConstraints(
 const CLIENT_MATCH_POOL = 1000;
 
 /**
+ * Rows one feed read asks for: the pool the cards are ranked from, and the window each tail read walks.
+ *
+ * Owner, 11 Dec, measured on the live signed-in page and confirmed by the plan: the window decides the plan. The
+ * same predicate at LIMIT 1000 reads the whole active set (665k rows removed by filter, 22k heap fetches) to keep
+ * 1,827; at LIMIT 25 the planner walks the posted_at index and stops. The page draws 25 cards and its load-ahead
+ * fetches two more pages, so one number covers the first screen, the ahead pages and headroom for ranking - and
+ * both halves of the page use it, because a pool of 200 feeding tails of 1000 was protection by accident.
+ */
+const FEED_READ_WINDOW = 200;
+
+/**
  * Cards the feed may serve past the matched pool before it stops for real. At the default page size of 25
  * that is 8 pages. The tail is the visible corpus newest-first, not matches, so it is bounded: deep enough
  * that a resume matching a handful of jobs never hits a wall, shallow enough that the feed does not turn
@@ -551,25 +583,12 @@ export interface FeedTailCursor {
   id: string;
 }
 
-const FEED_TAIL_TAG = "t1";
-const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:?\d{2}|Z)?$/;
-const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
-/** Cursor is a plain delimited string, not base64: it is read in the browser bundle too, and every part is
- *  validated on the way back in before it reaches a PostgREST filter. */
-export function encodeFeedTailCursor(c: FeedTailCursor): string {
-  return [FEED_TAIL_TAG, c.at ?? "", c.id].join("|");
-}
-
-export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null {
-  if (!raw || typeof raw !== "string") return null;
-  const parts = raw.split("|");
-  if (parts.length !== 3 || parts[0] !== FEED_TAIL_TAG) return null;
-  const at = parts[1] ? parts[1] : null;
-  if (at !== null && !FEED_TAIL_TS.test(at)) return null;
-  if (!FEED_TAIL_ID.test(parts[2])) return null;
-  return { at, id: parts[2] };
-}
+// The cursor lives in src/lib/pagination/feedTailCursor.ts so the route that serves the tail server-side uses the
+// same encoding rather than a second one. Re-exported here for the browser path that still reads it.
+import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { otherCategoryClause } from "@/lib/jobs/otherCategory";
+export { encodeFeedTailCursor, parseFeedTailCursor };
 
 /** The row the next page continues after: the oldest row this page actually served. */
 function oldestFeedKey(rows: any[]): FeedTailCursor | null {
@@ -606,6 +625,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     page = 1,
     pageSize = 25,
     category,
+    representedCategories,
     search,
     remoteOnly,
     isPro = false,
@@ -631,6 +651,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     tailCursor,
   } = options;
 
+  // One value for the whole request: the caller's (the server's own answer), else this environment's.
+  const countryEquality = options.countryEqualityOnly ?? countryEqualityOnly();
+
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
@@ -638,7 +661,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   const relevanceTerms = isMatchSort
     ? extractCandidateRelevanceTerms(candidate, preferences)
     : [];
-  const isRecommendedWithoutResume = isMatchSort && (!candidate || relevanceTerms.length === 0);
+  // Match sort goes to /api/jobs/recommended whether or not there is a resume. The route ranks server-side for both
+  // (`recommended/route.ts:842`, `isPersonalized || hasResume`), and a resume reader with filters used to fall through
+  // to /api/jobs/search, which does not rank by relevance at all - it orders in the database and attaches a display
+  // score. Routing them here keeps the list ranked and stops the browser ranking a 5 s pool.
+  const isRecommendedWithoutResume = isMatchSort;
 
   // Applying SAVED constraints is an owner decision (savedFeedConstraintsEnforced, default off): until
   // enabled nothing saved narrows the feed. When enabled they travel only with the personalized feed's
@@ -673,7 +700,22 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
   const baseUrl = options.baseUrl ?? (typeof window !== "undefined" ? "" : (process.env.TEST_BASE_URL || ""));
   const hasServerFilter = Boolean(hasFeedConstraints(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || industriesActive || preferenceExclusionsActive(prefExclusions ?? {}) || (search && search.trim()) || (company && company.trim()) || salaryMin || (sourceType && sourceType !== "all") || cursor);
-  const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || !candidate || relevanceTerms.length === 0);
+  // A reader whose filters come from their saved profile (country, job type, work model, level, location, remote-only,
+  // category, date window) used to stay on the browser pool path: none of those is in hasServerFilter, so the client
+  // fetched up to 1000 jobs_public rows and ranked them in the browser - measured at 5.2 s for one pool query on
+  // 12 Dec. Those are exactly the filters the server routes understand, so they count as a reason to use the server.
+  const identityFiltersActive = Boolean(
+    (countryCode && countryCode !== "all") ||
+    (jobType && jobType !== "all") ||
+    (workModel && workModel !== "all") ||
+    (level && level !== "all") ||
+    (location && location !== "all") ||
+    remoteOnly ||
+    (category && category !== "all") ||
+    effectiveDatePosted ||
+    isRequiredYearsRangeActive(requiredYears)
+  );
+  const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || identityFiltersActive || !candidate || relevanceTerms.length === 0);
   if (shouldUseServer) {
     try {
       let token: string | undefined;
@@ -698,9 +740,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         });
         if (preferences?.roles?.length) recParams.set("roles", preferences.roles.join(","));
         if (preferences?.experienceLevel) recParams.set("experienceLevel", preferences.experienceLevel);
-        if (preferences?.remotePreference) recParams.set("remotePreference", preferences.remotePreference);
+        // A saved Work model the reader removed arrives as workModel="all". It is not a hard filter, so there is
+        // no clause to drop - but it is a RANKING input, and a chip you can dismiss that still reorders the list
+        // is the same lie as one that still filters. If they removed it, it stops being used.
+        if (preferences?.remotePreference && !isExplicitClear(workModel)) recParams.set("remotePreference", preferences.remotePreference);
         if (preferences?.locations?.length) recParams.set("locations", preferences.locations.join(","));
-        if (preferences?.employmentTypes?.length) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
+        // jobType === "all" is the reader clearing a saved Job type chip: the saved list must not ride along.
+        if (preferences?.employmentTypes?.length && !isExplicitClear(jobType)) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
         const prefMinSalary = preferences?.minSalary ?? (preferences as any)?.min_salary ?? salaryMin;
         if (prefMinSalary) recParams.set("minSalary", String(prefMinSalary));
         const prefCountry = (preferences as any)?.country ?? (preferences as any)?.countryCode ?? countryCode;
@@ -712,9 +758,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           const normLevel = formatExperienceLevels(parseExperienceLevels(effectiveLevel));
           if (normLevel) recParams.set("level", normLevel);
         }
-        if (jobType && jobType !== "all") recParams.set("jobType", jobType);
+        // An explicit clear travels too: without the parameter the route falls back to the saved value.
+        if (jobType) recParams.set("jobType", jobType);
         if (workModel && workModel !== "all") recParams.set("workModel", workModel);
-        if (countryCode && countryCode !== "all") recParams.set("country_code", countryCode);
+        if (countryCode) recParams.set("country_code", countryCode);
         if (effectiveDatePosted) recParams.set("datePosted", effectiveDatePosted);
         appendFeedConstraintParams(recParams, feedConstraints);
         appendRequiredYearsParams(recParams, requiredYears);
@@ -754,9 +801,18 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           }
           if (!recRes) return { retryable: true };
           if (recRes.status === 403) {
+            // A rejected request is an authorization answer, not a load failure: it carries which
+            // surface it belongs on, so the page never paints "no jobs" for it.
             return {
               retryable: false,
-              result: { jobs: [], totalCount: 0, nextCursor: null, hasNextPage: false, error: "forbidden" },
+              result: {
+                jobs: [],
+                totalCount: null,
+                nextCursor: null,
+                hasNextPage: false,
+                error: "forbidden",
+                forbiddenSurface: await readForbiddenSurface(recRes),
+              },
             };
           }
           if (!recRes.ok) {
@@ -769,16 +825,23 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // Owner 10 Dec: a degraded answer carries no total, and the rows we happen to hold are not a
           // total either. Keep it unknown (null) instead of substituting rows.length: an unknown count
           // shows nothing, a wrong one stops the feed early. Healthy answers keep the server's number.
+          // An explicit null is the server saying the total is unknown (FEED_NO_COUNT): keep it null rather than
+          // substituting the rows we hold, which would claim the whole result is one page long. An absent field
+          // keeps the older fallback below.
           const count: number | null = typeof json.totalCount === "number"
             ? json.totalCount
-            : degraded ? null : (json.jobs?.length || 0);
+            : json.totalCount === null ? null : degraded ? null : (json.jobs?.length || 0);
           // A degraded answer with no rows cannot fill a page: retry it. A degraded answer that does
           // carry rows is a real list and renders (owner: never blank rows we already have), marked
           // degraded so the notice shows.
           if (degraded && rows.length === 0) return { retryable: true };
           // A degraded answer that cannot fill a page is the retryable state (the notice + Retry);
           // a degraded full page is a plain-pool fallback and renders as a normal list.
-          const degradedShort = degraded && rows.length < pageSize;
+          // Owner-visible rule (QA live, 11 Dec): a response that carries rows renders its rows, degraded or not.
+          // The recommended route answers 200 with x-cm-degraded and a full page when the pool query runs long,
+          // and the page was painting the failure block over 25 real rows. The block is for zero rows only; a
+          // degraded answer with no rows is still retried below, and the retryable state stays where it was.
+          const degradedShort = degraded && rows.length === 0;
           trackFeedImpression({ source: "recommended", params: recParams, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: count });
           return {
             retryable: false,
@@ -843,21 +906,67 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
       // Stable search session (server flag OFF by default: no session is ever held, so no header is ever sent).
       const sessionToken = sessionTokenFor(params);
-      // A stall guard, not a bare fetch: the search route can be slow enough to hang the browser with no status
-      // code at all, which reads to the user as a dead page. Every request to it now resolves to either a
-      // response or a degraded answer the page can render and retry.
+      const searchUrl = `${baseUrl}/api/jobs/search?${params.toString()}`;
+      const requestSearch = (signal?: AbortSignal) =>
+        fetch(searchUrl, {
+          headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers,
+          signal: signal ?? options.signal,
+        });
+
+      // Composition, decided by main and recorded here so it is not re-derived: the bounded 503 retry stays inside,
+      // the stall guard wraps the whole attempt. They are different failures - a 503 is an answer that comes back
+      // quickly and may recover on one retry, a stall is a request that never answers at all - and they compose in
+      // one direction only. The guard must time the total including the retry, because a search that stalls on the
+      // first attempt and again on the retry is one slow search to the reader. A stall answers the same degraded
+      // shape the retry path answers, so the page has one degraded contract and not two.
       let res: Response;
       try {
-        res = await withStallGuard(options.signal, (signal) =>
-          fetch(`${baseUrl}/api/jobs/search?${params.toString()}`, {
-            headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers,
-            signal,
-          })
-        );
+        res = await withStallGuard(options.signal, async (signal) => {
+          let attempt = await requestSearch(signal);
+          if (attempt.status === 503) attempt = await requestSearch(signal);
+          return attempt;
+        });
       } catch {
         return {
           jobs: [],
-          totalCount: 0,
+          totalCount: null,
+          nextCursor: null,
+          hasNextPage: false,
+          isDegraded: true,
+          error: "degraded",
+        };
+      }
+      let json: any = null;
+      let bodyUnreadable = false;
+      if (res.ok) {
+        try {
+          json = await res.json();
+        } catch (readErr) {
+          // An abort is the caller changing its mind, never a damaged body: no re-request, and no fall-through
+          // to the direct query, which would turn a cancelled page into a degraded one.
+          if (options.signal?.aborted) throw readErr;
+          // The server answered 200 and the body did not survive the trip. That is a failed read of THIS
+          // response, not a failed search, so read the same URL once more before calling the search failed.
+          // Exactly one re-request per attempt: a second damaged body ends the search as degraded, honestly.
+          res = await requestSearch();
+          if (res.ok) {
+            try {
+              json = await res.json();
+            } catch (readErr2) {
+              if (options.signal?.aborted) throw readErr2;
+              bodyUnreadable = true;
+            }
+          }
+        }
+      }
+      if (res.status === 503) {
+        // Still 503 after the one retry the guard already covered: the route really is down. Answer the degraded
+        // state directly instead of dropping to the public-preview fallback - a narrower, staler feed served
+        // silently is worse than an honest "try again", and the page's own Retry is the recovery.
+        await res.json().catch(() => ({}));
+        return {
+          jobs: [],
+          totalCount: null,
           nextCursor: null,
           hasNextPage: false,
           isDegraded: true,
@@ -867,25 +976,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (res.status === 403) {
         return {
           jobs: [],
-          totalCount: 0,
+          totalCount: null,
           nextCursor: null,
           hasNextPage: false,
           error: "forbidden",
+          forbiddenSurface: await readForbiddenSurface(res),
         };
       }
-      if (res.status === 503) {
-        await res.json().catch(() => ({}));
-        return {
-          jobs: [],
-          totalCount: 0,
-          nextCursor: null,
-          hasNextPage: false,
-          isDegraded: true,
-          error: "degraded",
-        };
-      }
-      if (res.ok) {
-        const json = await res.json();
+      if (res.ok && !bodyUnreadable) {
         rememberSearchSession(params, json);
         trackFeedImpression({ source: "search", params, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: json.totalCount ?? null });
         return {
@@ -893,14 +991,20 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           ...resolveSearchTotal(json),
           nextCursor: json.nextCursor ?? null,
           hasNextPage: Boolean(json.hasNextPage),
-          isDegraded: Boolean(json.degraded),
+          // Same rule on the search parse path: rows in hand are the answer, and the block is for zero rows.
+          isDegraded: Boolean(json.degraded) && (json.jobs || []).length === 0,
           appliedEligibility: json.appliedEligibility || null,
           ...(json.degraded ? { error: "degraded" } : {}),
         };
+      } else if (res.ok) {
+        // Two reads of the same 200 and neither body could be read. The search itself is not the thing that
+        // failed, but there is nothing to show, so the degraded state is now the honest one.
+        log.warn("Server search answered 200 twice with an unreadable body, falling back to public preview query.");
       } else {
         log.warn(`Server search responded with status ${res.status}, falling back to public preview query.`);
       }
     } catch (searchErr) {
+      if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
       log.warn("Server search failed, falling back to public preview query:", { error: searchErr });
     }
   }
@@ -918,13 +1022,31 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       ? extractCandidateRelevanceTerms(candidate, preferences)
       : [];
 
-    const jobTypeClause = jobTypeOrClause(jobType);
+    // What this request asks for, once the reader's explicit choice and their saved row are resolved. Resolved
+    // once here and threaded into the browse path below. The saved country used to be resolved inside the pool
+    // alone, so the title-list queries that actually run on a category page asked for nothing and the chip said
+    // Country (saved) IN over a global request.
+    const identity = feedRequestIdentity({ countryCode, jobType, workModel }, preferences as any);
+    // Saved preferences are a HARD filter on the browse path only - the page whose chips say "Country (saved):
+    // IN" and "Full-time" over a request that went global. The recommended path keeps explicit parameters and
+    // treats saved preferences as ranking inputs, which is its own contract (route.test.ts:1409): a
+    // resume-carrying reader is ranked by their saved country and job types, not intersected by them.
+    const browsing = !(isMatchSort && candidate && relevanceTerms.length > 0);
+    const browseCountry = browsing ? identity.country : countryCode;
+    // The resolved country and job type are therefore threaded per call site: the base query and the category
+    // builder take them on a browse, and only the explicit parameters on the recommended path. The saved work
+    // model stays out of the predicate on both, because a saved "remote" would drop every on-site row instead
+    // of ranking it - a filter the reader never asked for.
+    const jobTypeClause = jobTypeOrClause(browsing ? identity.jobTypes : jobType);
     const workModelClause = workModelOrClause(workModel);
     // Builds the shared filtered query; a fresh builder per use, since PostgREST filters mutate the builder.
-    const buildBaseQuery = () => {
+    // `withCount` is false only for the client pool read: the exact count is the half that measured 25.7s on
+    // jobs directly (a 594k-row index-only scan that goes to 30s while an autovacuum dirties the visibility
+    // map), and the pool draws cards from rows, never from a total. Every other caller keeps its count.
+    const buildBaseQuery = (withCount = true) => {
     let query = supabase
       .from("jobs_public")
-      .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
+      .select(PUBLIC_SELECT_COLUMNS, withCount ? { count: "exact" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
@@ -966,9 +1088,17 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         query = applyCategoryFallback(query, "hospitality");
       } else if (c === "retail") {
         query = applyCategoryFallback(query, "retail");
+      } else if (TERM_LIST_CATEGORY_SLUGS.has(c)) {
+        // Owner, 11 Dec: a live chip with no branch used to fall to the raw substring below ("Christian" was hr,
+        // "production" was product). Exact category value, or a whole-word term from the shared list.
+        query = applyCategoryFallback(query, c);
       } else if (c === "other") {
-        // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
-        query = query.eq("category", "other");
+        // A title ilike '%other%' would match 'Mother'/'Brother', so this never matches on the title. It is the
+        // REMAINDER, not one column value: a null category, an empty one, or a value the list does not represent all
+        // belong here (owner report, 12 Dec - Other held exactly one job). Falls back to the exact value when the
+        // catalog could not be read.
+        const otherClause = otherCategoryClause(representedCategories);
+        query = otherClause ? query.or(otherClause) : query.eq("category", "other");
       } else {
         query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
@@ -978,10 +1108,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       query = query.eq("remote", true);
     }
 
-    if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
-      const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
+    if (browseCountry && browseCountry.trim() && browseCountry.toLowerCase() !== "all") {
+      const code = browseCountry.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
       if (code) {
-        const countryClause = countryFilter(code, countryEqualityOnly());
+        const countryClause = countryFilter(code, countryEquality);
         if (countryClause.kind === "or") {
           query = query.or(countryClause.expr);
         } else {
@@ -1054,7 +1184,31 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
     return query;
     };
-    const query = buildBaseQuery();
+    // The client pool is the one read that must not ask for an exact count: it draws cards from rows, and the
+    // count on this predicate is a 594k-row index-only scan that goes to 30s while an autovacuum dirties the
+    // visibility map. Every other path here still reports a total and keeps its count.
+    const poolOnlyPath = isMatchSort && (!candidate || relevanceTerms.length === 0) && hasOnboardingAnswers(preferences);
+    // Owner, 11 Dec: "hata do if count query kuch kaam nahi he." The page+count statement is the half that dies on
+    // a category browse - the exact count is a 594k-row index-only scan that goes to 30s while an autovacuum dirties
+    // the visibility map, and it takes the rows down with it. So a filtered browse stops asking for it. The plain
+    // newest-first feed and the guest path keep theirs: they are cheap, and their total is what the page prints.
+    const filteredBrowse = Boolean(
+      (category && category !== "all") ||
+      (search && search.trim()) ||
+      (location && location !== "all") ||
+      remoteOnly ||
+      jobType ||
+      workModel ||
+      level ||
+      datePosted ||
+      countryCode ||
+      salaryMin ||
+      (sourceType && sourceType !== "all") ||
+      (company && company.trim()) ||
+      experience
+    );
+    const readerWithProfile = Boolean(candidate || (preferences && hasOnboardingAnswers(preferences as any)));
+    const query = buildBaseQuery(!poolOnlyPath && !(filteredBrowse && readerWithProfile));
 
     let data: any[] | null = null;
     let count: number | null = null;
@@ -1079,7 +1233,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (candidatePool.length === 0 && preferences?.categories?.length) {
         let catQuery = supabase
           .from("jobs_public")
-          .select(PUBLIC_SELECT_COLUMNS, { count: "exact" }).or(VISIBLE_SOURCE_FILTER)
+          // Same reason as the base builder: no exact count on the pool read.
+          .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
           .eq("is_active", true)
           .eq("status", "active")
           .in("category", preferences.categories);
@@ -1087,10 +1242,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (remoteOnly) {
           catQuery = catQuery.eq("remote", true);
         }
-        if (countryCode && countryCode.trim() && countryCode.toLowerCase() !== "all") {
-          const code = countryCode.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
+        if (browseCountry && browseCountry.trim() && browseCountry.toLowerCase() !== "all") {
+          const code = browseCountry.trim().replace(/[%_(),"'`;\\$*]/g, " ").toUpperCase().trim();
           if (code) {
-            const countryClause = countryFilter(code, countryEqualityOnly());
+            const countryClause = countryFilter(code, countryEquality);
             if (countryClause.kind === "or") {
               catQuery = catQuery.or(countryClause.expr);
             } else {
@@ -1152,6 +1307,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (candidatePool.length === 0) {
         const fallbackRes = await query
           .order("posted_at", { ascending: false, nullsFirst: false })
+          .order("id", { ascending: false })
           .range(from, to);
         if (fallbackRes.error && !isLegacyBehavior) {
           return DEGRADED_JOBS_RESULT;
@@ -1211,7 +1367,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           const read: any[] = [];
           // The first window of a fresh walk asks for the page plus the composed pool, because the pool's own
           // rows come back as duplicates. Later windows scale by the duplicate ratio below.
-          let ask = prevTail ? want : Math.min(want + composedPool.length, CLIENT_MATCH_POOL);
+          let ask = prevTail ? want : Math.min(want + composedPool.length, FEED_READ_WINDOW);
           // The window grows only while it comes back entirely as rows the composed pool already holds, which
           // are genuinely consumed. Exhaustion is only ever the query returning fewer rows than it was asked
           // for; a window of duplicates says nothing about the end.
@@ -1290,10 +1446,35 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
     } else if (isMatchSort && (!candidate || relevanceTerms.length === 0)) {
       if (hasOnboardingAnswers(preferences)) {
-        const poolLimit = 1000;
+        // Owner, 11 Dec, measured: the window decides the plan. The same predicate at LIMIT 1000 reads the whole
+        // active set (665k rows removed by filter, 22k heap fetches) to keep 1,827; at LIMIT 25 the planner walks
+        // the posted_at index and stops. The page draws 25 cards and its load-ahead fetches two more pages, so 200
+        // fills the first screen and the ahead pages with headroom for ranking, and asks for a fifth of the rows.
+        const poolLimit = FEED_READ_WINDOW;
         // Pool = latest relevant jobs (same pre-filter as /api/jobs/recommended), then the shared scorer
         const relevancePrefilter = buildRelevancePrefilter(preferences);
-        const poolQuery = (relevancePrefilter ? query.or(relevancePrefilter.orClause) : query)
+        // Owner report, 11 Dec: the chips said Country: IN and Full-time while the fetch was global - country_code was
+        // only in the select list, so the browser pulled a thousand rows, discarded most of them and filtered ten by
+        // hand. The reader's own country and job type belong in the predicate: it asks for the rows they asked for,
+        // and it is the difference between a pool of their jobs and a pool of everyone's. Same clauses the server
+        // route applies, no ranking change.
+        let poolBase = relevancePrefilter ? query.or(relevancePrefilter.orClause) : query;
+        // Explicit beats saved, and an explicit clear (countryCode=all, the value the filter bar sends when a
+        // saved chip is removed) means no country clause at all. Without that, removing a saved country sent
+        // nothing, the pool fell back to the saved row, and the chip came back on the next request.
+        const poolCountry = identity.country;
+        if (poolCountry) {
+          // Resolve a name the way the eligibility code does ("Germany" -> DE, "United States" -> US). Truncating the
+          // first two letters turned Germany into GE, which is Georgia, and the United States into UN, which is
+          // nothing (QA, 11 Dec).
+          const poolCodes = normalizeUserCountries([String(poolCountry)]).codes;
+          const clause = countryFilter(poolCodes[0] ?? "", countryEquality);
+          if (clause.kind === "or") poolBase = poolBase.or(clause.expr);
+          else if (clause.code) poolBase = poolBase.eq("country_code", clause.code);
+        }
+        const poolJobType = jobTypeOrClause(identity.jobTypes);
+        if (poolJobType) poolBase = poolBase.or(poolJobType);
+        const poolQuery = poolBase
           .order("posted_at", { ascending: false, nullsFirst: false })
           .order("id", { ascending: false })
           .range(0, poolLimit - 1);
@@ -1304,12 +1485,15 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const ranked = rankJobsByRecommendation(poolRes.data || [], preferences, scoredAt);
         const capped = capJobsPerCompany(ranked, 3, 30);
         data = capped.slice(from, to + 1);
-        count = capped.length;
+        // The capped pool length is not a corpus total, and the read no longer asks for one: unknown, so the
+        // page cannot print a total it did not measure and cannot read "no count" as "no more pages".
+        count = null;
       } else {
         // Guest or profile without confirmed resume or preferences: sensible global relevance (verified roles first, then newest)
         const res = await query
           .order("verified", { ascending: false })
           .order("posted_at", { ascending: false, nullsFirst: false })
+          .order("id", { ascending: false })
           .range(from, to);
         if (res.error && !isLegacyBehavior) {
           return DEGRADED_JOBS_RESULT;
@@ -1321,6 +1505,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       // Default newest first
       const res = await query
         .order("posted_at", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false })
         .range(from, to);
       if (res.error && !isLegacyBehavior) {
         return DEGRADED_JOBS_RESULT;
@@ -1340,7 +1525,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // feed stopping on an empty page and rescanning the same rows on the next load.
         return {
           jobs: [],
-          totalCount: count ?? 0,
+          totalCount: count,
           nextCursor: null,
           ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
           hasNextPage: moreAfterMatches ?? false,
@@ -1406,111 +1591,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         };
       });
 
-      // If user is verified as Pro on the client, fetch unlocked details from server endpoint
+      // If user is verified as Pro on the client, fetch unlocked details from server endpoint.
       if (isPro && mappedJobs.length > 0) {
-        try {
-          const { data: { session } } = await supabase.auth.getSession();
-          const token = session?.access_token;
-          if (token) {
-            let proRes: Response | null = null;
-            try {
-              proRes = await fetch("/api/jobs/pro", {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Authorization: `Bearer ${token}`,
-                },
-                body: JSON.stringify({ ids: mappedJobs.map((j) => j.id), lean: true }),
-              });
-            } catch (netErr: any) {
-              log.error(`[API /jobs/pro error]: Network failure during batch Pro unlock (${netErr?.message || "fetch failed"})`);
-              mappedJobs.forEach((j) => {
-                j.proUnlockError = { isNetworkError: true, message: "Network connection error while unlocking Pro job details." };
-              });
-            }
-
-            if (proRes) {
-              if (proRes.ok) {
-                const proData = await proRes.json();
-                if (Array.isArray(proData.jobs)) {
-                  const unlockedMap = new Map<string, any>(
-                    proData.jobs.map((pj: any) => [pj.id, pj])
-                  );
-                  mappedJobs.forEach((job) => {
-                    const u = unlockedMap.get(job.id);
-                    if (u) {
-                      job.matchScore = typeof u.matchScore === "number" ? u.matchScore : rankedScores.get(job.id) ?? null;
-                      if (u.scoreRevision) job.scoreRevision = u.scoreRevision;
-                      if (u.company) job.company = stripHtmlAndExecutableMarkup(u.company);
-                      if (u.companyProfile) job.companyProfile = mapCompanyProfilePayload(u.companyProfile, job.companyId);
-                      if (u.salary_text || u.salary_min != null) {
-                        job.salary = stripHtmlAndExecutableMarkup(u.salary_display || formatSalaryUnlessUnknown(u.salary_min, u.salary_max, u.currency, u.salary_period) || u.salary_text || "");
-                        job.salary_display = u.salary_display || null;
-                        job.salary_original = u.salary_original || null;
-                      }
-                      job.comp_masked = u.comp_masked === true;
-                      if (u.apply_url) job.applyUrl = sanitizeExternalUrl(u.apply_url) || "";
-                      job.applyDestination = classifyApplyDestination(job.applyUrl);
-                      // Lean batch (requested above): the server omits the description and sends the Experience buckets.
-                      // An older server that still sends it is handled the same way: buckets derived here, description dropped.
-                      if (u.lean === true && Array.isArray(u.experienceBuckets)) {
-                        job.experienceBuckets = u.experienceBuckets;
-                        if (Array.isArray(u.evidencedSkills)) {
-                          job.evidencedSkills = u.evidencedSkills;
-                        } else {
-                          // Previously deployed lean DTO (raw skills + descriptionSkills, no evidencedSkills): derive the exact evidence
-                          // (raw skills, then description skills, then title; same order/case as before) BEFORE the raw skills are dropped.
-                          job.evidencedSkills = deriveLegacyLeanEvidence({ title: job.title, category: job.category, skills: u.skills, descriptionSkills: u.descriptionSkills });
-                        }
-                        job.lean = true;
-                        job.description = "";
-                      } else if (u.description || u.skills) {
-                        job.experienceBuckets = experienceBucketsFor({ title: job.title, description: u.description, skills: u.skills || job.skills });
-                        job.evidencedSkills = extractSkillsFromJob({ title: job.title, description: u.description || "", skills: u.skills || job.skills || [], category: job.category } as any);
-                        job.lean = true;
-                        job.description = "";
-                      }
-                      // Lean rows never get the raw skills back (the evidenced list stands in); only a non-lean unlock restores them.
-                      if (u.skills && !job.lean) job.skills = u.skills;
-                      if (Array.isArray(u.top_keywords) && u.top_keywords.length > 0) {
-                        job.top_keywords = u.top_keywords.slice(0, 8);
-                      } else if (u.description || u.skills) {
-                        job.top_keywords = extractTopKeywords(job.title, u.description, u.skills, 8);
-                      }
-                      if (u.role_category) job.role_category = u.role_category;
-                      // Same resolution as the search / recommended serializers: job logo, then companies.*.
-                      const unlockedLogo = u.logo_url || u.logoUrl || u.companies?.logo_url || null;
-                      if (unlockedLogo) {
-                        job.logoUrl = unlockedLogo;
-                        job.logo_url = unlockedLogo;
-                      }
-                      if (u.companies?.logo_url) job.companyLogoUrl = u.companies.logo_url;
-                      if (u.companies?.domain) job.companyDomain = u.companies.domain;
-                    }
-                  });
-                }
-              } else {
-                log.error(`[API /jobs/pro error]: Pro batch unlock failed with status ${proRes.status}`);
-                if (proRes.status === 401) {
-                  // Only redirect if getSession shows no session (prevents redirect loop)
-                  const { data: { session: currentSession } } = await supabase.auth.getSession();
-                  if (!currentSession && typeof window !== "undefined") {
-                    const returnTo = window.location.pathname + window.location.search;
-                    window.location.assign(`/login?returnTo=${encodeURIComponent(returnTo)}`);
-                  }
-                }
-                mappedJobs.forEach((j) => {
-                  j.proUnlockError = {
-                    status: proRes.status,
-                    message: `Pro unlock request failed with status ${proRes.status}`,
-                  };
-                });
-              }
-            }
-          }
-        } catch (proErr: any) {
-          log.error(`[API /jobs/pro error]: Unexpected batch Pro unlock error (${proErr?.message || "error"})`);
-        }
+        await unlockProJobDetails(mappedJobs, { rankedScores });
       }
 
       const isInternCat = category && category.toLowerCase().trim() === "internships";
@@ -1520,10 +1603,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
       return {
         jobs: filteredJobs,
-        totalCount: count ?? 0,
+        // A count we did not ask for is unknown, not zero: reporting 0 claims there are no more jobs.
+        totalCount: count,
         nextCursor: null,
         ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
-        hasNextPage: moreAfterMatches ?? ((page * pageSize) < (count ?? 0)),
+        // A feed that cannot prove it is finished must not say it is finished. With no count, a full page means
+        // there is more to ask for and a short page means there is not.
+        hasNextPage: moreAfterMatches ?? (count === null ? filteredJobs.length >= pageSize : (page * pageSize) < count),
       };
     }
   } catch (err) {
@@ -1534,11 +1620,135 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   }
 
 
-  // Fallback: If database query or API fails, return the empty state (never fake or sample jobs)
+  // Fallback: If database query or API fails, return the empty state (never fake or sample jobs). No total: the
+  // query never completed, so reporting 0 would claim there are none.
   return {
     jobs: [],
-    totalCount: 0,
+    totalCount: null,
   };
+}
+
+/**
+ * Pro batch unlock: one POST of the ids already on screen, and the masked rows are replaced with the server's
+ * unlocked detail. Extracted from getLiveJobs so the page can unlock rows it already holds when the entitlement
+ * lands after the first feed request (row 38: the cold load left before billing answered, the queryKey deliberately
+ * excludes isPro, so no second feed request ever ran and every card stayed hidden behind the mask).
+ *
+ * Only the server decides. A non-Pro session gets the same masked rows back and no field changes. A failure marks
+ * every row with proUnlockError; callers must not retry in a loop, and the rows stay masked.
+ */
+export async function unlockProJobDetails(
+  jobs: LiveJob[],
+  opts: { rankedScores?: Map<string, number> } = {}
+): Promise<{ ok: boolean }> {
+  const rankedScores = opts.rankedScores;
+  if (!jobs.length) return { ok: true };
+  let supabase: any;
+  try { supabase = createClient(); } catch { return { ok: false }; }
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const token = session?.access_token;
+      if (token) {
+        let proRes: Response | null = null;
+        try {
+          proRes = await fetch("/api/jobs/pro", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ ids: jobs.map((j) => j.id), lean: true }),
+          });
+        } catch (netErr: any) {
+          log.error(`[API /jobs/pro error]: Network failure during batch Pro unlock (${netErr?.message || "fetch failed"})`);
+          jobs.forEach((j) => {
+            j.proUnlockError = { isNetworkError: true, message: "Network connection error while unlocking Pro job details." };
+          });
+        }
+
+        if (proRes) {
+          if (proRes.ok) {
+            const proData = await proRes.json();
+            if (Array.isArray(proData.jobs)) {
+              const unlockedMap = new Map<string, any>(
+                proData.jobs.map((pj: any) => [pj.id, pj])
+              );
+              jobs.forEach((job) => {
+                const u = unlockedMap.get(job.id);
+                if (u) {
+                  job.matchScore = typeof u.matchScore === "number" ? u.matchScore : rankedScores?.get(job.id) ?? null;
+                  if (u.scoreRevision) job.scoreRevision = u.scoreRevision;
+                  if (u.company) job.company = stripHtmlAndExecutableMarkup(u.company);
+                  if (u.companyProfile) job.companyProfile = mapCompanyProfilePayload(u.companyProfile, job.companyId);
+                  if (u.salary_text || u.salary_min != null) {
+                    job.salary = stripHtmlAndExecutableMarkup(u.salary_display || formatSalaryUnlessUnknown(u.salary_min, u.salary_max, u.currency, u.salary_period) || u.salary_text || "");
+                    job.salary_display = u.salary_display || null;
+                    job.salary_original = u.salary_original || null;
+                  }
+                  job.comp_masked = u.comp_masked === true;
+                  if (u.apply_url) job.applyUrl = sanitizeExternalUrl(u.apply_url) || "";
+                  job.applyDestination = classifyApplyDestination(job.applyUrl);
+                  // Lean batch (requested above): the server omits the description and sends the Experience buckets.
+                  // An older server that still sends it is handled the same way: buckets derived here, description dropped.
+                  if (u.lean === true && Array.isArray(u.experienceBuckets)) {
+                    job.experienceBuckets = u.experienceBuckets;
+                    if (Array.isArray(u.evidencedSkills)) {
+                      job.evidencedSkills = u.evidencedSkills;
+                    } else {
+                      // Previously deployed lean DTO (raw skills + descriptionSkills, no evidencedSkills): derive the exact evidence
+                      // (raw skills, then description skills, then title; same order/case as before) BEFORE the raw skills are dropped.
+                      job.evidencedSkills = deriveLegacyLeanEvidence({ title: job.title, category: job.category, skills: u.skills, descriptionSkills: u.descriptionSkills });
+                    }
+                    job.lean = true;
+                    job.description = "";
+                  } else if (u.description || u.skills) {
+                    job.experienceBuckets = experienceBucketsFor({ title: job.title, description: u.description, skills: u.skills || job.skills });
+                    job.evidencedSkills = extractSkillsFromJob({ title: job.title, description: u.description || "", skills: u.skills || job.skills || [], category: job.category } as any);
+                    job.lean = true;
+                    job.description = "";
+                  }
+                  // Lean rows never get the raw skills back (the evidenced list stands in); only a non-lean unlock restores them.
+                  if (u.skills && !job.lean) job.skills = u.skills;
+                  if (Array.isArray(u.top_keywords) && u.top_keywords.length > 0) {
+                    job.top_keywords = u.top_keywords.slice(0, 8);
+                  } else if (u.description || u.skills) {
+                    job.top_keywords = extractTopKeywords(job.title, u.description, u.skills, 8);
+                  }
+                  if (u.role_category) job.role_category = u.role_category;
+                  // Same resolution as the search / recommended serializers: job logo, then companies.*.
+                  const unlockedLogo = u.logo_url || u.logoUrl || u.companies?.logo_url || null;
+                  if (unlockedLogo) {
+                    job.logoUrl = unlockedLogo;
+                    job.logo_url = unlockedLogo;
+                  }
+                  if (u.companies?.logo_url) job.companyLogoUrl = u.companies.logo_url;
+                  if (u.companies?.domain) job.companyDomain = u.companies.domain;
+                }
+              });
+            }
+          } else {
+            log.error(`[API /jobs/pro error]: Pro batch unlock failed with status ${proRes.status}`);
+            if (proRes.status === 401) {
+              // Only redirect if getSession shows no session (prevents redirect loop)
+              const { data: { session: currentSession } } = await supabase.auth.getSession();
+              if (!currentSession && typeof window !== "undefined") {
+                const returnTo = window.location.pathname + window.location.search;
+                window.location.assign(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+              }
+            }
+            jobs.forEach((j) => {
+              j.proUnlockError = {
+                status: proRes.status,
+                message: `Pro unlock request failed with status ${proRes.status}`,
+              };
+            });
+          }
+        }
+      }
+    } catch (proErr: any) {
+      log.error(`[API /jobs/pro error]: Unexpected batch Pro unlock error (${proErr?.message || "error"})`);
+    }
+  return { ok: !jobs.some((j) => j.proUnlockError) };
 }
 
 /**
@@ -1560,24 +1770,47 @@ export function keepSameJobLogoIdentity(detail: LiveJob, listing: LiveJob | null
   };
 }
 
-const detailInFlight = new Map<string, Promise<LiveJob | null>>();
+/**
+ * What a single-job read actually learned. A bare null used to stand for both "no such job" and "the
+ * server would not hand this one over" (a 403 gate, or an ambiguous answer the client fallback could not
+ * settle), so the detail view called a withheld job missing and cleared its id from the URL.
+ *
+ * - found:   the row came back (a masked row is still "found": comp_masked true, company "Verified Employer").
+ * - masked:  the read was refused or stayed ambiguous. Not evidence of absence: keep the id, keep the place.
+ * - missing: the server said so definitively (`jobLookup: "not-found"`), or there was no id to read.
+ */
+export type JobReadResult =
+  | { status: "found"; job: LiveJob }
+  | { status: "masked" }
+  | { status: "missing" };
 
-/** Concurrent detail requests for the same job and tier share one network round trip (select + refresh effect). */
-export async function getLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
+const detailInFlight = new Map<string, Promise<JobReadResult>>();
+
+/**
+ * The discriminated read, for callers that must tell "withheld" from "absent" (the detail view's
+ * not-found branch). Returns a copy of the job so a caller's edits cannot reach the shared result.
+ */
+export async function readLiveJobById(jobId: string, isPro: boolean = false): Promise<JobReadResult> {
   const key = `${isPro ? "pro" : "free"}:${(jobId || "").trim()}`;
   let pending = detailInFlight.get(key);
   if (!pending) {
     pending = loadLiveJobById(jobId, isPro).finally(() => { detailInFlight.delete(key); });
     detailInFlight.set(key, pending);
   }
-  const job = await pending;
-  return job ? { ...job } : job;
+  const result = await pending;
+  return result.status === "found" ? { status: "found", job: { ...result.job } } : result;
 }
 
-async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
+/** Concurrent detail requests for the same job and tier share one network round trip (select + refresh effect). */
+export async function getLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
+  const result = await readLiveJobById(jobId, isPro);
+  return result.status === "found" ? { ...result.job } : null;
+}
+
+async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<JobReadResult> {
   // One reference instant per response: every score and revision below is computed at it.
   const scoredAt = Date.now();
-  if (!jobId || !jobId.trim()) return null;
+  if (!jobId || !jobId.trim()) return { status: "missing" };
   const cleanId = jobId.trim();
 
   let proUnlockError: ProUnlockError | undefined;
@@ -1607,6 +1840,8 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
             if (job) {
               const isInactive = Boolean(job.isExpired || job.is_expired || job.is_active === false || job.status === "expired" || job.status === "closed");
               return {
+              status: "found",
+              job: {
                 id: job.id,
                 title: stripHtmlAndExecutableMarkup(job.title || "Untitled Position"),
                 company: stripHtmlAndExecutableMarkup(job.company || "Verified Employer"),
@@ -1649,6 +1884,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 matchScore: typeof job.matchScore === "number" ? job.matchScore : null,
                 matchBreakdown: job.matchBreakdown && typeof job.matchBreakdown === "object" ? job.matchBreakdown : null,
                 scoreRevision: job.scoreRevision ?? null,
+              },
               };
             }
           } else {
@@ -1694,18 +1930,31 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
       const res = await withStallGuard(undefined, (signal) =>
         fetch(`/api/jobs/search?id=${encodeURIComponent(cleanId)}`, { headers, signal })
       ).catch(() => null);
-      if (!res) return null;
+      // A stall is not an answer about this job - it is not "missing" and not "masked" - so it must not return a
+      // verdict. Throwing here lands in this block's own catch below, which logs and falls through to the direct
+      // query, the same path a failed fetch has always taken. (Returning null was fine before main made the return
+      // type a discriminated JobReadResult with no null member.)
+      if (!res) throw new Error("server search stalled reading a single job");
       if (res.status === 403) {
-        return null;
+        // The gate refused this read. That is not evidence the job does not exist.
+        return { status: "masked" };
       }
       if (res.ok) {
         const json = await res.json();
+        // The route answers definitively when it read the base jobs table: no row means no such job, so the
+        // client-side fallback below would only add two round trips it cannot answer (anon holds no grant on
+        // public.jobs, and the jobs_public view filters inactive rows out). Without the marker the answer is
+        // ambiguous, so the fallback still runs.
+        if (json?.jobLookup === "not-found") return { status: "missing" };
         if (Array.isArray(json.jobs) && json.jobs.length > 0) {
           const job = json.jobs[0];
           return {
+              status: "found",
+              job: {
             ...job,
             isExpired: Boolean(job.isExpired || job.status === "expired" || job.status === "closed"),
             proUnlockError,
+          },
           };
         }
       }
@@ -1744,6 +1993,8 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
       const row = data as any;
       const expired = Boolean(isInactive || row.is_active === false || row.status === "expired" || row.status === "closed");
       return {
+              status: "found",
+              job: {
         id: row.id,
         title: row.title || "Untitled Position",
         company: "Verified Employer",
@@ -1767,15 +2018,16 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
         isExpired: expired,
         status: expired ? "expired" : (row.status || "active"),
         proUnlockError,
+      },
       };
     }
   } catch (err) {
     log.warn("Public job fetch error:", { error: err });
   }
 
-
-
-  return null;
+  // Every path that reached here failed to read the row: refused, errored, or answered ambiguously. None of
+  // that is proof the job does not exist, so the detail view must not call it missing.
+  return { status: "masked" };
 }
 
 let cachedAllActiveJobs: LiveJob[] | null = null;

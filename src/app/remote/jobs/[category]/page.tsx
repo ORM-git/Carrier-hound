@@ -2,7 +2,6 @@ import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import GuideHeader from "@/components/GuideHeader";
-import JobPreview from "@/components/JobPreview";
 import Chip from "@/components/Chip";
 import { FaqGuidesItem } from "@/components/FaqItems";
 import { CATEGORY_LANDINGS } from "@/data/guides/categories";
@@ -38,9 +37,6 @@ export default function CategoryLandingPage({ params }: PageProps) {
   if (!data) {
     notFound();
   }
-
-  // Live category jobs (empty state when offline or unpopulated)
-  const sampleJobs: any[] = [];
 
   return (
     <div className="min-h-screen bg-white text-[#09090B] flex flex-col">
@@ -90,14 +86,9 @@ export default function CategoryLandingPage({ params }: PageProps) {
               {data.lede}
             </p>
 
-            {/* Action buttons: white "See sample jobs" + ghost "Search every title" */}
+            {/* Action buttons: ghost "Search every title". The "See sample jobs" button is gone with the
+                empty sample section it anchored to. */}
             <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-3 sm:gap-4 w-full sm:w-auto">
-              <a
-                href="#sample-jobs"
-                className="w-full sm:w-auto inline-flex items-center justify-center bg-white text-[#09090B] font-semibold text-base px-6 py-3 min-h-[48px] rounded-lg shadow-sm hover:bg-gray-100 transition-colors"
-              >
-                See sample jobs
-              </a>
               <Link
                 href={`/job-search/all?categories=${data.slug}`}
                 className="w-full sm:w-auto inline-flex items-center justify-center bg-transparent border border-white/50 text-white font-medium text-base px-6 py-3 min-h-[48px] rounded-lg hover:bg-white/10 transition-colors"
@@ -142,40 +133,6 @@ export default function CategoryLandingPage({ params }: PageProps) {
                 ))}
               </div>
             </div>
-          </div>
-        </section>
-
-        {/* ========================================================================= */}
-        {/* 3. FRESH OPENINGS & JOB PREVIEW COMPONENT                                 */}
-        {/* ========================================================================= */}
-        <section id="sample-jobs" className="py-16 max-w-content mx-auto px-6 space-y-6">
-          <div className="space-y-2">
-            <h2 className="text-2xl sm:text-3xl font-bold text-[#142033] tracking-tight">
-              {data.openingsCount}
-            </h2>
-            <p className="text-[#4B5563] text-base max-w-2xl">
-              {data.openingsDescription}
-            </p>
-          </div>
-
-          {/* Job Preview Component */}
-          {sampleJobs && sampleJobs.length > 0 && (
-            <JobPreview
-              title={`Verified ${data.name} Feed`}
-              subtitle="Regularly refreshed"
-              jobs={sampleJobs}
-              limit={5}
-            />
-          )}
-
-          <div className="text-center pt-2">
-            <Link
-              href={`/job-search/all?categories=${data.slug}`}
-              className="inline-flex items-center gap-2 bg-black hover:bg-neutral-800 text-white font-semibold px-7 py-3.5 min-h-[44px] rounded-lg text-sm transition-colors shadow-sm"
-            >
-              <span>Explore All {data.name} Roles on Radar</span>
-              <ArrowRight className="w-4 h-4" />
-            </Link>
           </div>
         </section>
 

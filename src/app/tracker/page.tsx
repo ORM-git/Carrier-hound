@@ -129,7 +129,8 @@ export default function TrackerPage() {
       if (cancelled) return;
       const updates: Record<string, LiveJob> = {};
       for (const res of results) {
-        if (res.status === "fulfilled" && res.value.job && typeof res.value.job.matchScore === "number") {
+        // Every live row, not only the scored ones: the card prints the company and title from it too.
+        if (res.status === "fulfilled" && res.value.job) {
           updates[res.value.id] = res.value.job;
         }
       }
@@ -139,6 +140,14 @@ export default function TrackerPage() {
       cancelled = true;
     };
   }, [applications, isPro]);
+
+  // Company and title come from the live row when the tracker has one for that job id: a saved copy keeps
+  // the name it had at save time, so a masked or renamed employer would stay wrong for ever. The stored
+  // copy is the fallback for rows the live read has not answered for (or jobs that no longer exist).
+  const liveCompany = (app: TrackedApplication): string =>
+    (app.jobId ? jobRows[app.jobId]?.company : "") || app.company;
+  const liveTitle = (app: TrackedApplication): string =>
+    (app.jobId ? jobRows[app.jobId]?.title : "") || app.title;
 
   // Drag and drop handlers
   const handleDragStart = (e: React.DragEvent, id: string) => {
@@ -291,7 +300,7 @@ export default function TrackerPage() {
 
   if (isLoading || (!isPro && !isProDefinitive)) {
     return (
-      <LoggedInAppShell pageLabel="TRACKER" user={user} isPro={isPro}>
+      <LoggedInAppShell pageLabel="TRACKER" user={user} isPro={isProDefinitive ? isPro : undefined}>
         <div className="max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
           <div className="h-8 w-64 bg-[#E2E8F0] animate-pulse rounded-full" />
           <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -471,7 +480,7 @@ export default function TrackerPage() {
                               {/* Header: 32px company logo, bold 14px title, 13px #475569 company */}
                               <div className="flex items-start gap-2.5">
                                 <CompanyLogo
-                                  company={app.company}
+                                  company={liveCompany(app)}
                                   applyUrl={app.applyUrl}
                                   className="w-8 h-8 rounded-lg shrink-0 object-contain p-0.5 border border-[#E2E8F0] bg-white"
                                 />
@@ -479,7 +488,7 @@ export default function TrackerPage() {
                                 <div className="min-w-0 flex-1 space-y-0.5">
                                   <div className="flex items-start justify-between gap-1.5">
                                     <h4 className="text-[14px] font-bold text-[#0F172A] leading-snug line-clamp-2">
-                                      {app.title}
+                                      {liveTitle(app)}
                                     </h4>
                                     <button
                                       type="button"
@@ -492,7 +501,7 @@ export default function TrackerPage() {
                                   </div>
 
                                   <div className="text-[13px] text-[#475569] truncate">
-                                    {app.company}
+                                    {liveCompany(app)}
                                   </div>
                                 </div>
                               </div>
@@ -607,12 +616,12 @@ export default function TrackerPage() {
                         <tr key={app.id} className="hover:bg-[#F8FAFC] transition-colors">
                           <td className="py-3.5 px-4">
                             <div className="flex items-center gap-2">
-                              <span className="font-bold text-[#0F172A]">{app.title}</span>
+                              <span className="font-bold text-[#0F172A]">{liveTitle(app)}</span>
                               <TrackerMatchBadge app={app} row={app.jobId ? jobRows[app.jobId] : undefined} isPro={isPro} signedIn={Boolean(user)} />
                             </div>
                             <div className="text-xs text-[#475569] flex items-center gap-1 mt-0.5">
                               <Building className="w-3 h-3 text-[#64748B]" />
-                              <span>{app.company}</span>
+                              <span>{liveCompany(app)}</span>
                             </div>
                           </td>
                           <td className="py-3.5 px-4">

@@ -13,13 +13,19 @@ export default function CmJobHub() {
     if (!els.length || typeof IntersectionObserver === "undefined") return;
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     const frames = new Set<number>();
-    els.forEach((el) => { el.textContent = "0"; });
+    // No blanket zeroing at mount: a counter that is never animated (section never reaches 60% visibility,
+    // a restored scroll position, an observer that never fires) used to sit at 0 forever. Zero it at the
+    // moment its count-up starts, and leave the real number in place otherwise.
     const io = new IntersectionObserver((entries) => {
       entries.forEach((e) => {
         if (!e.isIntersecting) return;
         io.unobserve(e.target);
         const el = e.target as HTMLElement;
+        // An element without the attribute is not a counter at all: Number(null) is 0, which would zero it.
+        if (!el.hasAttribute("data-count")) return;
         const to = Number(el.getAttribute("data-count"));
+        if (!Number.isFinite(to)) return;
+        el.textContent = "0";
         let t0: number | null = null;
         const step = (t: number) => {
           if (t0 === null) t0 = t;
@@ -56,12 +62,12 @@ export default function CmJobHub() {
         </svg>
         <dl className="cm-jobhub__stats">
           <div className="cm-jobhub__stat">
-            <dt>Jobs Scanned</dt>
-            <dd data-count="4800000">4,800,000</dd>
+            <dt>Jobs Scanned<span className="sr-only">: 4,800,000</span></dt>
+            <dd aria-hidden="true" data-count="4800000">4,800,000</dd>
           </div>
           <div className="cm-jobhub__stat">
-            <dt>Jobs Added Today</dt>
-            <dd data-count="410000">410,000</dd>
+            <dt>Jobs Added Today<span className="sr-only">: 410,000</span></dt>
+            <dd aria-hidden="true" data-count="410000">410,000</dd>
           </div>
         </dl>
       </div>

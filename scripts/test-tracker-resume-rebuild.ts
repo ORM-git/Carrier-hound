@@ -246,7 +246,9 @@ function runAudit() {
     !/if\s*\(\s*!isPro(?:Definitive)?\s*\)/.test(resumeCode) &&
     resumeCode.includes("getAuthUser()") && resumeCode.includes('router.replace("/login?returnTo=/resume")') &&
     manualCode.includes("getAuthUser()") && manualCode.includes('router.replace("/login?returnTo=/resume/manual")') &&
-    resumeCode.includes("reviewOnly selectedFile={selectedFile} isPro={isPro}") &&
+    // The viewer's plan must reach the review panel, but the expression carrying it may legitimately
+    // change (it forwards no plan while the billing answer is unknown). Assert the wiring, not the literal.
+    /reviewOnly\s+selectedFile=\{selectedFile\}\s+isPro=\{[^}]*\bisPro\b[^}]*\}/.test(resumeCode) &&
     manualCode.includes("manualEntry isPro={access.isPro}") &&
     !/AI tailor/i.test(resumeCode);
   if (hasOwnResumeAccess) {

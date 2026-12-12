@@ -102,6 +102,15 @@ export interface SourceStats {
   normalized: number;
   inserted: number;
   updated: number;
+  /**
+   * Existing rows whose compared content already matched the payload: no content write, only a
+   * batched last_seen_at heartbeat. Kept apart from `updated` so "written" keeps meaning written.
+   */
+  unchanged?: number;
+  /** Unchanged rows whose heartbeat actually landed (unchanged - unchangedTouched = touch failures). */
+  unchangedTouched?: number;
+  /** Per compared column, how many rows in this source actually differed. The churn measurement. */
+  changedColumns?: Record<string, number>;
   skipped: number;
   failed: number;
   warnings?: number;
@@ -117,8 +126,14 @@ export interface IngestionRunSummary {
   totalFetched: number;
   totalInserted: number;
   totalUpdated: number;
+  /** Rows seen and already current: heartbeat only. The count a run would have rewritten before. */
+  totalUnchanged?: number;
   totalSkipped: number;
   totalFailed: number;
+  /** True when one source's failed writes crossed its write-error budget (1% of its rows, floor of one row). */
+  writeErrorBudgetExceeded?: boolean;
+  /** Failed writes recorded inside the budget: the source kept ingesting and the shard still succeeds. */
+  toleratedWriteErrors?: number;
   totalWarnings?: number;
   totalDuplicateSkipped?: number;
   sources: SourceStats[];

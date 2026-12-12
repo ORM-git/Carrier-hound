@@ -43,3 +43,24 @@ export function filterValuesLabel(labels: Record<string, string>, csv: string): 
     .filter(Boolean)
     .join(", ");
 }
+
+/**
+ * The salary floor as one label, so the filter bar and the Current filters panel cannot drift.
+ * The stored floor carries the currency the user entered it in, so the symbol comes from that
+ * currency rather than from a hardcoded dollar sign.
+ */
+export function salaryFloorLabel(value?: string | number | null, currency?: string | null): string {
+  const amount = Number(value);
+  if (!value || !Number.isFinite(amount) || amount <= 0) return "";
+  const code = (currency || "USD").toUpperCase();
+  let symbol = "$";
+  try {
+    const part = new Intl.NumberFormat("en-US", { style: "currency", currency: code })
+      .formatToParts(0)
+      .find((p) => p.type === "currency");
+    if (part) symbol = part.value;
+  } catch {
+    symbol = `${code} `;
+  }
+  return `${symbol}${Math.round(amount / 1000)}k+/year`;
+}
