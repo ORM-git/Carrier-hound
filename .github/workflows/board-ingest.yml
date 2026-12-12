@@ -17,6 +17,11 @@ on:
           - greenhouse
           - lever
           - ashby
+          - breezy
+          - teamtailor
+          - personio
+          - bamboohr
+          - join
         default: all
       company:
         description: 'Filter by company name substring'
@@ -56,7 +61,7 @@ jobs:
           if [[ -n "$INPUT_LIMIT" && "$INPUT_LIMIT" =~ ^[0-9]+$ ]]; then
             CLI_ARGS+=(--limit "$INPUT_LIMIT")
           fi
-          if [[ -n "$INPUT_ATS" && "$INPUT_ATS" =~ ^(greenhouse|lever|ashby)$ ]]; then
+          if [[ -n "$INPUT_ATS" && "$INPUT_ATS" =~ ^(greenhouse|lever|ashby|breezy|teamtailor|personio|bamboohr|join)$ ]]; then
             CLI_ARGS+=(--ats "$INPUT_ATS")
           fi
           if [[ -n "$INPUT_COMPANY" && "$INPUT_COMPANY" =~ ^[A-Za-z0-9\ .-]+$ ]]; then
