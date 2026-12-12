@@ -657,7 +657,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   const relevanceTerms = isMatchSort
     ? extractCandidateRelevanceTerms(candidate, preferences)
     : [];
-  const isRecommendedWithoutResume = isMatchSort && (!candidate || relevanceTerms.length === 0);
+  // Match sort goes to /api/jobs/recommended whether or not there is a resume. The route ranks server-side for both
+  // (`recommended/route.ts:842`, `isPersonalized || hasResume`), and a resume reader with filters used to fall through
+  // to /api/jobs/search, which does not rank by relevance at all - it orders in the database and attaches a display
+  // score. Routing them here keeps the list ranked and stops the browser ranking a 5 s pool.
+  const isRecommendedWithoutResume = isMatchSort;
 
   // Applying SAVED constraints is an owner decision (savedFeedConstraintsEnforced, default off): until
   // enabled nothing saved narrows the feed. When enabled they travel only with the personalized feed's
@@ -692,7 +696,22 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
   const baseUrl = options.baseUrl ?? (typeof window !== "undefined" ? "" : (process.env.TEST_BASE_URL || ""));
   const hasServerFilter = Boolean(hasFeedConstraints(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || industriesActive || preferenceExclusionsActive(prefExclusions ?? {}) || (search && search.trim()) || (company && company.trim()) || salaryMin || (sourceType && sourceType !== "all") || cursor);
-  const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || !candidate || relevanceTerms.length === 0);
+  // A reader whose filters come from their saved profile (country, job type, work model, level, location, remote-only,
+  // category, date window) used to stay on the browser pool path: none of those is in hasServerFilter, so the client
+  // fetched up to 1000 jobs_public rows and ranked them in the browser - measured at 5.2 s for one pool query on
+  // 12 Dec. Those are exactly the filters the server routes understand, so they count as a reason to use the server.
+  const identityFiltersActive = Boolean(
+    (countryCode && countryCode !== "all") ||
+    (jobType && jobType !== "all") ||
+    (workModel && workModel !== "all") ||
+    (level && level !== "all") ||
+    (location && location !== "all") ||
+    remoteOnly ||
+    (category && category !== "all") ||
+    effectiveDatePosted ||
+    isRequiredYearsRangeActive(requiredYears)
+  );
+  const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || identityFiltersActive || !candidate || relevanceTerms.length === 0);
   if (shouldUseServer) {
     try {
       let token: string | undefined;
