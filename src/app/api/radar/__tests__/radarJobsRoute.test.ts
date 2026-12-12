@@ -171,14 +171,22 @@ describe("GET /api/radar/jobs", () => {
   it("refuses an unknown city without touching the database", async () => {
     const res = await call("city=Atlantis");
     expect(res.status).toBe(400);
-    expect((await res.json()).code).toBe("UNKNOWN_CITY");
+    const body = await res.json();
+    expect(body.code).toBe("UNKNOWN_CITY");
+    expect(typeof body.error).toBe("string");
+    expect(body).not.toHaveProperty("jobs");
     expect(h.table).toBe("");
   });
 
-  it("degrades to a 503 rather than an empty list dressed as a real one", async () => {
+  it("answers a failed read with an error body, never a payload a client could render as a feed", async () => {
     h.error = { message: "boom" };
     const res = await call("city=sf-bay");
     expect(res.status).toBe(503);
-    expect((await res.json()).degraded).toBe(true);
+    const body = await res.json();
+    // docs/error-shape.md: an error body is { error } plus sanctioned extras. No jobs key.
+    expect(typeof body.error).toBe("string");
+    expect(body.error.length).toBeGreaterThan(0);
+    expect(body).not.toHaveProperty("jobs");
+    expect(body).not.toHaveProperty("degraded");
   });
 });

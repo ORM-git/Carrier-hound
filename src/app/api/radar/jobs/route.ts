@@ -5,6 +5,7 @@ import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { radarCityBucket } from "@/lib/geo/radarCityBucket";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
+import { createErrorResponse } from "@/lib/api/errorResponse";
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { createLogger } from "@/lib/observability/logger";
@@ -93,10 +94,7 @@ export async function GET(req: Request) {
       const bucket = worldwideRemote ? null : radarCityBucket(cityParam);
 
       if (!worldwideRemote && !bucket) {
-        return NextResponse.json(
-          { error: "Unknown city", code: "UNKNOWN_CITY", city: cityParam, jobs: [], hasNextPage: false },
-          { status: 400 }
-        );
+        return createErrorResponse(400, "Unknown city", { code: "UNKNOWN_CITY" });
       }
 
       const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);
@@ -159,10 +157,7 @@ export async function GET(req: Request) {
 
       if (error) {
         log.error("radar city jobs query failed", { error: error.message || String(error), city: cityParam });
-        return NextResponse.json(
-          { degraded: true, jobs: [], hasNextPage: false, page, pageSize, city: bucket?.name ?? "Worldwide Remote" },
-          { status: 503 }
-        );
+        return createErrorResponse(503, "Radar city jobs are temporarily unavailable");
       }
 
       const rows = (data || []) as any[];
@@ -204,10 +199,7 @@ export async function GET(req: Request) {
     } catch (err: any) {
       reportRequestErrorToSentry(req, err);
       log.error("radar city jobs failed", { error: err?.message || String(err) });
-      return NextResponse.json(
-        { degraded: true, jobs: [], hasNextPage: false },
-        { status: 503 }
-      );
+      return createErrorResponse(503, "Radar city jobs are temporarily unavailable");
     }
   });
 }
