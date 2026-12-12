@@ -1173,6 +1173,53 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(typeof body.jobs[0].matchScore).toBe("number"); // signed-in Free: filter-based score from non-paid inputs
     });
 
+    it("A saved role the Level filter excludes reaches the response, not just the query", async () => {
+      // The defect QA watched at both layers: with level=entry the pool admitted the saved "Senior Frontend
+      // Developer" row as an exception and the ranker then zeroed it (a senior title under Level = Entry), so the
+      // response dropped a row the database had returned. Both layers have to agree.
+      const savedId = "11111111-1111-4111-8111-111111111111";
+
+      // Control: the level filter alone excludes it.
+      const plain = await recommendedRoute(req("http://localhost/api/jobs/recommended?level=entry", "tok-user-no-answers"));
+      expect(plain.status).toBe(200);
+      const plainBody = await plain.json();
+      expect(plainBody.jobs.map((j: any) => j.id)).not.toContain(savedId);
+
+      // With the saved role, the exception admits it and it is scored against that role rather than the level.
+      const res = await recommendedRoute(
+        req(
+          "http://localhost/api/jobs/recommended?level=entry&roles=Senior%20Frontend%20Developer",
+          "tok-user-no-answers"
+        )
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      const row = body.jobs.find((j: any) => j.id === savedId);
+      expect(row).toBeTruthy();
+      // Scored, not exempted: the card must not describe a match that was never computed.
+      expect(typeof row.matchScore).toBe("number");
+      expect(row.matchScore).toBeGreaterThan(0);
+    });
+
+    it("The category branch (rankContinuation) keeps the saved row too", async () => {
+      // With a category chip selected the pool takes rankContinuation, which is a different ranker: the first
+      // version of this fix threaded the exceptions into rankJobsByRecommendation only, and the saved row vanished
+      // here. One test per path is the point.
+      const savedId = "11111111-1111-4111-8111-111111111111";
+      const res = await recommendedRoute(
+        req(
+          "http://localhost/api/jobs/recommended?level=entry&category=engineering&roles=Senior%20Frontend%20Developer",
+          "tok-user-no-answers"
+        )
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      const row = body.jobs.find((j: any) => j.id === savedId);
+      expect(row).toBeTruthy();
+      expect(typeof row.matchScore).toBe("number");
+      expect(row.matchScore).toBeGreaterThan(0);
+    });
+
     it("Handler-level test: job salary 12000 USD period 'year' with minSalary 100000 USD must return empty", async () => {
       const lowSalaryJob = {
         id: "low-salary-12k-usd-year",
