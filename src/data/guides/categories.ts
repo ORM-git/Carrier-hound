@@ -39,9 +39,7 @@ export const CATEGORY_LANDINGS: Record<string, CategoryLandingData> = {
       subheading: "Verified, active openings.",
       metrics: [
         { label: "Active Postings", value: "Verified Active" },
-        { label: "Median Compensation", value: "$168,000" },
         { label: "Direct Company Listings", value: "100%" },
-        { label: "Ghost Rate", value: "< 0.4%" },
       ],
     },
     openingsCount: "Verified Active Infrastructure Roles",
@@ -62,7 +60,7 @@ export const CATEGORY_LANDINGS: Record<string, CategoryLandingData> = {
     faqs: [
       {
         question: "How do I apply directly to the employer?",
-        answer: "Clicking 'Sign in to view' unlocks the direct employer application link. You submit your application directly on the employer's official subdomain, bypassing intermediary aggregators.",
+        answer: "Each listing opens the employer's own application page on their careers site, where you apply directly. There is no intermediary form and no aggregator in between.",
       },
       {
         question: "Are these infrastructure roles open to international applicants?",
@@ -97,9 +95,7 @@ export const CATEGORY_LANDINGS: Record<string, CategoryLandingData> = {
       subheading: "Vetted digital product studios and high-growth venture design teams.",
       metrics: [
         { label: "Active Postings", value: "Verified Active" },
-        { label: "Median Compensation", value: "$145,000" },
         { label: "Direct Studio Source", value: "100%" },
-        { label: "Response Rate Advantage", value: "3.8x" },
       ],
     },
     openingsCount: "Verified Live Product Design Roles",
@@ -149,8 +145,6 @@ export const CATEGORY_LANDINGS: Record<string, CategoryLandingData> = {
       subheading: "Strictly filtered for venture-backed and profitable software businesses.",
       metrics: [
         { label: "Active Postings", value: "Verified Active" },
-        { label: "Median Compensation", value: "$138,000" },
-        { label: "B2B SaaS Concentration", value: "82%" },
         { label: "Verified Budgets", value: "100%" },
       ],
     },
@@ -191,7 +185,6 @@ export const CATEGORY_LANDINGS: Record<string, CategoryLandingData> = {
       subheading: "Continuous listing verification across data-intensive tech enterprises.",
       metrics: [
         { label: "Active Postings", value: "Verified Active" },
-        { label: "Median Compensation", value: "$162,000" },
         { label: "Modern Data Stack", value: "94%" },
         { label: "Direct Company Listings", value: "100%" },
       ],
@@ -232,7 +225,6 @@ export const CATEGORY_LANDINGS: Record<string, CategoryLandingData> = {
       subheading: "Filtering out spam agencies and commission-only disguised positions.",
       metrics: [
         { label: "Active Postings", value: "Verified Active" },
-        { label: "Median Compensation", value: "$76,000" },
         { label: "Software / Tech Ratio", value: "96%" },
         { label: "Direct Employer URL", value: "100%" },
       ],

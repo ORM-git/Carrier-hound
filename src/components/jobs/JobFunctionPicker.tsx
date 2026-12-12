@@ -2,7 +2,8 @@
 
 import React, { useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
-import { EXTRA_CATEGORY_VALUES, JOB_FUNCTION_PANES, jobFunctionLabel } from "@/lib/jobs/jobFunctions";
+import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
+import { useCategoryCatalog } from "./useCategoryCatalog";
 
 /**
  * Canonical Job Function picker (owner, 5 Dec; PC surfaces): selected chip with x, a search input,
@@ -32,29 +33,17 @@ export default function JobFunctionPicker({
 }) {
   const [query, setQuery] = useState("");
 
-  // One row per distinct filter value: taxonomy order first (first pane/group that offers it), then the
-  // owner's six extra categories (8 Dec "option a"), which the taxonomy does not carry as subgroups.
-  const options = useMemo(() => {
-    const seen = new Set<string>();
-    const out: Array<{ value: string; label: string }> = [];
-    for (const pane of JOB_FUNCTION_PANES) {
-      for (const g of pane.groups) {
-        if (seen.has(g.value)) continue;
-        seen.add(g.value);
-        out.push({ value: g.value, label: jobFunctionLabel(g.value) });
-      }
-    }
-    for (const v of EXTRA_CATEGORY_VALUES) {
-      if (seen.has(v)) continue;
-      seen.add(v);
-      out.push({ value: v, label: jobFunctionLabel(v) });
-    }
-    return out;
-  }, []);
+  // One row per category the data actually has, labelled by the data (GET /api/jobs/categories). Owner report,
+  // 12 Dec: the drawer offered 18 categories and none was Data, while the feed's top card was tagged Data, and the
+  // phone panel offered a different 18. The taxonomy-derived list is gone from this component on purpose: two
+  // hand-kept lists had already drifted from the data and from each other.
+  const { options, loading, degraded } = useCategoryCatalog();
 
   const q = query.trim().toLowerCase();
+  // A reader types "data" and expects "Data & Analytics" back, so the label is what the search reads; the id is
+  // matched too, because the id is what the filter submits.
   const visible = q
-    ? options.filter((o) => o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q))
+    ? options.filter((o) => o.label.toLowerCase().includes(q) || o.id.toLowerCase().includes(q))
     : options;
 
   const selectedLabel = value ? jobFunctionLabel(value) : "";
@@ -96,17 +85,23 @@ export default function JobFunctionPicker({
       <div className="rounded-xl border border-[#E2E8F0] bg-white overflow-hidden min-h-[280px] max-h-[340px] flex flex-col">
         <div className="flex-1 overflow-y-auto py-1.5" role="listbox" aria-label="Job function categories">
           {visible.length === 0 && (
-            <p className="px-3 py-2 text-[12px] text-[#64748B]">No matching job functions.</p>
+            <p className="px-3 py-2 text-[12px] text-[#64748B]" data-testid={`${idPrefix}-empty`}>
+              {degraded
+                ? "Categories are unavailable right now."
+                : loading
+                  ? "Loading categories..."
+                  : "No matching job functions."}
+            </p>
           )}
           {visible.map((opt) => {
-            const active = value === opt.value;
+            const active = value === opt.id;
             return (
               <button
-                key={opt.value}
+                key={opt.id}
                 type="button"
                 role="option"
                 aria-selected={active}
-                onClick={() => onChange(active ? "" : opt.value)}
+                onClick={() => onChange(active ? "" : opt.id)}
                 className={`w-full px-3 py-2.5 text-left text-[13px] transition cursor-pointer ${
                   active ? "bg-[#DBEAFE] text-[#1D4ED8] font-semibold" : "text-[#0F172A] hover:bg-[#F1F5F9]"
                 }`}

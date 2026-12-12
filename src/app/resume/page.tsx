@@ -260,7 +260,7 @@ export default function ResumePage() {
   ).toUpperCase();
 
   return (
-    <LoggedInAppShell pageLabel="RESUME" user={user} isPro={isProDefinitive ? isPro : undefined}>
+    <LoggedInAppShell pageLabel="RESUME" user={user} isPro={isProDefinitive ? isPro : undefined} hasOwnPageHeading>
       <MobileResumeDesktopNotice />
       <div className="hidden sm:contents" data-testid="desktop-resume-tools">
       <div className="w-full max-w-[1176px] mx-auto px-4 lg:px-0 py-6 sm:py-8 space-y-6">

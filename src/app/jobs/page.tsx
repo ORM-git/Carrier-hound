@@ -6,7 +6,7 @@ import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useR
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
-import { getLiveJobs, getLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
+import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
 import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
@@ -626,25 +626,31 @@ function JobsPageInner() {
       pendingJobIdRef.current = restoreId;
       setDetailLoading(true);
       setDetailStatus(null);
-      getLiveJobById(restoreId, isPro)
-        .then((job) => {
+      readLiveJobById(restoreId, isPro)
+        .then((result) => {
           if (attempt !== detailReadAttemptRef.current) return;
-          pendingJobIdRef.current = null;
           setDetailLoading(false);
-          if (job) {
-            if (job.isExpired || job.status === "expired" || job.status === "closed") {
+          if (result.status === "found") {
+            pendingJobIdRef.current = null;
+            if (result.job.isExpired || result.job.status === "expired" || result.job.status === "closed") {
               setDetailStatus("expired");
             }
-            setSelectedJob(job);
-          } else {
+            setSelectedJob(result.job);
+          } else if (result.status === "missing") {
+            // The server said there is no such job: this is the only answer that may clear the id.
+            pendingJobIdRef.current = null;
             setDetailStatus("not-found");
+          } else {
+            // Withheld, not absent. Keep the id so the reader does not lose their place, and do not claim the
+            // job is missing; whatever this state renders today, it is not a 404.
+            setDetailStatus(null);
           }
         })
         .catch(() => {
           if (attempt !== detailReadAttemptRef.current) return;
-          pendingJobIdRef.current = null;
           setDetailLoading(false);
-          setDetailStatus("not-found");
+          // A failed read is not an absent job either.
+          setDetailStatus(null);
         });
     }
 
@@ -838,25 +844,28 @@ function JobsPageInner() {
         } else {
           setDetailLoading(true);
           setDetailStatus(null);
-          getLiveJobById(qId, isPro)
-            .then((job) => {
+          readLiveJobById(qId, isPro)
+            .then((result) => {
               if (!popStillCurrent()) return;
-              pendingJobIdRef.current = null;
               setDetailLoading(false);
-              if (job) {
-                if (job.isExpired || job.status === "expired" || job.status === "closed") {
+              if (result.status === "found") {
+                pendingJobIdRef.current = null;
+                if (result.job.isExpired || result.job.status === "expired" || result.job.status === "closed") {
                   setDetailStatus("expired");
                 }
-                setSelectedJob(job);
-              } else {
+                setSelectedJob(result.job);
+              } else if (result.status === "missing") {
+                pendingJobIdRef.current = null;
                 setDetailStatus("not-found");
+              } else {
+                // Same rule on Back/Forward: a withheld read keeps the id and is never called missing.
+                setDetailStatus(null);
               }
             })
             .catch(() => {
               if (!popStillCurrent()) return;
-              pendingJobIdRef.current = null;
               setDetailLoading(false);
-              setDetailStatus("not-found");
+              setDetailStatus(null);
             });
         }
       } else {
@@ -2016,8 +2025,11 @@ function JobsPageInner() {
     );
   }, [selectedJob, trackedApplications]);
 
-  const handleResetFilters = () => {
-    dismissSaved(SAVED_CONTROL_KEYS);
+  // The controls on this screen only. Saved (onboarding) preferences are a separate thing the reader has to
+  // dismiss deliberately: pressing "Reset active filters" to widen a search must not also throw away the saved
+  // country and job type that were narrowing it, and doing so silently was invisible in a single session because
+  // the dismissal is state only - a reload brought the saved values straight back.
+  const resetSessionFilters = () => {
     setSearch("");
     setSelectedCategory("");
     setSelectedCountryCode("");
@@ -2072,9 +2084,18 @@ function JobsPageInner() {
     }
   };
 
+  // Everything: the session's filters and the saved preferences behind them. This is the action labelled
+  // "Clear saved preferences" in the empty state, and the drawer's Reset All. The comment sits above the
+  // arrow body on purpose: savedPreselectContract asserts that dismissSaved(SAVED_CONTROL_KEYS) is the
+  // first statement, so a comment between the brace and the call reads as a missing dismissal.
+  const handleResetFilters = () => {
+    dismissSaved(SAVED_CONTROL_KEYS);
+    resetSessionFilters();
+  };
+
   const handleToggleApplied = async (job: LiveJob) => {
     if (!user) {
-      handleLockedAction();
+      handleLockedAction(undefined, job.id);
       return;
     }
     // Synchronous lock check: immediately aborts duplicate same-tick invocations
@@ -2217,6 +2238,14 @@ function JobsPageInner() {
       if (typeof window !== "undefined") {
         scrollPositionRef.current = window.scrollY;
         window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+        // The upgrade screen keeps the job in the URL, so the card is shareable and reloadable.
+        const params = new URLSearchParams(window.location.search);
+        params.set("id", job.id);
+        window.history.pushState(
+          { jobId: job.id, scrollPos: scrollPositionRef.current },
+          "",
+          `${window.location.pathname}?${params.toString()}`
+        );
       }
       setJobTapUpgradeOpen(true);
       return;
@@ -2279,6 +2308,11 @@ function JobsPageInner() {
   const handleUpgradeBackToList = () => {
     setJobTapUpgradeOpen(false);
     if (typeof window !== "undefined") {
+      // Leaving the upgrade screen drops the job id it put in the URL.
+      const params = new URLSearchParams(window.location.search);
+      params.delete("id");
+      const qs = params.toString();
+      window.history.pushState(null, "", qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
       requestAnimationFrame(() => {
         window.scrollTo(0, scrollPositionRef.current || 0);
       });
@@ -2316,17 +2350,15 @@ function JobsPageInner() {
     );
   };
 
-  const handleLockedAction = (e?: React.MouseEvent) => {
+  const handleLockedAction = (e?: React.MouseEvent, jobId?: string) => {
     if (e) {
       e.preventDefault();
       e.stopPropagation();
     }
     if (!user) {
-      const currentPath =
-        typeof window !== "undefined"
-          ? window.location.pathname + window.location.search
-          : "/jobs";
-      router.push(`/login?returnTo=${encodeURIComponent(currentPath)}`);
+      // Keep the job in the return path: signing in lands the reader back on that job, not the feed top.
+      const target = jobId ? `/jobs?id=${encodeURIComponent(jobId)}` : "/jobs";
+      router.push(`/login?returnTo=${encodeURIComponent(target)}`);
     } else {
       setIsPaywallOpen(true);
     }
@@ -2487,7 +2519,6 @@ function JobsPageInner() {
     return out;
   }, [activeTab, user, preferences, selectedCountryCode, selectedJobType, savedDisplay]);
   const savedNarrowingActive = savedNarrowing.length > 0;
-  const clearSavedNarrowing = () => dismissSaved(["countryCode", "jobType"]);
 
   // Saved onboarding priorities shown dashed on the filter bar are display-only (they rank, never filter),
   // but the panel must not claim "No filters applied" while the bar shows them: list them, labelled as saved.
@@ -2761,7 +2792,7 @@ function JobsPageInner() {
                     }) ||
                     selectedJob?.proUnlockError
                   ) {
-                    handleLockedAction(e);
+                    handleLockedAction(e, selectedJob?.id);
                   }
                 }}
                 onBack={handleBackToList}
@@ -3004,7 +3035,9 @@ function JobsPageInner() {
                         <div className="pt-2">
                           <button
                             type="button"
-                            onClick={savedNarrowingActive && !hasActiveFilters ? clearSavedNarrowing : handleResetFilters}
+                            /* Each label does what it says: resetting the session's filters leaves the saved
+                               preferences alone, and only "Clear saved preferences" dismisses them too. */
+                            onClick={savedNarrowingActive && !hasActiveFilters ? handleResetFilters : resetSessionFilters}
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
                           >
                             <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -3114,7 +3147,7 @@ function JobsPageInner() {
                       {/* Only claim the end when we know it: with an unknown count a short page is not proof of
                           the end, and "You've reached the end of this list" over a truncated feed is a lie the
                           reader cannot check. */}
-                      {activeTab === "recommended" && !canLoadMore && totalCount !== null && (isPhone ? (!loadingJobs && !isDegraded && displayedJobs.length > 0) : page > 1) && (
+                      {activeTab === "recommended" && !canLoadMore && totalCount !== null && displayedJobs.length > 0 && (isPhone ? !loadingJobs && !isDegraded : page > 1) && (
                         <p data-testid="jobs-list-end" className="pt-4 text-center text-xs text-[#475569]">
                           {isPhone ? "You've reached the end of this recommended list for your current search and filters." : "You've reached the end of this list."}
                         </p>

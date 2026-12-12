@@ -136,16 +136,6 @@ function SummaryLine({ label, items }: { label: string; items: string[] }) {
   );
 }
 
-/** Red "*" for the four fields the reference marks required. Visual only: Update stays non-blocking. */
-function Req() {
-  return <span className="mr-1 text-[#E5484D]" aria-hidden="true">*</span>;
-}
-/** Reference validation line, shown while the field is empty (display only; nothing blocks saving). */
-function ReqHint({ show, children }: { show: boolean; children: React.ReactNode }) {
-  if (!show) return null;
-  return <p className="mt-2 text-[13px] font-medium text-[#E5484D]" data-testid="pref-required-hint">{children}</p>;
-}
-
 function FieldLabel({ id, children, help, action }: { id?: string; children: React.ReactNode; help?: string; action?: React.ReactNode }) {
   return (
     <div className="mb-2">
@@ -830,7 +820,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               <span className="block text-[12px] text-[#8A94AE]">Function / Type / Work model / Location / Level / Posted</span>,
               <>
                 <div>
-                  <FieldLabel help="Ranks matching roles higher. Pick from the list or add your own title."><Req />Job function</FieldLabel>
+                  <FieldLabel help="Ranks matching roles higher. Pick from the list or add your own title.">Job function</FieldLabel>
                   {draft.roles.length > 0 && (
                     <div data-testid="job-function-chips" className="mb-2 flex flex-wrap gap-1.5">
                       {draft.roles.map((r) => (
@@ -849,7 +839,6 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                     <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                     Add
                   </button>
-                  <ReqHint show={draft.roles.length === 0}>Please select at least one job function.</ReqHint>
                 </div>
 
                 <TagInput
@@ -864,7 +853,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 {constraintsAvailable && !constraintsApplied && <NotAppliedNote />}
 
                 <fieldset>
-                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]"><Req />Job type</legend>
+                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]">Job type</legend>
                     <FieldClear show={draft.employmentTypes.length > 0} label="job type" onClear={() => set("employmentTypes", [])} />
                   <div className="grid grid-cols-2 gap-2">
                     {JOB_TYPE_OPTIONS.map((o) => (
@@ -873,11 +862,10 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       </CheckOption>
                     ))}
                   </div>
-                <ReqHint show={draft.employmentTypes.length === 0}>Please select at least one job type.</ReqHint>
                 </fieldset>
 
                 <fieldset>
-                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]"><Req />Work model</legend>
+                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]">Work model</legend>
                     <FieldClear show={draft.workModels.length > 0} label="work model" onClear={() => set("workModels", [])} />
                   <div className="grid grid-cols-2 gap-2 [&>label:last-child:nth-child(odd)]:col-span-full">
                     {WORK_MODELS.map((m) => (
@@ -895,7 +883,6 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       </CheckOption>
                     ))}
                   </div>
-                  <ReqHint show={draft.workModels.length === 0}>Please select at least one work model.</ReqHint>
                   <p className="mt-1.5 text-[12px] text-[#8A94AE]">
                     {!constraintsAvailable
                       ? "One choice for now: saving several needs a storage update on our side."
@@ -957,7 +944,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 </div>
 
                 <fieldset>
-                  <legend className="mb-2 text-[13px] font-bold text-[#0B1437]"><Req />Experience level</legend>
+                  <legend className="mb-2 text-[13px] font-bold text-[#0B1437]">Experience level</legend>
                   <div className="grid grid-cols-2 gap-2">
                     {CANONICAL_EXPERIENCE_LEVELS.map((lvl) => (
                       <div
@@ -992,7 +979,6 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       </div>
                     ))}
                   </div>
-                  <ReqHint show={selectedLevels.length === 0}>Please select at least one experience level.</ReqHint>
                   {levelHelp && <p className="mt-1.5 text-[12px] text-[#8A94AE]">{SHEET_LEVEL_HELP[levelHelp]}</p>}
                   {!constraintsApplied && <NotAppliedNote />}
                 </fieldset>
