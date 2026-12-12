@@ -553,11 +553,13 @@ function JobsPageInner() {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const qSearch = params.get("search") || params.get("q") || "";
-    const qCategory = params.get("category") || params.get("categories") || "";
+    // "cat" is the radar filter panel's own URL name; accepted so an older radar link still filters.
+    const qCategory = params.get("category") || params.get("categories") || params.get("cat") || "";
     const qRemote = params.get("remote") === "true";
-    const qLocation = params.get("location") || "";
+    // "city" is the parameter the radar's city links shipped with before the list read location.
+    const qLocation = params.get("location") || params.get("city") || "";
     const qLevel = params.get("level") || "";
-    const qType = params.get("type") || params.get("jobType") || "";
+    const qType = params.get("type") || params.get("jobType") || (params.get("internship") === "true" ? "internship" : "");
     const qDate = params.get("datePosted") || params.get("date") || "";
     const qExp = params.get("experience") || params.get("exp") || "";
     const qWorkModel = params.get("workModel") || "";
@@ -763,11 +765,13 @@ function JobsPageInner() {
     const handlePopState = (e: PopStateEvent) => {
       const params = new URLSearchParams(window.location.search);
       const qSearch = params.get("search") || params.get("q") || "";
-      const qCategory = params.get("category") || params.get("categories") || "";
+      // "cat" is the radar filter panel's own URL name; accepted so an older radar link still filters.
+    const qCategory = params.get("category") || params.get("categories") || params.get("cat") || "";
       const qRemote = params.get("remote") === "true";
-      const qLocation = params.get("location") || "";
+      // "city" is the parameter the radar's city links shipped with before the list read location.
+    const qLocation = params.get("location") || params.get("city") || "";
       const qLevel = params.get("level") || "";
-      const qType = params.get("type") || params.get("jobType") || "";
+      const qType = params.get("type") || params.get("jobType") || (params.get("internship") === "true" ? "internship" : "");
       const qDate = params.get("datePosted") || params.get("date") || "";
       const qExp = params.get("experience") || params.get("exp") || "";
       const qCountry = params.get("country") || params.get("countryCode") || params.get("country_code") || "";
