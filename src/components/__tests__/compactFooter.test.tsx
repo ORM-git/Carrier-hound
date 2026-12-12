@@ -21,9 +21,7 @@ describe('public footer', () => {
     const links: Array<[string, string]> = [
       ['Live Job Search', '/jobs'],
       ['Worldwide Remote', '/worldwide'],
-      ['3D Job Radar', '/radar'],
       ['Remote Guides', '/remote'],
-      ['Applications Tracker', '/tracker'],
       ['Pricing & Plans', '/pricing'],
       ['Log In', '/login'],
       ['Get Started', '/signup'],
@@ -35,6 +33,10 @@ describe('public footer', () => {
     for (const [name, href] of links) {
       expect(screen.getByRole('link', { name }).getAttribute('href')).toBe(href);
     }
+    // /radar is a protected route: a signed-out reader sent there bounces to login, so the public footer
+    // does not offer it (signed-in readers reach it from the app rail).
+    expect(screen.queryByRole('link', { name: '3D Job Radar' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Applications Tracker' })).toBeNull();
   });
 
   it('reserves the measured cookie notice height at the bottom', () => {

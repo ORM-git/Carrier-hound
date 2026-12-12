@@ -18,7 +18,9 @@ async function main() {
   check('absent source keeps title-only internship', sourceEmploymentType('Engineering Intern', undefined), 'internship');
   check('absent source never invents full-time', sourceEmploymentType('Engineer', ''), 'job');
   check('explicit structured full-time wins over internship title cue', sourceEmploymentType('Internship Program Manager', 'Full-time'), 'full-time');
-  check('explicit unsupported field is not title-inferred', sourceEmploymentType('Intern', 'unknown'), 'other');
+  // An unrecognised value is not a stated type - it maps to 'other', which is "we do not know". That is the same
+  // position as a field that was never sent, so the title's Intern is the only evidence there is and it decides.
+  check('unrecognised field falls back to the title', sourceEmploymentType('Intern', 'unknown'), 'internship');
   const sr = new SmartRecruitersAdapter();
   sr.maxDetailFetchesPerBoard = 0; // Fixture exercises the actual list-field mapping, not detail lookup/cache.
   const cases: Array<[string, any, (v: any, title: string) => any]> = [
@@ -34,7 +36,10 @@ async function main() {
     for (const [type, adapter, payload] of cases) {
       for (const [value, title, expected] of [
         ['Full-time', 'Engineer', 'full-time'], ['Part time', 'Engineer', 'part-time'], ['Contractor', 'Engineer', 'contract'],
-        ['Intern', 'Engineer', 'internship'], ['full-time or contract', 'Engineer', 'other'], ['unknown', 'Intern', 'other'],
+        ['Intern', 'Engineer', 'internship'], ['full-time or contract', 'Engineer', 'other'],
+        // 'unknown' maps to 'other' = "we do not know", which is the same position as no field at all, so the
+        // title's Intern decides. A stated Full-time/Part-Time/Contract is different: the title outranks it.
+        ['unknown', 'Intern', 'internship'],
         [undefined, 'Engineer', 'job'], [undefined, 'Engineering Intern', 'internship'],
       ] as const) {
         globalThis.fetch = async (input: any) => {

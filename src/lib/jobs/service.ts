@@ -151,6 +151,8 @@ export interface GetJobsOptions {
   page?: number;
   pageSize?: number;
   category?: string;
+  /** The category values the reader's list represents, so "other" can be the remainder rather than one column value. */
+  representedCategories?: string[];
   search?: string;
   remoteOnly?: boolean;
   isPro?: boolean;
@@ -585,6 +587,7 @@ export interface FeedTailCursor {
 // The cursor lives in src/lib/pagination/feedTailCursor.ts so the route that serves the tail server-side uses the
 // same encoding rather than a second one. Re-exported here for the browser path that still reads it.
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 export { encodeFeedTailCursor, parseFeedTailCursor };
 
 /** The row the next page continues after: the oldest row this page actually served. */
@@ -622,6 +625,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     page = 1,
     pageSize = 25,
     category,
+    representedCategories,
     search,
     remoteOnly,
     isPro = false,
@@ -929,6 +933,35 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           }
         }
       }
+      // A 503 is the search route's own degraded answer - which is exactly what one transient upstream blip
+      // becomes (a gateway 5xx, a dropped connection) - and it used to be final here while every other non-ok
+      // status got the public-preview fallback below. One bounded re-request first: a single blip must not turn
+      // into "Couldn't load jobs", and the second answer, whatever it is, then follows the ordinary path.
+      if (res.status === 503) {
+        res = await requestSearch();
+        if (res.ok) {
+          try {
+            json = await res.json();
+          } catch (retryReadErr) {
+            if (options.signal?.aborted) throw retryReadErr;
+            bodyUnreadable = true;
+          }
+        }
+        if (res.status === 503) {
+          // Still degraded after one retry: the route really is down. Answer the degraded state directly instead
+          // of dropping to the public-preview fallback - a narrower, staler feed served silently is worse than an
+          // honest "try again", and the page's own Retry is the recovery.
+          await res.json().catch(() => ({}));
+          return {
+            jobs: [],
+            totalCount: null,
+            nextCursor: null,
+            hasNextPage: false,
+            isDegraded: true,
+            error: "degraded",
+          };
+        }
+      }
       if (res.status === 403) {
         return {
           jobs: [],
@@ -937,17 +970,6 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           hasNextPage: false,
           error: "forbidden",
           forbiddenSurface: await readForbiddenSurface(res),
-        };
-      }
-      if (res.status === 503) {
-        await res.json().catch(() => ({}));
-        return {
-          jobs: [],
-          totalCount: null,
-          nextCursor: null,
-          hasNextPage: false,
-          isDegraded: true,
-          error: "degraded",
         };
       }
       if (res.ok && !bodyUnreadable) {
@@ -1060,8 +1082,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // "production" was product). Exact category value, or a whole-word term from the shared list.
         query = applyCategoryFallback(query, c);
       } else if (c === "other") {
-        // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
-        query = query.eq("category", "other");
+        // A title ilike '%other%' would match 'Mother'/'Brother', so this never matches on the title. It is the
+        // REMAINDER, not one column value: a null category, an empty one, or a value the list does not represent all
+        // belong here (owner report, 12 Dec - Other held exactly one job). Falls back to the exact value when the
+        // catalog could not be read.
+        const otherClause = otherCategoryClause(representedCategories);
+        query = otherClause ? query.or(otherClause) : query.eq("category", "other");
       } else {
         query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
@@ -1270,6 +1296,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (candidatePool.length === 0) {
         const fallbackRes = await query
           .order("posted_at", { ascending: false, nullsFirst: false })
+          .order("id", { ascending: false })
           .range(from, to);
         if (fallbackRes.error && !isLegacyBehavior) {
           return DEGRADED_JOBS_RESULT;
@@ -1455,6 +1482,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const res = await query
           .order("verified", { ascending: false })
           .order("posted_at", { ascending: false, nullsFirst: false })
+          .order("id", { ascending: false })
           .range(from, to);
         if (res.error && !isLegacyBehavior) {
           return DEGRADED_JOBS_RESULT;
@@ -1466,6 +1494,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       // Default newest first
       const res = await query
         .order("posted_at", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false })
         .range(from, to);
       if (res.error && !isLegacyBehavior) {
         return DEGRADED_JOBS_RESULT;
@@ -1730,24 +1759,47 @@ export function keepSameJobLogoIdentity(detail: LiveJob, listing: LiveJob | null
   };
 }
 
-const detailInFlight = new Map<string, Promise<LiveJob | null>>();
+/**
+ * What a single-job read actually learned. A bare null used to stand for both "no such job" and "the
+ * server would not hand this one over" (a 403 gate, or an ambiguous answer the client fallback could not
+ * settle), so the detail view called a withheld job missing and cleared its id from the URL.
+ *
+ * - found:   the row came back (a masked row is still "found": comp_masked true, company "Verified Employer").
+ * - masked:  the read was refused or stayed ambiguous. Not evidence of absence: keep the id, keep the place.
+ * - missing: the server said so definitively (`jobLookup: "not-found"`), or there was no id to read.
+ */
+export type JobReadResult =
+  | { status: "found"; job: LiveJob }
+  | { status: "masked" }
+  | { status: "missing" };
 
-/** Concurrent detail requests for the same job and tier share one network round trip (select + refresh effect). */
-export async function getLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
+const detailInFlight = new Map<string, Promise<JobReadResult>>();
+
+/**
+ * The discriminated read, for callers that must tell "withheld" from "absent" (the detail view's
+ * not-found branch). Returns a copy of the job so a caller's edits cannot reach the shared result.
+ */
+export async function readLiveJobById(jobId: string, isPro: boolean = false): Promise<JobReadResult> {
   const key = `${isPro ? "pro" : "free"}:${(jobId || "").trim()}`;
   let pending = detailInFlight.get(key);
   if (!pending) {
     pending = loadLiveJobById(jobId, isPro).finally(() => { detailInFlight.delete(key); });
     detailInFlight.set(key, pending);
   }
-  const job = await pending;
-  return job ? { ...job } : job;
+  const result = await pending;
+  return result.status === "found" ? { status: "found", job: { ...result.job } } : result;
 }
 
-async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
+/** Concurrent detail requests for the same job and tier share one network round trip (select + refresh effect). */
+export async function getLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
+  const result = await readLiveJobById(jobId, isPro);
+  return result.status === "found" ? { ...result.job } : null;
+}
+
+async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<JobReadResult> {
   // One reference instant per response: every score and revision below is computed at it.
   const scoredAt = Date.now();
-  if (!jobId || !jobId.trim()) return null;
+  if (!jobId || !jobId.trim()) return { status: "missing" };
   const cleanId = jobId.trim();
 
   let proUnlockError: ProUnlockError | undefined;
@@ -1777,6 +1829,8 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
             if (job) {
               const isInactive = Boolean(job.isExpired || job.is_expired || job.is_active === false || job.status === "expired" || job.status === "closed");
               return {
+              status: "found",
+              job: {
                 id: job.id,
                 title: stripHtmlAndExecutableMarkup(job.title || "Untitled Position"),
                 company: stripHtmlAndExecutableMarkup(job.company || "Verified Employer"),
@@ -1819,6 +1873,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 matchScore: typeof job.matchScore === "number" ? job.matchScore : null,
                 matchBreakdown: job.matchBreakdown && typeof job.matchBreakdown === "object" ? job.matchBreakdown : null,
                 scoreRevision: job.scoreRevision ?? null,
+              },
               };
             }
           } else {
@@ -1863,7 +1918,8 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
 
       const res = await fetch(`/api/jobs/search?id=${encodeURIComponent(cleanId)}`, { headers });
       if (res.status === 403) {
-        return null;
+        // The gate refused this read. That is not evidence the job does not exist.
+        return { status: "masked" };
       }
       if (res.ok) {
         const json = await res.json();
@@ -1871,13 +1927,16 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
         // client-side fallback below would only add two round trips it cannot answer (anon holds no grant on
         // public.jobs, and the jobs_public view filters inactive rows out). Without the marker the answer is
         // ambiguous, so the fallback still runs.
-        if (json?.jobLookup === "not-found") return null;
+        if (json?.jobLookup === "not-found") return { status: "missing" };
         if (Array.isArray(json.jobs) && json.jobs.length > 0) {
           const job = json.jobs[0];
           return {
+              status: "found",
+              job: {
             ...job,
             isExpired: Boolean(job.isExpired || job.status === "expired" || job.status === "closed"),
             proUnlockError,
+          },
           };
         }
       }
@@ -1916,6 +1975,8 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
       const row = data as any;
       const expired = Boolean(isInactive || row.is_active === false || row.status === "expired" || row.status === "closed");
       return {
+              status: "found",
+              job: {
         id: row.id,
         title: row.title || "Untitled Position",
         company: "Verified Employer",
@@ -1939,15 +2000,16 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
         isExpired: expired,
         status: expired ? "expired" : (row.status || "active"),
         proUnlockError,
+      },
       };
     }
   } catch (err) {
     log.warn("Public job fetch error:", { error: err });
   }
 
-
-
-  return null;
+  // Every path that reached here failed to read the row: refused, errored, or answered ambiguously. None of
+  // that is proof the job does not exist, so the detail view must not call it missing.
+  return { status: "masked" };
 }
 
 let cachedAllActiveJobs: LiveJob[] | null = null;

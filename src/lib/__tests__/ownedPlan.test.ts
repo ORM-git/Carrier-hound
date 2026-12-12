@@ -21,33 +21,33 @@ describe("getOwnedPlan (plan-eligibility wiring)", () => {
       )
     );
     vi.stubGlobal("fetch", mockFetch);
-    await expect(getOwnedPlan("tok-1")).resolves.toBe("monthly");
+    await expect(getOwnedPlan("tok-1")).resolves.toEqual({ status: "owned", plan: "monthly", expiresAt: "2027-01-01T00:00:00Z" });
     expect(mockFetch).toHaveBeenCalledWith(
       "/api/billing/plan-eligibility",
       expect.objectContaining({ headers: { Authorization: "Bearer tok-1" }, cache: "no-store" })
     );
   });
 
-  it("returns null when no plan is owned", async () => {
+  it("reports no owned plan when the endpoint says so", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ currentPlan: null, plans: {} }), { status: 200 })
     ));
-    await expect(getOwnedPlan("tok-1")).resolves.toBeNull();
+    await expect(getOwnedPlan("tok-1")).resolves.toEqual({ status: "none", plan: null, expiresAt: null });
   });
 
-  it("degrades to null on 503 PLAN_CHECK_UNAVAILABLE and on network failure", async () => {
+  it("reports a failed read on 503 PLAN_CHECK_UNAVAILABLE and on network failure, never \"nothing owned\"", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ error: "x", code: "PLAN_CHECK_UNAVAILABLE" }), { status: 503 })
     ));
-    await expect(getOwnedPlan("tok-1")).resolves.toBeNull();
+    await expect(getOwnedPlan("tok-1")).resolves.toEqual({ status: "error", plan: null, expiresAt: null });
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("down")));
-    await expect(getOwnedPlan("tok-1")).resolves.toBeNull();
+    await expect(getOwnedPlan("tok-1")).resolves.toEqual({ status: "error", plan: null, expiresAt: null });
   });
 
   it("never calls the endpoint without a token", async () => {
     const mockFetch = vi.fn();
     vi.stubGlobal("fetch", mockFetch);
-    await expect(getOwnedPlan(null)).resolves.toBeNull();
+    await expect(getOwnedPlan(null)).resolves.toEqual({ status: "none", plan: null, expiresAt: null });
     expect(mockFetch).not.toHaveBeenCalled();
   });
 });

@@ -14,7 +14,7 @@ import {
   hasUnsafeFileNameChars,
   verifyDocxInflation,
 } from "@/lib/onboarding/step2Resume";
-import { parseOnboardingResume, saveResumeProfile, summarizeOutcome } from "@/lib/onboarding/resumeParse";
+import { parseOnboardingResume, saveResumeProfile, summarizeOutcome, type ResumeParseSummary } from "@/lib/onboarding/resumeParse";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { createLogger } from "@/lib/observability/logger";
@@ -263,7 +263,7 @@ export async function POST(req: Request) {
     // Post-commit parse and profile save: parser CPU/memory is hard-bounded per document,
     // AI has an internal timeout, and saveResumeProfile bounds the RPC with a timeout so
     // a slow or hanging database/parse can never delay the upload response.
-    let parse: ReturnType<typeof summarizeOutcome> = { status: "unavailable" };
+    let parse: ResumeParseSummary = { status: "unavailable" };
     try {
       const outcome = await parseOnboardingResume(bytes, kind, {
         clientIp: getClientIpFromRequest(req),

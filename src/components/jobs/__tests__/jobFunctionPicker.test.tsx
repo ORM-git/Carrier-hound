@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
-import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import JobFilterBar, { JobFilterValues } from "../JobFilterBar";
 import AllFiltersDrawer from "../AllFiltersDrawer";
 import {
@@ -39,7 +39,18 @@ const openDrawer = (onApply = vi.fn(), over: Partial<JobFilterValues> = {}) => {
   return { onApply };
 };
 
-afterEach(() => cleanup());
+// The picker reads the category list from the data now (GET /api/jobs/categories), so every case here runs against a
+// catalog shaped the way the route returns one: ids are the values ingestion writes, labels the settled names.
+const CATALOG_IDS = [...JOB_FUNCTION_VALUES, ...EXTRA_CATEGORY_VALUES, "data"];
+const catalogBody = () => ({
+  degraded: false,
+  approximate: false,
+  categories: [...CATALOG_IDS.map((id) => ({ id, label: jobFunctionLabel(id), count: 10 })), { id: "other", label: "Other", count: 1 }],
+});
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(catalogBody()), { status: 200 })));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("canonical Job Function taxonomy", () => {
   it("every pane and group comes from the onboarding taxonomy, and every pickable value has a display label", () => {
@@ -78,33 +89,40 @@ describe("canonical Job Function taxonomy", () => {
 });
 
 describe("JobFilterBar Job Function picker", () => {
-  it("category popover offers one row per filterable category; a row plus Confirm submits its canonical id", () => {
+  it("category popover offers one row per filterable category; a row plus Confirm submits its canonical id", async () => {
     const { onChange } = renderBar();
     fireEvent.click(screen.getByLabelText(/job category filter/i));
     expect(screen.getByRole("listbox", { name: "Job function categories" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("option", { name: "Engineering & Software" })).toBeTruthy());
     fireEvent.click(screen.getByRole("option", { name: "Engineering & Software" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ category: "engineering" }));
   });
 
-  it("the sub-role panel is gone: no role pills and no second pane (owner, 9 Dec)", () => {
+  it("the sub-role panel is gone: no role pills and no second pane (owner, 9 Dec)", async () => {
     renderBar();
     fireEvent.click(screen.getByLabelText(/job category filter/i));
     expect(screen.queryByLabelText(/sub-roles/i)).toBeNull();
     expect(screen.queryByRole("button", { name: "Backend Engineer" })).toBeNull();
+    await waitFor(() => expect(screen.getAllByRole("option").length).toBeGreaterThan(0));
     // Every value the API can filter on is still one click away, under its canonical label, plus the
     // owner's six extra categories (8 Dec "option a") at the end.
     const rows = screen.getAllByRole("option").map((o) => o.textContent);
-    expect(rows).toEqual([...JOB_FUNCTION_VALUES.map((v) => jobFunctionLabel(v)), ...EXTRA_CATEGORY_VALUES.map((v) => jobFunctionLabel(v))]);
-    expect(rows.slice(-6)).toEqual(["Education", "Logistics", "Construction & Skilled Trades", "Hospitality", "Retail", "Other"]);
-    // Picker-only: the extra rows never enter the ranking/suggestion value set.
-    expect(EXTRA_CATEGORY_VALUES.length).toBe(6);
+    // The list is the data's, so every value the API filters on is there, Data included - the category the drawer
+    // could not offer on 12 Dec - plus the remainder bucket.
+    expect(rows).toEqual([...CATALOG_IDS.map((v) => jobFunctionLabel(v)), "Other"]);
+    expect(rows).toContain("Data Science & Analytics");
+    // Picker-only: the extra rows never enter the ranking/suggestion value set. Seven since the owner added
+    // Program & Project Management as a category of its own (12 Dec); the count is pinned so an extra cannot be
+    // added without this line changing.
+    expect(EXTRA_CATEGORY_VALUES.length).toBe(7);
     for (const v of EXTRA_CATEGORY_VALUES) expect(JOB_FUNCTION_VALUES.includes(v)).toBe(false);
   });
 
-  it("an extra category row submits its own slug and shows its label in the trigger", () => {
+  it("an extra category row submits its own slug and shows its label in the trigger", async () => {
     const { onChange } = renderBar();
     fireEvent.click(screen.getByLabelText(/job category filter/i));
+    await waitFor(() => expect(screen.getByRole("option", { name: "Education" })).toBeTruthy());
     fireEvent.click(screen.getByRole("option", { name: "Education" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ category: "education" }));
@@ -128,9 +146,10 @@ describe("JobFilterBar Job Function picker", () => {
 });
 
 describe("All Filters drawer Job Function picker and Experience band", () => {
-  it("the picker replaces the old category select and submits the same canonical value", () => {
+  it("the picker replaces the old category select and submits the same canonical value", async () => {
     const { onApply } = openDrawer();
     expect(screen.queryByLabelText("Select job category")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("option", { name: "Engineering & Software" })).toBeTruthy());
     fireEvent.click(screen.getByRole("option", { name: "Engineering & Software" }));
     fireEvent.click(screen.getByText("Confirm"));
     expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ category: "engineering" }));

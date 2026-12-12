@@ -178,7 +178,7 @@ describe("POST /api/onboarding/resume parses the upload for ranking", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(true);
-    expect(body.parse).toEqual({ status: "unavailable" });
+    expect(body.parse).toEqual({ status: "unavailable", reason: "not_stored" });
     expect(state.admin.tables.onboarding_resume_uploads.get(USER_ID)).toBeTruthy();
   });
 
