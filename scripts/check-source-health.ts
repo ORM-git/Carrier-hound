@@ -11,6 +11,7 @@ import { createClient } from "@supabase/supabase-js";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
 import { evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
+import { evaluateRadarFreshness } from "../src/lib/observability/radarFreshness";
 import { decideSourceHealthGate } from "../src/lib/observability/sourceHealthGate";
 
 const MAX_FAILURES_IN_WINDOW = 1;
@@ -29,6 +30,27 @@ const SOURCE_STALE_AFTER_HOURS = Number(process.env.SOURCE_HEALTH_SOURCE_STALE_H
 // a 1.33h median, and four of those eight days carried a gap over 11h (worst 22.9h), so anything near the median would
 // fire constantly and anything above 12h would miss the outages that actually happened. */
 const MAX_SUCCESS_GAP_HOURS = Number(process.env.SOURCE_HEALTH_MAX_GAP_HOURS) || 8;
+// The radar refresh runs ~4-hourly (observed success-to-success 3.80-4.13h) and takes ~70 minutes, so 6h is one interval
+// plus half again: enough slack for a refresh that starts just before a shard finishes and picks it up next pass, tight
+// enough that a globe serving six-hour-old data fails. Measured on 12 Dec: dataAsOf 11:43:37Z while a shard completed
+// 14:37:37Z, which nothing in the repo was watching.
+const MAX_RADAR_LAG_HOURS = Number(process.env.SOURCE_HEALTH_MAX_RADAR_LAG_HOURS) || 6;
+const RADAR_URL = process.env.SOURCE_HEALTH_RADAR_URL || "https://careermonke.com/api/radar";
+
+/** header.dataAsOf from the live payload, or null when the site cannot be read. Never throws. */
+async function readRadarDataAsOf(): Promise<string | null> {
+  try {
+    const res = await fetch(`${RADAR_URL}${RADAR_URL.includes("?") ? "&" : "?"}_cb=${Date.now()}`, {
+      headers: { accept: "application/json" },
+    });
+    if (!res.ok) return null;
+    const body: any = await res.json();
+    const v = body?.header?.dataAsOf;
+    return typeof v === "string" && v.trim() ? v : null;
+  } catch {
+    return null;
+  }
+}
 
 // Row 46: the failing run also emails the owner (SOURCE_HEALTH_ALERT_EMAIL, else EARLY_ACCESS_NOTIFY_EMAIL) through the
 // existing Apps Script mail route. Exit codes are unchanged. Not configured = a notice, never a crash. This step
@@ -65,14 +87,27 @@ async function main() {
     nowIso
   );
   const successGaps = evaluateSuccessGaps(data ?? [], { maxGapHours: MAX_SUCCESS_GAP_HOURS }, nowIso);
+  // The radar is a separate failure: ingest can be perfectly healthy while the globe serves an old number.
+  const newestCompleted = (data ?? [])
+    .map((r: any) => (r?.status === "success" || r?.status === "warning" ? r?.finished_at : null))
+    .filter((v: any) => typeof v === "string")
+    .sort()
+    .pop();
+  const radarFreshness = evaluateRadarFreshness({
+    payloadDataAsOf: await readRadarDataAsOf(),
+    newestIngestFinishedAt: newestCompleted ?? null,
+    now: nowIso,
+    maxLagHours: MAX_RADAR_LAG_HOURS,
+  });
   // The record first: the verdict, its reason, the freshness judgement and the largest gap, in one machine-readable line.
-  console.log(JSON.stringify({ ...result, freshness, successGaps }));
+  console.log(JSON.stringify({ ...result, freshness, successGaps, radarFreshness }));
 
   const decision = decideSourceHealthGate({
     health: result,
     freshness,
     expectedSourceCount: EXPECTED_SOURCES.length,
     successGaps,
+    radarFreshness,
   });
   // A gap is not a failure. Cycles that ran out of time with no failed shard are reported as amber and the job
   // passes; a run of gaps that outlives staleAfterHours has already escalated to degraded, which exits 1 above.

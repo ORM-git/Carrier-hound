@@ -15,6 +15,7 @@
  *   0  healthy, or an amber "incomplete" verdict whose freshness was judged and is fine.
  */
 import type { SourceFreshnessResult, SourceHealthResult, SuccessGapResult } from "@/lib/observability/sourceHealth";
+import type { RadarFreshnessResult } from "@/lib/observability/radarFreshness";
 import type { SourceHealthAlertKind } from "@/lib/observability/sourceHealthEmail";
 
 export interface SourceHealthGateInput {
@@ -24,6 +25,8 @@ export interface SourceHealthGateInput {
   expectedSourceCount?: number;
   /** Largest completed-cycle gap in the window. Absent keeps the gate's previous behaviour exactly. */
   successGaps?: SuccessGapResult;
+  /** What the live radar payload is serving against the newest completed ingest. Absent keeps the previous behaviour. */
+  radarFreshness?: RadarFreshnessResult;
 }
 
 export interface SourceHealthGateDecision {
@@ -72,6 +75,14 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
   if (input.successGaps?.status === "exceeded") {
     const g = input.successGaps;
     const summary = `no ingest cycle completed for ${g.maxGapHours}h (${g.from} to ${g.to}), threshold ${g.thresholdHours}h`;
+    return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
+  }
+
+  // The globe is stale even though ingest is healthy: the refresh is not picking up what ingest finished. Read from the
+  // live payload, so a refresh run that completed and wrote nothing cannot hide here.
+  if (input.radarFreshness?.status === "behind") {
+    const r = input.radarFreshness;
+    const summary = `radar payload is ${r.lagHours}h behind the newest completed ingest (threshold ${r.thresholdHours}h): ${r.reason}`;
     return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
   }
 
