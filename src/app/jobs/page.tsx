@@ -480,6 +480,9 @@ function JobsPageInner() {
   // flag is set in the same batch as the filter updates, so the sync effect's first run after init sees both.
   const hasInitializedFromUrl = useRef(false);
   const [urlInitCommitted, setUrlInitCommitted] = useState(false);
+  // The URL this effect last asked the router to write. The sync below runs after EVERY render, so without this a
+  // slow router.replace would be asked for the same URL on each render until it lands.
+  const lastSyncedUrlRef = useRef("");
   const [isPaywallOpen, setIsPaywallOpen] = useState(false);
   const [jobTapUpgradeOpen, setJobTapUpgradeOpen] = useState(false);
   const [isRetryingUnlock, setIsRetryingUnlock] = useState(false);
@@ -704,33 +707,15 @@ function JobsPageInner() {
     const qs = current.toString();
     const newUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     const currentUrl = `${window.location.pathname}${window.location.search}`;
-    if (newUrl !== currentUrl) {
-      router.replace(newUrl, { scroll: false });
+    if (newUrl === currentUrl) {
+      lastSyncedUrlRef.current = newUrl;
+      return;
     }
-  }, [
-    urlInitCommitted,
-    activeTab,
-    debouncedSearch,
-    selectedCategory,
-    selectedLocation,
-    selectedLevel,
-    selectedJobType,
-    selectedDatePosted,
-    selectedExperience,
-    remoteOnly,
-    viewHiddenJobs,
-    effectiveViewHiddenJobs,
-    sortBy,
-    selectedWorkModel,
-    selectedSalaryMin,
-    selectedSourceType,
-    selectedCompany,
-    effectiveYearsKey,
-    yearsFilterReady,
-    selectedCountryCode,
-    selectedJob,
-    router,
-  ]);
+    // Already asked the router for this exact URL: wait for it to land rather than firing again on every render.
+    if (lastSyncedUrlRef.current === newUrl) return;
+    lastSyncedUrlRef.current = newUrl;
+    router.replace(newUrl, { scroll: false });
+  });
 
   // Focus trap, keyboard escape, inert background, and scroll locking for mobile filter sheet
   useEffect(() => {
