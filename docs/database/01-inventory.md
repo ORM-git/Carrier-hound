@@ -1,12 +1,10 @@
 # 01 Inventory: every object in the live database
 
-**Captured:** 2026-12-11T03:28:38Z (UTC) from the live database of project `szakevhxhwpeskidvtfs`, Postgres 17.6.
+**Captured:** 2026-12-12T04:23:51Z (UTC) from the live database of project `szakevhxhwpeskidvtfs`, Postgres 17.6.
 
 **This page describes production as it was at that moment.** A file in `supabase/migrations` is a claim about production, not evidence for it. If the two disagree, this page and the live catalog win, and the disagreement is logged in `04-drift.md`.
 
 Sizes are `pg_total_relation_size`. Row counts are exact `count(*)` results, not estimates, except where marked.
-
-**This is the public copy.** Exact row counts for the users, billing and AI tables are withheld, and the verbatim body of the `jobs_public` view is withheld, because this repository is public. Withheld means withheld, not zero: the counts and the view body exist in the private copy of this document. Everything else here is as captured.
 
 
 
@@ -19,11 +17,11 @@ The grouping is ours, for reading. The database has no such grouping.
 
 | relation | size | rows | cols | RLS | policies | what the database says it is |
 | --- | --- | --- | --- | --- | --- | --- |
-| `jobs` | 3.8 GB | 662,496 | 75 | on | 1 |  |
-| `job_descriptions` | 1.6 GB | 425,311 | 5 | on | 0 | Full job description text. |
-| `job_locations` | 141.0 MB | 668,608 | 8 | on | 0 |  |
-| `job_fetch_evidence` | 107.2 MB | 299,119 | 14 | on | 0 |  |
-| `companies` | 7.5 MB | 21,415 | 26 | on | 1 | Company directory and ATS board config. |
+| `jobs` | 4.0 GB | 700,234 | 75 | on | 1 |  |
+| `job_descriptions` | 1.6 GB | 457,219 | 5 | on | 0 | Full job description text. |
+| `job_locations` | 148.9 MB | 706,127 | 8 | on | 0 |  |
+| `job_fetch_evidence` | 123.2 MB | 332,092 | 14 | on | 0 |  |
+| `companies` | 9.4 MB | 30,470 | 26 | on | 1 | Company directory and ATS board config. |
 | `company_boards` | 272 KB | 500 | 12 | on | 0 | Company directory and ATS board config. |
 | `applications` | 80 KB | 11 | 17 | on | 4 |  |
 | `company_logo_rejected_hashes` | 48 KB | 2 | 9 | on | 0 |  |
@@ -43,8 +41,8 @@ The grouping is ours, for reading. The database has no such grouping.
 
 | relation | size | rows | cols | RLS | policies | what the database says it is |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ingest_runs` | 5.4 MB | 1,255 | 10 | on | 1 | Job-ingestion run state. |
-| `cron_run_logs` | 96 KB | 42 | 11 | on | 1 | Scheduled job outcomes. 90-day retention. |
+| `ingest_runs` | 5.9 MB | 1,276 | 10 | on | 1 | Job-ingestion run state. |
+| `cron_run_logs` | 104 KB | 46 | 11 | on | 1 | Scheduled job outcomes. 90-day retention. |
 | `raw_source_snapshots` | 40 KB | 0 | 13 | on | 0 | Row 25: immutable raw source payloads for parser/dedupe replay. Service role only. Proposed retention 30 days  |
 | `jobs_backfill_watermark` | 32 KB | 1 | 3 | OFF | 0 |  |
 | `schema_migrations` | 32 KB | 17 | 4 | on | 0 | Tracks applied database migrations with checksums and audit timestamps. |
@@ -55,52 +53,52 @@ The grouping is ours, for reading. The database has no such grouping.
 
 | relation | size | rows | cols | RLS | policies | what the database says it is |
 | --- | --- | --- | --- | --- | --- | --- |
-| `tailored_resumes` | 280 KB | withheld | 11 | on | 4 |  |
-| `daily_digests` | 224 KB | withheld | 8 | on | 3 |  |
-| `candidate_profiles` | 152 KB | withheld | 17 | on | 4 |  |
-| `subscriptions` | 144 KB | withheld | 16 | on | 2 |  |
-| `plan_usage_events` | 128 KB | withheld | 8 | on | 1 | Per-user and global AI usage accounting. User-linked but not identifying beyond the id. |
-| `payment_orders` | 112 KB | withheld | 18 | on | 1 |  |
-| `gmail_send_log` | 80 KB | withheld | 4 | on | 0 |  |
-| `user_preferences` | 80 KB | withheld | 31 | on | 4 |  |
-| `blocked_users` | 72 KB | withheld | 5 | on | 2 |  |
-| `deleted_account_tombstones` | 64 KB | withheld | 7 | on | 0 | PII-free account-deletion audit anchor (user id, SHA-256 email hash, purge deadline). 30-day undo window, then |
-| `early_access_emails` | 64 KB | withheld | 14 | on | 0 |  |
-| `onboarding_resume_profiles` | 64 KB | withheld | 7 | on | 1 | created-by:20261119_onboarding_resume_profiles |
-| `profiles` | 64 KB | withheld | 5 | on | 4 |  |
-| `ai_concurrency_leases` | 48 KB | withheld | 3 | on | 0 | Per-user and global AI usage accounting. User-linked but not identifying beyond the id. |
-| `ai_usage_quotas` | 48 KB | withheld | 8 | on | 1 | Per-user and global AI usage accounting. User-linked but not identifying beyond the id. |
-| `early_access_approved` | 48 KB | withheld | 6 | on | 1 |  |
-| `onboarding_resume_uploads` | 48 KB | withheld | 6 | on | 1 | created-by:20261118_onboarding_resume_uploads |
-| `pricing_offers` | 48 KB | withheld | 6 | on | 0 |  |
-| `promo_codes` | 48 KB | withheld | 9 | on | 0 |  |
-| `email_suppressions` | 40 KB | withheld | 5 | on | 0 |  |
-| `addon_packs` | 32 KB | withheld | 5 | on | 1 | Product catalog (names, prices, quotas). |
-| `inbound_replies` | 32 KB | withheld | 9 | on | 0 |  |
-| `outbox` | 32 KB | withheld | 13 | on | 0 |  |
-| `plans` | 32 KB | withheld | 10 | on | 1 | Product catalog (names, prices, quotas). |
-| `push_subscriptions` | 32 KB | withheld | 9 | on | 4 |  |
-| `resumes` | 32 KB | withheld | 10 | on | 1 |  |
-| `user_addon_credits` | 32 KB | withheld | 8 | on | 1 |  |
-| `webhook_events` | 32 KB | withheld | 4 | on | 0 | Provider webhook receipts (event ids, no payload PII). 90-day retention. |
-| `ai_global_budget_daily` | 24 KB | withheld | 4 | on | 0 | Per-user and global AI usage accounting. User-linked but not identifying beyond the id. |
-| `dunning_logs` | 24 KB | withheld | 12 | on | 1 |  |
-| `search_alert_dispatches` | 16 KB | withheld | 3 | on | 0 |  |
-| `search_alert_windows` | 8 KB | withheld | 3 | on | 0 |  |
+| `tailored_resumes` | 280 KB | 12 | 11 | on | 4 |  |
+| `daily_digests` | 240 KB | 79 | 8 | on | 3 |  |
+| `candidate_profiles` | 168 KB | 12 | 17 | on | 4 |  |
+| `subscriptions` | 144 KB | 18 | 16 | on | 2 |  |
+| `plan_usage_events` | 128 KB | 1 | 8 | on | 1 | Per-user and global AI usage accounting. User-linked but not identifying beyond the id. |
+| `payment_orders` | 112 KB | 29 | 18 | on | 1 |  |
+| `user_preferences` | 88 KB | 51 | 31 | on | 4 |  |
+| `gmail_send_log` | 80 KB | 3 | 4 | on | 0 |  |
+| `blocked_users` | 72 KB | 0 | 5 | on | 2 |  |
+| `deleted_account_tombstones` | 64 KB | 11 | 7 | on | 0 | PII-free account-deletion audit anchor (user id, SHA-256 email hash, purge deadline). 30-day undo window, then |
+| `early_access_emails` | 64 KB | 9 | 14 | on | 0 |  |
+| `onboarding_resume_profiles` | 64 KB | 13 | 7 | on | 1 | created-by:20261119_onboarding_resume_profiles |
+| `profiles` | 64 KB | 46 | 5 | on | 4 |  |
+| `ai_concurrency_leases` | 48 KB | 0 | 3 | on | 0 | Per-user and global AI usage accounting. User-linked but not identifying beyond the id. |
+| `ai_usage_quotas` | 48 KB | 8 | 8 | on | 1 | Per-user and global AI usage accounting. User-linked but not identifying beyond the id. |
+| `early_access_approved` | 48 KB | 2 | 6 | on | 1 |  |
+| `onboarding_resume_uploads` | 48 KB | 13 | 6 | on | 1 | created-by:20261118_onboarding_resume_uploads |
+| `pricing_offers` | 48 KB | 14 | 6 | on | 0 |  |
+| `promo_codes` | 48 KB | 6 | 9 | on | 0 |  |
+| `email_suppressions` | 40 KB | 0 | 5 | on | 0 |  |
+| `addon_packs` | 32 KB | 3 | 5 | on | 1 | Product catalog (names, prices, quotas). |
+| `inbound_replies` | 32 KB | 0 | 9 | on | 0 |  |
+| `outbox` | 32 KB | 0 | 13 | on | 0 |  |
+| `plans` | 32 KB | 3 | 10 | on | 1 | Product catalog (names, prices, quotas). |
+| `push_subscriptions` | 32 KB | 0 | 9 | on | 4 |  |
+| `resumes` | 32 KB | 0 | 10 | on | 1 |  |
+| `user_addon_credits` | 32 KB | 0 | 8 | on | 1 |  |
+| `webhook_events` | 32 KB | 3 | 4 | on | 0 | Provider webhook receipts (event ids, no payload PII). 90-day retention. |
+| `ai_global_budget_daily` | 24 KB | 9 | 4 | on | 0 | Per-user and global AI usage accounting. User-linked but not identifying beyond the id. |
+| `dunning_logs` | 24 KB | 0 | 12 | on | 1 |  |
+| `search_alert_dispatches` | 16 KB | 0 | 3 | on | 0 |  |
+| `search_alert_windows` | 8 KB | 0 | 3 | on | 0 |  |
 
 ### Telemetry and operations
 
 | relation | size | rows | cols | RLS | policies | what the database says it is |
 | --- | --- | --- | --- | --- | --- | --- |
-| `web_vitals` | 9.3 MB | 35,610 | 7 | on | 0 | Anonymous performance telemetry (no identifiers by design). |
-| `page_views` | 4.9 MB | 12,865 | 8 | on | 1 |  |
-| `user_events` | 4.3 MB | 3,366 | 8 | on | 0 |  |
-| `rate_limits` | 1.1 MB | 4,345 | 4 | on | 0 | Rate-limit buckets keyed by route/ip hash. |
-| `funnel_events` | 328 KB | 481 | 8 | on | 0 | Signup->onboard->apply funnel events, inserted by /api/track (eventType=funnel). Service-role only. NOTE: add  |
-| `row_change_history` | 272 KB | 417 | 9 | on | 0 |  |
-| `admin_audit_log` | 120 KB | 123 | 8 | on | 0 | Append-only administrative audit log. Updates and deletes are prohibited by trigger tr_prevent_admin_audit_log |
+| `web_vitals` | 10.4 MB | 42,118 | 7 | on | 0 | Anonymous performance telemetry (no identifiers by design). |
+| `user_events` | 5.8 MB | 4,336 | 8 | on | 0 |  |
+| `page_views` | 5.4 MB | 15,421 | 8 | on | 1 |  |
+| `rate_limits` | 1.2 MB | 4,883 | 4 | on | 0 | Rate-limit buckets keyed by route/ip hash. |
+| `funnel_events` | 336 KB | 513 | 8 | on | 0 | Signup->onboard->apply funnel events, inserted by /api/track (eventType=funnel). Service-role only. NOTE: add  |
+| `row_change_history` | 304 KB | 453 | 9 | on | 0 |  |
+| `admin_audit_log` | 120 KB | 130 | 8 | on | 0 | Append-only administrative audit log. Updates and deletes are prohibited by trigger tr_prevent_admin_audit_log |
 | `failed_events` | 64 KB | 10 | 10 | on | 0 | Webhook/event replay queue. Replayed/dead rows purged after 90 days. |
-| `matview_refresh_log` | 48 KB | 46 | 4 | on | 0 | Materialized-view refresh telemetry (when, duration). Service-role only |
+| `matview_refresh_log` | 48 KB | 47 | 4 | on | 0 | Materialized-view refresh telemetry (when, duration). Service-role only |
 | `radar_aggregate_cache` | 48 KB | 1 | 5 | on | 0 | Single-row cache of the /api/radar aggregate. Service role only. Payload capped at 256 KB. The API rebuilds a  |
 | `skill_suggestions` | 48 KB | 81 | 4 | on | 1 |  |
 | `error_events` | 24 KB | 0 | 7 | on | 0 |  |
@@ -111,6 +109,7 @@ The grouping is ours, for reading. The database has no such grouping.
 
 | relation | size | rows | cols | RLS | policies | what the database says it is |
 | --- | --- | --- | --- | --- | --- | --- |
+| `radar_snapshot` | 48 KB | 1 | 6 | on | 0 | Single-row Radar aggregate snapshot (id = 1). Written at the end of an ingest run by scripts/refresh-radar-cac |
 | `jobs_country_name_map` | 16 KB | 54 | 2 | OFF | 0 |  |
 | `worldwide_company_counts` (matview) | - | - | 4 | OFF | 0 | matview |
 | `jobs_duplicate_roles` (view) | - | - | 4 | OFF | 0 | view |
@@ -163,7 +162,65 @@ SELECT jobs_role_key(company, title, location) AS role_key,
 
 ### `public.jobs_public`
 
-Body withheld from the public copy. It is the paywalled read surface: it filters `is_active = true` and masks salary, location and currency behind a viewer CTE that reads `subscriptions` for the caller's paid state. The verbatim definition is in the private copy of this document, and `select pg_get_viewdef('public.jobs_public'::regclass, true)` prints it from any session with catalog access.
+```sql
+SELECT jobs.id,
+    jobs.title,
+        CASE
+            WHEN viewer.is_paid THEN jobs.location
+            ELSE ''::text
+        END AS location,
+    jobs.remote,
+    jobs.remote_scope,
+    jobs.remote_eligibility,
+    jobs.job_type,
+    jobs.category,
+    jobs.country,
+    jobs.country_code,
+    jobs.seniority,
+    jobs.verified,
+    jobs.source_type,
+    jobs.first_seen_at,
+    jobs.last_seen_at,
+    jobs.discovered_at,
+    jobs.posted_at,
+    jobs.created_at,
+    jobs.status,
+    jobs.is_active,
+    'Verified Employer'::text AS company,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_text
+            ELSE NULL::text
+        END AS salary_text,
+    NULL::text AS description,
+    NULL::text AS apply_url,
+    '{}'::text[] AS skills,
+    jobs.role_category,
+    COALESCE(jobs.top_keywords, '{}'::text[]) AS top_keywords,
+    COALESCE(jobs.is_remote, jobs.remote, false) AS is_remote,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_min
+            ELSE NULL::numeric
+        END AS salary_min,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_max
+            ELSE NULL::numeric
+        END AS salary_max,
+        CASE
+            WHEN viewer.is_paid THEN jobs.currency
+            ELSE NULL::text
+        END AS currency,
+        CASE
+            WHEN viewer.is_paid THEN jobs.salary_period
+            ELSE NULL::text
+        END AS salary_period
+   FROM (jobs
+     CROSS JOIN LATERAL ( SELECT ((COALESCE(( SELECT auth.role() AS role), ''::text) = 'service_role'::text) OR COALESCE(( SELECT (((s.status = 'in_grace_period'::text) AND (s.grace_period_end > now())) OR ((s.status = ANY (ARRAY['active'::text, 'trialing'::text])) AND ((s.current_period_end IS NULL) OR (s.current_period_end > now()))))
+                   FROM subscriptions s
+                  WHERE (s.user_id = ( SELECT auth.uid() AS uid))
+                  ORDER BY s.created_at DESC
+                 LIMIT 1), false)) AS is_paid) viewer)
+  WHERE (jobs.is_active = true);
+```
 
 
 ### `public.worldwide_company_counts`

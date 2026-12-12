@@ -1,12 +1,10 @@
 # CareerMonke database: what exists, what uses it, what nothing uses
 
-**Captured:** 2026-12-11T03:28:38Z (UTC) from the live database of project `szakevhxhwpeskidvtfs`, Postgres 17.6.
+**Captured:** 2026-12-12T04:23:51Z (UTC) from the live database of project `szakevhxhwpeskidvtfs`, Postgres 17.6.
 
 **This page describes production as it was at that moment.** A file in `supabase/migrations` is a claim about production, not evidence for it. If the two disagree, this page and the live catalog win, and the disagreement is logged in `04-drift.md`.
 
 Written for the owner. Every number on these pages came from a query run against the live database at the timestamp above; the query text is in `scripts/db-doc/queries/`.
-
-**This is the public copy.** Exact row counts for the users, billing and AI tables are withheld, and the verbatim body of the `jobs_public` view is withheld, because this repository is public. Withheld means withheld, not zero: the counts and the view body exist in the private copy of this document. Everything else here is as captured.
 
 
 ## The rule this document exists to enforce
@@ -19,7 +17,7 @@ the database. All three were wrong:
 2. "`jobs_public` filters `is_active OR status`." The live view filters `is_active = true` only and masks salary,
    location and currency behind a paid-viewer CTE that reads `subscriptions`. The migration in the repo says
    something different in three separate places.
-3. "Three columns of a probe describe the read path." The table under those columns is 3.8 GB and 662,496 rows.
+3. "Three columns of a probe describe the read path." The table under those columns is 4.0 GB and 700,234 rows.
 
 So: **read this document before reading the code, and read the code before trusting a migration file.** Anything
 in `supabase/migrations` is a description of what someone intended to run. It is not what is running.
@@ -39,10 +37,10 @@ in `supabase/migrations` is a description of what someone intended to run. It is
 
 ## The numbers at capture time
 
-- 89 tables, 3 views, 1 materialized view in schema `public`
-- 227 indexes in `public`, 96 of them never scanned since the statistics counter was reset
-- 75 functions, 34 triggers, 56 row-level security policies
-- largest object: `jobs`, 3.8 GB and 662,496 rows
+- 90 tables, 3 views, 1 materialized view in schema `public`
+- 229 indexes in `public`, 93 of them never scanned since the statistics counter was reset
+- 76 functions, 34 triggers, 56 row-level security policies
+- largest object: `jobs`, 4.0 GB and 700,234 rows
 
 ## How to tell how stale this is
 

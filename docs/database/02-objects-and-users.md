@@ -1,10 +1,8 @@
 # 02 Objects and their users
 
-**Captured:** 2026-12-11T03:28:38Z (UTC) from the live database of project `szakevhxhwpeskidvtfs`, Postgres 17.6.
+**Captured:** 2026-12-12T04:23:51Z (UTC) from the live database of project `szakevhxhwpeskidvtfs`, Postgres 17.6.
 
 **This page describes production as it was at that moment.** A file in `supabase/migrations` is a claim about production, not evidence for it. If the two disagree, this page and the live catalog win, and the disagreement is logged in `04-drift.md`.
-
-**This is the public copy.** Exact row counts for the users, billing and AI tables are withheld, and the verbatim body of the `jobs_public` view is withheld, because this repository is public. Withheld means withheld, not zero: the counts and the view body exist in the private copy of this document. Everything else here is as captured.
 
 
 
@@ -38,115 +36,116 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 
 ## Headline
 
-- **14 relations and 2 functions are used by nothing at all**: no production reference, no
-  test reference, no view, function body, policy or cron job. 2.0 MB of table
+- **15 relations and 3 functions are used by nothing at all**: no production reference, no
+  test reference, no view, function body, policy or cron job. 2.1 MB of table
   space, all of it backups and one-off repair snapshots except `jobs_feed_public`.
-- **96 of 227 indexes have not been scanned once** since the statistics reset on
-  2026-12-08 10:02:34.156692+00, 14.3 MB of index space.
-- **49 relations are read by code and also used inside the
+- **93 of 229 indexes have not been scanned once** since the statistics reset on
+  2026-12-08 10:02:34.156692+00, 14.6 MB of index space.
+- **50 relations are read by code and also used inside the
   database**, which is where a schema change is most likely to break something quietly.
 
-## 2.1 Relations (89 tables, 4 views)
+## 2.1 Relations (90 tables, 4 views)
 
 | relation | kind | size | rows | code | in-database use | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `jobs` | table | 3.8 GB | 662,496 | 5841 refs / 2699 mentions | function analyze_after_ingest, function archive_expired_jobs | code: 5841 refs in 387 production files |
-| `job_descriptions` | table | 1.6 GB | 425,311 | 65 refs / 25 mentions | function analyze_after_ingest, function archive_expired_jobs | code: 65 refs in 11 production files |
-| `job_locations` | table | 141.0 MB | 668,608 | 7 refs / 4 mentions | - | code: 7 refs in 3 production files |
-| `job_fetch_evidence` | table | 107.2 MB | 299,119 | 28 refs / 5 mentions | function record_job_fetch_evidence, function record_job_seen_batch | code: 28 refs in 9 production files |
-| `web_vitals` | table | 9.3 MB | 35,610 | 28 refs / 2 mentions | - | code: 28 refs in 4 production files |
-| `companies` | table | 7.5 MB | 21,415 | 665 refs / 427 mentions | function analyze_after_ingest, function claim_company_logo_batch | code: 665 refs in 87 production files |
-| `ingest_runs` | table | 5.4 MB | 1,255 | 49 refs / 15 mentions | - | code: 49 refs in 14 production files |
-| `page_views` | table | 4.9 MB | 12,865 | 70 refs / 30 mentions | function purge_operational_logs, function purge_soft_deleted_account_data | code: 70 refs in 7 production files |
-| `user_events` | table | 4.3 MB | 3,366 | 8 refs / 1 mentions | - | code: 8 refs in 4 production files |
-| `rate_limits` | table | 1.1 MB | 4,345 | 4 refs / 4 mentions | function check_rate_limit, function cleanup_expired_rate_limits | code: 4 refs in 3 production files |
+| `jobs` | table | 4.0 GB | 700,234 | 6133 refs / 2774 mentions | function archive_expired_jobs, function claim_company_logo_batch | code: 6133 refs in 399 production files |
+| `job_descriptions` | table | 1.6 GB | 457,219 | 66 refs / 24 mentions | function analyze_after_ingest, function archive_expired_jobs | code: 66 refs in 11 production files |
+| `job_locations` | table | 148.9 MB | 706,127 | 6 refs / 3 mentions | - | code: 6 refs in 3 production files |
+| `job_fetch_evidence` | table | 123.2 MB | 332,092 | 28 refs / 5 mentions | function record_job_fetch_evidence, function record_job_seen_batch | code: 28 refs in 9 production files |
+| `web_vitals` | table | 10.4 MB | 42,118 | 28 refs / 2 mentions | - | code: 28 refs in 4 production files |
+| `companies` | table | 9.4 MB | 30,470 | 669 refs / 439 mentions | function analyze_after_ingest, function claim_company_logo_batch | code: 669 refs in 89 production files |
+| `ingest_runs` | table | 5.9 MB | 1,276 | 76 refs / 21 mentions | - | code: 76 refs in 18 production files |
+| `user_events` | table | 5.8 MB | 4,336 | 8 refs / 1 mentions | - | code: 8 refs in 4 production files |
+| `page_views` | table | 5.4 MB | 15,421 | 70 refs / 30 mentions | function purge_operational_logs, function purge_soft_deleted_account_data | code: 70 refs in 7 production files |
+| `rate_limits` | table | 1.2 MB | 4,883 | 4 refs / 4 mentions | function check_rate_limit, function cleanup_expired_rate_limits | code: 4 refs in 3 production files |
 | `jobs_seniority_backup_20261013` | table | 1.1 MB | 17,426 | 0 refs / 0 mentions | - | NOTHING USES IT |
 | `_backfill_backup_20261020` | table | 448 KB | 5,781 | 0 refs / 0 mentions | - | NOTHING USES IT |
-| `funnel_events` | table | 328 KB | 481 | 19 refs / 17 mentions | function purge_operational_logs | code: 19 refs in 4 production files |
+| `funnel_events` | table | 336 KB | 513 | 19 refs / 17 mentions | function purge_operational_logs | code: 19 refs in 4 production files |
 | `recovery_642_restore48_20261116` | table | 304 KB | 48 | 4 refs / 0 mentions | - | code: tests only (4 refs) |
-| `tailored_resumes` | table | 280 KB | withheld | 28 refs / 2 mentions | function purge_soft_deleted_account_data | code: 28 refs in 6 production files |
-| `company_boards` | table | 272 KB | 500 | 28 refs / 16 mentions | - | code: 28 refs in 6 production files |
-| `row_change_history` | table | 272 KB | 417 | 1 refs / 2 mentions | function log_row_change, function purge_row_change_history | code: 1 ref in 1 production file |
-| `daily_digests` | table | 224 KB | withheld | 18 refs / 1 mentions | function purge_soft_deleted_account_data | code: 18 refs in 7 production files |
-| `candidate_profiles` | table | 152 KB | withheld | 65 refs / 17 mentions | function purge_soft_deleted_account_data | code: 65 refs in 11 production files |
-| `subscriptions` | table | 144 KB | withheld | 292 refs / 128 mentions | function fulfil_payment_order, function fulfil_subscription_renewal | code: 292 refs in 39 production files |
-| `plan_usage_events` | table | 128 KB | withheld | 11 refs / 3 mentions | function consume_addon_set, function consume_plan_set | code: 11 refs in 5 production files |
+| `row_change_history` | table | 304 KB | 453 | 1 refs / 2 mentions | function log_row_change, function purge_row_change_history | code: 1 ref in 1 production file |
+| `tailored_resumes` | table | 280 KB | 12 | 28 refs / 2 mentions | function purge_soft_deleted_account_data | code: 28 refs in 6 production files |
+| `company_boards` | table | 272 KB | 500 | 30 refs / 14 mentions | - | code: 30 refs in 6 production files |
+| `daily_digests` | table | 240 KB | 79 | 18 refs / 1 mentions | function purge_soft_deleted_account_data | code: 18 refs in 7 production files |
+| `candidate_profiles` | table | 168 KB | 12 | 71 refs / 19 mentions | function purge_soft_deleted_account_data | code: 71 refs in 12 production files |
+| `subscriptions` | table | 144 KB | 18 | 291 refs / 130 mentions | function fulfil_payment_order, function fulfil_subscription_renewal | code: 291 refs in 38 production files |
+| `plan_usage_events` | table | 128 KB | 1 | 11 refs / 3 mentions | function consume_addon_set, function consume_plan_set | code: 11 refs in 5 production files |
 | `salary_backfill_20261210_undo` | table | 128 KB | 1,374 | 0 refs / 0 mentions | - | NOTHING USES IT |
-| `admin_audit_log` | table | 120 KB | 123 | 11 refs / 11 mentions | function prevent_admin_audit_log_mutation, function purge_operational_logs | code: 11 refs in 3 production files |
+| `admin_audit_log` | table | 120 KB | 130 | 11 refs / 11 mentions | function prevent_admin_audit_log_mutation, function purge_operational_logs | code: 11 refs in 3 production files |
 | `jobs_country_backfill_20261202` | table | 112 KB | 691 | 0 refs / 0 mentions | - | NOTHING USES IT |
-| `payment_orders` | table | 112 KB | withheld | 159 refs / 37 mentions | function fulfil_payment_order, function fulfil_subscription_renewal | code: 159 refs in 24 production files |
-| `cron_run_logs` | table | 96 KB | 42 | 27 refs / 3 mentions | function db_health_snapshot, function purge_operational_logs | code: 27 refs in 4 production files |
+| `payment_orders` | table | 112 KB | 29 | 166 refs / 38 mentions | function fulfil_payment_order, function fulfil_subscription_renewal | code: 166 refs in 26 production files |
+| `cron_run_logs` | table | 104 KB | 46 | 27 refs / 3 mentions | function db_health_snapshot, function purge_operational_logs | code: 27 refs in 4 production files |
+| `user_preferences` | table | 88 KB | 51 | 174 refs / 71 mentions | function purge_soft_deleted_account_data | code: 174 refs in 17 production files |
 | `worldwide_company_counts` | matview | 80 KB | 12 | 17 refs / 12 mentions | function refresh_worldwide_company_counts | code: 17 refs in 1 production file |
 | `applications` | table | 80 KB | 11 | 120 refs / 36 mentions | function purge_soft_deleted_account_data | code: 120 refs in 31 production files |
-| `gmail_send_log` | table | 80 KB | withheld | 26 refs / 11 mentions | function purge_operational_logs | code: 26 refs in 2 production files |
-| `user_preferences` | table | 80 KB | withheld | 167 refs / 72 mentions | function purge_soft_deleted_account_data | code: 167 refs in 17 production files |
-| `blocked_users` | table | 72 KB | withheld | 56 refs / 17 mentions | function fulfil_subscription_renewal, function handle_subscription_lifecycle_event | code: 56 refs in 8 production files |
+| `gmail_send_log` | table | 80 KB | 3 | 26 refs / 11 mentions | function purge_operational_logs | code: 26 refs in 2 production files |
+| `blocked_users` | table | 72 KB | 0 | 56 refs / 17 mentions | function fulfil_subscription_renewal, function handle_subscription_lifecycle_event | code: 56 refs in 8 production files |
 | `jobs_country_backfill2_20261202` | table | 72 KB | 319 | 0 refs / 0 mentions | - | NOTHING USES IT |
-| `deleted_account_tombstones` | table | 64 KB | withheld | 56 refs / 4 mentions | function purge_soft_deleted_account_data | code: 56 refs in 6 production files |
-| `early_access_emails` | table | 64 KB | withheld | 37 refs / 14 mentions | function purge_soft_deleted_account_data | code: 37 refs in 7 production files |
+| `deleted_account_tombstones` | table | 64 KB | 11 | 56 refs / 4 mentions | function purge_soft_deleted_account_data | code: 56 refs in 6 production files |
+| `early_access_emails` | table | 64 KB | 9 | 37 refs / 14 mentions | function purge_soft_deleted_account_data | code: 37 refs in 7 production files |
 | `failed_events` | table | 64 KB | 10 | 41 refs / 43 mentions | function purge_operational_logs | code: 41 refs in 6 production files |
-| `onboarding_resume_profiles` | table | 64 KB | withheld | 34 refs / 15 mentions | function save_onboarding_resume_profile | code: 34 refs in 3 production files |
-| `profiles` | table | 64 KB | withheld | 105 refs / 95 mentions | - | code: 105 refs in 10 production files |
+| `onboarding_resume_profiles` | table | 64 KB | 13 | 37 refs / 12 mentions | function save_onboarding_resume_profile | code: 37 refs in 3 production files |
+| `profiles` | table | 64 KB | 46 | 105 refs / 95 mentions | - | code: 105 refs in 10 production files |
 | `repair_645_backfill_progress` | table | 64 KB | 2 | 6 refs / 1 mentions | - | code: tests only (6 refs) |
-| `ai_concurrency_leases` | table | 48 KB | withheld | 9 refs / 0 mentions | function ai_concurrency_acquire, function ai_concurrency_release | code: 9 refs in 1 production file |
-| `ai_usage_quotas` | table | 48 KB | withheld | 34 refs / 4 mentions | function purge_soft_deleted_account_data | code: 34 refs in 6 production files |
+| `ai_concurrency_leases` | table | 48 KB | 0 | 9 refs / 0 mentions | function ai_concurrency_acquire, function ai_concurrency_release | code: 9 refs in 1 production file |
+| `ai_usage_quotas` | table | 48 KB | 8 | 34 refs / 4 mentions | function purge_soft_deleted_account_data | code: 34 refs in 6 production files |
 | `company_logo_rejected_hashes` | table | 48 KB | 2 | 8 refs / 1 mentions | function company_logo_hash_rejected, function set_company_logo_hash_rejection | code: 8 refs in 3 production files |
 | `company_logo_reviews` | table | 48 KB | 2 | 12 refs / 2 mentions | function company_logo_blocked, function company_logo_coverage | code: 12 refs in 2 production files |
-| `early_access_approved` | table | 48 KB | withheld | 20 refs / 8 mentions | - | code: 20 refs in 4 production files |
-| `matview_refresh_log` | table | 48 KB | 46 | 4 refs / 4 mentions | function refresh_worldwide_company_counts | code: 4 refs in 1 production file |
-| `onboarding_resume_uploads` | table | 48 KB | withheld | 35 refs / 9 mentions | function list_onboarding_resume_orphans, function save_onboarding_resume_profile | code: 35 refs in 5 production files |
-| `pricing_offers` | table | 48 KB | withheld | 1 refs / 0 mentions | function get_pricing_offer, function issue_pricing_offer | code: 1 ref in 1 production file |
-| `promo_codes` | table | 48 KB | withheld | 10 refs / 1 mentions | - | code: 10 refs in 3 production files |
+| `early_access_approved` | table | 48 KB | 2 | 20 refs / 8 mentions | - | code: 20 refs in 4 production files |
+| `matview_refresh_log` | table | 48 KB | 47 | 4 refs / 4 mentions | function refresh_worldwide_company_counts | code: 4 refs in 1 production file |
+| `onboarding_resume_uploads` | table | 48 KB | 13 | 39 refs / 5 mentions | function list_onboarding_resume_orphans, function save_onboarding_resume_profile | code: 39 refs in 5 production files |
+| `pricing_offers` | table | 48 KB | 14 | 1 refs / 0 mentions | function get_pricing_offer, function issue_pricing_offer | code: 1 ref in 1 production file |
+| `promo_codes` | table | 48 KB | 6 | 10 refs / 1 mentions | - | code: 10 refs in 3 production files |
 | `radar_aggregate_cache` | table | 48 KB | 1 | 4 refs / 3 mentions | - | code: 4 refs in 2 production files |
+| `radar_snapshot` | table | 48 KB | 1 | 0 refs / 0 mentions | - | NOTHING USES IT |
 | `skill_suggestions` | table | 48 KB | 81 | 5 refs / 1 mentions | function refresh_skill_suggestions | code: 5 refs in 2 production files |
-| `email_suppressions` | table | 40 KB | withheld | 26 refs / 13 mentions | - | code: 26 refs in 3 production files |
+| `email_suppressions` | table | 40 KB | 0 | 26 refs / 13 mentions | - | code: 26 refs in 3 production files |
 | `raw_source_snapshots` | table | 40 KB | 0 | 18 refs / 2 mentions | function purge_raw_source_snapshots, function raw_source_snapshots_immutable | code: 18 refs in 1 production file |
-| `addon_packs` | table | 32 KB | withheld | 8 refs / 2 mentions | function fulfil_payment_order | code: 8 refs in 1 production file |
+| `addon_packs` | table | 32 KB | 3 | 8 refs / 2 mentions | function fulfil_payment_order | code: 8 refs in 1 production file |
 | `canonical_dedupe_hash_backfill_progress` | table | 32 KB | 1 | 2 refs / 0 mentions | - | code: tests only (2 refs) |
-| `company_profile_leadership` | table | 32 KB | 0 | 23 refs / 13 mentions | function record_company_profile_leadership_observation | code: 23 refs in 6 production files |
-| `company_profile_news` | table | 32 KB | 0 | 23 refs / 12 mentions | function record_company_profile_news_observation | code: 23 refs in 6 production files |
+| `company_profile_leadership` | table | 32 KB | 0 | 24 refs / 13 mentions | function record_company_profile_leadership_observation | code: 24 refs in 6 production files |
+| `company_profile_news` | table | 32 KB | 0 | 24 refs / 12 mentions | function record_company_profile_news_observation | code: 24 refs in 6 production files |
 | `country_name_map_20261202` | table | 32 KB | 88 | 0 refs / 0 mentions | - | NOTHING USES IT |
-| `inbound_replies` | table | 32 KB | withheld | 11 refs / 4 mentions | - | code: 11 refs in 3 production files |
+| `inbound_replies` | table | 32 KB | 0 | 11 refs / 4 mentions | - | code: 11 refs in 3 production files |
 | `job_lifecycle_events` | table | 32 KB | 0 | 1 refs / 6 mentions | function job_lifecycle_events_no_modify, function record_job_lifecycle_event | code: 1 ref in 1 production file |
 | `job_source_snapshots` | table | 32 KB | 0 | 1 refs / 0 mentions | - | code: 1 ref in 1 production file |
 | `jobs_backfill_watermark` | table | 32 KB | 1 | 1 refs / 0 mentions | - | code: 1 ref in 1 production file |
 | `jobs_country_backfill_snapshot` | table | 32 KB | 117 | 0 refs / 0 mentions | - | NOTHING USES IT |
 | `jobs_country_fix_iso3_20261202` | table | 32 KB | 15 | 0 refs / 0 mentions | - | NOTHING USES IT |
-| `outbox` | table | 32 KB | withheld | 22 refs / 12 mentions | function outbox_ack, function outbox_claim_batch | code: 22 refs in 6 production files |
-| `plans` | table | 32 KB | withheld | 175 refs / 96 mentions | function fulfil_payment_order, function fulfil_subscription_renewal | code: 175 refs in 23 production files |
-| `push_subscriptions` | table | 32 KB | withheld | 2 refs / 0 mentions | - | code: 2 refs in 1 production file |
+| `outbox` | table | 32 KB | 0 | 22 refs / 12 mentions | function outbox_ack, function outbox_claim_batch | code: 22 refs in 6 production files |
+| `plans` | table | 32 KB | 3 | 176 refs / 102 mentions | function fulfil_payment_order, function fulfil_subscription_renewal | code: 176 refs in 23 production files |
+| `push_subscriptions` | table | 32 KB | 0 | 2 refs / 0 mentions | - | code: 2 refs in 1 production file |
 | `r21b_eur_period_repair_backup` | table | 32 KB | 37 | 0 refs / 0 mentions | - | NOTHING USES IT |
-| `resumes` | table | 32 KB | withheld | 139 refs / 37 mentions | function list_onboarding_resume_orphans, function purge_soft_deleted_account_data | code: 139 refs in 16 production files |
+| `resumes` | table | 32 KB | 0 | 139 refs / 38 mentions | function list_onboarding_resume_orphans, function purge_soft_deleted_account_data | code: 139 refs in 16 production files |
 | `schema_migrations` | table | 32 KB | 17 | 15 refs / 9 mentions | - | code: 15 refs in 2 production files |
-| `user_addon_credits` | table | 32 KB | withheld | 29 refs / 9 mentions | function consume_addon_set, function fulfil_payment_order | code: 29 refs in 7 production files |
-| `webhook_events` | table | 32 KB | withheld | 78 refs / 16 mentions | function purge_operational_logs | code: 78 refs in 4 production files |
-| `ai_global_budget_daily` | table | 24 KB | withheld | 3 refs / 0 mentions | function ai_global_budget_reserve, function ai_global_budget_settle | code: 3 refs in 1 production file |
+| `user_addon_credits` | table | 32 KB | 0 | 29 refs / 9 mentions | function consume_addon_set, function fulfil_payment_order | code: 29 refs in 7 production files |
+| `webhook_events` | table | 32 KB | 3 | 78 refs / 16 mentions | function purge_operational_logs | code: 78 refs in 4 production files |
+| `ai_global_budget_daily` | table | 24 KB | 9 | 3 refs / 0 mentions | function ai_global_budget_reserve, function ai_global_budget_settle | code: 3 refs in 1 production file |
 | `country_iso3_map_20261202` | table | 24 KB | 75 | 0 refs / 0 mentions | - | NOTHING USES IT |
-| `dunning_logs` | table | 24 KB | withheld | 4 refs / 7 mentions | - | code: 4 refs in 4 production files |
-| `error_events` | table | 24 KB | 0 | 10 refs / 6 mentions | - | code: 10 refs in 5 production files |
+| `dunning_logs` | table | 24 KB | 0 | 4 refs / 7 mentions | - | code: 4 refs in 4 production files |
+| `error_events` | table | 24 KB | 0 | 11 refs / 6 mentions | function analyze_after_ingest | code: 11 refs in 6 production files |
 | `jobs_archive` | table | 24 KB | 0 | 11 refs / 5 mentions | function archive_expired_jobs | code: 11 refs in 2 production files |
-| `saved_jobs` | table | 24 KB | 0 | 52 refs / 17 mentions | function purge_soft_deleted_account_data | code: 52 refs in 4 production files |
-| `admin_flag_overrides` | table | 16 KB | 0 | 10 refs / 5 mentions | - | code: 10 refs in 4 production files |
+| `saved_jobs` | table | 24 KB | 0 | 58 refs / 19 mentions | function purge_soft_deleted_account_data | code: 58 refs in 4 production files |
+| `admin_flag_overrides` | table | 16 KB | 0 | 11 refs / 4 mentions | - | code: 11 refs in 5 production files |
 | `admin_runtime_controls` | table | 16 KB | 0 | 6 refs / 1 mentions | - | code: 6 refs in 3 production files |
 | `company_logo_runs` | table | 16 KB | 0 | 6 refs / 0 mentions | - | code: 6 refs in 2 production files |
-| `company_profile_facts` | table | 16 KB | 0 | 39 refs / 22 mentions | function company_profile_fact_allowlists | code: 39 refs in 6 production files |
-| `company_profile_refresh_state` | table | 16 KB | 0 | 24 refs / 8 mentions | - | code: 24 refs in 6 production files |
+| `company_profile_facts` | table | 16 KB | 0 | 40 refs / 22 mentions | function company_profile_fact_allowlists | code: 40 refs in 6 production files |
+| `company_profile_refresh_state` | table | 16 KB | 0 | 25 refs / 8 mentions | - | code: 25 refs in 6 production files |
 | `job_seen_set_summaries` | table | 16 KB | 0 | 11 refs / 0 mentions | function record_job_seen_set_summary | code: 11 refs in 5 production files |
 | `jobs_country_name_map` | table | 16 KB | 54 | 0 refs / 0 mentions | - | NOTHING USES IT |
 | `jobs_seniority_backup_20261014b` | table | 16 KB | 18 | 0 refs / 0 mentions | - | NOTHING USES IT |
 | `r21_eur_monthly_repair_backup` | table | 16 KB | 0 | 0 refs / 0 mentions | - | NOTHING USES IT |
-| `search_alert_dispatches` | table | 16 KB | withheld | 5 refs / 5 mentions | - | code: 5 refs in 2 production files |
-| `source_controls` | table | 16 KB | 0 | 9 refs / 2 mentions | - | code: 9 refs in 3 production files |
+| `search_alert_dispatches` | table | 16 KB | 0 | 5 refs / 5 mentions | - | code: 5 refs in 2 production files |
+| `source_controls` | table | 16 KB | 0 | 10 refs / 1 mentions | - | code: 10 refs in 4 production files |
 | `source_fetch_state` | table | 16 KB | 0 | 3 refs / 1 mentions | - | code: 3 refs in 2 production files |
 | `subscriptions_pro_grant_backup` | table | 16 KB | 0 | 0 refs / 0 mentions | - | NOTHING USES IT |
-| `search_alert_windows` | table | 8 KB | withheld | 3 refs / 0 mentions | function claim_search_alert_window, function release_search_alert_window | code: 3 refs in 1 production file |
+| `search_alert_windows` | table | 8 KB | 0 | 3 refs / 0 mentions | function claim_search_alert_window, function release_search_alert_window | code: 3 refs in 1 production file |
 | `jobs_duplicate_roles` | view | 0 B | n/a | 0 refs / 4 mentions | - | name only: 4 mentions in 1 file |
 | `jobs_feed_public` | view | 0 B | n/a | 2 refs / 0 mentions | - | code: 2 refs in 1 production file |
-| `jobs_public` | view | 0 B | n/a | 206 refs / 98 mentions | - | code: 206 refs in 28 production files |
+| `jobs_public` | view | 0 B | n/a | 218 refs / 107 mentions | - | code: 218 refs in 27 production files |
 
 ## 2.2 What nothing uses
 
-15 relations have no code reference and no in-database use.
+16 relations have no code reference and no in-database use.
 
 | relation | kind | size | rows | what it looks like |
 | --- | --- | --- | --- | --- |
@@ -155,6 +154,7 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | `salary_backfill_20261210_undo` | table | 128 KB | 1,374 | backup or one-off repair snapshot |
 | `jobs_country_backfill_20261202` | table | 112 KB | 691 | backup or one-off repair snapshot |
 | `jobs_country_backfill2_20261202` | table | 72 KB | 319 | backup or one-off repair snapshot |
+| `radar_snapshot` | table | 48 KB | 1 | unused |
 | `country_name_map_20261202` | table | 32 KB | 88 | backup or one-off repair snapshot |
 | `jobs_country_backfill_snapshot` | table | 32 KB | 117 | backup or one-off repair snapshot |
 | `jobs_country_fix_iso3_20261202` | table | 32 KB | 15 | backup or one-off repair snapshot |
@@ -168,154 +168,155 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 
 ## 2.3 Indexes
 
-227 indexes in `public`. Scan counts run from the statistics reset at 2026-12-08 10:02:34.156692+00.
+229 indexes in `public`. Scan counts run from the statistics reset at 2026-12-08 10:02:34.156692+00.
 
 
-### `jobs` (40 indexes, 1.7 GB total)
+### `jobs` (41 indexes, 1.8 GB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `jobs_feed_covering_idx` | 197.2 MB | 985 | 2026-12-11 03:29:29 | no | A | used |
-| `jobs_active_match_covering_idx` | 172.0 MB | 3,795 | 2026-12-11 03:30:08 | no | A | used |
-| `idx_jobs_title_trgm` | 110.6 MB | 84,435 | 2026-12-11 03:30:09 | no | P | used |
-| `jobs_apply_url_unique` | 96.6 MB | 52,649 | 2026-12-10 23:21:05 | yes | P | used |
-| `idx_jobs_active_category_first_seen` | 83.1 MB | 13,279 | 2026-12-11 03:30:09 | no | A | used |
-| `idx_jobs_source_id_source_job_id_uniq` | 80.0 MB | 1,432,868 | 2026-12-11 03:30:08 | yes | C | used |
-| `jobs_feed_order_idx` | 72.7 MB | 1,767 | 2026-12-11 03:21:39 | no | A | used |
-| `idx_jobs_location_trgm` | 72.0 MB | 2,217 | 2026-12-11 02:44:26 | no | P | used |
-| `jobs_company_active_posted_idx` | 71.8 MB | 30,162 | 2026-12-11 03:21:06 | no | C | used |
-| `jobs_search_vector_idx` | 70.8 MB | 300 | 2026-12-11 01:11:19 | no | P | used |
-| `jobs_salary_usd_feed_idx` | 63.8 MB | 34 | 2026-12-10 15:58:46 | no | A | used |
-| `jobs_source_source_job_id_unique` | 61.2 MB | 1,391,427 | 2026-12-11 03:30:08 | yes | C | used |
-| `idx_jobs_active_remote_scope_first_seen` | 57.1 MB | 70 | 2026-12-08 08:57:30 | no | A | used |
-| `idx_jobs_company_trgm` | 56.3 MB | 525 | 2026-12-11 01:11:19 | no | P | used |
-| `jobs_active_country_type_posted_idx` | 53.8 MB | 844 | 2026-12-11 03:29:01 | no | A | used |
-| `idx_jobs_active_posted_first_seen` | 52.7 MB | 72 | 2026-12-10 09:47:42 | no | A | used |
-| `idx_jobs_source_job_id` | 52.2 MB | 6,004 | 2026-12-11 02:48:48 | no | A | used |
-| `idx_jobs_active_first_seen_id` | 47.0 MB | 570 | 2026-12-10 09:47:11 | no | A | used |
-| `jobs_active_discovered_idx` | 46.0 MB | 1 | 2026-12-04 01:28:36 | no | C | used |
-| `jobs_active_posted_at_id_idx` | 39.2 MB | 9,955 | 2026-12-11 03:28:54 | no | A | used |
-| `jobs_pkey` | 27.1 MB | 11,368,460 | 2026-12-11 03:30:09 | yes | C | used |
-| `idx_jobs_active_posted_at_desc` | 15.3 MB | 140 | 2026-12-09 07:13:31 | no | C | used |
-| `jobs_company_id_idx` | 13.0 MB | 154,623 | 2026-12-10 08:35:13 | no | P | used |
-| `jobs_company_idx` | 12.5 MB | 105,318 | 2026-12-11 02:23:23 | no | A | used |
-| `idx_jobs_active_category` | 12.5 MB | 660 | 2026-12-11 03:17:08 | no | C | used |
-| `idx_jobs_active_role_category` | 11.1 MB | 8 | 2026-12-11 02:52:35 | no | C | used |
-| `jobs_active_verified_idx` | 11.1 MB | 8,388 | 2026-12-11 00:52:03 | no | P | used |
-| `idx_jobs_active_salary_min_first_seen` | 10.9 MB | 430 | 2026-12-11 03:29:27 | no | A | used |
-| `idx_jobs_active_country` | 10.7 MB | 2 | 2026-12-06 15:56:05 | no | C | used |
-| `idx_jobs_active_created_at` | 10.3 MB | 7,178 | 2026-12-11 03:27:20 | no | A | used |
-| `idx_jobs_active_similarity_hash_v2` | 10.3 MB | 61 | 2026-12-11 02:05:36 | no | C | used |
-| `idx_jobs_created_at_all` | 10.1 MB | 30,991 | 2026-12-11 03:27:20 | no | A | used |
-| `jobs_status_idx` | 9.3 MB | 27,425 | 2026-12-11 03:25:34 | no | A | used |
-| `jobs_verified_status_idx` | 9.3 MB | 1,230 | 2026-12-11 02:09:59 | no | P | used |
-| `jobs_type_country_active_idx` | 8.3 MB | 110 | 2026-12-11 02:05:36 | no | A | used |
-| `jobs_skill_keys_gin` | 3.1 MB | 5 | 2026-12-10 05:46:29 | no | A | used |
-| `idx_jobs_active_remote_posted` | 2.5 MB | 102 | 2026-12-11 02:08:26 | no | A | used |
+| `jobs_feed_covering_idx` | 212.6 MB | 1,146 | 2026-12-12 02:49:02 | no | A | used |
+| `jobs_active_match_covering_idx` | 176.8 MB | 4,727 | 2026-12-12 03:55:35 | no | A | used |
+| `idx_jobs_title_trgm` | 115.3 MB | 121,293 | 2026-12-12 04:03:10 | no | P | used |
+| `jobs_apply_url_unique` | 102.2 MB | 53,341 | 2026-12-11 16:44:04 | yes | P | used |
+| `idx_jobs_active_category_first_seen` | 86.3 MB | 14,470 | 2026-12-11 12:11:34 | no | A | used |
+| `jobs_feed_order_idx` | 78.9 MB | 2,239 | 2026-12-12 02:55:51 | no | A | used |
+| `idx_jobs_location_trgm` | 76.0 MB | 2,333 | 2026-12-12 03:55:39 | no | P | used |
+| `jobs_company_active_posted_idx` | 75.8 MB | 31,407 | 2026-12-12 02:56:08 | no | C | used |
+| `jobs_search_vector_idx` | 73.6 MB | 355 | 2026-12-12 03:34:15 | no | P | used |
+| `jobs_salary_usd_feed_idx` | 69.4 MB | 36 | 2026-12-11 11:00:35 | no | A | used |
+| `idx_jobs_active_remote_scope_first_seen` | 60.3 MB | 73 | 2026-12-12 01:52:50 | no | A | used |
+| `idx_jobs_company_trgm` | 60.1 MB | 593 | 2026-12-12 03:34:15 | no | P | used |
+| `idx_jobs_source_id_source_job_id_uniq_all` | 59.0 MB | 4,472 | 2026-12-12 04:24:30 | yes | A | used |
+| `jobs_active_country_type_posted_idx` | 57.5 MB | 4,849 | 2026-12-12 04:03:14 | no | A | used |
+| `idx_jobs_source_job_id` | 55.1 MB | 160,693 | 2026-12-12 04:24:31 | no | A | used |
+| `idx_jobs_active_posted_first_seen` | 54.2 MB | 78 | 2026-12-12 01:35:04 | no | A | used |
+| `idx_jobs_active_first_seen_id` | 49.6 MB | 580 | 2026-12-11 06:35:27 | no | A | used |
+| `jobs_active_discovered_idx` | 48.3 MB | 1 | 2026-12-04 01:28:36 | no | C | used |
+| `jobs_active_posted_at_id_idx` | 40.6 MB | 14,185 | 2026-12-12 04:10:36 | no | A | used |
+| `idx_jobs_active_category_posted_at` | 40.1 MB | 327 | 2026-12-11 16:29:08 | no | A | used |
+| `idx_jobs_active_cat_srctype_id` | 36.4 MB | 480 | 2026-12-12 04:03:10 | no | A | used |
+| `jobs_pkey` | 29.0 MB | 12,628,819 | 2026-12-12 04:24:33 | yes | C | used |
+| `idx_jobs_active_posted_at_desc` | 16.0 MB | 172 | 2026-12-12 04:15:38 | no | C | used |
+| `jobs_company_id_idx` | 13.8 MB | 154,623 | 2026-12-10 08:35:13 | no | P | used |
+| `jobs_company_idx` | 13.2 MB | 105,934 | 2026-12-11 16:32:31 | no | A | used |
+| `idx_jobs_active_category` | 13.0 MB | 1,590 | 2026-12-12 03:32:12 | no | C | used |
+| `jobs_active_verified_idx` | 11.8 MB | 8,487 | 2026-12-12 03:15:13 | no | P | used |
+| `idx_jobs_active_role_category` | 11.5 MB | 24 | 2026-12-12 03:34:03 | no | C | used |
+| `idx_jobs_active_country` | 11.2 MB | 10 | 2026-12-12 02:05:35 | no | C | used |
+| `idx_jobs_active_salary_min_first_seen` | 11.2 MB | 464 | 2026-12-11 10:22:09 | no | A | used |
+| `idx_jobs_active_created_at` | 10.9 MB | 7,189 | 2026-12-12 03:55:39 | no | A | used |
+| `idx_jobs_created_at_all` | 10.7 MB | 32,656 | 2026-12-12 04:22:06 | no | A | used |
+| `idx_jobs_active_similarity_hash_v2` | 10.5 MB | 61 | 2026-12-11 02:05:36 | no | C | used |
+| `jobs_status_idx` | 9.7 MB | 27,989 | 2026-12-12 04:24:02 | no | A | used |
+| `jobs_verified_status_idx` | 9.7 MB | 1,243 | 2026-12-12 04:15:39 | no | P | used |
+| `jobs_type_country_active_idx` | 9.2 MB | 1,935 | 2026-12-12 04:03:14 | no | A | used |
+| `jobs_skill_keys_gin` | 3.1 MB | 9 | 2026-12-12 03:55:39 | no | A | used |
+| `idx_jobs_active_remote_posted` | 2.6 MB | 279 | 2026-12-11 18:17:12 | no | A | used |
 | `jobs_categories_gin_idx` | 2.2 MB | 0 | - | no | P | no scans since reset |
-| `jobs_part_time_match_sort_idx` | 744 KB | 91 | 2026-12-09 17:47:08 | no | A | used |
-| `idx_jobs_part_time_active_posted` | 248 KB | 222 | 2026-12-09 10:55:53 | no | A | used |
+| `jobs_part_time_match_sort_idx` | 792 KB | 91 | 2026-12-09 17:47:08 | no | A | used |
+| `idx_jobs_part_time_active_posted` | 272 KB | 222 | 2026-12-09 10:55:53 | no | A | used |
 
-### `job_locations` (2 indexes, 60.6 MB total)
-
-| index | size | scans | last scan | unique | prov. | verdict |
-| --- | --- | --- | --- | --- | --- | --- |
-| `job_locations_pkey` | 53.0 MB | 11,407,549 | 2026-12-11 03:30:08 | yes | A | used |
-| `job_locations_country_code_idx` | 7.6 MB | 0 | - | no | A | no scans since reset |
-
-### `job_fetch_evidence` (2 indexes, 30.0 MB total)
+### `job_locations` (2 indexes, 63.8 MB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `job_fetch_evidence_board_recent_idx` | 19.2 MB | 16 | 2026-12-11 02:50:49 | no | A | used |
-| `job_fetch_evidence_pkey` | 10.9 MB | 55 | 2026-12-11 02:50:41 | yes | A | used |
+| `job_locations_pkey` | 55.8 MB | 13,582,997 | 2026-12-12 04:24:29 | yes | A | used |
+| `job_locations_country_code_idx` | 8.0 MB | 0 | - | no | A | no scans since reset |
 
-### `job_descriptions` (1 indexes, 17.8 MB total)
-
-| index | size | scans | last scan | unique | prov. | verdict |
-| --- | --- | --- | --- | --- | --- | --- |
-| `job_descriptions_pkey` | 17.8 MB | 9,107,236 | 2026-12-11 03:30:09 | yes | B | used |
-
-### `web_vitals` (3 indexes, 4.9 MB total)
+### `job_fetch_evidence` (2 indexes, 34.4 MB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `idx_web_vitals_name_route_created_at` | 2.2 MB | 0 | - | no | C | no scans since reset |
-| `idx_web_vitals_created_at` | 1.4 MB | 8 | 2026-12-10 11:22:50 | no | C | used |
-| `web_vitals_pkey` | 1.3 MB | 1 | 2026-12-10 11:22:51 | yes | B | used |
+| `job_fetch_evidence_board_recent_idx` | 21.5 MB | 16 | 2026-12-11 02:50:49 | no | A | used |
+| `job_fetch_evidence_pkey` | 12.9 MB | 58 | 2026-12-12 04:24:02 | yes | A | used |
 
-### `companies` (6 indexes, 3.6 MB total)
+### `job_descriptions` (1 indexes, 18.1 MB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `companies_pkey` | 1.0 MB | 4,946,188 | 2026-12-11 03:30:08 | yes | C | used |
-| `idx_companies_slug_uniq` | 1,008 KB | 183,357 | 2026-12-11 03:19:59 | yes | C | used |
-| `companies_slug_key` | 992 KB | 6,164 | 2026-12-11 00:03:14 | yes | B | used |
-| `companies_logo_queue_idx` | 352 KB | 1,880 | 2026-12-10 12:18:11 | no | C | used |
-| `idx_companies_category` | 280 KB | 1 | 2026-12-09 14:51:10 | no | C | used |
+| `job_descriptions_pkey` | 18.1 MB | 11,421,485 | 2026-12-12 04:24:33 | yes | B | used |
+
+### `web_vitals` (3 indexes, 6.0 MB total)
+
+| index | size | scans | last scan | unique | prov. | verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| `idx_web_vitals_name_route_created_at` | 2.6 MB | 0 | - | no | C | no scans since reset |
+| `web_vitals_pkey` | 1.8 MB | 1 | 2026-12-10 11:22:51 | yes | B | used |
+| `idx_web_vitals_created_at` | 1.6 MB | 10 | 2026-12-11 03:37:35 | no | C | used |
+
+### `companies` (6 indexes, 4.5 MB total)
+
+| index | size | scans | last scan | unique | prov. | verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| `idx_companies_slug_uniq` | 1.4 MB | 191,495 | 2026-12-12 04:19:23 | yes | C | used |
+| `companies_slug_key` | 1.3 MB | 19,996 | 2026-12-11 16:24:51 | yes | B | used |
+| `companies_pkey` | 1.2 MB | 5,168,812 | 2026-12-12 04:03:16 | yes | C | used |
+| `companies_logo_queue_idx` | 392 KB | 1,881 | 2026-12-11 16:29:23 | no | C | used |
+| `idx_companies_category` | 296 KB | 8 | 2026-12-12 02:43:58 | no | C | used |
 | `companies_logo_hash_idx` | 8 KB | 122 | 2026-12-10 09:27:01 | no | C | used |
 
-### `page_views` (5 indexes, 1.7 MB total)
+### `page_views` (5 indexes, 1.9 MB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `page_views_pkey` | 568 KB | 0 | - | yes | B | no scans since reset |
-| `idx_page_views_created_at` | 520 KB | 240 | 2026-12-10 11:22:33 | no | P | used |
-| `idx_page_views_path` | 288 KB | 1 | 2026-12-10 13:27:48 | no | P | used |
-| `idx_page_views_ip_hash` | 240 KB | 0 | - | no | P | no scans since reset |
-| `idx_page_views_user_id` | 136 KB | 513 | 2026-12-10 11:22:33 | no | P | used |
+| `idx_page_views_created_at` | 624 KB | 278 | 2026-12-12 02:44:17 | no | P | used |
+| `page_views_pkey` | 600 KB | 1 | 2026-12-11 07:26:35 | yes | B | used |
+| `idx_page_views_path` | 336 KB | 1 | 2026-12-10 13:27:48 | no | P | used |
+| `idx_page_views_ip_hash` | 264 KB | 0 | - | no | P | no scans since reset |
+| `idx_page_views_user_id` | 168 KB | 550 | 2026-12-12 04:24:02 | no | P | used |
 
-### `rate_limits` (2 indexes, 648 KB total)
-
-| index | size | scans | last scan | unique | prov. | verdict |
-| --- | --- | --- | --- | --- | --- | --- |
-| `rate_limits_pkey` | 352 KB | 92,565 | 2026-12-11 03:30:07 | yes | B | used |
-| `idx_rate_limits_expires_at` | 296 KB | 2 | 2026-12-09 06:09:26 | no | P | used |
-
-### `user_events` (3 indexes, 544 KB total)
+### `rate_limits` (2 indexes, 712 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `idx_user_events_type_created` | 192 KB | 4 | 2026-12-10 13:27:56 | no | D | used |
-| `idx_user_events_user_created` | 184 KB | 8 | 2026-12-10 08:10:25 | no | D | used |
+| `rate_limits_pkey` | 376 KB | 112,320 | 2026-12-12 04:22:05 | yes | B | used |
+| `idx_rate_limits_expires_at` | 336 KB | 4 | 2026-12-12 01:28:52 | no | P | used |
+
+### `user_events` (3 indexes, 640 KB total)
+
+| index | size | scans | last scan | unique | prov. | verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| `idx_user_events_type_created` | 240 KB | 6 | 2026-12-12 01:58:26 | no | D | used |
+| `idx_user_events_user_created` | 232 KB | 131 | 2026-12-12 04:24:02 | no | D | used |
 | `user_events_pkey` | 168 KB | 0 | - | yes | B | no scans since reset |
 
-### `funnel_events` (5 indexes, 224 KB total)
+### `funnel_events` (5 indexes, 232 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `idx_funnel_events_event_created_at` | 48 KB | 0 | - | no | D | no scans since reset |
+| `idx_funnel_events_event_created_at` | 56 KB | 10 | 2026-12-11 07:26:40 | no | D | used |
 | `idx_funnel_events_anonymous_id` | 48 KB | 0 | - | no | D | no scans since reset |
-| `idx_funnel_events_user_id` | 48 KB | 14 | 2026-12-10 08:10:25 | no | D | used |
-| `idx_funnel_events_created_at` | 40 KB | 30 | 2026-12-10 11:21:43 | no | D | used |
+| `idx_funnel_events_user_id` | 48 KB | 15 | 2026-12-11 12:24:42 | no | D | used |
+| `idx_funnel_events_created_at` | 40 KB | 36 | 2026-12-12 01:31:34 | no | D | used |
 | `funnel_events_pkey` | 40 KB | 0 | - | yes | B | no scans since reset |
+
+### `row_change_history` (3 indexes, 128 KB total)
+
+| index | size | scans | last scan | unique | prov. | verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| `idx_row_change_history_table_row` | 64 KB | 10 | 2026-12-11 09:00:49 | no | D | used |
+| `idx_row_change_history_changed_at` | 32 KB | 8 | 2026-12-12 01:31:38 | no | D | used |
+| `row_change_history_pkey` | 32 KB | 0 | - | yes | B | no scans since reset |
 
 ### `company_boards` (3 indexes, 128 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `company_boards_ats_slug_unique` | 56 KB | 164,362 | 2026-12-11 03:29:43 | yes | P | used |
 | `company_boards_pkey` | 56 KB | 0 | - | yes | B | no scans since reset |
+| `company_boards_ats_slug_unique` | 56 KB | 165,610 | 2026-12-12 02:25:43 | yes | P | used |
 | `company_boards_lookup_idx` | 16 KB | 0 | - | no | P | no scans since reset |
-
-### `row_change_history` (3 indexes, 104 KB total)
-
-| index | size | scans | last scan | unique | prov. | verdict |
-| --- | --- | --- | --- | --- | --- | --- |
-| `idx_row_change_history_table_row` | 56 KB | 9 | 2026-12-10 12:29:18 | no | D | used |
-| `row_change_history_pkey` | 32 KB | 0 | - | yes | B | no scans since reset |
-| `idx_row_change_history_changed_at` | 16 KB | 6 | 2026-12-07 01:23:22 | no | D | used |
 
 ### `subscriptions` (6 indexes, 96 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `subscriptions_pkey` | 16 KB | 0 | - | yes | B | no scans since reset |
-| `subscriptions_user_unique` | 16 KB | 9 | 2026-12-10 09:29:00 | yes | C | used |
+| `subscriptions_user_unique` | 16 KB | 10 | 2026-12-11 12:29:28 | yes | C | used |
 | `idx_subscriptions_user_id` | 16 KB | 0 | - | no | C | no scans since reset |
 | `idx_subscriptions_status` | 16 KB | 0 | - | no | P | no scans since reset |
 | `idx_subscriptions_provider` | 16 KB | 0 | - | no | P | no scans since reset |
-| `idx_subscriptions_user_id_unique` | 16 KB | 28 | 2026-12-10 09:29:00 | yes | C | used |
+| `idx_subscriptions_user_id_unique` | 16 KB | 35 | 2026-12-11 12:29:48 | yes | C | used |
 
 ### `payment_orders` (7 indexes, 96 KB total)
 
@@ -325,7 +326,7 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | `payment_orders_provider_order_id_key` | 16 KB | 8 | 2026-11-18 06:32:25 | yes | B | used |
 | `idx_payment_orders_mode` | 16 KB | 0 | - | no | P | no scans since reset |
 | `payment_orders_one_open_order_per_offer_plan` | 16 KB | 0 | - | yes | C | no scans since reset |
-| `payment_orders_provider_payment_id_key` | 16 KB | 0 | - | yes | B | no scans since reset |
+| `payment_orders_provider_payment_id_key` | 16 KB | 0 | - | yes | D | no scans since reset |
 | `payment_orders_one_promo_order_per_user` | 8 KB | 0 | - | yes | C | no scans since reset |
 | `payment_orders_one_pending_mandate_per_user` | 8 KB | 0 | - | yes | C | no scans since reset |
 
@@ -340,9 +341,9 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `plan_usage_events_pkey` | 16 KB | 3 | 2026-11-15 08:53:31 | yes | B | used |
-| `plan_usage_user_time` | 16 KB | 16 | 2026-11-15 08:53:28 | no | P | used |
+| `plan_usage_user_time` | 16 KB | 19 | 2026-12-11 11:20:29 | no | P | used |
 | `plan_usage_events_user_kind_idempotency_unique` | 16 KB | 0 | - | yes | P | no scans since reset |
-| `idx_plan_usage_user_kind_idempotency` | 16 KB | 30 | 2026-12-10 08:10:25 | no | P | used |
+| `idx_plan_usage_user_kind_idempotency` | 16 KB | 31 | 2026-12-11 12:24:42 | no | P | used |
 | `idx_plan_usage_credit_id` | 8 KB | 0 | - | no | P | no scans since reset |
 
 ### `applications` (4 indexes, 64 KB total)
@@ -360,7 +361,7 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | --- | --- | --- | --- | --- | --- | --- |
 | `daily_digests_pkey` | 16 KB | 0 | - | yes | B | no scans since reset |
 | `daily_digests_user_date_unique` | 16 KB | 0 | - | yes | P | no scans since reset |
-| `idx_daily_digests_user_date` | 16 KB | 31 | 2026-12-10 08:10:25 | no | P | used |
+| `idx_daily_digests_user_date` | 16 KB | 33 | 2026-12-11 12:24:42 | no | P | used |
 | `idx_daily_digests_status` | 16 KB | 0 | - | no | P | no scans since reset |
 
 ### `admin_audit_log` (4 indexes, 64 KB total)
@@ -370,14 +371,14 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | `idx_admin_audit_log_admin_user_created_at` | 16 KB | 0 | - | no | P | no scans since reset |
 | `idx_admin_audit_log_action` | 16 KB | 0 | - | no | P | no scans since reset |
 | `admin_audit_log_pkey` | 16 KB | 0 | - | yes | B | no scans since reset |
-| `idx_admin_audit_log_created_at` | 16 KB | 22 | 2026-12-10 11:21:24 | no | P | used |
+| `idx_admin_audit_log_created_at` | 16 KB | 24 | 2026-12-12 01:31:34 | no | P | used |
 
 ### `gmail_send_log` (4 indexes, 64 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `gmail_send_log_pkey` | 16 KB | 0 | - | yes | B | no scans since reset |
-| `idx_gmail_send_log_sent_at` | 16 KB | 13 | 2026-12-07 01:23:19 | no | P | used |
+| `idx_gmail_send_log_sent_at` | 16 KB | 14 | 2026-12-12 01:31:34 | no | P | used |
 | `idx_gmail_send_log_recipient_kind` | 16 KB | 0 | - | no | P | no scans since reset |
 | `idx_gmail_send_log_kind_sent_at` | 16 KB | 5 | 2026-11-20 23:27:13 | no | P | used |
 
@@ -386,7 +387,7 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `cron_run_logs_pkey` | 16 KB | 0 | - | yes | B | no scans since reset |
-| `idx_cron_run_logs_started_at` | 16 KB | 13 | 2026-12-07 01:23:19 | no | P | used |
+| `idx_cron_run_logs_started_at` | 16 KB | 14 | 2026-12-12 01:31:34 | no | P | used |
 | `idx_cron_run_logs_status` | 16 KB | 8 | 2026-12-11 03:15:39 | no | P | used |
 
 ### `blocked_users` (3 indexes, 48 KB total)
@@ -403,7 +404,7 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | --- | --- | --- | --- | --- | --- | --- |
 | `tailored_resumes_pkey` | 16 KB | 0 | - | yes | B | no scans since reset |
 | `tailored_resumes_user_job_unique` | 16 KB | 29 | 2026-12-09 12:20:57 | yes | P | used |
-| `tailored_resumes_user_updated_idx` | 16 KB | 2 | 2026-12-10 08:10:25 | no | P | used |
+| `tailored_resumes_user_updated_idx` | 16 KB | 12 | 2026-12-11 12:24:42 | no | P | used |
 
 ### `early_access_emails` (3 indexes, 48 KB total)
 
@@ -426,8 +427,8 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `deleted_account_tombstones_pkey` | 16 KB | 0 | - | yes | B | no scans since reset |
-| `idx_deleted_account_tombstones_user_id` | 16 KB | 6,020 | 2026-12-11 03:30:01 | yes | C | used |
-| `idx_deleted_account_tombstones_purge_due` | 16 KB | 28 | 2026-12-11 03:15:00 | no | C | used |
+| `idx_deleted_account_tombstones_user_id` | 16 KB | 6,898 | 2026-12-12 03:51:16 | yes | C | used |
+| `idx_deleted_account_tombstones_purge_due` | 16 KB | 29 | 2026-12-12 03:15:00 | no | C | used |
 
 ### `jobs_country_backfill_20261202` (1 indexes, 40 KB total)
 
@@ -446,13 +447,13 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `pricing_offers_pkey` | 16 KB | 11 | 2026-12-10 09:28:46 | yes | B | used |
-| `pricing_offers_user_id_key` | 16 KB | 208 | 2026-12-10 15:06:24 | yes | B | used |
+| `pricing_offers_user_id_key` | 16 KB | 234 | 2026-12-12 02:57:27 | yes | B | used |
 
 ### `candidate_profiles` (2 indexes, 32 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `candidate_profiles_pkey` | 16 KB | 1,953 | 2026-12-11 03:30:07 | yes | B | used |
+| `candidate_profiles_pkey` | 16 KB | 3,550 | 2026-12-12 04:03:00 | yes | B | used |
 | `idx_candidate_profiles_deleted_at` | 16 KB | 0 | - | no | C | no scans since reset |
 
 ### `ai_usage_quotas` (2 indexes, 32 KB total)
@@ -460,7 +461,7 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `ai_usage_quotas_pkey` | 16 KB | 0 | - | yes | B | no scans since reset |
-| `ai_usage_quotas_user_date_op_key` | 16 KB | 27 | 2026-12-10 08:10:25 | yes | P | used |
+| `ai_usage_quotas_user_date_op_key` | 16 KB | 29 | 2026-12-11 12:24:42 | yes | P | used |
 
 ### `early_access_approved` (2 indexes, 32 KB total)
 
@@ -488,14 +489,14 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `matview_refresh_log_pkey` | 16 KB | 0 | - | yes | B | no scans since reset |
-| `idx_matview_refresh_log_name_time` | 16 KB | 1 | 2026-12-10 06:21:52 | no | D | used |
+| `idx_matview_refresh_log_name_time` | 16 KB | 2 | 2026-12-12 01:45:09 | no | D | used |
 
 ### `onboarding_resume_uploads` (2 indexes, 32 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `onboarding_resume_uploads_pkey` | 16 KB | 24,235 | 2026-12-11 03:30:07 | yes | B | used |
-| `onboarding_resume_uploads_storage_path_key` | 16 KB | 56 | 2026-12-10 15:04:51 | yes | B | used |
+| `onboarding_resume_uploads_pkey` | 16 KB | 30,688 | 2026-12-12 04:03:13 | yes | B | used |
+| `onboarding_resume_uploads_storage_path_key` | 16 KB | 88 | 2026-12-11 14:15:02 | yes | B | used |
 
 ### `company_logo_rejected_hashes` (2 indexes, 32 KB total)
 
@@ -509,7 +510,7 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `company_logo_reviews_pkey` | 16 KB | 0 | - | yes | B | no scans since reset |
-| `company_logo_reviews_active_uniq` | 16 KB | 49,197 | 2026-12-11 02:23:35 | yes | C | used |
+| `company_logo_reviews_active_uniq` | 16 KB | 50,224 | 2026-12-11 16:41:49 | yes | C | used |
 
 ### `promo_codes` (2 indexes, 32 KB total)
 
@@ -529,10 +530,10 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
+| `raw_source_snapshots_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
 | `raw_source_snapshots_identity` | 8 KB | 0 | - | yes | D | no scans since reset |
 | `raw_source_snapshots_source_fetched` | 8 KB | 0 | - | no | D | no scans since reset |
 | `raw_source_snapshots_retention` | 8 KB | 0 | - | no | D | no scans since reset |
-| `raw_source_snapshots_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
 
 ### `email_suppressions` (4 indexes, 32 KB total)
 
@@ -543,36 +544,20 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | `idx_email_suppressions_created_at` | 8 KB | 1 | 2026-12-10 11:21:42 | no | C | used |
 | `email_suppressions_email_key` | 8 KB | 0 | - | yes | D | no scans since reset |
 
-### `company_profile_leadership` (3 indexes, 24 KB total)
-
-| index | size | scans | last scan | unique | prov. | verdict |
-| --- | --- | --- | --- | --- | --- | --- |
-| `company_profile_leadership_company_idx` | 8 KB | 0 | - | no | C | no scans since reset |
-| `company_profile_leadership_identity_idx` | 8 KB | 5,188 | 2026-12-11 03:30:08 | yes | C | used |
-| `company_profile_leadership_pkey` | 8 KB | 18 | 2026-11-24 09:11:46 | yes | B | used |
-
-### `company_profile_news` (3 indexes, 24 KB total)
-
-| index | size | scans | last scan | unique | prov. | verdict |
-| --- | --- | --- | --- | --- | --- | --- |
-| `company_profile_news_company_idx` | 8 KB | 5,188 | 2026-12-11 03:30:08 | no | C | used |
-| `company_profile_news_pkey` | 8 KB | 18 | 2026-11-24 09:11:46 | yes | B | used |
-| `company_profile_news_company_id_source_url_key` | 8 KB | 0 | - | yes | B | no scans since reset |
-
 ### `user_addon_credits` (3 indexes, 24 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `idx_user_addon_credits_order_id` | 8 KB | 21 | 2026-12-09 12:20:57 | yes | P | used |
-| `user_addon_credits_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
-| `addon_credits_user_expiry` | 8 KB | 22 | 2026-12-10 09:29:00 | no | P | used |
+| `idx_user_addon_credits_order_id` | 8 KB | 22 | 2026-12-11 12:24:42 | yes | P | used |
+| `user_addon_credits_pkey` | 8 KB | 2 | 2026-12-11 07:26:33 | yes | B | used |
+| `addon_credits_user_expiry` | 8 KB | 25 | 2026-12-11 12:24:42 | no | P | used |
 
 ### `job_source_snapshots` (3 indexes, 24 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `job_source_snapshots_pkey` | 8 KB | 0 | - | yes | A | no scans since reset |
-| `job_source_snapshots_job_source_idx` | 8 KB | 1,660 | 2026-12-10 12:14:59 | no | A | used |
+| `job_source_snapshots_job_source_idx` | 8 KB | 1,862 | 2026-12-11 05:52:33 | no | A | used |
 | `job_source_snapshots_retention_idx` | 8 KB | 2 | 2026-12-10 12:14:59 | no | A | used |
 
 ### `saved_jobs` (3 indexes, 24 KB total)
@@ -580,16 +565,16 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `saved_jobs_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
-| `saved_jobs_user_id_job_id_key` | 8 KB | 11,482 | 2026-12-10 01:55:26 | yes | C | used |
-| `idx_saved_jobs_user_id` | 8 KB | 25 | 2026-12-10 08:10:25 | no | C | used |
+| `saved_jobs_user_id_job_id_key` | 8 KB | 11,684 | 2026-12-11 05:52:33 | yes | C | used |
+| `idx_saved_jobs_user_id` | 8 KB | 35 | 2026-12-11 12:24:42 | no | C | used |
 
 ### `resumes` (3 indexes, 24 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `resumes_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
-| `idx_resumes_user_id` | 8 KB | 25 | 2026-12-10 08:10:28 | no | P | used |
-| `idx_resumes_deleted_at` | 8 KB | 26 | 2026-12-11 03:15:00 | no | C | used |
+| `idx_resumes_user_id` | 8 KB | 48 | 2026-12-12 02:10:04 | no | P | used |
+| `idx_resumes_deleted_at` | 8 KB | 27 | 2026-12-12 03:15:00 | no | C | used |
 
 ### `push_subscriptions` (3 indexes, 24 KB total)
 
@@ -623,6 +608,22 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | `job_lifecycle_events_job_idx` | 8 KB | 0 | - | no | A | no scans since reset |
 | `job_lifecycle_events_seen_once` | 8 KB | 3 | 2026-12-01 07:41:14 | yes | A | used |
 
+### `company_profile_leadership` (3 indexes, 24 KB total)
+
+| index | size | scans | last scan | unique | prov. | verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| `company_profile_leadership_pkey` | 8 KB | 18 | 2026-11-24 09:11:46 | yes | B | used |
+| `company_profile_leadership_company_idx` | 8 KB | 0 | - | no | C | no scans since reset |
+| `company_profile_leadership_identity_idx` | 8 KB | 6,624 | 2026-12-12 02:56:08 | yes | C | used |
+
+### `company_profile_news` (3 indexes, 24 KB total)
+
+| index | size | scans | last scan | unique | prov. | verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| `company_profile_news_pkey` | 8 KB | 18 | 2026-11-24 09:11:46 | yes | B | used |
+| `company_profile_news_company_id_source_url_key` | 8 KB | 0 | - | yes | B | no scans since reset |
+| `company_profile_news_company_idx` | 8 KB | 6,624 | 2026-12-12 02:56:08 | no | C | used |
+
 ### `r21b_eur_period_repair_backup` (1 indexes, 16 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
@@ -633,25 +634,25 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `profiles_pkey` | 16 KB | 1,668 | 2026-12-10 15:05:05 | yes | B | used |
+| `profiles_pkey` | 16 KB | 1,678 | 2026-12-11 14:41:26 | yes | B | used |
 
 ### `user_preferences` (1 indexes, 16 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `user_preferences_pkey` | 16 KB | 31,950 | 2026-12-11 03:30:08 | yes | B | used |
+| `user_preferences_pkey` | 16 KB | 45,038 | 2026-12-12 04:03:13 | yes | B | used |
 
 ### `webhook_events` (1 indexes, 16 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `webhook_events_pkey` | 16 KB | 6 | 2026-12-10 09:29:00 | yes | B | used |
+| `webhook_events_pkey` | 16 KB | 7 | 2026-12-11 04:31:35 | yes | B | used |
 
 ### `plans` (1 indexes, 16 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `plans_pkey` | 16 KB | 65 | 2026-12-10 10:02:40 | yes | B | used |
+| `plans_pkey` | 16 KB | 66 | 2026-12-11 11:20:27 | yes | B | used |
 
 ### `addon_packs` (1 indexes, 16 KB total)
 
@@ -669,13 +670,13 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `schema_migrations_pkey` | 16 KB | 15 | 2026-12-11 00:28:56 | yes | B | used |
+| `schema_migrations_pkey` | 16 KB | 20 | 2026-12-12 04:24:16 | yes | B | used |
 
 ### `onboarding_resume_profiles` (1 indexes, 16 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `onboarding_resume_profiles_pkey` | 16 KB | 24,188 | 2026-12-11 03:30:08 | yes | B | used |
+| `onboarding_resume_profiles_pkey` | 16 KB | 30,638 | 2026-12-12 04:03:13 | yes | B | used |
 
 ### `repair_645_backfill_progress` (1 indexes, 16 KB total)
 
@@ -711,7 +712,7 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `radar_aggregate_cache_pkey` | 16 KB | 61 | 2026-12-11 03:10:28 | yes | A | used |
+| `radar_aggregate_cache_pkey` | 16 KB | 136 | 2026-12-12 03:55:23 | yes | A | used |
 
 ### `jobs_country_backfill_snapshot` (1 indexes, 16 KB total)
 
@@ -723,7 +724,13 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `jobs_backfill_watermark_pkey` | 16 KB | 5 | 2026-12-09 10:49:17 | yes | A | used |
+| `jobs_backfill_watermark_pkey` | 16 KB | 6 | 2026-12-11 04:52:02 | yes | A | used |
+
+### `radar_snapshot` (1 indexes, 16 KB total)
+
+| index | size | scans | last scan | unique | prov. | verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| `radar_snapshot_pkey` | 16 KB | 3 | 2026-12-11 05:59:31 | yes | A | used |
 
 ### `search_alert_dispatches` (2 indexes, 16 KB total)
 
@@ -744,32 +751,20 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `dunning_logs_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
-| `idx_dunning_logs_user_id` | 8 KB | 14 | 2026-12-10 08:10:25 | no | P | used |
+| `idx_dunning_logs_user_id` | 8 KB | 15 | 2026-12-11 12:24:42 | no | P | used |
 
 ### `error_events` (2 indexes, 16 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
 | `error_events_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
-| `idx_error_events_occurred_at` | 8 KB | 1 | 2026-12-10 06:22:35 | no | C | used |
+| `idx_error_events_occurred_at` | 8 KB | 4 | 2026-12-12 01:46:44 | no | C | used |
 
-### `company_logo_runs` (1 indexes, 8 KB total)
-
-| index | size | scans | last scan | unique | prov. | verdict |
-| --- | --- | --- | --- | --- | --- | --- |
-| `company_logo_runs_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
-
-### `admin_runtime_controls` (1 indexes, 8 KB total)
+### `source_controls` (1 indexes, 8 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `admin_runtime_controls_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
-
-### `admin_flag_overrides` (1 indexes, 8 KB total)
-
-| index | size | scans | last scan | unique | prov. | verdict |
-| --- | --- | --- | --- | --- | --- | --- |
-| `admin_flag_overrides_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
+| `source_controls_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
 
 ### `r21_eur_monthly_repair_backup` (1 indexes, 8 KB total)
 
@@ -783,11 +778,11 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | --- | --- | --- | --- | --- | --- | --- |
 | `search_alert_windows_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
 
-### `source_controls` (1 indexes, 8 KB total)
+### `admin_flag_overrides` (1 indexes, 8 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `source_controls_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
+| `admin_flag_overrides_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
 
 ### `source_fetch_state` (1 indexes, 8 KB total)
 
@@ -801,17 +796,29 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | --- | --- | --- | --- | --- | --- | --- |
 | `job_seen_set_summaries_pkey` | 8 KB | 0 | - | yes | A | no scans since reset |
 
+### `admin_runtime_controls` (1 indexes, 8 KB total)
+
+| index | size | scans | last scan | unique | prov. | verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| `admin_runtime_controls_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
+
 ### `company_profile_facts` (1 indexes, 8 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `company_profile_facts_pkey` | 8 KB | 5,188 | 2026-12-11 03:30:08 | yes | B | used |
+| `company_profile_facts_pkey` | 8 KB | 6,624 | 2026-12-12 02:56:08 | yes | B | used |
 
 ### `company_profile_refresh_state` (1 indexes, 8 KB total)
 
 | index | size | scans | last scan | unique | prov. | verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| `company_profile_refresh_state_pkey` | 8 KB | 5,206 | 2026-12-11 03:30:09 | yes | B | used |
+| `company_profile_refresh_state_pkey` | 8 KB | 6,642 | 2026-12-12 02:56:08 | yes | B | used |
+
+### `company_logo_runs` (1 indexes, 8 KB total)
+
+| index | size | scans | last scan | unique | prov. | verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| `company_logo_runs_pkey` | 8 KB | 0 | - | yes | B | no scans since reset |
 
 ## 2.4 Functions
 
@@ -846,14 +853,14 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | `db_health_snapshot` |  | jsonb | yes | 5 | - | code: 5 refs in 1 production file |
 | `dedupe_jobs_by_role` | p_apply boolean | TABLE(role_key text, kept_id | yes | 2 | - | code: tests only (2 refs) |
 | `enqueue_company_logos` | p_ids uuid[], p_origin text | integer | no | 24 | - | code: 24 refs in 3 production files |
-| `fulfil_payment_order` | p_provider_order_id text, p_user_id uuid, p_ | jsonb | yes | 69 | - | code: 69 refs in 5 production files |
+| `fulfil_payment_order` | p_provider_order_id text, p_user_id uuid, p_ | jsonb | yes | 70 | - | code: 70 refs in 5 production files |
 | `fulfil_subscription_renewal` | p_razorpay_subscription_id text, p_payment_i | jsonb | yes | 62 | - | code: 62 refs in 3 production files |
 | `get_pricing_offer` | p_user_id uuid | TABLE(id uuid, plan_code tex | no | 3 | function issue_pricing_offer | code: 3 refs in 1 production file |
 | `handle_subscription_lifecycle_event` | p_razorpay_subscription_id text, p_event_typ | jsonb | yes | 32 | - | code: 32 refs in 2 production files |
 | `ingest_db_connection_usage` |  | jsonb | yes | 1 | - | code: 1 ref in 1 production file |
 | `issue_pricing_offer` | p_user_id uuid, p_percent integer, p_minutes | TABLE(id uuid, plan_code tex | no | 2 | - | code: 2 refs in 1 production file |
 | `job_lifecycle_events_no_modify` |  | trigger | no | 0 | trigger job_lifecycle_events.trg_job_lifecycle_events_no_truncate, trigger job_lifecycle_events.trg_job_lifecycle_events_no_update_delete | database only: trigger job_lifecycle_events.trg_job_lifecycle_events_no_truncate, trigger job_lifecycle_events.trg_job_lifecycle_events_no_update_delete |
-| `jobs_matching_industry_filter` | p_include text[], p_exclude text[] | SETOF jobs | no | 2 | - | code: 2 refs in 1 production file |
+| `jobs_matching_industry_filter` | p_include text[], p_exclude text[] | SETOF jobs | no | 1 | - | code: 1 ref in 1 production file |
 | `jobs_role_key` | p_company text, p_title text, p_location tex | text | no | 0 | function dedupe_jobs_by_role, view definition | database only: function dedupe_jobs_by_role, view definition |
 | `jobs_search_vector_update` |  | trigger | no | 0 | trigger jobs.trg_jobs_search_vector_update | database only: trigger jobs.trg_jobs_search_vector_update |
 | `jobs_slug` | p_text text | text | no | 0 | function jobs_role_key | database only: function jobs_role_key |
@@ -871,10 +878,11 @@ appears in a migration that `schema_migrations` records as applied. Full explana
 | `purge_raw_source_snapshots` | dry_run boolean, batch_size integer | TABLE(cutoff timestamp with  | yes | 11 | - | code: 11 refs in 1 production file |
 | `purge_row_change_history` | dry_run boolean | TABLE(table_name text, cutof | yes | 5 | - | code: 5 refs in 1 production file |
 | `purge_soft_deleted_account_data` | retention interval | TABLE(purged_table text, pur | yes | 2 | pg_cron job | database only: pg_cron job |
+| `radar_location_groups` |  | jsonb | yes | 0 | - | NOTHING USES IT |
 | `raw_source_snapshots_immutable` |  | trigger | no | 0 | trigger raw_source_snapshots.raw_source_snapshots_no_update | database only: trigger raw_source_snapshots.raw_source_snapshots_no_update |
 | `record_company_profile_leadership_observation` | p_observations jsonb | void | no | 7 | - | code: 7 refs in 1 production file |
 | `record_company_profile_news_observation` | p_observations jsonb | void | no | 4 | - | code: 4 refs in 1 production file |
-| `record_job_fetch_evidence` | p jsonb | uuid | yes | 8 | - | code: 8 refs in 4 production files |
+| `record_job_fetch_evidence` | p jsonb | uuid | yes | 9 | - | code: 9 refs in 4 production files |
 | `record_job_lifecycle_event` | p jsonb | uuid | yes | 0 | - | name only: 2 mentions in 1 file |
 | `record_job_seen_batch` | p jsonb | jsonb | yes | 0 | - | name only: 1 mention in 1 file |
 | `record_job_seen_set_summary` | p jsonb | boolean | yes | 0 | - | NOTHING USES IT |
