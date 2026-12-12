@@ -80,14 +80,26 @@ async function selectLiveRow(supabase: any, table: string, columns: string, user
  * partially deleted account never count. public.profiles has no deleted_at column (migration 20261114b);
  * the deletion handler removes the profiles row before any soft delete, so a stale marker cannot survive.
  */
-export async function checkAccountOnboardingCompleted(
+export type AccountOnboardingState = "completed" | "incomplete" | "unknown";
+
+/**
+ * The one evaluator, with the certainty of its answer kept.
+ *
+ * "incomplete" means every source was read and none of them shows a finished profile.
+ * "unknown" means at least one read failed, so the account may well be finished and we cannot say.
+ * A gate must fail open on "unknown" (owner rule: fail open, never a 503), which is why a bare boolean
+ * is not enough for the /jobs gate - see src/middleware.ts.
+ */
+export async function evaluateAccountOnboarding(
   supabase: SupabaseClient | any,
   userId: string,
   options: { readTombstones?: boolean } = {}
-): Promise<boolean> {
+): Promise<AccountOnboardingState> {
   if (!supabase || !userId || typeof userId !== "string") {
-    return false;
+    return "incomplete";
   }
+
+  let uncertain = false;
 
   // A deletion attempt is a durable recovery marker. Keep the surviving identity out of the
   // ordinary completed-account flow until its owner resolves the interrupted deletion.
@@ -111,14 +123,14 @@ export async function checkAccountOnboardingCompleted(
           log.debug("Tombstone probe unavailable to this client (42501); relying on server authority");
         } else if (!isMissingTombstoneTable(error)) {
           log.warn("Unable to verify account deletion state", { code: error.code });
-          return false;
+          uncertain = true;
         }
       } else if (tombstone) {
-        return false;
+        return "incomplete";
       }
     } catch (err) {
       log.warn("Unable to verify account deletion state", { error: err });
-      return false;
+      uncertain = true;
     }
   }
 
@@ -130,20 +142,24 @@ export async function checkAccountOnboardingCompleted(
       .eq("user_id", userId)
       .maybeSingle();
 
-    if (!error && profile) {
+    if (error) {
+      log.warn("Error querying profiles for onboarding check", { code: error.code });
+      uncertain = true;
+    } else if (profile) {
       if (profile.onboarding_completed_at) {
-        return true;
+        return "completed";
       }
       const hasSubstantiveProfile = Boolean(
         (profile.full_name && String(profile.full_name).trim().length > 0) ||
           (Array.isArray(profile.target_roles) && profile.target_roles.length > 0)
       );
       if (hasSubstantiveProfile) {
-        return true;
+        return "completed";
       }
     }
   } catch (err) {
     log.warn("Error querying profiles for onboarding check", { error: err });
+    uncertain = true;
   }
 
   // 2. public.candidate_profiles (live rows only)
@@ -162,24 +178,40 @@ export async function checkAccountOnboardingCompleted(
           (Array.isArray(candidate.experience_json) && candidate.experience_json.length > 0)
       );
       if (hasSubstantiveCandidate) {
-        return true;
+        return "completed";
       }
     }
   } catch (err) {
     log.warn("Error querying candidate_profiles for onboarding check", { error: err });
+    uncertain = true;
   }
 
   // 3. public.user_preferences (live rows only). STRICT: onboarding_completed === true; partial answers do not count.
   try {
     const prefs = await selectLiveRow(supabase, "user_preferences", "user_id, onboarding_completed", userId);
     if (prefs && prefs.onboarding_completed === true) {
-      return true;
+      return "completed";
     }
   } catch (err) {
     log.warn("Error querying user_preferences for onboarding check", { error: err });
+    uncertain = true;
   }
 
-  return false;
+  return uncertain ? "unknown" : "incomplete";
+}
+
+/**
+ * Boolean view of the same evaluator: true only when the account is known to be finished.
+ * "unknown" reads as not completed here, which is the right answer for routing a signed-in user
+ * to onboarding; it is NOT the right answer for gating a page, which is why the gate uses
+ * evaluateAccountOnboarding and fails open on "unknown".
+ */
+export async function checkAccountOnboardingCompleted(
+  supabase: SupabaseClient | any,
+  userId: string,
+  options: { readTombstones?: boolean } = {}
+): Promise<boolean> {
+  return (await evaluateAccountOnboarding(supabase, userId, options)) === "completed";
 }
 
 function isMissingTombstoneTable(error: any): boolean {
