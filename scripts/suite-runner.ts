@@ -117,6 +117,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-free-paywall-ai-gating.ts", command: "npx tsx scripts/test-free-paywall-ai-gating.ts", classification: "offline" },
   { name: "scripts/test-compact-spacing.ts", command: "npx tsx scripts/test-compact-spacing.ts", classification: "offline" },
   { name: "scripts/test-card-menu.ts", command: "npx tsx scripts/test-card-menu.ts", classification: "offline" },
+  { name: "scripts/test-import-boundaries.ts", command: "npx tsx scripts/test-import-boundaries.ts", classification: "offline" },
   { name: "scripts/test-interview-pack.ts", command: "npx tsx scripts/test-interview-pack.ts", classification: "offline" },
   { name: "scripts/test-skill-what-if.ts", command: "npx tsx scripts/test-skill-what-if.ts", classification: "offline" },
   { name: "scripts/test-board-ingestion.ts", command: "npx tsx scripts/test-board-ingestion.ts", classification: "offline" },
