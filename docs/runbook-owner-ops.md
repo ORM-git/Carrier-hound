@@ -9,6 +9,17 @@ workflow, schedule, secret or setting. Every step cites its source. Anything the
 
 ---
 
+## 0. A re-run does not pick up new main
+
+When CI is red because of something that has already been fixed on `main`, **re-running the failed jobs does not help**.
+GitHub replays the merge commit from the original run, so the re-run tests the same old `main` again and fails the same
+way - which reads as "the fix did not work" when the fix was fine.
+
+What to do instead: bring the branch up to date by **merging `main` into it** (never rebasing), which produces a new
+head and a fresh run against current `main`. Then record, in the merge comment, that the PR's own diff is unchanged -
+compare the set of added/removed lines before and after rather than the patch-id, because the patch-id moves whenever
+main edited the same file nearby and the hunk context shifted.
+
 ## 1. How ingestion runs
 
 **Two writers, two separate locks - they CAN overlap.** `ingest.yml` uses `concurrency: group: ingest-pipeline` and
