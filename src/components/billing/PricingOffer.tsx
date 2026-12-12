@@ -221,6 +221,10 @@ const OFFER_CSS = `
   .cm-bar-expired { display: none; font-size: 14px; font-weight: 700; }
   .cm-bar.expired .cm-bar-expired { display: block; }
   .cm-bar.expired .cm-bar-live, .cm-bar.expired .cm-bar-btn { display: none; }
+  /* Server-reported state (offer ended, or the read failed): one plain line, and no wheel that cannot pay. */
+  .cm-bar-note { display: none; font-size: 13px; font-weight: 600; line-height: 1.35; }
+  .cm-bar.note .cm-bar-note { display: block; }
+  .cm-bar.note .cm-bar-live, .cm-bar.note .cm-bar-expired, .cm-bar.note .cm-bar-btn { display: none; }
 
   /* Entry choice (owner 7 Dec): Try your luck / Use promo code. Same sheet look as the wheel sheet. */
   #cmChoiceSheet {
@@ -572,8 +576,25 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
 
     /* ----- Countdown: the offer genuinely ends at zero ----- */
     const bar = $("cmBar");
+    const barNote = $("cmBarNote");
     let timer: ReturnType<typeof setInterval> | null = null;
     const pad = (n: number) => String(n).padStart(2, "0");
+
+    /**
+     * The server owns the offer. When it says the user's one offer is spent, or the read failed, the page says
+     * so in one line and drops any displayed discount: showing 40% off that the charge will not honour is worse
+     * than showing no offer, because the customer only finds out on the Razorpay sheet.
+     */
+    function showOfferState(kind: "expired" | "used" | "unavailable") {
+      barNote.textContent =
+        kind === "expired" ? "Your 40% offer has expired. Regular prices apply."
+        : kind === "used" ? "Your 40% offer has already been used. Regular prices apply."
+        : "We could not load your discount just now. Regular prices apply.";
+      bar.classList.remove("expired", "urgent");
+      bar.classList.add("show", "note");
+      setBarSpace(true);
+      document.dispatchEvent(new CustomEvent("cm:offer-reset"));
+    }
 
     function setBarSpace(on: boolean) {
       const h = on ? bar.offsetHeight : 0;
@@ -727,6 +748,14 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
               showResult();
               return;
             }
+            if (o && (o.status === "expired" || o.status === "used")) {
+              spun = spinning = false;
+              spinBtn.disabled = false;
+              spinBtn.textContent = "Spin";
+              closeResult();
+              showOfferState(o.status);
+              return;
+            }
           }
           throw new Error(`offer issue failed: ${res.status}`);
         } catch (e) {
@@ -837,36 +866,41 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         return;
       }
       (async () => {
+        isAuthed = true;
+        accessToken = token;
+        let res: Response;
         try {
-          isAuthed = true;
-          accessToken = token;
-          const res = await fetch("/api/billing/offer", {
+          res = await fetch("/api/billing/offer", {
             headers: { Authorization: `Bearer ${accessToken}` },
           });
-          if (!res.ok) {
-            isAuthed = false;
-            localStart(); // 429 / 503 / BILLING_DISABLED / OFFER_UNAVAILABLE: degrade gracefully
-            return;
-          }
-          const body = await res.json();
-          const o = body?.offer;
-          if (o && o.status === "active") {
-            current = { offer: CONFIG.offer, firstMonth: o.discountedPaise / 100, regular: o.regularPaise / 100, offerId: o.id };
-            applyValues(current);
-            spun = true;
-            spinBtn.textContent = "Claim my discount";
-            claimedRestoreTimer = setTimeout(() => {
-              announce();
-              startTimer(serverDeadline(o));
-            }, 0);
-            return; // already claimed: bar shows, wheel stays closed
-          }
-          if (o && (o.status === "used" || o.status === "expired")) return; // once per user
-          eligibleAutoOpenTimer = setTimeout(openChoice, CONFIG.autoOpenDelayMs); // no offer yet: eligible
         } catch {
-          isAuthed = false;
-          localStart(); // network or auth failure: degrade gracefully
+          showOfferState("unavailable");
+          return;
         }
+        if (!res.ok) {
+          // 429 / 503 / BILLING_DISABLED / OFFER_UNAVAILABLE. A signed-in page never falls back to the local
+          // guest offer: that displayed 40% off while the order, fail-closed, charged the list price.
+          showOfferState("unavailable");
+          return;
+        }
+        const body = await res.json().catch(() => ({}));
+        const o = body?.offer;
+        if (o && o.status === "active") {
+          current = { offer: CONFIG.offer, firstMonth: o.discountedPaise / 100, regular: o.regularPaise / 100, offerId: o.id };
+          applyValues(current);
+          spun = true;
+          spinBtn.textContent = "Claim my discount";
+          claimedRestoreTimer = setTimeout(() => {
+            announce();
+            startTimer(serverDeadline(o));
+          }, 0);
+          return; // already claimed: bar shows, wheel stays closed
+        }
+        if (o && (o.status === "used" || o.status === "expired")) {
+          showOfferState(o.status); // one offer per user, and this one is spent: say it, do not invite a spin
+          return;
+        }
+        eligibleAutoOpenTimer = setTimeout(openChoice, CONFIG.autoOpenDelayMs); // no offer yet: eligible
       })();
     };
 
@@ -944,6 +978,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         <div className="cm-bar-expired">
           Your <span data-cm="offer"></span>% offer has expired
         </div>
+        <div className="cm-bar-note" id="cmBarNote" role="status"></div>
         <button className="cm-bar-btn" id="cmBarBtn" type="button">
           Get my plan
         </button>
