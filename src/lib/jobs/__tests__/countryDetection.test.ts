@@ -74,3 +74,43 @@ describe("the ambiguity classes stay null", () => {
     expect(detectCountryCode("Hybrid")).toBeNull();
   });
 });
+
+describe("ranked evidence: an explicit country outranks a city mapping", () => {
+  // The defect: "Melbourne, Victoria, Australia" returned null because Victoria is also a city in Canada and
+  // Newcastle is also in the UK - a city mapping collided with the country the string states outright.
+  it("a city that exists in two countries no longer hides the country the string names", () => {
+    expect(detectCountryCode("Melbourne, Victoria, Australia")).toBe("AU");
+    expect(detectCountryCode("Newcastle, Australia")).toBe("AU");
+    expect(detectCountryCode("Perth, WA, Australia")).toBe("AU");
+    expect(detectCountryCode("Sydney, New South Wales, Australia")).toBe("AU");
+  });
+
+  it("a region that contains a country's name is not that country", () => {
+    // "New South Wales" contains "Wales". A rule that searched inside a part for a country name filed Sydney
+    // jobs under the United Kingdom; there is no such rule now, and the honest answer is null.
+    expect(detectCountryCode("Sydney, New South Wales")).toBeNull();
+    expect(detectCountryCode("New Mexico")).toBe("US"); // a US state, named as one
+    // Known residue, not fixed here: the pre-existing full-string country-name scan still turns "New England"
+    // into GB. Rare in postings, and removing that scan is a separate change with its own blast radius.
+  });
+
+  it("separate places that resolve to different countries stay null", () => {
+    expect(detectCountryCode("London; Singapore")).toBeNull();
+    expect(detectCountryCode("New York; Toronto GTA; San Francisco")).toBeNull();
+    expect(detectCountryCode("Toronto, Canada; Chicago, United States")).toBeNull();
+  });
+
+  it("a city qualified by a state or province resolves on the state", () => {
+    // The same weak signal is right in one string and wrong in the next, which is why the state wins.
+    expect(detectCountryCode("London, Alabama")).toBe("US");
+    expect(detectCountryCode("London, Ontario")).toBe("CA");
+    expect(detectCountryCode("Vancouver, WA")).toBe("US");
+    expect(detectCountryCode("Longview, WA; Vancouver, WA")).toBe("US");
+    expect(detectCountryCode("Austin, TX")).toBe("US");
+    expect(detectCountryCode("San Francisco, CA")).toBe("US");
+  });
+
+  it("a city with no country anywhere stays null rather than guessing", () => {
+    expect(detectCountryCode("Palo Alto")).toBeNull();
+  });
+});
