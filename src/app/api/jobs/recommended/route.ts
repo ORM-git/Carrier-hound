@@ -290,7 +290,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const workModelParam = searchParams.get("workModel") || "";
     const dateParam = searchParams.get("datePosted") || searchParams.get("date") || "";
     const experienceParam = searchParams.get("experience") || searchParams.get("exp") || "";
-    const salaryMinParam = searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
+    // One spelling set for one intent. The page sends minSalary, and reading only salaryMin/salary_min here
+    // meant a minSalary-only caller got the salary in ranking but no predicate in the query: the route read its
+    // whole pool, ranked it and threw most of it away. The ranker already disqualifies on answers.minSalary, so
+    // this changes what the database is asked for, not which jobs a user sees.
+    const salaryMinParam =
+      searchParams.get("salaryMin") || searchParams.get("salary_min") || searchParams.get("minSalary") || "";
     const sourceTypeParam = searchParams.get("sourceType") || searchParams.get("source_type") || "";
     const companyParam = searchParams.get("company") || "";
     const searchParam = searchParams.get("q") || searchParams.get("search") || "";
