@@ -186,6 +186,17 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
       }
     });
 
+    // Diagnostic only: the head count and the grouped sum are two independent reads of the same visible active set, so
+    // a difference means radar_location_groups() filters differently from the head count (a source filter, or status).
+    // It never changes the payload and never throws - a monitoring line that can fail a page is worse than the
+    // disagreement it is watching for.
+    if (activeTotal !== null && activeTotal !== groupTotal) {
+      console.warn(
+        `radar: header totalActive ${activeTotal} differs from the grouped sum ${groupTotal} ` +
+          `(delta ${activeTotal - groupTotal}); the SQL function and the head count disagree on the visible active set`,
+      );
+    }
+
     const payload = {
       header: {
         // Same definition as before: the exact count of visible active rows. The group sum is the fallback only
