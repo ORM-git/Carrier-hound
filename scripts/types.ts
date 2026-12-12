@@ -137,6 +137,10 @@ export interface IngestionRunSummary {
     purgePages?: number;
     purgeCandidatesSeen?: number;
     purgeCeilingHit?: boolean;
+    purgeDeferred?: number;
+    purgeOldestPostedAt?: string | null;
+    purgeNewestPostedAt?: string | null;
+    policy?: { unseenExpiryDays: number; maxPostedDays: number; permanentDeleteDays: number; maxDeletesPerRun: number };
   };
   /** Company-logo contract: companies handed to the repair loop this run and current coverage counts. */
   logos?: { companiesSeen: number; enqueued: number | null; status: string; affectedIds: string[]; coverage: Record<string, number> | null };

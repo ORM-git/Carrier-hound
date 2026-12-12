@@ -102,6 +102,7 @@ export interface CleanupConfig {
   permanentDeleteDays?: number; // default: 14 days
   dryRun?: boolean;
   skipUnseenCheck?: boolean; // destructive safety: skips last_seen_at expiration during seed/partial runs
+  maxDeletesPerRun?: number; // delete cap; defaults to CLEANUP_MAX_DELETES_PER_RUN (5,000, env-overridable)
 }
 
 export interface CleanupResult {
@@ -116,6 +117,12 @@ export interface CleanupResult {
   purgePages?: number;
   purgeCandidatesSeen?: number;
   purgeCeilingHit?: boolean;
+  /** Rows that matched the purge but were left for a later run because of the delete cap. */
+  purgeDeferred?: number;
+  /** The policy the run applied, so a big number in the log can be read against its rule rather than guessed at. */
+  policy?: { unseenExpiryDays: number; maxPostedDays: number; permanentDeleteDays: number; maxDeletesPerRun: number };
+  purgeOldestPostedAt?: string | null;
+  purgeNewestPostedAt?: string | null;
 }
 
 /**
@@ -146,6 +153,12 @@ export function isAtsJob(job: { source?: string; source_type?: string }): boolea
 // and at 1,000 rows per query plus 200-row updates it is ~150 round trips, comfortably inside the job's 15-minute limit.
 export const CLEANUP_PAGE_SIZE = 1000;
 export const CLEANUP_MAX_CANDIDATES_PER_RUN = 25000;
+
+// A delete cannot be reviewed after the fact, so it gets its own cap, separate from the read ceiling above. The first
+// runs after this change delete at most 5,000 rows and report the rest as deferred: "the cap was lifted" and "the rule
+// changed" would look identical in a count, and finding that out on 5,000 rows is cheap. Raise it deliberately with
+// CLEANUP_MAX_DELETES_PER_RUN once a run's numbers have been read.
+export const CLEANUP_MAX_DELETES_PER_RUN = Number(process.env.CLEANUP_MAX_DELETES_PER_RUN || 5000);
 
 interface CandidatePage { rows: any[]; error: any; pages: number; ceilingHit: boolean }
 
@@ -243,6 +256,7 @@ export async function runJobCleanup(
     permanentDeleteDays = 14,
     dryRun = false,
     skipUnseenCheck = false,
+    maxDeletesPerRun = CLEANUP_MAX_DELETES_PER_RUN,
   } = config;
 
   const now = new Date();
@@ -262,6 +276,9 @@ export async function runJobCleanup(
 
   let markedExpired = 0;
   let permanentlyDeleted = 0;
+  let purgeDeferred = 0;
+  let purgeOldestPostedAt: string | null = null;
+  let purgeNewestPostedAt: string | null = null;
 
   // Find active jobs that meet expiration criteria
   let expiredJobs: any[] | null = null;
@@ -406,8 +423,36 @@ export async function runJobCleanup(
   if (selectPurgeError) {
     console.error(`❌ [Cleanup] Failed to query purge candidates:`, selectPurgeError.message);
   } else if (purgeJobs && purgeJobs.length > 0) {
+    // The delete cap: what matched versus what this run is allowed to remove. Anything over the cap is deferred to a
+    // later run and reported, so a run can never quietly delete more than the operator has signed off.
+    const matchedPurge = purgeJobs.length;
+    if (matchedPurge > maxDeletesPerRun) {
+      purgeDeferred = matchedPurge - maxDeletesPerRun;
+      purgeJobs = purgeJobs.slice(0, maxDeletesPerRun);
+      const capMessage =
+        `STOPPED AT THE DELETE CAP: ${matchedPurge} rows matched the purge, deleting ${maxDeletesPerRun}, deferring ` +
+        `${purgeDeferred} to the next run. Raise CLEANUP_MAX_DELETES_PER_RUN only after reading this run's numbers.`;
+      console.log(`\n⛔ [Cleanup] ${capMessage}`);
+      // Loud enough for the health sweep, not just the log: a run that stops at the cap is not a failure, but it does
+      // mean work is waiting, and two of them in a row means the backlog is growing. GitHub surfaces this annotation.
+      console.log(`::warning title=Cleanup delete cap reached::${capMessage}`);
+    }
     permanentlyDeleted = purgeJobs.length;
-    console.log(`\n🗑️ [Cleanup] Listing ${permanentlyDeleted} inactive/expired jobs eligible for permanent deletion (unseen > ${permanentDeleteDays}d):`);
+    // The ages of the rows about to be deleted, so a large count can be read against what it actually is.
+    const postedTimes = purgeJobs.map((j) => j.posted_at).filter(Boolean).sort();
+    purgeOldestPostedAt = postedTimes[0] || null;
+    purgeNewestPostedAt = postedTimes[postedTimes.length - 1] || null;
+    console.log(
+      `\n🗑️ [Cleanup] Listing ${permanentlyDeleted} inactive/expired jobs eligible for permanent deletion (unseen > ${permanentDeleteDays}d)` +
+        (purgeDeferred > 0 ? `, ${purgeDeferred} deferred by the delete cap` : '') + ':',
+    );
+    console.log(
+      `   Policy applied: unseen > ${unseenExpiryDays}d expires; posted_at > ${maxPostedDays}d expires unless still seen on its board; ` +
+        `permanent delete only when last_seen_at > ${permanentDeleteDays}d; delete cap ${maxDeletesPerRun}/run.`,
+    );
+    if (postedTimes.length > 0) {
+      console.log(`   Rows to delete: ${permanentlyDeleted}, posted_at from ${purgeOldestPostedAt} to ${purgeNewestPostedAt}.`);
+    }
     for (const p of purgeJobs) {
       console.log(`   - [PURGE] "${p.title || p.id}" at ${p.company || 'Unknown'} (${p.source || 'N/A'}) | status: ${p.status} | last_seen: ${p.last_seen_at}`);
     }
@@ -440,5 +485,9 @@ export async function runJobCleanup(
     purgePages: purgeCollected.pages,
     purgeCandidatesSeen: purgeCollected.rows.length,
     purgeCeilingHit: purgeCollected.ceilingHit,
+    purgeDeferred,
+    purgeOldestPostedAt,
+    purgeNewestPostedAt,
+    policy: { unseenExpiryDays, maxPostedDays, permanentDeleteDays, maxDeletesPerRun },
   };
 }

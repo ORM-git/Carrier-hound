@@ -2044,6 +2044,15 @@ async function main() {
       skipUnseenCheck: !isFullRun,
     });
     summary.cleanup = cleanupResult;
+    // A capped purge is not a failure, but it means rows are waiting for a later run. Putting it through the degradation
+    // path is what makes the run status "warning" and writes it into ingest_runs.error, which is where the health sweep
+    // reads. A silent cap is worse than no cap: two capped runs in a row means the backlog is growing.
+    if ((cleanupResult.purgeDeferred || 0) > 0) {
+      recordDegradation(
+        'cleanup delete cap',
+        `${cleanupResult.purgeDeferred} row(s) deferred to a later run (cap ${cleanupResult.policy?.maxDeletesPerRun ?? 'unknown'}/run) - work is waiting, this is not a failure`,
+      );
+    }
   }
 
   const endTime = Date.now();
@@ -2130,6 +2139,9 @@ async function main() {
     console.log(`Purged Deleted:   ${summary.cleanup.permanentlyDeleted}`);
     if (summary.cleanup.candidateCeilingHit) {
       console.log(`Expiry Candidates: CEILING HIT at ${summary.cleanup.candidatesSeen} rows - the rest waits for the next run`);
+    }
+    if ((summary.cleanup.purgeDeferred || 0) > 0) {
+      console.log(`Deferred Rows:    ${summary.cleanup.purgeDeferred} over the delete cap, waiting for a later run`);
     }
     if (summary.cleanup.purgeCeilingHit) {
       console.log(`Purge Candidates: CEILING HIT at ${summary.cleanup.purgeCandidatesSeen} rows - the rest waits for the next run`);

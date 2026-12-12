@@ -1420,6 +1420,49 @@ async function runTests() {
     assert(deletedIds.length === 2_500, `Every purge candidate was passed to delete (got ${deletedIds.length})`);
   }
 
+  // A delete cannot be reviewed after the fact, so the purge has its own cap separate from the read ceiling. This asserts
+  // that a run over the cap deletes only the cap, reports the rest as deferred, and prints the policy it applied.
+  {
+    const old = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString();
+    const many = Array.from({ length: 2_500 }, (_, n) => ({
+      id: `cap-${String(n).padStart(5, '0')}`,
+      title: `Cap ${n}`,
+      company: 'Cap Co',
+      source: 'remoteok',
+      source_type: 'aggregator',
+      posted_at: old,
+      last_seen_at: old,
+      expires_at: null,
+      is_active: false,
+      status: 'expired',
+    }));
+    const capClient = createMockSupabase(many);
+    const capped = await runJobCleanup(capClient as any, { dryRun: false, maxDeletesPerRun: 1_000 });
+    assert(capped.permanentlyDeleted === 1_000, `Delete cap stops the purge at 1,000 (deleted ${capped.permanentlyDeleted})`);
+    assert(capped.purgeDeferred === 1_500, `Deferred rows are reported, not silently dropped (deferred ${capped.purgeDeferred})`);
+    const ids = capClient._deleteCalls.flatMap((c: any) => c.ids);
+    assert(ids.length === 1_000, `Only the capped number of ids reaches delete (got ${ids.length})`);
+    assert(capped.policy?.maxDeletesPerRun === 1_000, 'The run result carries the delete cap it applied');    // The cap must be visible outside the log, or a capped run looks like a complete one. GitHub's warning annotation
+    // is what the health sweep and the Actions UI pick up.
+    const logged: string[] = [];
+    const origLog = console.log;
+    console.log = (...a: any[]) => { logged.push(a.map(String).join(' ')); };
+    try {
+      const annClient = createMockSupabase(many);
+      await runJobCleanup(annClient as any, { dryRun: false, maxDeletesPerRun: 1_000 });
+    } finally {
+      console.log = origLog;
+    }
+    assert(
+      logged.some((l) => l.startsWith('::warning title=Cleanup delete cap reached::')),
+      'A capped run emits a GitHub warning annotation, not only a log line',
+      logged.filter((l) => l.includes('DELETE CAP')).slice(0, 2),
+    );
+
+    assert(capped.policy?.permanentDeleteDays === 14, 'The run result carries the purge window');
+    assert(capped.purgeOldestPostedAt === old, `The oldest posted_at among the deleted rows is reported (${capped.purgeOldestPostedAt})`);
+  }
+
   assert(
     cleanupResult.permanentlyDeleted === 1,
     `Inactive job unseen > 14 days permanently purged (actual: ${cleanupResult.permanentlyDeleted})`
