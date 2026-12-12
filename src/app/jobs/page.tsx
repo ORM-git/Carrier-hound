@@ -6,7 +6,7 @@ import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useR
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
-import { getLiveJobs, getLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
+import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
 import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
@@ -626,25 +626,31 @@ function JobsPageInner() {
       pendingJobIdRef.current = restoreId;
       setDetailLoading(true);
       setDetailStatus(null);
-      getLiveJobById(restoreId, isPro)
-        .then((job) => {
+      readLiveJobById(restoreId, isPro)
+        .then((result) => {
           if (attempt !== detailReadAttemptRef.current) return;
-          pendingJobIdRef.current = null;
           setDetailLoading(false);
-          if (job) {
-            if (job.isExpired || job.status === "expired" || job.status === "closed") {
+          if (result.status === "found") {
+            pendingJobIdRef.current = null;
+            if (result.job.isExpired || result.job.status === "expired" || result.job.status === "closed") {
               setDetailStatus("expired");
             }
-            setSelectedJob(job);
-          } else {
+            setSelectedJob(result.job);
+          } else if (result.status === "missing") {
+            // The server said there is no such job: this is the only answer that may clear the id.
+            pendingJobIdRef.current = null;
             setDetailStatus("not-found");
+          } else {
+            // Withheld, not absent. Keep the id so the reader does not lose their place, and do not claim the
+            // job is missing; whatever this state renders today, it is not a 404.
+            setDetailStatus(null);
           }
         })
         .catch(() => {
           if (attempt !== detailReadAttemptRef.current) return;
-          pendingJobIdRef.current = null;
           setDetailLoading(false);
-          setDetailStatus("not-found");
+          // A failed read is not an absent job either.
+          setDetailStatus(null);
         });
     }
 
@@ -838,25 +844,28 @@ function JobsPageInner() {
         } else {
           setDetailLoading(true);
           setDetailStatus(null);
-          getLiveJobById(qId, isPro)
-            .then((job) => {
+          readLiveJobById(qId, isPro)
+            .then((result) => {
               if (!popStillCurrent()) return;
-              pendingJobIdRef.current = null;
               setDetailLoading(false);
-              if (job) {
-                if (job.isExpired || job.status === "expired" || job.status === "closed") {
+              if (result.status === "found") {
+                pendingJobIdRef.current = null;
+                if (result.job.isExpired || result.job.status === "expired" || result.job.status === "closed") {
                   setDetailStatus("expired");
                 }
-                setSelectedJob(job);
-              } else {
+                setSelectedJob(result.job);
+              } else if (result.status === "missing") {
+                pendingJobIdRef.current = null;
                 setDetailStatus("not-found");
+              } else {
+                // Same rule on Back/Forward: a withheld read keeps the id and is never called missing.
+                setDetailStatus(null);
               }
             })
             .catch(() => {
               if (!popStillCurrent()) return;
-              pendingJobIdRef.current = null;
               setDetailLoading(false);
-              setDetailStatus("not-found");
+              setDetailStatus(null);
             });
         }
       } else {
@@ -2074,7 +2083,7 @@ function JobsPageInner() {
 
   const handleToggleApplied = async (job: LiveJob) => {
     if (!user) {
-      handleLockedAction();
+      handleLockedAction(undefined, job.id);
       return;
     }
     // Synchronous lock check: immediately aborts duplicate same-tick invocations
@@ -2217,6 +2226,14 @@ function JobsPageInner() {
       if (typeof window !== "undefined") {
         scrollPositionRef.current = window.scrollY;
         window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+        // The upgrade screen keeps the job in the URL, so the card is shareable and reloadable.
+        const params = new URLSearchParams(window.location.search);
+        params.set("id", job.id);
+        window.history.pushState(
+          { jobId: job.id, scrollPos: scrollPositionRef.current },
+          "",
+          `${window.location.pathname}?${params.toString()}`
+        );
       }
       setJobTapUpgradeOpen(true);
       return;
@@ -2279,6 +2296,11 @@ function JobsPageInner() {
   const handleUpgradeBackToList = () => {
     setJobTapUpgradeOpen(false);
     if (typeof window !== "undefined") {
+      // Leaving the upgrade screen drops the job id it put in the URL.
+      const params = new URLSearchParams(window.location.search);
+      params.delete("id");
+      const qs = params.toString();
+      window.history.pushState(null, "", qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
       requestAnimationFrame(() => {
         window.scrollTo(0, scrollPositionRef.current || 0);
       });
@@ -2316,17 +2338,15 @@ function JobsPageInner() {
     );
   };
 
-  const handleLockedAction = (e?: React.MouseEvent) => {
+  const handleLockedAction = (e?: React.MouseEvent, jobId?: string) => {
     if (e) {
       e.preventDefault();
       e.stopPropagation();
     }
     if (!user) {
-      const currentPath =
-        typeof window !== "undefined"
-          ? window.location.pathname + window.location.search
-          : "/jobs";
-      router.push(`/login?returnTo=${encodeURIComponent(currentPath)}`);
+      // Keep the job in the return path: signing in lands the reader back on that job, not the feed top.
+      const target = jobId ? `/jobs?id=${encodeURIComponent(jobId)}` : "/jobs";
+      router.push(`/login?returnTo=${encodeURIComponent(target)}`);
     } else {
       setIsPaywallOpen(true);
     }
@@ -2761,7 +2781,7 @@ function JobsPageInner() {
                     }) ||
                     selectedJob?.proUnlockError
                   ) {
-                    handleLockedAction(e);
+                    handleLockedAction(e, selectedJob?.id);
                   }
                 }}
                 onBack={handleBackToList}

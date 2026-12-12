@@ -724,6 +724,20 @@ paths:
         "200": { description: Events stored }
         "204": { description: Nothing stored }
         "429": { description: Rate limited }
+  /api/analytics/internal-user:
+    get:
+      tags: [analytics]
+      summary: Whether the caller's own session is an internal account
+      description: >-
+        Feeds the PostHog internal-traffic marker. Requires a Bearer session token
+        or the Supabase auth cookie; an anonymous or invalid session gets false.
+        Returns a boolean only, never an address, and every response is no-store.
+        Rate limited per address.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: "internal: true or false for the caller's own session" }
+        "429": { description: Rate limited }
+
 components:
   securitySchemes:
     bearerAuth:

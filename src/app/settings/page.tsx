@@ -11,6 +11,7 @@ import { getAuthUser, getUserPreferences, saveUserPreferences, signOutUser } fro
 import { UserPreferences } from "@/lib/auth/types";
 import { categoriesForRoles } from "@/lib/onboarding/roleCategories";
 import { workModelsFromLegacy } from "@/lib/preferences/feedConstraints";
+import { defaultSalaryCurrency } from "@/lib/preferences/currencyFromCountry";
 import { readUserSubscription, cancelAutoRenewSubscription } from "@/lib/billing/subscription";
 import BillingAccessSummary from "@/components/billing/BillingAccessSummary";
 import { UserSubscription } from "@/lib/billing/types";
@@ -32,6 +33,24 @@ import {
 import { toast } from "react-toastify";
 import { WORK_AUTH_OPTIONS } from "@/data/onboardingCategories";
 import { isWorkAuthComplete, parseWorkAuth, toggleWorkAuth, type WorkAuthId } from "@/lib/onboarding/workAuth";
+
+// Which method this account last signed in with. app_metadata.providers lists every linked provider,
+// so an email account that later linked Google read "Google OAuth" even after a password sign-in; the
+// identity with the newest last_sign_in_at is the method that was actually used.
+function lastSignInProvider(user: User | null | undefined): string | null {
+  if (!user) return null;
+  const identities = (user.identities ?? []) as Array<{ provider?: string; last_sign_in_at?: string | null }>;
+  const dated = identities
+    .filter((identity) => identity.provider)
+    .sort((a, b) => (b.last_sign_in_at ?? "").localeCompare(a.last_sign_in_at ?? ""));
+  if (dated.length > 0 && dated[0].last_sign_in_at) return dated[0].provider ?? null;
+  const provider = (user.app_metadata as { provider?: string } | undefined)?.provider;
+  return typeof provider === "string" ? provider : null;
+}
+
+// One locale and timezone for every date on this page, so the render matches on server and client.
+const formatDate = (value: string | number | Date) =>
+  new Date(value).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
 function SettingsPageInner() {
   const { isExpanded } = useSidebarMode();
@@ -122,7 +141,8 @@ function SettingsPageInner() {
         setWorkAuth(p.workAuth || "");
         setEmploymentTypes(p.employmentTypes || []);
         setMinSalary(p.minSalary);
-        setSalaryCurrency(p.salaryCurrency || "USD");
+        // An explicit choice wins; otherwise the form starts in the currency of the saved country.
+        setSalaryCurrency(p.salaryCurrency || defaultSalaryCurrency(p.country, p.countryCode));
         setDailyDigestOptIn(p.dailyDigestOptIn ?? false);
       });
 
@@ -327,7 +347,7 @@ function SettingsPageInner() {
   const planPending = subscriptionRead === "loading";
 
   return (
-    <LoggedInAppShell pageLabel="SETTINGS" user={user} isPro={planKnown ? isPro : undefined}>
+    <LoggedInAppShell pageLabel="SETTINGS" user={user} isPro={planKnown ? isPro : undefined} hasOwnPageHeading>
       <div className="max-w-[1180px] w-full mx-auto px-4 sm:px-8 pt-7 pb-5">
         <div>
           <h1 className="text-[clamp(28px,5vw,40px)] leading-[1.08] font-bold tracking-[-0.04em] text-[#0B1437]">
@@ -355,8 +375,8 @@ function SettingsPageInner() {
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-slate-600">
-                <span className="text-slate-500">Auth Method:</span>
-                {user.app_metadata?.providers?.includes("google") ? (
+                <span className="text-slate-500">Last sign-in:</span>
+                {lastSignInProvider(user) === "google" ? (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800 text-xs font-semibold border border-slate-200">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                     Google OAuth
@@ -672,14 +692,14 @@ function SettingsPageInner() {
                           Auto-renewal cancelled
                         </span>
                         <span className="text-slate-500">
-                          Your Pro access remains active until <strong>{new Date(subscription.currentPeriodEnd).toLocaleDateString()}</strong>.
+                          Your Pro access remains active until <strong>{formatDate(subscription.currentPeriodEnd)}</strong>.
                         </span>
                       </div>
                     ) : (
                       <>
                         <div>
                           <span className="text-slate-600 block">
-                            Auto-renews on: <strong>{new Date(subscription.currentPeriodEnd).toLocaleDateString()}</strong> (₹799/month)
+                            Auto-renews on: <strong>{formatDate(subscription.currentPeriodEnd)}</strong> (₹799/month)
                           </span>
                           <span className="text-slate-400 text-[11px]">
                             Renews monthly for up to 12 cycles unless cancelled. Cancel anytime before your renewal date.
@@ -697,7 +717,7 @@ function SettingsPageInner() {
                     )
                   ) : (
                     <span className="text-slate-600">
-                      Pro access ends on: <strong>{new Date(subscription.currentPeriodEnd).toLocaleDateString()}</strong> (plans do not auto-renew)
+                      Pro access ends on: <strong>{formatDate(subscription.currentPeriodEnd)}</strong> (plans do not auto-renew)
                     </span>
                   )}
                 </div>

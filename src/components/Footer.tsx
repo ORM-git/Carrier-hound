@@ -192,11 +192,8 @@ export default function Footer({ isGuide = false }: FooterProps) {
                   Worldwide Remote
                 </Link>
               </li>
-              <li>
-                <Link href="/radar" prefetch={false} className={publicFooterLinkClass}>
-                  3D Job Radar
-                </Link>
-              </li>
+              {/* The public footer is signed-out territory and /radar is a protected route, so it is not
+                  offered here; signed-in readers reach it from the app rail. */}
               <li>
                 <Link href="/remote" prefetch={false} className={publicFooterLinkClass}>
                   Remote Guides
@@ -211,11 +208,8 @@ export default function Footer({ isGuide = false }: FooterProps) {
               Platform
             </h3>
             <ul className="space-y-0">
-              <li>
-                <Link href="/tracker" prefetch={false} className={publicFooterLinkClass}>
-                  Applications Tracker
-                </Link>
-              </li>
+              {/* Same rule as /radar above: /tracker is a protected route, so a signed-out reader sent there
+                  bounces to login. Signed-in readers reach the tracker from the app rail. */}
               <li>
                 <Link href="/pricing" prefetch={false} className={publicFooterLinkClass}>
                   Pricing & Plans

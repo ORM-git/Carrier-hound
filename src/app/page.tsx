@@ -33,7 +33,7 @@ export default function HomePage() {
   }, []);
 
   return (
-    <main className="min-h-screen cmv2">
+    <div className="min-h-screen cmv2">
       <link rel="preload" href="/fonts/sora/sora-1.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
 
 <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
@@ -63,7 +63,7 @@ export default function HomePage() {
 
 <header className="nav" id="nav">
 <div className="wrap nav-in">
-<a className="logo" href="#top" aria-label="Career Monke home"><svg viewBox="0 0 1600 342" aria-hidden="true"><use href="#cm-logo" /></svg></a>
+<a className="logo" href="/" aria-label="Career Monke home"><svg viewBox="0 0 1600 342" aria-hidden="true"><use href="#cm-logo" /></svg></a>
 <a className="nav-btn" href="/login">Sign in</a>
 </div>
 </header>
@@ -94,9 +94,9 @@ export default function HomePage() {
 </div>
 <div className="stats-wrap">
 <div className="stats">
-<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="3" data-suf="x">3x</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">higher callback rate</span></div>
-<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="94" data-suf="%">94%</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">ATS keyword alignment</span></div>
-<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="500" data-suf="k+">500k+</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">Fresh roles active daily</span></div>
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" aria-hidden="true" data-to="3" data-suf="x">3x</span><span className="sr-only">3x</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">higher callback rate</span></div>
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" aria-hidden="true" data-to="94" data-suf="%">94%</span><span className="sr-only">94%</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">ATS keyword alignment</span></div>
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" aria-hidden="true" data-to="500" data-suf="k+">500k+</span><span className="sr-only">500k+</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">Fresh roles active daily</span></div>
 </div>
 <p className="foot-note">*Based on early access user surveys</p>
 </div>
@@ -257,7 +257,7 @@ export default function HomePage() {
 <div className="ft-top">
 <div><p className="ft-tag">Verified jobs, direct from employers</p><a className="btn btn-accent" href={VIEW_JOBS_AUTH_HREF}>View Jobs <span className="ar">→</span></a></div>
 <div className="ft-cols">
-<div><h4>Product</h4><a href="/jobs">Live Job Search</a><a href="/jobs">Companies Hiring</a><a href="/pricing">Pricing &amp; Plans</a><a href="/login">Member Sign In</a><a href="/worldwide">Worldwide Directory</a><a href="mailto:support@careermonke.com">Support</a></div>
+<div><h4>Product</h4><a href="/jobs">Live Job Search</a><a href="/pricing">Pricing &amp; Plans</a><a href="/login">Member Sign In</a><a href="/worldwide">Worldwide Directory</a><a href="mailto:support@careermonke.com">Support</a></div>
 <div><h4>Company</h4><a href="/about">About Us</a><a href="/contact">Contact Us</a><a href="/privacy-policy">Privacy Policy</a><a href="/terms-and-conditions">Terms &amp; Conditions</a><a href="/refund-policy">Refund Policy</a><a href="https://x.com/careermonke">X (Twitter)</a><a href="https://linkedin.com/company/careermonke">LinkedIn</a></div>
 </div>
 </div>
@@ -273,6 +273,6 @@ export default function HomePage() {
 <a href={VIEW_JOBS_AUTH_HREF}>View Jobs <span aria-hidden="true">→</span></a>
 </aside>
 
-    </main>
+    </div>
   );
 }

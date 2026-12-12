@@ -1730,24 +1730,47 @@ export function keepSameJobLogoIdentity(detail: LiveJob, listing: LiveJob | null
   };
 }
 
-const detailInFlight = new Map<string, Promise<LiveJob | null>>();
+/**
+ * What a single-job read actually learned. A bare null used to stand for both "no such job" and "the
+ * server would not hand this one over" (a 403 gate, or an ambiguous answer the client fallback could not
+ * settle), so the detail view called a withheld job missing and cleared its id from the URL.
+ *
+ * - found:   the row came back (a masked row is still "found": comp_masked true, company "Verified Employer").
+ * - masked:  the read was refused or stayed ambiguous. Not evidence of absence: keep the id, keep the place.
+ * - missing: the server said so definitively (`jobLookup: "not-found"`), or there was no id to read.
+ */
+export type JobReadResult =
+  | { status: "found"; job: LiveJob }
+  | { status: "masked" }
+  | { status: "missing" };
 
-/** Concurrent detail requests for the same job and tier share one network round trip (select + refresh effect). */
-export async function getLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
+const detailInFlight = new Map<string, Promise<JobReadResult>>();
+
+/**
+ * The discriminated read, for callers that must tell "withheld" from "absent" (the detail view's
+ * not-found branch). Returns a copy of the job so a caller's edits cannot reach the shared result.
+ */
+export async function readLiveJobById(jobId: string, isPro: boolean = false): Promise<JobReadResult> {
   const key = `${isPro ? "pro" : "free"}:${(jobId || "").trim()}`;
   let pending = detailInFlight.get(key);
   if (!pending) {
     pending = loadLiveJobById(jobId, isPro).finally(() => { detailInFlight.delete(key); });
     detailInFlight.set(key, pending);
   }
-  const job = await pending;
-  return job ? { ...job } : job;
+  const result = await pending;
+  return result.status === "found" ? { status: "found", job: { ...result.job } } : result;
 }
 
-async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
+/** Concurrent detail requests for the same job and tier share one network round trip (select + refresh effect). */
+export async function getLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
+  const result = await readLiveJobById(jobId, isPro);
+  return result.status === "found" ? { ...result.job } : null;
+}
+
+async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<JobReadResult> {
   // One reference instant per response: every score and revision below is computed at it.
   const scoredAt = Date.now();
-  if (!jobId || !jobId.trim()) return null;
+  if (!jobId || !jobId.trim()) return { status: "missing" };
   const cleanId = jobId.trim();
 
   let proUnlockError: ProUnlockError | undefined;
@@ -1777,6 +1800,8 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
             if (job) {
               const isInactive = Boolean(job.isExpired || job.is_expired || job.is_active === false || job.status === "expired" || job.status === "closed");
               return {
+              status: "found",
+              job: {
                 id: job.id,
                 title: stripHtmlAndExecutableMarkup(job.title || "Untitled Position"),
                 company: stripHtmlAndExecutableMarkup(job.company || "Verified Employer"),
@@ -1819,6 +1844,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
                 matchScore: typeof job.matchScore === "number" ? job.matchScore : null,
                 matchBreakdown: job.matchBreakdown && typeof job.matchBreakdown === "object" ? job.matchBreakdown : null,
                 scoreRevision: job.scoreRevision ?? null,
+              },
               };
             }
           } else {
@@ -1863,7 +1889,8 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
 
       const res = await fetch(`/api/jobs/search?id=${encodeURIComponent(cleanId)}`, { headers });
       if (res.status === 403) {
-        return null;
+        // The gate refused this read. That is not evidence the job does not exist.
+        return { status: "masked" };
       }
       if (res.ok) {
         const json = await res.json();
@@ -1871,13 +1898,16 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
         // client-side fallback below would only add two round trips it cannot answer (anon holds no grant on
         // public.jobs, and the jobs_public view filters inactive rows out). Without the marker the answer is
         // ambiguous, so the fallback still runs.
-        if (json?.jobLookup === "not-found") return null;
+        if (json?.jobLookup === "not-found") return { status: "missing" };
         if (Array.isArray(json.jobs) && json.jobs.length > 0) {
           const job = json.jobs[0];
           return {
+              status: "found",
+              job: {
             ...job,
             isExpired: Boolean(job.isExpired || job.status === "expired" || job.status === "closed"),
             proUnlockError,
+          },
           };
         }
       }
@@ -1916,6 +1946,8 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
       const row = data as any;
       const expired = Boolean(isInactive || row.is_active === false || row.status === "expired" || row.status === "closed");
       return {
+              status: "found",
+              job: {
         id: row.id,
         title: row.title || "Untitled Position",
         company: "Verified Employer",
@@ -1939,15 +1971,16 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<L
         isExpired: expired,
         status: expired ? "expired" : (row.status || "active"),
         proUnlockError,
+      },
       };
     }
   } catch (err) {
     log.warn("Public job fetch error:", { error: err });
   }
 
-
-
-  return null;
+  // Every path that reached here failed to read the row: refused, errored, or answered ambiguously. None of
+  // that is proof the job does not exist, so the detail view must not call it missing.
+  return { status: "masked" };
 }
 
 let cachedAllActiveJobs: LiveJob[] | null = null;

@@ -55,8 +55,12 @@ describe("plan-lock UI", () => {
     process.env = { ...env };
   });
 
-  const mount = async (owned: string | null) => {
-    mockGetOwnedPlan.mockResolvedValue(owned);
+  const mount = async (owned: string | null, expiresAt: string | null = "2027-01-01T00:00:00Z") => {
+    mockGetOwnedPlan.mockResolvedValue(
+      owned
+        ? { status: "owned", plan: owned, expiresAt }
+        : { status: "none", plan: null, expiresAt: null }
+    );
     await act(async () => {
       root!.render(createElement(PricingPage));
       await Promise.resolve();
@@ -98,6 +102,25 @@ describe("plan-lock UI", () => {
     expect(btn("weekly").textContent).toBe("Buy Weekly");
     expect(btn("monthly").textContent).toBe("Buy Monthly");
     expect(btn("quarterly").textContent).toBe("Buy Quarterly");
+  });
+
+  it("shows the period end the reader already owns", async () => {
+    await mount("monthly", "2027-02-03T00:00:00Z");
+    const line = container.querySelector('[data-testid="pricing-pro-until"]');
+    expect(line?.textContent).toBe("Pro until 3 Feb 2027");
+  });
+
+  it("a failed eligibility read says so instead of presenting every plan as buyable", async () => {
+    mockGetOwnedPlan.mockResolvedValue({ status: "error", plan: null, expiresAt: null });
+    await act(async () => {
+      root!.render(createElement(PricingPage));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="pricing-plan-check-failed"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="pricing-pro-until"]')).toBeNull();
   });
 
   it("locked buttons never start checkout", async () => {
