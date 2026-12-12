@@ -4,7 +4,7 @@ import { checkSharedRateLimit, TRACK_RATE_LIMIT, trackRateLimitStore } from "@/l
 import { getClientIpFromRequest, checkRateLimit, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { extractToken } from "@/lib/admin/auth";
 
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 
 import { createLogger } from "@/lib/observability/logger";
