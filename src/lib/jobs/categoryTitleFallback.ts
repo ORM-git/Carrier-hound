@@ -1,3 +1,4 @@
+import { expandCategoryFilter, resolveCategorySlug } from "@/lib/taxonomy";
 // Category filter for the v2 categories that still lean on a title fallback until the category backfill has run.
 // The fallback matches WHOLE WORDS only (PostgREST imatch with \y word boundaries), so "Preconstruction" no longer
 // matches "construction". Once the backfill has run, set CATEGORY_TITLE_FALLBACK_ENABLED to false: the filter then
@@ -33,7 +34,10 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   // category=mobile-dev reached "mobile" and served an AI engineer whose team was called Web&Mobile,
   // data-analytics reached "data" and served a Data Center Technician, and cyber-security reached
   // "security" and served a product marketing manager. Phrases only, never a bare "data" or "mobile".
-  data: ["data engineer", "data scientist", "data analyst", "data analytics", "data science", "data architect", "data warehouse", "data platform", "big data"],
+  // "database administrator" and the analytics-manager phrases are here because the old substring match covered them
+  // and a DBA is a data role: the re-record named row ...-108 "Database Administrator" (stored as engineering) as the
+  // one the first version of this list dropped. Whole phrases, so "database" alone cannot pull in "Database Marketing".
+  data: ["data engineer", "data scientist", "data analyst", "data analytics", "data science", "data architect", "data warehouse", "data platform", "big data", "database administrator", "database engineer", "database developer", "dba", "analytics manager", "analytics engineer", "business intelligence"],
   "data-science": ["data scientist", "data science", "applied scientist", "machine learning scientist"],
   analytics: ["analytics", "analytics engineer", "product analyst", "business intelligence", "reporting analyst"],
   "business-intelligence": ["business intelligence", "bi developer", "bi analyst", "power bi", "tableau"],
@@ -51,6 +55,19 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   // content-marketing). Those had no term list, so each fell to the raw category.ilike.%slug%,title.ilike.%slug%
   // else - the predicate shape that makes hr and logistics cost about fifty times an engineering query, because the
   // planner walks the newest-first index discarding most of the rows it reads. Whole phrases, same shape as above.
+  // 12 Dec: the last slugs still matching on a raw substring. operations matched "DevOps" on %ops%, which is why a
+  // Healthcare reader saw 7 healthcare rows and 18 others while the catalog said 1. Whole words and whole phrases
+  // only, and the catalog counts with this same list (countCategories below), so the chip and the page agree.
+  operations: ["operations", "operation", "operational", "ops", "business operations", "revenue operations", "process improvement"],
+  "customer-support": ["customer support", "customer service", "customer success", "customer experience", "technical support", "support engineer", "support specialist", "support analyst", "support agent", "support representative", "support", "help desk", "call center", "contact center", "client support"],
+  legal: ["legal", "compliance", "regulatory", "paralegal", "counsel", "attorney", "lawyer", "contracts manager", "contract manager"],
+  healthcare: ["healthcare", "health", "clinical", "medical", "nurse", "nursing", "pharma", "pharmaceutical", "biotech", "patient", "physician", "hospital", "therapist"],
+  // "ai" is whole-word only, so "Airtel" and "Air India" stay out; the phrases carry the rest of the field.
+  ai: ["ai", "artificial intelligence", "machine learning", "deep learning", "llm", "nlp", "generative ai", "computer vision", "mlops", "ai engineer", "ai researcher", "ai scientist", "ai developer"],
+  // The canonical keys the data values resolve to: a chip's value is "ai"/"data", the taxonomy slug is "ai-ml"/
+  // "data-analytics", and both reach this ladder.
+  "ai-ml": ["ai", "artificial intelligence", "machine learning", "deep learning", "llm", "nlp", "generative ai", "computer vision", "mlops", "ai engineer", "ai researcher", "ai scientist", "ai developer"],
+  "data-analytics": ["data engineer", "data scientist", "data analyst", "data analytics", "data science", "data architect", "data warehouse", "data platform", "big data", "database administrator", "database engineer", "database developer", "dba", "analytics manager", "analytics engineer", "business intelligence"],
   "hr-talent": ["recruiter", "recruiting", "talent acquisition", "talent partner", "people operations", "hr business partner"],
   recruiting: ["recruiter", "recruiting", "recruitment", "talent acquisition"],
   talent: ["talent acquisition", "talent partner", "talent management"],
@@ -83,4 +100,134 @@ export function categoryFallbackOrClause(slug: string, enabled: boolean = CATEGO
 export function applyCategoryFallback(query: any, slug: string, enabled: boolean = CATEGORY_TITLE_FALLBACK_ENABLED): any {
   const clause = categoryFallbackOrClause(slug, enabled);
   return clause ? query.or(clause) : query.eq("category", slug);
+}
+
+/**
+ * One definition of what a category filter selects, shared by the feed and by the catalog that counts it.
+ *
+ * Owner report, 12 Dec: /api/jobs/categories counted rows by their stored category value while the feed selected
+ * `category = slug OR title matches a term list`, so the chip said Healthcare 1 and the page returned 25 rows. The
+ * catalog's own comment claimed the list and the results agreed "by construction" - true before the title fallbacks
+ * existed, false after. Two implementations that agree today are the defect; this is the single spec both sides read.
+ */
+export type CategoryFilterSpec = { categories: string[]; terms: string[] };
+
+/** Values the data uses for a chip whose taxonomy entry does not list them (there is no "engineering" canonical). */
+const EXTRA_CATEGORY_VALUES: Record<string, string[]> = {
+  engineering: ["engineering", "software"],
+  software: ["engineering", "software"],
+};
+
+/** Pills that select a set of categories rather than one. */
+const PILL_CATEGORY_VALUES: Record<string, string[]> = {
+  trending: ["ai", "engineering", "devops"],
+  tech: ["engineering", "devops", "ai", "software"],
+};
+
+/** Slugs whose filter is not a category at all: they have their own branch in every chain. */
+const NON_CATEGORY_SLUGS = new Set(["internships", "remote", "fresher", "other"]);
+
+/**
+ * The predicate behind `category=<slug>`: which stored category values it selects, and which title terms also count.
+ * Null means "not this module's business" - the caller keeps its own branch for it.
+ */
+export function categoryFilterSpec(rawSlug: string, enabled: boolean = CATEGORY_TITLE_FALLBACK_ENABLED): CategoryFilterSpec | null {
+  const slug = (rawSlug || "").trim().toLowerCase();
+  if (!slug || slug === "all" || NON_CATEGORY_SLUGS.has(slug)) return null;
+  if (PILL_CATEGORY_VALUES[slug]) return { categories: [...PILL_CATEGORY_VALUES[slug]], terms: [] };
+  const canonical = resolveCategorySlug(slug) ?? slug;
+  const values = new Set<string>([slug, canonical]);
+  for (const v of expandCategoryFilter([canonical])) values.add(v);
+  for (const v of EXTRA_CATEGORY_VALUES[canonical] ?? []) values.add(v);
+  for (const v of EXTRA_CATEGORY_VALUES[slug] ?? []) values.add(v);
+  const categories = Array.from(values).filter((v) => /^[a-z0-9-]+$/.test(v));
+  const terms = enabled ? (CATEGORY_TITLE_FALLBACK_TERMS[canonical] ?? CATEGORY_TITLE_FALLBACK_TERMS[slug] ?? []) : [];
+  return { categories, terms };
+}
+
+/** The PostgREST `or()` clause for a spec: category values, then whole-word title terms. Never an `ilike`. */
+export function categoryFilterOrClause(spec: CategoryFilterSpec): string {
+  return [
+    ...spec.categories.map((v) => `category.eq.${v}`),
+    ...spec.terms.map((t) => `title.imatch.\\y${t}\\y`),
+  ].join(",");
+}
+
+const termRegexCache = new Map<string, RegExp>();
+function termRegex(term: string): RegExp {
+  let re = termRegexCache.get(term);
+  if (!re) {
+    re = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+    termRegexCache.set(term, re);
+  }
+  return re;
+}
+
+/** The JS twin of the clause above: does this row belong to the category the spec describes? */
+export function matchesCategorySpec(row: { category?: string | null; title?: string | null }, spec: CategoryFilterSpec): boolean {
+  const category = (row.category || "").trim().toLowerCase();
+  if (spec.categories.includes(category)) return true;
+  if (spec.terms.length === 0) return false;
+  const title = row.title || "";
+  return spec.terms.some((t) => termRegex(t).test(title));
+}
+
+/**
+ * Counts rows per category, using the same specs the feed queries with. One pass, with the terms indexed by their
+ * first word, so the catalog can afford to count titles as well as category values.
+ *
+ * Rows can belong to more than one category (a "Health Data Analyst" is healthcare by title and data by value), and
+ * they are counted under each: that is what the reader sees when they pick either chip.
+ */
+export function countCategories(
+  rows: ReadonlyArray<{ category?: string | null; title?: string | null }>,
+  slugs: ReadonlyArray<string>,
+  enabled: boolean = CATEGORY_TITLE_FALLBACK_ENABLED,
+): Record<string, number> {
+  const specs = slugs.map((slug) => ({ slug, spec: categoryFilterSpec(slug, enabled) })).filter((e) => e.spec);
+  const byCategory = new Map<string, number[]>();
+  const byWord = new Map<string, number[]>();
+  const byPhraseStart = new Map<string, Array<{ index: number; phrase: string }>>();
+  specs.forEach((entry, index) => {
+    const spec = entry.spec!;
+    for (const value of spec.categories) {
+      const list = byCategory.get(value) ?? [];
+      list.push(index);
+      byCategory.set(value, list);
+    }
+    for (const term of spec.terms) {
+      const lower = term.toLowerCase();
+      if (/^[a-z0-9+#&]+$/.test(lower)) {
+        const list = byWord.get(lower) ?? [];
+        list.push(index);
+        byWord.set(lower, list);
+      } else {
+        const first = lower.split(/[^a-z0-9+#&]+/).filter(Boolean)[0] || lower;
+        const list = byPhraseStart.get(first) ?? [];
+        list.push({ index, phrase: lower });
+        byPhraseStart.set(first, list);
+      }
+    }
+  });
+
+  const counts: Record<string, number> = {};
+  for (const entry of specs) counts[entry.slug] = 0;
+
+  for (const row of rows) {
+    const hits = new Set<number>();
+    const category = (row.category || "").trim().toLowerCase();
+    for (const index of byCategory.get(category) ?? []) hits.add(index);
+    const title = (row.title || "").toLowerCase();
+    if (title) {
+      for (const word of title.split(/[^a-z0-9+#&]+/)) {
+        if (!word) continue;
+        for (const index of byWord.get(word) ?? []) hits.add(index);
+        for (const entry of byPhraseStart.get(word) ?? []) {
+          if (title.includes(entry.phrase)) hits.add(entry.index);
+        }
+      }
+    }
+    for (const index of hits) counts[specs[index].slug] += 1;
+  }
+  return counts;
 }
