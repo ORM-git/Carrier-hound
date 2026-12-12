@@ -40,7 +40,8 @@ function fakeClient(poolRows: any[], corpusRows: any[], tailError: any = null) {
         lte() { return b; },
         order() { return b; },
         range(from: number, to: number) { range = [from, to]; return b; },
-        limit() { return b; },
+        // The pool and tail reads ask for N rows with .limit(N) instead of .range(0, N-1) (#1595).
+        limit(n: number) { range = [0, n - 1]; return b; },
         then(res: any, rej: any) {
           calls.push({ ors: [...ors], range });
           const asked = range ? range[1] - range[0] + 1 : 25;
