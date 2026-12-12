@@ -179,20 +179,59 @@ jobs:
       - name: Bundle Size Budget
         run: npm run check:budget
 
+  shard-plan:
+    name: Shard Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # How many shards this run needs. Small, cool diffs take two; a hot path or an unknown diff takes the full
+    # matrix. The decision is a tested pure function (src/lib/ci/shardPlan.ts), and this job publishes it so the
+    # matrix below cannot disagree with the summary it prints.
+    outputs:
+      suite_shards: ${{ steps.plan.outputs.suite_shards }}
+      suite_total: ${{ steps.plan.outputs.suite_total }}
+      unit_shards: ${{ steps.plan.outputs.unit_shards }}
+      unit_total: ${{ steps.plan.outputs.unit_total }}
+      summary: ${{ steps.plan.outputs.summary }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+        with:
+          # The whole history: the plan diffs against the base commit.
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Decide the shard count
+        id: plan
+        env:
+          # Pull requests know their base commit; a push reports the previous head; a manual run has neither and
+          # gets the full matrix.
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
+        run: npx tsx scripts/ci-shard-plan.ts
+
   script-suites:
-    name: Script Test Suites (shard ${{ matrix.shard }}/6)
+    name: Script Test Suites (shard ${{ matrix.shard }}/${{ needs.shard-plan.outputs.suite_total }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
     # The build job uploads the static export two registered suites read. Without this the shard starts before the
     # artifact exists and download-artifact fails with "Artifact not found for name: static-export".
-    needs: build
+    needs: [build, shard-plan]
 
     strategy:
       # Report every shard's result even when one fails: a red shard should not
-      # hide whether the other five were green.
+      # hide whether the others were green.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        # From the plan, not a fixed list: 1..6 on a hot path or an unknown diff, 1..2 on a small cool one.
+        shard: ${{ fromJSON(needs.shard-plan.outputs.suite_shards) }}
 
     steps:
       - name: Checkout Code
@@ -227,10 +266,11 @@ jobs:
         # Every registered suite still runs exactly once per run; the shard only
         # decides which job runs it. scripts/test-suite-shards.ts proves the
         # split covers the list with no gap and no duplicate.
-        run: npm run test:suite -- --shard ${{ matrix.shard }}/6
+        run: npm run test:suite -- --shard ${{ matrix.shard }}/${{ needs.shard-plan.outputs.suite_total }}
 
   unit-tests:
-    name: Unit Tests (vitest, shard ${{ matrix.shard }}/3)
+    name: Unit Tests (vitest, shard ${{ matrix.shard }}/${{ needs.shard-plan.outputs.unit_total }})
+    needs: shard-plan
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # vitest splits the collected test files across the shards, so every test
@@ -241,7 +281,9 @@ jobs:
       # three reports, and a cancelled shard would hide whether its tests pass.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        # Same plan as the script suites: every collected test file still runs exactly once, only the number of
+        # jobs it is spread across changes. The coverage gate merges whatever reports arrive.
+        shard: ${{ fromJSON(needs.shard-plan.outputs.unit_shards) }}
 
     steps:
       - name: Checkout Code
@@ -264,7 +306,7 @@ jobs:
         run: >-
           npm run test:unit --
           --config vitest.shard.config.ts
-          --shard ${{ matrix.shard }}/3
+          --shard ${{ matrix.shard }}/${{ needs.shard-plan.outputs.unit_total }}
           --coverage
           --coverage.reportsDirectory=coverage-shard-${{ matrix.shard }}
 
@@ -315,11 +357,22 @@ jobs:
     # Runs even when an upstream job failed or was cancelled, so the gate itself
     # is what turns red instead of being skipped and leaving the PR waiting.
     if: always()
-    needs: [static-checks, python-scraper, build, script-suites, unit-tests, coverage-gate]
+    needs: [shard-plan, static-checks, python-scraper, build, script-suites, unit-tests, coverage-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
     steps:
+      - name: Report which shards ran
+        # The gate is the one job every reader looks at, so the plan is stated here: a two-shard run and a
+        # six-shard run must never look the same from the checks list.
+        env:
+          SHARD_SUMMARY: ${{ needs.shard-plan.outputs.summary }}
+        run: |
+          echo "### CI shard plan" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "${SHARD_SUMMARY:-no plan reported}" >> "$GITHUB_STEP_SUMMARY"
+          echo "${SHARD_SUMMARY:-no plan reported}"
+
       - name: Fail unless every upstream job succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
