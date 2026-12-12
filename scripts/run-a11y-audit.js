@@ -58,7 +58,6 @@ function createServer() {
 function guessComponentFile(selector) {
   if (selector.includes("JobRadar") || selector.includes("canvas") || selector.includes("radar")) return "src/components/JobRadarGlobe.tsx";
   if (selector.includes("CategoryPill") || selector.includes("role=\"tab\"")) return "src/components/CategoryPillBar.tsx";
-  if (selector.includes("FilterSlideOver") || selector.includes("filter-drawer")) return "src/components/FilterSlideOver.tsx";
   if (selector.includes("Footer") || selector.includes("footer")) return "src/components/Footer.tsx";
   if (selector.includes("GuideHeader") || selector.includes("header") || selector.includes("nav")) return "src/components/GuideHeader.tsx";
   if (selector.includes("UserMenu") || selector.includes("dropdown")) return "src/components/UserMenu.tsx";
