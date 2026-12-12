@@ -23,7 +23,7 @@ describe("the clause and the JS twin come from the same definition", () => {
   const slugs = ["healthcare", "legal", "operations", "customer-support", "logistics", "data", "hr", "construction-trades", "ai", "engineering"];
 
   it.each(slugs)("%s: every term in the clause matches its own word and nothing longer", (slug) => {
-    const spec = categoryFilterSpec(slug)!;
+    const spec = categoryFilterSpec(slug, true)!;
     const clause = categoryFilterOrClause(spec);
     expect(clause).not.toContain("ilike");
     // The clause is built from the same term list the twin reads, so a term can never be in one and not the other.
@@ -37,7 +37,7 @@ describe("the clause and the JS twin come from the same definition", () => {
 
   it("a row belongs to its stored category without any title match", () => {
     for (const slug of slugs) {
-      const spec = categoryFilterSpec(slug)!;
+      const spec = categoryFilterSpec(slug, true)!;
       for (const value of spec.categories) {
         expect(matchesCategorySpec({ category: value, title: "Nothing relevant" }, spec), `${slug}/${value}`).toBe(true);
       }
@@ -47,7 +47,7 @@ describe("the clause and the JS twin come from the same definition", () => {
 
 describe("the substring false positives are gone", () => {
   it("DevOps is not operations, and Ops Manager still is", () => {
-    const operations = categoryFilterSpec("operations")!;
+    const operations = categoryFilterSpec("operations", true)!;
     expect(matchesCategorySpec({ category: "devops", title: "Senior DevOps Engineer" }, operations)).toBe(false);
     expect(matchesCategorySpec({ category: "engineering", title: "DevOps Engineer" }, operations)).toBe(false);
     expect(matchesCategorySpec({ category: "engineering", title: "Ops Manager" }, operations)).toBe(true);
@@ -55,14 +55,14 @@ describe("the substring false positives are gone", () => {
   });
 
   it("Airtel is not AI, and AI Engineer still is", () => {
-    const ai = categoryFilterSpec("ai")!;
+    const ai = categoryFilterSpec("ai", true)!;
     expect(matchesCategorySpec({ category: "sales", title: "Airtel Enterprise Sales Manager" }, ai)).toBe(false);
     expect(matchesCategorySpec({ category: "engineering", title: "AI Engineer" }, ai)).toBe(true);
     expect(matchesCategorySpec({ category: "engineering", title: "Machine Learning Engineer" }, ai)).toBe(true);
   });
 
   it("a data centre technician is not a data job, and a data engineer is", () => {
-    const data = categoryFilterSpec("data")!;
+    const data = categoryFilterSpec("data", true)!;
     expect(matchesCategorySpec({ category: "operations", title: "Data Center Technician" }, data)).toBe(false);
     expect(matchesCategorySpec({ category: "engineering", title: "Principal Data Engineer" }, data)).toBe(true);
   });
@@ -83,25 +83,25 @@ describe("the count is the feed's own predicate", () => {
   const slugs = ["healthcare", "data", "operations", "customer-support", "legal", "sales", "logistics", "ai"];
 
   it("counts exactly the rows the spec matches, for every slug", () => {
-    const counts = countCategories(corpus, slugs);
+    const counts = countCategories(corpus, slugs, true);
     for (const slug of slugs) {
-      const spec = categoryFilterSpec(slug)!;
+      const spec = categoryFilterSpec(slug, true)!;
       const naive = corpus.filter((row) => matchesCategorySpec(row, spec)).length;
       expect(counts[slug], slug).toBe(naive);
     }
   });
 
   it("a row that belongs to two chips is counted under both - this is the behaviour a future 'fix' will break", () => {
-    const counts = countCategories(corpus, slugs);
+    const counts = countCategories(corpus, slugs, true);
     expect(counts.healthcare).toBe(2); // the clinical row by value, the health data analyst by title
     expect(counts.data).toBe(1);       // the health data analyst, by its stored value
     const healthData = { category: "data", title: "Health Data Analyst" };
-    expect(matchesCategorySpec(healthData, categoryFilterSpec("healthcare")!)).toBe(true);
-    expect(matchesCategorySpec(healthData, categoryFilterSpec("data")!)).toBe(true);
+    expect(matchesCategorySpec(healthData, categoryFilterSpec("healthcare", true)!)).toBe(true);
+    expect(matchesCategorySpec(healthData, categoryFilterSpec("data", true)!)).toBe(true);
   });
 
   it("counts a row once per chip even when two of its terms match", () => {
-    const counts = countCategories([{ category: "other", title: "Health and Clinical Operations Manager" }], ["healthcare", "operations"]);
+    const counts = countCategories([{ category: "other", title: "Health and Clinical Operations Manager" }], ["healthcare", "operations"], true);
     expect(counts.healthcare).toBe(1);
     expect(counts.operations).toBe(1);
   });
@@ -134,13 +134,13 @@ describe("every chip the picker can offer resolves to a usable predicate", () =>
   // seed tests above through the stored value.
 
   it.each(CHIP_IDS)("%s has a spec with a real category set", (chip) => {
-    const spec = categoryFilterSpec(chip);
+    const spec = categoryFilterSpec(chip, true);
     expect(spec, chip).not.toBeNull();
     expect(spec!.categories.length, chip).toBeGreaterThan(0);
   });
 
   it("cyber-security reaches the security term list through its group, not just its own key", () => {
-    const spec = categoryFilterSpec("cyber-security")!;
+    const spec = categoryFilterSpec("cyber-security", true)!;
     // The chip covers the cyber-security value and its members, and the terms come from the whole group.
     expect(spec.categories).toContain("cyber-security");
     expect(spec.terms.length).toBeGreaterThanOrEqual(17);
@@ -151,14 +151,19 @@ describe("every chip the picker can offer resolves to a usable predicate", () =>
     expect(matchesCategorySpec({ category: "other", title: "Security Guard" }, spec)).toBe(false);
   });
 
-  it("a chip that had a title fallback before still has one - no chip is values-only by accident", () => {
+  it("a chip is values-only by default, and its term list is still there to turn back on", () => {
+    // Inverted 12 Dec. The fallback used to be the default and a chip without one was the accident; now the exact
+    // category is the default, because the fallback is what padded a healthcare page with design rows. The term
+    // lists stay in the tree and stay tested - they are the one-line revert if a chip ever needs the bridge again -
+    // so this pins both directions: off means no terms, and on still means the list it had.
     for (const chip of ["ai", "data", "operations", "customer-support", "legal", "healthcare", "cyber-security", "mobile-dev", "hr", "product", "design", "sales", "finance", "marketing", "logistics", "construction-trades"]) {
-      expect(categoryFilterSpec(chip)!.terms.length, chip).toBeGreaterThan(0);
+      expect(categoryFilterSpec(chip)!.terms.length, chip).toBe(0);
+      expect(categoryFilterSpec(chip, true)!.terms.length, chip).toBeGreaterThan(0);
     }
   });
 
   it("GenAI and ML Engineer are AI, even though neither is the token 'ai'", () => {
-    const ai = categoryFilterSpec("ai")!;
+    const ai = categoryFilterSpec("ai", true)!;
     expect(matchesCategorySpec({ category: "engineering", title: "GenAI Engineer" }, ai)).toBe(true);
     expect(matchesCategorySpec({ category: "engineering", title: "Senior ML Engineer" }, ai)).toBe(true);
     expect(matchesCategorySpec({ category: "engineering", title: "Gen AI Platform Lead" }, ai)).toBe(true);

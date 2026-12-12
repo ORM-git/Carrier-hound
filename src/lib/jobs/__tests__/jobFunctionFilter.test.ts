@@ -87,7 +87,7 @@ describe("job function v2", () => {
       expect(expr, v).toContain("category.in.(");
       expect(expr, v).not.toContain(`category.eq.${v}`);
       // flag OFF: the legacy branch has an explicit case (applyCategoryFallback) or an exact equality.
-      const fallback = categoryFallbackOrClause(v);
+      const fallback = categoryFallbackOrClause(v, true);
       if (v === "other") expect(fallback).toBeNull();
       else expect(fallback, v).toContain(`category.eq.${v}`);
     }
