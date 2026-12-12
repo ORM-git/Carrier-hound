@@ -127,7 +127,8 @@ describe("describeResumeParse", () => {
     expect(describeResumeParse({ status: "parsed" })).toBe("We'll use your resume to rank your recommended jobs.");
     expect(describeResumeParse({ status: "parsed", skillsCount: 1 })).toMatch(/^We read 1 skill\./);
     expect(describeResumeParse({ status: "failed", reason: "no_text" })).toMatch(/couldn't read details/);
-    expect(describeResumeParse({ status: "unavailable" })).toBeNull();
+    expect(describeResumeParse({ status: "unavailable" })).toMatch(/couldn't read your resume for recommendations/);
+    expect(describeResumeParse({ status: "unavailable", reason: "not_stored" })).toMatch(/couldn't save what we read/);
     expect(describeResumeParse(null)).toBeNull();
   });
 });
