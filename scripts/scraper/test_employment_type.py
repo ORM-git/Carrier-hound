@@ -53,3 +53,22 @@ class TestEmploymentType(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSingleFigureSalary(unittest.TestCase):
+    """A single stated figure is both the floor and the ceiling, in the python path too."""
+
+    def _salary(self, lo, hi):
+        from scripts.scraper.fetchers import _greenhouse_salary
+        item = {"pay_input_ranges": [{"min_cents": lo, "max_cents": hi, "currency_type": "EUR", "title": "Engineer", "blurb": "monthly"}]}
+        return _greenhouse_salary(item)
+
+    def test_a_single_figure_fills_both_bounds(self):
+        # 126 active rows carried one side only on 12 Dec 2026 while the posting stated one figure, so a reader of
+        # salary_min saw "no salary" on a posting that states one.
+        self.assertEqual((self._salary(65000, None)["salary_min"], self._salary(65000, None)["salary_max"]), (650, 650))
+        self.assertEqual((self._salary(None, 65000)["salary_min"], self._salary(None, 65000)["salary_max"]), (650, 650))
+
+    def test_a_real_range_is_left_alone(self):
+        row = self._salary(65000, 90000)
+        self.assertEqual((row["salary_min"], row["salary_max"]), (650, 900))
