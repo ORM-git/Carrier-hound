@@ -23,6 +23,7 @@ import { detectPayPeriod, parseSalary } from "../salary/parser";
 import { convertCurrency } from "../salary/fx";
 import type { CandidateProfile } from "../resume/types";
 import { skillKey } from "./skillKey";
+import { containsStrictDegree, isNonRoleTerm } from "./titleTerms";
 
 export interface OnboardingAnswers {
   roles?: string[];
@@ -376,15 +377,30 @@ export function buildRelevancePrefilter(answers?: OnboardingAnswers | null): { o
   const profile = relevanceProfile(capped);
   if (!profile) return null;
   const safe = (s: string) => s.toLowerCase().replace(/[%_(),"'`;\\$*]/g, " ").replace(/\s+/g, " ").trim();
-  // Superset of every way isRelevantToProfile can pass a job
+  // Superset of every way isRelevantToProfile can pass a job. Every term goes through the shared title-term
+  // rules (titleTerms.ts, owner 10 Dec): a resume heading or a degree is not a title, and the sibling builder
+  // that already knew that is the one implementation both use. Before this the field keywords, every role
+  // token and fifteen skills were OR'd unchecked, so "Summary" (0 rows on the live corpus) and "B.Tech"
+  // (398 rows) cost 8,271ms against 294ms for the same OR without them.
   const terms = new Set<string>();
+  const add = (t: string) => {
+    const clean = safe(t);
+    if (!clean || clean.length < 2) return;
+    if (isNonRoleTerm(clean) || containsStrictDegree(clean)) return;
+    terms.add(clean);
+  };
   for (const f of Array.from(profile.fields)) {
-    for (const k of [...(FIELD_TITLE_KEYWORDS[f] || []), ...(EXCLUSIVE_FIELD_KEYWORDS[f] || [])]) terms.add(safe(k));
+    for (const k of [...(FIELD_TITLE_KEYWORDS[f] || []), ...(EXCLUSIVE_FIELD_KEYWORDS[f] || [])]) add(k);
   }
-  if (profile.fields.has("engineering")) ["engineer", "engineering", "developer", "programmer", "technical"].forEach((t) => terms.add(t));
-  for (const t of profile.roleTokens) terms.add(safe(t));
-  for (const s of profile.skills.slice(0, MAX_PREFILTER_SKILLS)) terms.add(safe(s));
-  const termList = Array.from(terms).filter((t) => t.length >= 2);
+  if (profile.fields.has("engineering")) ["engineer", "engineering", "developer", "programmer", "technical"].forEach(add);
+  // Role texts are filtered BEFORE tokenising, so a junk role ("B.Tech Computer Science") contributes no
+  // words either ("tech", "computer", "science" would each have matched real titles).
+  const cleanRoleTexts = profile.roleTexts.filter((t) => !isNonRoleTerm(t) && !containsStrictDegree(t));
+  for (const t of extractRoleTokens(cleanRoleTexts)) { if (!GATE_GENERIC_TOKENS.has(t)) add(t); }
+  for (const sk of profile.skills.slice(0, MAX_PREFILTER_SKILLS)) add(sk);
+  // No term-level cap: the prefilter has to stay a superset of the in-JS gate, and slicing its terms drops
+  // on-role jobs from the pool (owner P0, 6 Dec, pinned in relevancePrefilterCap.test.ts).
+  const termList = Array.from(terms);
   const categories = Object.entries(CATEGORY_FIELD)
     .filter(([, f]) => profile.fields.has(f))
     .map(([c]) => c)

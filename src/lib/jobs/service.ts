@@ -5,6 +5,7 @@ import { classifyApplyDestination, type ApplyDestination } from "./applyDestinat
 import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } from "@/lib/jobs/leanList";
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { createClient } from "../supabase/client";
+import { CANDIDATE_MATCH_TERM_CAP, extractTitleTerms } from "@/lib/jobs/titleTerms";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { appendExcludedSkillParams, appendIndustryParams, normalizeIndustryList, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
 import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
@@ -350,150 +351,22 @@ export function isGenuineInternshipJob(title: string, jobType?: string): boolean
   return false;
 }
 
-const GENERIC_JOB_STOPWORDS = new Set([
-  "engineer", "developer", "specialist", "manager", "lead", "senior", "junior",
-  "associate", "staff", "principal", "intern", "consultant", "director", "head",
-  "and", "the", "for", "with", "experienced", "entry", "level", "full", "stack",
-  "tech", "general", "global", "member", "officer", "team"
-]);
-
-/**
- * How many title terms the match query ORs together. Each term is another leading-wildcard
- * ILIKE the database has to match over the whole corpus, so this stays small on purpose: the
- * strongest few terms carry the recall, and the tail only made the query slower.
- */
-export const CANDIDATE_MATCH_TERM_CAP = 6;
-
-/** Resume section headings and document labels. A parser can hand these back as if they were roles. */
-const NON_ROLE_HEADINGS = new Set([
-  "summary", "objective", "profile", "about", "education", "experience", "employment",
-  "work", "skills", "skill", "projects", "project", "certifications", "certification",
-  "achievements", "accomplishments", "awards", "languages", "interests", "references",
-  "coursework", "activities", "contact", "personal", "details", "information", "overview",
-  "highlights", "qualifications", "training", "publications", "volunteer", "declaration",
-]);
-
-/**
- * Degree tokens that never appear in a job title. A title ILIKE '%B.Tech%' matches nothing a candidate
- * wants, and "B.Tech Computer Science" is an education line the parser handed back as a role.
- */
-const STRICT_DEGREES = new Set([
-  "btech", "bsc", "bcom", "bca", "barch", "mtech", "msc", "mcom", "mca", "mba", "phd",
-  "hons", "honours", "cgpa", "gpa",
-]);
-
-/** Schooling words that also appear in real titles ("Graduate Engineer Trainee", "Master Data Analyst"). */
-const SCHOOL_WORDS = new Set([
-  "be", "ba", "ma", "me", "bachelor", "bachelors", "master", "masters", "degree", "diploma",
-  "university", "college", "school", "graduation", "graduate", "pursuing", "pursued",
-]);
-
-const normalizeTermWord = (w: string) => w.toLowerCase().replace(/[.\u2019']/g, "").trim();
-
-/** True when every word of the term is a heading, a degree or a school word, so it is not a job title. */
-function isNonRoleTerm(term: string): boolean {
-  const words = term.split(/\s+/).filter(Boolean).map(normalizeTermWord);
-  if (words.length === 0) return true;
-  return words.every((w) => NON_ROLE_HEADINGS.has(w) || STRICT_DEGREES.has(w) || SCHOOL_WORDS.has(w));
-}
-
-/**
- * True when the term contains a degree at all. A degree never appears in a job title, so this is safe on a
- * whole role: "B.Tech Computer Science" is an education line the parser handed back as a role.
- *
- * Headings are deliberately NOT checked this way. "Project Manager", "Personal Assistant", "Education
- * Counsellor", "Contact Centre Agent" and "Training Specialist" all contain a heading word and are real
- * titles; rejecting any term that contains one deleted the only title term those candidates had, which
- * left the list empty and silently dropped them off the resume-driven feed.
- */
-function containsStrictDegree(term: string): boolean {
-  return term
-    .split(/\s+/)
-    .filter(Boolean)
-    .some((w) => STRICT_DEGREES.has(normalizeTermWord(w)));
-}
-
-/** A two-word fragment is not a title, so a heading word in it is junk ("Summary Computer"). */
-function fragmentHasNonRoleWord(term: string): boolean {
-  return term
-    .split(/\s+/)
-    .filter(Boolean)
-    .some((w) => NON_ROLE_HEADINGS.has(normalizeTermWord(w)) || STRICT_DEGREES.has(normalizeTermWord(w)));
-}
+export { CANDIDATE_MATCH_TERM_CAP };
 
 export function extractCandidateRelevanceTerms(
   candidate?: CandidateProfile | null,
   preferences?: UserPreferences | null
 ): string[] {
-  // Bucketed so the strongest terms survive the cap: a whole role phrase identifies a candidate,
-  // a fragment of one does not. Skills come next, then two-word role fragments, then single words.
-  const phrases: string[] = [];
-  const skills: string[] = [];
-  const pairs: string[] = [];
-  const words: string[] = [];
-  const seen = new Set<string>();
-
-  const push = (bucket: string[], value: string) => {
-    const v = value.replace(/[%_,()]/g, "").replace(/\s+/g, " ").trim();
-    if (v.length < 3) return;
-    const key = v.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    bucket.push(v);
-  };
-
-  const rawRoles: string[] = [
+  const roleTexts: string[] = [
     ...(preferences?.roles || []),
   ];
-  if (candidate?.headline) rawRoles.push(candidate.headline);
+  if (candidate?.headline) roleTexts.push(candidate.headline);
   if (candidate?.experience && candidate.experience.length > 0) {
     candidate.experience.forEach((e) => {
-      if (e.role) rawRoles.push(e.role);
+      if (e.role) roleTexts.push(e.role);
     });
   }
-
-  for (const r of rawRoles) {
-    if (!r || typeof r !== "string") continue;
-    const clean = r.replace(/[\(\)\[\],\-\/]/g, " ").replace(/\s+/g, " ").trim();
-    // Only a term that IS a heading or a degree is dropped whole; one that merely contains a heading
-    // word is usually a real title, and dropping it was what emptied the list for whole job families.
-    if (!clean || isNonRoleTerm(clean) || containsStrictDegree(clean)) continue;
-    if (clean.length >= 4) push(phrases, clean);
-
-    const parts = clean.split(/\s+/).filter(Boolean);
-    if (parts.length >= 2) {
-      for (let i = 0; i < parts.length - 1; i++) {
-        const pair = `${parts[i]} ${parts[i + 1]}`;
-        const lowerPair = pair.toLowerCase();
-        if (lowerPair.includes("senior") || lowerPair.includes("junior")) continue;
-        // "Summary Computer", "B.Tech Computer": the heading or degree makes the fragment junk.
-        if (fragmentHasNonRoleWord(pair)) continue;
-        // "Full Stack" and "Stack Developer" are made only of generic words and match nearly everything.
-        if (parts.slice(i, i + 2).every((w) => GENERIC_JOB_STOPWORDS.has(w.toLowerCase()))) continue;
-        push(pairs, pair);
-      }
-    }
-
-    parts.forEach((w) => {
-      const lower = w.toLowerCase().trim();
-      if (lower.length >= 3 && !GENERIC_JOB_STOPWORDS.has(lower) && !isNonRoleTerm(w)) {
-        push(words, w);
-      }
-    });
-  }
-
-  const rawSkills: string[] = [
-    ...(candidate?.skills || []),
-  ];
-  for (const sk of rawSkills) {
-    if (!sk || typeof sk !== "string") continue;
-    const lower = sk.toLowerCase().trim();
-    if (lower.length >= 3 && !["css", "html", "git"].includes(lower) && !isNonRoleTerm(sk)) {
-      push(skills, sk.trim());
-    }
-  }
-
-  return [...phrases, ...skills, ...pairs, ...words].slice(0, CANDIDATE_MATCH_TERM_CAP);
+  return extractTitleTerms(roleTexts, candidate?.skills || []);
 }
 
 const PUBLIC_SELECT_COLUMNS =
