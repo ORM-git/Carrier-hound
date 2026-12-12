@@ -55,6 +55,12 @@ Steps:
    unstable, and a new wave lands spread across eleven shards, so the rotation alone can take most of a day before all
    of its boards are fetched once. If waves land often, sharding by a stable hash of the board id would keep a board
    in one shard forever; that is a workflow change and needs the owner's yes.
+6. **A scheduled workflow whose only run in its history is a manual dispatch has never been proven to be scheduled.**
+   The `on: schedule:` block proves nothing on its own: GitHub disables schedules on inactive repositories, a workflow
+   can be disabled outright, and most of this repo's ingest fires arrive from the Cloudflare dispatcher rather than
+   from GitHub's own cron. Check the `event` field on the runs, not the trigger block. On 12 Dec the daily cleanup had
+   exactly one run in its history, a manual dispatch, while expiry depends entirely on it - so "it has a cron" was
+   not an answer to whether expiry runs.
    A catch-up watchdog exists as code (`workers/ingest-watchdog`, cadence 240 min + 45 min grace), but activation is an
    owner step (wrangler secrets + deploy) (`docs/ops/python-ingest-cohorts.md`, "Activation Procedure").
    Owner answer: most likely **not deployed**. Check Cloudflare > Workers & Pages > `carrier-hound-ingest-watchdog`
