@@ -16,15 +16,26 @@
  * It does not touch descriptions, skills, salary or any other column. role_category is recomputed from the new
  * category, because it is derived from it (the ingest path does the same thing after an AI category answer).
  *
+ * Every changed row is appended to a CSV BEFORE the write that changes it - id, old category, new category, the rule
+ * that fired, and the title that decided it - so the run can be audited and, if a rule turns out wrong, corrected
+ * from the record rather than from memory. In this classifier each branch returns exactly one category and the five
+ * families added on 12 Dec each have their own branch, so the new category names the rule; the title column is what
+ * a reader checks it against.
+ *
  * Usage:
  *   npx tsx scripts/backfill-job-category.ts                  # dry run: counts only, writes nothing
- *   npx tsx scripts/backfill-job-category.ts --apply          # write
- *   npx tsx scripts/backfill-job-category.ts --apply --limit 5000
+ *   npx tsx scripts/backfill-job-category.ts --apply --csv /tmp/category-backfill.csv
+ *   npx tsx scripts/backfill-job-category.ts --apply --limit 40000 --csv /tmp/wave1.csv
+ *   npx tsx scripts/backfill-job-category.ts --apply --start-after <id printed by the previous wave> --limit 40000
+ *
+ * Run it in waves and read the counts between them: a wrong rule shows up in the first wave rather than after the
+ * whole bucket.
  *
  * Requires NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_KEY).
  */
 
 import { createClient } from "@supabase/supabase-js";
+import * as fs from "fs";
 import * as dotenv from "dotenv";
 import { detectCategory } from "./utils/sanitizer";
 import { detectRoleCategory } from "../src/lib/jobs/highVolumeEnrichment";
@@ -37,6 +48,10 @@ const args = process.argv.slice(2);
 const APPLY = args.includes("--apply");
 const limitArg = args.indexOf("--limit");
 const LIMIT = limitArg >= 0 ? Number(args[limitArg + 1]) : Infinity;
+const csvArg = args.indexOf("--csv");
+const CSV = csvArg >= 0 ? args[csvArg + 1] : null;
+const startArg = args.indexOf("--start-after");
+const START_AFTER = startArg >= 0 ? args[startArg + 1] : null;
 
 function client() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -81,7 +96,18 @@ async function main() {
   let unchanged = 0;
   const destination: Record<string, number> = {};
   const samples: Array<{ title: string; to: string }> = [];
-  let lastId: string | null = null;
+  let lastId: string | null = START_AFTER;
+
+  // Append-only audit trail, opened before the first write. One line per row that changes, written before the update
+  // so a crash mid-run still leaves the record of everything that was attempted.
+  if (APPLY && !CSV) {
+    console.error("--apply needs --csv <path>: a production write with no record of the rows it touched cannot be audited.");
+    process.exit(1);
+  }
+  if (CSV) {
+    fs.writeFileSync(CSV, "id,old_category,new_category,rule,title\n");
+    console.log(`audit CSV: ${CSV}`);
+  }
 
   for (;;) {
     if (scanned >= LIMIT) break;
@@ -114,6 +140,7 @@ async function main() {
       destination[next] = (destination[next] || 0) + 1;
       if (samples.length < 15) samples.push({ title: row.title || "", to: next });
       if (APPLY) {
+        fs.appendFileSync(CSV!, `${row.id},other,${next},${next},"${String(row.title || "").replace(/"/g, '""')}"\n`);
         const roleCategory = detectRoleCategory(row.title || "", next, row.skills || null);
         const patch: Record<string, unknown> = { category: next };
         if (roleCategory) patch.role_category = roleCategory;
@@ -126,7 +153,8 @@ async function main() {
     }
   }
 
-  console.log(`\nscanned ${scanned} rows with category=other: ${moved} would move (${pct(moved, scanned)}), ${unchanged} stay other`);
+  console.log(`\nlast id processed: ${lastId} (pass --start-after ${lastId} to continue in the next wave)`);
+  console.log(`scanned ${scanned} rows with category=other: ${moved} would move (${pct(moved, scanned)}), ${unchanged} stay other`);
   for (const [to, n] of Object.entries(destination).sort((a, b) => b[1] - a[1])) {
     console.log(`  -> ${to}: ${n}`);
   }
