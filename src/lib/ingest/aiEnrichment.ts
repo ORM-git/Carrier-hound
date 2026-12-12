@@ -150,6 +150,8 @@ export interface AiEnrichmentOptions {
   maxConsecutiveFailures?: number;
   now?: () => number;
   fetchImpl?: typeof fetch;
+  /** Called after every answered call with the provider's own token counts. Never carries a key. */
+  onCall?: (usage: { promptTokens: number; completionTokens: number }) => void;
 }
 
 export interface AiEnrichmentRunner {
@@ -284,7 +286,14 @@ export function createAiEnrichmentRunner(options: AiEnrichmentOptions): AiEnrich
         });
         throw err;
       }
-      const body = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const body = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
+      options.onCall?.({
+        promptTokens: Number(body.usage?.prompt_tokens ?? 0) || 0,
+        completionTokens: Number(body.usage?.completion_tokens ?? 0) || 0,
+      });
       return body.choices?.[0]?.message?.content ?? null;
     });
     const read = readAnswer(raw, posting);
@@ -327,17 +336,20 @@ export function createAiEnrichmentRunner(options: AiEnrichmentOptions): AiEnrich
           assignments.push({ index, category, evidence, reason: reasons[0] });
         } catch (err) {
           if (err instanceof GroqKeysCoolingError) {
-            summary.notSent.quota++;
+            // This row WAS sent: it belongs in `sent`, not in the not-sent count. Only the rows after it are
+            // counted as never sent, which is what keeps sent + notSent equal to the ambiguous total.
             stopReason = "quota";
             continue;
           }
           if (err instanceof GroqKeysDeadError) {
-            summary.notSent.deadKeys++;
+            // This row WAS sent: it belongs in `sent`, not in the not-sent count. Only the rows after it are
+            // counted as never sent, which is what keeps sent + notSent equal to the ambiguous total.
             stopReason = "dead-keys";
             continue;
           }
           if (err instanceof GroqKeysMissingError) {
-            summary.notSent.noKeys++;
+            // This row WAS sent: it belongs in `sent`, not in the not-sent count. Only the rows after it are
+            // counted as never sent, which is what keeps sent + notSent equal to the ambiguous total.
             stopReason = "no-keys";
             continue;
           }

@@ -190,7 +190,7 @@ describe("ai enrichment: how the pass stops", () => {
     expect(assignments).toEqual([]);
     const s = runner.summary();
     expect(s).toMatchObject({ stopReason: "quota", filled: 0, failed: 0, rulesOnly: 2 });
-    expect(s.notSent.quota).toBe(2);
+    expect(s.notSent.quota).toBe(1); // the row that hit the 429 was sent; only the one after it was not
     expect(s.pool?.keys[0].state).toBe("cooling");
   });
 
@@ -200,7 +200,7 @@ describe("ai enrichment: how the pass stops", () => {
     await runner.enrich([job(), job()]);
     const s = runner.summary();
     expect(s).toMatchObject({ stopReason: "dead-keys", rulesOnly: 2 });
-    expect(s.notSent.deadKeys).toBe(2); // both rows were left on rules: the first hit the dead key, the second was never sent
+    expect(s.notSent.deadKeys).toBe(1); // the row that hit the 401 was sent; only the one after it was not
     expect(s.pool?.keys[0].state).toBe("dead");
   });
 
