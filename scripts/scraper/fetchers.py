@@ -181,6 +181,12 @@ def _greenhouse_salary(item: dict[str, Any]) -> dict[str, Any]:
     salary_max = math.floor(raw_max / 100 + 0.5) if raw_max is not None else None
     if salary_min is not None and salary_max is not None and salary_min > salary_max:
         salary_min, salary_max = salary_max, salary_min
+    # A single stated figure is both the floor and the ceiling, the same rule the TS salaryRangeOrder applies:
+    # 126 active rows carried one side only while the posting stated one figure, so salary_min read "no salary".
+    if salary_min is not None and salary_max is None:
+        salary_max = salary_min
+    elif salary_max is not None and salary_min is None:
+        salary_min = salary_max
 
     currency_raw = chosen.get("currency_type")
     currency = currency_raw.strip().upper() if isinstance(currency_raw, str) and currency_raw.strip() else None
