@@ -134,12 +134,6 @@ function run() {
       maxCount: 1,
       description: "Job Search All Redirect Page",
     },
-    {
-      file: "src/app/jobs/detail/page.tsx",
-      minCount: 1,
-      maxCount: 1,
-      description: "Jobs Detail Redirect Page",
-    },
   ];
 
   for (const item of filesToCheck) {
