@@ -39,6 +39,15 @@ describe("the function filter speaks the term list's vocabulary", () => {
     }
   );
 
+  it("data keeps the database administrator and drops the data center technician", () => {
+    // Both rows are in the sourceVisibility fixture. 108 was in category=data before the vocabulary was unified
+    // (matched by the old bare %database% substring), so the phrase "database" has to keep matching it; 102-style
+    // "Data Center Technician" is the substring that must not come back.
+    expect(jobMatchesFunction({ title: "Database Administrator", category: "engineering" }, "data")).toBe(true);
+    expect(jobMatchesFunction({ title: "Data Center Technician", category: "engineering" }, "data")).toBe(false);
+    expect(jobMatchesFunction({ title: "Senior Data Engineer", category: "engineering" }, "data")).toBe(true);
+  });
+
   it("leaves a slug with no term list on its existing hints", () => {
     expect(has("qa-testing")).toBe(false);
     expect(jobFunctionOrExpression("qa-testing")).toContain("quality assurance");

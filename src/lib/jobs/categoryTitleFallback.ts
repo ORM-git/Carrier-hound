@@ -7,6 +7,8 @@ import { expandCategoryFilter } from "@/lib/taxonomy";
 // service and capture filters so list and count always agree. Not an env flag: no new runtime switch.
 export const CATEGORY_TITLE_FALLBACK_ENABLED = true;
 
+const DATA_TERMS = ["data engineer", "data scientist", "data analyst", "data analytics", "data science", "data architect", "data warehouse", "data platform", "big data", "database"];
+
 export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   education: ["education", "teacher", "teaching"],
   logistics: ["logistics", "warehouse", "supply chain"],
@@ -35,7 +37,15 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   // category=mobile-dev reached "mobile" and served an AI engineer whose team was called Web&Mobile,
   // data-analytics reached "data" and served a Data Center Technician, and cyber-security reached
   // "security" and served a product marketing manager. Phrases only, never a bare "data" or "mobile".
-  data: ["data engineer", "data scientist", "data analyst", "data analytics", "data science", "data architect", "data warehouse", "data platform", "big data"],
+  // 12 Dec, main: "database" stays in the data list. It is a whole phrase, not the bare "data" the rule above rules
+  // out, and dropping it lost real rows - fixture job 108 "Database Administrator" (remote, category engineering) is
+  // the row sourceVisibility.postgrest.test.ts proves was in category=data before this change. Bare "data" stays out
+  // because it is what served a Data Center Technician and every "Data ..." place name.
+  //
+  // Both keys are built from DATA_TERMS on purpose. normalizeCategorySlug maps "data" to "data-analytics", so the
+  // job-function filter reads the data-analytics list while /api/jobs/search reads the data list for the same chip.
+  // Two hand-kept copies of one list is how "database" got into one and not the other; there is now one array.
+  data: DATA_TERMS,
   "data-science": ["data scientist", "data science", "applied scientist", "machine learning scientist"],
   analytics: ["analytics", "analytics engineer", "product analyst", "business intelligence", "reporting analyst"],
   "business-intelligence": ["business intelligence", "bi developer", "bi analyst", "power bi", "tableau"],
@@ -71,7 +81,7 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   // "title contains data ", which served a Data Center Technician. Same vocabulary as every other list here, so one
   // word has one definition no matter which route or branch reaches it.
   "cyber-security": ["security engineer", "security analyst", "security architect", "security specialist", "security operations", "security consultant", "cybersecurity", "cyber security", "cyber defense", "cyber defence", "cyber", "infosec", "appsec", "soc analyst", "threat intelligence", "vulnerability", "penetration test"],
-  "data-analytics": ["data engineer", "data scientist", "data analyst", "data analytics", "data science", "data architect", "data warehouse", "data platform", "big data", "analytics engineer", "business intelligence"],
+  "data-analytics": [...DATA_TERMS, "analytics engineer", "business intelligence"],
   operations: ["operations", "operations manager", "operations analyst", "operations associate", "operations coordinator", "head of operations", "business operations", "bizops", "ops"],
   "customer-support": ["customer support", "support engineer", "technical support", "customer success", "customer service", "help desk", "client support"],
   legal: ["counsel", "lawyer", "paralegal", "legal", "compliance officer", "compliance"],

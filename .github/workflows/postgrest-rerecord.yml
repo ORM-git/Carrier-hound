@@ -1,0 +1,89 @@
+name: PostgREST Re-record (source visibility fixture)
+
+# `src/lib/jobs/__tests__/fixtures/postgrest-source-visibility/recorded.json` is a recording of what a real PostgREST
+# answers. The replay test matches the exact query string, so any change to a filter it drives makes the recording
+# stale and the test fails - by design, because a changed filter must not pass on the old evidence.
+#
+# Re-record it here rather than by hand: this job brings up Postgres and PostgREST 16.6 on the runner, records, then
+# proves the recording in live mode (requests compared against the same server) and replay mode (no server), and
+# uploads the file. Commit the artifact it produces. Never edit recorded.json by hand.
+#
+# Run from the Actions tab or `gh workflow run postgrest-rerecord.yml --ref <branch>`.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/postgrest-rerecord.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  rerecord:
+    name: Re-record against a real PostgREST
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      FIXTURE: src/lib/jobs/__tests__/fixtures/postgrest-source-visibility
+      POSTGREST_URL: http://127.0.0.1:54330
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Load the fixture schema
+        env:
+          PGPASSWORD: postgres
+        run: psql -h 127.0.0.1 -p 54329 -U postgres -d postgres -v ON_ERROR_STOP=1 -f "$FIXTURE/schema.sql"
+
+      - name: Install PostgREST 16.6
+        run: |
+          curl -fsSL -o postgrest.tar.xz https://github.com/PostgREST/postgrest/releases/download/v16.6/postgrest-v16.6-linux-static-x86-64.tar.xz
+          tar -xJf postgrest.tar.xz
+          ./postgrest --version
+
+      - name: Start PostgREST
+        run: |
+          ./postgrest "$FIXTURE/postgrest.conf" &
+          for i in $(seq 1 60); do
+            if curl -fsS "$POSTGREST_URL/" >/dev/null 2>&1; then echo "postgrest answered after ${i}s"; break; fi
+            sleep 1
+          done
+          curl -fsS "$POSTGREST_URL/" >/dev/null || { echo "postgrest did not start"; exit 1; }
+
+      - name: Record
+        run: RECORD=1 npx vitest run src/lib/jobs/__tests__/sourceVisibility.postgrest.test.ts
+
+      - name: Live - the same requests answered by the same server
+        run: npx vitest run src/lib/jobs/__tests__/sourceVisibility.postgrest.test.ts
+
+      - name: Replay - no server, recorded answers only
+        run: env -u POSTGREST_URL npx vitest run src/lib/jobs/__tests__/sourceVisibility.postgrest.test.ts
+
+      - name: Upload the recording
+        uses: actions/upload-artifact@v4
+        with:
+          name: recorded-json
+          path: src/lib/jobs/__tests__/fixtures/postgrest-source-visibility/recorded.json
+          if-no-files-found: error
