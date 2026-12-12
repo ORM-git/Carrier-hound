@@ -84,6 +84,55 @@ async function handle(req: Request): Promise<NextResponse> {
   return json({ ok: true, linkedinUrl: result.normalizedUrl });
 }
 
+/**
+ * Reads back what POST saved.
+ *
+ * Owner report, 12 Dec: the URL saved, the toast said so, and after a reload the field was empty. POST writes
+ * `user_metadata.linkedin_url` on the auth user, but the profile page read `session.user.user_metadata`, the copy the
+ * browser cached when the session was created. Same column, different snapshot, and nothing refreshed it - which is why
+ * the value looked lost. This route is the read side: the auth record is the source of truth, so a reload asks the
+ * server rather than trusting the cached session.
+ */
+export async function GET(req: Request): Promise<NextResponse> {
+  try {
+    let cfEnv: Record<string, any> | undefined;
+    try {
+      const ctx = getRequestContext();
+      if (ctx?.env) cfEnv = ctx.env as Record<string, any>;
+    } catch {}
+
+    if (!isOnboardingStep2EnabledServer(cfEnv)) {
+      return json({ error: "Feature is coming soon", code: "FEATURE_COMING_SOON" }, 503);
+    }
+
+    const authHeader = req.headers.get("authorization") || "";
+    if (!authHeader.startsWith("Bearer ")) {
+      return json({ error: "Unauthorized: Missing authentication token" }, 401);
+    }
+
+    let supabaseAdmin: any;
+    try {
+      supabaseAdmin = getSupabaseAdminClient(cfEnv);
+    } catch (err: any) {
+      log.error("Service role client unavailable", { error: err?.message });
+      return json({ error: "Service unavailable" }, 503);
+    }
+
+    const { data: authData, error: authError } = await supabaseAdmin.auth.getUser(authHeader.slice(7).trim());
+    const user = authData?.user;
+    if (authError || !user) {
+      return json({ error: "Unauthorized: Invalid session" }, 401);
+    }
+
+    const stored = user.user_metadata?.linkedin_url;
+    const normalized = typeof stored === "string" ? validateAndNormalizeLinkedInUrl(stored) : null;
+    return json({ ok: true, linkedinUrl: normalized?.valid ? normalized.normalizedUrl : null });
+  } catch (err: any) {
+    log.error("Unhandled error reading the LinkedIn URL", { error: err?.message });
+    return json({ error: "Couldn't load your LinkedIn URL." }, 500);
+  }
+}
+
 export async function POST(req: Request) {
   try {
     return await handle(req);

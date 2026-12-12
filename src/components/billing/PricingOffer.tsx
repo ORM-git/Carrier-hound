@@ -14,7 +14,7 @@
  * The page listens for the same CustomEvents as the preview: cm:offer-claimed,
  * cm:offer-expired, cm:get-plan, cm:offer-reset.
  */
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { PLAN_PRICING } from "@/config/plans";
 import { toast } from "react-toastify";
 
@@ -260,6 +260,14 @@ const GUEST_FIRST_MONTH_INR = Math.round(CONFIG.monthly * (1 - CONFIG.offer / 10
 
 export default function PricingOffer({ authReady, accessToken }: { authReady: boolean; accessToken: string | null }) {
   const started = useRef(false);
+  /**
+   * True once the server has told us this account has no live offer (expired, used, or the read failed).
+   * ONE source of truth for that fact: it hides the bar's buttons through the `note` class on the bar and
+   * takes the sheets out of the layout through `hidden`, so the page can never say "your offer has expired"
+   * and offer a wheel in the same breath. A second CSS rule for the sheets is how the two drift apart.
+   */
+  const [offerLocked, setOfferLocked] = useState(false);
+  const lockedRef = useRef(false);
   const startFired = useRef(false);
   const startImpl = useRef<(token: string | null) => void>(() => {});
   const tokenRef = useRef<string | null>(null);
@@ -458,6 +466,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       spinning = false;
 
     function openWheel() {
+      if (lockedRef.current) return; // no live offer: this account cannot use the wheel
       syncSheetCentre();
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
@@ -495,6 +504,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     window.addEventListener("resize", syncSheetCentre);
 
     function openChoice() {
+      if (lockedRef.current) return;
       syncSheetCentre();
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
@@ -524,6 +534,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     usePromoBtn.addEventListener("click", onUsePromo);
 
     const openResult = () => {
+      if (lockedRef.current) return;
       syncSheetCentre();
       scrim2.classList.add("show");
       resultSheet.classList.add("show");
@@ -586,6 +597,16 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
      * than showing no offer, because the customer only finds out on the Razorpay sheet.
      */
     function showOfferState(kind: "expired" | "used" | "unavailable") {
+      lockedRef.current = true;
+      setOfferLocked(true);
+      // A page left open from before this state was known must not hand out a claim either.
+      document.body.classList.remove("cm-locked");
+      document.body.style.overflow = "";
+      scrim.classList.remove("show");
+      scrim2.classList.remove("show");
+      choiceSheet.classList.remove("show");
+      wheelSheet.classList.remove("show");
+      resultSheet.classList.remove("show");
       barNote.textContent =
         kind === "expired" ? "Your 40% offer has expired. Regular prices apply."
         : kind === "used" ? "Your 40% offer has already been used. Regular prices apply."
@@ -671,6 +692,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     const ease = (t: number) => 1 - Math.pow(1 - t, 4);
 
     function spin() {
+      if (lockedRef.current) return;
       if (spun) {
         haptic.tap();
         openResult();
@@ -956,7 +978,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
   }, [authReady]);
 
   return (
-    <div id="cm-offer">
+    <div id="cm-offer" data-cm-offer-locked={offerLocked ? "true" : undefined}>
       <style id="cm-offer-css">{OFFER_CSS}</style>
       <div className="cm-bar" id="cmBar" role="status">
         <div className="cm-bar-live">
@@ -984,7 +1006,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         </button>
       </div>
       <div className="cm-scrim" id="cmScrim"></div>
-      <section className="cm-sheet" id="cmChoiceSheet" role="dialog" aria-modal="true" aria-labelledby="cmChoiceTitle">
+      <section className="cm-sheet" id="cmChoiceSheet" role="dialog" aria-modal="true" aria-labelledby="cmChoiceTitle" hidden={offerLocked}>
         <div className="cm-handle"></div>
         <h2 className="cm-title" id="cmChoiceTitle">
           Unlock your <em>personal plan!</em>
@@ -999,7 +1021,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           </button>
         </div>
       </section>
-      <section className="cm-sheet" id="cmWheelSheet" role="dialog" aria-modal="true" aria-labelledby="cmTitle">
+      <section className="cm-sheet" id="cmWheelSheet" role="dialog" aria-modal="true" aria-labelledby="cmTitle" hidden={offerLocked}>
         <h2 className="cm-title" id="cmTitle">
           Spin to unlock your <em>personal plan!</em>
         </h2>
@@ -1016,7 +1038,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       </section>
 
       <div className="cm-scrim light" id="cmScrim2"></div>
-      <section className="cm-sheet" id="cmResultSheet" role="dialog" aria-modal="true" aria-labelledby="cmWinTitle">
+      <section className="cm-sheet" id="cmResultSheet" role="dialog" aria-modal="true" aria-labelledby="cmWinTitle" hidden={offerLocked}>
         <div className="cm-handle"></div>
         <h2 id="cmWinTitle">Woo hoo! 🥳</h2>
         <div className="cm-win-box">
