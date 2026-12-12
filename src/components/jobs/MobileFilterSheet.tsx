@@ -15,6 +15,7 @@ import {
   Building,
 } from "lucide-react";
 import { JobFilterValues } from "./JobFilterBar";
+import { useCategoryCatalog } from "./useCategoryCatalog";
 
 interface MobileFilterSheetProps {
   isOpen: boolean;
@@ -39,6 +40,9 @@ export default function MobileFilterSheet({
   hideHiddenJobs = false,
   triggerRef,
 }: MobileFilterSheetProps) {
+  // One list for every surface. The hook answers empty while it loads and when the count cannot be read; the select
+  // then offers only "All Categories" rather than falling back to a hand-kept set that may not match the data.
+  const categoryCatalog = useCategoryCatalog();
   const { present, exiting } = useSheetPresence(isOpen);
   const [draft, setDraft] = useState<JobFilterValues>(filters);
   const [basicExpanded, setBasicExpanded] = useState(true);
@@ -428,15 +432,19 @@ export default function MobileFilterSheet({
                     className="w-full h-11 px-3 rounded-xl border border-[#CBD5E1] bg-white text-xs font-medium text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#93C5FD] min-h-[44px]"
                   >
                     <option value="">All Categories</option>
-                    <option value="ai">AI & Machine Learning</option>
-                    <option value="engineering">Engineering & Software</option>
-                    <option value="product">Product Management</option>
-                    <option value="design">Design & Creative</option>
-                    <option value="data">Data Science & Analytics</option>
-                    <option value="marketing">Marketing & Growth</option>
-                    <option value="sales">Sales & Business Development</option>
-                    <option value="operations">Operations & Support</option>
-                    <option value="finance">Finance & Accounting</option>
+                    {/* The same list the desktop drawer, the popover and the phone panel read: the categories the data
+                        has, with the data's own labels. This select used to carry nine hand-kept options, so the same
+                        product offered one category set on a desktop and a different one on this sheet - a reader
+                        here could not filter to devops, healthcare, logistics or legal at all, and five labels read
+                        differently from the catalog's. A category exists when the data says it does. */}
+                    {categoryCatalog.options.map((option) => (
+                      <option key={option.id} value={option.id}>{option.label}</option>
+                    ))}
+                    {/* A filter already applied stays visible even when the catalog has not answered yet or does not
+                        offer it under the current filters, so opening this sheet never silently blanks a choice. */}
+                    {filters.category && !categoryCatalog.options.some((option) => option.id === filters.category) && (
+                      <option value={filters.category}>{filters.category}</option>
+                    )}
                   </select>
                 </div>
 
