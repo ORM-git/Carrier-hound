@@ -7,7 +7,9 @@ name: Radar Aggregate Refresh
 
 on:
   schedule:
-    - cron: '15 */3 * * *' # Every 3 hours
+    # Every 10 minutes. A refresh is one grouped statement (~3 s) plus the payload build, not a 668-page
+    # read of the corpus, so the stored row tracks ingest instead of lagging it by up to three hours.
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 permissions:
