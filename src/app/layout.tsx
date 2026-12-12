@@ -79,14 +79,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   const connectionHints = getConnectionHints();
-  // Inlined at build time by next.config.mjs (see the note there). Empty on a build that carries no commit,
-  // in which case the tag is simply absent rather than rendering an empty value.
-  const buildCommit = (process.env.NEXT_PUBLIC_CM_COMMIT || "").trim();
+  // Inlined at build time by next.config.mjs (see the note there). The tag carries the opaque build id, not the
+  // commit: page source is public, and the full sha belongs to the authenticated /api/version response only.
+  // Empty on a build that carries no commit, in which case the tag is simply absent.
+  const buildId = (process.env.NEXT_PUBLIC_CM_BUILD_ID || "").trim();
 
   return (
     <html lang="en" className="cm-inter-font scroll-smooth">
       <head>
-        {buildCommit ? <meta name="cm-commit" content={buildCommit} /> : null}
+        {buildId ? <meta name="cm-build" content={buildId} /> : null}
         <link rel="preload" href="/fonts/inter/inter-6.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
         {connectionHints.map((origin) => (
           <link key={`preconnect-${origin}`} rel="preconnect" href={origin} />
