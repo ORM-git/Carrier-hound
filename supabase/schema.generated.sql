@@ -15894,3 +15894,90 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.admin_flag_overrides TO ser
 -- ROLLBACK (every switch then returns to its environment value by itself):
 -- DROP TABLE IF EXISTS public.admin_flag_overrides;
 
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261212a_jobs_active_countable_idx.sql
+-- ------------------------------------------------------------------------------
+-- Migration: a narrow partial index for the exact count over the active corpus
+-- Date: 2026-12-12
+--
+-- Status: PROPOSAL, not applied. Do not ship until the shared count cache is live (PR #1703); the
+-- cache takes the count off the request path, and this index is what makes the warm job cheap.
+--
+-- Why: the exact count the globe drawer asks for is count(*) over the active corpus. Measured on
+-- production 2026-12-11 with the base predicate alone and no location filter, the planner answers
+-- it with jobs_active_country_type_posted_idx:
+--
+--   Parallel Index Only Scan using jobs_active_country_type_posted_idx on jobs
+--     rows=634,022  width=744  Heap Fetches: 59,168  Buffers: 490,798  Execution: 2,835 ms
+--
+-- The count needs no column values at all, so a wide index is the wrong shape for it: 490,798
+-- buffers to answer a count of rows. A narrow index on the predicate alone answers it from index
+-- pages only.
+--
+-- Proxy measurement, same session, on the closest existing index of the same shape
+-- (idx_jobs_active_role_category, one column, WHERE is_active):
+--
+--   Parallel Index Only Scan using idx_jobs_active_role_category on jobs
+--     rows=634,022  Heap Fetches: 66,785  Buffers: 31,382  Execution: 707 ms
+--
+-- Same row count, same visibility map, 15.6x fewer buffers and 4.0x less time. That is the shape
+-- this index has. The after-plan must still be captured when it is applied: the plan depends on the
+-- visibility map, and heap fetches do not go to zero while the map is behind.
+--
+-- Columns named from the plan rather than from the WHERE clause as written: the plan's filter reads
+-- source_type and nothing else, so source_type is the column. The predicate is the base predicate
+-- the count and the feed share: is_active, status, and the source_type visibility rule.
+--
+-- Why the predicate keeps is_active = true, tested rather than assumed. QA's review objected that the
+-- count query goes through jobs_public and only adds status = 'active', so it would not imply a
+-- predicate containing is_active, and it is right about the view it tested: 20261203a defines
+-- `WHERE is_active = true OR status = 'active'`, a disjunction that proves nothing. That is the stale
+-- repository definition this PR's sibling (#1690) replaces. The definition production runs, and the one
+-- 20261206b records, is `WHERE jobs.is_active = true`, and through it the count query does imply the
+-- predicate.
+--
+-- Reproduced on Postgres (PGlite), 200,000 rows, 5,000 where is_active = true and status <> 'active'
+-- and 5,000 where the reverse, both view definitions verbatim, enable_seqscan = off:
+--
+--   view 20261206b (production), count query as the route sends it  -> Index Only Scan using this index
+--   view 20261203a (stale),      count query as the route sends it  -> Seq Scan
+--   view 20261203a (stale),      same query plus is_active = true   -> Index Only Scan using this index
+--
+-- So the objection reproduces exactly on the stale view and does not hold on the view production runs.
+-- The alternative shape, dropping is_active from the predicate, is chosen on both views but on the
+-- production view it becomes an Index Scan that must read is_active from the heap for every matching
+-- row (190,000 heap fetches in the fixture, against zero for the Index Only Scan above). That is a
+-- permanent cost on the live path to guard against a view definition that no longer exists in the
+-- repository, so the predicate keeps is_active and the count query keeps the number the view shows.
+-- Nothing here adds is_active to the count: that would make the number depend on which view is
+-- deployed, which is a correctness decision and not this PR's to take.
+--
+-- Production cost of the alternative, measured 2026-12-11: rows with status = 'active' AND NOT
+-- is_active = 0, so dropping is_active would buy no size and no row coverage, only the heap recheck.
+--
+-- CONCURRENTLY, and this file deliberately has no BEGIN/COMMIT: CREATE INDEX CONCURRENTLY cannot
+-- run inside a transaction block. Production takes ~16 inserts a minute and a plain build would
+-- hold a write lock that stalls ingest.
+--
+-- If the build is interrupted it leaves an INVALID index behind:
+--   SELECT indisvalid FROM pg_index WHERE indexrelid = 'jobs_active_countable_idx'::regclass;
+-- An invalid index is worse than none (it is maintained on every write and used by nothing), so an
+-- interrupted build has to be removed with DROP INDEX CONCURRENTLY before it is retried. That
+-- removal is the owner's call, not an agent's.
+--
+-- Verify after applying, in this order. Step 2 is the route's own statement, through the view, not a
+-- hand-written predicate on public.jobs: the first version of this file verified the wrong statement,
+-- which is how the is_active question above was missed.
+--   1. SELECT indisvalid FROM pg_index WHERE indexrelid = 'jobs_active_countable_idx'::regclass;
+--   2. EXPLAIN (ANALYZE, BUFFERS) SELECT count(*) FROM public.jobs_public
+--        WHERE (source_type IS NULL OR source_type <> 'jobspy') AND status = 'active';
+--      Expect Index Only Scan using jobs_active_countable_idx. If it is a Seq Scan or an Index Scan on
+--      another index, the view is not supplying is_active = true and this index cannot be used: check
+--      pg_get_viewdef('public.jobs_public'::regclass, true) before anything else.
+--   3. Re-run the drawer count for one city and confirm the number did not change.
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_active_countable_idx
+  ON public.jobs USING btree (source_type)
+  WHERE ((is_active = true) AND (status = 'active'::text) AND ((source_type IS NULL) OR (source_type <> 'jobspy'::text)));
+
