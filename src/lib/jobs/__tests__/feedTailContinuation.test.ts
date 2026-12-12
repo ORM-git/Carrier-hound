@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // corpus larger than that is where the tail exists.
 
 const POOL_READ = 1000; // CLIENT_MATCH_POOL: how much of the corpus the composed pool reads
-const BUDGET = 200; // CONTINUATION_CARD_BUDGET: cards the tail may serve past the composed pool
+// The tail no longer stops at a card budget: it runs to the end of the corpus (see the walk test below).
 
 const calls: Array<{ ors: string[]; range: number[] | null }> = [];
 
@@ -152,7 +152,10 @@ describe("the feed continues past the matched pool", () => {
     expect(indices[0]).toBe(POOL_READ);
     // ...and runs gap-free from there until the card budget stops it.
     expect(indices).toEqual(Array.from({ length: served.length }, (_, i) => POOL_READ + i));
-    expect(served.length).toBe(BUDGET);
+    // The real end of the corpus, not a card budget: 1,400 rows, the pool read the newest 1,000, so the tail serves
+    // the remaining 400 - twice what the old 200-card budget allowed - and then stops because nothing is left.
+    expect(served.length).toBe(c.length - POOL_READ);
+    expect(served.length).toBeGreaterThan(200);
     expect(perPage.every((n) => n <= 3)).toBe(true);
   });
 
@@ -190,11 +193,18 @@ describe("the feed continues past the matched pool", () => {
     expect(served.map((id) => order.get(id))).toEqual(Array.from({ length: served.length }, (_, i) => POOL_READ + i));
   });
 
-  it("stops at the card budget instead of walking the whole corpus", async () => {
+  it("walks past the old 200-card budget to the end of the corpus, with no gap and no repeat", async () => {
     const c = corpus(1400);
     const { served, ended } = await drainTail(matchedPool, c);
 
-    expect(served.length).toBe(BUDGET);
+    // 1,400 rows, the pool read the newest 1,000: the tail serves the other 400 and stops because the corpus is done.
+    // Under the old 200-card budget this walk stopped at 200 with 200 rows still unserved.
+    expect(served.length).toBe(c.length - POOL_READ);
+    expect(served.length).toBeGreaterThan(200);
+    expect(new Set(served).size).toBe(served.length);
+    const order = new Map(c.map((r, i) => [r.id, i]));
+    const indices = served.map((id) => order.get(id)!);
+    expect(indices).toEqual(Array.from({ length: served.length }, (_, i) => POOL_READ + i));
     expect(ended).toBe(true);
   });
 
