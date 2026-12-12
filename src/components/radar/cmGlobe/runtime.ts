@@ -41,7 +41,6 @@ const fmt = n => Math.round(n).toLocaleString('en-US');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease3 = t => 1 - (1 - t) ** 3;
 const R = seed => { let s = Math.abs(Math.floor(seed)) % 2147483646 + 1; return () => (s = s * 16807 % 2147483647) / 2147483647; };
-const pick = (r, a) => a[Math.floor(r() * a.length)];
 const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
 // City list. live=1: count taken from the current globe recording. live=0: sample city.
@@ -62,18 +61,10 @@ const byName = n => { const c = C.find(x => x.name === n); return c ? c.i : -1; 
 // No role split exists in our data, so the role chips are gone rather than multiplying a real
 // count by an invented fraction. The chip row keeps the design's 'All roles' state.
 const F = [['all', 'All roles', 1]];
-let filt = 'all';
+let _filt = 'all'; // assigned by setFilter; the chips are his design, the count does not split by role
 const countFor = (c) => c.base + c.bump;
-const ROLES = {
-  eng: [['Senior Backend Engineer', 1.2], ['Staff Software Engineer', 1.45], ['Frontend Engineer, React', 1], ['iOS Engineer', 1.05], ['Platform Engineer', 1.15], ['Site Reliability Engineer', 1.1], ['Full-Stack Engineer', 1], ['Engineering Manager', 1.4]],
-  design: [['Product Designer', .95], ['Senior UX Researcher', 1.05], ['Brand Designer', .85], ['Design Systems Lead', 1.3]],
-  product: [['Product Manager, Growth', 1.15], ['Senior Product Manager', 1.3], ['Associate Product Manager', .8], ['Technical Program Manager', 1.15]],
-  data: [['Machine Learning Engineer', 1.35], ['Data Scientist', 1.1], ['Analytics Engineer', 1], ['Applied AI Engineer', 1.4], ['Data Engineer', 1.1]]
-};
-const CO = ['Kite Labs', 'Nimbus Pay', 'Orbitly', 'Fernhill Health', 'Lumen Freight', 'Tidewater AI', 'Paperplane', 'Monsoon Studio', 'Brightloop', 'Cobalt Mobility', 'Juniper Grid', 'Saltmarsh Games', 'Quillstack', 'Vantage Bio', 'Hopscotch', 'Northwind Energy'];
 const LOGO = [['#1C41BA', '#fff'], ['#0B1437', '#D8FF49'], ['#2563EB', '#fff'], ['#D8FF49', '#0B1437'], ['#E3EBFF', '#1C41BA'], ['#FF6A3D', '#fff'], ['#16A34A', '#fff'], ['#F23D5E', '#fff']];
 const hash = s => [...s].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
-const coCity = co => C[hash(co) % 13];
 
 /* ---------- static DOM ---------- */
 $('#chips').innerHTML = F.map(f => `<button class="chip" data-f="${f[0]}" aria-pressed="${f[0] === 'all'}">${esc(f[1])}</button>`).join('');
@@ -96,7 +87,7 @@ const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('
 
 /* ---------- three.js scene ---------- */
 const ll = (lat, lon, r = 1) => { const p = (90 - lat) * D2R, t = (lon + 180) * D2R; return new THREE.Vector3(-r * Math.sin(p) * Math.cos(t), r * Math.cos(p), r * Math.sin(p) * Math.sin(t)); };
-let LABELS = null, labTick = 0;
+let LABELS = null;
 let renderer, scene, camera, ocean, dotsMat, ray, ringPool = [], spikes = [], rings = [], arcs = [], dotLv = [];
 // Map data: countries from world-atlas 50m (Natural Earth, public domain); states/provinces from datamaps (MIT, Natural Earth);
 // India boundary from leaflet-india-boundary (ODbL, (c) OpenStreetMap contributors). Coordinates are delta-encoded lon/lat x100.
@@ -109,7 +100,7 @@ try {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   renderer.setClearColor(0x000000, 0);
-} catch (e) {
+} catch {
   renderer = null;
   fail(hasThree ? 'This browser could not start WebGL, so the 3D globe cannot draw here.' : 'The 3D library did not load. Check the connection and reload.');
 }
@@ -258,7 +249,7 @@ const cityZoom = () => clamp((1 + (desk ? 1.6 : 2.2)) / fitD, zMin, 0.9);
 const cam = { lat: 16, lon: 70, zoom: 2.6 }, tgt = { lat: 22, lon: 48, zoom: 1 }, vel = { lat: 0, lon: 0 };
 let off = { x: 0, y: 0 }, offT = { x: 0, y: 0 }, follow = 1.6, flyUntil = 2.8;
 if (RM) Object.assign(cam, tgt);
-let T = 0, last = 0, idle = 0, intro = RM ? 1 : 0, sel = -1, hover = -1, tourOn = false, tourIdx = 0, tourAt = 0, nextPing = 3;
+let T = 0, last = 0, idle = 0, intro = RM ? 1 : 0, sel = -1, hover = -1, tourOn = false, tourIdx = 0, tourAt = 0;
 const bloom = $('#bloom');
 const sheetW = () => Math.min(440, W * 0.42);
 const layout = () => {
@@ -286,7 +277,6 @@ const ro = new ResizeObserver(layout); ro.observe(stage);
 const sheet = $('#sheet');
 sheet.inert = true;
 let tab = 'best', jobsT = 0;
-const nf = v => v < 10 ? String(Math.round(v * 10) / 10) : String(Math.round(v));
 // The city's real jobs, fetched from the route that filters on the base table with the same city
 // bucket the pin counts. Masked per viewer server-side; no client-side invention.
 const JOBS = new Map();
@@ -308,7 +298,6 @@ const loadJobs = async (c) => {
   return jobs;
 };
 const ago = h => h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`;
-const ringSvg = m => { const L = 2 * Math.PI * 25; return `<svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="25" fill="none" stroke="#E6EDFE" stroke-width="4"/><circle cx="28" cy="28" r="25" fill="none" stroke="url(#mg)" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(L * m / 100).toFixed(1)} ${L.toFixed(1)}" transform="rotate(-90 28 28)"/></svg>`; };
 const renderJobs = async (skeleton) => {
   const ul = $('#jobs'), c = C[sel]; if (!c) return;
   clearTimeout(jobsT);
@@ -321,7 +310,7 @@ const renderJobs = async (skeleton) => {
   }
   let list;
   try { list = await loadJobs(c); }
-  catch (e) { ul.innerHTML = '<li class="empty">These roles could not be loaded just now. Try again.</li>'; return; }
+  catch { ul.innerHTML = '<li class="empty">These roles could not be loaded just now. Try again.</li>'; return; }
   if (tab === 'remote') list = list.filter(j => j.mode === 'Remote');
   if (tab === 'new') list = [...list].sort((a, b) => (a.hrs ?? 9e9) - (b.hrs ?? 9e9));
   list = list.slice(0, 6);
@@ -361,20 +350,20 @@ const select = (i, quiet) => {
   vel.lat = vel.lon = 0; follow = 2.4; flyUntil = T + 2; aimOffset();
   if (dotsMat) dotsMat.uniforms.uSel.value.copy(c.n);
   burst(c);
-  try { history.replaceState(null, '', '#' + c.slug); } catch (e) {}
+  try { history.replaceState(null, '', '#' + c.slug); } catch {}
   if (!quiet) stopTour();
 };
 const closeSheet = () => {
   if (sel >= 0) C[sel].el.classList.remove('on');
   sel = -1; app.classList.remove('open'); sheet.setAttribute('aria-hidden', 'true'); sheet.inert = true; sheet.style.transform = '';
   tgt.zoom = 1; follow = 2.4; flyUntil = T + 1.6; idle = 0; aimOffset();
-  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+  try { history.replaceState(null, '', location.pathname + location.search); } catch {}
 };
 const burst = c => { const m = ringPool.find(p => p.userData.t >= 1); if (!m) return; m.position.copy(c.n).multiplyScalar(1.004); m.quaternion.copy(rings[c.i].quaternion); m.userData.t = 0; m.userData.s = 0.1 + 0.16 * Math.sqrt(c.w || 0.3); m.visible = true; };
 
 /* ---------- filters ---------- */
 const setFilter = f => {
-  filt = f;
+  _filt = f;
   document.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === f)));
   C.forEach(c => { c.from = c.shown; c.to = countFor(c, f); c.t0 = T; c.dur = 0.8; });
   renderRank();
@@ -404,7 +393,7 @@ const pickAt = (x, y) => {
 stage.addEventListener('pointerdown', e => {
   if (e.button > 0) return;
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  try { stage.setPointerCapture(e.pointerId); } catch (er) {}
+  try { stage.setPointerCapture(e.pointerId); } catch {}
   stopTour(); idle = 0;
   if (ptrs.size === 1) { drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, ts: e.timeStamp, moved: false, pin: e.target.closest('.pin') }; vel.lat = vel.lon = 0; }
   else { const [a, b] = [...ptrs.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); if (drag) drag.moved = true; }
@@ -453,7 +442,7 @@ document.querySelector('.tabs').addEventListener('click', e => { const b = e.tar
 $('#jobs').addEventListener('click', e => { if (e.target.closest('.job')) toast('In the app, this opens the full role'); });
 $('#jobs').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest('.job')) toast('In the app, this opens the full role'); });
 { let y0 = null, dy = 0; const head = $('#shHead');
-  head.addEventListener('pointerdown', e => { if (desk || e.target.closest('button')) return; y0 = e.clientY; dy = 0; sheet.style.transition = 'none'; try { head.setPointerCapture(e.pointerId); } catch (er) {} });
+  head.addEventListener('pointerdown', e => { if (desk || e.target.closest('button')) return; y0 = e.clientY; dy = 0; sheet.style.transition = 'none'; try { head.setPointerCapture(e.pointerId); } catch {} });
   head.addEventListener('pointermove', e => { if (y0 === null) return; dy = Math.max(0, e.clientY - y0); sheet.style.transform = `translateY(${dy}px)`; });
   const up = () => { if (y0 === null) return; y0 = null; sheet.style.transition = ''; if (dy > 90) closeSheet(); else sheet.style.transform = ''; };
   head.addEventListener('pointerup', up); head.addEventListener('pointercancel', up); }
