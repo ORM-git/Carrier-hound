@@ -50,7 +50,20 @@ function fakeJobsTable() {
       return {
         from: (table: string) =>
           table === 'jobs'
-            ? { update: (payload: Record<string, unknown>) => ({ eq: async (_c: string, id: string) => { this.merge(id, payload); return { error: null }; } }) }
+            ? {
+                update: (payload: Record<string, unknown>) => ({ eq: async (_c: string, id: string) => { this.merge(id, payload); return { error: null }; } }),
+                // The batched update path sends one upsert that names the row id (ON CONFLICT (id) DO UPDATE). Without
+                // this the fake client cannot model that path at all and the suite dies on "upsert is not a function"
+                // rather than on a provenance question - a missing method is part of the change, not a test detail.
+                upsert: async (rows: Record<string, unknown> | Record<string, unknown>[]) => {
+                  for (const row of Array.isArray(rows) ? rows : [rows]) {
+                    const id = String((row as any).id);
+                    const { id: _drop, ...payload } = row as any;
+                    this.merge(id, payload);
+                  }
+                  return { error: null };
+                },
+              }
             : { upsert: async () => ({ error: null }) },
       };
     },
