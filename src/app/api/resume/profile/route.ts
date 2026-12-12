@@ -84,12 +84,14 @@ async function handlePost(req: Request) {
     if (!row.updated_at) row.updated_at = new Date().toISOString();
     if (!row.email) row.email = user.email ?? null;
 
-    let { error } = await upsertCandidateProfileRow(supabaseAdmin, row);
+    // The owner is the verified session, passed to the write path rather than trusted to the row: the helper
+    // discards any user_id the row carries, so a body-supplied one cannot reach the write.
+    let { error } = await upsertCandidateProfileRow(supabaseAdmin, user.id, row);
 
     // Deployed schema may predate the location column; drop it and retry once rather than fail the save.
     if (error && (error.message?.includes("location") || error.code === "42703")) {
       delete row.location;
-      const retry = await upsertCandidateProfileRow(supabaseAdmin, row);
+      const retry = await upsertCandidateProfileRow(supabaseAdmin, user.id, row);
       error = retry.error;
     }
 
