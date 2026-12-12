@@ -718,7 +718,7 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
 }
 
 /** Bump when the shared recommendation scorer or computeFitDiagnostics changes, so cached display scores are dropped. */
-export const MATCH_SCORE_VERSION = 3;
+export const MATCH_SCORE_VERSION = 4;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {
@@ -763,7 +763,7 @@ export function displayMatchScore(job: { matchScore?: number | null }, fallback:
 }
 
 /** Display clamp shared by every match-score surface (cards, detail, Match Insights). Idempotent on a remapped score. */
-export const MATCH_SCORE_FLOOR = 50;
+export const MATCH_SCORE_FLOOR = 0;
 export const MATCH_SCORE_CEIL = 99;
 export function clampMatchScore(score: number): number {
   return Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
@@ -788,10 +788,14 @@ export function clampMatchScore(score: number): number {
  * that is a scoring decision, not a display fix.
  */
 export function remapMatchScore(raw: number): number {
-  if (typeof raw !== "number" || Number.isNaN(raw)) return MATCH_SCORE_FLOOR;
+  if (typeof raw !== "number" || Number.isNaN(raw)) return 0;
   const r = Math.max(0, Math.min(100, raw));
-  const v = r <= 78 ? 50 + (r * 45) / 78 : 95 + ((r - 78) * 4) / 22;
-  return Math.round(Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, v)) * 100) / 100;
+  // No floor (owner, 12 Dec: "score ko thoda acche se research karke fix karao, like actual score aana chahiye").
+  // The old curve started at 50, so every row that failed a reject-only gate printed the same 50 and the number
+  // said nothing about fit. The top of the curve is unchanged (78 -> 95, 100 -> 99); the bottom now runs down to 0,
+  // so a row that matches almost nothing reads low instead of reading average.
+  const v = r <= 78 ? (r * 95) / 78 : 95 + ((r - 78) * 4) / 22;
+  return Math.round(Math.max(0, Math.min(MATCH_SCORE_CEIL, v)) * 100) / 100;
 }
 
 /**

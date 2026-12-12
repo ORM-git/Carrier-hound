@@ -76,7 +76,10 @@ export async function loadDisplayScoreAnswers(
 export function sharedRawScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
   if (!answers) return null;
   const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-  return scoreJobRecommendation(input, answers, now).score;
+  // Display mode: this number answers "how well does this row fit", not "is it eligible". A reject-only gate still
+  // records its reason and still contributes nothing, but the parts that did fit are counted, so two rows that fail
+  // the same gate no longer print the same number (owner, 12 Dec). Ranking never takes this path.
+  return scoreJobRecommendation(input, answers, now, "display").score;
 }
 
 export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
@@ -84,7 +87,11 @@ export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, 
   return raw === null ? null : remapMatchScore(raw);
 }
 
-export interface MatchBreakdown { role: number; location: number; level: number; jobType: number; recency: number }
+export interface MatchBreakdown {
+  role: number; location: number; level: number; jobType: number; recency: number;
+  /** Why a reject-only gate was hit, in the reader's words. Empty when nothing was gated. */
+  reasons: string[];
+}
 const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency: 5 } as const;
 
 /**
@@ -95,10 +102,14 @@ const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency:
 export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): MatchBreakdown | null {
   if (!answers) return null;
   const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-  const b = scoreJobRecommendation(input, answers, now).breakdown;
+  // Display mode, the same mode sharedDisplayScore prints: the parts must explain the number on the card. Rank mode
+  // here would show every tile as 0% next to a ring that says 42%, which is the same lie as the old floor.
+  const scored = scoreJobRecommendation(input, answers, now, "display");
+  const b = scored.breakdown;
   const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
   return {
     role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct(b.locationScore, BREAKDOWN_MAX.location), level: pct(b.experienceScore, BREAKDOWN_MAX.level),
     jobType: pct(b.jobTypeScore, BREAKDOWN_MAX.jobType), recency: pct(b.recencyScore, BREAKDOWN_MAX.recency),
+    reasons: scored.reasons,
   };
 }
