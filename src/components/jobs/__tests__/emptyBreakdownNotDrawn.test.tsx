@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Owner report, 10 Dec: 50% FAIR MATCH above Role 0, Location 0, Level 0, Job type 0, Recency 0. The 50 is the 9 Dec
+// Observed 10 Dec: 50% FAIR MATCH above Role 0, Location 0, Level 0, Job type 0, Recency 0. The 50 is the 9 Dec
 // floor and stays; the five zeros were a fit that found nothing and must not be drawn under it, for Pro and Free
 // alike. The masked tile row for locked viewers is a different block and is left alone.
 import React from "react";

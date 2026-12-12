@@ -418,7 +418,7 @@ export default function JobDetailView({
   // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
   // bars rather than rendering nothing: matchBreakdown only lands with the unlocked row (service.ts:1615), so
   // a Pro viewer with a confirmed resume would otherwise lose the panel until the unlock arrives.
-  // A fit that found nothing must not draw five zero bars under the floored total (owner report, 10 Dec), for Pro and
+  // A fit that found nothing must not draw five zero bars under the floored total (observed 10 Dec), for Pro and
   // Free alike: the zeros are the same measurement whoever is reading. The total keeps its 9 Dec floor, and the masked
   // tile row is untouched, because its values are null rather than zero and Free is meant to see the placeholders.
   const prefPartsHaveEvidence = prefParts ? barsHaveEvidence(prefParts.map((p) => p.value)) : true;
