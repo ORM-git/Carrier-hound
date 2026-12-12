@@ -1,0 +1,1197 @@
+{
+ "row": "84",
+ "evaluator": "scripts/analysis/supplemental-fields-evaluator.ts",
+ "capturedFrom": {
+  "pr": 1071,
+  "branch": "cm/row84-supplemental-extraction",
+  "head": "611fe575746fb49ede8be9af43098a5ae3220b16"
+ },
+ "note": "Pinned TS evaluator inputs + output. Regenerate: python scripts/analysis/parity_check.py --capture 84 --ts-root <checkout> --pr 1071",
+ "inputs": {
+  "corpora": {
+   "adapter": {
+    "jobs": [
+     {
+      "id": "greenhouse-response.json#1001",
+      "source": "greenhouse",
+      "description": "&lt;p&gt;We are seeking a &lt;strong&gt;Senior Backend Engineer&lt;/strong&gt; to scale our payment infrastructure.&lt;/p&gt;&lt;script&gt;alert('xss')&lt;/script&gt;&lt;p&gt;Requires Go and PostgreSQL.&lt;/p&gt;",
+      "structured": null
+     },
+     {
+      "id": "greenhouse-response.json#1002",
+      "source": "greenhouse",
+      "description": "<p>Support our global customers. Excellent communication required.</p>",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172510",
+      "source": "greenhouse",
+      "description": "&lt;p&gt;Qualifications: Go and PostgreSQL.&lt;/p&gt;&lt;p&gt;Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. &lt;/p&gt;&lt;script&gt;alert('xss')&lt;/script&gt;&lt;ul&gt;&lt;li&gt;Benefits: health coverage and paid leave.&lt;/li&gt;&lt;/ul&gt;",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172511",
+      "source": "greenhouse",
+      "description": "&lt;p&gt;Support customers in Mexico City.&lt;/p&gt;",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172512",
+      "source": "greenhouse",
+      "description": "&lt;p&gt;Details unavailable.&lt;/p&gt;",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172513",
+      "source": "greenhouse",
+      "description": "&lt;p&gt;No published pay range. The description also mentions salary of $150,000, which must not be inferred.&lt;/p&gt;",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172514",
+      "source": "greenhouse",
+      "description": "&lt;p&gt;Role available to US candidates.&lt;/p&gt;",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172515",
+      "source": "greenhouse",
+      "description": "&lt;p&gt;Role for Canada-based candidates.&lt;/p&gt;",
+      "structured": [
+       {
+        "name": "Country",
+        "value": "Canada"
+       }
+      ]
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172516",
+      "source": "greenhouse",
+      "description": "&lt;p&gt;On-site role.&lt;/p&gt;",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172517",
+      "source": "greenhouse",
+      "description": "<p>Remote role with country restrictions for the United States or Canada.</p>",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172518",
+      "source": "greenhouse",
+      "description": "<p>Conflicting source country metadata and location.</p>",
+      "structured": [
+       {
+        "name": "Country",
+        "value": "Canada"
+       }
+      ]
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172519",
+      "source": "greenhouse",
+      "description": "<p>Remote role restricted to Germany or France.</p>",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172520",
+      "source": "greenhouse",
+      "description": "<p>Conflicting country metadata.</p>",
+      "structured": [
+       {
+        "name": "Country",
+        "value": "Germany"
+       },
+       {
+        "name": "Country",
+        "value": "France"
+       }
+      ]
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172521",
+      "source": "greenhouse",
+      "description": "<p>Chicago office role.</p>",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172522",
+      "source": "greenhouse",
+      "description": "<p>Role restricted to the United States.</p>",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172523",
+      "source": "greenhouse",
+      "description": "<p>Wilmington office role.</p>",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172524",
+      "source": "greenhouse",
+      "description": "<p>Role restricted to the United States.</p>",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172525",
+      "source": "greenhouse",
+      "description": "<p>Explicit country code metadata.</p>",
+      "structured": [
+       {
+        "name": "Country",
+        "value": "DE"
+       }
+      ]
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172526",
+      "source": "greenhouse",
+      "description": "<p>Multiple explicit country metadata values.</p>",
+      "structured": [
+       {
+        "name": "Country",
+        "value": "United States"
+       },
+       {
+        "name": "Country",
+        "value": "Canada"
+       }
+      ]
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172527",
+      "source": "greenhouse",
+      "description": "<p>Remote Chicago role.</p>",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172528",
+      "source": "greenhouse",
+      "description": "<p>Hybrid Chicago role.</p>",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172529",
+      "source": "greenhouse",
+      "description": "<p>Remote Wilmington role.</p>",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172530",
+      "source": "greenhouse",
+      "description": "<p>Chicago office role.</p>",
+      "structured": null
+     },
+     {
+      "id": "python-greenhouse-canary.json#8172531",
+      "source": "greenhouse",
+      "description": "<p>Wilmington office role.</p>",
+      "structured": null
+     },
+     {
+      "id": "lever-response.json#lever-2001",
+      "source": "lever",
+      "description": "<div><p>Lead our music recommendation telemetry data pipelines.</p><script>evil()</script></div>"
+     },
+     {
+      "id": "lever-response.json#lever-2002",
+      "source": "lever",
+      "description": "Manage onboarding, employee relations, and HR compliance across India operations."
+     },
+     {
+      "id": "ashby-response.json#ashby-3001",
+      "source": "ashby",
+      "description": "<div><h2>Research Focus</h2><p>Develop foundational reasoning models.</p><style>body{color:red;}</style></div>"
+     },
+     {
+      "id": "ashby-response.json#ashby-3002",
+      "source": "ashby",
+      "description": "Coordinate candidate interview schedules, logistics, and debrief sessions."
+     }
+    ],
+    "mapping": {}
+   },
+   "synthetic": {
+    "jobs": [
+     {
+      "id": "explicit-sections",
+      "source": "greenhouse",
+      "description": "<p>Build payments.</p><h3>Benefits</h3><ul><li>Health insurance</li><li>Paid parental leave</li></ul><h3>Why join us?</h3><ul><li>Small senior team</li><li>Remote-first</li></ul>",
+      "fixture_expect": {
+       "benefits": true,
+       "why_join": true,
+       "recruiter": false,
+       "easy_apply": false
+      }
+     },
+     {
+      "id": "structured-fields",
+      "source": "lever",
+      "description": "Build payments.",
+      "structured": [
+       {
+        "name": "Hiring Manager Contact",
+        "value": "Priya N."
+       },
+       {
+        "name": "Quick Apply",
+        "value": true
+       },
+       {
+        "name": "Office",
+        "value": "Berlin"
+       }
+      ],
+      "fixture_expect": {
+       "benefits": false,
+       "why_join": false,
+       "recruiter": true,
+       "easy_apply": true
+      }
+     },
+     {
+      "id": "absent",
+      "source": "ashby",
+      "description": "We build payments. Join our team and grow. Apply on jobs.lever.co.",
+      "fixture_expect": {
+       "benefits": false,
+       "why_join": false,
+       "recruiter": false,
+       "easy_apply": false
+      }
+     },
+     {
+      "id": "inline-prose-only",
+      "source": "greenhouse",
+      "description": "<p>Benefits: health coverage and paid leave. Our recruiter Sam will reach out.</p>",
+      "fixture_expect": {
+       "benefits": false,
+       "why_join": false,
+       "recruiter": false,
+       "easy_apply": false
+      }
+     },
+     {
+      "id": "conflicting-easy-apply",
+      "source": "lever",
+      "structured": [
+       {
+        "name": "Quick Apply",
+        "value": true
+       },
+       {
+        "name": "Easy Apply",
+        "value": false
+       }
+      ],
+      "fixture_expect": {
+       "benefits": false,
+       "why_join": false,
+       "recruiter": false,
+       "easy_apply": false
+      }
+     },
+     {
+      "id": "empty-structured",
+      "source": "lever",
+      "structured": [
+       {
+        "name": "Hiring Manager Contact",
+        "value": ""
+       },
+       {
+        "name": "Quick Apply",
+        "value": null
+       }
+      ],
+      "fixture_expect": {
+       "benefits": false,
+       "why_join": false,
+       "recruiter": false,
+       "easy_apply": false
+      }
+     }
+    ],
+    "mapping": {
+     "Hiring Manager Contact": "recruiter",
+     "Quick Apply": "easy_apply",
+     "Easy Apply": "easy_apply"
+    }
+   }
+  }
+ },
+ "expected": {
+  "adapter": {
+   "jobs": [
+    {
+     "id": "greenhouse-response.json#1001",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "greenhouse-response.json#1002",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172510",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172511",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172512",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172513",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172514",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172515",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172516",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172517",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172518",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172519",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172520",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172521",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172522",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172523",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172524",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172525",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172526",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172527",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172528",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172529",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172530",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172531",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "lever-response.json#lever-2001",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "lever-response.json#lever-2002",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "ashby-response.json#ashby-3001",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "ashby-response.json#ashby-3002",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    }
+   ],
+   "coverage": {
+    "benefits": 0,
+    "why_join": 0,
+    "recruiter": 0,
+    "easy_apply": 0
+   }
+  },
+  "synthetic": {
+   "jobs": [
+    {
+     "id": "explicit-sections",
+     "fields": {
+      "benefits": {
+       "value": [
+        "Health insurance",
+        "Paid parental leave"
+       ],
+       "evidence": "(benefits heading): Health insurance | Paid parental leave"
+      },
+      "why_join": {
+       "value": [
+        "Small senior team",
+        "Remote-first"
+       ],
+       "evidence": "Why join us?: Small senior team | Remote-first"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "structured-fields",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": "Priya N.",
+       "evidence": "Hiring Manager Contact: Priya N."
+      },
+      "easy_apply": {
+       "value": true,
+       "evidence": "Quick Apply: true"
+      }
+     }
+    },
+    {
+     "id": "absent",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "inline-prose-only",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    },
+    {
+     "id": "conflicting-easy-apply",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "conflicting source values",
+       "detail": "Quick Apply: true || Easy Apply: false"
+      }
+     }
+    },
+    {
+     "id": "empty-structured",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    }
+   ],
+   "coverage": {
+    "benefits": 1,
+    "why_join": 1,
+    "recruiter": 1,
+    "easy_apply": 1
+   }
+  }
+ }
+}

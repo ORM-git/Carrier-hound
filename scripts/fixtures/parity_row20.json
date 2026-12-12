@@ -1,0 +1,493 @@
+{
+ "row": "20",
+ "evaluator": "scripts/analysis/canonical-vacancy-evaluator.ts",
+ "capturedFrom": {
+  "pr": 1064,
+  "branch": "cm/row20-canonical-vacancy-evaluator",
+  "head": "d7bf2b00a67911119800342034bdbf8c6b878237"
+ },
+ "note": "Pinned TS evaluator inputs + output. Regenerate: python scripts/analysis/parity_check.py --capture 20 --ts-root <checkout> --pr 1064",
+ "inputs": {
+  "rows": [
+   {
+    "id": "a1",
+    "source": "greenhouse",
+    "source_job_id": "acme-1",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Inc",
+    "country_code": "US",
+    "location": "New York, NY",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "dup-acme-backend-us",
+    "company_id": "company:acme"
+   },
+   {
+    "id": "a2",
+    "source": "greenhouse",
+    "source_job_id": "acme-2",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Inc",
+    "country_code": "US",
+    "location": "San Francisco, CA",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "dup-acme-backend-us",
+    "company_id": "company:acme"
+   },
+   {
+    "id": "a3",
+    "source": "lever",
+    "source_job_id": "acme-lv-9",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Inc",
+    "country_code": "US",
+    "location": "Austin, TX",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required. Relocation support is available for this office.",
+    "fixture_group": "dup-acme-backend-us",
+    "company_id": "company:acme"
+   },
+   {
+    "id": "g1",
+    "source": "greenhouse",
+    "source_job_id": "globex-7",
+    "title": "Data Analyst",
+    "company": "Globex Corporation",
+    "country_code": "IN",
+    "location": "Bengaluru",
+    "remote": false,
+    "description": "Globex Data Analyst role in the finance analytics group. You will build dashboards in Looker, write SQL against the warehouse, partner with finance on monthly close reporting, and automate recurring analyses in Python. Two years of analytics experience required.",
+    "fixture_group": "dup-globex-analyst-in"
+   },
+   {
+    "id": "g2",
+    "source": "workable",
+    "source_job_id": "wk-globex-77",
+    "title": "Data Analyst",
+    "company": "Globex",
+    "country_code": "IN",
+    "location": "Pune",
+    "remote": false,
+    "description": "Globex Data Analyst role in the finance analytics group. You will build dashboards in Looker, write SQL against the warehouse, partner with finance on monthly close reporting, and automate recurring analyses in Python. Two years of analytics experience required. Hybrid three days a week.",
+    "fixture_group": "dup-globex-analyst-in"
+   },
+   {
+    "id": "i1",
+    "source": "ashby",
+    "source_job_id": "initech-a",
+    "title": "Product Designer",
+    "company": "Initech Ltd",
+    "country_code": "GB",
+    "location": "London",
+    "remote": false,
+    "description": "Initech is looking for a Product Designer to own the onboarding experience end to end. You will run user research, produce wireframes and high fidelity prototypes in Figma, and work daily with engineers and product managers to ship improvements every sprint.",
+    "fixture_group": "dup-initech-designer-gb"
+   },
+   {
+    "id": "i2",
+    "source": "ashby",
+    "source_job_id": "initech-b",
+    "title": "Product Designer",
+    "company": "Initech Ltd",
+    "country_code": "GB",
+    "location": "London",
+    "remote": false,
+    "description": "Initech is looking for a Product Designer to own the onboarding experience end to end. You will run user research, produce wireframes and high fidelity prototypes in Figma, and work daily with engineers and product managers to ship improvements every sprint.",
+    "fixture_group": "dup-initech-designer-gb"
+   },
+   {
+    "id": "u1",
+    "source": "remotive",
+    "source_job_id": "rm-55",
+    "title": "Support Engineer",
+    "company": "Umbrella",
+    "country_code": null,
+    "location": "Anywhere",
+    "remote": true,
+    "description": "Umbrella Support Engineer, fully remote. Troubleshoot customer integrations, reproduce bugs, write clear internal reports for engineering, and maintain the public knowledge base. Comfortable reading logs, using SQL and REST APIs, and working rotating shifts across time zones.",
+    "fixture_group": "dup-umbrella-support-remote"
+   },
+   {
+    "id": "u2",
+    "source": "remoteok",
+    "source_job_id": "ro-55",
+    "title": "Support Engineer",
+    "company": "Umbrella",
+    "country_code": null,
+    "location": "Remote",
+    "remote": true,
+    "description": "Umbrella Support Engineer, fully remote. Troubleshoot customer integrations, reproduce bugs, write clear internal reports for engineering, and maintain the public knowledge base. Comfortable reading logs, using SQL and REST APIs, and working rotating shifts across time zones.",
+    "fixture_group": "dup-umbrella-support-remote"
+   },
+   {
+    "id": "a1-again",
+    "source": "greenhouse",
+    "source_job_id": "acme-1",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Inc",
+    "country_code": "US",
+    "location": "New York, NY",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "dup-acme-backend-us",
+    "company_id": "company:acme"
+   },
+   {
+    "id": "n1",
+    "source": "greenhouse",
+    "source_job_id": "acmeh-1",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Holdings",
+    "country_code": "US",
+    "location": "New York, NY",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "near-acme-holdings",
+    "company_id": "company:acme-holdings"
+   },
+   {
+    "id": "n2",
+    "source": "greenhouse",
+    "source_job_id": "acme-30",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Inc",
+    "country_code": "US",
+    "location": "Seattle, WA",
+    "remote": false,
+    "description": "Acme search is hiring a Senior Backend Engineer for the ranking team. You will tune Elasticsearch relevance, build offline evaluation pipelines in Python, and run experiments on query understanding. Experience with information retrieval and learning to rank is required.",
+    "fixture_group": "near-acme-search-role",
+    "company_id": "company:acme"
+   },
+   {
+    "id": "n3",
+    "source": "greenhouse",
+    "source_job_id": "acme-40",
+    "title": "Senior Backend Engineer",
+    "company": "Acme Inc",
+    "country_code": "DE",
+    "location": "Berlin",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "near-acme-backend-de",
+    "company_id": "company:acme"
+   },
+   {
+    "id": "n4",
+    "source": "greenhouse",
+    "source_job_id": "globex-8",
+    "title": "Senior Data Analyst",
+    "company": "Globex",
+    "country_code": "IN",
+    "location": "Bengaluru",
+    "remote": false,
+    "description": "Globex Data Analyst role in the finance analytics group. You will build dashboards in Looker, write SQL against the warehouse, partner with finance on monthly close reporting, and automate recurring analyses in Python. Two years of analytics experience required.",
+    "fixture_group": "near-globex-senior-title"
+   },
+   {
+    "id": "h1",
+    "source": "greenhouse",
+    "source_job_id": "hooli-1",
+    "title": "QA Engineer",
+    "company": "Hooli",
+    "country_code": "US",
+    "location": "Mountain View",
+    "remote": false,
+    "description": "Hooli QA Engineer for the mobile platform team. Write automated tests with Appium, maintain the device lab, triage flaky tests, and gate releases for the iOS and Android apps.",
+    "fixture_group": "near-hooli-qa-1"
+   },
+   {
+    "id": "h2",
+    "source": "lever",
+    "source_job_id": "hooli-lv",
+    "title": "QA Engineer",
+    "company": "Hooli",
+    "country_code": "US",
+    "location": "Mountain View",
+    "remote": false,
+    "description": null,
+    "fixture_group": "near-hooli-qa-2"
+   },
+   {
+    "id": "x1",
+    "source": "greenhouse",
+    "source_job_id": "x-1",
+    "title": "Platform Engineer",
+    "company": "Vandelay",
+    "country_code": null,
+    "location": "Berlin, Germany",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "excluded"
+   },
+   {
+    "id": "x2",
+    "source": "greenhouse",
+    "source_job_id": "x-2",
+    "title": "Platform Engineer",
+    "company": null,
+    "country_code": "DE",
+    "location": "Berlin",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "excluded"
+   },
+   {
+    "id": "x3",
+    "source": "greenhouse",
+    "source_job_id": "x-3",
+    "title": "",
+    "company": "Vandelay",
+    "country_code": "DE",
+    "location": "Berlin",
+    "remote": false,
+    "description": "Acme is hiring a Senior Backend Engineer to build and operate the order routing services that power checkout. You will design APIs in Go, own PostgreSQL schemas, run services on Kubernetes, and join the on call rotation. Five years of backend experience and strong distributed systems fundamentals are required.",
+    "fixture_group": "excluded"
+   }
+  ],
+  "policy": {
+   "policyVersion": "row20-cv-eval-v1",
+   "similarityThreshold": 0.6,
+   "borderlineMargin": 0.1,
+   "employerAliases": {}
+  }
+ },
+ "expected": {
+  "synthetic": {
+   "status": "ok",
+   "policyVersion": "row20-cv-eval-v1",
+   "excluded": [
+    {
+     "id": "x1",
+     "reason": "location_bucket_unstated"
+    },
+    {
+     "id": "x2",
+     "reason": "missing_employer"
+    },
+    {
+     "id": "x3",
+     "reason": "missing_title"
+    }
+   ],
+   "exactDuplicates": [
+    {
+     "id": "a1-again",
+     "of": "a1"
+    }
+   ],
+   "groups": [
+    {
+     "canonicalVacancyId": "cv1:728b6c38b65f02f6264213070596a3937f333015a2940c4b19968bde87457774",
+     "employer": "id:company:acme",
+     "title": "senior backend engineer",
+     "bucket": "US",
+     "members": [
+      "a1",
+      "a2",
+      "a3"
+     ],
+     "locations": [
+      "New York, NY",
+      "San Francisco, CA",
+      "Austin, TX"
+     ],
+     "sources": [
+      "greenhouse",
+      "lever"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:8b6800e54433ac209f1b34fa0e92d14ed81c9ae5b401b2ba1ad1d1fda6f9e978",
+     "employer": "name:globex",
+     "title": "data analyst",
+     "bucket": "IN",
+     "members": [
+      "g1",
+      "g2"
+     ],
+     "locations": [
+      "Bengaluru",
+      "Pune"
+     ],
+     "sources": [
+      "greenhouse",
+      "workable"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:98624f383ba20ed5d7d0dd14da20d94b66a47f6620789deea66619c2b0393872",
+     "employer": "name:umbrella",
+     "title": "support engineer",
+     "bucket": "remote",
+     "members": [
+      "u1",
+      "u2"
+     ],
+     "locations": [
+      "Anywhere",
+      "Remote"
+     ],
+     "sources": [
+      "remotive",
+      "remoteok"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:f7fc1e11e45842e0e969dcbd262e2a86593cba84f90702e4d088e365b68a966a",
+     "employer": "name:initech",
+     "title": "product designer",
+     "bucket": "GB",
+     "members": [
+      "i1",
+      "i2"
+     ],
+     "locations": [
+      "London"
+     ],
+     "sources": [
+      "ashby"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:0bb606a0f44f87002af90bd2df94a18705744b29bc896626d26d694f92037826",
+     "employer": "id:company:acme",
+     "title": "senior backend engineer",
+     "bucket": "DE",
+     "members": [
+      "n3"
+     ],
+     "locations": [
+      "Berlin"
+     ],
+     "sources": [
+      "greenhouse"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:a0e6182fdebe92b3e4341480111641c7d4578841476b8c8a5a4af5c8f00ea5c2",
+     "employer": "id:company:acme-holdings",
+     "title": "senior backend engineer",
+     "bucket": "US",
+     "members": [
+      "n1"
+     ],
+     "locations": [
+      "New York, NY"
+     ],
+     "sources": [
+      "greenhouse"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:a2680d800bec9d571189c04ff7edbe2e2031696247977db76e8d000155352c3e",
+     "employer": "name:globex",
+     "title": "senior data analyst",
+     "bucket": "IN",
+     "members": [
+      "n4"
+     ],
+     "locations": [
+      "Bengaluru"
+     ],
+     "sources": [
+      "greenhouse"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:aa684fa6479b29c470f6ed083e838df4572bc57624e408f00bd9e80fa3508248",
+     "employer": "name:hooli",
+     "title": "qa engineer",
+     "bucket": "US",
+     "members": [
+      "h2"
+     ],
+     "locations": [
+      "Mountain View"
+     ],
+     "sources": [
+      "lever"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:ad41b9e29ccd423c09aa6a5a35b1a1defae36d224d0ad0f8e82137bc3cc594c8",
+     "employer": "id:company:acme",
+     "title": "senior backend engineer",
+     "bucket": "US",
+     "members": [
+      "n2"
+     ],
+     "locations": [
+      "Seattle, WA"
+     ],
+     "sources": [
+      "greenhouse"
+     ]
+    },
+    {
+     "canonicalVacancyId": "cv1:da181eb059743bc7b8137f1860074ba90987d0d4ab2eab8935e016e90ad097b5",
+     "employer": "name:hooli",
+     "title": "qa engineer",
+     "bucket": "US",
+     "members": [
+      "h1"
+     ],
+     "locations": [
+      "Mountain View"
+     ],
+     "sources": [
+      "greenhouse"
+     ]
+    }
+   ],
+   "risks": [
+    {
+     "kind": "key_match_below_threshold",
+     "ids": [
+      "a1",
+      "n2"
+     ],
+     "similarity": 0.05
+    },
+    {
+     "kind": "key_match_below_threshold",
+     "ids": [
+      "a2",
+      "n2"
+     ],
+     "similarity": 0.05
+    },
+    {
+     "kind": "key_match_below_threshold",
+     "ids": [
+      "a3",
+      "n2"
+     ],
+     "similarity": 0.046
+    },
+    {
+     "kind": "description_unstated",
+     "ids": [
+      "h1",
+      "h2"
+     ],
+     "similarity": null
+    }
+   ],
+   "summary": {
+    "rows": 19,
+    "excluded": 3,
+    "exactDuplicates": 1,
+    "groups": 10,
+    "multiMemberGroups": 4,
+    "largestGroup": 3,
+    "risks": {
+     "key_match_below_threshold": 3,
+     "borderline_merge": 0,
+     "transitive_chain": 0,
+     "description_unstated": 1
+    }
+   }
+  }
+ }
+}
