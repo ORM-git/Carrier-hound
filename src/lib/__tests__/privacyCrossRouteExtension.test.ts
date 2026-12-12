@@ -36,6 +36,7 @@ const h = vi.hoisted(() => {
   return {
     REAL_CORP,
     tablesQueried: [] as string[],
+    rpcsCalled: [] as string[],
     goodTokens: new Set<string>(),
   };
 });
@@ -92,6 +93,23 @@ vi.mock("@supabase/supabase-js", () => ({
       h.tablesQueried.push(table);
       return makeChain(table);
     },
+    // The radar counts come from a database function, not a table read: radar_location_groups() groups the
+    // visible active set in SQL. The double answers it with the same two synthetic rows the jobs_public
+    // fixture returns, so the payload totals stay 2 active / 1 verified, and records every function called so
+    // the test can pin WHICH function the route is allowed to use.
+    rpc: (name: string) => {
+      h.rpcsCalled.push(name);
+      if (name === "radar_location_groups") {
+        return Promise.resolve({
+          data: [
+            { country_code: "IN", location: "Bengaluru, Karnataka, India", remote_scope: null, remote_eligibility: null, total_count: 1, verified_count: 1 },
+            { country_code: null, location: null, remote_scope: "worldwide", remote_eligibility: "anyone", total_count: 1, verified_count: 0 },
+          ],
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: null, error: { message: `unexpected rpc ${name}` } });
+    },
   }),
 }));
 
@@ -128,6 +146,7 @@ const AGGREGATE_KEYS = ["activeJobs", "totalJobs", "companies", "companiesScanne
 
 beforeEach(() => {
   h.tablesQueried.length = 0;
+  h.rpcsCalled.length = 0;
   h.goodTokens.clear();
   process.env.NEXT_PUBLIC_SUPABASE_URL = "https://fixture.supabase.co";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "fixture-service-key";
@@ -189,6 +208,9 @@ describe("X3 radar reads only the masked view", () => {
     expect(body.header.totalVerified).toBe(1);
     expect(h.tablesQueried).toContain("jobs_public");
     expect(h.tablesQueried).not.toContain("jobs");
+    // The counts come from the grouped function, and it is the ONLY function the route may call: a route that
+    // reached for a different one (a raw-table helper, say) would fail here.
+    expect(h.rpcsCalled).toEqual(["radar_location_groups"]);
     expect(text).not.toContain(h.REAL_CORP);
     expect(text).not.toContain("Verified Employer"); // masked placeholder is not a company (899)
   });
