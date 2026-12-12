@@ -731,6 +731,9 @@ WORKDAY_MAX_COOLDOWN_SECONDS = 120.0           # longest single Retry-After we s
 WORKDAY_MAX_BACKOFF_PER_PAGE_SECONDS = 180.0   # deadline for all of a page's waiting (cooldown, spacing, backoff)
 WORKDAY_MAX_FALLBACK_BACKOFF_SECONDS = 32.0    # cap for the jittered exponential when no Retry-After is present
 WORKDAY_PAGE_SIZE = 20
+# Workday reports exactly this for boards larger than it (nvidia and walmart both say 2000). Treated as
+# "at least", never as a total, or the page-through would stop at the cap and call the board complete.
+WORKDAY_TOTAL_CAP = 2000
 
 
 class WorkdayRateLimited(RuntimeError):
@@ -865,6 +868,7 @@ async def fetch_workday_cxs(
     max_pages: int = 2,
     polite_delay: float = 1.0,
     metrics: dict[str, Any] | None = None,
+    start_offset: int = 0,
 ) -> list[dict[str, Any]]:
     """Workday CXS: POST https://{tenant}.{wd_cluster}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs
     
@@ -892,6 +896,9 @@ async def fetch_workday_cxs(
         results: list[dict[str, Any]] = []
         source_total: int | None = None
         complete = False
+        offset = max(0, int(start_offset))  # resume where the last written page ended, never from the top
+        if metrics is not None:
+            metrics["start_offset"] = offset
 
         headers = {
             "Accept": "application/json",
@@ -903,7 +910,6 @@ async def fetch_workday_cxs(
             if page_idx > 0 or polite_delay > 0:
                 await asyncio.sleep(polite_delay)
 
-            offset = page_idx * WORKDAY_PAGE_SIZE
             body = {"limit": WORKDAY_PAGE_SIZE, "offset": offset, "searchText": ""}
             if metrics is not None:
                 metrics["pages_requested"] += 1
@@ -950,9 +956,18 @@ async def fetch_workday_cxs(
                         source_priority=1,
                     )
                 )
+            offset += len(postings)
             if metrics is not None:
                 metrics["jobs_fetched"] = len(results)
-            if len(postings) < WORKDAY_PAGE_SIZE or (source_total is not None and offset + len(postings) >= source_total):
+                metrics["next_offset"] = offset
+                metrics["pages_done"] = metrics.get("pages_done", 0) + 1
+            # A short or empty page is the honest end-of-board signal. `total` can also end a board exactly, but
+            # only below the cap: Workday reports exactly 2000 for nvidia and walmart, and both boards are larger
+            # than that, so trusting 2000 as a total would declare them finished at the cap and never read past it.
+            if len(postings) < WORKDAY_PAGE_SIZE:
+                complete = True
+                break
+            if source_total is not None and source_total != WORKDAY_TOTAL_CAP and offset >= source_total:
                 complete = True
                 break
 
@@ -961,9 +976,9 @@ async def fetch_workday_cxs(
             if not complete and results:  # the cap stopped a board that still had postings to read
                 metrics["truncated"] = True
                 metrics["truncated_reason"] = (
-                    f"page cap {max_pages} reached with {source_total} postings available"
-                    if source_total is not None
-                    else f"page cap {max_pages} reached; the board's total was not stated, so more may be unseen"
+                    f"page budget {max_pages} reached at offset {offset}"
+                    + (f" of {source_total} stated postings" if source_total is not None else "; the board's total was not stated")
+                    + "; the next run resumes here"
                 )
         return results
 

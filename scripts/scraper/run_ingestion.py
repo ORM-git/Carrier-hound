@@ -444,11 +444,14 @@ async def run_master_ingestion(
                 seen: dict[str, Any] = {}
                 metrics = fetchers_mod.new_workday_metrics()
 
+                resume_at = workday_schedule.board_offset(wd_boards, sid)
+
                 async def fetch(seed: dict[str, Any] = wd_plan[sid]["seed"], seen: dict[str, Any] = seen,
-                                metrics: dict[str, Any] = metrics) -> Any:
+                                metrics: dict[str, Any] = metrics, start: int = resume_at) -> Any:
                     t0 = time.monotonic()
                     try:
-                        return await fetch_workday_cxs(client, limiter, seed, max_pages=wd_lim["max_pages"], metrics=metrics)
+                        return await fetch_workday_cxs(client, limiter, seed, max_pages=wd_lim["max_pages"],
+                                                       metrics=metrics, start_offset=start)
                     except WorkdayRateLimited as exc:
                         seen["retry_after"] = exc.retry_after
                         raise
@@ -474,6 +477,15 @@ async def run_master_ingestion(
                     pass  # dry runs never change the durable cooldown/rotation state
                 elif rep["completed"]:
                     workday_schedule.note_attempt(wd_boards, sid, datetime.now(timezone.utc))  # completion only once persisted
+                    # The offset advances only now: the pages behind it were fetched AND confirmed persisted.
+                    # A 429 or a failed write leaves the offset where the last written page ended, so the next
+                    # run resumes there instead of skipping the postings in between.
+                    workday_schedule.record_progress(
+                        wd_boards, sid,
+                        next_offset=int(metrics.get("next_offset") or resume_at),
+                        complete=bool(metrics.get("pagination_complete")),
+                        total=metrics.get("source_total"),
+                    )
                 else:
                     workday_schedule.record_attempt(
                         wd_boards, sid, datetime.now(timezone.utc), wd_lim, ok=False,
