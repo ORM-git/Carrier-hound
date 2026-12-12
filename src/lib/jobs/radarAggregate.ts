@@ -6,64 +6,93 @@ import { radarCompanyName } from "@/lib/jobs/radarCompanies";
  * The /api/radar aggregate (counts of active jobs per city and country, top company names). Shared by the route and
  * the refresh script. Reads the masked jobs_public view only.
  */
-const RADAR_CHUNK_SIZE = 1000;
-const RADAR_BATCH_SIZE = 5;
+const RADAR_PAGE_SIZE = 1000;
+// Hard stop for a full read. A paging bug must not hold the cron job for its full 20-minute limit, and reaching it
+// is an error, never a quiet partial: a short aggregate would publish as a healthy but shrinking radar.
+const RADAR_MAX_PAGES = 2000;
 
-function radarChunkQuery(supabase: any, i: number, withCount: boolean) {
-  const from = i * RADAR_CHUNK_SIZE;
-  const to = from + RADAR_CHUNK_SIZE - 1;
-  return supabase
+/**
+ * The read stopped before the end of jobs_public. Callers must treat this as "not ready", never as a payload: a
+ * partial aggregate looks exactly like a real one, only with fewer jobs in it.
+ */
+export class RadarAggregateIncompleteError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RadarAggregateIncompleteError";
+  }
+}
+const RADAR_JOB_COLUMNS = 'id, company, location, country_code, remote_scope, remote_eligibility, verified';
+
+/**
+ * One page of the aggregate read, keyset-paged on the primary key.
+ *
+ * This used to page with `range(from, to)`, which is OFFSET paging: PostgREST makes the database scan and discard
+ * every row before the offset, so the cost grew with the offset and the last pages of a 400k-row jobs_public blew
+ * the statement timeout. That is why the scheduled refresh failed on both of its only two runs (#1460: runs
+ * 48700053317 and 48587404201, "canceling statement due to statement timeout"). Paging on id makes every page the
+ * same cost, and the row count is then the rows actually read rather than a second `count: 'exact'` scan.
+ */
+function radarPageQuery(supabase: any, afterId: string | null) {
+  let query = supabase
     .from('jobs_public')
-    .select('id, company, title, location, country_code, remote_scope, remote_eligibility, verified', withCount ? { count: 'exact' } : undefined)
+    .select(RADAR_JOB_COLUMNS)
     .or(VISIBLE_SOURCE_FILTER)
     .eq('is_active', true)
     .eq('status', 'active')
-    .range(from, to);
+    .order('id', { ascending: true })
+    .limit(RADAR_PAGE_SIZE);
+  if (afterId) query = query.gt('id', afterId);
+  return query;
 }
 
-// The first page also returns the exact total, so there is no separate count round trip.
-// The remaining pages then run in parallel batches.
-async function fetchJobsChunks(first: any): Promise<{ jobs: any[]; totalActive: number | null }> {
-  if (first.error) {
-    throw new Error(`Failed to fetch jobs chunk: ${first.error.message || JSON.stringify(first.error)}`);
-  }
-  const jobs: any[] = [...(first.data || [])];
-  const totalActive: number | null = typeof first.count === 'number' ? first.count : null;
-  return { jobs, totalActive };
-}
-
-async function fetchRemainingChunks(supabase: any, totalActive: number | null, jobs: any[]): Promise<void> {
-  const chunkCount = Math.ceil((totalActive || 0) / RADAR_CHUNK_SIZE);
-  for (let b = 1; b < chunkCount; b += RADAR_BATCH_SIZE) {
-    const end = Math.min(b + RADAR_BATCH_SIZE, chunkCount);
-    const batch = [];
-    for (let i = b; i < end; i++) batch.push(radarChunkQuery(supabase, i, false));
-    const results = await Promise.all(batch);
-    for (const r of results) {
-      if (r.error) {
-        throw new Error(`Failed to fetch jobs chunk: ${r.error.message || JSON.stringify(r.error)}`);
-      }
-      if (r.data) jobs.push(...r.data);
+async function fetchAllJobs(supabase: any, maxPages: number = RADAR_MAX_PAGES): Promise<{ jobs: any[]; totalActive: number }> {
+  const jobs: any[] = [];
+  let afterId: string | null = null;
+  let reachedEnd = false;
+  for (let page = 0; page < maxPages; page++) {
+    const { data, error } = await radarPageQuery(supabase, afterId);
+    if (error) {
+      throw new Error(`Failed to fetch jobs page after ${afterId ?? 'start'}: ${error.message || JSON.stringify(error)}`);
     }
+    const rows: any[] = data || [];
+    jobs.push(...rows);
+    const lastId = rows.length ? rows[rows.length - 1].id : null;
+    if (rows.length < RADAR_PAGE_SIZE || !lastId) {
+      reachedEnd = true;
+      break;
+    }
+    afterId = lastId;
   }
+  // The loop only ends cleanly on a short page. Anything else means there are rows we never read, and publishing
+  // that would silently shrink the radar instead of failing.
+  if (!reachedEnd) {
+    throw new RadarAggregateIncompleteError(
+      `Radar aggregate read stopped after ${maxPages} pages (${jobs.length} rows) before the end of jobs_public`,
+    );
+  }
+  return { jobs, totalActive: jobs.length };
 }
 
-export async function buildRadarPayload(supabase: any): Promise<any> {
+export interface RadarBuildOptions {
+  /** Stop after this many pages and throw RadarAggregateIncompleteError. Used by the route's inline cold path. */
+  maxPages?: number;
+}
+
+export async function buildRadarPayload(supabase: any, options: RadarBuildOptions = {}): Promise<any> {
     // 1. Latest ingest_run metadata and the first jobs page (which carries the exact total) in parallel
-    const [runRes, firstChunk] = await Promise.all([
+    const [runRes, aggregateRows] = await Promise.all([
       supabase
         .from('ingest_runs')
         .select('finished_at, total_active, total_verified')
         .order('started_at', { ascending: false })
         .limit(1)
         .maybeSingle(),
-      radarChunkQuery(supabase, 0, true),
+      fetchAllJobs(supabase, options.maxPages),
     ]);
     const latestRun = runRes?.data;
 
-    // 2. Remaining active-job pages in parallel batches (bypassing the PostgREST 1000 row cap)
-    const { jobs, totalActive } = await fetchJobsChunks(firstChunk);
-    await fetchRemainingChunks(supabase, totalActive, jobs);
+    // 2. Every active job, keyset-paged past the PostgREST 1000 row cap (see radarPageQuery)
+    const { jobs, totalActive } = aggregateRows;
 
     const distinctJobIds = new Set<string>();
     const distinctVerifiedIds = new Set<string>();
