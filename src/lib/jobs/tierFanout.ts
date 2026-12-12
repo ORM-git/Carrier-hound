@@ -20,24 +20,29 @@
  *   output is identical to the sequential version.
  */
 
-export type TierQueryOutcome<T> =
-  | { kind: "ok"; rows: T[] }
+export type TierQueryOutcome<T, M = unknown> =
+  /**
+   * `meta` travels from the query to `apply` untouched: whatever the query decided from (the tier's answer set,
+   * a clock read, a counter), apply gets the same value rather than recomputing it. Recomputing is how a ranking
+   * ends up running against different inputs than the query that produced the rows.
+   */
+  | { kind: "ok"; rows: T[]; meta?: M }
   | { kind: "timeout" }
   | { kind: "error"; error: { message?: string } | unknown };
 
-export interface TierFanoutOptions<T> {
+export interface TierFanoutOptions<T, M = unknown> {
   /** Relaxtion keys in declared order. */
   order: readonly string[];
   /** Run one tier's query. Must not mutate shared state: results are applied in declared order by the caller. */
-  query: (relaxation: string, index: number) => Promise<TierQueryOutcome<T>>;
-  /** Apply one tier's rows. Called in declared order, only for tiers the sequential loop would have reached. */
-  apply: (relaxation: string, index: number, rows: T[]) => void;
+  query: (relaxation: string, index: number) => Promise<TierQueryOutcome<T, M>>;
+  /** Apply one tier's rows, with the `meta` its own query returned. Called in declared order, only for tiers the sequential loop would have reached. */
+  apply: (relaxation: string, index: number, rows: T[], meta: M | undefined) => void;
   /** True once the composed pools already cover this page; the sequential loop stopped before the next query. */
   covered: () => boolean;
   /** How many tier queries may be in flight at once. 1 reproduces the sequential loop exactly. */
   concurrency: number;
   /** Called when a tier times out or errors, for the route's log line. */
-  onFailure?: (relaxation: string, index: number, outcome: Exclude<TierQueryOutcome<T>, { kind: "ok" }>) => void;
+  onFailure?: (relaxation: string, index: number, outcome: Exclude<TierQueryOutcome<T, M>, { kind: "ok" }>) => void;
 }
 
 export interface TierFanoutResult {
@@ -47,7 +52,7 @@ export interface TierFanoutResult {
   queriesRun: number;
 }
 
-export async function runTierFanout<T>(options: TierFanoutOptions<T>): Promise<TierFanoutResult> {
+export async function runTierFanout<T, M = unknown>(options: TierFanoutOptions<T, M>): Promise<TierFanoutResult> {
   const { order, query, apply, covered, onFailure } = options;
   const concurrency = Math.max(1, Math.floor(options.concurrency));
   let queriesRun = 0;
@@ -71,7 +76,7 @@ export async function runTierFanout<T>(options: TierFanoutOptions<T>): Promise<T
         onFailure?.(relaxation, index, outcome);
         return { ok: false, queriesRun };
       }
-      apply(relaxation, index, outcome.rows);
+      apply(relaxation, index, outcome.rows, outcome.meta);
     }
   }
   return { ok: true, queriesRun };
