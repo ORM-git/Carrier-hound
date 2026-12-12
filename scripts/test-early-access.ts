@@ -155,7 +155,6 @@ async function main() {
     "src/components/LandingFeaturesSection.tsx",
     "src/components/LandingJobsTickerStrip.tsx",
     "src/components/LandingTopArtifact.tsx",
-    "src/components/CategorySelectModal.tsx",
   ];
 
   for (const rel of marketingFiles) {
