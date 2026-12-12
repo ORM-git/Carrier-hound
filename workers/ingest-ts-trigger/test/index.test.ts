@@ -3,6 +3,7 @@ import worker, {
   checkAndDispatch,
   decide,
   decideWorkflow,
+  dispatchBody,
   FALLBACK_WORKFLOWS,
   ON_GITHUB_SCHEDULER,
   runIsReal,
@@ -188,5 +189,34 @@ describe("registry invariants", () => {
   it("python-ingest's backstop is seven hours, not eight", () => {
     const python = FALLBACK_WORKFLOWS.find((r) => r.key === "python-ingest")!;
     expect(python.cadenceMinutes + python.slackMinutes).toBe(420);
+  });
+});
+
+describe("dispatchBody", () => {
+  const rule = (over: Partial<WorkflowRule> = {}): WorkflowRule => ({
+    key: "ingest",
+    workflow: "ingest.yml",
+    cadenceMinutes: 120,
+    slackMinutes: 30,
+    safety: "writes",
+    realRun: "ingest-jobs",
+    ...over,
+  });
+
+  it("names the fire it replaces, so the run is treated as that scheduled fire", () => {
+    expect(JSON.parse(dispatchBody(rule({ fireCron: "17 0-23/2 * * *" }), "main"))).toEqual({
+      ref: "main",
+      inputs: { fire: "17 0-23/2 * * *" },
+    });
+  });
+
+  it("stays a bare dispatch for a rule with no cron", () => {
+    expect(JSON.parse(dispatchBody(rule({ key: "source-health", workflow: "source-health-cron.yml" }), "main"))).toEqual({ ref: "main" });
+  });
+
+  it("every rule that needs its guards to run names a cron", () => {
+    // ingest.yml's DB connection pre-flight and recent-run guard only run when the run is a scheduled fire.
+    const ingest = FALLBACK_WORKFLOWS.find((r) => r.workflow === "ingest.yml");
+    expect(ingest?.fireCron).toBe("17 0-23/2 * * *");
   });
 });
