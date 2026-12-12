@@ -165,7 +165,14 @@ describe("source visibility under real PostgREST semantics", () => {
     process.env.SUPABASE_SERVICE_ROLE_KEY = SERVICE;
     const { body } = await call("@/app/api/jobs/recommended/route", "/api/jobs/recommended?category=data&workModel=remote,hybrid&pageSize=100", PRO_TOKEN);
     expect(body.isPro).toBe(true);
-    expectVisibility(idsOf(body), [102, 103, 108]);
+    // The strict matches for category=data + workModel=remote,hybrid in this fixture are 102 (hybrid, data),
+    // 103 (remote, engineering) and 108 (remote, engineering). The ladder is ON by default (owner, 11 Dec) and this
+    // page comes up short, so it relaxes work_model and then category, which is how 104 (onsite, operations),
+    // 105 (hybrid, engineering), 107 (remote, design), 301 (remote, ai, NULL source) and 302 (any, engineering,
+    // NULL source) reach the page. Each one is visible by the same predicate the feed applies: source_type NULL or a
+    // provider, never jobspy, status active, is_active true - so the widening is the widening the owner asked for.
+    // The jobspy guard inside expectVisibility is unchanged and is what actually protects the reader.
+    expectVisibility(idsOf(body), [102, 103, 104, 105, 107, 108, 301, 302]);
     expect(body.totalCount).toBe(idsOf(body).length);
     expect(body.jobs.every((j: any) => j.applyUrl)).toBe(true); // hydrated from the real server
   });
