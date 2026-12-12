@@ -40,6 +40,8 @@ export interface JobCardContentProps {
   /** Hidden Jobs view only: removes the id from the hidden list so the job returns to the feed. */
   handleUnhideJob?: (event: React.MouseEvent, id: string) => void;
   handleToggleApplied: (job: LiveJob) => void;
+  /** The card's job already carries the applied mark (the menu then offers to clear it). */
+  isApplied?: boolean;
   handleSaveJob: (job: LiveJob) => void;
   handleSelectJob: (job: LiveJob) => void;
   /** The card passes the job id so the sign-in return path lands back on this job, not the feed top. */
@@ -61,7 +63,7 @@ export function cmArrivalAt(job: { firstSeenAt?: unknown } | null | undefined, n
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
@@ -249,6 +251,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                         locked={!isPro}
                                         onRemoveFromList={() => (isHidden && handleUnhideJob ? handleUnhideJob : handleHideJob)({ stopPropagation: () => {} } as any, job.id)}
                                         onAlreadyApplied={() => handleToggleApplied(job)}
+                                        isApplied={isApplied}
                                       />
                                   <button
                                     type="button"
@@ -487,6 +490,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     locked={!isPro}
                                     onRemoveFromList={() => (isHidden && handleUnhideJob ? handleUnhideJob : handleHideJob)({ stopPropagation: () => {} } as any, job.id)}
                                     onAlreadyApplied={() => handleToggleApplied(job)}
+                                    isApplied={isApplied}
                                   />
                                   <button
                                     type="button"

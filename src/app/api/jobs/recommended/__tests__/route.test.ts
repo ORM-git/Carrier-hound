@@ -576,6 +576,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // Owner, 10 Dec: /api/jobs/recommended answered 200 with {"jobs":[],"degraded":"pool-timeout"} in 8.7s and 9.1s
       // on repeats of one country-filtered URL. The tiers spent the whole budget and the request ended with nothing.
       // Now the tail of the budget is reserved for one windowed pool query, and the response says which pool it is.
+      // The windowed last resort sits at the tail of the route's own query chain (tier budget 5.5s, then the
+      // windowed read to 8s), so it is only reachable when the request ceiling leaves room for it. Lift the ceiling
+      // here: this test is about the windowed answer, and the test below covers the same stall at the default
+      // ceiling, where the answer is the cheap recent read instead.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "60000";
       const now = Date.now();
       const corpus = generateTestCorpus(320);
       // 40 rows inside the 14-day window, the rest far outside it: only the floor can explain a non-empty page.
@@ -639,8 +644,73 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(now - oldest).toBeLessThan(15 * 864e5);
       } finally {
         delete (globalThis as any).__mockSupabaseClient;
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
       }
     }, 20000);
+
+    it("the same stalled pool at the default ceiling still answers a page of real rows, never an empty list", async () => {
+      // The ceiling cuts the deep-degraded chain: past 6.5s the windowed read has no room left, so the answer is the
+      // cheap recent read - real rows, an honest flag, and an answer the reader waits for. What must not change is
+      // the rule from 10 Dec: a slow pool never produces an empty page.
+      const now = Date.now();
+      const corpus = generateTestCorpus(320);
+      corpus.forEach((j: any, i: number) => {
+        j.posted_at = new Date(now - (i < 40 ? 2 : 40) * 864e5).toISOString();
+        j.created_at = j.posted_at;
+      });
+      state.tables.jobs = corpus;
+      state.tables.jobs_public = corpus;
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let jobsQueries = 0;
+      const hang = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try {
+                      Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                    } catch (e) {
+                      rej2(e);
+                    }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hang(r) : r;
+            };
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) => {
+          const builder = db.from(table);
+          if ((table === "jobs" || table === "jobs_public") && jobsQueries++ < 2) return hang(builder);
+          return builder;
+        },
+      };
+      try {
+        const started = Date.now();
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US", "tok-user-no-answers")
+        );
+        const elapsed = Date.now() - started;
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.jobs.length).toBeGreaterThan(0);
+        expect(body.degraded).toBeTruthy();
+        // The ceiling is what bounds it: the stalled pool alone would run to its 5.5s tier budget and then spend the
+        // windowed slice past 8s.
+        expect(elapsed).toBeLessThan(7000);
+      } finally {
+        delete (globalThis as any).__mockSupabaseClient;
+      }
+    }, 25000);
 
     // Owner, 11 Dec: /api/jobs/recommended answered 200 with jobs: [] when it ran long (hr at 9.78s and 10.04s,
     // logistics at 8.84s, while /api/jobs/search answered normally in the same seconds), and the page rendered
@@ -1940,6 +2010,65 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(body.jobs.length).toBeGreaterThan(0);
     // A deadline that can never bite leaves this request hanging and this test failing on its timeout.
     expect(elapsed).toBeLessThan(6000);
+  }, 20000);
+
+  // 12 Dec: per-stage budgets bound each read, they do not bound the request - 1.5s pre-pool + 5.5s tier + 2.5s
+  // windowed + 2s cheap + 2s hydration adds up to nearly 12s, which is the number this work started from. These
+  // tests pin the one wall-clock ceiling that bounds the whole answer, and they fail if it is lifted or if the
+  // stages stop taking their deadlines from it.
+  it("a healthy Pro page reports its hydration slice in Server-Timing, not just the residual", async () => {
+    const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const timing = res.headers.get("Server-Timing") || "";
+    expect(timing).toContain("strict;dur=");
+    // Without this segment the hydration slice is only inferable as total minus strict minus tier, and that
+    // residual also holds the pre-pool reads and formatting.
+    expect(timing).toContain("hydrate;dur=");
+  }, 20000);
+
+  it("the request ceiling bounds the page even when the stalled stage's own budget is longer", async () => {
+    process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "2500";
+    // Hydration's own budget is lifted well past the ceiling, so the ceiling is the only thing that can cut it.
+    process.env.RECOMMENDED_HYDRATE_BUDGET_MS = "8000";
+    state.hangWhen = (_t, cols) => cols.startsWith("id, apply_url");
+    try {
+      const started = Date.now();
+      const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+      const elapsed = Date.now() - started;
+      // Hydration's own budget (8s here) cannot answer this fast: only the ceiling can.
+      expect(res.status).toBe(200);
+      expect(elapsed).toBeLessThan(3000);
+      const body = await res.json();
+      expect(body.jobs.length).toBeGreaterThan(0);
+      expect(res.headers.get("Server-Timing")).toContain("hydrate;dur=");
+    } finally {
+      delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      delete process.env.RECOMMENDED_HYDRATE_BUDGET_MS;
+    }
+  }, 20000);
+
+  it("with the ceiling lifted, the same stalled hydration is bounded only by its own budget", async () => {
+    // The falsification twin of the test above: same hang, no ceiling. If the ceiling were set to something that
+    // can never bite, the first test would take the stage budget's 2s and fail its 1400ms assertion - this one
+    // shows what the answer looks like without it.
+    process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "60000";
+    process.env.RECOMMENDED_HYDRATE_BUDGET_MS = "3000";
+    state.hangWhen = (_t, cols) => cols.startsWith("id, apply_url");
+    try {
+      const pending = recommendedRoute(req(url, "tok-pro-with-answers"));
+      const early = await Promise.race([
+        pending.then(() => "settled" as const),
+        new Promise<"pending">((resolve) => setTimeout(() => resolve("pending"), 2000)),
+      ]);
+      expect(early).toBe("pending");
+      // And it still lands on its own budget, with rows: the ceiling shortens the answer, it does not fix a stall.
+      const res = await pending;
+      expect(res.status).toBe(200);
+      expect((await res.json()).jobs.length).toBeGreaterThan(0);
+    } finally {
+      delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      delete process.env.RECOMMENDED_HYDRATE_BUDGET_MS;
+    }
   }, 20000);
 
   it("a failed hydration serves the page unhydrated instead of an error page, and the timing log shows both db stages", async () => {

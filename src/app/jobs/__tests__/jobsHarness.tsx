@@ -82,6 +82,11 @@ export const trackerMock = async () => {
       throw new Error("FIXTURE: tracker writes are not allowed in tests");
     }),
     removeApplicationFromTracker: vi.fn(),
+    // The page's undo path: clear the applied mark by deleting the same record. Keep h.apps in step so a test can
+    // assert both the call and the state the page re-reads afterwards.
+    deleteApplicationFromTracker: vi.fn(async (id: string) => {
+      h.apps = (h.apps || []).filter((a: any) => a.id !== id);
+    }),
     updateApplicationStage: vi.fn(),
     quickTrackJob: vi.fn(),
   };

@@ -5,7 +5,7 @@ import { validatePromoForOrder } from "@/lib/billing/promoCodes";
 import { discountedPaise } from "@/lib/billing/offers";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { createLogger } from "@/lib/observability/logger";
 
 // Promo code check for the pricing page: POST { code, planCode } tells a signed-in user whether a typed code works for

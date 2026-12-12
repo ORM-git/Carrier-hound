@@ -18,6 +18,7 @@ import { UserPreferences } from "@/lib/auth/types";
 import { TrackedApplication } from "@/lib/tracker/types";
 import {
   addApplicationToTracker,
+  deleteApplicationFromTracker,
   getTrackedApplications,
   removeApplicationFromTracker,
   updateApplicationStage,
@@ -435,7 +436,7 @@ function JobsPageInner() {
   const [trackedApplications, setTrackedApplications] = useState<TrackedApplication[]>([]);
   const [resolvedJobsMap, setResolvedJobsMap] = useState<Record<string, LiveJob>>({});
   const [savedJobIds, setSavedJobIds] = useState<string[]>([]);
-  const [_appliedJobIds, setAppliedJobIds] = useState<string[]>([]);
+  const [appliedJobIds, setAppliedJobIds] = useState<string[]>([]);
   const [appliedCount, setAppliedCount] = useState<number>(0);
   const [updatingAppliedJobId, setUpdatingAppliedJobId] = useState<string | null>(null);
   const inFlightAppliedRef = useRef<Set<string>>(new Set());
@@ -480,6 +481,9 @@ function JobsPageInner() {
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
+  // A category the server rejected (stale or mistyped link). Not a load failure: the feed clears it, lands on a
+  // usable list, and says what happened instead of offering a Retry that can never work.
+  const [rejectedCategory, setRejectedCategory] = useState<string>("");
   const [retryNonce, setRetryNonce] = useState<number>(0);
 
   // First-run welcome + guided tour: desktop (>=1024px) only; mobile/tablet Jobs is unchanged.
@@ -1378,6 +1382,12 @@ function JobsPageInner() {
           // A rejected request is not a load failure and not an empty result: it goes to the surface
           // that already answers it. Suspended accounts get the app's blocked-account notice (the same
           // stored flag the auth layer sets), everything else gets the page's own paywall.
+          if (res.error === "unknown-category") {
+            // The server named the category it rejected. Clear it here rather than leaving it pinned in the URL and
+            // the chip - clearing the state re-runs this effect without it, so the reader lands on a usable feed.
+            setRejectedCategory(res.invalidCategory || selectedCategory);
+            setSelectedCategory("");
+          }
           if (res.error === "forbidden") {
             if (res.forbiddenSurface === "suspended") {
               try {
@@ -2115,19 +2125,31 @@ function JobsPageInner() {
           "applied"
         );
         trackFunnelEvent("apply_completed", { path: "/jobs" });
-        toast.success(`Marked "${job.title}" as applied! Added to Tracker.`);
+        // /tracker is Pro-gated, so a Free reader is told what actually happened to the job, not where it went.
+        toast.success(isPro
+          ? `Marked "${job.title}" as applied! Added to Tracker.`
+          : `Marked "${job.title}" as applied.`);
       } else if (existing.stage === "saved") {
         // Existing saved record: move to applied, preserving notes, dates, and other fields
         await updateApplicationStage(existing.id, "applied");
         trackFunnelEvent("apply_completed", { path: "/jobs" });
-        toast.success(`Marked "${job.title}" as applied! Moved to Tracker Applied tab.`);
+        toast.success(isPro
+          ? `Marked "${job.title}" as applied! Moved to Tracker Applied tab.`
+          : `Marked "${job.title}" as applied.`);
       } else if (existing.stage === "applied") {
-        // Already applied: clicking again must NOT demote it
-        toast.info(`"${job.title}" is already marked as applied in Tracker.`);
+        // The inverse of the mark, on the same record it was set on: a mis-click must not be permanent from the
+        // reader's side. deleteApplicationFromTracker is the tracker's own delete, so the row leaves the Applied tab
+        // and the count with it - no second copy of the write.
+        await deleteApplicationFromTracker(existing.id, user.id);
+        toast.success(isPro
+          ? `Cleared the applied mark for "${job.title}". It is no longer in Tracker.`
+          : `Cleared the applied mark for "${job.title}".`);
       } else {
         // Any other stage (interview, offer, rejected): preserve it, notes, dates and other fields
         const stageLabel = existing.stage.charAt(0).toUpperCase() + existing.stage.slice(1);
-        toast.info(`"${job.title}" is currently in ${stageLabel} stage in Tracker.`);
+        toast.info(isPro
+          ? `"${job.title}" is currently in ${stageLabel} stage in Tracker.`
+          : `"${job.title}" is currently marked ${stageLabel.toLowerCase()}.`);
       }
 
       const updatedApps = await getTrackedApplications(user.id);
@@ -2573,7 +2595,10 @@ function JobsPageInner() {
     dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
     if (patch.countryCode !== undefined) setSelectedCountryCode(patch.countryCode);
     if (patch.location !== undefined) setSelectedLocation(patch.location);
-    if (patch.category !== undefined) setSelectedCategory(patch.category);
+    if (patch.category !== undefined) {
+      setSelectedCategory(patch.category);
+      if (patch.category) setRejectedCategory("");
+    }
     if (patch.level !== undefined) setSelectedLevel(patch.level);
     if (patch.jobType !== undefined) setSelectedJobType(patch.jobType);
     if (patch.workModel !== undefined) {
@@ -2923,6 +2948,19 @@ function JobsPageInner() {
               <div className="flex flex-col lg:flex-row gap-8 items-start w-full min-w-0 lg:col-start-1">
                 {/* Left Feed Column: about 1240px max on wide desktop, flex-1 */}
                 <div className="w-full lg:max-w-[1240px] flex-1 space-y-3 min-w-0">
+                  {rejectedCategory && !loadingJobs ? (
+                    <div
+                      data-testid="category-rejected-notice"
+                      role="status"
+                      className="flex items-start gap-2 rounded-[12px] border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-[12px] text-[#475569]"
+                    >
+                      <AlertCircle className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+                      <span>
+                        We don&apos;t have a category called &ldquo;{rejectedCategory}&rdquo;, so these are all jobs. Pick a
+                        category from the filter to narrow them again.
+                      </span>
+                    </div>
+                  ) : null}
                   {loadingJobs || awaitingFirstRows ? (
                     /* Skeleton Loader matching layout exactly */
                     <div className="space-y-3" data-testid="jobs-skeleton-list">
@@ -3103,6 +3141,7 @@ function JobsPageInner() {
                               isHidden={hiddenJobIds.includes(job.id)}
                               handleUnhideJob={handleUnhideJob}
                               handleToggleApplied={handleToggleApplied}
+                              isApplied={appliedJobIds.includes(job.id)}
                               handleSaveJob={handleSaveJob}
                               handleSelectJob={handleSelectJob}
                               handleLockedAction={handleLockedAction}

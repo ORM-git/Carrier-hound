@@ -179,7 +179,7 @@ export default function HomePage() {
 <h3 className="h3">Verified jobs only</h3>
 <p className="d-p">Verified employers and live listings, loaded fresh so you get hired faster.</p>
 <div className="slot"><div className="slot-in"><div className="scan" id="scan">
-<div className="scan-h"><img className="scan-logo" src="/careermonke-logo-final.png" alt="" aria-hidden="true" /><span className="tnum">5 jobs checked</span></div>
+<div className="scan-h"><img className="scan-logo" src="/careermonke-logo-final.webp" alt="" aria-hidden="true" /><span className="tnum">5 jobs checked</span></div>
 <div className="beam"></div>
 <div className="srow" data-ok="1"><span className="s-tile"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></span><span className="s-main"><span className="s-role">Data Analyst</span><span className="s-meta">Microsoft, posted today</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
 <div className="srow" data-ok="0"><span className="s-tile gh">?</span><span className="s-main"><span className="s-role">Data Lead</span><span className="s-meta">Reposted 9 times</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
@@ -262,13 +262,13 @@ export default function HomePage() {
 </div>
 </div>
 </div>
-<div className="wrap"><img className="ft-logo" src="/careermonke-logo-final.png" alt="Career Monke" /></div>
+<div className="wrap"><img className="ft-logo" src="/careermonke-logo-final.webp" alt="Career Monke" /></div>
 <div className="wrap"><p className="ft-bot">© 2026 Olive Ridley Media Private Limited. All rights reserved.</p></div>
 </footer>
 
 
 <aside className="sb" aria-label="View jobs">
-<img src="/careermonke-logo-final.png" alt="Career Monke logo" width={56} height={12} />
+<img src="/careermonke-logo-final.webp" alt="Career Monke logo" width={56} height={12} />
 <p><b>Career Monke</b><span>Verified jobs, direct from employers</span></p>
 <a href={VIEW_JOBS_AUTH_HREF}>View Jobs <span aria-hidden="true">→</span></a>
 </aside>

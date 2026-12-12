@@ -13,7 +13,7 @@ import { isJobEligible } from "@/lib/jobs/eligibility";
 
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 
 import { createLogger } from "@/lib/observability/logger";

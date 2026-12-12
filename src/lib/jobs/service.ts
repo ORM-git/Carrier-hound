@@ -46,7 +46,7 @@ import {
 } from "./experienceLevels";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { withStallGuard, withStallGuardRetry } from "./stallGuard";
-import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { applyCategoryFallback, categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 
 export interface LiveJob {
   id: string;
@@ -214,6 +214,11 @@ export interface GetJobsResult {
   hasNextPage?: boolean;
   isDegraded?: boolean;
   error?: string | null;
+  /**
+   * Set with error "unknown-category": the category the server rejected. A caller error, not a load failure - the
+   * page clears the category and says so, instead of offering a Retry that can never succeed.
+   */
+  invalidCategory?: string;
   /** Set with error "forbidden": which existing surface the rejection belongs on. */
   forbiddenSurface?: ForbiddenSurface;
   appliedEligibility?: { countries: string[]; filteredOut: number } | null;
@@ -590,22 +595,6 @@ import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feed
 import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 export { encodeFeedTailCursor, parseFeedTailCursor };
 
-/** The row the next page continues after: the oldest row this page actually served. */
-function oldestFeedKey(rows: any[]): FeedTailCursor | null {
-  let oldest: FeedTailCursor | null = null;
-  for (const row of rows) {
-    const at = row?.posted_at ?? null;
-    const id = String(row?.id ?? "");
-    if (!id) continue;
-    if (!oldest) { oldest = { at, id }; continue; }
-    const older =
-      (at === null && oldest.at !== null) ||
-      (at !== null && oldest.at !== null && (at < oldest.at || (at === oldest.at && id < oldest.id)));
-    if (older) oldest = { at, id };
-  }
-  return oldest;
-}
-
 /** Everything strictly older than the anchor row, in the tail's own order (posted_at desc, nulls last, id desc). */
 function applyFeedTailKeyset<T>(query: T, anchor: { at: string | null; id: string }): T {
   const q = query as any;
@@ -815,6 +804,24 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               },
             };
           }
+          if (recRes.status === 400) {
+            // A caller error cannot succeed on a retry, so it must not become the generic degraded state with a
+            // Retry button that is guaranteed to fail. The route names the code; the page acts on it.
+            const badBody: any = await recRes.json().catch(() => null);
+            if (badBody?.code === "UNKNOWN_CATEGORY") {
+              return {
+                retryable: false,
+                result: {
+                  jobs: [],
+                  totalCount: null,
+                  nextCursor: null,
+                  hasNextPage: false,
+                  error: "unknown-category",
+                  invalidCategory: String(badBody.category || category || ""),
+                },
+              };
+            }
+          }
           if (!recRes.ok) {
             log.warn(`Recommended endpoint responded with status ${recRes.status}; one retry before the degraded state.`);
             return { retryable: true };
@@ -989,6 +996,19 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // Two reads of the same 200 and neither body could be read. The search itself is not the thing that
         // failed, but there is nothing to show, so the degraded state is now the honest one.
         log.warn("Server search answered 200 twice with an unreadable body, falling back to public preview query.");
+      } else if (res.status === 400) {
+        const badBody: any = await res.json().catch(() => null);
+        if (badBody?.code === "UNKNOWN_CATEGORY") {
+          return {
+            jobs: [],
+            totalCount: null,
+            nextCursor: null,
+            hasNextPage: false,
+            error: "unknown-category",
+            invalidCategory: String(badBody.category || category || ""),
+          };
+        }
+        log.warn("Server search responded 400, falling back to public preview query.");
       } else {
         log.warn(`Server search responded with status ${res.status}, falling back to public preview query.`);
       }
@@ -1041,46 +1061,20 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
     if (category && category !== "all") {
       const c = category.toLowerCase().trim();
-      if (c === "trending") {
-        query = query.in("category", ["ai", "engineering", "devops"]);
-      } else if (c === "tech") {
-        query = query.in("category", ["engineering", "devops", "ai", "software"]);
-      } else if (c === "ai" || c === "ai-ml" || c === "ai-machine-learning" || c === "machine-learning") {
-        query = query.or("category.eq.ai,category.eq.ai-ml,title.ilike.%machine learning%,title.ilike.%deep learning%,title.ilike.%llm%,title.ilike.%nlp%,title.imatch.\\yAI\\y,title.ilike.ai %,title.ilike.% ai %,title.ilike.% ai,title.ilike.ai");
-      } else if (c === "data" || c === "data-analytics" || c === "data-science") {
-        query = query.or("category.eq.data,category.eq.data-analytics,title.ilike.%data %,title.ilike.%analytics%,title.ilike.%database%");
-      } else if (c === "engineering" || c === "software") {
-        query = query.in("category", ["engineering", "software"]);
+      const categorySpec = categoryFilterSpec(c);
+      if (categorySpec) {
+        // One definition, shared with the catalog that counts this chip (categoryTitleFallback.categoryFilterSpec):
+        // the stored category values it selects, then the whole-word title terms that also belong to it. The count
+        // and the page cannot drift, because neither has a list of its own.
+        query = categorySpec.terms.length
+          ? query.or(categoryFilterOrClause(categorySpec))
+          : query.in("category", categorySpec.categories);
       } else if (c === "internships") {
         query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
       } else if (c === "remote") {
         query = query.eq("remote", true);
       } else if (c === "fresher") {
         query = query.or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship");
-      } else if (c === "operations") {
-        query = query.or("category.eq.operations,title.ilike.%operation%,title.ilike.%ops%");
-      } else if (c === "cyber-security") {
-        query = query.or("category.eq.cyber-security,title.ilike.%security%,title.ilike.%cyber%");
-      } else if (c === "customer-support") {
-        query = query.or("category.eq.customer-support,title.ilike.%support%,title.ilike.%customer%,title.ilike.%success%");
-      } else if (c === "legal") {
-        query = query.or("category.eq.legal,title.ilike.%legal%,title.ilike.%compliance%");
-      } else if (c === "healthcare") {
-        query = query.or("category.eq.healthcare,title.ilike.%health%,title.ilike.%clinical%");
-      } else if (c === "education") {
-        query = applyCategoryFallback(query, "education");
-      } else if (c === "logistics") {
-        query = applyCategoryFallback(query, "logistics");
-      } else if (c === "construction-trades") {
-        query = applyCategoryFallback(query, "construction-trades");
-      } else if (c === "hospitality") {
-        query = applyCategoryFallback(query, "hospitality");
-      } else if (c === "retail") {
-        query = applyCategoryFallback(query, "retail");
-      } else if (TERM_LIST_CATEGORY_SLUGS.has(c)) {
-        // Owner, 11 Dec: a live chip with no branch used to fall to the raw substring below ("Christian" was hr,
-        // "production" was product). Exact category value, or a whole-word term from the shared list.
-        query = applyCategoryFallback(query, c);
       } else if (c === "other") {
         // A title ilike '%other%' would match 'Mother'/'Brother', so this never matches on the title. It is the
         // REMAINDER, not one column value: a null category, an empty one, or a value the list does not represent all

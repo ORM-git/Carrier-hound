@@ -1,6 +1,5 @@
-import * as Sentry from "@sentry/nextjs";
 import { readCookieConsent } from "@/lib/analytics/cookieConsent";
-import { recordErrorEvent } from "@/lib/monitoring/errorEvents";
+import { captureWithSentry } from "@/lib/monitoring/sentryClient";
 
 /**
  * Checks whether error reporting to Sentry is permitted under current DSN configuration
@@ -42,6 +41,9 @@ export interface ReportErrorOptions {
  * When a well-formed request id is provided the event is tagged with it
  * (`request_id`), so Sentry issues join up with edge logs that carry the
  * same x-request-id.
+ *
+ * The browser SDK is loaded lazily (see lib/monitoring/sentryClient.ts), so on
+ * the client this queues the error and hands it over as soon as the SDK lands.
  */
 export function reportErrorToSentry(error: unknown, options?: ReportErrorOptions): void {
   if (!shouldReportToSentry()) {
@@ -60,38 +62,8 @@ export function reportErrorToSentry(error: unknown, options?: ReportErrorOptions
       return;
     }
 
-    if (typeof Sentry?.captureException === "function") {
-      if (requestId && typeof Sentry?.withScope === "function") {
-        Sentry.withScope((scope) => {
-          scope.setTag("request_id", requestId);
-          Sentry.captureException(error);
-        });
-        return;
-      }
-      Sentry.captureException(error);
-    }
+    captureWithSentry(error, requestId);
   } catch {
     // Safe no-op on any monitoring dispatch failure
-  }
-}
-
-/**
- * Server-side convenience: reports an error thrown while handling a request,
- * tagging it with the middleware-assigned x-request-id when present. The
- * request id never comes from the error itself and is pattern-validated
- * before tagging. Also logs the error to public.error_events for /admin/errors
- * (best-effort, independent of Sentry DSN/consent, never throws).
- */
-export function reportRequestErrorToSentry(request: Request, error: unknown): void {
-  // shortcut: fire-and-forget, so an edge isolate may drop the insert after the response; use waitUntil if rows go missing.
-  void recordErrorEvent(request, error);
-  try {
-    const requestId =
-      request?.headers && typeof request.headers.get === "function"
-        ? request.headers.get("x-request-id") ?? undefined
-        : undefined;
-    reportErrorToSentry(error, { requestId });
-  } catch {
-    // Safe no-op
   }
 }
