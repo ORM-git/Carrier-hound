@@ -22,98 +22,101 @@ construction.
 
 # Part 1 - content-diff writes in scripts/ingest.ts
 
-## What it does
+This part is the database agent's design, read against the code and extended where the code disagrees with the
+sketch. The target it picked is the right one and the reason is tuple class, not bytes.
 
-For each fetched row that matches an existing row:
+## The mechanism, anchored to the code
 
-1. Build a **content fingerprint** from a canonical projection of the comparable fields.
-2. Compare it with the fingerprint of the existing row, computed by the *same function* on both sides, so the
-   two cannot drift.
-3. If equal: no content write. If different: write **only the columns that differ**, plus the freshness column.
-4. Count it: `skipped_unchanged` when equal, `changed_columns` when not, per source and in total.
+`loadKnownJobsForSource` (scripts/ingest.ts:932) already reads stored rows per source for detail reuse:
+`source_job_id, description, salary_min, salary_max, currency, salary_period, salary_text`, filtered to
+`last_seen_at >= now - KNOWN_JOB_REUSE_HOURS` (24 hours) and capped at 2,000 rows. The change is:
 
-## The projection, and the bug it has to avoid
+1. **Widen that select** to every column the writer writes, plus `is_active` and `status`.
+2. **Compare in memory** against the fetched row, using one projection function on both sides.
+3. **Write only what differs.** For a row that already matches: `last_seen_at` alone. For a row that differs:
+   the changed columns plus `last_seen_at`. `updateExistingJobs` (line ~1119) is where this lands; the
+   `job_descriptions` upsert at line ~1152 stays as it is, because a description is either refetched or reused.
+4. **Count it**: `skipped_unchanged`, `changed_columns` (first N per source), `diff_fallback`, per source and in
+   total, written into `per_source_counts` so the numbers are readable from `ingest_runs` and not only the log.
 
-`posted_at` is the field that made #1763 necessary: the source sends its own offset and Postgres returns UTC, so
-a string comparison never matches and every row looks changed. The projection therefore **normalises before it
-compares**:
+## Why this is the right target: tuple class, not bytes
 
-- timestamps: parsed, then emitted as UTC ISO-8601 with milliseconds (`new Date(v).toISOString()`); an
-  unparsable value becomes `null` and increments `unparsable_posted_at` rather than silently hashing the raw text
-- strings: trimmed, internal whitespace collapsed, empty string normalised to `null`
-- numbers: salary bounds as integers, `null` preserved as `null`
-- arrays (skills, locations): sorted, deduplicated, then joined with a separator that cannot appear in a value
+`jobs` carries 41 indexes and **none includes `last_seen_at`**, so an update that changes only `last_seen_at` is
+HOT-eligible: the new tuple version can go on the same page and no index needs touching. Today every update
+spreads the whole payload, so it writes `is_active` and `status` as well (both always set at line ~1126), and any
+indexed column in the payload forces index maintenance. Current HOT rate: **4.06%**. That is the number to watch
+afterwards, not the row count.
 
-A fingerprint over raw values would reproduce #1763 in a second place. This is the one line of the design that
-must not be simplified.
+## Two things the report must not get wrong
 
-## The freshness column, which is where this can go badly wrong
+1. **The number of rows written per run does not fall.** Every seen row still needs `last_seen_at` bumped,
+   because retention and expiry read it - and an unchanged row whose `last_seen_at` stops moving is a live job
+   the 7-day unseen rule will expire. That is the failure we spent 12 Dec removing from the cleanup path. What
+   falls is index maintenance and tuple churn, not row writes. Any report that claims fewer rows written is
+   wrong.
+2. **Coverage is partial by construction.** The prefetch is per source, 24 hours deep and capped at 2,000 rows,
+   and only adapters that declare `preloadsKnownJobs` get it at all. A row outside that window, or a source with
+   more than 2,000 live rows, has no prefetched counterpart, so it takes today's full update. The report must
+   state the covered share per fire (`compared / written`) rather than imply the whole run was diffed. If the
+   covered share turns out to be small for the big sources, the honest next step is a second, id-only prefetch
+   for the uncovered remainder - a decision for after the report-only fire, not a thing to guess now.
 
-`last_seen_at` is not a content field: an unchanged row still needs it written, or the 7-day unseen rule will
-eventually expire a job that is still live on the employer's board. That is the exact failure mode we spent 12
-Dec removing from the cleanup path, and it must not be reintroduced here.
+## The projection: strict, and it writes on any doubt
 
-So `skipped_unchanged` means **no content write**, not "no write at all". Three options:
+The stored value does not come back in the shape it was sent: `posted_at` is a timestamptz string in UTC while
+the source sends its own offset, numerics come back as numeric strings, and text arrays come back as arrays.
+The safe rule is **write on any doubt**, so the failure mode is a redundant write rather than a stale row:
 
-- (a) skip entirely. Rejected: it makes live jobs look unseen.
-- (b) **one batched touch per batch** (recommended): `UPDATE jobs SET last_seen_at = now() WHERE id IN (...)` for
-  all unchanged rows of a batch. One statement per ~200 rows instead of 200 statements, and it stays cheap.
-- (c) per-row touch. Correct, and no better than what happens today.
+- timestamps: parsed, then compared as instants (UTC ISO-8601 with milliseconds). An unparsable value counts as
+  `unparsable_posted_at` and forces a write. The existing `normalizeDate` guard at line ~1114 already refuses to
+  let an unknown source date erase a known one; the comparison must not undo that.
+- numerics: parsed to numbers; a value that does not parse forces a write.
+- text arrays: compared as sets after trim and dedupe; any non-array shape forces a write.
+- strings: trimmed and whitespace-collapsed for comparison only - the written value stays the source's value.
+- any field present on one side and absent on the other forces a write.
 
-`last_seen_at` is not in any index on `jobs` (42 indexes live, none contains it), so a `last_seen_at`-only update
-can be a HOT update and does not pay index maintenance. A write that touches an indexed column (`is_active`,
-`source`, `posted_at`) cannot be HOT; that is the cost of a real content change and is unavoidable.
-
-## Partial difference
-
-A row whose title changed and nothing else should write the title, not the row. `changed_columns` names the
-columns in the log for one batch per fire, and the count per source, so a projection that is too aggressive
-(writing everything) or too lazy (writing nothing) is visible rather than inferred.
-
-If the diff computes an empty change set but the fingerprints differ, that is a bug in the projection: count it
-as `fingerprint_anomaly`, log the row id and the two fingerprints, and fall back to the full update for that row.
-A row is never written with an empty payload.
+`is_active` and `status` are the exception in the other direction: they are currently written as `true` /
+`'active'` on every update regardless of what they were. If the stored row already has those values, omitting
+them is what makes the write HOT-eligible. Omitting them when they differ would be a bug, so they are compared
+like everything else.
 
 ## Failure semantics
 
-The diff path fails **open to today's behaviour**: any error in fingerprinting or comparing falls back to the
-existing full update for that row and increments `diff_fallback`. The corpus must not stop updating because a
-comparison threw.
-
-## What it costs
-
-- The existing-row lookup already happens (`findExistingJobs`), one request per batch. Widening its `select`
-  from `id` to ~12 columns is bytes, not requests: roughly 1-2 MB per 15,000-row fire.
-- Hashing 15,000 small objects per fire is negligible next to the fetches.
-- The batched `last_seen_at` touch adds one statement per batch.
-- What it saves: up to 14,775 row updates per fire, each of which today pays a full row write plus index
-  maintenance for every indexed column the payload carries.
+The diff fails open to today's behaviour: any error while comparing falls back to the full update for that row
+and increments `diff_fallback`. An empty change set with differing fingerprints is a projection bug: count
+`fingerprint_anomaly`, log the row id and both fingerprints, and write the row.
 
 ## The risk, plainly
 
-This is the write path every ingest depends on. A fingerprint that is wrong in the "equal" direction stops
-updates **silently**: runs stay green, the feed keeps serving, and the corpus quietly stops changing. That is
-worse than a loud failure, so the rollout needs all four of these:
+This is the write path every ingest depends on. A comparison that wrongly says "equal" stops updates silently:
+runs stay green, the feed keeps serving, and the corpus quietly stops changing. So the rollout needs all four:
 
-1. **Report-only mode first**: compute and log `skipped_unchanged` / `changed_columns` for one full fire while
-   still writing everything. The number is then known before it is acted on.
-2. **One source first**, then one shard, then all twelve.
-3. **A canary assertion**: if a source reports 100% unchanged for N consecutive fires, alarm. Sources do have
-   quiet days, so the threshold is per-source and needs a week of report-only data to set honestly.
-4. **A rollback that is one variable**: the diff path is behind a switch that defaults off, so turning it off
-   restores today's behaviour without a revert.
+1. **Report-only first**: one full fire computing and logging `skipped_unchanged` / `changed_columns` while still
+   writing everything. The number is known before it is acted on.
+2. **One source, then one shard, then all twelve.**
+3. **A canary**: a source at 100% unchanged for N consecutive fires alarms. N needs a week of report-only data
+   before it can be set honestly.
+4. **A rollback that is one variable**, defaulting off, so turning it off restores today's behaviour without a
+   revert.
 
 ## Acceptance
 
-- One fire in report-only mode where `skipped_unchanged + changed > 0` for every source that returned jobs, and
-  the logged `changed_columns` for a sample of rows matches the fields that actually differ.
-- One fire with the diff on, where `last_seen_at` for unchanged rows still moves (checked directly in SQL, not
-  from the log).
-- A test that a row whose only difference is `posted_at` written with a different offset is counted **unchanged**
-  - the #1763 case, asserted in the TS path.
-- A test that a row whose only difference is the title is counted changed, with `changed_columns = [title]`.
+- One report-only fire where `compared + uncovered = written` adds up for every source, and for a sample of rows
+  the logged `changed_columns` matches the fields that actually differ.
+- One fire with the diff on: `last_seen_at` still moves for unchanged rows (checked in SQL, not from the log),
+  and the HOT rate is reported before and after from `pg_stat_user_tables`.
+- A test that a row whose only difference is `posted_at` written with a different offset counts as **unchanged** -
+  the #1763 case, asserted in the TS path.
+- A test that a row whose only difference is the title counts as changed with `changed_columns = [title]`.
+- A test that a row with an unparsable numeric or timestamp forces a write rather than being skipped.
 
----
+## On the day's estimate
+
+A day is optimistic, and here is the specific reason rather than a general hedge: the estimate covers widening
+the prefetch and adding the comparison, but the acceptance above adds report-only mode, a HOT-rate measurement
+before and after, and the uncovered-remainder accounting - and the last of those may turn into a second prefetch
+once the report-only fire shows how little of the run is covered for the big sources. My read is 1.5 to 2 days
+including tests, with the report-only fire as the checkpoint that decides whether the second prefetch is needed.
 
 # Part 2 - an alarm for workflows that stop firing
 
