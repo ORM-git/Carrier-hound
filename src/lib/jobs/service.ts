@@ -1270,6 +1270,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (candidatePool.length === 0) {
         const fallbackRes = await query
           .order("posted_at", { ascending: false, nullsFirst: false })
+          .order("id", { ascending: false })
           .range(from, to);
         if (fallbackRes.error && !isLegacyBehavior) {
           return DEGRADED_JOBS_RESULT;
@@ -1455,6 +1456,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const res = await query
           .order("verified", { ascending: false })
           .order("posted_at", { ascending: false, nullsFirst: false })
+          .order("id", { ascending: false })
           .range(from, to);
         if (res.error && !isLegacyBehavior) {
           return DEGRADED_JOBS_RESULT;
@@ -1466,6 +1468,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       // Default newest first
       const res = await query
         .order("posted_at", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false })
         .range(from, to);
       if (res.error && !isLegacyBehavior) {
         return DEGRADED_JOBS_RESULT;
