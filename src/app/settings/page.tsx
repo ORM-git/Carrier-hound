@@ -33,6 +33,9 @@ import { toast } from "react-toastify";
 import { WORK_AUTH_OPTIONS } from "@/data/onboardingCategories";
 import { isWorkAuthComplete, parseWorkAuth, toggleWorkAuth, type WorkAuthId } from "@/lib/onboarding/workAuth";
 
+/** Flag: an ended plan shows as expired, with its own name and the stored end date. OFF = today's Free. */
+const PLAN_EXPIRY_VISIBLE = process.env.NEXT_PUBLIC_PLAN_EXPIRY_VISIBLE === "true";
+
 function SettingsPageInner() {
   const { isExpanded } = useSidebarMode();
   const router = useRouter();
@@ -323,6 +326,15 @@ function SettingsPageInner() {
   }
 
   const isPro = subscription?.status === "active";
+  // Flag on: an expired plan is its own state. It is not Pro (the stored end date has passed) and it is
+  // not silently Free either: it keeps the plan's name and shows the end date the server stored, never a
+  // countdown computed here.
+  const isExpired = PLAN_EXPIRY_VISIBLE && subscription?.status === "expired";
+  const expiredPlanName = isExpired ? subscription?.planName || "Pro" : "";
+  const expiredEndDate =
+    isExpired && subscription?.currentPeriodEnd
+      ? new Date(subscription.currentPeriodEnd).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
+      : "";
   const planKnown = subscriptionRead === "ready";
   const planPending = subscriptionRead === "loading";
 
@@ -606,7 +618,9 @@ function SettingsPageInner() {
                 className={`text-xs font-bold px-3 py-1 rounded-full ${
                   planKnown && isPro
                     ? "bg-emerald-100 text-emerald-800"
-                    : "bg-slate-100 text-slate-700"
+                    : isExpired
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-slate-100 text-slate-700"
                 }`}
               >
                 {!planKnown
@@ -615,7 +629,9 @@ function SettingsPageInner() {
                     : "Plan unknown"
                   : isPro
                     ? "Pro Active"
-                    : "Free Plan"}
+                    : isExpired
+                      ? "Expired"
+                      : "Free Plan"}
               </span>
             </div>
 
@@ -623,13 +639,22 @@ function SettingsPageInner() {
               <div className="flex items-start justify-between">
                 <div>
                   <h3 className="font-bold text-sm text-slate-900">
-                    {!planKnown
-                      ? planPending
-                        ? "Checking your plan"
-                        : "Could not load your plan"
-                      : isPro
-                        ? "Career Monke Pro Plan"
-                        : "Career Monke Free Tier"}
+                    {!planKnown ? (
+                      planPending ? (
+                        "Checking your plan"
+                      ) : (
+                        "Could not load your plan"
+                      )
+                    ) : isPro ? (
+                      "Career Monke Pro Plan"
+                    ) : isExpired ? (
+                      <span data-testid="plan-expired-line">
+                        Expired: {expiredPlanName}
+                        {expiredEndDate ? ` - ended ${expiredEndDate}` : ""}
+                      </span>
+                    ) : (
+                      "Career Monke Free Tier"
+                    )}
                   </h3>
                   {planKnown ? (
                     <BillingAccessSummary isPro={isPro} />

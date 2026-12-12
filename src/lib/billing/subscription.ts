@@ -11,6 +11,9 @@ import { createLogger } from "@/lib/observability/logger";
 
 const log = createLogger({ context: { module: "billing/subscription" } });
 
+/** Flag: an ended plan says so, with its own name and the stored end date. OFF = today's shape exactly. */
+const PLAN_EXPIRY_VISIBLE = process.env.NEXT_PUBLIC_PLAN_EXPIRY_VISIBLE === "true";
+
 // Re-export central plan normalization from quota
 export const normalizePlanId = normalizePlanCode;
 export type SupportedPlanId = PlanCode;
@@ -270,6 +273,18 @@ export async function getProAccessStatus(userId?: string): Promise<ProAccessStat
                 isLoading: false,
                 isDefinitive: true,
               };
+            } else if (PLAN_EXPIRY_VISIBLE) {
+              // Period has ended -> Expired, and it says so: the plan keeps its own name and the
+              // stored end date, so settings can show what ended and when instead of "Free Tier".
+              resultStatus = {
+                isPro: false,
+                status: "expired",
+                planName: resolvePlanName(sub.plan_id),
+                inGracePeriod: false,
+                expirationDate: periodEnd?.toISOString(),
+                isLoading: false,
+                isDefinitive: true,
+              };
             } else {
               // Period has ended -> Expired!
               resultStatus = {
@@ -384,7 +399,7 @@ export async function readUserSubscription(
 
     // Expiry check: if active/trialing but past current_period_end, treat as expired
     if ((resolvedStatus === "active" || resolvedStatus === "trialing") && periodEnd && periodEnd <= now) {
-      resolvedStatus = "canceled";
+      resolvedStatus = PLAN_EXPIRY_VISIBLE ? "expired" : "canceled";
     }
 
     const normalizedPlan = normalizePlanCode(sub.plan_id);
