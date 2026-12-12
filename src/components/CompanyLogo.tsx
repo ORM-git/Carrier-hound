@@ -2,7 +2,7 @@
 
 import { staticLogoFor, withStaticCandidate } from "@/lib/companies/staticLogoFallback";
 import React, { useCallback, useEffect, useState } from "react";
-import { isAtsImageUrl } from "../lib/companies/atsImageHosts";
+import { isAtsHost, isAtsImageUrl } from "../lib/companies/atsImageHosts";
 
 export interface CompanyLogoProps {
   company: string;
@@ -46,34 +46,15 @@ export function maskedTileIndex(seed: string | number | null | undefined, count 
   return h % count;
 }
 
-const ATS_HOSTS = [
-  "greenhouse.io",
-  "ashbyhq.com",
-  "lever.co",
-  "workable.com",
-  "smartrecruiters.com",
-  "recruitee.com",
-  "jobvite.com",
-  "bamboohr.com",
-  "rippling.com",
-  "icims.com",
-  "myworkdayjobs.com",
-  "workday.com",
-  "taleo.net",
-  "successfactors.com",
-  "breezy.hr",
-  "applytojob.com",
-  "pinpointhq.com",
-  // Aggregator platforms: an apply/source URL on one of these is never the employer's site,
-  // so it must never become the fallback logo domain (would render the platform's own brand mark).
-  "linkedin.com",
-  "indeed.com",
-  "naukri.com",
-  "careermonke.com",
-  "netlify.app",
-  "netlify.com",
-  "localhost",
-];
+/** A logo smaller than this, rendered at 62px inside the card's 72px tile, is an upscale of ~2x or worse and reads
+ * as a smudge rather than a mark. A 15x15 favicon (Nebius, observed live) was a 4.1x upscale. Below the threshold
+ * the image is treated as failed, so the tile falls through to the next candidate and then to the company initial.
+ * 32px is kept: that is a 1.94x upscale and still legible. */
+export const MIN_LOGO_EDGE_PX = 32;
+
+/** Both edges, not just the width: a 200x8 wordmark strip clears a width-only floor and renders as a thin band in a
+ * square tile, which is the same defect as the favicon - the rule has to check the dimension it is measuring. */
+const isTooSmall = (width: number, height: number) => width < MIN_LOGO_EDGE_PX || height < MIN_LOGO_EDGE_PX;
 
 export function extractDomainFromUrl(urlStr?: string): string {
   if (!urlStr) return "";
@@ -82,10 +63,10 @@ export function extractDomainFromUrl(urlStr?: string): string {
     const hostname = parsed.hostname.toLowerCase().replace(/^www\./, "");
     if (!hostname || hostname.length < 3 || !hostname.includes(".")) return "";
 
-    const isAts = ATS_HOSTS.some(
-      (ats) => hostname === ats || hostname.endsWith(`.${ats}`)
-    );
-    if (isAts) return "";
+    // One host policy, shared with the image-slot rule (#795). The local list this replaces had already drifted
+    // from it: no arbeitnow, himalayas, jobicy or adzuna, which is how a job feed's own domain became the
+    // employer's "logo" on the live feed.
+    if (isAtsHost(hostname)) return "";
 
     return hostname;
   } catch {
@@ -158,7 +139,9 @@ export default function CompanyLogo({
   // shortcut: an SVG without intrinsic size also reports naturalWidth 0; resolver stores raster only.
   const checkImage = useCallback(
     (img: HTMLImageElement | null) => {
-      if (img && img.complete && img.naturalWidth === 0 && src) markFailed(src);
+      // The same predicate as onLoad: an image that finished before React attached (SSR markup, or a cached URL on
+      // remount) never fires onLoad, so this is the fastest path to a 15x15 favicon staying on screen.
+      if (img && img.complete && src && (img.naturalWidth === 0 || isTooSmall(img.naturalWidth, img.naturalHeight))) markFailed(src);
     },
     [markFailed, src]
   );
@@ -213,7 +196,10 @@ export default function CompanyLogo({
         loading="lazy"
         onError={() => markFailed(src)}
         onLoad={(e) => {
-          if (e.currentTarget.naturalWidth === 0) markFailed(src);
+          const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+          // Zero is a broken decode; under the floor on either edge is a favicon (or a wordmark strip) that cannot
+          // serve as the mark. Both fall through to the next candidate / the letter tile.
+          if (w === 0 || isTooSmall(w, h)) markFailed(src);
         }}
       />
     </div>
