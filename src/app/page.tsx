@@ -94,9 +94,9 @@ export default function HomePage() {
 </div>
 <div className="stats-wrap">
 <div className="stats">
-<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="3" data-suf="x">3x</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">higher callback rate</span></div>
-<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="94" data-suf="%">94%</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">ATS keyword alignment</span></div>
-<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="500" data-suf="k+">500k+</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">Fresh roles active daily</span></div>
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" aria-hidden="true" data-to="3" data-suf="x">3x</span><span className="sr-only">3x</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">higher callback rate</span></div>
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" aria-hidden="true" data-to="94" data-suf="%">94%</span><span className="sr-only">94%</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">ATS keyword alignment</span></div>
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" aria-hidden="true" data-to="500" data-suf="k+">500k+</span><span className="sr-only">500k+</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">Fresh roles active daily</span></div>
 </div>
 <p className="foot-note">*Based on early access user surveys</p>
 </div>
