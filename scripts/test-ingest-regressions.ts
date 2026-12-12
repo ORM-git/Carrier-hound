@@ -383,6 +383,14 @@ async function runRegressionTests() {
         };
       }
       return {
+        // One upsert per group on the batched path. A row the scenario wants to fail makes its whole group fail,
+        // which is exactly the path that falls back to one update per row below.
+        upsert: async (rows: any) => {
+          const list = Array.isArray(rows) ? rows : [rows];
+          for (const row of list) attempts[row.id] = (attempts[row.id] || 0) + 1;
+          const failing = list.find((row: any) => row.id === 'permanent');
+          return { error: failing ? { message: 'canceling statement due to statement timeout' } : null };
+        },
         update: () => ({
           eq: async (_col: string, id: string) => {
             attempts[id] = (attempts[id] || 0) + 1;

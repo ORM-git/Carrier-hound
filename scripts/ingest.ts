@@ -1091,64 +1091,125 @@ export function shouldFailShard(summary: Pick<IngestionRunSummary, 'totalFailed'
 
 const UPDATE_RETRY_DELAY_MS = 500;
 
+type UpdateRow = { id: string; item: any; original: NormalizedJob };
+
 /**
- * Updates existing jobs row by row. A failed update is retried once (transient statement timeouts),
- * and only a second failure counts as a failed job. The first error message is returned so it can be logged.
+ * Rows whose payload carries the same column set can travel in one statement.
+ *
+ * This is load-bearing, not tidiness. PostgREST builds one INSERT ... ON CONFLICT from the union of the
+ * payload's keys, so a batch mixing column sets would write NULLs into the columns a row does not carry.
+ */
+export function groupByKeySignature(rows: UpdateRow[]): UpdateRow[][] {
+  const groups = new Map<string, UpdateRow[]>();
+  for (const row of rows) {
+    const key = Object.keys(row.item).sort().join(',');
+    const list = groups.get(key);
+    if (list) list.push(row);
+    else groups.set(key, [row]);
+  }
+  return [...groups.values()];
+}
+
+/**
+ * Updates existing jobs in batches: one statement per group of rows that carry the same column set.
+ *
+ * One UPDATE per row meant one PostgREST connection checkout per row for the whole update phase, five in
+ * flight - the pattern the comment below already records (pg_stat_statements: 1.78M single calls) - while
+ * every other batched write in this file uses INGEST_DB_CHUNK. The upsert fires the jobs_touch_last_seen
+ * trigger's first branch exactly as a plain update does, because every payload carries a fresh last_seen_at;
+ * scripts/test-ingest-pglite-integration.ts asserts that against a real Postgres.
+ *
+ * A group that fails twice is retried once as a group and then falls back to one update per row for that
+ * group only, so the old behaviour is the safety net rather than the default. The first error message is
+ * returned so it can be logged, and stats.updated / stats.failed stay row-accurate.
  */
 export async function updateExistingJobs(
   supabase: any,
-  toUpdate: Array<{ id: string; item: any; original: NormalizedJob }>,
+  toUpdate: UpdateRow[],
   stats: SourceStats,
   hasJobDescriptionsTable: boolean,
   retryDelayMs: number = UPDATE_RETRY_DELAY_MS,
-  chunkSize: number = 5
+  chunkSize: number = INGEST_DB_CHUNK
 ): Promise<string | null> {
   let firstError: string | null = null;
+  const seenAt = new Date().toISOString();
+
+  const noteError = (err: any) => {
+    if (!firstError) firstError = err?.message || String(err);
+  };
+
   for (let i = 0; i < toUpdate.length; i += chunkSize) {
     const chunk = toUpdate.slice(i, i + chunkSize);
     const descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>> = [];
-    await Promise.all(
-      chunk.map(async ({ id, item, original }) => {
-        // An unknown source date must not erase a previously known posting date.
-        const updateItem = { ...item };
-        const sourcePostedAt = normalizeDate(item.posted_at);
-        if (sourcePostedAt === null) delete updateItem.posted_at;
-        else updateItem.posted_at = sourcePostedAt;
-        // discovered_at is insert-only: the daily digest treats it as "new job" time (dailyDigestCron.ts).
-        delete updateItem.discovered_at;
+
+    // Build every payload before any I/O, so one bad row cannot leave a half-applied chunk.
+    const prepared: UpdateRow[] = chunk.map(({ id, item, original }) => {
+      const updateItem = { ...item };
+      // An unknown source date must not erase a previously known posting date.
+      const sourcePostedAt = normalizeDate(item.posted_at);
+      if (sourcePostedAt === null) delete updateItem.posted_at;
+      else updateItem.posted_at = sourcePostedAt;
+      // discovered_at is insert-only: the daily digest treats it as "new job" time (dailyDigestCron.ts).
+      delete updateItem.discovered_at;
+      return { id, item: updateItem, original };
+    });
+
+    const recordUpdated = (row: UpdateRow) => {
+      stats.updated++;
+      if (hasJobDescriptionsTable && row.original?.description) {
+        descRows.push({
+          job_id: row.id,
+          description_text: row.original.description,
+          updated_at: seenAt,
+          ...descriptionSectionsFields(row.original.description, row.original.source, row.original.source_job_id),
+        });
+      }
+    };
+
+    for (const group of groupByKeySignature(prepared)) {
+      const payload = group.map((row) => ({
+        ...row.item,
+        id: row.id,
+        last_seen_at: seenAt,
+        is_active: true,
+        status: 'active',
+      }));
+
+      const doUpsert = () => supabase.from('jobs').upsert(payload, { onConflict: 'id' });
+      let { error: groupErr } = await doUpsert();
+      if (groupErr) {
+        await new Promise((r) => setTimeout(r, retryDelayMs));
+        ({ error: groupErr } = await doUpsert());
+      }
+
+      if (!groupErr) {
+        for (const row of group) recordUpdated(row);
+        continue;
+      }
+
+      // The group failed twice. Keep the old behaviour as the safety net: one update per row, one attempt each.
+      noteError(groupErr);
+      for (const row of group) {
         const doUpdate = () =>
           supabase
             .from('jobs')
             .update({
-              ...updateItem,
-              last_seen_at: new Date().toISOString(),
+              ...row.item,
+              last_seen_at: seenAt,
               is_active: true,
               status: 'active',
             })
-            .eq('id', id);
-
-        let { error: updErr } = await doUpdate();
-        if (updErr) {
-          await new Promise((r) => setTimeout(r, retryDelayMs));
-          ({ error: updErr } = await doUpdate());
-        }
-
-        if (!updErr) {
-          stats.updated++;
-          if (hasJobDescriptionsTable && original?.description) {
-            descRows.push({
-              job_id: id,
-              description_text: original.description,
-              updated_at: new Date().toISOString(),
-              ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
-            });
-          }
-        } else {
+            .eq('id', row.id);
+        const { error: rowErr } = await doUpdate();
+        if (rowErr) {
           stats.failed++;
-          if (!firstError) firstError = updErr.message || String(updErr);
+          noteError(rowErr);
+        } else {
+          recordUpdated(row);
         }
-      })
-    );
+      }
+    }
+
     // One batched upsert per chunk instead of one request per row (pg_stat_statements: 1.78M single calls).
     if (descRows.length > 0) {
       // A duplicate job_id inside one batch makes Postgres reject the whole upsert: keep the last row per id.
@@ -1157,7 +1218,7 @@ export async function updateExistingJobs(
       const { error: descErr } = (await supabase
         .from('job_descriptions')
         .upsert(Array.from(byJobId.values()), { onConflict: 'job_id' })) ?? { error: null };
-      if (descErr) console.warn(`   ⚠️ job_descriptions batch upsert failed (non-fatal): ${descErr.message || descErr}`);
+      if (descErr) console.warn(`   \u26a0\ufe0f job_descriptions batch upsert failed (non-fatal): ${descErr.message || descErr}`);
     }
   }
   return firstError;

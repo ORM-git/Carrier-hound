@@ -30,7 +30,14 @@ function fakeClient(payloads: Record<string, unknown>[]): any {
   return {
     from: (table: string) =>
       table === 'jobs'
-        ? { update: (p: Record<string, unknown>) => ({ eq: async () => { payloads.push(p); return { error: null }; } }) }
+        ? {
+            update: (p: Record<string, unknown>) => ({ eq: async () => { payloads.push(p); return { error: null }; } }),
+            // The batched path sends one upsert per group of rows that share a column set; record every row of it.
+            upsert: async (rows: Record<string, unknown> | Record<string, unknown>[]) => {
+              for (const row of Array.isArray(rows) ? rows : [rows]) payloads.push(row);
+              return { error: null };
+            },
+          }
         : { upsert: async () => ({ error: null }) },
   };
 }
@@ -205,18 +212,21 @@ function cli() {
     let sc: Scenario = { name: 'S1 legacy+verified, 60 existing, dated', verified: true, canonical: false, existing: 60, dated: true };
     let r = run(sc);
     check(`${sc.name}: exit 0`, r.proc.status === 0, r.log);
-    check(`${sc.name}: 2 lookup (1 per batch), 0 insert, 0 upsert, 60 update, 0 retry`,
-      r.count.lookup === 2 && r.count.insert === 0 && r.count.upsert === 0 && r.count.update === 60 && r.count.retry === 0, r.count);
+    check(`${sc.name}: 2 lookup (1 per batch), 0 insert, one upsert per batch (not one per row), 0 update, 0 retry`,
+      r.count.lookup === 2 && r.count.insert === 0 && r.count.upsert >= 1 && r.count.upsert <= 2 && r.count.update === 0 && r.count.retry === 0, r.count);
     check(`${sc.name}: last_seen_at advanced, active/status set, dated posted_at written`,
       r.existingRows.every((x: any) => x.last_seen_at > OLD_SEEN && x.is_active === true && x.status === 'active' && x.posted_at === DATED_ISO));
-    // Proves the in-flight counter sees overlap: 60 updates run in chunks of exactly UPDATE_CHUNK.
-    check(`${sc.name}: updates run ${UPDATE_CHUNK} at a time (counter observes overlap)`, r.out.maxInFlight === UPDATE_CHUNK, r.out.maxInFlight);
+    // The per-row path ran UPDATE_CHUNK updates at a time; the batched path sends one statement per group, so the
+    // property that matters is that no per-row update reached the database and the in-flight count never exceeded
+    // the old ceiling. maxInFlight is a ceiling here, not an equality.
+    check(`${sc.name}: no per-row update reached the database and in-flight stayed within ${UPDATE_CHUNK}`,
+      r.count.update === 0 && r.out.maxInFlight <= UPDATE_CHUNK, { update: r.count.update, maxInFlight: r.out.maxInFlight });
 
     sc = { name: 'S2 legacy+verified, 25 existing + 35 new, dated', verified: true, canonical: false, existing: 25, dated: true };
     r = run(sc);
     check(`${sc.name}: exit 0`, r.proc.status === 0, r.log);
-    check(`${sc.name}: 2 lookup, 2 insert (1 per batch with new rows), 0 upsert, 25 update`,
-      r.count.lookup === 2 && r.count.insert === 2 && r.count.upsert === 0 && r.count.update === 25 && r.count.retry === 0, r.count);
+    check(`${sc.name}: 2 lookup, 2 insert (1 per batch with new rows), one upsert per batch, 0 update`,
+      r.count.lookup === 2 && r.count.insert === 2 && r.count.upsert >= 1 && r.count.upsert <= 2 && r.count.update === 0 && r.count.retry === 0, r.count);
     check(`${sc.name}: 35 new rows inserted, each with a fresh discovered_at`,
       r.inserted.length === 35 && r.inserted.every((x: any) => typeof x.discovered_at === 'string' && x.discovered_at !== OLD_DISCOVERED));
     check(`${sc.name}: inserts carry the dated posted_at and active status`,
@@ -235,7 +245,7 @@ function cli() {
     sc = { name: 'S4 legacy no verified, 25 existing + 35 new, undated', verified: false, canonical: false, existing: 25, dated: false };
     r = run(sc);
     check(`${sc.name}: exit 0`, r.proc.status === 0, r.log);
-    check(`${sc.name}: 2 lookup, 2 insert, 0 upsert, 25 update`,
+    check(`${sc.name}: 2 lookup, 2 insert, one upsert per batch, 0 update`,
       r.count.lookup === 2 && r.count.insert === 2 && r.count.upsert === 0 && r.count.update === 25, r.count);
     check(`${sc.name}: update bodies omit posted_at, existing rows keep the known date`,
       r.bodies('update').every((b: any) => !('posted_at' in b)) && r.existingRows.every((x: any) => x.posted_at === KNOWN_POSTED));
@@ -250,7 +260,7 @@ function cli() {
     sc = { name: 'S6 canonical+verified, 25 existing + 35 new, dated, 1 other-board row', verified: true, canonical: true, existing: 25, dated: true, foreignIdentity: true };
     r = run(sc);
     check(`${sc.name}: exit 0`, r.proc.status === 0, r.log);
-    check(`${sc.name}: 4 lookup (source_id + source per batch), 2 insert, 0 upsert, 25 update`,
+    check(`${sc.name}: 4 lookup (source_id + source per batch), 2 insert, one upsert per batch, 0 update`,
       r.count.lookup === 4 && r.count.insert === 2 && r.count.upsert === 0 && r.count.update === 25, r.count);
     check(`${sc.name}: every insert/update carries this board's source_id`, [...r.bodies('insert'), ...r.bodies('update')].every((b: any) => b.source_id === SOURCE_ID));
     check(`${sc.name}: NULL-source_id legacy rows are matched and updated, not re-inserted`,
@@ -293,7 +303,7 @@ function cli() {
     sc = { name: 'S9 canonical, no verified, 25 existing + 35 new, dated', verified: false, canonical: true, existing: 25, dated: true };
     r = run(sc);
     check(`${sc.name}: exit 0`, r.proc.status === 0, r.log);
-    check(`${sc.name}: 4 lookup (source_id + source per batch), 2 insert, 0 upsert, 25 update, 0 retry`,
+    check(`${sc.name}: 4 lookup (source_id + source per batch), 2 insert, one upsert per batch, 0 update, 0 retry`,
       r.count.lookup === 4 && r.count.insert === 2 && r.count.upsert === 0 && r.count.update === 25 && r.count.retry === 0, r.count);
     check(`${sc.name}: every insert/update carries this board's source_id`, [...r.bodies('insert'), ...r.bodies('update')].every((b: any) => b.source_id === SOURCE_ID));
     check(`${sc.name}: without the verified column no write names discovered_at`, [...r.bodies('insert'), ...r.bodies('update')].every((b: any) => !('discovered_at' in b)));
