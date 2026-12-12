@@ -4025,6 +4025,20 @@
     "enabled": true
   },
   {
+    "id": "keka-wogom",
+    "name": "WOGOM",
+    "type": "keka",
+    "target": "wogom",
+    "enabled": true
+  },
+  {
+    "id": "keka-xeno",
+    "name": "Xeno",
+    "type": "keka",
+    "target": "xeno",
+    "enabled": true
+  },
+  {
     "id": "keka-zeliot",
     "name": "Zeliot",
     "type": "keka",
