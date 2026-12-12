@@ -136,6 +136,17 @@ function isAtsSource(type: string): boolean {
 const capArgIdx = args.findIndex((a) => a === '--cap');
 const MAX_RUN_JOBS = capArgIdx !== -1 && args[capArgIdx + 1] ? parseInt(args[capArgIdx + 1], 10) : 50000;
 
+// A runaway guard, not a throughput control: last week's longest run was 77 minutes, so 80 stops the outlier
+// without touching a normal run. There is a row cap (MAX_RUN_JOBS) but no time cap, and a run with slow sources
+// holds the shared PostgREST pool for as long as its sources take. Checked at a source boundary, never mid-source.
+const budgetArgIdx = args.findIndex((a) => a === '--budget-minutes');
+const BUDGET_MINUTES = (() => {
+  const raw = budgetArgIdx !== -1 ? args[budgetArgIdx + 1] : process.env.INGEST_WRITE_BUDGET_MINUTES;
+  const n = Number.parseInt(raw ?? '', 10);
+  return Number.isFinite(n) && n > 0 ? n : 80;
+})();
+const RUN_STARTED_AT = Date.now();
+
 const perSourceIdx = args.findIndex((a) => a === '--per-source');
 const MAX_PER_SOURCE = perSourceIdx !== -1 && args[perSourceIdx + 1] ? parseInt(args[perSourceIdx + 1], 10) : null;
 
@@ -1080,6 +1091,24 @@ export function writeErrorBudget(rowsInSource: number): number {
   return Math.max(1, Math.floor(rowsInSource * 0.01));
 }
 
+/** True when the run should stop claiming new sources. Checked at a source boundary, never mid-source. */
+export function budgetExhausted(now: number, startedAt: number, minutes: number): boolean {
+  return now - startedAt >= minutes * 60_000;
+}
+
+/**
+ * Writes the deferral reason into the coverage jsonb that recordIngestRun already sends. jsonb, not a column, so
+ * there is no migration and a server that does not know the key is unharmed - and a deferred run leaves something
+ * a human can query instead of looking like a run that simply did less.
+ */
+export function coverageWithDeferredReason(
+  coverage: Record<string, any>,
+  deferredReason?: string,
+): Record<string, any> {
+  if (deferredReason) coverage.deferred_reason = deferredReason;
+  return coverage;
+}
+
 /**
  * Only a source crossing its write-error budget fails a shard. Source warnings do not, and
  * neither does a single failed row that stayed inside the budget: one slow statement must not
@@ -1197,6 +1226,8 @@ export async function recordIngestRun(
       isScheduledRun: opts.isScheduledRun,
       coveredShards: COVERED_SHARDS,
     });
+    // A deferred run must leave something a human can query. See coverageWithDeferredReason.
+    coverageWithDeferredReason(coverageData as Record<string, any>, summary.deferredReason);
     const runRecord: Record<string, any> = {
       started_at: summary.startedAt,
       finished_at: summary.completedAt || new Date().toISOString(),
@@ -1264,6 +1295,7 @@ async function main() {
   console.log(`Mode: ${isDryRun ? 'DRY RUN (No writes)' : 'LIVE PRODUCTION'}`);
   console.log(`Config Source: ${configCustom || (isScheduledRun ? 'companies-scheduled.json' : isSeedRun ? 'companies-seed.json' : 'sources.json')}`);
   console.log(`Max Run Job Cap: ${MAX_RUN_JOBS}`);
+  console.log(`Write budget: ${BUDGET_MINUTES} minutes`);
   console.log(`Concurrency: ${CONCURRENCY} workers`);
   if (TOTAL_SHARDS && SHARD_INDEX !== null) console.log(`Shard: [${SHARD_INDEX + 1}/${TOTAL_SHARDS}]`);
   if (OFFSET > 0) console.log(`Offset: Skipping first ${OFFSET} companies`);
@@ -2013,6 +2045,12 @@ async function main() {
   async function worker() {
     while (nextIdx < sources.length) {
       if (totalAccumulatedJobs >= MAX_RUN_JOBS) break;
+      // Before the claim, so a source is never half-written by the budget.
+      if (budgetExhausted(Date.now(), RUN_STARTED_AT, BUDGET_MINUTES)) {
+        summary.deferredReason = summary.deferredReason || 'time-budget';
+        console.warn(`   ⏸️ [Write Budget] ${BUDGET_MINUTES} minutes reached: stopping at a source boundary, expiry stays vetoed.`);
+        break;
+      }
       const currentIdx = nextIdx++;
       await processSource(sources[currentIdx], currentIdx);
     }
@@ -2026,8 +2064,9 @@ async function main() {
   // Flush whatever the last batch left, even when the shard is about to be cut by the timeout.
   await maybeFlushBookkeeping(true);
 
-  // Cleanup & expiration phase
-  if (!isSkipCleanup && supabase) {
+  // Cleanup & expiration phase. A run that stopped early for a budget is incomplete, so it never expires jobs:
+  // both incomplete-run rules live at this one call site.
+  if (!isSkipCleanup && supabase && !summary.deferredReason) {
     // Destructive safety: unseen-based expiration needs a complete, full-corpus run whose sources did not
     // cross their write-error budgets. A tolerated failed row does not cost the run its expiry.
     const isFullRun = isFullRunForExpiry({
@@ -2125,7 +2164,7 @@ async function main() {
   console.log(`Total Warnings:   ${summary.totalWarnings || 0}`);
   console.log(`Duplicate Skipped: ${summary.totalDuplicateSkipped || 0}`);
   console.log(`Total Errors:     ${summary.totalFailed}`);
-  if (!isSkipCleanup && supabase) {
+  if (!isSkipCleanup && supabase && summary.cleanup) {
     console.log(`Expired Marked:   ${summary.cleanup.markedExpired}`);
     console.log(`Purged Deleted:   ${summary.cleanup.permanentlyDeleted}`);
   }
