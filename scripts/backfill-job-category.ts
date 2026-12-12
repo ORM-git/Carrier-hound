@@ -54,7 +54,13 @@ const LIMIT = limitArg >= 0 ? Number(args[limitArg + 1]) : Infinity;
 const csvArg = args.indexOf("--csv");
 const CSV = csvArg >= 0 ? args[csvArg + 1] : null;
 const startArg = args.indexOf("--start-after");
-const START_AFTER = startArg >= 0 ? args[startArg + 1] : null;
+// Resume from an explicit id, or from the cursor the previous run left beside its CSV. Without this, every wave
+// re-scans the rows that did not match from the beginning of the bucket, which is most of them.
+const cursorPath = CSV ? `${CSV}.cursor` : null;
+const START_AFTER =
+  startArg >= 0 ? args[startArg + 1]
+  : cursorPath && fs.existsSync(cursorPath) ? fs.readFileSync(cursorPath, "utf8").trim() || null
+  : null;
 
 function client() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -105,6 +111,7 @@ async function main() {
   const otherBefore = before.other || 0;
   console.log(`active rows: ${before.__total}, category=other: ${otherBefore} (${pct(otherBefore, before.__total)})`);
   console.log(APPLY ? "MODE: apply" : "MODE: dry run (nothing is written; pass --apply to write)");
+  if (START_AFTER) console.log(`resuming after ${START_AFTER}`);
 
   let scanned = 0;
   let moved = 0;
@@ -167,6 +174,8 @@ async function main() {
       groups.set(key, g);
       if (APPLY) lines.push(`${row.id},other,${next},${next},"${csvTitle(row.title)}"`);
     }
+
+    if (APPLY && cursorPath && lastId) fs.writeFileSync(cursorPath, lastId);
 
     if (APPLY && lines.length) {
       fs.appendFileSync(CSV!, lines.join("\n") + "\n");
