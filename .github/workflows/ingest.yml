@@ -61,7 +61,6 @@ jobs:
       skip: ${{ steps.check.outputs.skip }}
       profile: ${{ steps.profile.outputs.profile }}
       light_shards: ${{ steps.profile.outputs.light_shards }}
-      cleanup: ${{ steps.profile.outputs.cleanup }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -83,13 +82,6 @@ jobs:
           # shards, leaving the odd ones unfetched for as long as nobody looked.
           A=$(node scripts/ingest-shard-rotation.mjs "${{ github.run_number }}" 12)
           LIGHT=",${A},"
-          # Corpus cleanup rides the shard-0 fire, which the rotation reaches once every twelve fires - once a
-          # day. It used to be gated on the profile being "full", and with no full fires left that gate would
-          # never open again: nothing would mark a job expired or purge anything, and the write pressure would
-          # climb with nothing to relieve it.
-          CLEANUP=false
-          if [ "$A" = "0" ]; then CLEANUP=true; fi
-          echo "cleanup=${CLEANUP}" >> "$GITHUB_OUTPUT"
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
           echo "light_shards=${LIGHT}" >> "$GITHUB_OUTPUT"
           echo "Profile: ${PROFILE} ${LIGHT}"
@@ -303,66 +295,3 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  cleanup:
-    name: Run Corpus Cleanup
-    needs: [guard, ingest]
-    # Corpus cleanup rides the shard-0 fire: once every twelve fires, once a day. It is a corpus-wide pass with
-    # its own --cleanup-only entry point and it reads nothing the shard produced, so a single-shard fire is
-    # enough to carry it.
-    if: ${{ needs.guard.outputs.cleanup == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: 'npm'
-
-      - name: Install Dependencies
-        run: npm ci
-
-      - name: Run Global Job Cleanup
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
-          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
-          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
-        run: |
-          CYCLE_ID="${{ github.run_id }}-${{ github.run_attempt }}"
-          ARGS="--cleanup-only --cycle-id $CYCLE_ID"
-          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "scheduled" ] || [ -z "${{ github.event.inputs.mode }}" ]; then
-            ARGS="$ARGS --scheduled --total-shards 12"
-          elif [ "${{ github.event.inputs.mode }}" = "seed" ]; then
-            ARGS="$ARGS --seed"
-          fi
-
-          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
-            ARGS="$ARGS --dry"
-          fi
-
-          if [ -n "${{ github.event.inputs.cap }}" ]; then
-            ARGS="$ARGS --cap ${{ github.event.inputs.cap }}"
-          fi
-
-          if [ -n "${{ github.event.inputs.source }}" ]; then
-            ARGS="$ARGS --source ${{ github.event.inputs.source }}"
-          fi
-
-          HAS_URL=0
-          HAS_KEY=0
-          if [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] || [ -n "$SUPABASE_URL" ]; then HAS_URL=1; fi
-          if [ -n "$SUPABASE_SERVICE_ROLE_KEY" ] || [ -n "$SUPABASE_SERVICE_KEY" ]; then HAS_KEY=1; fi
-
-          if [ "$HAS_URL" -eq 0 ] || [ "$HAS_KEY" -eq 0 ]; then
-            if [[ "$ARGS" == *"--dry"* ]]; then
-              echo "⚠️ [CI Notice] Supabase secrets not configured. Proceeding in offline DRY-RUN mode."
-            else
-              echo "::error title=Missing GitHub Repository Secrets::Live job cleanup requires Supabase credentials."
-            fi
-          fi
-
-          npx tsx scripts/ingest.ts $ARGS
