@@ -166,6 +166,13 @@ def load_company_seeds(path: str | Path = DEFAULT_SEEDS_PATH) -> dict[str, Any]:
 
 YEARS_COLUMNS_ENV = "CM_REQUIRED_YEARS_COLUMNS"
 YEARS_FIELDS = ("min_experience_years", "max_experience_years", "experience_years_source")
+
+# Columns with a value the payload never states, only the database default. A payload that leaves one None is
+# not claiming it changed, so the stored value is carried instead of compared against it. Measured 12 Dec 2026:
+# remote_eligibility defaults to 'unknown', no Workday payload sets it, and None rendered as "" against "unknown"
+# in the content fingerprint, so all 40 heidelberg rows re-fetched minutes after a write came back to_update and
+# none unchanged while every persisted column matched. "Unchanged 0" was structural, not a change count.
+UNSTATED_FIELDS = ("remote_eligibility",)
 YEARS_SELECT = ",min_experience_years,max_experience_years,experience_years_source"
 
 
@@ -401,6 +408,12 @@ def partition_set_diff(
         if in_priority > ex_priority:
             unchanged_ids.append(ex_id)
             continue
+
+        # A field this payload does not state cannot be a change (see UNSTATED_FIELDS). Carried before the
+        # comparison so it neither forces an update nor gets blanked by the write that follows.
+        for field in UNSTATED_FIELDS:
+            if job.get(field) is None and existing.get(field) is not None:
+                job[field] = existing[field]
 
         if compute_content_fingerprint(job) == compute_content_fingerprint(existing):
             unchanged_ids.append(ex_id)
