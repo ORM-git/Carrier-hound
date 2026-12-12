@@ -1,11 +1,12 @@
-name: Python Job Ingestion (every 4 hours)
+name: Python Job Ingestion (every 6 hours)
 
 # Runs the Python master ingestion (scripts/scraper/run_ingestion.py) as two independent cohorts:
 # non-workday (every other source) and workday. Each cohort is its own run with its own report and its own
 # failed-source write guard, so a throttled Workday tenant no longer blocks healthy non-Workday writes, and
 # a failed non-Workday board never blocks Workday. The run is green only when every cohort is green.
 #
-# The TypeScript pipeline (ingest.yml, :17 every 4h) is a separate ingester; this one is offset by 2.5h and
+# The TypeScript pipeline (ingest.yml, :17 light fires and a 20:00 UTC full run) is a separate ingester; this one sits
+# at :20 on the 6-hour marks so it does not collide with it, and
 # has its own concurrency group (python-ingest-pipeline), so it never blocks the hourly ingest.yml. The cohorts run
 # one after the other (max-parallel: 1) and a failure in one never cancels the other (fail-fast: false).
 #
@@ -18,8 +19,12 @@ name: Python Job Ingestion (every 4 hours)
 # every board was deferred (nothing written) exits 3, so the job is not green and does not count as fresh.
 on:
   schedule:
-    # 02:47, 06:47, 10:47, 14:47, 18:47, 22:47 UTC: both cohorts, write + production + expire (unchanged authority)
-    - cron: '47 2-23/4 * * *'
+    # 00:20, 06:20, 12:20, 18:20 UTC: both cohorts, write + production + expire (unchanged authority).
+    # Owner 11 Dec 2026: was every 4 hours at :47 (02:47, 06:47, 10:47, 14:47, 18:47, 22:47 UTC). Cut to every 6 hours
+    # and moved off the :47 slot so it stops landing near the TypeScript ingest's :17 light fires, because the box that
+    # serves the app was at 2.69 GB committed memory (SEVERE) with high system CPU and iowait and the two ingesters
+    # share its database. Authority, cohorts and guards are unchanged: only when it runs.
+    - cron: '20 0-23/6 * * *'
   workflow_dispatch:
     inputs:
       cohort:
@@ -187,6 +192,10 @@ jobs:
         env:
           COHORT: ${{ matrix.cohort }}
           MODE: ${{ needs.plan.outputs.mode }}
+          # Owner order 11 Dec: the python writer sends only the columns whose stored value changed, so an
+          # update that touches no indexed column is a HOT update. Read from a repository variable, not
+          # hardcoded, so turning it off is a variable change and needs no deploy.
+          INGEST_DIFF_WRITES: ${{ vars.INGEST_DIFF_WRITES }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
           # Missing/corrupt state is treated conservatively by the runner (cold start: one board only).

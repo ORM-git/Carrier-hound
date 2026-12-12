@@ -33,6 +33,15 @@ exports[`SEO serialized output snapshots > robots output is stable 1`] = `
     "allow": "/",
     "disallow": [
       "/onboarding",
+      "/settings",
+      "/tracker",
+      "/profile",
+      "/resume",
+      "/applications",
+      "/radar",
+      "/admin",
+      "/auth/",
+      "/api/",
     ],
     "userAgent": "*",
   },
@@ -118,6 +127,31 @@ exports[`SEO serialized output snapshots > sitemap route list is stable (volatil
     "changeFrequency": "monthly",
     "priority": 0.7,
     "url": "https://careermonke.com/contact",
+  },
+  {
+    "changeFrequency": "weekly",
+    "priority": 0.6,
+    "url": "https://careermonke.com/remote/flexjobs-alternative-review",
+  },
+  {
+    "changeFrequency": "weekly",
+    "priority": 0.6,
+    "url": "https://careermonke.com/remote/hidden-job-market-guide",
+  },
+  {
+    "changeFrequency": "weekly",
+    "priority": 0.6,
+    "url": "https://careermonke.com/remote/remote-job-search-secrets",
+  },
+  {
+    "changeFrequency": "weekly",
+    "priority": 0.5,
+    "url": "https://careermonke.com/remote/devops-engineer/titles",
+  },
+  {
+    "changeFrequency": "weekly",
+    "priority": 0.5,
+    "url": "https://careermonke.com/remote/product-designer/titles",
   },
 ]
 `;

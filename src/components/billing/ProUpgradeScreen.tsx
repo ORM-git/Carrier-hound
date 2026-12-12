@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Lock,
@@ -24,6 +24,24 @@ export default function ProUpgradeScreen({
   subtitle = "Complete your membership to access full job details, and match scores.",
 }: ProUpgradeScreenProps) {
   const [selectedPlanId, setSelectedPlanId] = useState<"weekly" | "monthly" | "quarterly">("monthly");
+  // Sign Out only belongs on a screen a signed-in reader is looking at: a guest who taps a locked card
+  // gets this same screen, and the button used to sit there with nothing to sign out of.
+  const [signedIn, setSignedIn] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    createClient()
+      .auth.getSession()
+      .then(({ data }: { data: { session: unknown } }) => {
+        if (live) setSignedIn(Boolean(data.session));
+      })
+      .catch(() => {
+        if (live) setSignedIn(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   const handleSignOut = async () => {
     try {
@@ -164,14 +182,16 @@ export default function ProUpgradeScreen({
           <Link href="/" className="hover:text-brand-600 font-medium">
             ← Back to Home
           </Link>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="hover:text-danger-600 font-medium inline-flex items-center gap-1 cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Sign Out</span>
-          </button>
+          {signedIn && (
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="hover:text-danger-600 font-medium inline-flex items-center gap-1 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Sign Out</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

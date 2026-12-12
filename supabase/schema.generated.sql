@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
--- Freshness Header: Generated on 2026-12-10
--- Migrations Count: 116
+-- Freshness Header: Generated on 2026-12-12
+-- Migrations Count: 118
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -15791,6 +15791,76 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.source_controls TO service_
 
 
 -- ------------------------------------------------------------------------------
+-- Migration: 20261210a_payment_orders_provider_payment_id.sql
+-- ------------------------------------------------------------------------------
+-- Migration: 20261210a_payment_orders_provider_payment_id.sql
+-- Description: records the Razorpay payment that settled an order, so reconciliation, refunds and support can go from
+--   a payment straight to its order. Today the payment id is stored nowhere and everything goes through the order id.
+-- Status:      APPLIED in production on 2026-12-10 with the service role, and verified there: the three columns and
+--              the partial unique index are live, 28 rows before and after with the same max(created_at), no row
+--              rewritten, and the migration is recorded in schema_migrations. The recorded checksum is re-recorded
+--              after this branch merges, because the comment edits since the apply changed the file hash.
+-- Effect:      payment_orders.provider_payment_id text (nullable), provider_payment_method text (nullable),
+--              provider_amount_paise integer (nullable). One unique index over provider_payment_id, non-null values only.
+-- Safety:      guarded and idempotent; safe to re-run. All three columns are nullable with no default, so the table is
+--              not rewritten and existing rows are untouched. Existing paid orders are filled by the backfill script,
+--              not by this migration.
+-- Locking:     the ADD COLUMN block takes ACCESS EXCLUSIVE for the catalog update only (no rewrite). The unique index
+--              takes SHARE on payment_orders for the build, which blocks writes to that table while it builds. This
+--              table holds one row per checkout attempt, so the build is a single short pass; both are milliseconds.
+
+BEGIN;
+
+SET LOCAL statement_timeout = '10s';
+SET LOCAL lock_timeout = '5s';
+
+DO $$
+BEGIN
+  IF to_regclass('public.payment_orders') IS NULL THEN
+    RAISE EXCEPTION 'Preflight failed: public.payment_orders missing';
+  END IF;
+END $$;
+
+ALTER TABLE public.payment_orders
+  ADD COLUMN IF NOT EXISTS provider_payment_id text,
+  ADD COLUMN IF NOT EXISTS provider_payment_method text,
+  ADD COLUMN IF NOT EXISTS provider_amount_paise integer;
+
+COMMENT ON COLUMN public.payment_orders.provider_payment_id IS
+  'Razorpay payment id (pay_...): the payment that settled this order. Not the order id (order_...), which is provider_order_id.';
+COMMENT ON COLUMN public.payment_orders.provider_payment_method IS
+  'Payment method the provider reported on the captured payment (card, upi, netbanking, ...). NULL until a payment is captured.';
+COMMENT ON COLUMN public.payment_orders.provider_amount_paise IS
+  'Amount actually captured, in paise. amount_paise is what was requested; this is what the provider settled.';
+
+CREATE UNIQUE INDEX IF NOT EXISTS payment_orders_provider_payment_id_key
+  ON public.payment_orders (provider_payment_id)
+  WHERE provider_payment_id IS NOT NULL;
+
+COMMIT;
+
+-- Post-apply verification:
+-- SELECT column_name, data_type, is_nullable FROM information_schema.columns
+--   WHERE table_schema='public' AND table_name='payment_orders'
+--     AND column_name IN ('provider_payment_id','provider_payment_method','provider_amount_paise');
+-- SELECT indexname FROM pg_indexes WHERE schemaname='public' AND indexname='payment_orders_provider_payment_id_key';
+-- SELECT count(*) FILTER (WHERE provider_payment_id IS NOT NULL) AS with_payment_id, count(*) AS total
+--   FROM public.payment_orders WHERE status = 'paid';
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if the webhook change has to be pulled):
+-- NOTE: drops the index and the three columns. Payment ids recorded on existing orders are lost; the orders themselves
+--       stay. Revert the webhook first, or it will keep trying to write a column that no longer exists.
+--   BEGIN;
+--   DROP INDEX IF EXISTS public.payment_orders_provider_payment_id_key;
+--   ALTER TABLE public.payment_orders DROP COLUMN IF EXISTS provider_payment_id;
+--   ALTER TABLE public.payment_orders DROP COLUMN IF EXISTS provider_payment_method;
+--   ALTER TABLE public.payment_orders DROP COLUMN IF EXISTS provider_amount_paise;
+--   COMMIT;
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
 -- Migration: 20261210b_admin_flag_overrides.sql
 -- ------------------------------------------------------------------------------
 -- ==============================================================================
@@ -15823,4 +15893,47 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.admin_flag_overrides TO ser
 
 -- ROLLBACK (every switch then returns to its environment value by itself):
 -- DROP TABLE IF EXISTS public.admin_flag_overrides;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261212a_jobs_category_counts.sql
+-- ------------------------------------------------------------------------------
+-- The category list, counted by the database under the caller's own filters.
+--
+-- Owner report, 12 Dec: the drawer offered 18 categories, none of them Data, while the feed's top card was tagged
+-- Data. A list built by hand drifts from the data it is supposed to describe; this function makes the data the list.
+--
+-- The visibility rules mirror the feed's (src/lib/jobs/sourcePolicy.ts VISIBLE_SOURCE_FILTER, and the feed's own
+-- is_active/status pair), so a category appears exactly when the feed can return jobs for it.
+create or replace function public.jobs_category_counts(
+  p_country_code text default null,
+  p_job_type text default null
+)
+returns table (category text, n bigint)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(nullif(trim(lower(j.category)), ''), 'other') as category,
+         count(*)::bigint as n
+  from public.jobs_public j
+  where j.is_active
+    and j.status = 'active'
+    and (j.source_type is null or j.source_type <> 'jobspy')
+    and (p_country_code is null or p_country_code = '' or p_country_code = 'all'
+         or upper(j.country_code) = upper(p_country_code))
+    and (p_job_type is null or p_job_type = '' or p_job_type = 'all'
+         or lower(j.job_type) = lower(p_job_type))
+  group by 1
+  order by 2 desc;
+$$;
+
+grant execute on function public.jobs_category_counts(text, text) to anon, authenticated, service_role;
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+--   DROP FUNCTION IF EXISTS public.jobs_category_counts(text, text);
+-- The function holds no data and nothing depends on it: dropping it returns the caller to whatever
+-- the category list was built from before, which was a hand-kept list in the client. No rows to restore.
 

@@ -63,7 +63,7 @@ const OFFER_CSS = `
     --cm-bar-btn:       #2540E8;
     --cm-bar-btn-text:  #FFFFFF;
 
-    --cm-font: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --cm-font: Plus Jakarta Sans, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
   }
 
   :where(#cm-offer, #cm-offer *) { box-sizing: border-box; margin: 0; padding: 0; }
@@ -86,6 +86,12 @@ const OFFER_CSS = `
     overflow-y: auto;
     border-radius: 28px 28px 0 0;
     text-align: center;
+    /* The sheet is fixed to the viewport, but the page content sits inside the app
+       shell, which offsets it by the icon rail. --cm-sheet-shift carries the measured
+       difference between the viewport centre and the pricing column centre, so the
+       drawer lines up with the column. It stays 0px until measured (mobile: 0).
+       It rides on the translate property, not transform, so the slide-up below is untouched. */
+    translate: var(--cm-sheet-shift, 0px) 0;
     transform: translateY(105%);
     transition: transform .5s cubic-bezier(.22, 1, .36, 1);
     box-shadow: 0 -10px 40px rgba(0,0,0,0.2);
@@ -448,6 +454,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       spinning = false;
 
     function openWheel() {
+      syncSheetCentre();
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
       scrim.classList.add("show");
@@ -466,7 +473,25 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     /* Entry choice: shown where the wheel used to auto-open. "Try your luck" opens the wheel exactly as before;
        "Use promo code" closes this sheet and tells the page to bring the promo box into view. */
     const choiceSheet = $("cmChoiceSheet");
+
+    /* Centre the sheets on the pricing column instead of the viewport. The column is
+       laid out inside the app shell's content area, so its centre and the viewport's
+       centre differ (72px rail collapsed, 240px expanded, neither on mobile). Measured
+       from the column itself rather than assumed from the rail width. */
+    function syncSheetCentre() {
+      const column = document.querySelector("[data-cm-align='pricing-column']");
+      if (!column) return;
+      const rect = column.getBoundingClientRect();
+      if (!rect.width) return;
+      const shift = Math.round(rect.left + rect.width / 2 - document.documentElement.clientWidth / 2);
+      for (const el of [choiceSheet, wheelSheet, resultSheet]) {
+        el?.style.setProperty("--cm-sheet-shift", `${shift}px`);
+      }
+    }
+    window.addEventListener("resize", syncSheetCentre);
+
     function openChoice() {
+      syncSheetCentre();
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
       scrim.classList.add("show");
@@ -495,6 +520,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     usePromoBtn.addEventListener("click", onUsePromo);
 
     const openResult = () => {
+      syncSheetCentre();
       scrim2.classList.add("show");
       resultSheet.classList.add("show");
     };
@@ -865,6 +891,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
 
     return () => {
       scrim2.removeEventListener("click", closeResult);
+      window.removeEventListener("resize", syncSheetCentre);
       swipeDisposers.forEach((dispose) => dispose());
       cmBarBtnEl.removeEventListener("click", onBarClick);
       cmClaimBtnEl.removeEventListener("click", onClaimClick);

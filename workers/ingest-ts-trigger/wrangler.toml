@@ -3,13 +3,17 @@ main = "src/index.ts"
 compatibility_date = "2024-01-01"
 
 [triggers]
-# Every 30 minutes. The worker only dispatches when the last real ingest.yml run is older than STALE_MINUTES
-# and nothing is queued or running, so frequent ticks are harmless.
+# Every 30 minutes. One tick checks every workflow in FALLBACK_WORKFLOWS (src/index.ts) and dispatches only the
+# ones that are enabled, idle, and past their own cadence + slack, so frequent ticks are harmless. GitHub's own
+# schedule trigger stopped delivering for every workflow in this repo at 11 Dec 11:28:33Z; this worker is what
+# keeps them firing.
 crons = ["7,37 * * * *"]
 
 [vars]
 REPO_OWNER = "ORM-git"
 REPO_NAME = "Carrier-hound"
+# WORKFLOW_FILE and STALE_MINUTES only affect the legacy single-workflow entry point (checkAndDispatch); the
+# registry in src/index.ts carries each workflow's own cadence and slack.
 WORKFLOW_FILE = "ingest.yml"
 TARGET_BRANCH = "main"
 STALE_MINUTES = "1440"

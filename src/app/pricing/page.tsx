@@ -20,7 +20,7 @@ import { phCapture } from "@/lib/analytics/posthog";
 import {getRazorpayKeyMode} from "@/lib/billing/mode";
 import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing/PaymentProcessingNotice";
 import PricingOffer from "@/components/billing/PricingOffer";
-import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan } from "@/lib/billing/ownedPlan";
+import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan, type OwnedPlanState } from "@/lib/billing/ownedPlan";
 import { toast } from "react-toastify";
 
 // Every plan unlocks the same product: full access to job listings.
@@ -53,14 +53,25 @@ const MOBILE_PLAN_DISPLAY: Record<string, { unit: string; billed: string; short:
 const offerPriceINR = (priceInr: number, percent: number) => Math.round(priceInr * (1 - percent / 100));
 const perDayINR = (priceInr: number, days: number) =>
   `\u20B9${Math.round(priceInr / days).toLocaleString("en-IN")}`;
+// Period end shown to a reader who already owns a plan. Same locale and timezone everywhere on the site.
+const formatPlanEnd = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Kolkata",
+  });
 
 export default function PricingPage() {
   const [user, setUser] = useState<User | null>(null);
   const [isPro, setIsPro] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [accessToken, setAccessToken] = useState<string | null>(null);
-  // Plan-lock UI (owner decision 4 Dec): the plan the user owns, from the typed stub until the backend shape lands.
-  const [ownedPlan, setOwnedPlan] = useState<OwnedPlan>(null);
+  // Plan-lock UI (owner decision 4 Dec): the plan the user owns, from /api/billing/plan-eligibility.
+  // null = the read has not answered yet; status "error" = it failed, and the page says so instead
+  // of presenting every plan as buyable to someone who already owns one.
+  const [ownedPlanState, setOwnedPlanState] = useState<OwnedPlanState | null>(null);
+  const ownedPlan: OwnedPlan = ownedPlanState?.plan ?? null;
 
   useEffect(() => {
     let mounted = true;
@@ -216,8 +227,8 @@ export default function PricingPage() {
     };
     let ownedPlanLive = true;
     if (authReady) {
-      void getOwnedPlan(accessToken).then((plan) => {
-        if (ownedPlanLive) setOwnedPlan(plan);
+      void getOwnedPlan(accessToken).then((state) => {
+        if (ownedPlanLive) setOwnedPlanState(state);
       });
     }
     document.addEventListener("cm:offer-claimed", onClaimed);
@@ -277,7 +288,8 @@ export default function PricingPage() {
       } catch {return;}
       if (activeUserRef.current !== user.id || ownerGenerationRef.current !== recoveryGeneration) return;
       if (!error && data?.status === "paid") {
-        phCapture("payment_completed", { mode: "recovered", plan: data?.plan_code || data?.addon_code || "unknown" });
+        // No payment_completed here: the server fires it from the fulfilment that confirmed the payment, once per
+        // order, with $insert_id. A client copy of the same fact would double count every browser checkout.
         try {sessionStorage.removeItem(pendingKey)} catch {}
         setPendingPayment(null);checkoutLockRef.current=false;setLoadingCheckout(null);
         window.dispatchEvent(new Event("careermonke_pro_updated"));
@@ -363,7 +375,7 @@ export default function PricingPage() {
             toast.error(errMsg || "Subscription processing failed. Please try again.");
           },
           onSuccess: () => {
-            phCapture("payment_completed", { plan: "monthly", mode: "subscription" });
+            // payment_completed is the server's (webhook fulfilment, once per charged cycle); see the capture note above.
             resetLock();
           },
           onDismiss: () => {
@@ -416,7 +428,7 @@ export default function PricingPage() {
         },
         onSuccess: () => {
           if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
-          phCapture("payment_completed", { plan: planCode, mode: "one_time" });
+          // payment_completed is the server's (verify/webhook fulfilment, once per order, with $insert_id).
           if (pendingKey) try {sessionStorage.removeItem(pendingKey)} catch {}
           setPendingPayment(null);
           resetLock();
@@ -473,7 +485,7 @@ export default function PricingPage() {
   ];
 
   const pricingContent = (
-    <div className="w-full max-w-5xl mx-auto px-4 pt-12 min-[0px]:pt-[49px] pb-8 flex flex-col gap-12 cm-pricing-font">
+    <div data-cm-align="pricing-column" className="w-full max-w-5xl mx-auto px-4 pt-12 min-[0px]:pt-[49px] pb-8 flex flex-col gap-12 cm-pricing-font">
       {/* Header */}
       <header className="text-center max-w-2xl mx-auto">
         <h1 className="text-3xl font-semibold text-[#090E34] dark:text-white tracking-tight leading-tight">
@@ -485,6 +497,21 @@ export default function PricingPage() {
             {isAutoRenewEnabled ? `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.` : "One-time payment, no auto-renewal."}
           </span>
         </p>
+        {/* The period end the reader already owns, straight from plan-eligibility. Nothing else on this
+            page told a paying reader when their access runs out. */}
+        {ownedPlanState?.status === "owned" && ownedPlanState.expiresAt && (
+          <p
+            data-testid="pricing-pro-until"
+            className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-sm font-semibold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+          >
+            Pro until {formatPlanEnd(ownedPlanState.expiresAt)}
+          </p>
+        )}
+        {ownedPlanState?.status === "error" && (
+          <p role="alert" data-testid="pricing-plan-check-failed" className="mt-3 text-sm font-semibold text-amber-700 dark:text-amber-400">
+            We couldn&apos;t check which plan you already own. Reload before you buy, so you don&apos;t pay twice for the same plan.
+          </p>
+        )}
       </header>
 
       {pendingPayment && <PaymentProcessingNotice payment={pendingPayment} />}
@@ -755,7 +782,13 @@ export default function PricingPage() {
 
       {/* Final-sale note and policy links */}
       <div className="w-full max-w-3xl min-[0px]:max-w-[520px] mx-auto text-center space-y-3 min-[0px]:space-y-0 text-xs leading-[18px] text-[#64748B] dark:text-slate-400">
-        <p className="font-semibold min-[0px]:font-bold text-[13px] min-[0px]:text-[#0F172A] text-[#090E34] dark:text-white min-[0px]:mb-2">All sales final · no refunds</p>
+        <p className="font-semibold min-[0px]:font-bold text-[13px] min-[0px]:text-[#0F172A] text-[#090E34] dark:text-white min-[0px]:mb-2">
+          All sales final · no refunds. See the{" "}
+          <Link href="/refund-policy" className="underline underline-offset-2 hover:text-[#2563EB]">
+            Cancellation &amp; Refund Policy
+          </Link>
+          .
+        </p>
         <p className="hidden">
           {isAutoRenewEnabled
             ? `Monthly plan auto-renews at flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled. Weekly and Quarterly plans are prepaid for a fixed duration.`
@@ -778,7 +811,7 @@ export default function PricingPage() {
   );
 
   return (
-    <LoggedInAppShell pageLabel="PRICING" user={user} isPro={isPro}>
+    <LoggedInAppShell pageLabel="PRICING" user={user} isPro={isPro} hasOwnPageHeading>
       <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Pricing", path: "/pricing" }]} />
       {pricingContent}
       <PricingOffer authReady={authReady} accessToken={accessToken} />

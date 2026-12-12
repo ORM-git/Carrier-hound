@@ -19,10 +19,12 @@
     "test:10m-postgres": "tsx scripts/test-10m-schema-step1-postgres.ts",
     "test:identity": "tsx scripts/test-identity-and-migration-safety.ts && tsx scripts/test-python-identity-contract.ts",
     "test:all": "tsx scripts/suite-runner.ts && vitest run",
+    "test:suite": "tsx scripts/suite-runner.ts",
     "prepare": "husky",
     "format:check": "prettier --check .",
     "test:unit": "vitest run",
     "check:budget": "node scripts/check-bundle-budget.mjs",
+    "check:admin-bundle": "node scripts/check-admin-identity-in-bundle.mjs",
     "analyze:bundle": "node scripts/analyze-bundle.js",
     "check:perf": "node scripts/check-perf-budget.mjs",
     "audit:quality": "node scripts/advisory-quality.mjs"

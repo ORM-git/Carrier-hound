@@ -28,6 +28,12 @@
  *       columns (search/route.ts:572-589, netlify/functions/jobs-search.ts:582-592).
  *   F3  guest salary oracle: ?salaryMin= filters on salary_min for guests whose salary is masked
  *       (search/route.ts:544-551, netlify/functions/jobs-search.ts:555-562).
+ *       RESOLVED on the search-list surface (11 Dec): the salary clause now keeps a job whose salary is
+ *       unknown (salary_min.is.null) instead of excluding it, so a guest's salaryMin no longer narrows the
+ *       result set. Salary narrowing was never the privacy property here - masking is - and masking is
+ *       untouched. The netlify list still builds the old null-excluding clause, so that surface stays open.
+ *       The guard below keeps the resolution honest: if the null-exclusion comes back, the below-floor case
+ *       goes red again.
  *   F4  signed-in Free on the jobs_public paths (no-service-key search, client direct fallback) gets
  *       "" for a job that HAS a salary, so the UI shows "Not disclosed" (search/route.ts:216 vs
  *       jobs_public view, service.ts:1318-1325).
@@ -290,7 +296,6 @@ const ORACLES: Array<[string, string, Record<string, string>, Record<string, str
   ["F1 company filter", "company", { company: "acmeqxid" }, { company: "borealqxid" }, ["guest", "free"]],
   ["F2 keyword on company", "q", { q: "acmeqxid" }, { q: "borealqxid" }, ["guest", "free"]],
   ["F2 keyword on description", "q", { q: "alphadescword" }, { q: "betadescword" }, ["guest", "free"]],
-  ["F3 guest salaryMin", "salaryMin", { salaryMin: "100000" }, {}, ["guest"]],
 ];
 const ORACLE_SURFACES = ["search list", "netlify list"];
 const ALL_ORACLE_CASES = ORACLES.flatMap(([name, , a, b, tiers]) =>
@@ -325,6 +330,35 @@ describe("FINDINGS F1-F3: non-Pro filters on masked company / description / sala
     const [ra, rb] = [await SURFACES[surface](tier, a), await SURFACES[surface](tier, b)];
     expect(ids(ra)).toEqual(ids(rb));
     expect(ids(ra)).not.toEqual([IDA]); // the masked-attribute filter no longer narrows to the matching job
+  });
+});
+
+// F3, resolved on the surface we changed. The row is not deleted: it states the new behaviour and why, and it
+// keeps failing in the other direction so a reintroduced null-exclusion cannot pass silently.
+// What these two cases pin is the clause the search list actually applies, applySalaryMin in
+// src/lib/salary/minFilter.ts (mutation-checked: restoring the null-exclusion there fails both). The clause
+// searchFilters.ts builds is pinned separately by src/lib/jobs/__tests__/searchFiltersSalary.test.ts, because the
+// route path does not reach it.
+describe("FINDING F3 (resolved on the search list): unknown salary is kept, the floor still filters", () => {
+  it("search list: a guest salaryMin keeps the job with no salary recorded", async () => {
+    const jobs = await SURFACES["search list"]("guest", { salaryMin: "100000" });
+    expect(ids(jobs)).toContain(IDA); // 123,456 clears the floor
+    expect(ids(jobs)).toContain(IDB); // no salary recorded: unknown, not below the floor
+  });
+  it("search list: a stated salary below the floor is still excluded", async () => {
+    const jobs = await SURFACES["search list"]("guest", { salaryMin: "500000" });
+    expect(ids(jobs)).not.toContain(IDA); // 123,456 < 500,000
+    expect(ids(jobs)).toContain(IDB); // still unknown, still kept
+  });
+  // The netlify list builds its own clause and still excludes unknown salaries; it is untouched by this change.
+  it.fails("netlify list: the old null-excluding clause still narrows to the matching job (open)", async () => {
+    const ra = await SURFACES["netlify list"]("guest", { salaryMin: "100000" });
+    const rb = await SURFACES["netlify list"]("guest", {});
+    expect(ids(ra)).toEqual(ids(rb));
+  });
+  it("netlify list EVIDENCE: it still narrows today", async () => {
+    const ra = await SURFACES["netlify list"]("guest", { salaryMin: "100000" });
+    expect(ids(ra)).toEqual([IDA]);
   });
 });
 

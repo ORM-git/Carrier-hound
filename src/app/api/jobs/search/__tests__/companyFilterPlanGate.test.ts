@@ -1,9 +1,12 @@
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
 
 // Owner, 6 Dec: the company filter (single `company` param) and `includeCompany` both unmask a
-// locked employer, so they are paid-only. Guests and Free users get them IGNORED server-side
-// (not an error: the feed just stays unfiltered); `excludeCompany` stays open to everyone.
+// locked employer, so they were paid-only. Owner, 12 Dec: that lock is off - COMPANY_FILTER_REQUIRES_PRO
+// is the single gate for the whole product, so these assertions read the gate instead of restating a
+// policy that is now switched the other way. Flipping the constant restores the 6 Dec behaviour with no
+// other edit, and these tests then assert it again.
 // Real handler, in-memory Supabase fake that evaluates the company ilike OR clause, the
 // include/exclude imatch filters, and the subscriptions entitlement lookup.
 
@@ -29,6 +32,13 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
         if (prop === "eq") return (c: string, v: unknown) => (eqs.push([c, v]), b);
         if (prop === "or") return (clause: string) => (ors.push(clause), b);
+        // PostgREST ilike, evaluated like the or() clauses above. The company filter now asks for `company` with
+        // ilike directly, so a fake that only understood or() silently dropped the filter and returned every row.
+        if (prop === "ilike") return (c: string, v: string) => {
+          const pattern = String(v).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*").replace(/_/g, ".");
+          imatches.push({ col: c, re: new RegExp(`^${pattern}$`, "i"), negate: false });
+          return b;
+        };
         if (prop === "filter") return (c: string, op: string, val: any) => {
           if (op !== "imatch") throw new Error(`unsupported filter op ${op}`);
           imatches.push({ col: c, re: new RegExp(String(val), "i"), negate: false });
@@ -78,6 +88,9 @@ const req = (q: string, token?: string) =>
 const ids = async (q: string, token?: string) =>
   ((await (await search(req(q, token))).json()).jobs as any[]).map((j) => j.id).sort();
 const BOTH = [ACME.id, OTHER.id].sort();
+// What a non-paid account gets for the company controls: filtered when the gate is off (owner, 12 Dec),
+// ignored while it is on (owner, 6 Dec).
+const NOT_PAID_COMPANY = () => (COMPANY_FILTER_REQUIRES_PRO ? BOTH : [ACME.id]);
 
 beforeAll(async () => {
   Object.assign(process.env, {
@@ -110,25 +123,25 @@ afterEach(() => {
   state.users = {};
 });
 
-describe("company filter plan gate (owner, 6 Dec)", () => {
-  it("guest: ?company is ignored, feed stays unfiltered", async () => {
-    expect(await ids("?company=Acme")).toEqual(BOTH);
+describe("company filter plan gate (owner, 6 Dec; opened 12 Dec)", () => {
+  it("guest: ?company follows the gate - filtered while it is off, ignored while it is on", async () => {
+    expect(await ids("?company=Acme")).toEqual(NOT_PAID_COMPANY());
   });
 
-  it("Free user: ?company is ignored, feed stays unfiltered", async () => {
-    expect(await ids("?company=Acme", "tok-free")).toEqual(BOTH);
+  it("Free user: ?company follows the gate", async () => {
+    expect(await ids("?company=Acme", "tok-free")).toEqual(NOT_PAID_COMPANY());
   });
 
   it("Pro user: ?company filters to the named company", async () => {
     expect(await ids("?company=Acme", "tok-pro")).toEqual([ACME.id]);
   });
 
-  it("guest: includeCompany is ignored, feed stays unfiltered", async () => {
-    expect(await ids("?includeCompany=Acme")).toEqual(BOTH);
+  it("guest: includeCompany follows the gate", async () => {
+    expect(await ids("?includeCompany=Acme")).toEqual(NOT_PAID_COMPANY());
   });
 
-  it("Free user: includeCompany is ignored, feed stays unfiltered", async () => {
-    expect(await ids("?includeCompany=Acme", "tok-free")).toEqual(BOTH);
+  it("Free user: includeCompany follows the gate", async () => {
+    expect(await ids("?includeCompany=Acme", "tok-free")).toEqual(NOT_PAID_COMPANY());
   });
 
   it("Pro user: includeCompany filters to the named company", async () => {

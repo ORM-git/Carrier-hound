@@ -83580,13 +83580,6 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-thoughtworks-new",
-    "name": "ThoughtWorks_new",
-    "type": "greenhouse",
-    "target": "abc",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-access-vascular",
     "name": "Access Vascular",
     "type": "greenhouse",
@@ -140185,7 +140178,7 @@
     "id": "teamtailor-career",
     "name": "Mooveafrica",
     "type": "teamtailor",
-    "target": "career",
+    "target": "mooveafrica",
     "enabled": true
   },
   {
