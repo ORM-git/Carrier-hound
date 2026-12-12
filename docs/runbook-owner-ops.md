@@ -164,7 +164,11 @@ both are build-time, so any change needs a redeploy.
      `scripts/analysis/` (for example from #1101 and #1105) do not run in CI. Owner answer: the fix is one line in
      `ci.yml` (owner-approved workflow change). `payments-pack-pr.yml` from #1088 would also cover it once merged.
 4. Never merge to main while red; fix forward on a branch (`docs/runbooks.md` section 5).
-5. Known flake: `scripts/test-url-state-assertions.ts` (fix in open #1032). Rerun only the failed job.
+5. Known local-only failures, not branch reds, and not worth chasing: `scripts/test-url-state-assertions.ts` needs a
+   served page (puppeteer) and fails identically on a clean main checkout; `scripts/test-onboarding-persistence.ts`
+   is killed with exit 137 (out of memory) on a small sandbox. Both show up in every local shard run. Judge them
+   against the CI log, where they pass, rather than against a local run.
+   Older known flake: `scripts/test-url-state-assertions.ts` (fix in open #1032). Rerun only the failed job.
 6. **An assertion that can never fail is worse than no assertion, because it reads like coverage.** Five of these
    passed review in one day (12 Dec): a pricing attribute list that asserted a filtered array still contained every
    value, the `82 total files` cache-posture total that the file count could satisfy without the header counts being
