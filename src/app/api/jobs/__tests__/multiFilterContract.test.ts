@@ -495,6 +495,32 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     expect(last.hasNextPage).toBe(false);
   });
 
+  // 12 Dec, owner: "the list must not finish and must not repeat". The tail used to stop after
+  // FEED_TAIL_CARD_BUDGET (200) cards past the pool, so a reader whose matched set was larger than the
+  // pool hit a wall at 1,200 rows no matter how far they scrolled. This walk is deliberately longer than
+  // that budget and includes the null-posted segment at the end, so it fails both ways the list can lie:
+  // by stopping early, and by serving a row twice.
+  it("a walk longer than the old 200-card tail budget reaches every row exactly once", async () => {
+    process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+    const TOTAL = 1605; // 1,000 pool + 600 dated tail + 5 null-posted rows at the very end
+    const rows = Array.from({ length: TOTAL }, (_, k) =>
+      job(100 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, ...(k >= TOTAL - 5 ? { posted_at: null, created_at: day(k) } : {}) } as any)
+    );
+    state.tables.jobs = rows.map((r) => ({ ...r }));
+    state.tables.jobs_public = rows.map((r) => ({ ...r }));
+
+    const ids: string[] = [];
+    let last: any = null;
+    for (let p = 1; p <= 40; p++) {
+      last = await getPage(p);
+      ids.push(...last.jobs.map((j: any) => j.id));
+      if (!last.hasNextPage && last.jobs.length < 50) break;
+    }
+    expect(new Set(ids).size, "no row served twice").toBe(ids.length);
+    expect(ids, "every matched row is reachable").toHaveLength(TOTAL);
+    expect(last.hasNextPage).toBe(false);
+  });
+
   // QA, 11 Dec: the probe row is counted BEFORE the id filter. A tail probe that happens to be a row this list
   // already served is still proof that the query had more rows; filtering first and then comparing reported the end of
   // the list one page early - the lying end the owner photographed. This seed makes that probe a duplicate on purpose:
