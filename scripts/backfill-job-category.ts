@@ -42,7 +42,10 @@ import { detectRoleCategory } from "../src/lib/jobs/highVolumeEnrichment";
 
 dotenv.config({ path: ".env.local" });
 
-const BATCH = 500;
+// Read batch, and therefore the granularity of the grouped write. 500 gave about eighteen (category, role_category)
+// groups per batch, so the round trips were still the cost: wave 2 moved 1,733 rows in 105 seconds. A larger batch
+// collapses those groups into fewer, bigger updates - the classifier's own read rate is about 770 rows a second.
+const BATCH = 4000;
 
 const args = process.argv.slice(2);
 const APPLY = args.includes("--apply");
@@ -51,7 +54,13 @@ const LIMIT = limitArg >= 0 ? Number(args[limitArg + 1]) : Infinity;
 const csvArg = args.indexOf("--csv");
 const CSV = csvArg >= 0 ? args[csvArg + 1] : null;
 const startArg = args.indexOf("--start-after");
-const START_AFTER = startArg >= 0 ? args[startArg + 1] : null;
+// Resume from an explicit id, or from the cursor the previous run left beside its CSV. Without this, every wave
+// re-scans the rows that did not match from the beginning of the bucket, which is most of them.
+const cursorPath = CSV ? `${CSV}.cursor` : null;
+const START_AFTER =
+  startArg >= 0 ? args[startArg + 1]
+  : cursorPath && fs.existsSync(cursorPath) ? fs.readFileSync(cursorPath, "utf8").trim() || null
+  : null;
 
 function client() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -82,6 +91,18 @@ async function countByCategory(supabase: any): Promise<Record<string, number>> {
   return out;
 }
 
+/**
+ * A title as a CSV cell. Three things a raw title breaks: a quote ends the cell early, a newline ends the row, and a
+ * leading = + - or @ is a formula when the file is opened in a spreadsheet. The file exists to be audited by a person,
+ * so it is escaped for the reader rather than for a parser: quotes doubled, whitespace runs folded to one space, and a
+ * leading apostrophe on the formula characters, which Sheets and Excel both treat as text.
+ */
+function csvTitle(title: string | null | undefined): string {
+  const flat = String(title || "").replace(/\s+/g, " ").trim();
+  const safe = /^[=+\-@]/.test(flat) ? `'${flat}` : flat;
+  return safe.replace(/"/g, '""');
+}
+
 const pct = (n: number, d: number) => (d ? ((100 * n) / d).toFixed(2) : "0.00") + "%";
 
 async function main() {
@@ -90,6 +111,7 @@ async function main() {
   const otherBefore = before.other || 0;
   console.log(`active rows: ${before.__total}, category=other: ${otherBefore} (${pct(otherBefore, before.__total)})`);
   console.log(APPLY ? "MODE: apply" : "MODE: dry run (nothing is written; pass --apply to write)");
+  if (START_AFTER) console.log(`resuming after ${START_AFTER}`);
 
   let scanned = 0;
   let moved = 0;
@@ -150,8 +172,10 @@ async function main() {
       const g = groups.get(key) || { category: next, roleCategory, ids: [] };
       g.ids.push(String(row.id));
       groups.set(key, g);
-      if (APPLY) lines.push(`${row.id},other,${next},${next},"${String(row.title || "").replace(/"/g, '""')}"`);
+      if (APPLY) lines.push(`${row.id},other,${next},${next},"${csvTitle(row.title)}"`);
     }
+
+    if (APPLY && cursorPath && lastId) fs.writeFileSync(cursorPath, lastId);
 
     if (APPLY && lines.length) {
       fs.appendFileSync(CSV!, lines.join("\n") + "\n");
