@@ -47,6 +47,7 @@ import {
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { withStallGuard, withStallGuardRetry } from "./stallGuard";
 import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { dedupeFeedRows } from "@/lib/jobs/feedDedupe";
 
 export interface LiveJob {
   id: string;
@@ -612,7 +613,22 @@ function applyFeedTailKeyset<T>(query: T, anchor: { at: string | null; id: strin
   );
 }
 
+/**
+ * The feed's public entry point: one card per role (owner report, 12 Dec - the same role rendered three to five
+ * times). The table keeps every row on purpose (#645), so the collapse happens on the read: rows that share an
+ * employer, a normalised title and a location become the most complete one of the group, in the ranking order the
+ * caller already computed. A page that lost rows to the collapse keeps hasNextPage true, so the reader's next
+ * fetch still fills the list rather than the page quietly ending early.
+ */
 export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobsResult> {
+  const result = await getLiveJobsRows(options);
+  const jobs = result.jobs || [];
+  const deduped = dedupeFeedRows(jobs);
+  if (deduped.length === jobs.length) return result;
+  return { ...result, jobs: deduped, hasNextPage: true };
+}
+
+async function getLiveJobsRows(options: GetJobsOptions = {}): Promise<GetJobsResult> {
   // One reference instant per response: every score and revision below is computed at it.
   const scoredAt = Date.now();
   const isLegacyBehavior =
