@@ -39,15 +39,42 @@ describe("min salary normalization ($50k+ means USD per year)", () => {
 
 describe("applySalaryMin flag behavior", () => {
   const rec = () => { const calls: any[] = []; const q: any = new Proxy({}, { get: (_t, k) => (...a: any[]) => { calls.push([k, ...a]); return q; } }); return { q, calls }; };
-  it("OFF: exactly the old raw comparison", () => {
+  it("OFF: the comparability group plus one or() that keeps unknown salaries and applies the floor", () => {
     const { q, calls } = rec();
     applySalaryMin(q, 50000, false);
-    expect(calls).toEqual([["not", "salary_min", "is", null], ["gte", "salary_min", 50000]]);
+    expect(calls).toEqual([
+      ["or", "salary_period_inferred.is.null,salary_period_inferred.eq.false"],
+      ["or", "salary_min.is.null,salary_min.gte.50000"],
+    ]);
   });
-  it("ON: not-null plus one or()", () => {
+  it("ON: the same comparability group plus the converted branches", () => {
     const { q, calls } = rec();
     applySalaryMin(q, 50000, true);
-    expect(calls.map((c) => c[0])).toEqual(["not", "or"]);
+    expect(calls.map((c) => c[0])).toEqual(["or", "or"]);
+    expect(String(calls[1][1]).startsWith("salary_min.is.null,and(")).toBe(true);
+  });
+  // Both directions, because only the pair proves the filter still filters: a null salary is unknown, not too low,
+  // and a stated salary below the floor must still be excluded.
+  it("a job with no salary recorded is returned by a minSalary filter", () => {
+    const { q, calls } = rec();
+    applySalaryMin(q, 50000, false);
+    const expr = String(calls[1][1]);
+    expect(expr.split(",")).toContain("salary_min.is.null");
+    const normalized = rec();
+    applySalaryMin(normalized.q, 50000, true);
+    expect(String(normalized.calls[1][1]).split(",")).toContain("salary_min.is.null");
+  });
+  it("a job whose salary is stated but below the floor is still excluded", () => {
+    const { q, calls } = rec();
+    applySalaryMin(q, 50000, false);
+    const expr = String(calls[1][1]);
+    const floor = Number(expr.match(/salary_min\.gte\.(\d+)/)![1]);
+    expect(floor).toBe(50000);
+    expect(49000 >= floor).toBe(false);
+    expect(60000 >= floor).toBe(true);
+    // The null branch is an OR, never a replacement for the floor: the expression must carry both.
+    expect(expr).toContain("salary_min.is.null");
+    expect(expr).toContain("salary_min.gte.");
   });
   it("flag is strict true", () => { expect(salaryMinNormalizedEnabled("true")).toBe(true); expect(salaryMinNormalizedEnabled("1")).toBe(false); expect(salaryMinNormalizedEnabled(undefined)).toBe(false); });
   it("both routes use the helper and not the raw comparison", () => {

@@ -33,6 +33,14 @@ for (const envVar of requiredEnv) {
 const nextConfig = {
   ...(isCloudflareBuild ? {} : { output: "export" }),
   reactStrictMode: true,
+  // Build identity (owner, 11 Dec): which commit this deployment was built from, so a live check can name it.
+  // CF_PAGES_COMMIT_SHA exists only in the build environment, so it must be inlined HERE at build time; reading it
+  // in a route handler or server component at request time returns nothing on Cloudflare. Empty when absent, so
+  // local builds and previews are unaffected.
+  env: {
+    NEXT_PUBLIC_CM_COMMIT: process.env.CF_PAGES_COMMIT_SHA || "",
+    NEXT_PUBLIC_CM_BUILT_AT: new Date().toISOString(),
+  },
   productionBrowserSourceMaps: false,
   images: {
     domains: [],

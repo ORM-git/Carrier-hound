@@ -127,6 +127,16 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Owner decision: saved preferred skills feed ranking (also needs the saved-constraints gate and service key). Global, not per account." },
   { envVar: "PREFERENCE_EXCLUSIONS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Owner 9 Dec: Preference-sheet exclusions (clearance, citizen-only, IC/manager, staffing agencies) apply as SQL filters on search/recommended. Unknown/unclear rows stay visible." },
+  // Platform kill switches. Default OFF = today's behavior. These five are also the flags an admin can flip at
+  // runtime from /admin/flags (public.admin_flag_overrides); see src/lib/flags/flagOverrides.ts.
+  { envVar: "PLATFORM_JOBS_API_PAUSED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Public jobs API paused: /api/jobs/search and /api/jobs/recommended answer 503 with a maintenance message. Admin-set at runtime; OFF = normal service." },
+  { envVar: "PLATFORM_SIGNUPS_PAUSED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "New signups paused: /api/auth/signup refuses new accounts with 503. Existing accounts keep signing in. Admin-set at runtime; OFF = signups open." },
+  { envVar: "PLATFORM_ONBOARDING_PAUSED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Onboarding paused: /api/onboarding refuses submissions with 503 so a half-finished onboarding is retried later. Admin-set at runtime; OFF = onboarding open." },
+  { envVar: "PLATFORM_INGEST_PAUSED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Ingestion paused: scripts/ingest.ts exits at the start without fetching. A run already in progress is not stopped. Admin-set at runtime; OFF = ingest runs." },
 ];
 
 export function getFlagDefinition(envVar: string): FlagDefinition | undefined {

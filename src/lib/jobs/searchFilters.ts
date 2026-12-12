@@ -6,7 +6,8 @@ import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { applyFeedConstraints, datePostedCutoff } from "@/lib/preferences/feedConstraints";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { applyRequiredYears } from "@/lib/preferences/advancedFilters";
-import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
+import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 
 export function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -34,7 +35,7 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
   const { category, remoteOnly, countryCodeParam, locationParam, jobTypeParam, levelParam, experienceParam, workModelParam, dateParam, feedConstraints, requiredYears, companyParam, salaryMinParam, sourceTypeParam, hasServiceKey, cleanQuery } = ctx;
       // Category filter matching getLiveJobs logic
       if (category && category !== "all") {
-        const c = sanitizeSearchQuery(category).toLowerCase().trim();
+        const c = resolveCategoryParam(sanitizeSearchQuery(category)).key;
         if (c === "trending") {
           query = query.in("category", ["ai", "engineering", "devops"]);
         } else if (c === "tech") {
@@ -71,11 +72,20 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
         query = applyCategoryFallback(query, "hospitality");
       } else if (c === "retail") {
         query = applyCategoryFallback(query, "retail");
+      } else if (TERM_LIST_CATEGORY_SLUGS.has(c)) {
+        // Owner, 11 Dec: a live chip with no branch used to fall to the raw substring below ("Christian" was hr,
+        // "production" was product). Exact category value, or a whole-word term from the shared list.
+        query = applyCategoryFallback(query, c);
       } else if (c === "other") {
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
       } else {
-        query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
+        // Resolved category: exact values only (see categoryParam.ts). Unresolved values keep the historical
+        // wildcard so the capture recorder still mirrors what an unrecognised slug used to do; the routes reject it.
+        const resolvedCategory = resolveCategoryParam(sanitizeSearchQuery(category));
+        query = resolvedCategory.kind === "resolved"
+          ? query.in("category", resolvedCategory.values)
+          : query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
     }
 
@@ -157,12 +167,14 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
       }
     }
 
-    // Salary Min filter (only where salary exists)
+    // Salary Min filter. A job with no salary recorded is unknown, not too low: 82.5% of active jobs carry no
+    // salary_min, so a null-excluding clause removes most of the population instead of refining it. Unknown rows
+    // stay, and rank below rows that clear the floor. Same shape as the years and skills clauses (or(is.null, ...)).
     if (salaryMinParam) {
       if (hasServiceKey) {
         const minVal = parseInt(salaryMinParam, 10);
         if (!isNaN(minVal) && minVal > 0) {
-          query = query.not("salary_min", "is", null).gte("salary_min", minVal);
+          query = query.or(`salary_min.is.null,salary_min.gte.${minVal}`);
         }
       }
     }

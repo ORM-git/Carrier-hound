@@ -43,6 +43,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
   { name: "scripts/test-normalize-date-naive-utc.ts", command: "npx tsx scripts/test-normalize-date-naive-utc.ts", classification: "offline" },
   { name: "scripts/test-first-seen-provenance.ts", command: "npx tsx scripts/test-first-seen-provenance.ts", classification: "offline" },
+  { name: "scripts/test-ingest-change-detection.ts", command: "npx tsx scripts/test-ingest-change-detection.ts", classification: "offline" },
   { name: "scripts/test-ingest-pglite-integration.ts", command: "npx tsx scripts/test-ingest-pglite-integration.ts", classification: "offline" },
   { name: "scripts/test-source-date-legacy-cli.ts", command: "npx tsx scripts/test-source-date-legacy-cli.ts", classification: "offline" },
   { name: "scripts/test-employment-type-ingestion.ts", command: "npx tsx scripts/test-employment-type-ingestion.ts", classification: "offline" },
@@ -52,6 +53,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-salary-parser.ts", command: "npx tsx scripts/test-salary-parser.ts", classification: "offline" },
   { name: "scripts/test-ingestion-safety.ts", command: "npx tsx scripts/test-ingestion-safety.ts", classification: "offline" },
   { name: "scripts/test-ingest-regressions.ts", command: "npx tsx scripts/test-ingest-regressions.ts", classification: "offline" },
+  { name: "scripts/test-ingest-heartbeat-wiring.ts", command: "npx tsx scripts/test-ingest-heartbeat-wiring.ts", classification: "offline" },
   { name: "scripts/verify-careerops-port.ts", command: "npx tsx scripts/verify-careerops-port.ts", classification: "offline" },
   { name: "scripts/test-scrape.mjs", command: "node scripts/test-scrape.mjs", classification: "offline" },
   { name: "scripts/test-admin-analytics-reads.ts", command: "npx tsx scripts/test-admin-analytics-reads.ts", classification: "offline" },
@@ -119,6 +121,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-board-ingestion.ts", command: "npx tsx scripts/test-board-ingestion.ts", classification: "offline" },
   { name: "scripts/test-board-discovery.ts", command: "npx tsx scripts/test-board-discovery.ts", classification: "offline" },
   { name: "scripts/test-ats-adapters.ts", command: "npx tsx scripts/test-ats-adapters.ts", classification: "offline" },
+  { name: "scripts/test-smartrecruiters-detail-budget.ts", command: "npx tsx scripts/test-smartrecruiters-detail-budget.ts", classification: "offline" },
   { name: "scripts/test-ats-pipeline-repair.ts", command: "npx tsx scripts/test-ats-pipeline-repair.ts", classification: "offline" },
   { name: "scripts/test-null-posted-at-ordering.ts", command: "npx tsx scripts/test-null-posted-at-ordering.ts", classification: "offline" },
   { name: "scripts/test-ai-tools-panel.ts", command: "npx tsx scripts/test-ai-tools-panel.ts", classification: "offline" },
@@ -324,6 +327,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-jobs-pro-descriptions.ts", command: "npx tsx scripts/test-jobs-pro-descriptions.ts", classification: "offline" },
   { name: "scripts/test-pricing-addon-checkout.ts", command: "npx tsx scripts/test-pricing-addon-checkout.ts", classification: "offline" },
   { name: "scripts/test-pricing-plan-checkout.ts", command: "npx tsx scripts/test-pricing-plan-checkout.ts", classification: "offline" },
+  { name: "scripts/test-suite-shards.ts", command: "npx tsx scripts/test-suite-shards.ts", classification: "offline" },
 ];
 
 export interface RunSummary {
@@ -335,11 +339,85 @@ export interface RunSummary {
   blockedSuites: Array<{ name: string; reason: string }>;
 }
 
+export interface ShardSpec {
+  index: number;
+  total: number;
+}
+
+/**
+ * Parses `--shard <index>/<total>` (or `--shard=<index>/<total>`).
+ * Returns null when the flag is absent, so the default run stays the full list.
+ */
+export function parseShard(argv: string[]): ShardSpec | null {
+  let raw: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--shard") {
+      raw = argv[i + 1];
+      break;
+    }
+    if (arg.startsWith("--shard=")) {
+      raw = arg.slice("--shard=".length);
+      break;
+    }
+  }
+  if (raw === undefined) return null;
+
+  const match = /^(\d+)\/(\d+)$/.exec(raw.trim());
+  if (!match) {
+    throw new Error(`Invalid --shard value "${raw}"; expected <index>/<total>, for example 1/6`);
+  }
+  const index = Number(match[1]);
+  const total = Number(match[2]);
+  if (!Number.isInteger(total) || total < 1 || index < 1 || index > total) {
+    throw new Error(`Invalid --shard value "${raw}"; index must be between 1 and total`);
+  }
+  return { index, total };
+}
+
+/**
+ * The slice of suites this shard owns; the whole list when no shard is given.
+ *
+ * Membership is round-robin over the list sorted by suite name: deterministic
+ * for a given list, independent of array order, and even in count so no shard
+ * carries a visibly larger share of the suites.
+ */
+export function selectShard<T extends { name: string }>(suites: T[], shard: ShardSpec | null): T[] {
+  if (!shard) return suites;
+  const ordered = [...suites].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return ordered.filter((_, position) => position % shard.total === shard.index - 1);
+}
+
 function main() {
-  const summary: RunSummary = executeSuiteList(SUITES, {
+  let shard: ShardSpec | null = null;
+  try {
+    shard = parseShard(process.argv.slice(2));
+  } catch (error) {
+    console.error(`[suite-runner] ${(error as Error).message}`);
+    process.exit(2);
+  }
+
+  const selected = selectShard(SUITES, shard);
+  if (shard) {
+    console.log(
+      `SHARD ${shard.index}/${shard.total}: ${selected.length} of ${SUITES.length} registered suites`
+    );
+    if (selected.length === 0) {
+      // A shard that owns nothing would report green without running anything.
+      console.error(`[suite-runner] shard ${shard.index}/${shard.total} selected no suites; refusing to pass`);
+      process.exit(2);
+    }
+  }
+
+  const summary: RunSummary = executeSuiteList(selected, {
     allowlist: TEST_PROJECT_ALLOWLIST,
     customDenied: DENIED_PROJECT_REFS,
   });
+  if (shard) {
+    console.log(
+      `SHARD ${shard.index}/${shard.total} SUMMARY: ${summary.passed} passed, ${summary.failed} failed, ${summary.skipped} skipped, ${summary.blocked} blocked`
+    );
+  }
   if (summary.failed > 0) {
     process.exit(1);
   }

@@ -36,7 +36,7 @@ import json
 import os
 import re
 import sys
-import xml.etree.ElementTree as ET
+from defusedxml import ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any

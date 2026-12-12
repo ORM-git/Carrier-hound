@@ -21,7 +21,7 @@ const __dirname = path.dirname(__filename);
 import { WorkableAdapter } from './adapters/workable';
 import { SmartRecruitersAdapter } from './adapters/smartrecruiters';
 import { RecruiteeAdapter } from './adapters/recruitee';
-import { BreezyAdapter } from './adapters/breezy';
+import { BreezyAdapter, breezySalaryColumns } from './adapters/breezy';
 import { TeamtailorAdapter } from './adapters/teamtailor';
 import { PersonioAdapter } from './adapters/personio';
 import {
@@ -40,7 +40,7 @@ import { isAuthorizedAtsUrl } from './board-ingest';
 import { SourceConfig } from './types';
 import { GemAdapter } from './adapters/gem';
 import { KekaAdapter } from './adapters/keka';
-import { ZohoRecruitAdapter } from './adapters/zohorecruit';
+import { ZohoRecruitAdapter, clampFutureDate } from './adapters/zohorecruit';
 import { JazzHRAdapter } from './adapters/jazzhr';
 import { BambooHRAdapter } from './adapters/bamboohr';
 import { RipplingAdapter } from './adapters/rippling';
@@ -135,6 +135,7 @@ const BREEZY_FIXTURE = [
       is_remote: true,
     },
     department: 'DevOps',
+    salary: '$90,000 – $135,000 / year',
     published_at: '2026-01-15T10:00:00Z',
     description: '<p>DevOps Lead description</p>',
   },
@@ -294,6 +295,18 @@ async function runTests() {
   assert(workableJobs[0].country_code === 'DE', 'Workable country code parsed');
   assert(workableJobs[0].remote === true, 'Workable telecommuting mapped to remote');
   assert(workableJobs[0].apply_url.includes('apply.workable.com'), 'Workable apply_url well-formed');
+  // The live widget endpoint sends published_on / created_at in snake_case. Without reading them every Workable row
+  // stored posted_at null, so it sorted to the bottom of the feed and never reached a reader (found 11 Dec 2026 on 64
+  // live boards: 885 postings, 0 dated). This asserts the snake_case shape, so dropping that mapping fails here.
+  {
+    const saved = WORKABLE_FIXTURE;
+    WORKABLE_FIXTURE.jobs = [{ ...(saved.jobs as any)[0], publishedOn: undefined, published: undefined, published_on: '2026-11-25', created_at: '2026-11-25' }];
+    const snakeJobs = await new WorkableAdapter().fetchJobs(workableSource);
+    assert(snakeJobs.length === 1, 'Workable snake_case fixture returns 1 job');
+    assert(Boolean(snakeJobs[0].posted_at), 'Workable maps published_on/created_at to posted_at');
+    assert(String(snakeJobs[0].posted_at).startsWith('2026-11-25'), 'Workable posted_at is the published_on date');
+    WORKABLE_FIXTURE.jobs = saved.jobs;
+  }
 
   // ---------------------------------------------------------------------------
   // 2. SmartRecruiters Adapter Test
@@ -354,6 +367,27 @@ async function runTests() {
   assert(breezyJobs[0].country_code === 'CA', 'Breezy country code parsed');
   assert(breezyJobs[0].remote === true, 'Breezy location.is_remote mapped to remote');
   assert(breezyJobs[0].apply_url === 'https://acme.breezy.hr/p/bz-101', 'Breezy apply_url well-formed');
+  // Row 22: Breezy publishes pay as a formatted string and the adapter used to drop it.
+  assert(breezyJobs[0].salary_min === 90000, 'Breezy published salary min parsed');
+  assert(breezyJobs[0].salary_max === 135000, 'Breezy published salary max parsed');
+  assert(breezyJobs[0].salary_period === 'yearly', 'Breezy published period parsed as stated yearly');
+  assert(breezyJobs[0].salary_period_stated === true, 'Breezy published period is marked stated');
+  const breezyNoPay = breezySalaryColumns(undefined, 'DevOps Lead', 'Toronto');
+  assert(breezyNoPay.salary_min === null && breezyNoPay.salary_max === null, 'Breezy with no published pay stays empty');
+  assert(breezyNoPay.salary_period === undefined, 'Breezy with no published pay does not assert a period');
+  // The live feed sends published_date, not published_at: on 11 Dec 2026 one real board returned 2,760 jobs and every
+  // one stored posted_at null, so they sorted to the bottom of the feed. This fails if that mapping is removed.
+  {
+    const saved = BREEZY_FIXTURE[0] as any;
+    const { published_at, ...withoutAt } = saved;
+    BREEZY_FIXTURE[0] = { ...withoutAt, published_date: '2026-12-06T10:48:12.128Z' } as any;
+    const dated = await new BreezyAdapter().fetchJobs(breezySource);
+    assert(Boolean(dated[0].posted_at), 'Breezy maps published_date to posted_at');
+    assert(String(dated[0].posted_at).startsWith('2026-12-06'), 'Breezy posted_at is the published_date');
+    BREEZY_FIXTURE[0] = saved;
+  }
+  const breezyWordsOnly = breezySalaryColumns('Competitive', 'DevOps Lead', 'Toronto');
+  assert(breezyWordsOnly.salary_min === null, 'Breezy pay word with no amount is not a salary');
 
   // ---------------------------------------------------------------------------
   // 5. Teamtailor Adapter Test
@@ -655,6 +689,10 @@ async function runTests() {
     const zoho = await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'Acme (Zoho Recruit)'));
     assert(zoho.length === 2 && zoho[0].source_job_id === 'acme-789504000037419717', 'zoho_recruit: unpublished rows skipped', zoho);
     assert(zoho[0].apply_url === 'https://acme.zohorecruit.com/jobs/Careers/789504000037419717/director-of-global-customer-experience-talent-pool' && zoho[0].location === 'Hanoi, Ha Noi, Vietnam' && zoho[0].posted_at !== null, 'zoho_recruit: URL and location built');
+    // A date-only field ahead of the clock is a placeholder, not a posting time (row 848a1c7a, 2026-12-30).
+    const nowIso = new Date().toISOString();
+    assert(clampFutureDate('2026-12-30T00:00:00.000Z', nowIso) === nowIso, 'zoho_recruit: a future Date_Opened is replaced by first seen');
+    assert(clampFutureDate('2026-11-27T00:00:00.000Z', nowIso) === '2026-11-27T00:00:00.000Z', 'zoho_recruit: a past midnight date is untouched');
     zohoMode = 'missing';
     let zohoFail = false; try { await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'A')); } catch { zohoFail = true; }
     assert(zohoFail, 'zoho_recruit: missing jobs input fails the run instead of returning an empty board');

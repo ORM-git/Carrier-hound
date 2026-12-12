@@ -675,7 +675,7 @@ describe("Step 2 Parse Summary States: parsed, failed, and unavailable", () => {
     expect(finishBtn.textContent).toBe("Continue to Jobs");
   });
 
-  it("handles unavailable parse status gracefully without breaking upload display", () => {
+  it("says out loud when a stored resume could not be read for ranking", () => {
     render(
       <OnboardingStep2
         onBack={() => {}}
@@ -685,11 +685,14 @@ describe("Step 2 Parse Summary States: parsed, failed, and unavailable", () => {
         initialResumeName="cv.docx"
         initialResumeParse={{
           status: "unavailable",
+          reason: "not_stored",
         }}
       />
     );
 
-    expect(screen.queryByTestId("resume-parse-status")).toBeNull();
+    const parseStatus = screen.getByTestId("resume-parse-status");
+    expect(parseStatus.getAttribute("data-status")).toBe("unavailable");
+    expect(parseStatus.textContent).toMatch(/couldn't save what we read/);
     expect(screen.getByTestId("resume-success").textContent).toContain("Resume saved");
     expect(screen.getAllByText("cv.docx").length).toBeGreaterThan(0);
     const finishBtn = screen.getByTestId("btn-onboarding-finish");

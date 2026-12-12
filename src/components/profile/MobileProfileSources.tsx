@@ -13,7 +13,8 @@ export interface MobileProfileSourcesProps {
   email?: string;
   initialLinkedinUrl?: string;
   candidate: CandidateProfile | null;
-  isPro: boolean;
+  /** Leave undefined while the plan answer is not definitive. */
+  isPro?: boolean;
   onProfileConfirmed: (profile: CandidateProfile) => void;
 }
 

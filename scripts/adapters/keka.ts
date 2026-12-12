@@ -4,13 +4,16 @@ import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import { cleanText, cleanAndTruncateDescription, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 
-// DRAFT, owner-gated, flag OFF. Primary: GET https://{tenant}.keka.com/careers/api/jobs/default/active (no guid needed;
+// Live since before 2026-12-10: 81 configured boards, 77 answering, 1,439 postings in the 10 Dec health file. The earlier
+// "DRAFT, owner-gated, flag OFF" header was stale and cost a reader an hour on 2026-12-12; if this ever stops being true,
+// say so here with the date. Primary: GET https://{tenant}.keka.com/careers/api/jobs/default/active (no guid needed;
 // same row shape as the embed feed, checked on techdome 2026-12-02: 32 vs 32 rows, same ids and keys).
 // Fallback (only when the target carries a guid): GET https://{tenant}.keka.com/careers/api/embedjobs/default/active/{org_guid}
 // SourceConfig.target = "{tenant}" or "{tenant}:{org_guid}" (a ".keka.com" suffix is accepted). A guid can be read from
 // https://{tenant}.keka.com/careers (text '/ats/documents/{guid}/') at seed time. Never request /ats/documents/ (robots Disallow).
 // robots.txt: Disallow / ; Allow /careers. One array, no paging. A wrong guid answers 200 [] so an empty board must never close jobs.
-// Source: https://jobsweep.works/coverage/keka (field names; confirm on a real tenant).
+// Source: https://jobsweep.works/coverage/keka. Field names confirmed on live tenants (techdome 2026-12-02, and 77 boards
+// answering in the 10 Dec health file) - no longer "confirm on a real tenant".
 export interface KekaJob {
   id: number | string;
   title: string;

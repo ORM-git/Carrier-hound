@@ -87,13 +87,11 @@ async function runHideEmptyFeedCardSuite() {
   const categoryPagePath = path.resolve(process.cwd(), "src/app/remote/jobs/[category]/page.tsx");
   const categorySource = fs.readFileSync(categoryPagePath, "utf-8");
 
-  // Verify that JobPreview is guarded by sampleJobs.length > 0
-  const hasCategoryGuard =
-    categorySource.includes("sampleJobs && sampleJobs.length > 0 && (") ||
-    categorySource.includes("sampleJobs.length > 0 && (");
+  // The sample-jobs section was removed from this page in audit group 5: it rendered a feed card over an empty
+  // sample. The contract is now that no sample preview comes back - guarded or otherwise.
   assert.ok(
-    hasCategoryGuard,
-    "src/app/remote/jobs/[category]/page.tsx must conditionally guard <JobPreview> with sampleJobs.length > 0"
+    !categorySource.includes("JobPreview") && !categorySource.includes("sampleJobs"),
+    "src/app/remote/jobs/[category]/page.tsx must not render a sample-jobs preview at all"
   );
   // Verify no fake placeholder or new copy was added
   assert.ok(

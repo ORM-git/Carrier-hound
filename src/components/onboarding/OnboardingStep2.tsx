@@ -33,7 +33,7 @@ const ACCEPT = `.pdf,.docx,${RESUME_MIME.pdf},${RESUME_MIME.docx}`;
 /** `parse` from POST /api/onboarding/resume (summary of the user's own parsed profile). */
 export interface ResumeParseSummary {
   status: "parsed" | "failed" | "unavailable";
-  reason?: "no_text" | "scanned_pdf" | "parse_error" | null;
+  reason?: "no_text" | "scanned_pdf" | "parse_error" | "not_stored" | null;
   source?: string | null;
   jobTitle?: string | null;
   skillsCount?: number;
@@ -60,7 +60,12 @@ export function describeResumeParse(p: ResumeParseSummary | null | undefined): s
       ? "We couldn't read text from this file (it looks like a scanned image). You can continue; recommendations will use your preferences."
       : "We couldn't read details from this file. You can continue; recommendations will use your preferences.";
   }
-  return null;
+  // "unavailable" used to render as nothing at all, which looked exactly like a resume that had been read and used.
+  // Say which half failed instead: the file is stored either way, the ranking input is not.
+  if (p.reason === "not_stored") {
+    return "Your resume is saved, but we couldn't save what we read from it. Recommendations will use your preferences for now.";
+  }
+  return "We couldn't read your resume for recommendations this time. Your file is saved, and recommendations will use your preferences for now.";
 }
 
 function LinkedInIcon({ className }: { className?: string }) {
@@ -512,7 +517,7 @@ export default function OnboardingStep2({
           ============================================================ */}
       <div className="hidden lg:flex min-h-screen w-full bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
         {/* 1. LEFT WELCOME PANEL (Consistent split shell with Step 1) */}
-        <aside className="w-[42%] xl:w-[40%] bg-gradient-to-br from-brand-50/90 via-brand-50/70 to-brand-100/50 dark:from-zinc-950 dark:via-brand-900/20 dark:to-zinc-900 border-r border-brand-100/80 dark:border-zinc-800/80 flex flex-col justify-between p-12 sticky top-0 h-screen flex-shrink-0">
+        <aside className="w-[42%] xl:w-[40%] bg-[#D8FF49] dark:bg-zinc-950 border-r border-brand-100/80 dark:border-zinc-800/80 flex flex-col justify-between p-12 sticky top-0 h-screen flex-shrink-0">
           <div>
             <div className="flex items-center gap-3">
               <div>

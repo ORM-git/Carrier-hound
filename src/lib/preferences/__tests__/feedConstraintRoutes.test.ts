@@ -36,7 +36,9 @@ vi.mock("@supabase/supabase-js", () => {
     const orders: Array<{ col: string; asc: boolean }> = [];
     const run = async () => {
       if (method !== "select") return { data: [], error: null, count: 0 };
-      if (table === "user_preferences" && selectedCols === "preferred_skills") {
+      // The Pro batch unlock reads the preferences row ONCE and takes the preferred skills out of that same row,
+      // so a preferred read is any user_preferences select that carries the column, not only the column on its own.
+      if (table === "user_preferences" && selectedCols.includes("preferred_skills")) {
         db.preferredReads++;
         if (db.failPreferredRead) return { data: null, error: { code: "40001", message: "transient" }, count: 0 };
       }
@@ -279,6 +281,10 @@ describe("client serializer (getLiveJobs): saved constraints are policy-gated", 
     roles: [], categories: [], employmentTypes: [], locations: [], remotePreference: "any", dailyDigestOptIn: false,
     onboardingCompleted: true, updatedAt: "2026-11-25T00:00:00Z",
     excludedTitles: ["Sales"], includedCompanies: ["Acme, Inc."], excludedCompanies: ["acme, inc.", "Globex"], datePosted: "7d",
+    // The saved level is gated by the same owner flag as the rest (resolveEffectiveLevel enforced). Without it in
+    // this object the level substitution is never exercised with the flag off, so making that substitution
+    // unconditional would pass every test while the feed's visible key missed a saved level the server applies.
+    experienceLevel: "senior",
   };
 
   it("default (no owner decision): saved titles/companies/date are NOT sent; the browsing window still is", async () => {
@@ -287,8 +293,10 @@ describe("client serializer (getLiveJobs): saved constraints are policy-gated", 
     expect(u.searchParams.getAll("includeCompany")).toEqual([]);
     expect(u.searchParams.getAll("excludeCompany")).toEqual([]);
     expect(u.searchParams.get("datePosted")).toBe("3d");
+    expect(u.searchParams.get("level")).toBeNull();
     const u2 = await capture({ sortBy: "match", preferences: prefs });
     expect(u2.searchParams.get("datePosted")).toBeNull();
+    expect(u2.searchParams.get("level")).toBeNull();
   });
 
   it("enabled: repeated params, the full inclusion set kept (conflict settled server-side), narrower date wins", async () => {
@@ -299,6 +307,7 @@ describe("client serializer (getLiveJobs): saved constraints are policy-gated", 
     expect(u.searchParams.getAll("includeCompany")).toEqual(["Acme, Inc."]);
     expect(u.searchParams.getAll("excludeCompany")).toEqual(["acme, inc.", "Globex"]);
     expect(u.searchParams.get("datePosted")).toBe("7d");
+    expect(u.searchParams.get("level")).toBe("senior");
   });
 
   it("browsing without preferences (other tabs) sends none of them", async () => {

@@ -50,18 +50,37 @@ export interface ExistingJobRef {
   id: string;
   /** The existing row's source; kept on update so the legacy (source, source_job_id) key never collides. */
   source: string;
+  /**
+   * The existing row's compared columns, when the caller asked for them (compareColumns). Absent on
+   * a plain identity lookup, where only the id and source are read.
+   */
+  row?: Record<string, unknown>;
 }
 
 const LOOKUP_CHUNK = 100;
 
-async function selectIn(supabase: any, cols: string, eqCol: string, eqVal: string, ids: string[]): Promise<any[]> {
+async function selectIn(
+  supabase: any,
+  cols: string,
+  eqCol: string,
+  eqVal: string,
+  ids: string[],
+  rowCols: string[] = []
+): Promise<any[]> {
   const out: any[] = [];
   for (let i = 0; i < ids.length; i += LOOKUP_CHUNK) {
-    const { data, error } = await supabase
-      .from("jobs")
-      .select(cols)
-      .eq(eqCol, eqVal)
-      .in("source_job_id", ids.slice(i, i + LOOKUP_CHUNK));
+    // The compared columns ride along with the identity lookup instead of costing a second read
+    // per row: same number of queries, wider rows.
+    const select = rowCols.length > 0 ? `${cols}, ${rowCols.join(", ")}` : cols;
+    const run = (projection: string) =>
+      supabase.from("jobs").select(projection).eq(eqCol, eqVal).in("source_job_id", ids.slice(i, i + LOOKUP_CHUNK));
+    let { data, error } = await run(select);
+    if (error && rowCols.length > 0 && isMissingColumnError(error)) {
+      // A compared column that this database does not have must not fail the source: fall back to
+      // the identity-only lookup. The rows then carry no compared values, so every hit is treated
+      // as changed - the behaviour before change detection existed, never a skipped write.
+      ({ data, error } = await run(cols));
+    }
     // Never guess on a failed lookup: an unseen existing row would be re-inserted as a duplicate.
     if (error) throw new Error(`jobs identity lookup failed: ${error.message || error}`);
     if (Array.isArray(data)) out.push(...data);
@@ -91,22 +110,29 @@ function groupIds<T extends JobIdentityRow>(rows: T[], key: (r: T) => string | n
 export async function findExistingJobs<T extends JobIdentityRow>(
   supabase: any,
   rows: T[],
-  opts: { canonical: boolean }
+  opts: { canonical: boolean; compareColumns?: string[] }
 ): Promise<Array<ExistingJobRef | undefined>> {
   const byCanonical = new Map<string, ExistingJobRef>();
   const byLegacy = new Map<string, ExistingJobRef & { source_id?: string | null }>();
+  const rowCols = Array.from(new Set(opts.compareColumns ?? []));
+  const pickRow = (row: Record<string, unknown>): Record<string, unknown> | undefined => {
+    if (rowCols.length === 0) return undefined;
+    const out: Record<string, unknown> = {};
+    for (const col of rowCols) out[col] = row[col];
+    return out;
+  };
 
   if (opts.canonical) {
     for (const [sourceId, ids] of groupIds(rows, (r) => r.source_id)) {
-      for (const row of await selectIn(supabase, "id, source, source_id, source_job_id", "source_id", sourceId, ids)) {
-        byCanonical.set(`${row.source_id}\u0000${row.source_job_id}`, { id: row.id, source: row.source });
+      for (const row of await selectIn(supabase, "id, source, source_id, source_job_id", "source_id", sourceId, ids, rowCols)) {
+        byCanonical.set(`${row.source_id}\u0000${row.source_job_id}`, { id: row.id, source: row.source, row: pickRow(row) });
       }
     }
   }
   const legacyCols = opts.canonical ? "id, source, source_id, source_job_id" : "id, source, source_job_id";
   for (const [source, ids] of groupIds(rows, (r) => r.source)) {
-    for (const row of await selectIn(supabase, legacyCols, "source", source, ids)) {
-      byLegacy.set(`${row.source}\u0000${row.source_job_id}`, row);
+    for (const row of await selectIn(supabase, legacyCols, "source", source, ids, rowCols)) {
+      byLegacy.set(`${row.source}\u0000${row.source_job_id}`, { ...row, row: pickRow(row) });
     }
   }
 
@@ -118,7 +144,7 @@ export async function findExistingJobs<T extends JobIdentityRow>(
     const legacy = byLegacy.get(`${r.source}\u0000${r.source_job_id}`);
     if (!legacy) return undefined;
     if (opts.canonical && legacy.source_id && legacy.source_id !== r.source_id) return undefined;
-    return { id: legacy.id, source: legacy.source };
+    return { id: legacy.id, source: legacy.source, row: legacy.row };
   });
 }
 
