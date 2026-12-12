@@ -4,8 +4,15 @@
  * On 2026-12-12 45 classifier tests passed, CI was green, and the job was red: the script printed the amber
  * "incomplete" notice and then fell into its catch-all `status !== "healthy"` branch, attempted an unavailable
  * alert and exited 2. Nothing tested the path the workflow depends on. This runs scripts/check-source-health.ts
- * as the workflow runs it - bare, against ingest_runs rows - with a local stand-in for the Supabase REST endpoint,
- * and asserts the exit code itself.
+ * as the workflow runs it - bare, against ingest_runs rows - and asserts the exit code itself.
+ *
+ * Both of the script's outbound reads point at a local stand-in, so this suite tests the code and not the site:
+ *   - ingest_runs: NEXT_PUBLIC_SUPABASE_URL, served from this file's server;
+ *   - the radar payload: SOURCE_HEALTH_RADAR_URL, served from the same server.
+ * The radar read was missing here until 13 Dec 2026, so the spawned script called the live
+ * https://careermonke.com/api/radar and compared the production payload against this file's fake ingest rows.
+ * When the live payload went stale the gate decided "behind", the expected notice never printed, and this suite
+ * went red on every PR for a reason that had nothing to do with the code - a unit suite reading production.
  */
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -26,7 +33,9 @@ interface Row {
 let server: Server;
 let baseUrl = "";
 let rows: Row[] = [];
-let requests = 0;
+/** header.dataAsOf of the radar payload this run serves. The test owns it; nothing here reads the live site. */
+let radarDataAsOf: string | null = null;
+let requestedPaths: string[] = [];
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 60 * 60 * 1000).toISOString();
 
@@ -53,6 +62,9 @@ function runCli(): Promise<{ code: number | null; stdout: string; stderr: string
         SUPABASE_URL: "",
         SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
         SUPABASE_SERVICE_KEY: "",
+        // The radar read goes to this file's server, never to careermonke.com.
+        SOURCE_HEALTH_RADAR_URL: `${baseUrl}/api/radar`,
+        SOURCE_HEALTH_MAX_RADAR_LAG_HOURS: "6",
         // Freshness deliberately unconfigured, as the cron workflow runs it: it passes neither source list nor
         // mail settings, so an alert here is an attempt that ends in a notice, never a delivery.
         SOURCE_HEALTH_EXPECTED_SOURCES: "",
@@ -69,10 +81,20 @@ function runCli(): Promise<{ code: number | null; stdout: string; stderr: string
   });
 }
 
+function record(r: { stdout: string }): Record<string, any> {
+  const line = r.stdout.trim().split("\n").find((l) => l.startsWith("{"));
+  return JSON.parse(line ?? "{}");
+}
+
 beforeAll(async () => {
-  server = createServer((_req, res) => {
-    requests++;
+  server = createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    requestedPaths.push(url.pathname);
     res.writeHead(200, { "content-type": "application/json" });
+    if (url.pathname === "/api/radar") {
+      res.end(JSON.stringify({ header: { dataAsOf: radarDataAsOf } }));
+      return;
+    }
     res.end(JSON.stringify(rows));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
@@ -95,14 +117,19 @@ describe("scripts/check-source-health.ts exit codes", () => {
         ...gapCycle("gap-4", 5),
         ...wholeCycle("ok-old", 6),
       ];
-      requests = 0;
+      // The radar is current against the newest completed ingest, so the radar rule has nothing to say.
+      radarDataAsOf = hoursAgo(1);
+      requestedPaths = [];
       const r = await runCli();
 
-      // The fixture was actually read, so a passing exit is the script's judgement and not an empty read.
-      expect(requests).toBeGreaterThan(0);
-      const record = JSON.parse(r.stdout.trim().split("\n").find((l) => l.startsWith("{")) ?? "{}");
-      expect(record.status).toBe("incomplete");
-      expect(record.reason).toContain("did not complete");
+      // Both fixtures were actually read: a passing exit is the script's judgement, not an empty read, and the
+      // radar came from this server rather than from the live site.
+      expect(requestedPaths.some((p) => p.startsWith("/rest/v1/ingest_runs"))).toBe(true);
+      expect(requestedPaths).toContain("/api/radar");
+      const rec = record(r);
+      expect(rec.status).toBe("incomplete");
+      expect(rec.reason).toContain("did not complete");
+      expect(rec.radarFreshness.status).toBe("ok");
       expect(r.stdout).toContain("::notice::source-health incomplete");
       expect(r.stderr).not.toContain("[SOURCE-HEALTH-UNAVAILABLE]");
       expect(r.code).toBe(0);
@@ -118,6 +145,7 @@ describe("scripts/check-source-health.ts exit codes", () => {
         { started_at: hoursAgo(1), finished_at: hoursAgo(1), status: "success", per_source_counts: { coverage: { cycle_id: "new", shard_id: 1, expected_shards: 2 } } },
         ...wholeCycle("ok-old", 2),
       ];
+      radarDataAsOf = hoursAgo(1);
       const r = await runCli();
       expect(r.stderr).toContain("[SOURCE-HEALTH-ALERT]");
       expect(r.code).toBe(1);
@@ -129,9 +157,42 @@ describe("scripts/check-source-health.ts exit codes", () => {
     "a clean run exits 0 with no notice",
     async () => {
       rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = hoursAgo(1);
       const r = await runCli();
       expect(r.stdout).toContain("Source health is healthy.");
       expect(r.stdout).not.toContain("::notice::source-health incomplete");
+      expect(r.code).toBe(0);
+    },
+    120_000
+  );
+
+  it(
+    "a radar payload six hours behind the newest ingest exits 1, even with healthy ingest",
+    async () => {
+      // The branch the live read used to decide by accident: ingest is fine, the globe serves an old number.
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = hoursAgo(7.5); // 6.5h behind the newest completed ingest, past the 6h threshold
+      const r = await runCli();
+      const rec = record(r);
+      expect(rec.status).toBe("healthy");
+      expect(rec.radarFreshness.status).toBe("behind");
+      expect(rec.radarFreshness.lagHours).toBeCloseTo(6.5, 1);
+      expect(r.stderr).toContain("radar payload is");
+      expect(r.code).toBe(1);
+    },
+    120_000
+  );
+
+  it(
+    "a radar payload inside the threshold does not fail the run",
+    async () => {
+      // The negative control for the case above: the same fixture moved inside 6h must pass, so a suite that
+      // always failed on radar would not read as a pass.
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = hoursAgo(4); // 3h behind, inside the 6h threshold
+      const r = await runCli();
+      const rec = record(r);
+      expect(rec.radarFreshness.status).toBe("ok");
       expect(r.code).toBe(0);
     },
     120_000
