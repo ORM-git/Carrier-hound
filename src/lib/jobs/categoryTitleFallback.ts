@@ -63,10 +63,12 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   legal: ["legal", "compliance", "regulatory", "paralegal", "counsel", "attorney", "lawyer", "contracts manager", "contract manager"],
   healthcare: ["healthcare", "health", "clinical", "medical", "nurse", "nursing", "pharma", "pharmaceutical", "biotech", "patient", "physician", "hospital", "therapist"],
   // "ai" is whole-word only, so "Airtel" and "Air India" stay out; the phrases carry the rest of the field.
-  ai: ["ai", "artificial intelligence", "machine learning", "deep learning", "llm", "nlp", "generative ai", "computer vision", "mlops", "ai engineer", "ai researcher", "ai scientist", "ai developer"],
+  // "genai" and "gen ai" are here because a whole word cannot match "GenAI" as one token the way the old %ai%
+  // substring could, and "ml engineer" for the same reason: the titles say ML, not machine learning.
+  ai: ["ai", "artificial intelligence", "machine learning", "deep learning", "llm", "nlp", "generative ai", "genai", "gen ai", "computer vision", "mlops", "ai engineer", "ai researcher", "ai scientist", "ai developer", "ml engineer"],
   // The canonical keys the data values resolve to: a chip's value is "ai"/"data", the taxonomy slug is "ai-ml"/
   // "data-analytics", and both reach this ladder.
-  "ai-ml": ["ai", "artificial intelligence", "machine learning", "deep learning", "llm", "nlp", "generative ai", "computer vision", "mlops", "ai engineer", "ai researcher", "ai scientist", "ai developer"],
+  "ai-ml": ["ai", "artificial intelligence", "machine learning", "deep learning", "llm", "nlp", "generative ai", "genai", "gen ai", "computer vision", "mlops", "ai engineer", "ai researcher", "ai scientist", "ai developer", "ml engineer"],
   "data-analytics": ["data engineer", "data scientist", "data analyst", "data analytics", "data science", "data architect", "data warehouse", "data platform", "big data", "database administrator", "database engineer", "database developer", "dba", "analytics manager", "analytics engineer", "business intelligence"],
   "hr-talent": ["recruiter", "recruiting", "talent acquisition", "talent partner", "people operations", "hr business partner"],
   recruiting: ["recruiter", "recruiting", "recruitment", "talent acquisition"],
@@ -108,7 +110,8 @@ export function applyCategoryFallback(query: any, slug: string, enabled: boolean
  * Owner report, 12 Dec: /api/jobs/categories counted rows by their stored category value while the feed selected
  * `category = slug OR title matches a term list`, so the chip said Healthcare 1 and the page returned 25 rows. The
  * catalog's own comment claimed the list and the results agreed "by construction" - true before the title fallbacks
- * existed, false after. Two implementations that agree today are the defect; this is the single spec both sides read.
+ * existed, false after. Two implementations that agree today are the defect; this is the single spec both sides are
+ * meant to read, and the catalog side of that is the follow-up patch named on countCategories below.
  */
 export type CategoryFilterSpec = { categories: string[]; terms: string[] };
 
@@ -141,7 +144,20 @@ export function categoryFilterSpec(rawSlug: string, enabled: boolean = CATEGORY_
   for (const v of EXTRA_CATEGORY_VALUES[canonical] ?? []) values.add(v);
   for (const v of EXTRA_CATEGORY_VALUES[slug] ?? []) values.add(v);
   const categories = Array.from(values).filter((v) => /^[a-z0-9-]+$/.test(v));
-  const terms = enabled ? (CATEGORY_TITLE_FALLBACK_TERMS[canonical] ?? CATEGORY_TITLE_FALLBACK_TERMS[slug] ?? []) : [];
+  // The terms are the union over the chip and every value it covers, not one key. A chip id and the list's key are
+  // not always the same string: the reader clicks "cyber-security" while the list is keyed security/infosec/appsec,
+  // so a single-key lookup made the 17-term security list unreachable from the chip and the page came back empty.
+  const terms: string[] = [];
+  if (enabled) {
+    const seen = new Set<string>();
+    for (const key of [slug, canonical, ...categories]) {
+      for (const term of CATEGORY_TITLE_FALLBACK_TERMS[key] ?? []) {
+        if (seen.has(term)) continue;
+        seen.add(term);
+        terms.push(term);
+      }
+    }
+  }
   return { categories, terms };
 }
 
@@ -173,8 +189,12 @@ export function matchesCategorySpec(row: { category?: string | null; title?: str
 }
 
 /**
- * Counts rows per category, using the same specs the feed queries with. One pass, with the terms indexed by their
- * first word, so the catalog can afford to count titles as well as category values.
+ * Counts rows per category using the same specs the feed queries with. One pass, with the terms indexed by their
+ * first word, so a caller can afford to count titles as well as category values.
+ *
+ * NOT YET WIRED: /api/jobs/categories still counts by the stored category value alone. Calling this from that route
+ * is a follow-up patch, because the route is being changed by another branch; until it lands, the chip numbers and
+ * the page can still disagree, and this function has no production caller.
  *
  * Rows can belong to more than one category (a "Health Data Analyst" is healthcare by title and data by value), and
  * they are counted under each: that is what the reader sees when they pick either chip.

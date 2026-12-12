@@ -16,6 +16,9 @@ import {
  * into counts. These tests pin the definition, and they fail if either side grows a list of its own.
  */
 
+const wholeWord = (title: string, term: string) =>
+  new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(title);
+
 describe("the clause and the JS twin come from the same definition", () => {
   const slugs = ["healthcare", "legal", "operations", "customer-support", "logistics", "data", "hr", "construction-trades", "ai", "engineering"];
 
@@ -112,5 +115,54 @@ describe("the term lists stay a list of terms", () => {
       // Every term is a phrase or a word that is not a prefix of a different job family: pinned by the cases above.
       expect(terms.every((t) => t.trim() === t.toLowerCase()), slug).toBe(true);
     }
+  });
+});
+/**
+ * QA, 12 Dec: the cyber-security chip returned ZERO rows. The chip id is "cyber-security" and the term map is keyed
+ * security/infosec/appsec, so a single-key lookup found nothing and the chip became category values with no title
+ * terms - the 17-term security list was unreachable from the chip a reader clicks. These tests are about the chip ids
+ * the picker can actually emit, not about the keys the map happens to use.
+ */
+describe("every chip the picker can offer resolves to a usable predicate", () => {
+  const CHIP_IDS = [
+    "engineering", "ai", "data", "hr", "sales", "finance", "marketing", "product", "design", "operations",
+    "customer-support", "legal", "healthcare", "logistics", "construction-trades", "devops", "qa-testing",
+    "cyber-security", "mobile-dev", "education", "hospitality", "retail", "writing",
+  ];
+  // "other" is deliberately not here: it is the remainder (null category, an empty one, or a value the list does not
+  // represent), so it keeps its own branch in every chain rather than a spec. It is covered by the two-chip and
+  // seed tests above through the stored value.
+
+  it.each(CHIP_IDS)("%s has a spec with a real category set", (chip) => {
+    const spec = categoryFilterSpec(chip);
+    expect(spec, chip).not.toBeNull();
+    expect(spec!.categories.length, chip).toBeGreaterThan(0);
+  });
+
+  it("cyber-security reaches the security term list through its group, not just its own key", () => {
+    const spec = categoryFilterSpec("cyber-security")!;
+    // The chip covers the cyber-security value and its members, and the terms come from the whole group.
+    expect(spec.categories).toContain("cyber-security");
+    expect(spec.terms.length).toBeGreaterThanOrEqual(17);
+    for (const term of ["security engineer", "infosec", "appsec", "cybersecurity", "soc analyst"]) {
+      expect(spec.terms, term).toContain(term);
+    }
+    expect(matchesCategorySpec({ category: "other", title: "Staff Product Security Engineer" }, spec)).toBe(true);
+    expect(matchesCategorySpec({ category: "other", title: "Security Guard" }, spec)).toBe(false);
+  });
+
+  it("a chip that had a title fallback before still has one - no chip is values-only by accident", () => {
+    for (const chip of ["ai", "data", "operations", "customer-support", "legal", "healthcare", "cyber-security", "mobile-dev", "hr", "product", "design", "sales", "finance", "marketing", "logistics", "construction-trades"]) {
+      expect(categoryFilterSpec(chip)!.terms.length, chip).toBeGreaterThan(0);
+    }
+  });
+
+  it("GenAI and ML Engineer are AI, even though neither is the token 'ai'", () => {
+    const ai = categoryFilterSpec("ai")!;
+    expect(matchesCategorySpec({ category: "engineering", title: "GenAI Engineer" }, ai)).toBe(true);
+    expect(matchesCategorySpec({ category: "engineering", title: "Senior ML Engineer" }, ai)).toBe(true);
+    expect(matchesCategorySpec({ category: "engineering", title: "Gen AI Platform Lead" }, ai)).toBe(true);
+    // Still not a substring match: a company name with "ai" inside a word is not an AI job.
+    expect(matchesCategorySpec({ category: "sales", title: "Airtel Enterprise Sales Manager" }, ai)).toBe(false);
   });
 });
