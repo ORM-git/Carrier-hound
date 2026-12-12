@@ -190,12 +190,44 @@ describe("routes stamp score and revision from one reference instant", () => {
     "src/app/api/jobs/pro/route.ts",
     "src/lib/jobs/service.ts",
   ];
+  /** Every call to a scoring entry point, with its full argument list, paren-balanced. */
+  const callBlocks = (source: string): string[] => {
+    const out: string[] = [];
+    const re = /\b(scoreInputRevision|sharedDisplayScore|rankJobsByRecommendation)\s*\(/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(source))) {
+      let depth = 0;
+      let i = m.index + m[0].length - 1;
+      for (; i < source.length; i++) {
+        if (source[i] === "(") depth++;
+        else if (source[i] === ")") {
+          depth--;
+          if (depth === 0) break;
+        }
+      }
+      out.push(source.slice(m.index, i + 1));
+    }
+    return out;
+  };
+
   it.each(files)("%s", (file) => {
-    const lines = readFileSync(file, "utf8").split(/\r?\n/);
-    const calls = lines.filter((l) => /\b(scoreInputRevision|sharedDisplayScore|rankJobsByRecommendation)\(/.test(l) && !/^\s*(import|\/\/|\*)/.test(l));
-    expect(calls.some((l) => l.includes("scoreInputRevision("))).toBe(true);
-    // Each call passes the response's one instant as its last argument
-    for (const l of calls) expect(l.trim(), l.trim()).toMatch(/,\s*scoredAt\)( : null)?[,;]?$/);
-    expect(lines.filter((l) => /const scoredAt = Date\.now\(\);/.test(l)).length).toBeGreaterThan(0);
+    const source = readFileSync(file, "utf8");
+    // Comments mention these calls by name ("sharedDisplayScore(..., includePaidInputs=false)"); a comment is not a
+    // call, so strip them before extracting.
+    const code = source
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .split("\n")
+      .map((l) => l.replace(/\/\/.*$/, ""))
+      .join("\n");
+    const calls = callBlocks(code);
+    expect(calls.some((c) => c.includes("scoreInputRevision("))).toBe(true);
+    // Each call passes the response's one instant. Checked over the WHOLE call, not one line: a multi-line call
+    // must still carry `scoredAt` and must not compute its own instant. That is what makes this a real assertion -
+    // it fails for `scoredAt` computed twice, for a second `Date.now()` passed in, and for a call that drops it.
+    for (const c of calls) {
+      expect(c.includes("scoredAt"), c.slice(0, 120)).toBe(true);
+      expect(/Date\.now\(\)/.test(c), c.slice(0, 120)).toBe(false);
+    }
+    expect(source).toMatch(/const scoredAt = Date\.now\(\);/);
   });
 });

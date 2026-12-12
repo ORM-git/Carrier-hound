@@ -46,8 +46,9 @@ import { mergePoolArms } from "@/lib/jobs/poolArms";
 import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
-import { applyExperienceLevelQuery, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
+import { buildExperienceLevelOrClause, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
+import { levelExceptionTerms, levelOrClauseWithRoleExceptions } from "@/lib/jobs/contradictoryFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
@@ -441,9 +442,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
 
     // The explicit filter-bar choices as one strict set. Row 71 continuation (owner 9 Dec, reading B) relaxes ONE
     // entry per tier via the `filters` argument below; everything else stays strict.
+    // A saved role that names a level the Level facet excludes can never be returned ("Senior Software Engineer"
+    // saved with Level = Entry Level). The level filter keeps running; the saved role is admitted as an exception
+    // inside the level clause (step 6), so the saved search returns the job it is named after without widening the
+    // feed to everything the level excludes.
     const strictFilters = {
       category: categoryParam, remoteOnly, countryCode: countryCodeParam, location: locationParam, jobType: jobTypeParam,
-      level: levelParam, experience: experienceParam, workModel: workModelParam, date: dateParam, salaryMin: salaryMinParam,
+      level: levelParam, experience: experienceParam, workModel: workModelParam,
+      date: dateParam, salaryMin: salaryMinParam,
     };
 
     // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
@@ -565,9 +571,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const jobTypeClause = jobTypeOrClause(filters.jobType);
     if (jobTypeClause) query = query.or(jobTypeClause);
 
-    // 6. Level hard filter
+    // 6. Level hard filter, with the saved roles the level would exclude admitted as exceptions
     if (filters.level && filters.level.trim() && filters.level.toLowerCase() !== "all") {
-      query = applyExperienceLevelQuery(query, filters.level);
+      const levelClause = levelOrClauseWithRoleExceptions(
+        filters.level,
+        (typeof tierAnswers !== "undefined" ? tierAnswers : answers).roles || [],
+        buildExperienceLevelOrClause(filters.level)
+      );
+      if (levelClause) query = query.or(levelClause);
     }
 
     // 7. Experience hard filter
@@ -999,9 +1010,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // filters (seniority, country, salary, work model) stay, only the "is this your field" gate is dropped - which
       // is why a category with 1,935 matching rows was returning 19.
       const rankedJobs = explicitCategory && (isPersonalized || hasResume)
-        ? rankContinuation(candidateJobs, tierAnswers, scoredAt)
+        ? rankContinuation(candidateJobs, tierAnswers, scoredAt, {
+            roleExceptions: levelExceptionTerms(strictFilters.level, tierAnswers.roles || []),
+          })
         : isPersonalized || hasResume
-        ? rankJobsByRecommendation(candidateJobs, tierAnswers, scoredAt)
+        ? rankJobsByRecommendation(candidateJobs, tierAnswers, scoredAt, {
+            roleExceptions: levelExceptionTerms(strictFilters.level, tierAnswers.roles || []),
+          })
         : rankJobsByRecommendation(candidateJobs, null, scoredAt);
 
       // Drop rows with matchScore <= 0 (ineligible under saved preferences or not relevant to the user's role).
@@ -1059,7 +1074,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           }),
         },
         salary: { filters: { salaryMin: "" } },
-        seniority: { filters: { level: "", experience: "" } }, // Level + Experience together are one seniority filter.
+        // Level + Experience together are one seniority filter. This tier drops the level on purpose, and the
+        // saved-role exceptions are still built from the STRICT level: that is deliberate and harmless, because a
+        // tier that ignores the level has nothing for an exception to override. It would matter only if the tier
+        // kept the level and dropped something else.
+        seniority: { filters: { level: "", experience: "" } },
         place: { filters: { location: "" }, answers: (a) => ({ ...a, locations: [] }) }, // same country, any place
         work_model: { filters: { workModel: "", remoteOnly: false } },
         date: { filters: { date: "" } },
@@ -1214,7 +1233,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           log.warn("Continuation query failed; serving the matched list only", { error: contError.message || contError });
         } else {
           const seen = new Set<string>(cappedJobs.map((j: any) => j.id));
-          continuationRows = rankContinuation((contData || []).filter((j: any) => !seen.has(j.id)), answers, scoredAt);
+          continuationRows = rankContinuation((contData || []).filter((j: any) => !seen.has(j.id)), answers, scoredAt, {
+            roleExceptions: levelExceptionTerms(levelParam, answers.roles || []),
+          });
         }
       }
       // Same per-company cap (3 in the first 30) over the whole composed list: continuation rows never flood a company.
@@ -1228,7 +1249,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         // Owner, 11 Dec review: tail rows already came from a query that selected their columns. Hydrating them
         // stripped them to the narrow detail set ("Untitled Position" over "Verified Employer"), and the refill could
         // not see them at all. They are appended after hydration instead, untouched.
-        tailPageRows = rankContinuation(tailRows, answers, scoredAt);
+        tailPageRows = rankContinuation(tailRows, answers, scoredAt, {
+          roleExceptions: levelExceptionTerms(levelParam, answers.roles || []),
+        });
         paginatedJobs = [...paginatedJobs, ...tailPageRows];
       }
       if (tailActive) totalCount = Math.max(totalCount, from + paginatedJobs.length + (tailHasNext ? 1 : 0));
