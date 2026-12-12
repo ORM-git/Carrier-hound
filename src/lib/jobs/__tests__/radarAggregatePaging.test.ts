@@ -61,7 +61,11 @@ function makeClient(total: number, opts: { timeoutOnCall?: number; failOnCall?: 
   }
 
   return {
-    client: { from: (table: string) => new Query(table) },
+    client: {
+      from: (table: string) => new Query(table),
+      // before the grouping migration is applied the RPC does not exist, so the paged path is used
+      rpc: async () => ({ data: null, error: { code: "42883", message: "function public.radar_location_groups() does not exist" } }),
+    },
     calls,
     ids,
   };
@@ -103,5 +107,41 @@ describe("radar aggregate paging", () => {
     const { client, calls } = makeClient(10, { failOnCall: 1, failWith: { code: "42501", message: "permission denied for view jobs_public" } });
     await expect(buildRadarPayload(client)).rejects.toThrow(/permission denied/);
     expect(calls.length).toBe(1);
+  });
+
+  it("uses the database grouping when it is deployed, with no page reads at all", async () => {
+    const groups = [
+      { location: "Bengaluru, India", country_code: "IN", remote_scope: "onsite", remote_eligibility: null, total: 400, verified: 380 },
+      { location: "San Francisco, CA", country_code: "US", remote_scope: "onsite", remote_eligibility: null, total: 250, verified: 250 },
+      { location: "Remote - Worldwide", country_code: null, remote_scope: "remote", remote_eligibility: "worldwide", total: 50, verified: 50 },
+    ];
+    let rpcCalls = 0;
+    let pageReads = 0;
+    const client = {
+      from: () => {
+        pageReads += 1;
+        return {
+          select: () => ({
+            order: () => ({
+              limit: () => ({
+                maybeSingle: async () => ({ data: { finished_at: "2026-12-12T13:20:00.000+00:00" }, error: null }),
+              }),
+            }),
+          }),
+        };
+      },
+      rpc: async () => { rpcCalls += 1; return { data: groups, error: null }; },
+    } as any;
+
+    const payload = await buildRadarPayload(client);
+    expect(rpcCalls).toBe(1);
+    // only the ingest_runs read, never a jobs page
+    expect(pageReads).toBe(1);
+    expect(payload.header.totalActive).toBe(700);
+    expect(payload.header.totalVerified).toBe(680);
+    expect(payload.header.dataAsOf).toBe("2026-12-12T13:20:00.000+00:00");
+    const sf = payload.cities.find((c: any) => c.id === "sf-bay");
+    expect(sf.totalCount).toBe(250);
+    expect(payload.worldwideRemote.totalCount).toBe(50);
   });
 });
