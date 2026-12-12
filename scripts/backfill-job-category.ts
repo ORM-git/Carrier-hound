@@ -27,6 +27,7 @@
  *   npx tsx scripts/backfill-job-category.ts --apply --csv /tmp/category-backfill.csv
  *   npx tsx scripts/backfill-job-category.ts --apply --limit 40000 --csv /tmp/wave1.csv
  *   npx tsx scripts/backfill-job-category.ts --apply --start-after <id printed by the previous wave> --limit 40000
+ *   npx tsx scripts/backfill-job-category.ts --apply --title-filter 'behaviou?r +technician' --csv /tmp/fix.csv
  *
  * Run it in waves and read the counts between them: a wrong rule shows up in the first wave rather than after the
  * whole bucket.
@@ -50,6 +51,11 @@ const limitArg = args.indexOf("--limit");
 const LIMIT = limitArg >= 0 ? Number(args[limitArg + 1]) : Infinity;
 const csvArg = args.indexOf("--csv");
 const CSV = csvArg >= 0 ? args[csvArg + 1] : null;
+const titleArg = args.indexOf("--title-filter");
+// A PostgREST imatch filter on the read, for correcting one family without re-walking the bucket. It narrows which
+// rows are looked at; the classifier still decides, so a row this pattern reaches but the rules do not recognise is
+// simply left alone.
+const TITLE_FILTER = titleArg >= 0 ? args[titleArg + 1] : null;
 const startArg = args.indexOf("--start-after");
 const START_AFTER = startArg >= 0 ? args[startArg + 1] : null;
 
@@ -119,6 +125,7 @@ async function main() {
       .order("id", { ascending: true })
       .limit(BATCH);
     if (lastId) q = q.gt("id", lastId);
+    if (TITLE_FILTER) q = q.filter("title", "imatch", TITLE_FILTER);
 
     const { data: rows, error } = await q;
     if (error) {

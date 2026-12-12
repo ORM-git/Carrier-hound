@@ -1497,7 +1497,7 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   // is no wellness slug in the taxonomy, so it stays 'other' until the owner decides whether one should exist.
   {
     if (
-      /\b(behaviou?ral?\s+(technician|analyst|therapist|interventionist|health)|rbt|bcba|bcaba|registered\s+behaviou?r|applied\s+behaviou?r\s+analysis|social\s+work(er)?|case\s+manage?r|care\s?giver|home\s+health\s+aide|direct\s+support\s+professional|speech[- ]language\s+pathologist|speech\s+therapist|physical\s+therap(y|ist)|occupational\s+therap(y|ist)|respiratory\s+therapist|pharmacy\s+technician|medical\s+assistant|medical\s+billing|dental\s+(assistant|hygienist)|radiologic\s+technologist|sonographer|phlebotomist|paramedic|hospice|patient\s+(care|access)|aide\s+(à|a)\s+domicile|auxiliaire\s+de\s+vie)\b/i.test(titleOnly)
+      /\b(behaviou?r(?:al)?\s+(technician|analyst|therapist|interventionist|health)|rbt|bcba|bcaba|registered\s+behaviou?r|applied\s+behaviou?r\s+analysis|social\s+work(er)?|case\s+manage?r|care\s?giver|home\s+health\s+aide|direct\s+support\s+professional|speech[- ]language\s+pathologist|speech\s+therapist|physical\s+therap(y|ist)|occupational\s+therap(y|ist)|respiratory\s+therapist|pharmacy\s+technician|medical\s+assistant|medical\s+billing|dental\s+(assistant|hygienist)|radiologic\s+technologist|sonographer|phlebotomist|paramedic|hospice|patient\s+(care|access)|aide\s+(à|a)\s+domicile|auxiliaire\s+de\s+vie)\b/i.test(titleOnly)
     ) {
       return 'healthcare';
     }

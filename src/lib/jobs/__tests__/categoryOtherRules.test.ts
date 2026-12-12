@@ -18,6 +18,12 @@ describe("the other bucket's families now classify", () => {
     // behavioral health and the social-care family
     ["Board Certified Behavior Analyst (BCBA)", "healthcare"],
     ["Registered Behavior Technician (RBT)", "healthcare"],
+    // "Behavior Technician", not just "Behavioral": the first version wrote `behaviou?ral?`, whose `al?` means "a"
+    // plus an optional "l", so it required the "al" and missed the far more common plain form. 4,814 rows in the
+    // bucket are titled exactly that, and the fixture above passed because "RBT" and "registered behavior" also
+    // matched the same branch - a fixture that proved the branch rather than the phrase.
+    ["Behavior Technician", "healthcare"],
+    ["ABA Behavior Technician in Brentwood, NY", "healthcare"],
     ["Direct Support Professional (DSP)", "healthcare"],
     ["Social Worker - Child Protection", "healthcare"],
     ["Speech Language Pathologist", "healthcare"],
