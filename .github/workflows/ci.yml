@@ -136,6 +136,10 @@ jobs:
 
       - name: Build Application
         run: npm run build
+        env:
+          # Build the Cloudflare variant, as production does. Next 15 rejects any GET route handler in an
+          # `output: "export"` build unless it is force-static, and the 21 edge API routes are dynamic by design.
+          CF_PAGES: '1'
 
       - name: Admin Identity Not In the Client Bundle
         # The admin allow-list address must never reach a browser. On 2026-12-11 it was inside the
