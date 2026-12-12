@@ -65,7 +65,10 @@ const RECOMMENDED_POOL_SIZE = 1000;
 const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 
 /** Cards a signed-in feed may serve past its matches, the same budget the browser tail used. */
-const FEED_TAIL_CARD_BUDGET = 200;
+// The tail used to stop after 200 cards past the pool (FEED_TAIL_CARD_BUDGET), so a matched set larger than
+// 1,000 hit a wall at 1,200 however far the reader scrolled. Owner, 12 Dec: the list must not finish. The
+// bound that remains is per request - a page asks for the rows it needs plus one probe - so no single call
+// can run away, while a session can walk as far as it likes.
 /**
  * Owner, 11 Dec: how long the degraded page waits for its one cheap read. It runs after a budget has already been
  * spent, so it gets a hard cap of its own - a fallback that can hang is not a fallback.
@@ -1100,14 +1103,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Owner, 11 Dec: the tail is the browser's tail, served here instead - same 200-card budget, and a cursor that
       // survives across pages so page 3 continues the walk instead of re-reading from the pool's last row.
       const tailServed = Math.max(0, from - matched);
-      const tailRemaining = Math.max(0, FEED_TAIL_CARD_BUDGET - tailServed);
       // The tail advances by OFFSET within itself (tailFrom), anchored at the pool's last row. It deliberately does
       // NOT take a cursor yet: advancing the anchor and the offset together would skip a page of rows. The keyset
       // version is parked in /downloads/keyset-paging-state.md.
       const tailAnchor = { at: lastPoolRow.posted_at as string, id: String(lastPoolRow.id) };
-      if (to + 1 >= matched && tailRemaining > 0) {
+      if (to + 1 >= matched) {
         const tailFrom = Math.max(0, from - matched);
-        const take = Math.min(tailRemaining, Math.max(0, to + 1 - Math.max(from, matched)));
+        // Rows this page needs from the tail. No session budget any more: the page itself is the bound.
+        const take = Math.max(0, to + 1 - Math.max(from, matched));
         const tailOutcome = await withQueryBudget(buildPoolQuery(answers, true, false, { cursor: { postedAt: tailAnchor.at as string, id: tailAnchor.id }, from: tailFrom, to: tailFrom + take }));
         if (tailOutcome.kind === "ok" && !tailOutcome.result?.error) {
           const seenIds = new Set<string>(cappedJobs.map((j: any) => j.id)); // tier widening can add rows outside the pool
