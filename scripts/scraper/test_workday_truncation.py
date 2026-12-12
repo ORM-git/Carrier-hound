@@ -12,6 +12,7 @@ truncated board counting toward a healthy run.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import unittest
 from unittest.mock import AsyncMock, patch
@@ -64,7 +65,7 @@ class PageCapIsACoverageCut(unittest.TestCase):
         self.assertTrue(metrics["truncated"], "a cap that stopped a board with postings left is not a completion")
         self.assertEqual(metrics["source_total"], 78)
         self.assertIn("78", metrics["truncated_reason"])
-        self.assertIn("page cap 2", metrics["truncated_reason"])
+        self.assertIn("page budget 2", metrics["truncated_reason"])
 
     def test_a_short_page_completes_and_is_not_truncated(self):
         metrics, jobs = fetch([page(20, 25), page(5, 25)], max_pages=2)
@@ -77,6 +78,71 @@ class PageCapIsACoverageCut(unittest.TestCase):
         metrics, _jobs = fetch([page(20, 0), page(20, 0)], max_pages=2)
         self.assertTrue(metrics["truncated"])
         self.assertIn("total was not stated", metrics["truncated_reason"])
+
+
+class ResumablePageThrough(unittest.TestCase):
+    """A board pages to its real total across runs, resuming where the last written page ended.
+
+    Measured 12 Dec 2026: 28 workday boards hold more than 40 active jobs and the corpus is short by at least
+    9,339 postings. A per-run page budget alone would freeze a big board at the same offset forever, so the
+    offset is persisted and the board resumes.
+    """
+
+    def test_a_run_resumes_at_the_stored_offset(self):
+        seen = {}
+
+        def handler(request):
+            seen.setdefault("body", json.loads(request.content.decode()))  # the first request only
+            return page(20, 100)
+
+        metrics = fetchers.new_workday_metrics()
+
+        async def run():
+            transport = httpx.MockTransport(handler)
+            async with httpx.AsyncClient(transport=transport) as client:
+                return await fetchers.fetch_workday_cxs(
+                    client, rate_limiter.PerHostRateLimiter(1000.0, 1000.0), SEED,
+                    max_pages=2, polite_delay=0.0, metrics=metrics, start_offset=40)
+
+        with patch.dict(os.environ, {"WORKDAY_TENANT_SPACING_SECONDS": "0",
+                                     "WORKDAY_ALLOW_SHORT_SPACING_FOR_TESTS": "1"}), \
+                patch.object(fetchers.asyncio, "sleep", AsyncMock()):
+            asyncio.run(run())
+
+        self.assertEqual(seen["body"]["offset"], 40, "the first request must ask for the stored offset, not the top")
+        self.assertEqual(metrics["start_offset"], 40)
+        self.assertEqual(metrics["next_offset"], 80, "two pages of 20 from offset 40 end at 80")
+        self.assertTrue(metrics["truncated"], "the budget stopped it short of the board's total")
+
+    def test_a_total_at_the_cap_is_at_least_not_a_finish(self):
+        # nvidia and walmart both report exactly 2000 and both are larger than that. A page-through that trusted
+        # the number would stop at the cap and call the board complete, which is the bug being fixed.
+        metrics, jobs = fetch([page(20, 2000), page(20, 2000)], max_pages=2)
+        self.assertEqual(len(jobs), 40)
+        self.assertFalse(metrics["pagination_complete"])
+        self.assertTrue(metrics["truncated"])
+
+    def test_a_short_page_ends_the_board_whatever_the_total_says(self):
+        metrics, jobs = fetch([page(20, 2000), page(3, 2000)], max_pages=5)
+        self.assertEqual(len(jobs), 23)
+        self.assertTrue(metrics["pagination_complete"])
+        self.assertFalse(metrics["truncated"])
+
+
+class OffsetState(unittest.TestCase):
+    def test_a_completed_board_starts_over_and_an_incomplete_one_resumes(self):
+        from scripts.scraper import workday_schedule
+        boards: dict = {}
+        workday_schedule.record_progress(boards, "workday:a", next_offset=120, complete=False, total=2000)
+        self.assertEqual(workday_schedule.board_offset(boards, "workday:a"), 120)
+        workday_schedule.record_progress(boards, "workday:a", next_offset=2000, complete=True, total=2000)
+        self.assertEqual(workday_schedule.board_offset(boards, "workday:a"), 0, "a finished board starts again next time")
+
+    def test_an_unknown_or_corrupt_offset_resumes_from_the_top(self):
+        from scripts.scraper import workday_schedule
+        self.assertEqual(workday_schedule.board_offset({}, "workday:x"), 0)
+        self.assertEqual(workday_schedule.board_offset({"workday:x": {"offset": "nonsense"}}, "workday:x"), 0)
+        self.assertEqual(workday_schedule.board_offset({"workday:x": {"offset": -5}}, "workday:x"), 0)
 
 
 def report(**over):

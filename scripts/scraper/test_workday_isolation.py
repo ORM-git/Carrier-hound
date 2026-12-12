@@ -322,3 +322,63 @@ class RotationAndStateTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResumeOffsetTests(Base):
+    """A board read across several runs resumes where its last written page ended (never from the top)."""
+
+    @staticmethod
+    def big_board(total: int):
+        def handler(request):
+            off = json.loads(request.content.decode())["offset"]
+            return httpx.Response(200, json={"total": total, "jobPostings": [
+                dict(POSTING, bulletFields=[f"R{off + i}"]) for i in range(20)]})
+        return handler
+
+    def test_a_budget_stopped_board_resumes_where_it_stopped(self):
+        self.seed_state_all_ok()
+        seen: list[int] = []
+        big = self.big_board(500)
+        wrap = lambda request: (seen.append(json.loads(request.content.decode())["offset"]), big(request))[1]
+        report, _ = self.ingest({"a": wrap, "b": ok_page, "c": ok_page}, env={"WORKDAY_MAX_PAGES_PER_BOARD": "2"})
+        self.assertEqual(seen, [0, 20])
+        st = self.saved()["workday:a"]
+        self.assertEqual(st["offset"], 40, "two written pages of 20 leave the offset at 40")
+        self.assertEqual(st["total"], 500)
+        self.assertFalse(st["complete"], "a board stopped at the budget is not complete")
+        self.assertEqual(len(report["workday"]["truncated_boards"]), 1)
+        self.assertIn("page budget 2 reached at offset 40 of 500", report["workday"]["truncated_boards"][0]["reason"])
+
+        # A later process resumes at the stored offset instead of re-reading the first two pages. Move the board's
+        # cooldown into the past first: a board just read is not eligible again inside min_interval_seconds.
+        boards = json.loads(self.state.read_text(encoding="utf-8"))["sources"]
+        boards["workday:a"]["next_eligible_at"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        self.write_state(boards)
+        seen.clear()
+        fetchers._WORKDAY_COOLDOWN_UNTIL.clear()
+        fetchers._WORKDAY_TENANT_NEXT.clear()
+        fetchers._WORKDAY_LAST_TENANT_START = 0.0
+        self.ingest({"a": wrap, "b": ok_page, "c": ok_page}, env={"WORKDAY_MAX_PAGES_PER_BOARD": "2"})
+        self.assertEqual(seen, [40, 60], "the next run resumed at the stored offset, not at the top")
+        self.assertEqual(self.saved()["workday:a"]["offset"], 80)
+
+    def test_a_429_mid_page_through_keeps_the_offset_at_the_last_written_page(self):
+        self.seed_state_all_ok(**{"workday:a": {"consecutive_failures": 0, "last_success_at": None,
+                                                "offset": 40, "total": 2000, "complete": False}})
+        seen: list[int] = []
+
+        def throttled(request):
+            off = json.loads(request.content.decode())["offset"]
+            seen.append(off)
+            if off == 40:  # the first page of the resume is served and written
+                return httpx.Response(200, json={"total": 2000, "jobPostings": [
+                    dict(POSTING, bulletFields=[f"R{40 + i}"]) for i in range(20)]})
+            return httpx.Response(429, headers={"Retry-After": "90000"})  # page 2 (offset 60) is throttled
+
+        report, writer = self.ingest({"a": throttled, "b": ok_page, "c": ok_page},
+                                     env={"WORKDAY_MAX_PAGES_PER_BOARD": "2"})
+        self.assertEqual(seen[:2], [40, 60])
+        st = self.saved()["workday:a"]
+        self.assertEqual(st["offset"], 40, "a throttled page must not advance the offset past the pages that were written")
+        self.assertEqual(st["last_reason"], "rate_limited")
+        self.assertIn("workday:a", [f["source"] for f in report["rate_limited_sources"]])
