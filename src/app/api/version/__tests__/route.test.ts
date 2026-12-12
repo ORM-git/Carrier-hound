@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { GET, HEAD } from "../route";
 
@@ -67,19 +67,23 @@ describe("/api/version", () => {
 });
 
 describe("the build identity is published in exactly one place", () => {
-  it("only the version route reads NEXT_PUBLIC_CM_COMMIT", () => {
+  it("only the build config and version route use the build identity variables", () => {
+    const root = process.cwd();
+    const ignoredDirectories = new Set([".git", ".next", "node_modules", "__tests__"]);
+    // The config defines the build values; the version route is their only reader.
+    const allowedFiles = new Set(["next.config.mjs", join("src", "app", "api", "version", "route.ts")]);
     const offenders: string[] = [];
     const walk = (dir: string) => {
-      for (const entry of readdirSync(dir)) {
-        const full = join(dir, entry);
-        if (statSync(full).isDirectory()) walk(full);
-        else if (/\.(ts|tsx)$/.test(entry) && !full.includes("__tests__")) {
-          if (full.endsWith(join("api", "version", "route.ts"))) continue;
-          if (readFileSync(full, "utf8").includes("NEXT_PUBLIC_CM_COMMIT")) offenders.push(full);
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory() && !ignoredDirectories.has(entry.name)) walk(full);
+        else if (entry.isFile() && /\.(?:[cm]?[jt]s|[jt]sx)$/.test(entry.name)) {
+          const path = relative(root, full);
+          if (!allowedFiles.has(path) && /\b(?:CF_PAGES_COMMIT_SHA|NEXT_PUBLIC_CM_(?:COMMIT|BUILD_ID|BUILT_AT))\b/.test(readFileSync(full, "utf8"))) offenders.push(path);
         }
       }
     };
-    walk(join(process.cwd(), "src/app"));
+    walk(root);
     // The API answers "which build is this"; a second copy in page markup is how two answers drift apart.
     expect(offenders).toEqual([]);
   });
