@@ -197,6 +197,9 @@ describe("every retired /jobs/<slug> link redirects in middleware, not just /job
     expect(retiredJobsPathRedirect("/jobs/legacy-slug-123", ["detail"])).toBe("/jobs");
     expect(retiredJobsPathRedirect("/jobs", ["detail"])).toBeNull();
     expect(retiredJobsPathRedirect("/jobs.html", ["detail"])).toBeNull();
+    // The feed with a trailing slash stays the feed: scripts/test-early-access.ts pins that it does not redirect.
+    expect(retiredJobsPathRedirect("/jobs/")).toBeNull();
+    expect(retiredJobsPathRedirect("/jobs//")).toBeNull();
   });
 });
 

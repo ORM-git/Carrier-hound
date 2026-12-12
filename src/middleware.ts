@@ -110,6 +110,9 @@ export function retiredJobsPathRedirect(
   known: readonly string[] = KNOWN_JOBS_SUBROUTES,
 ): "/jobs" | null {
   if (!pathname.startsWith("/jobs/")) return null;
+  // "/jobs/" is the feed with a trailing slash, not a retired sub-path: scripts/test-early-access.ts pins that a
+  // guest request to it is not redirected, and a redirect here would add a hop to every existing link to the feed.
+  if (pathname.replace(/\/+$/, "") === "/jobs") return null;
   if (isKnownJobsSubroute(pathname, known)) return null;
   return "/jobs";
 }
