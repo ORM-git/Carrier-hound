@@ -27,10 +27,23 @@ class TestEmploymentType(unittest.TestCase):
         for raw, want in cases.items():
             self.assertEqual(map_employment_type(raw), want, raw)
 
-    def test_structured_field_wins_over_title_guess(self) -> None:
+    def test_structured_field_decides_when_the_title_states_no_type(self) -> None:
         self.assertEqual(_job(employment_type="Contract")["job_type"], "contract")
         self.assertEqual(_job(employment_type="Part time")["job_type"], "part-time")
-        self.assertEqual(_job(title="Software Intern", employment_type="Full time")["job_type"], "full-time")
+
+    def test_a_title_that_says_intern_outranks_a_stated_type(self) -> None:
+        # 1,242 active rows carried the wrong type on 12 Dec 2026 because the stated type won and the title was
+        # never read: internship is a specialization sources routinely contradict, not a peer of full-time.
+        self.assertEqual(_job(title="Software Intern", employment_type="Full time")["job_type"], "internship")
+        self.assertEqual(_job(title="Data Science Internship - 6 months", employment_type="Full time")["job_type"], "internship")
+        self.assertEqual(_job(title="Intern Validation Engineer", employment_type="Full-time or Contract")["job_type"], "internship")
+        self.assertEqual(_job(title="Engineering Trainee", employment_type="Full time")["job_type"], "internship")
+
+    def test_internal_and_international_are_not_interns(self) -> None:
+        # The substring test marked 125 active rows internship on "Internal"/"International". Whole-word only.
+        self.assertEqual(_job(title="Internal Audit Manager")["job_type"], "full-time")
+        self.assertEqual(_job(title="International Sales Lead", employment_type="Full time")["job_type"], "full-time")
+        self.assertEqual(_job(title="Director of Engineering Intern", employment_type="Full time")["job_type"], "full-time")
 
     def test_absent_field_keeps_legacy_fallback(self) -> None:
         self.assertEqual(_job()["job_type"], "full-time")

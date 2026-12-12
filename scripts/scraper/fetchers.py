@@ -240,13 +240,35 @@ def map_employment_type(raw: Any) -> str:
     return _EMPLOYMENT_SYNONYMS.get(key, "other")
 
 
+# Whole-word, with the same scrub the TS classifier uses: "Internal Audit Manager" and "International Sales
+# Lead" are not internships, and a substring test said they were (125 active rows carried job_type
+# 'internship' with no intern word in the title). Mirrors src/lib/jobs/... detectJobType in scripts/utils/sanitizer.ts.
+_INTERN_WORD_RE = re.compile(r"\b(intern|interns|internship|internships|co-?op|trainee|trainees|apprentice|apprenticeship)\b", re.I)
+_INTERN_NOT_A_WORD_RE = re.compile(r"\b(international|internals?|cooperative)\b", re.I)
+_INTERN_LEADERSHIP_RE = re.compile(r"\b(director|head|vp|vice president|manager)\s+of\s+.*intern", re.I)
+
+
+def _title_says_intern(title: str, raw_type: str = "") -> bool:
+    """True only for a real intern word in the title, never for 'Internal' or 'International'."""
+    combined = _INTERN_NOT_A_WORD_RE.sub(" ", f"{title} {raw_type}")
+    if not _INTERN_WORD_RE.search(combined):
+        return False
+    return not _INTERN_LEADERSHIP_RE.search(title or "")
+
+
 def _detect_job_type(title: str, raw_type: str = "", employment_type: Any = None) -> str:
-    if isinstance(employment_type, str) and employment_type.strip():
-        return map_employment_type(employment_type)
-    # shortcut: no structured field -> legacy guess ('full-time' unless intern); 'job' would shrink the Full-time filter, owner decision.
-    combined = f"{title} {raw_type}".lower()
-    if any(w in combined for w in ("intern", "internship", "co-op", "apprentice", "trainee")):
+    stated = map_employment_type(employment_type) if isinstance(employment_type, str) and employment_type.strip() else None
+    if stated == "internship":
         return "internship"
+    # A title that says Intern outranks a stated full-time, part-time, contract or other: internship is a
+    # specialization sources routinely contradict, not a peer of the other types, so a stated type must not
+    # silence a title. Measured 12 Dec 2026: 1,242 active rows were intern-titled and not marked internship
+    # because the stated type won (bamboohr 387, lever 287, breezy 255, smartrecruiters 232, and the rest).
+    if _title_says_intern(title, raw_type):
+        return "internship"
+    if stated:
+        return stated
+    # shortcut: no structured field -> legacy guess ('full-time' unless intern); 'job' would shrink the Full-time filter, owner decision.
     return "full-time"
 
 
