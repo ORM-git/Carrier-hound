@@ -510,6 +510,13 @@ import { SESSION_HEADER, rememberSearchSession, sessionTokenFor } from "@/lib/pa
 const log = createLogger({ context: { module: "jobs/service" } });
 export { capJobsPerCompany };
 
+/**
+ * Owner 11 Dec: the search path's page-1 retry budget. A 503 that took longer than this is a genuinely loaded
+ * server; retrying it would double the worst-case wait, which the owner ruled out. A quick 503 is the transient
+ * shape the retry is for.
+ */
+const SEARCH_503_RETRY_BUDGET_MS = 3000;
+
 const DEGRADED_JOBS_RESULT: GetJobsResult = {
   jobs: [],
   // A degraded answer did not count anything, so it reports no total rather than a false zero.
@@ -886,7 +893,17 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       const searchUrl = `${baseUrl}/api/jobs/search?${params.toString()}`;
       const requestSearch = () =>
         fetch(searchUrl, { headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers, signal: options.signal });
+      const searchAttemptStartedAt = Date.now();
       let res = await requestSearch();
+      // Owner 11 Dec: one transient 503 on page 1 replaced cards already on screen with "Couldn't load jobs". The
+      // recommended path retries once for exactly this reason; this path did not, and a signed-in reader with a
+      // resume always takes this path. One retry, page 1 only, and only when the failed attempt came back inside
+      // SEARCH_503_RETRY_BUDGET_MS, so a slow failure cannot double the wait (owner's constraint: no slower page).
+      // A later page keeps the inline retry it already has; page 1 is the one that must not blank the feed.
+      if (res.status === 503 && page === 1 && !options.signal?.aborted && Date.now() - searchAttemptStartedAt <= SEARCH_503_RETRY_BUDGET_MS) {
+        log.warn("Server search answered 503 on page 1; one bounded retry", { ms: Date.now() - searchAttemptStartedAt });
+        res = await requestSearch();
+      }
       let json: any = null;
       let bodyUnreadable = false;
       if (res.ok) {

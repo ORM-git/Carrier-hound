@@ -8,7 +8,9 @@ import { getLiveJobs, getLiveJobById, LiveJob } from "../src/lib/jobs/service";
  *
  * Verifies:
  * 1. Retry Behavior Test:
- *    - Mocked fetch fails with 503 (degraded), then retry succeeds with 200, returning jobs.
+ *    - One 503 on page 1 retries and the page stays healthy; two consecutive 503s degrade. (Owner 11 Dec: the
+ *      old "one 503 means degraded" assertion pinned the defect - a single transient 503 blanked the feed - not the
+ *      contract, so it moved with the fix.)
  * 2. Expired Job Inactive Row Fixture Test:
  *    - Inactive database row fixture (is_active: false, status: "closed") returns with isExpired: true.
  *    - Guests receive only title, location, category, with NO apply URL, company masked, and salary masked.
@@ -29,63 +31,65 @@ console.log("===================================================================
 console.log(`Mode: ${isNegativeControl ? "NEGATIVE CONTROL (Must Fail)" : "NORMAL VERIFICATION"}`);
 
 async function runRetryBehaviorTest() {
-  console.log("\n[1/5] Testing Retry Behavior with Mocked 503 then 200...");
+  console.log("\n[1/5] Testing page-1 503 retry: one 503 stays healthy, two degrade...");
 
-  let fetchCallCount = 0;
   const originalFetch = global.fetch;
   const originalWindow = (global as any).window;
+  const okPage = {
+    status: 200,
+    ok: true,
+    json: async () => ({
+      jobs: [
+        {
+          id: "job-lead-1",
+          title: "Senior Fullstack Engineer",
+          company: "Acme Robotics",
+          location: "Remote, US",
+          category: "engineering",
+          remote: true,
+          date: "2h ago",
+          type: "Full-time",
+        },
+      ],
+      totalCount: 1,
+      hasNextPage: false,
+      nextCursor: null,
+    }),
+  };
+  const degradedPage = { status: 503, ok: false, json: async () => ({ degraded: true, jobs: [], totalCount: null }) };
 
   try {
     (global as any).window = { location: { search: "" } };
 
+    // Case A: one transient 503, then a good page. The page-1 retry must absorb it: rows on screen, healthy.
+    // Removing the retry from getLiveJobs makes this case fail, which is the point of asserting it.
+    let callsA = 0;
     // @ts-ignore
-    global.fetch = async (url: string) => {
-      fetchCallCount++;
-      if (fetchCallCount === 1) {
-        // First call fails with 503 degraded error
-        return {
-          status: 503,
-          ok: false,
-          json: async () => ({ degraded: true, jobs: [], totalCount: null }),
-        };
-      }
-      // Second call (retry) succeeds with active jobs
-      return {
-        status: 200,
-        ok: true,
-        json: async () => ({
-          jobs: [
-            {
-              id: "job-lead-1",
-              title: "Senior Fullstack Engineer",
-              company: "Acme Robotics",
-              location: "Remote, US",
-              category: "engineering",
-              remote: true,
-              date: "2h ago",
-              type: "Full-time",
-            },
-          ],
-          totalCount: 1,
-          hasNextPage: false,
-          nextCursor: null,
-        }),
-      };
+    global.fetch = async () => {
+      callsA++;
+      return callsA === 1 ? degradedPage : okPage;
     };
+    const recovered = await getLiveJobs({ search: "engineering" });
+    assert.strictEqual(recovered.isDegraded, false, "One 503 then a good page must stay healthy, not degraded");
+    assert.strictEqual(recovered.jobs.length, 1, "One 503 then a good page must render its rows");
+    assert.strictEqual(recovered.jobs[0].title, "Senior Fullstack Engineer", "Job title matches returned data");
+    assert.strictEqual(callsA, 2, "One 503 must cost exactly one retry (two fetches), no more");
 
-    // 1. Initial attempt fails
-    const initialResult = await getLiveJobs({ search: "engineering" });
-    assert.strictEqual(initialResult.isDegraded, true, "Initial fetch must return isDegraded: true on 503");
-    assert.strictEqual(initialResult.jobs.length, 0, "Initial failed fetch must return 0 jobs");
+    // Case B: two consecutive 503s. A genuine outage must still degrade, after exactly one retry - otherwise the
+    // retry would swallow it. Removing the retry makes this pass for the wrong reason (one call, still degraded),
+    // so the call count is asserted here too.
+    let callsB = 0;
+    // @ts-ignore
+    global.fetch = async () => {
+      callsB++;
+      return degradedPage;
+    };
+    const stillDown = await getLiveJobs({ search: "engineering" });
+    assert.strictEqual(stillDown.isDegraded, true, "Two consecutive 503s must end degraded");
+    assert.strictEqual(stillDown.jobs.length, 0, "Two consecutive 503s must not invent rows");
+    assert.strictEqual(callsB, 2, "Two consecutive 503s must make exactly two fetches (one retry, then degrade)");
 
-    // 2. Retry attempt succeeds
-    const retryResult = await getLiveJobs({ search: "engineering" });
-    assert.strictEqual(retryResult.isDegraded, false, "Retry fetch must return isDegraded: false on 200");
-    assert.strictEqual(retryResult.jobs.length, 1, "Retry fetch must successfully return live jobs");
-    assert.strictEqual(retryResult.jobs[0].title, "Senior Fullstack Engineer", "Job title matches returned data");
-    assert.strictEqual(fetchCallCount, 2, "Fetch must be invoked exactly twice (failure then success)");
-
-    console.log("  [PASS] Retry flow: 503 degraded state followed by successful retry rendering jobs");
+    console.log("  [PASS] One 503 retries to a healthy page; two consecutive 503s degrade after one retry");
   } finally {
     global.fetch = originalFetch;
     (global as any).window = originalWindow;

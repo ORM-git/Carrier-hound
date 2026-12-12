@@ -31,6 +31,88 @@ afterEach(() => {
 const searchCall = () => getLiveJobs({ baseUrl: "http://localhost", search: "engineer", pageSize: 25, page: 1 } as any);
 const recommendedCall = () => getLiveJobs({ baseUrl: "http://localhost", sortBy: "match", pageSize: 25, page: 1 } as any);
 
+// Owner 11 Dec: a signed-in reader with a resume always takes the search path, and it had no retry on page 1 - one
+// transient 503 blanked cards that were already on screen. The retry is bounded (page 1 only, and only for a quick
+// 503), so the assertion is on the result the page consumes, never on "the retry ran".
+describe("a single 503 on page 1 does not blank the feed", () => {
+  it("search: one 503 then a good page renders the rows and no block", async () => {
+    let n = 0;
+    globalThis.fetch = vi.fn(async () => {
+      n += 1;
+      return n === 1
+        ? jsonResponse({ degraded: true, jobs: [], totalCount: null }, 503)
+        : jsonResponse({ jobs: rows(25), totalCount: 25, hasNextPage: false, nextCursor: null }, 200);
+    }) as any;
+    const res = await searchCall();
+    expect(res.jobs).toHaveLength(25);
+    expect(res.isDegraded).toBe(false);
+    expect(res.error).toBeUndefined();
+  });
+
+  it("search: two 503s in a row end degraded, after exactly one retry", async () => {
+    let n = 0;
+    globalThis.fetch = vi.fn(async () => {
+      n += 1;
+      return jsonResponse({ degraded: true, jobs: [], totalCount: null }, 503);
+    }) as any;
+    const res = await searchCall();
+    expect(res.isDegraded).toBe(true);
+    expect(n).toBe(2);
+  });
+
+  // Owner 11 Dec, twice: no slower page. The 3s budget is the only thing enforcing that, so it is pinned here - an
+  // unconditional retry would double the worst case, and this case fails if the budget condition is deleted.
+  it("search: a 503 that took longer than the 3s budget is not retried - one fetch, degraded", async () => {
+    vi.useFakeTimers();
+    try {
+      let n = 0;
+      globalThis.fetch = vi.fn(async () => {
+        n += 1;
+        vi.advanceTimersByTime(3500); // the failed attempt itself took 3.5s
+        return jsonResponse({ degraded: true, jobs: [], totalCount: null }, 503);
+      }) as any;
+      const res = await searchCall();
+      expect(n).toBe(1);
+      expect(res.isDegraded).toBe(true);
+      expect(res.jobs).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("search: a 503 inside the budget does retry", async () => {
+    vi.useFakeTimers();
+    try {
+      let n = 0;
+      globalThis.fetch = vi.fn(async () => {
+        n += 1;
+        if (n === 1) {
+          vi.advanceTimersByTime(1200); // inside the budget
+          return jsonResponse({ degraded: true, jobs: [], totalCount: null }, 503);
+        }
+        return jsonResponse({ jobs: rows(25), totalCount: 25, hasNextPage: false, nextCursor: null }, 200);
+      }) as any;
+      const res = await searchCall();
+      expect(n).toBe(2);
+      expect(res.jobs).toHaveLength(25);
+      expect(res.isDegraded).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("search: a later page keeps the inline retry it already has - no page-1 retry there", async () => {
+    let n = 0;
+    globalThis.fetch = vi.fn(async () => {
+      n += 1;
+      return jsonResponse({ degraded: true, jobs: [], totalCount: null }, 503);
+    }) as any;
+    const res = await getLiveJobs({ baseUrl: "http://localhost", search: "engineer", pageSize: 25, page: 2 } as any);
+    expect(res.isDegraded).toBe(true);
+    expect(n).toBe(1);
+  });
+});
+
 describe("a response that carries rows renders its rows, degraded or not", () => {
   it("recommended: 200 + degraded + 25 rows renders the rows and no block", async () => {
     globalThis.fetch = vi.fn(async () =>
