@@ -1,0 +1,47 @@
+name: Category columns check (scratch, one run)
+
+# Answers one question with the repository's own service key: do jobs.category_source and jobs.category_model_version
+# exist yet? PostgREST validates the column list against the table, so a 200 with a row means they exist and a 42703
+# means they do not - the same check the AI writer will hit on its first write.
+#
+# Scratch: this file exists only on this branch and is deleted with it. No schedule.
+
+on:
+  push:
+    paths:
+      - '.github/workflows/category-columns-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Probe the columns with the service key
+        env:
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          set -u
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SERVICE_KEY:-}" ]; then
+            echo "::error::SUPABASE_URL or the service key secret is missing"
+            exit 2
+          fi
+          echo "URL: $SUPABASE_URL"
+          for COLS in category_source category_model_version category_source,category_model_version; do
+            echo "--- select=$COLS"
+            CODE=$(curl -s -o /tmp/body.json -w '%{http_code}' \
+              "$SUPABASE_URL/rest/v1/jobs?select=$COLS&limit=1" \
+              -H "apikey: $SERVICE_KEY" -H "Authorization: Bearer $SERVICE_KEY")
+            echo "HTTP $CODE"
+            cat /tmp/body.json
+            echo
+          done
+          echo "--- control: a column that does not exist"
+          CODE=$(curl -s -o /tmp/body.json -w '%{http_code}' \
+            "$SUPABASE_URL/rest/v1/jobs?select=definitely_not_a_column&limit=1" \
+            -H "apikey: $SERVICE_KEY" -H "Authorization: Bearer $SERVICE_KEY")
+          echo "HTTP $CODE"
+          cat /tmp/body.json
