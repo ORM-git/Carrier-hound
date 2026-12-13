@@ -498,14 +498,35 @@ describe("AuthCallbackPage completion-aware redirect (email + Google, every succ
       expect(errorState()).toBeFalsy();
     });
 
-    it("a thrown session read (no code) shows the error state at once, not a spinner", async () => {
+    it("a thrown session read (no code) goes back to /login at once, not to the error state", async () => {
+      // Owner report 13 Dec: an unexpected failure used to leave the reader on a full-page error with a "Back to
+      // sign in" link - the same destination, one click later. It now redirects there directly, with the retry copy
+      // this page already uses and the page they were trying to reach.
       mockGetSession.mockRejectedValueOnce(new Error("Load failed"));
       mountAt("/auth/callback");
       await settle();
-      expect(errorState()).toBeTruthy();
-      expect(mockReplace).not.toHaveBeenCalled();
+      expect(errorState()).toBeFalsy();
+      expect(mockReplace).toHaveBeenCalledTimes(1);
+      const dest = String(mockReplace.mock.calls[0][0]);
+      expect(dest.startsWith("/login?returnTo=%2Fjobs&error=")).toBe(true);
+      expect(decodeURIComponent(dest)).toContain("Could not complete sign-in. Please try again.");
       await advance(10_000);
-      expect(mockReplace).not.toHaveBeenCalled();
+      expect(mockReplace).toHaveBeenCalledTimes(1);
+    });
+
+    it("a provider error (stale OAuth state) goes back to /login with the returnTo kept", async () => {
+      // Owner report 13 Dec, Irfan Khan: two tabs, one callback consumed, the other came back with
+      // ?error=bad_oauth_state and the reader was left on a full-page error. The state error is recoverable by
+      // signing in again, so it returns to /login with the retry copy and the page they were heading for.
+      mountAt("/auth/callback?error=bad_oauth_state&error_description=OAuth%20state%20not%20found%20or%20expired&returnTo=%2Fprofile");
+      await settle();
+      expect(errorState()).toBeFalsy();
+      expect(mockReplace).toHaveBeenCalledTimes(1);
+      const dest = String(mockReplace.mock.calls[0][0]);
+      expect(dest.startsWith("/login?returnTo=%2Fprofile&error=")).toBe(true);
+      expect(decodeURIComponent(dest)).toContain("Could not complete sign-in. Please try again.");
+      await advance(10_000);
+      expect(mockReplace).toHaveBeenCalledTimes(1);
     });
 
     it("a late answer after the deadline never causes a second navigation", async () => {
