@@ -61,6 +61,7 @@ import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
+import { orderPageRows } from "@/lib/jobs/pageOrder";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -879,35 +880,17 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         });
         return withRaw.map((entry) => entry.row);
       }
-      const raw = new Map<string, number | null>();
-      // Provenance when the ladder ran; otherwise a row outside the strict pool was admitted deliberately (a
-      // continuation refill, a tail page) and is treated as relaxed: kept, and printed without a number.
-      const tierOf = (row: any) => tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1);
-      // Bounded: only the rows that can reach this page are scored. Scoring every composed row would be a second full
-      // scoring pass on the request's hot path.
-      const needed = to + 1 + pageSize;
-      for (let i = 0; i < rows.length && i < needed; i++) {
-        raw.set(rows[i].id, sharedRawScore(rows[i], displayAnswersFor(rows[i]), isPro, scoredAt));
-      }
-      // No row is dropped here at all, for any reason tied to its score (owner, 13 Dec). Every row keeps its place in
-      // the list; the score only decides where in its tier it sits, and a zero-scoring row prints 0 and sorts last.
-      // The reasons that may still move a row out live upstream, in the relevance gate, which is personalisation and
-      // not a score rule.
-      const kept = rows;
-      // His rule first (exact before broader), then the printed score inside each tier.
-      const byTierThenScore = (a: any, b: any) => {
-        const ta = tierOf(a);
-        const tb = tierOf(b);
-        if (ta !== tb) return ta - tb;
-        const sa = raw.get(a.id) ?? -1;
-        const sb = raw.get(b.id) ?? -1;
-        if (sa !== sb) return sb - sa;
-        const ap = a.posted_at ?? "";
-        const bp = b.posted_at ?? "";
-        if (ap !== bp) return ap < bp ? 1 : -1;
-        return String(b.id).localeCompare(String(a.id));
-      };
-      return kept.slice().sort(byTierThenScore);
+      // One ordering rule, extracted to src/lib/jobs/pageOrder.ts so it can be tested on its own: tier first, then the
+      // number the row prints, then recency. No row is dropped here for its score (owner, 13 Dec) - a row that scores
+      // exactly 0 stays on the page, prints 0, and sorts last inside its tier.
+      return orderPageRows(rows, {
+        rawScoreOf: (row) => sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt),
+        // Provenance when the ladder ran; otherwise a row outside the strict pool was admitted deliberately (a
+        // continuation refill, a tail page) and is the broader tier.
+        tierOf: (row) => tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1),
+        pageTo: to,
+        pageSize,
+      }).map((entry) => entry.row);
     };
 
     const from = (page - 1) * pageSize;
