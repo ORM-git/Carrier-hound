@@ -1017,12 +1017,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       let query = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) query = query.eq("is_active", true);
       if (withCategory && cheapCategoryValues.length > 0) query = query.in("category", cheapCategoryValues);
-      // B (owner, 13 Dec): the last resort was the only read in this route that ignored the reader's eligibility in
-      // SQL, and its rows were then removed in memory by applyEligibilityFilter - a read guaranteed to be wasted for
-      // a reader whose newest rows are foreign, which is how a timed-out request answered 200 with no cards. Same
-      // predicate the strict pool uses, so a degraded page carries rows the reader can actually take. This changes
-      // which rows a DEGRADED request returns and nothing else: a healthy request never reaches this function.
-      if (isEligibilityActive && eligibilityCodes.length > 0) query = query.or(eligibilityOrFilter(eligibilityCodes, eligibilityNames));
+      // NOT the eligibility predicate. It was added here on 13 Dec to stop a degraded page being emptied by the
+      // in-memory filter, and it made the cheapest read in the route a scan: eligibilityOrFilter is a set of
+      // leading-wildcard ILIKE clauses that no btree index can serve, so a timed-out Pro request paid a second
+      // multi-second query on top of the first. Measured on 41e8b59a: Pro p50 8681ms, 7 of 8 concurrent at the
+      // deadline, guest unchanged at 860ms. The empty page is answered honestly by the 503 at the response assembly
+      // instead; this read stays the indexed newest-rows query it was.
       // The window the reader asked for, plus one probe row. This used to be `.limit(pageSize)` from the start of
       // the table, and the page assembly then sliced `from..to + 1` out of those rows: every degraded request past
       // the first page sliced an empty range and answered 200 with no jobs and `hasNextPage: false` while the
