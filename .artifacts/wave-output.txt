@@ -1,0 +1,36 @@
+active rows: 681528, category=other: 214804 (31.52%)
+MODE: dry run (nothing is written; pass --apply to write)
+audit CSV: wave-other-dry.csv
+category_rewrite_runs: c982fecf-4e00-4798-8102-54195f29430a
+
+last id processed: fffff588-8ab6-4703-a177-f9aed10b01b6 (pass --start-after fffff588-8ab6-4703-a177-f9aed10b01b6 to continue in the next wave)
+scanned 214805 rows with category=other: 7733 would move (3.60%), 207072 keep their category
+  -> healthcare: 3605
+  -> finance: 2072
+  -> qa-testing: 1379
+  -> hr: 267
+  -> program-management: 176
+  -> sales: 124
+  -> retail: 60
+  -> hospitality: 17
+  -> construction-trades: 17
+  -> devops: 16
+
+first rows (title -> category):
+  Caring People Wanted: Behavior Technician in Queens, NY  ->  healthcare
+  Manager, FP&A CXM  ->  finance
+  Credit Analyst / Parabroker (Remote - AU)  ->  finance
+  Tax Analyst  ->  finance
+  School Leaver Apprenticeship 2027 - ATT Business & Private Client Tax  ->  finance
+  Behavior Technician (BT)  ->  healthcare
+  Développeur Systèmes de Communications Sans Fil  (SDR / Protocoles / Embarqué)  ->  sales
+  In Home ABA Behavior Technician in Mount Vernon, NY  ->  healthcare
+  Behavior Technician in Warwick, NY: Paid Training, No Experience Needed  ->  healthcare
+  Students Welcome: Part Time Behavior Technician in Baldwin, NY  ->  healthcare
+  Quality Technician  ->  qa-testing
+  Quality Inspector  ->  qa-testing
+  Make Your Workday Count: Behavior Technician in New Hartford, CT  ->  healthcare
+  Students Welcome: Part Time Behavior Technician in Baldwin, NY  ->  healthcare
+  Quality Control Officer  ->  qa-testing
+
+projected if applied to all of it: category=other ~207071 (30.38%)
