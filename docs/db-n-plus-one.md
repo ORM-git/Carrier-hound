@@ -25,6 +25,7 @@ flagged cron follow-up below.
 | `src/lib/billing/pendingMandate.ts` | `for (const invoice of paid)` | Bounded: the paid invoices of one Razorpay subscription (at most its total_count, 52 for weekly; normally one) when a stale pending mandate turns out to be paid. Each payment must go through the idempotent per-payment `fulfil_subscription_renewal` RPC; rare reconcile path, not a hot path. |
 | `src/lib/companies/logoQueue.ts` | `for (let i = 0; i < unique.length; i += BATCH)` | Bounded batching, not per-record: the loop walks the id list in slices of 500 and makes ONE `enqueue_company_logos` RPC per slice (a set-based call), so N ids cost ceil(N/500) round trips. Callers pass one ingest run's company ids; fail-open and stops on the first error. |
 
+| `src/app/api/admin/mfa/recover/route.ts` | `for (const f of factors)` | Bounded: a verified admin's own TOTP factors (normally one, two while a stale factor is being replaced). Each delete is a Supabase Auth admin call, not a table read, and they are sequential on purpose so a partial failure leaves a known number removed rather than a race. |
 <!-- guard-entries: file | loop-header-text, parsed by nPlusOneGuard.test.ts -->
 ```guard
 pattern: src/lib/account/deleteHandler.ts | for (const sub of subs)
@@ -38,4 +39,5 @@ pattern: src/lib/events/failedEvents.ts | for (const event of events)
 pattern: src/lib/billing/pendingMandate.ts | for (const invoice of paid)
 pattern: src/lib/companies/logoQueue.ts | for (let i = 0; i < unique.length; i += BATCH)
 pattern: src/app/api/admin/promo-codes/route.ts | for (let i = 0; i < MAX_TRIES; i++)
+pattern: src/app/api/admin/mfa/recover/route.ts | for (const f of factors)
 ```
