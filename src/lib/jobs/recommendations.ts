@@ -1067,7 +1067,13 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
    * It is scored, not exempted: an exempted row would carry a matchScore that means nothing and the card would
    * describe a match that was never computed.
    */
-  options?: { roleExceptions?: string[]; keepCategories?: readonly string[] }
+  options?: {
+    roleExceptions?: string[];
+    /** Categories a relaxed row must be in. A row outside them is not admitted at all. */
+    keepCategories?: readonly string[];
+    /** A salary floor a relaxed row must clear, with disclosed data. Undisclosed is not a pass. */
+    keepSalaryFloor?: { annual: number; currency?: string | null };
+  }
 ): (T & { _matchScore?: number; matchScore?: number })[] {
   if (!Array.isArray(jobs) || jobs.length === 0) {
     return [];
@@ -1187,7 +1193,13 @@ export function rankContinuation<T extends JobScoringCandidate = JobScoringCandi
   now: number = Date.now(),
   /** Same saved-role exceptions rankJobsByRecommendation takes; forwarded so a relaxed tier does not zero a row a
    * saved role admitted past the Level filter. */
-  options?: { roleExceptions?: string[]; keepCategories?: readonly string[] }
+  options?: {
+    roleExceptions?: string[];
+    /** Categories a relaxed row must be in. A row outside them is not admitted at all. */
+    keepCategories?: readonly string[];
+    /** A salary floor a relaxed row must clear, with disclosed data. Undisclosed is not a pass. */
+    keepSalaryFloor?: { annual: number; currency?: string | null };
+  }
 ): (T & { _matchScore?: number; matchScore?: number })[] {
   if (!answers || jobs.length === 0) return jobs.length ? [...jobs] : [];
   const relaxed: OnboardingAnswers = {
@@ -1207,7 +1219,21 @@ export function rankContinuation<T extends JobScoringCandidate = JobScoringCandi
   // reader picked is not admitted at all - not scored, not shown, not blanked. Scoring against `roles: []` and
   // `categories: []` is what let those rows through: the number was a percentage of a question the reader never asked.
   const keep = options?.keepCategories;
-  if (!keep || keep.length === 0) return kept;
-  const allowed = new Set(keep.map((c) => String(c).toLowerCase().trim()));
-  return kept.filter((job: any) => allowed.has(String(job?.category ?? "").toLowerCase().trim()));
+  const floor = options?.keepSalaryFloor;
+  if ((!keep || keep.length === 0) && !floor) return kept;
+  const allowed = new Set((keep ?? []).map((c) => String(c).toLowerCase().trim()));
+  return kept.filter((job: any) => {
+    if (allowed.size > 0 && !allowed.has(String(job?.category ?? "").toLowerCase().trim())) return false;
+    if (floor && floor.annual > 0) {
+      // Same rule the scorer applies to the strict pool: a row with no comparable salary cannot clear a floor, and
+      // "not disclosed" is not a 250k job. Only same-currency rows are compared; a different currency is left to the
+      // strict path rather than guessed at.
+      const max = Number(job?.salary_max ?? job?.max_amount ?? NaN);
+      const rowCurrency = String(job?.salary_currency ?? job?.currency ?? "").toUpperCase();
+      const want = String(floor.currency ?? "").toUpperCase();
+      if (!Number.isFinite(max) || (want && rowCurrency && rowCurrency !== want)) return false;
+      if (max < floor.annual) return false;
+    }
+    return true;
+  });
 }

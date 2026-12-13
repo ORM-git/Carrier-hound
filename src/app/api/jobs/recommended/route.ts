@@ -1120,6 +1120,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             // picked. Owner, 13 Dec: a Design & UX search returned engineering jobs at 79 percent because the relaxed
             // scorer strips roles and categories and then keeps anything above zero.
             ...(explicitCategory && categoryResolution.kind === "resolved" ? { keepCategories: categoryResolution.values } : {}),
+            ...(Number(strictFilters.salaryMin) > 0 ? { keepSalaryFloor: { annual: Number(strictFilters.salaryMin) } } : {}),
           })
         : isPersonalized || hasResume
         ? rankJobsByRecommendation(candidateJobs, tierAnswers, scoredAt, {

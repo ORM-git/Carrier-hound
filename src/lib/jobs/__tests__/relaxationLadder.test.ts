@@ -91,3 +91,27 @@ describe("a relaxed tier never admits a row outside the reader's category", () =
     expect(withKeep.map((j: any) => j.id)).toEqual(["d"]);
   });
 });
+
+describe("a relaxed tier never admits a row that fails a requirement the reader set", () => {
+  const now = Date.parse("2026-12-13T00:00:00Z");
+  const answers: any = { roles: ["Product Designer"], categories: ["design"], experienceLevel: "mid", locations: ["India"], country: "India", countryCode: "IN" };
+  const base = { location: "Bengaluru, India", job_type: "full-time", posted_at: new Date(now - 3600e3).toISOString() };
+  const rows = [
+    { id: "rich", category: "design", salary_max: 300000, salary_currency: "USD", ...base },
+    { id: "poor", category: "design", salary_max: 120000, salary_currency: "USD", ...base },
+    { id: "undisclosed", category: "design", ...base },
+  ];
+
+  it("keeps only rows that clear a disclosed salary floor - 'not disclosed' is not a pass", async () => {
+    const { rankContinuation } = await import("../recommendations");
+    const kept = rankContinuation(rows as any, answers, now, { keepSalaryFloor: { annual: 250000, currency: "USD" } });
+    expect(kept.map((j: any) => j.id)).toEqual(["rich"]);
+  });
+
+  it("holds the category and the floor together", async () => {
+    const { rankContinuation } = await import("../recommendations");
+    const mixed = [...rows, { id: "eng", category: "engineering", salary_max: 400000, salary_currency: "USD", ...base }];
+    const kept = rankContinuation(mixed as any, answers, now, { keepCategories: ["design"], keepSalaryFloor: { annual: 250000, currency: "USD" } });
+    expect(kept.map((j: any) => j.id)).toEqual(["rich"]);
+  });
+});
