@@ -45015,5 +45015,12 @@
     "type": "bamboohr",
     "target": "meniga",
     "enabled": true
+  },
+  {
+    "id": "breezy-ignite-hr-solutions-and-our-clients",
+    "name": "Ignite HR Solutions and our Clients",
+    "type": "breezy",
+    "target": "ignite-hr-solutions",
+    "enabled": true
   }
 ]
