@@ -127,8 +127,31 @@ describe("golden: flag-off output equals current main", () => {
       : v && typeof v === "object"
         ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "hasNextPage" && k !== "nextCursor").map(([k, x]) => [k, withoutPaging(x)]))
         : v;
+    // matchBreakdown is newer than this golden (owner, 13 Dec: the card's label is derived from the role part, so an
+    // exact row carries the parts of its printed score). It is stripped from both sides and asserted on its own
+    // below, the same way the paging contract is - the golden still pins every other field, matchScore included.
+    const withoutParts = (v: any): any =>
+      Array.isArray(v) ? v.map(withoutParts)
+      : v && typeof v === "object"
+        ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "matchBreakdown").map(([k, x]) => [k, withoutParts(x)]))
+        : v;
     const g = JSON.parse(readFileSync(join(__dirname, "fixtures", "recommended-flag-off.golden.json"), "utf8"));
-    expect(JSON.stringify(withoutPaging(out), null, 1)).toBe(JSON.stringify(withoutPaging(g), null, 1));
+    expect(JSON.stringify(withoutParts(withoutPaging(out)), null, 1)).toBe(JSON.stringify(withoutParts(withoutPaging(g)), null, 1));
+    // The parts, on their own contract: exactly five, each a whole percentage, present only where a number is printed.
+    for (const [name] of GOLDEN_CASES) {
+      for (const row of ((out[name] as any).jobs ?? []) as any[]) {
+        if (typeof row.matchScore === "number") {
+          expect(Object.keys(row.matchBreakdown ?? {}).sort(), name).toEqual(["jobType", "level", "location", "recency", "role"]);
+          for (const v of Object.values(row.matchBreakdown ?? {})) {
+            expect(Number.isInteger(v), name).toBe(true);
+            expect(v as number, name).toBeGreaterThanOrEqual(0);
+            expect(v as number, name).toBeLessThanOrEqual(100);
+          }
+        } else {
+          expect(row.matchBreakdown, name).toBeUndefined();
+        }
+      }
+    }
     for (const [name] of GOLDEN_CASES) expect(typeof (out[name] as any).hasNextPage, name).toBe("boolean");
     expect(state.redisCalls).toEqual([]);
   });

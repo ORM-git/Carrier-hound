@@ -134,3 +134,18 @@ export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | nu
     jobType: breakdownPct(b.jobTypeScore, BREAKDOWN_MAX.jobType), recency: breakdownPct(b.recencyScore, BREAKDOWN_MAX.recency),
   };
 }
+
+/**
+ * Which answers the recommended feed prints with: the display answers when they exist, else the raw onboarding
+ * answers when the request is personalized or the profile carries resume signals. Named because it is a decision,
+ * not a coincidence of an inline `||`: search and the Pro detail route never fall back this way, and a test that
+ * pinned the old inline expression failed on a refactor while passing on a deletion.
+ */
+export function displayAnswersForFeed<T>(
+  displayAnswers: T | null | undefined,
+  answers: T | null | undefined,
+  personalized: boolean,
+  hasResumeSignals: boolean,
+): T | null {
+  return (displayAnswers || ((personalized || hasResumeSignals) ? answers : null)) as T | null;
+}

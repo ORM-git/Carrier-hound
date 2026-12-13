@@ -8,6 +8,7 @@ import { clampMatchScore, displayMatchScore, remapMatchScore, scoreInputRevision
 import { reconcileFeedWithDetail, scoreRevisionCheck } from "@/lib/matcher/scoreCache";
 import { getFlagDefinition } from "@/lib/flags/flags";
 import { getMatchThresholdLabel, panelOverallScore } from "@/components/dashboard/WhyMatchPanel";
+import { displayAnswersForFeed } from "@/lib/jobs/displayScore";
 import { MATCH_TIER_CARD_LABEL, MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 
 const src = (p: string) => readFileSync(p, "utf8");
@@ -212,8 +213,17 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
     expect(getFlagDefinition("NEXT_PUBLIC_PANEL_SERVER_SCORE_ENABLED")).toMatchObject({ defaultEnabled: false, rule: "strict_true", scope: "public-build" });
   });
 
-  it("KEPT (owner): /api/jobs/recommended falls back to raw onboarding answers when displayAnswers is null; search and Pro detail do not", () => {
-    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt)");
-    expect(src("src/app/api/jobs/pro/route.ts")).not.toContain("displayAnswers ||");
+  // Behaviour, not source text. This used to grep the route for the literal inline expression, so a refactor of that
+  // line failed the test while deleting the fallback entirely would still pass. The decision now has a name
+  // (displayAnswersForFeed) and is asserted where it lives.
+  it("KEPT (owner): the recommended feed falls back to raw onboarding answers when displayAnswers is null; search and Pro detail do not", () => {
+    const answers = { roles: ["designer"] } as unknown as Parameters<typeof displayAnswersForFeed>[1];
+    const display = { roles: ["engineer"] } as unknown as Parameters<typeof displayAnswersForFeed>[0];
+    expect(displayAnswersForFeed(null, answers, true, false)).toBe(answers);   // personalized
+    expect(displayAnswersForFeed(null, answers, false, true)).toBe(answers);   // resume signals
+    expect(displayAnswersForFeed(null, answers, false, false)).toBeNull();     // neither: no display score
+    expect(displayAnswersForFeed(display, answers, true, true)).toBe(display); // display answers win
+    // The Pro detail route has no such fallback: it prints with the display answers only.
+    expect(src("src/app/api/jobs/pro/route.ts")).not.toContain("displayAnswersForFeed");
   });
 });

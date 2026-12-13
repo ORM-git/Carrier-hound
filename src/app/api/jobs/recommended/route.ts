@@ -12,11 +12,10 @@ import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceEx
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
-import { loadDisplayScoreAnswers, sharedDisplayScore, sharedDisplayScoreWithBreakdown, sharedRawScore } from "@/lib/jobs/displayScore";
+import { displayAnswersForFeed, loadDisplayScoreAnswers, sharedDisplayScore, sharedDisplayScoreWithBreakdown, sharedRawScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
-import type { ProAccessStatus } from "@/lib/billing/types";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
 import {
@@ -1716,7 +1715,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           // role part and not from the total (owner, 13 Dec: 73% GOOD MATCH on a card whose own Role read 0%).
           ...(() => {
             if ((tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) > 0) return { matchScore: null };
-            const scored = sharedDisplayScoreWithBreakdown(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt);
+            const scored = sharedDisplayScoreWithBreakdown(row, displayAnswersForFeed(displayAnswers, answers, isPersonalized, hasResumeSignals(answers.resumeProfile)), isPro, scoredAt);
             return { matchScore: scored.score, matchBreakdown: scored.breakdown };
           })(),
           scoreRevision: scoreInputRevision(row, true, scoredAt),
@@ -1754,7 +1753,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
         ...(() => {
           if (!(isPro || isSignedIn) || (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) !== 0) return { matchScore: null };
-          const scored = sharedDisplayScoreWithBreakdown(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt);
+          const scored = sharedDisplayScoreWithBreakdown(row, displayAnswersForFeed(displayAnswers, answers, isPersonalized, hasResumeSignals(answers.resumeProfile)), isPro, scoredAt);
           return { matchScore: scored.score, matchBreakdown: scored.breakdown };
         })(),
         scoreRevision: scoreInputRevision(row, false, scoredAt),
