@@ -3358,9 +3358,11 @@ function JobsPageInner() {
                         </button>
                       )}
                     </div>
-                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 ? (
-                      <p className="text-xs text-[#475569]">No filters applied. Showing all listings in this tab.</p>
-                    ) : (
+                    {/* Owner, 13 Dec: with nothing applied the panel renders nothing. It used to print
+                        "No filters applied. Showing all listings in this tab.", which is a claim about the reader's
+                        filters - false beside a list narrowed by entitlement (the Pro-only hidden view) and false for
+                        a reader whose only filters are saved ones. Rows when there are filters, silence when there are none. */}
+                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 ? null : (
                       <dl className="space-y-1.5 text-xs">
                         {currentFilterRows.map((row) => (
                           <div key={row.label} className="flex items-start justify-between gap-3">
