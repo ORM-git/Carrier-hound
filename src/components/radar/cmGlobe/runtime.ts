@@ -480,7 +480,24 @@ const countUp = (el, to, pre = '', suf = '') => {
 const fillSheet = (animate) => {
   const c = C[sel]; if (!c) return;
   const open = c.to;
-  $('#shCity').textContent = c.name; $('#shRegion').textContent = c.region || '';
+  // The city in the drawer header opens the feed filtered to it. /jobs reads ?city= today (page.tsx:560
+  // aliases it to location and sets selectedLocation), so this lands on a filtered feed rather than a
+  // generic one - no dependency on the saved-city work in #1873, which is a preferences field, not a URL.
+  const cityH = $('#shCity');
+  if (cityH) {
+    const href = `/jobs?city=${encodeURIComponent(c.name)}`;
+    let cityLink = cityH.querySelector('a');
+    if (!cityLink) {
+      cityLink = document.createElement('a');
+      cityLink.className = 'citylink';
+      cityH.textContent = '';
+      cityH.appendChild(cityLink);
+    }
+    cityLink.textContent = c.name;
+    cityLink.href = href;
+    cityLink.setAttribute('aria-label', `Open jobs in ${c.name}`);
+  }
+  $('#shRegion').textContent = c.region || '';
   // Two numbers we can back: open roles and verified employers' roles. The design's "new this
   // week" and "remote %" and its 12-week trend were generated, so they are not shown.
   if (animate) countUp($('#stOpen'), open); else $('#stOpen').textContent = fmt(open);

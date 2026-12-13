@@ -336,6 +336,9 @@ describe("the ported globe builds and draws real cities", () => {
     const link = container.querySelector("#jobs li.job a.joblink") as HTMLAnchorElement | null;
     expect(link?.getAttribute("href")).toBe("/job-detail?id=job-0");
     expect(link?.getAttribute("href")).not.toContain("amazon");
+    // 6. the city in the drawer header opens the feed filtered to it, on the param /jobs reads today
+    const cityLink = container.querySelector("#shCity a.citylink") as HTMLAnchorElement | null;
+    expect(cityLink?.getAttribute("href")).toBe("/jobs?city=San%20Francisco");
   }, 30000);
 
   it("draws every city the board returns, not only the design's original list", async () => {
