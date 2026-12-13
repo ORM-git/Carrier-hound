@@ -21,10 +21,27 @@ import { expandCategoryFilter, resolveCategorySlug } from "@/lib/taxonomy";
 export const CATEGORY_TITLE_FALLBACK_ENABLED = false;
 
 export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
-  education: ["education", "teacher", "teaching"],
+  // 13 Dec: bare "education" came out. It reached Patient Education Consultant, Designer II/III - Education and
+  // Strategic Account Executive (Higher Education); the occupation phrases below reach more real teaching rows than
+  // the bare word did (1,256 OR-only rows -> 1,522).
+  education: ["teacher", "teaching", "special education", "educator", "instructor", "lecturer", "professor", "tutor",
+    "curriculum", "teaching assistant", "paraprofessional", "school principal", "education program",
+    // The bare word was standing in for two occupations, teaching and advising. Only teaching was measured first, so
+    // the advising side - Education Counsellor, Admissions Counselor, Academic Advisor, School Administrator - went
+    // missing on the live chip. One must-stay case per occupation now, not one per word.
+    "education counsellor", "education counselor", "admissions counselor", "admissions counsellor", "academic advisor",
+    "school administrator"],
   logistics: ["logistics", "warehouse", "supply chain"],
   "construction-trades": ["construction", "electrician", "plumber"],
-  hospitality: ["hospitality", "hotel", "restaurant"],
+  // 13 Dec: the three sector words came out and the occupations went in. "Hospitality", "hotel" and "restaurant"
+  // reached Staff Product Manager, Hotel and Sales Manager, Hospitality Tech; the occupations below keep Restaurant
+  // Shift Supervisor and Restaurant Assistant Manager, which a shorter list lost (927 OR-only rows -> 1,667).
+  hospitality: ["hotel manager", "restaurant manager", "restaurant supervisor", "restaurant team member", "front desk",
+    "restaurant shift supervisor", "restaurant assistant manager",
+    "housekeeping", "housekeeper", "concierge", "chef", "cook", "line cook", "pastry", "barista", "bartender",
+    "barback", "server", "waiter", "waitress", "hostess", "busser", "dishwasher", "banquet", "food service",
+    // the front-of-house half the sector words were also covering
+    "guest services"],
   retail: ["retail", "cashier", "store manager"],
   // Owner, 11 Dec: six live chips had no branch in any of the four filter chains, so they fell to the accidental
   // else - a raw `category.ilike.%slug%,title.ilike.%slug%` substring with no term list and no word boundary. That
@@ -32,11 +49,17 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   // category value is kept exactly, the same shape as the five bridged slugs above.
   // Measured before this (11 Dec): product 52.4% of its matches wrong, hr 25.5%, design 5.3%, sales 5.1%,
   // finance 5.0%, marketing 2.7%.
-  marketing: ["marketing", "seo", "demand generation", "social media", "brand manager", "content marketing", "growth marketing", "email marketing"],
+  // 13 Dec: "gtm", "go to market", "social media" and "growth engineer" came out - GTM is a sales and recruiting
+  // word in practice, "social media" alone is a designer's word, and a growth engineer is an engineer. The occupation
+  // phrases replace them (2,754 OR-only rows -> 1,263).
+  marketing: ["marketing", "seo", "demand generation", "brand manager", "content marketing", "growth marketing",
+    "email marketing", "social media manager", "growth marketer"],
   sales: ["sales", "account executive", "business development", "sales representative", "sales manager", "inside sales", "account manager", "bdr", "sdr"],
   finance: ["finance", "financial", "accountant", "accounting", "controller", "treasury", "fp&a", "financial analyst", "bookkeeper"],
   // Phrases only: a bare "product" is what turned "production" into a product job.
-  product: ["product manager", "product owner", "product management", "product lead", "product analyst", "product designer", "head of product", "product operations", "product marketing", "director of product", "vp product"],
+  // 13 Dec: "product designer" and "product marketing" came out - a product designer is design and a product
+  // marketing manager is marketing, and both chips carry those terms already (5,781 OR-only rows -> 3,028).
+  product: ["product manager", "product owner", "product management", "product lead", "product analyst", "head of product", "product operations", "director of product", "vp product"],
   design: ["designer", "design", "ux", "ui", "graphic design", "product design", "visual design", "interaction design", "design lead", "design system"],
   hr: ["human resources", "human resource", "recruiter", "recruiting", "recruitment", "talent acquisition", "people operations", "people ops", "people partner", "head of people", "talent partner", "hr", "hrbp", "hr manager", "hr generalist", "payroll", "compensation", "employee relations", "learning and development", "hris"],
   // Owner, 11 Dec: mobile-dev was the last live chip with no branch anywhere, so it fell to the same raw
@@ -92,8 +115,10 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   warehouse: ["warehouse", "fulfilment", "fulfillment", "distribution center"],
   transportation: ["transportation", "freight", "fleet", "dispatch"],
   driving: ["driver", "driving", "cdl"],
-  "product-marketing": ["product marketing", "go to market", "gtm"],
-  growth: ["growth marketing", "growth manager", "growth engineer", "demand generation"],
+  // "go to market" and "gtm" came out with the marketing chip's: they are sales and recruiting words in practice.
+  "product-marketing": ["product marketing"],
+  // "growth engineer" came out: it is an engineering role, not a marketing one.
+  growth: ["growth marketing", "growth manager", "demand generation"],
   "growth-marketing": ["growth marketing", "demand generation", "performance marketing"],
   seo: ["seo", "search engine optimization", "content marketing"],
   "content-marketing": ["content marketing", "content strategist", "copywriter"],
