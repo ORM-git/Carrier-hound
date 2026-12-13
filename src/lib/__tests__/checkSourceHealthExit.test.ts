@@ -118,7 +118,10 @@ describe("scripts/check-source-health.ts exit codes", () => {
         ...wholeCycle("ok-old", 6),
       ];
       // The radar is current against the newest completed ingest, so the radar rule has nothing to say.
-      radarDataAsOf = hoursAgo(1);
+      // Derived from the same instant as the newest row rather than from a second `hoursAgo` call: two calls a
+      // millisecond apart made the payload look ahead of the data, which read as "insufficient" on a slow runner and
+      // as "ok" on a fast one. A fixed 30-minute gap removes the ordering question from the test.
+      radarDataAsOf = new Date(Date.parse(hoursAgo(1)) - 30 * 60 * 1000).toISOString();
       requestedPaths = [];
       const r = await runCli();
 
