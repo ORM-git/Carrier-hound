@@ -99,7 +99,9 @@ export async function getScraperHealth(admin: any, now = Date.now()) {
     started_at: r.started_at, finished_at: r.finished_at, status: r.status, per_source_counts: r.per_source_counts,
   }));
   const health = evaluateSourceHealth(snapshots, { maxFailuresInWindow: 3, staleAfterHours: 30 }, new Date(now).toISOString());
-  const latest = runs[0] || null;
+  // The newest row may be the run in flight (status "running", finished_at null). Per-source display wants the newest
+  // row that actually finished, or the admin page shows an empty source list for the length of every run.
+  const latest = runs.find((r) => r && r.finished_at) || null;
   const perSource = latest && latest.per_source_counts && typeof latest.per_source_counts === "object" ? latest.per_source_counts : {};
   return {
     health,

@@ -20,6 +20,16 @@ export interface IngestRunCoverage {
   /** How often one board is revisited once a cycle takes this long. The freshness number, stated in the
    *  record rather than left for a reader to derive. */
   board_freshness_hours_estimate?: number | null;
+  /** Set on the row a run writes when it STARTS (status "running", finished_at null). Such a row is not evidence
+   *  that a shard reported and must never be counted as one; it is skipped by every evaluator below. */
+  in_flight?: boolean;
+}
+
+/** A row a run wrote when it started and has not finished: not a completed shard, not a failed one. */
+export function isInFlightRun(run: IngestRunSnapshot): boolean {
+  if (!run) return false;
+  if (run.status === "running") return true;
+  return Boolean(extractRunCoverage(run)?.in_flight);
 }
 
 /** Sanitize a declared shard set: whole numbers >= 0, deduplicated, ascending. */
@@ -379,6 +389,9 @@ export function evaluateSourceHealth(
   const cyclesMap = new Map<string, CycleInfo>();
 
   runs.forEach((run, idx) => {
+    // A start row (status "running", finished_at null) is the run in progress, not a shard that reported. Counting it
+    // as a failed shard would alert on every run; counting it as a completed one would claim work that has not happened.
+    if (isInFlightRun(run)) return;
     const finishStamp = Date.parse(String(run?.finished_at || run?.started_at || ""));
     const startStamp = Date.parse(String(run?.started_at || run?.finished_at || ""));
     const stamp = Number.isFinite(finishStamp) ? finishStamp : startStamp;
@@ -439,6 +452,15 @@ export function evaluateSourceHealth(
   const sortedCycles = Array.from(cyclesMap.values()).sort(
     (a, b) => b.latestFinishedAt - a.latestFinishedAt
   );
+
+  if (sortedCycles.length === 0) {
+    // Every row in the window is a run still in flight (status "running", finished_at null): nothing has reported yet.
+    // Without this, the evaluation below dereferences an absent cycle.
+    return {
+      status: "in_progress",
+      reason: "No completed ingest run in the window; the newest run is still in flight.",
+    };
+  }
 
   const deadlineMinutes = policy.cycleDeadlineMinutes ?? 90;
   const evaluatedCycles = sortedCycles.map((c) => evaluateCycleHealth(c, now, deadlineMinutes));
@@ -666,6 +688,7 @@ export function evaluateSourceFreshness(
   const noteAmbiguous = (s: string, at: number) => newestAmbiguous.set(s, Math.max(newestAmbiguous.get(s) ?? -Infinity, at));
 
   for (const run of Array.isArray(runs) ? runs : []) {
+    if (isInFlightRun(run)) continue;
     const parsed = Date.parse(run?.finished_at || run?.started_at || "");
     const at = Number.isFinite(parsed) ? parsed : Infinity;
     const entries = perSourceEntries(run);
