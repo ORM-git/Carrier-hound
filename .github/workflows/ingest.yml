@@ -161,20 +161,28 @@ jobs:
             exit 0
           fi
           SINCE=$(date -u -d "${RECENT_MINUTES} minutes ago" +%Y-%m-%dT%H:%M:%SZ)
-          IDS=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=20&created=>=${SINCE}" \
-            --jq ".workflow_runs[] | select(.id != ${RUN_ID}) | select(.status != \"completed\" or .conclusion == \"success\") | .id")
-          SKIP=false
-          for id in $IDS; do
-            # A run whose own guard skipped the ingest jobs is green but did no work: it does not count.
-            N=$(gh api "repos/${REPO}/actions/runs/${id}/jobs?per_page=30" \
-              --jq '[.jobs[] | select(.name | startswith("Ingest Jobs")) | select(.status != "completed" or .conclusion == "success")] | length')
-            if [ "${N}" -gt 0 ]; then
-              echo "Run ${id} has ${N} ingest job(s) running or succeeded within ${RECENT_MINUTES} min: skipping this fire."
-              SKIP=true
-              break
-            fi
-          done
-          echo "skip=${SKIP}" >> "$GITHUB_OUTPUT"
+          # The decision itself lives in scripts/lib/ingest-overlap-guard.jq, and the suite drives that program over
+          # the same cases as the TypeScript function, so the thing this step runs is the thing that is tested. This
+          # step only gathers the run list: candidates are runs that have not completed, or that succeeded inside
+          # the window, and each candidate's own job list is what decides whether it is writing or has finished.
+          #
+          # ACTIVE (inside the jq program): another run that has not completed, whatever its age, with an "Ingest
+          # Jobs" job executing right now. Only a job in progress writes; a merely queued run does not block this
+          # fire; and an in-progress job is capped by its own 120-minute timeout, so a hung run can delay the next
+          # fire but cannot stall ingestion. RECENT: a run created inside the window that already finished its
+          # ingest work, whose work is this fire's work.
+          CANDIDATES=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=20" \
+            --jq "[.workflow_runs[] | select(.id != ${RUN_ID}) | select(.status != \"completed\" or .conclusion == \"success\")] | .[]")
+          RUNS_JSON=$(echo "${CANDIDATES}" | jq -c '.' | while read -r r; do
+            ID=$(echo "${r}" | jq -r '.id')
+            JOBS=$(gh api "repos/${REPO}/actions/runs/${ID}/jobs?per_page=30" \
+              --jq '[.jobs[] | select(.name | startswith("Ingest Jobs")) | {name, status, conclusion}]')
+            echo "${r}" | jq -c --argjson jobs "${JOBS}" '. + {jobs: $jobs}'
+          done | jq -sc '.')
+          DECISION=$(jq -c -f scripts/lib/ingest-overlap-guard.jq \
+            <<< "{\"runs\":${RUNS_JSON},\"runId\":${RUN_ID},\"sinceIso\":\"${SINCE}\"}")
+          echo "Overlap guard: $(echo "${DECISION}" | jq -r '.reason')"
+          echo "skip=$(echo "${DECISION}" | jq -r '.skip')" >> "$GITHUB_OUTPUT"
 
   ingest:
     # One job, one shard. The twelve-shard matrix existed so a fire could run every shard; since every fire is
