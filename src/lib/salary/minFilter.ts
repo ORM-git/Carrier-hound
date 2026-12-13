@@ -76,3 +76,25 @@ export function applySalaryMin(query: any, minVal: number, normalized: boolean):
   if (!normalized) return comparable.or(`salary_min.is.null,salary_min.gte.${minVal}`);
   return comparable.or(`salary_min.is.null,${salaryMinOrExpression(minVal)}`);
 }
+
+/**
+ * The same comparison the query makes, for one row: is this row's STATED salary below the floor?
+ *
+ * Only used to mark rows a reader explicitly asked to see past their own floor (`belowFloor=1`). A row with no salary
+ * is unknown, not below - the query keeps those too - and a row whose period was only inferred is not comparable, so
+ * it is never called below either.
+ */
+export function salaryBelowFloor(
+  row: { salary_min?: number | string | null; currency?: string | null; salary_period?: string | null; salary_period_inferred?: boolean | null },
+  minUsdYearly: number,
+  rates: Record<string, number> = STATIC_FX_RATES,
+): boolean {
+  if (row.salary_period_inferred === true) return false;
+  const raw = Number(row.salary_min);
+  if (!Number.isFinite(raw) || raw <= 0 || !(minUsdYearly > 0)) return false;
+  const rate = rates[(row.currency || "USD").toUpperCase().trim()] ?? 1;
+  if (!(rate > 0)) return false;
+  const period = (row.salary_period || "yearly").toLowerCase() as keyof typeof ANNUALIZATION_FACTORS;
+  const factor = ANNUALIZATION_FACTORS[period]?.factor ?? 1;
+  return (raw / rate) * factor < minUsdYearly;
+}

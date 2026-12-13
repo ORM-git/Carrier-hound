@@ -395,7 +395,7 @@ const loadJobs = async (c) => {
   const payload = await res.json();
   const jobs = (payload.jobs || []).map((j) => ({
     id: j.id, title: j.title, co: j.company, area: j.location, mode: j.remoteScope === 'remote' ? 'Remote' : (j.remoteScope === 'hybrid' ? 'Hybrid' : 'On-site'),
-    type: j.jobType || '', pay: j.salaryText || '', posted: j.postedAt, domain: j.domain ?? null, logoUrl: j.logoUrl ?? null,
+    type: j.jobType || '', pay: j.salaryText || '', posted: j.postedAt, domain: j.domain ?? null, logoUrl: j.logoUrl ?? null, companyLogoUrl: j.companyLogoUrl ?? null,
     hrs: j.postedAt ? Math.max(1, Math.round((Date.now() - Date.parse(j.postedAt)) / 36e5)) : null,
     verified: !!j.verified, lg: LOGO[hash(j.company || 'Career Monke') % LOGO.length],
   }));
@@ -431,7 +431,7 @@ const renderJobs = async (skeleton) => {
     say(logo, initialsOf(j.co));
     // The same candidate chain CompanyLogo uses: stored logo -> job logo -> domain mark. The initials stay
     // underneath, so a failed or absent image leaves the tile readable instead of blank.
-    const cands = logoCandidatesFor({ company: j.co, logoUrl: j.logoUrl, domain: j.domain }).candidates;
+    const cands = logoCandidatesFor({ company: j.co, logoUrl: j.logoUrl, companyLogoUrl: j.companyLogoUrl, domain: j.domain }).candidates;
     if (cands.length) {
       // eslint-disable-next-line @next/next/no-img-element -- built as a node, not JSX; the drawer is imperative DOM
       const img = document.createElement('img');
