@@ -41,7 +41,7 @@ const PAGE_SIZE_DEFAULT = 10;
 const PAGE_SIZE_MAX = 25;
 
 const ROW_COLUMNS =
-  "id, title, company, location, country_code, remote_scope, remote_eligibility, job_type, salary_text, verified, source_type, apply_url, posted_at, discovered_at, last_seen_at, seniority, category, canonical_domain, logo_url";
+  "id, title, company, location, country_code, remote_scope, remote_eligibility, job_type, salary_text, verified, source_type, apply_url, posted_at, discovered_at, last_seen_at, seniority, category, canonical_domain, logo_url, companies(logo_url, domain)";
 
 // Same clause the drawer has always applied for the Internships toggle: stored job_type first, then
 // the titles the ingest leaves as full_time.
@@ -181,8 +181,15 @@ export async function GET(req: Request) {
         // to the pin the reader clicked, which tells them nothing they did not just ask for.
         company: isPaid ? row.company || "Verified Employer" : "Verified Employer",
         // Gated with the company name: a logo would identify the employer the mask is hiding.
-        domain: isPaid ? row.canonical_domain ?? null : null,
+        domain: isPaid ? row.canonical_domain || row.companies?.domain || null : null,
         logoUrl: isPaid ? row.logo_url ?? null : null,
+        // The drawer drew a coloured letter tile for every card, including employers whose logo we already hold: AECOM
+        // has companies.domain = aecom.com and a mirrored PNG in our own bucket, while all 3,084 of its active jobs
+        // carry a null jobs.logo_url and a null canonical_domain, so the shared candidate chain had nothing to try.
+        // Both slots are filled from the company row: the stored logo goes in the chain's stored-logo slot and the
+        // domain falls back to companies.domain, exactly as logoCandidatesFor documents its own precedence. The
+        // letter tile still renders underneath, so a missing mark degrades to what the panel shows today.
+        companyLogoUrl: isPaid ? row.companies?.logo_url ?? null : null,
         location: isPaid ? row.location || "" : bucket?.name ?? "",
         countryCode: row.country_code ?? null,
         remoteScope: row.remote_scope || "unknown",
