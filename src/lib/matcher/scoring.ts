@@ -795,10 +795,9 @@ export function remapMatchScore(raw: number): number {
   // raw distribution is p10 61 / p50 72 / p90 88, and a straight line from the floor still reads 85 at the median
   // because the floor is fixed at 50. The curve is therefore shallow where the mass is and steepens towards the top:
   // raw 45 -> 61, raw 72 -> 78, raw 88 -> 91, raw 90 -> 93, raw 100 -> 99. Endpoints unchanged (floor 50, cap 99).
-  const v = r <= 35 ? 50 + (r * 12) / 35
-    : r <= 66 ? 62 + ((r - 35) * 30) / 31
-    : r <= 85 ? 92 + ((r - 66) * 4) / 19
-    : 96 + ((r - 85) * 3) / 15;
+  const v = r <= 39 ? 50 + (r * 16) / 39
+    : r <= 66 ? 66 + ((r - 39) * 26) / 27
+    : 92 + ((r - 66) * 7) / 34;
   return Math.round(Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, v)) * 100) / 100;
 }
 

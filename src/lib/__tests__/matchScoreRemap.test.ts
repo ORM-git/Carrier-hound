@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import { clampMatchScore, displayMatchScore, displayScoreFromRankedRow, remapMatchScore } from "@/lib/matcher/scoring";
 import { sharedDisplayScore } from "@/lib/jobs/displayScore";
 
-describe("score remap (owner 9 Dec: 0 -> 50, 78 -> 95, 100 -> 99, floor 50)", () => {
+// Anchors recalibrated 13 Dec (PR #2072) for the graded ranker: 0 -> 50, 39 -> 66, 66 -> 92, 100 -> 99. The owner's
+// 9 Dec spec fixed the endpoints (floor 50, cap 99) and the 78 -> 95 knee, which was fitted to an all-or-nothing scorer.
+describe("score remap (0 -> 50, 39 -> 66, 66 -> 92, 100 -> 99, floor 50, cap 99)", () => {
   it("hits the three anchor points", () => {
     expect(remapMatchScore(0)).toBe(50);
-    expect(remapMatchScore(78)).toBe(95);
+    expect(remapMatchScore(39)).toBe(66);
+    expect(remapMatchScore(66)).toBe(92);
     expect(remapMatchScore(100)).toBe(99);
   });
   it("is monotone and never below 50 or above 99", () => {
@@ -30,7 +33,7 @@ describe("score remap (owner 9 Dec: 0 -> 50, 78 -> 95, 100 -> 99, floor 50)", ()
   });
   it("a server score is only clamped (no second remap); the browser fit fallback is remapped", () => {
     expect(displayMatchScore({ matchScore: remapMatchScore(30) }, null)).toBe(Math.round(remapMatchScore(30)));
-    expect(displayMatchScore({}, { score: 78 })).toBe(95);
+    expect(displayMatchScore({}, { score: 78 })).toBe(Math.round(remapMatchScore(78)));
     expect(displayMatchScore({}, { score: 0 })).toBe(50);
   });
   it("a seniority hard-zero row shows 50, not 0", () => {
