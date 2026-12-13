@@ -144324,5 +144324,40 @@
     "type": "htmllist",
     "target": "starair.in/careers",
     "enabled": true
+  },
+  {
+    "id": "htmllist-nugen-in",
+    "name": "Nugen",
+    "type": "htmllist",
+    "target": "nugen.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-aeronsystems-com",
+    "name": "Aeron Systems",
+    "type": "htmllist",
+    "target": "aeronsystems.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-rentok-com",
+    "name": "RentOk",
+    "type": "htmllist",
+    "target": "rentok.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-greenaero-in",
+    "name": "Green Aero",
+    "type": "htmllist",
+    "target": "greenaero.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-xbattery-energy",
+    "name": "Xbattery Energy",
+    "type": "htmllist",
+    "target": "xbattery.energy/careers",
+    "enabled": true
   }
 ]
