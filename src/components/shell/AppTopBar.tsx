@@ -31,6 +31,11 @@ interface AppTopBarProps {
   /** Hides the desktop "Free"/"Pro" plan pill next to the avatar. Default false (shown), so
    * other pages using AppTopBar are unaffected; Jobs passes this true. */
   hidePlanPill?: boolean;
+  /** Whether the session read has settled. Default true (a page that knows its user up front). While it is false a
+   * null user means "not known yet", not "guest": the bar then shows neither the guest pair nor an avatar, so a
+   * signed-in reader never sees "Log in / Get started" painted over their own session and swapped a second later
+   * (audit, 13 Dec: that flash was still on screen at 2.1s with the session live). */
+  authResolved?: boolean;
   /** Jobs feed only: below sm, the bar becomes one compact hamburger + these tabs row (no page label,
    * search or account controls; those stay in the hamburger drawer). sm and up are unchanged. */
   mobileTabs?: TopBarTab[];
@@ -48,6 +53,7 @@ export default function AppTopBar({
   user,
   isPro,
   hidePlanPill = false,
+  authResolved = true,
   mobileTabs,
   hasOwnPageHeading = false,
 }: AppTopBarProps) {
@@ -182,7 +188,7 @@ export default function AppTopBar({
         <div className="flex items-center gap-1 shrink-0">
           {/* Guests: the Log in / Get started pair lives here, not only in the sticky bar. On /jobs the bar
               becomes the compact tabs row, which hides that cluster below sm and left guests with no way in. */}
-          {!user && (
+          {!user && authResolved && (
             <>
               <Link prefetch={false}
                 href="/login"
@@ -212,6 +218,8 @@ export default function AppTopBar({
               <span className="w-8 h-8 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
                 {userInitial}
               </span>
+            ) : !authResolved ? (
+              <span className="w-8 h-8 rounded-full bg-slate-100 animate-pulse" aria-hidden="true" data-testid="app-avatar-pending" />
             ) : (
               <span className="inline-flex items-center justify-center w-10 h-10 rounded-full hover:bg-[#F1F5F9] transition-colors">
                 <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -471,7 +479,8 @@ export default function AppTopBar({
                 </button>
               )}
 
-              {/* Guest Action Buttons: Log in + Get started */}
+              {/* Guest Action Buttons: Log in + Get started. Not rendered while the session is still unknown. */}
+              {authResolved && (<>
               <Link prefetch={false}
                 href="/login"
                 className="inline-flex items-center justify-center h-9 px-3.5 sm:px-4 rounded-full text-[13px] font-medium text-[#0F172A] hover:bg-[#F1F5F9] transition-all duration-200 min-h-[44px] sm:min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
@@ -484,6 +493,7 @@ export default function AppTopBar({
               >
                 Get started
               </Link>
+              </>)}
             </div>
           )}
         </div>
@@ -643,7 +653,7 @@ export default function AppTopBar({
                 <span>Sign Out</span>
               </button>
             </>
-          ) : (
+          ) : !authResolved ? null : (
             <div className="space-y-2">
               <Link prefetch={false}
                 href="/login"
