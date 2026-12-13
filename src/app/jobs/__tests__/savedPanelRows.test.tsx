@@ -128,6 +128,20 @@ describe("Current filters panel lists saved preferences", () => {
     expect(p.queryByText(/\(saved\)/)).toBeNull();
   });
 
+  it("Clear all resets the session's filters and leaves the saved priorities listed", async () => {
+    // Audit, 13 Dec: Clear all dropped the saved Country and Job type from the sidebar until a reload restored
+    // them, while the drawer's copy promises "clearing one does not change your saved priorities".
+    await mount("/jobs?category=design&remote=true&type=contract");
+    const before = panel();
+    expect(before.getByText("Country (saved)")).toBeTruthy();
+    fireEvent.click(before.getByText("Clear all"));
+    await act(async () => { await flush(); });
+    const after = panel();
+    expect(after.getByText("Country (saved)")).toBeTruthy();
+    expect(after.getByText("Job type (saved)")).toBeTruthy();
+    expect(h.calls.at(-1)).toMatchObject({ remoteOnly: false, jobType: "full-time", workModel: "" });
+  });
+
   it("an explicit filter replaces its saved row; the country is never listed twice", async () => {
     await mount("/jobs?country=IN");
     const p = panel();
