@@ -63,6 +63,27 @@ describe("recommended guest shared cache (route level)", () => {
     expect(s.froms).toBe(froms);
     expect(JSON.parse(hit.body)).toMatchObject({ isPro: false });
   });
+  it("ON: a hit carries the same x-cm-* headers as the fresh answer it cached", async () => {
+    // The invariant a hit has to keep: it answers like the response it cached. Before this, a hit was rebuilt
+    // from the body plus two headers, so a cached body reported no relaxation and no degradation while the body
+    // itself said otherwise, and the request id was gone.
+    on();
+    const miss = await get();
+    const hit = await get();
+    const names = (r: Response) => Array.from(r.headers.keys())
+      .map((k) => k.toLowerCase())
+      .filter((k) => k.startsWith("x-cm-") && !["x-cm-shared-cache", "x-cm-request-id", "x-cm-cache-origin-request-id"].includes(k))
+      .sort();
+
+    expect(names(hit.r)).toEqual(names(miss.r));
+    for (const k of names(miss.r)) expect(hit.r.headers.get(k)).toBe(miss.r.headers.get(k));
+    // Always present, and "none" when nothing relaxed, so absence never means two things.
+    expect(miss.r.headers.get("x-cm-relaxed")).toBe("none");
+    expect(hit.r.headers.get("x-cm-relaxed")).toBe("none");
+    // The hit answers with its own id and keeps the id of the compute that produced the body.
+    expect(hit.r.headers.get("x-cm-cache-origin-request-id")).toBe(miss.r.headers.get("x-cm-request-id"));
+    expect(hit.r.headers.get("x-cm-request-id")).toBeTruthy();
+  });
   it("ON: an Authorization request never reads or writes the shared cache", async () => {
     on();
     await get();
