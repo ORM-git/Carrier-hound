@@ -289,11 +289,19 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
     });
 
     console.log(`radar aggregate: read path=${path} units=${units.length} active=${totalActive}`);
+    // Two stamps, two different questions. `dataAsOf` is how fresh the DATA is: the finish of the newest
+    // completed ingest, which cannot move until an ingest finishes. `computedAt` is how fresh this BUILD is:
+    // the stored row is rebuilt on read once it ages past fifteen minutes, and without this field a working
+    // rebuild and a frozen row look identical on the wire. Reading one as the other declared the radar broken
+    // twice in one night (13 Dec 2026) while it was rebuilding correctly and serving counts newer than its
+    // own `dataAsOf`.
+    const computedAt = new Date().toISOString();
     const payload = {
       header: {
         totalActive,
         totalVerified,
-        dataAsOf: latestRun?.finished_at || new Date().toISOString(),
+        dataAsOf: latestRun?.finished_at || computedAt,
+        computedAt,
       },
       cities: formattedCities,
       countries: formattedCountries,
