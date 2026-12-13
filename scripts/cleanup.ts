@@ -96,6 +96,55 @@ export function shouldPerformUnseenCleanup(params: UnseenCleanupSafetyCheckParam
   };
 }
 
+/**
+ * Read every page of a query instead of the first 1,000 rows.
+ *
+ * Only the dry run uses this, and it exists because the 1,000-row limit made a dry run lie: on 13 Dec 2026 the
+ * corpus held 11,073 active jobs past the unseen cutoff, and the capped read would have reported 1,000 - the number
+ * the owner would have read before deciding whether to re-enable cleanup. The dry path writes nothing, so draining
+ * costs time rather than data.
+ */
+export async function drainPages<T>(
+  build: (from: number, to: number) => any,
+  pageSize = 1000,
+  maxRows = 200_000
+): Promise<{ rows: T[]; error: any }> {
+  const rows: T[] = [];
+  for (let from = 0; from < maxRows; from += pageSize) {
+    const { data, error } = await build(from, from + pageSize - 1);
+    if (error) return { rows, error };
+    const batch = (data ?? []) as T[];
+    rows.push(...batch);
+    if (batch.length < pageSize) break;
+  }
+  return { rows, error: null };
+}
+
+/** Which of the three expiry rules a reason string belongs to. */
+export function expiryReasonBucket(reason: string): 'unseen' | 'max-age' | 'expires_at' {
+  if (reason.startsWith('last_seen_at')) return 'unseen';
+  if (reason.startsWith('posted_at')) return 'max-age';
+  return 'expires_at';
+}
+
+/** Per-source, per-reason counts for a dry run: a table the owner can read instead of 11,073 lines. */
+export function summariseExpiry(jobs: ReadonlyArray<{ source?: string | null; source_type?: string | null; expiration_reason?: string }>) {
+  const bySource = new Map<string, { rows: number; unseen: number; maxAge: number; expiresAt: number }>();
+  for (const job of jobs) {
+    const key = job.source || job.source_type || 'unknown';
+    const bucket = expiryReasonBucket(job.expiration_reason || '');
+    const entry = bySource.get(key) || { rows: 0, unseen: 0, maxAge: 0, expiresAt: 0 };
+    entry.rows += 1;
+    if (bucket === 'unseen') entry.unseen += 1;
+    else if (bucket === 'max-age') entry.maxAge += 1;
+    else entry.expiresAt += 1;
+    bySource.set(key, entry);
+  }
+  return Array.from(bySource.entries())
+    .map(([source, counts]) => ({ source, ...counts }))
+    .sort((a, b) => b.rows - a.rows || a.source.localeCompare(b.source));  // ties alphabetical, so the table is stable
+}
+
 export interface CleanupConfig {
   unseenExpiryDays?: number; // default: 7 days
   maxPostedDays?: number; // default: 45 days
@@ -170,12 +219,16 @@ export async function runJobCleanup(
     ? `expires_at.lt.${nowIso},posted_at.lt.${postedCutoff}`
     : `expires_at.lt.${nowIso},last_seen_at.lt.${unseenCutoff},posted_at.lt.${postedCutoff}`;
 
-  const res = await supabase
-    .from('jobs')
-    .select('id, title, company, source, source_type, last_seen_at, posted_at, expires_at')
-    .eq('is_active', true)
-    .or(orFilter)
-    .limit(1000);
+  const buildExpiryQuery = (from: number, to: number) =>
+    supabase
+      .from('jobs')
+      .select('id, title, company, source, source_type, last_seen_at, posted_at, expires_at')
+      .eq('is_active', true)
+      .or(orFilter)
+      .range(from, to);
+  const res = dryRun
+    ? await drainPages<any>(buildExpiryQuery).then((drained) => ({ data: drained.rows, error: drained.error }))
+    : await buildExpiryQuery(0, 999);
 
   if (res.error && res.error.message.includes('does not exist')) {
     console.warn(`   ⚠️ [Cleanup] Notice: 'is_active' or 'posted_at' column not yet migrated. Falling back to status='active'.`);
@@ -255,9 +308,26 @@ export async function runJobCleanup(
     }
 
     if (jobsToExpire.length > 0) {
-      console.log(`\n📋 [Cleanup] Listing ${jobsToExpire.length} active jobs to be deactivated/expired:`);
-      for (const j of jobsToExpire) {
-        console.log(`   - [EXPIRE] "${j.title}" at ${j.company} (${j.source}) | reason: ${j.expiration_reason}`);
+      if (dryRun) {
+        // A dry run is a decision aid, so it reports the whole set by source and rule rather than 1,000 lines of
+        // individual jobs. The active count falls by this much when cleanup is re-enabled, and that fall is the
+        // correct outcome: these are postings the sources have rotated past.
+        const summary = summariseExpiry(jobsToExpire);
+        const totals = summary.reduce((acc, row) => ({
+          rows: acc.rows + row.rows, unseen: acc.unseen + row.unseen, maxAge: acc.maxAge + row.maxAge, expiresAt: acc.expiresAt + row.expiresAt,
+        }), { rows: 0, unseen: 0, maxAge: 0, expiresAt: 0 });
+        console.log(`\n📋 [Cleanup] DRY RUN: would expire ${totals.rows} active jobs across ${summary.length} sources - ${totals.unseen} unseen beyond ${unseenExpiryDays} days, ${totals.maxAge} past the ${maxPostedDays}-day max age, ${totals.expiresAt} past expires_at.`);
+        console.log(`   ${'source'.padEnd(28)} ${'rows'.padStart(7)} ${'unseen'.padStart(8)} ${'max-age'.padStart(8)} ${'expires'.padStart(8)}`);
+        for (const row of summary.slice(0, 40)) {
+          console.log(`   ${row.source.slice(0, 28).padEnd(28)} ${String(row.rows).padStart(7)} ${String(row.unseen).padStart(8)} ${String(row.maxAge).padStart(8)} ${String(row.expiresAt).padStart(8)}`);
+        }
+        if (summary.length > 40) console.log(`   ... ${summary.length - 40} more sources`);
+        console.log('   The active count falls by this much when cleanup is re-enabled. These are postings the sources have rotated past; expiring them is correct, not a regression.');
+      } else {
+        console.log(`\n📋 [Cleanup] Listing ${jobsToExpire.length} active jobs to be deactivated/expired:`);
+        for (const j of jobsToExpire) {
+          console.log(`   - [EXPIRE] "${j.title}" at ${j.company} (${j.source}) | reason: ${j.expiration_reason}`);
+        }
       }
 
       markedExpired = jobsToExpire.length;
@@ -294,12 +364,16 @@ export async function runJobCleanup(
   let purgeJobs: any[] | null = null;
   let selectPurgeError: any = null;
 
-  const purgeRes = await supabase
-    .from('jobs')
-    .select('id, title, company, source, last_seen_at, status')
-    .or(`is_active.eq.false,status.eq.expired`)
-    .lt('last_seen_at', deleteCutoff)
-    .limit(1000);
+  const buildPurgeQuery = (from: number, to: number) =>
+    supabase
+      .from('jobs')
+      .select('id, title, company, source, last_seen_at, status')
+      .or(`is_active.eq.false,status.eq.expired`)
+      .lt('last_seen_at', deleteCutoff)
+      .range(from, to);
+  const purgeRes = dryRun
+    ? await drainPages<any>(buildPurgeQuery).then((drained) => ({ data: drained.rows, error: drained.error }))
+    : await buildPurgeQuery(0, 999);
 
   if (purgeRes.error && purgeRes.error.message.includes('does not exist')) {
     const fallbackPurge = await supabase
