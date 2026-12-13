@@ -1,4 +1,5 @@
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
+import { applyLocationPoolFilter } from "@/lib/jobs/locationFilter";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
@@ -693,12 +694,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     }
 
     if (filterBar.location && filterBar.location.trim() && filterBar.location.toLowerCase() !== "all") {
-      const loc = sanitizeSearchQuery(filterBar.location);
-      if (loc.toLowerCase() === "remote") {
-        query = query.or("remote.eq.true,location.ilike.%remote%");
-      } else if (loc) {
-        query = query.ilike("location", "%" + loc + "%");
-      }
+      // Pool query through the shared resolver: a bare ilike on the typed term kept the other spellings out of the
+      // pool entirely, so "Gurgaon" could not return "Gurugram" rows however the filter below resolved them.
+      query = applyLocationPoolFilter(query, filterBar.location);
     }
 
     const jobTypeClause = jobTypeOrClause(filterBar.jobType);
