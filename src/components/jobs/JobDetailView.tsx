@@ -421,6 +421,11 @@ export default function JobDetailView({
         { label: "Level", value: job.matchBreakdown.level, unknownLabel: "Not set" },
         { label: "Job type", value: job.matchBreakdown.jobType },
         { label: "Recency", value: job.matchBreakdown.recency },
+        // The two parts of the same total that have no preference equivalent. Shown only when they were measured, so a
+        // reader with no resume and no preferred skills sees exactly the five tiles they saw before (owner, 13 Dec: the
+        // parts must add up to the ring, which they cannot while 15 points have no tile).
+        ...(typeof job.matchBreakdown.resume === "number" ? [{ label: "Resume", value: job.matchBreakdown.resume }] : []),
+        ...(typeof job.matchBreakdown.preferredSkills === "number" ? [{ label: "Preferred skills", value: job.matchBreakdown.preferredSkills }] : []),
       ]
     : null;
   // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
