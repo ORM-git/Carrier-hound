@@ -144044,5 +144044,40 @@
     "type": "htmllist",
     "target": "twyn.org/careers",
     "enabled": true
+  },
+  {
+    "id": "htmllist-massivemobility-in",
+    "name": "Massive Mobility",
+    "type": "htmllist",
+    "target": "massivemobility.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-jasper-ai",
+    "name": "Jasper",
+    "type": "htmllist",
+    "target": "jasper.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-matrix-geo-com",
+    "name": "Matrix Geo Solutions",
+    "type": "htmllist",
+    "target": "matrix-geo.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-strawcture-com",
+    "name": "Strawcture ECO",
+    "type": "htmllist",
+    "target": "strawcture.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-helloparent-com",
+    "name": "Hello Parent",
+    "type": "htmllist",
+    "target": "helloparent.com/careers",
+    "enabled": true
   }
 ]
