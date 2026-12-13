@@ -843,10 +843,27 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // - Relaxed tiers keep his ordering rule (they come after the strict rows) and sort by score within the tier,
     //   but print no number: a row admitted by a different rule is not on the same scale as the exact rows above
     //   it, and printing 74 under a 68 is the contradiction this fixes.
-    // - A degraded answer was never scored for admission, so it keeps its rows and prints nothing.
+    // - A degraded answer keeps every row its read returned - nothing here was admitted by a score, so no score may
+    //   drop one - and the page is ordered by the number each row prints (owner, 13 Dec: har time har job ke liye
+    //   score). A row the scorer cannot see at all keeps its read order at the end instead of disappearing.
     const displayOrdered = (rows: any[]): any[] => {
       const answersForDisplay = displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null);
-      if (!answersForDisplay || rows.length === 0 || relaxedFallbackPool) return rows;
+      if (!answersForDisplay || rows.length === 0) return rows;
+      if (relaxedFallbackPool) {
+        // The degraded pool is the newest rows corpus-wide, never selected with the reader's filters, so the order it
+        // arrived in is the read's order, not a relevance order. Score the page rows the same way the wire formatter
+        // does and order by that number, so the list agrees with the numbers on its cards. An unscorable row (null)
+        // sorts last and keeps its read order rather than vanishing.
+        const withRaw = rows.map((row, index) => ({ row, index, raw: sharedRawScore(row, answersForDisplay, isPro, scoredAt) }));
+        withRaw.sort((a, b) => {
+          if (a.raw !== b.raw) return (b.raw ?? -1) - (a.raw ?? -1);
+          const ap = a.row.posted_at ?? "";
+          const bp = b.row.posted_at ?? "";
+          if (ap !== bp) return ap < bp ? 1 : -1;
+          return a.index - b.index;
+        });
+        return withRaw.map((entry) => entry.row);
+      }
       const exceptionTerms = levelExceptionTerms(strictFilters.level, answers.roles || []).map((t) => t.toLowerCase());
       const admittedByException = (row: any) => {
         if (exceptionTerms.length === 0) return false;
