@@ -1,4 +1,5 @@
 import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/continuationGate";
+import { locationOrClause, resolveLocationFilter } from "@/lib/jobs/locationFilter";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
@@ -606,13 +607,17 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       }
     }
 
-    // 4. Location hard filter
+    // 4. Location hard filter. The picked value is "City, State" and `sanitizeSearchQuery` strips the comma, so this
+    // used to search for "kolkata west bengal" as one substring and return nothing - the same defect the search route
+    // had, on the tab a Pro reader lands on first. The resolver takes the city part and ORs the corpus spellings.
     if (filters.location && filters.location.trim() && filters.location.toLowerCase() !== "all") {
-      const loc = sanitizeSearchQuery(filters.location);
-      if (loc.toLowerCase() === "remote") {
+      const resolved = resolveLocationFilter(filters.location);
+      if (resolved.kind === "remote") {
         query = query.or("remote.eq.true,location.ilike.%remote%");
-      } else if (loc) {
-        query = query.ilike("location", "%" + loc + "%");
+      } else {
+        const clause = locationOrClause(resolved.patterns);
+        if (clause) query = query.or(clause);
+        else if (resolved.patterns.length === 1) query = query.ilike("location", "%" + resolved.patterns[0] + "%");
       }
     }
 

@@ -721,7 +721,8 @@ describe("CITY_FILTER_PAIR: the suffixed form and the bare name return the same 
   ].map((location, i) => ({ ...job(i + 40, { title: `Engineer ${i}`, job_type: "full-time", remote: false, location, remote_scope: "onsite" }), country_code: "IN", country: "India" }));
 
   beforeEach(() => {
-    state.tables = { jobs: indianRows.map((j) => ({ ...j })), jobs_public: indianRows.map((j) => ({ ...j })) };
+    // Merge rather than replace: the recommended route needs the harness's subscriptions and preferences to survive.
+    state.tables = { ...state.tables, jobs: indianRows.map((j) => ({ ...j })), jobs_public: indianRows.map((j) => ({ ...j })) };
   });
 
   const idsFor = async (location: string) => {
@@ -755,6 +756,22 @@ describe("CITY_FILTER_PAIR: the suffixed form and the bare name return the same 
   it("does not widen one city's filter to another's", async () => {
     const kolkata = await idsFor("Kolkata, West Bengal");
     const chennai = await idsFor("Chennai, Tamil Nadu");
-    expect(kolkata.some((id) => chennai.includes(id))).toBe(false);
+    expect(kolkata.some((id: string) => chennai.includes(id))).toBe(false);
   });
+
+  // The fourth copy: the Recommended tab had the same comma-stripping block, and it is the tab a Pro reader lands on.
+  const recIdsFor = async (location: string) => {
+    const res = await nextRecommended(new Request(`http://localhost/api/jobs/recommended?location=${encodeURIComponent(location)}&pageSize=50`, auth("tok-pro")));
+    const body: any = await res.json();
+    return (body.jobs || []).map((j: any) => j.id).sort();
+  };
+
+  for (const [suffixed, bare] of PAIRS) {
+    it(`recommended: ${suffixed} === ${bare}`, async () => {
+      const fromSuffix = await recIdsFor(suffixed);
+      const fromBare = await recIdsFor(bare);
+      expect(fromSuffix.length, `recommended ${suffixed} must not be empty`).toBeGreaterThan(0);
+      expect(fromSuffix).toEqual(fromBare);
+    });
+  }
 });
