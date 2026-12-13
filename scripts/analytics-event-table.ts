@@ -1,4 +1,4 @@
-import { ANALYTICS_EVENTS } from "./src/lib/analytics/taxonomy";
+import { ANALYTICS_EVENTS } from "../src/lib/analytics/taxonomy";
 
 const rows: string[] = [];
 rows.push("| Event | When it fires | What it carries |");
