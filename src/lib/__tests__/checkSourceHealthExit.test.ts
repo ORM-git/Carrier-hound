@@ -193,6 +193,24 @@ describe("scripts/check-source-health.ts exit codes", () => {
   );
 
   it(
+    "a radar payload that makes no freshness claim while ingest is current exits 1",
+    async () => {
+      // The state the null-dataAsOf change makes reachable by design: ingest is producing data, and the payload
+      // answers without saying when its counts are from. Before the "missing" verdict this read as "insufficient"
+      // and the run exited 0 - a check that could not fire on the case it exists for.
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = null;
+      const r = await runCli();
+      const rec = record(r);
+      expect(rec.radarFreshness.status).toBe("missing");
+      expect(rec.radarFreshness.lagHours).toBeNull();
+      expect(r.stderr).toContain("carries no dataAsOf");
+      expect(r.code).toBe(1);
+    },
+    120_000
+  );
+
+  it(
     "a radar payload inside the threshold does not fail the run",
     async () => {
       // The negative control for the case above: the same fixture moved inside 6h must pass, so a suite that

@@ -39,9 +39,24 @@ describe("radar payload against the newest completed ingest", () => {
     expect(r.status).toBe("ok");
   });
 
-  it("says insufficient rather than healthy when the site cannot be read", () => {
+  it("fails when the payload carries no dataAsOf while ingest is current", () => {
+    // Ingest completed 3.4h ago, well inside the 6h threshold, so the data is being produced - and the payload
+    // declines to say when its counts are from. That is not "nothing to judge": before this verdict existed the
+    // check returned "insufficient" here and could not fire on the one state it was built to catch.
     const r = evaluateRadarFreshness(
       { payloadDataAsOf: null, newestIngestFinishedAt: "2026-12-12T14:37:37Z", now: "2026-12-12T18:00:00Z", maxLagHours: 6 },
+    );
+    expect(r.status).toBe("missing");
+    expect(r.lagHours).toBeNull();
+    expect(r.reason).toContain("no dataAsOf");
+    expect(r.reason).toContain("14:37:37Z");
+  });
+
+  it("says insufficient, not missing, when the payload has no dataAsOf and ingest has gone quiet too", () => {
+    // Nothing completed inside the threshold, so a payload with no timestamp adds no evidence: the ingest gap check
+    // owns that outage. Failing here would report the same cause twice.
+    const r = evaluateRadarFreshness(
+      { payloadDataAsOf: null, newestIngestFinishedAt: "2026-12-11T06:00:00Z", now: "2026-12-12T18:00:00Z", maxLagHours: 6 },
     );
     expect(r.status).toBe("insufficient");
     expect(r.lagHours).toBeNull();
@@ -86,6 +101,24 @@ describe("the gate fails on a stale radar", () => {
     expect(d.exitCode).toBe(1);
     expect(d.alert?.kind).toBe("degraded");
     expect(d.error).toContain("radar payload is 7.3h behind");
+  });
+
+  it("exits 1 when the payload makes no freshness claim while ingest is current", () => {
+    const radarFreshness = evaluateRadarFreshness(
+      { payloadDataAsOf: null, newestIngestFinishedAt: "2026-12-12T14:37:37Z", now: "2026-12-12T18:00:00Z", maxLagHours: 6 },
+    );
+    const d = decideSourceHealthGate({ health: healthy, freshness: judged, radarFreshness });
+    expect(d.exitCode).toBe(1);
+    expect(d.alert?.kind).toBe("degraded");
+    expect(d.error).toContain("carries no dataAsOf");
+  });
+
+  it("does not exit 1 when the payload makes no claim and ingest is quiet too", () => {
+    const radarFreshness = evaluateRadarFreshness(
+      { payloadDataAsOf: null, newestIngestFinishedAt: "2026-12-11T06:00:00Z", now: "2026-12-12T18:00:00Z", maxLagHours: 6 },
+    );
+    const d = decideSourceHealthGate({ health: healthy, freshness: judged, radarFreshness });
+    expect(d.exitCode).toBe(0);
   });
 
   it("leaves the previous behaviour untouched when no radar measurement is passed", () => {
