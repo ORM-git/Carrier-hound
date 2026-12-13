@@ -127,7 +127,14 @@ export function applyCategoryFallback(query: any, slug: string, enabled: boolean
  * existed, false after. Two implementations that agree today are the defect; this is the single spec both sides are
  * meant to read, and the catalog side of that is the follow-up patch named on countCategories below.
  */
-export type CategoryFilterSpec = { categories: string[]; terms: string[] };
+export type CategoryFilterSpec = {
+  categories: string[];
+  terms: string[];
+  /** For the chips that are not a stored category at all: the job types they select. */
+  jobTypes?: string[];
+  /** The remote chip: a boolean on the row rather than a category value. */
+  remote?: boolean;
+};
 
 /** Values the data uses for a chip whose taxonomy entry does not list them (there is no "engineering" canonical). */
 const EXTRA_CATEGORY_VALUES: Record<string, string[]> = {
@@ -182,7 +189,15 @@ const NON_CATEGORY_SLUGS = new Set(["internships", "remote", "fresher", "other"]
  */
 export function categoryFilterSpec(rawSlug: string, enabled: boolean = CATEGORY_TITLE_FALLBACK_ENABLED): CategoryFilterSpec | null {
   const slug = (rawSlug || "").trim().toLowerCase();
-  if (!slug || slug === "all" || NON_CATEGORY_SLUGS.has(slug)) return null;
+  if (!slug || slug === "all") return null;
+  // The four chips that are not stored categories. They used to return null, which meant the relaxed tier had no
+  // predicate for them at all and admitted anything - and "other" is about 31 percent of the corpus, so the chip most
+  // likely to be picked was the one still carrying the original bug. Their strict clauses were hand-written in the
+  // route; these specs are the same predicates in one place, and the clause builder below derives from them too.
+  if (slug === "other") return { categories: ["other"], terms: [] };
+  if (slug === "remote") return { categories: [], terms: [], remote: true };
+  if (slug === "internships") return { categories: [], terms: ["internship", "internships", "intern"], jobTypes: ["internship"] };
+  if (slug === "fresher") return { categories: [], terms: ["junior", "entry", "associate", "internship", "intern"], jobTypes: ["internship"] };
   if (PILL_CATEGORY_VALUES[slug]) return { categories: [...PILL_CATEGORY_VALUES[slug]], terms: [] };
   const canonical = resolveCategorySlug(slug) ?? slug;
   const values = new Set<string>([slug, canonical]);
@@ -219,6 +234,8 @@ export function categoryFilterOrClause(spec: CategoryFilterSpec): string {
   return [
     ...spec.categories.map((v) => `category.eq.${v}`),
     ...spec.terms.map((t) => `title.imatch.\\y${t}\\y`),
+    ...(spec.jobTypes ?? []).map((t) => `job_type.eq.${t}`),
+    ...(spec.remote ? ["remote.eq.true"] : []),
   ].join(",");
 }
 
@@ -233,9 +250,15 @@ function termRegex(term: string): RegExp {
 }
 
 /** The JS twin of the clause above: does this row belong to the category the spec describes? */
-export function matchesCategorySpec(row: { category?: string | null; title?: string | null }, spec: CategoryFilterSpec): boolean {
+export function matchesCategorySpec(
+  row: { category?: string | null; title?: string | null; job_type?: string | null; remote?: boolean | null },
+  spec: CategoryFilterSpec,
+): boolean {
   const category = (row.category || "").trim().toLowerCase();
   if (spec.categories.includes(category)) return true;
+  if (spec.remote && row.remote === true) return true;
+  const jobType = (row.job_type || "").trim().toLowerCase();
+  if ((spec.jobTypes ?? []).includes(jobType)) return true;
   if (spec.terms.length === 0) return false;
   const title = row.title || "";
   return spec.terms.some((t) => termRegex(t).test(title));

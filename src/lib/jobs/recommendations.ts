@@ -1,3 +1,5 @@
+import { STATIC_FX_RATES } from "@/lib/salary/fx";
+import { ANNUALIZATION_FACTORS } from "@/lib/salary/normalize";
 /**
  * src/lib/jobs/recommendations.ts
  *
@@ -1069,9 +1071,16 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
    */
   options?: {
     roleExceptions?: string[];
-    /** Categories a relaxed row must be in. A row outside them is not admitted at all. */
-    keepCategories?: readonly string[];
-    /** A salary floor a relaxed row must clear, with disclosed data. Undisclosed is not a pass. */
+    /**
+     * The category predicate a relaxed row must satisfy - the SAME predicate the strict pool queries with, supplied as
+     * a function built from the one spec module (matchesCategorySpec). Passing a copy of the predicate rather than a
+     * description of it is what stops the two drifting: there is one definition, and this calls it.
+     */
+    keepCategories?: (job: any) => boolean;
+    /**
+     * A salary floor a relaxed row must clear, in USD per year - the same unit and the same comparison the strict pool
+     * makes. Undisclosed is not a pass.
+     */
     keepSalaryFloor?: { annual: number; currency?: string | null };
   }
 ): (T & { _matchScore?: number; matchScore?: number })[] {
@@ -1187,6 +1196,27 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
  * salary scores zero and must stay out. /api/jobs/recommended calls this for its continuation pool and its
  * tail path, and there the gate is the user's own filter.
  */
+/**
+ * Does this row clear a USD-yearly salary floor, on the same terms the strict pool uses?
+ *
+ * `applySalaryMin` compares `salary_min` (not the maximum) converted from the row's own currency and period into USD
+ * per year, and drops rows whose period was only inferred. A row with a low floor and a high ceiling passes the strict
+ * filter only if its FLOOR clears; reading the ceiling here would admit a 100k-floor job under a 250k floor because its
+ * ceiling is 400k. Unknown is still not a pass: a row with no salary_min cannot clear a floor.
+ */
+function salaryClearsFloor(job: any, floorUsdYearly: number): boolean {
+  if (job?.salary_period_inferred === true) return false;
+  const min = Number(job?.salary_min ?? job?.min_amount ?? NaN);
+  if (!Number.isFinite(min) || min <= 0) return false;
+  const currency = String(job?.currency ?? job?.salary_currency ?? "USD").toUpperCase().trim() || "USD";
+  const rate = STATIC_FX_RATES[currency];
+  if (rate == null || rate <= 0) return false;
+  const period = (String(job?.salary_period ?? "yearly").toLowerCase().trim() || "yearly");
+  const factor = (ANNUALIZATION_FACTORS as Record<string, { factor: number } | undefined>)[period]?.factor;
+  if (!factor) return false;
+  return (min * factor) / rate >= floorUsdYearly;
+}
+
 export function rankContinuation<T extends JobScoringCandidate = JobScoringCandidate>(
   jobs: T[],
   answers: OnboardingAnswers | null | undefined,
@@ -1195,9 +1225,16 @@ export function rankContinuation<T extends JobScoringCandidate = JobScoringCandi
    * saved role admitted past the Level filter. */
   options?: {
     roleExceptions?: string[];
-    /** Categories a relaxed row must be in. A row outside them is not admitted at all. */
-    keepCategories?: readonly string[];
-    /** A salary floor a relaxed row must clear, with disclosed data. Undisclosed is not a pass. */
+    /**
+     * The category predicate a relaxed row must satisfy - the SAME predicate the strict pool queries with, supplied as
+     * a function built from the one spec module (matchesCategorySpec). Passing a copy of the predicate rather than a
+     * description of it is what stops the two drifting: there is one definition, and this calls it.
+     */
+    keepCategories?: (job: any) => boolean;
+    /**
+     * A salary floor a relaxed row must clear, in USD per year - the same unit and the same comparison the strict pool
+     * makes. Undisclosed is not a pass.
+     */
     keepSalaryFloor?: { annual: number; currency?: string | null };
   }
 ): (T & { _matchScore?: number; matchScore?: number })[] {
@@ -1220,20 +1257,11 @@ export function rankContinuation<T extends JobScoringCandidate = JobScoringCandi
   // `categories: []` is what let those rows through: the number was a percentage of a question the reader never asked.
   const keep = options?.keepCategories;
   const floor = options?.keepSalaryFloor;
-  if ((!keep || keep.length === 0) && !floor) return kept;
-  const allowed = new Set((keep ?? []).map((c) => String(c).toLowerCase().trim()));
+  if (!keep && !floor) return kept;
   return kept.filter((job: any) => {
-    if (allowed.size > 0 && !allowed.has(String(job?.category ?? "").toLowerCase().trim())) return false;
-    if (floor && floor.annual > 0) {
-      // Same rule the scorer applies to the strict pool: a row with no comparable salary cannot clear a floor, and
-      // "not disclosed" is not a 250k job. Only same-currency rows are compared; a different currency is left to the
-      // strict path rather than guessed at.
-      const max = Number(job?.salary_max ?? job?.max_amount ?? NaN);
-      const rowCurrency = String(job?.salary_currency ?? job?.currency ?? "").toUpperCase();
-      const want = String(floor.currency ?? "").toUpperCase();
-      if (!Number.isFinite(max) || (want && rowCurrency && rowCurrency !== want)) return false;
-      if (max < floor.annual) return false;
-    }
+    // The strict pool's own predicate, not a re-expression of it.
+    if (keep && !keep(job)) return false;
+    if (floor && floor.annual > 0 && !salaryClearsFloor(job, floor.annual)) return false;
     return true;
   });
 }

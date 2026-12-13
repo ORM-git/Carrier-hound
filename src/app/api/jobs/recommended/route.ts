@@ -58,7 +58,7 @@ import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
-import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
+import { categoryFilterOrClause, categoryFilterSpec, matchesCategorySpec } from "@/lib/jobs/categoryTitleFallback";
 import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
 
@@ -532,7 +532,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         // One definition, shared with the catalog that counts this chip (categoryTitleFallback.categoryFilterSpec):
         // the stored category values it selects, then the whole-word title terms that also belong to it. The count
         // and the page cannot drift, because neither has a list of its own.
-        query = categorySpec.terms.length
+        // The four chips that are not stored categories now have specs too (other, remote, internships, fresher), so
+        // this branch handles them: an empty `categories` list must never become `in("category", [])`, which matches
+        // nothing - the remote chip's whole predicate is `remote.eq.true` and it lives in the or-clause.
+        const orArms = categorySpec.terms.length > 0 || (categorySpec.jobTypes?.length ?? 0) > 0 || categorySpec.remote === true;
+        query = orArms
           ? query.or(categoryFilterOrClause(categorySpec))
           : query.in("category", categorySpec.categories);
       } else if (c === "internships") {
@@ -1119,7 +1123,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             // A relaxed tier may loosen salary, date, model, type, level or place - never the function the reader
             // picked. Owner, 13 Dec: a Design & UX search returned engineering jobs at 79 percent because the relaxed
             // scorer strips roles and categories and then keeps anything above zero.
-            ...(explicitCategory && categoryResolution.kind === "resolved" ? { keepCategories: categoryResolution.values } : {}),
+            ...(explicitCategory ? (() => {
+              // One definition: the spec module builds the SQL clause for the strict pool and this predicate for the
+              // relaxed tier, so the two cannot ask different questions.
+              const spec = categoryFilterSpec(categoryResolution.key);
+              return spec ? { keepCategories: (job: any) => matchesCategorySpec(job, spec) } : {};
+            })() : {}),
             ...(Number(strictFilters.salaryMin) > 0 ? { keepSalaryFloor: { annual: Number(strictFilters.salaryMin) } } : {}),
           })
         : isPersonalized || hasResume

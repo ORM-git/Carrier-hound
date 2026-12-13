@@ -1,3 +1,4 @@
+import { categoryFilterSpec, categoryFilterOrClause, matchesCategorySpec } from "../categoryTitleFallback";
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { applyCategoryFallback, categoryFallbackOrClause, CATEGORY_TITLE_FALLBACK_TERMS, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
@@ -154,3 +155,34 @@ describe("category title fallback", () => {
     expect(c).not.toMatch(/imatch\.\\ymobile\\y/);
     expect(TERM_LIST_CATEGORY_SLUGS.has("mobile-dev")).toBe(true);
   });
+
+describe("the four chips that are not stored categories have specs too", () => {
+  // They used to return null, so the relaxed tier had no predicate for them and admitted anything. "other" is about
+  // 31 percent of the corpus, so the chip most likely to be picked was the one still carrying the original bug.
+  it("other selects exactly the other bucket", () => {
+    const spec = categoryFilterSpec("other")!;
+    expect(spec).toEqual({ categories: ["other"], terms: [] });
+    expect(categoryFilterOrClause(spec)).toBe("category.eq.other");
+    expect(matchesCategorySpec({ category: "other" }, spec)).toBe(true);
+    expect(matchesCategorySpec({ category: "engineering", title: "Backend Engineer" }, spec)).toBe(false);
+  });
+
+  it("remote is the boolean, not a category list - an empty categories list must not become in('category', [])", () => {
+    const spec = categoryFilterSpec("remote")!;
+    expect(spec.categories).toEqual([]);
+    expect(spec.remote).toBe(true);
+    expect(categoryFilterOrClause(spec)).toContain("remote.eq.true");
+    expect(matchesCategorySpec({ category: "design", remote: true }, spec)).toBe(true);
+    expect(matchesCategorySpec({ category: "design", remote: false }, spec)).toBe(false);
+  });
+
+  it("internships and fresher carry job type and title terms", () => {
+    const intern = categoryFilterSpec("internships")!;
+    expect(intern.jobTypes).toEqual(["internship"]);
+    expect(intern.terms).toContain("internship");
+    expect(matchesCategorySpec({ job_type: "internship" }, intern)).toBe(true);
+    const fresher = categoryFilterSpec("fresher")!;
+    expect(fresher.terms).toContain("junior");
+    expect(matchesCategorySpec({ title: "Junior Developer" }, fresher)).toBe(true);
+  });
+});
