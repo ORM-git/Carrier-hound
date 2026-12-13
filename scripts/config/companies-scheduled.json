@@ -145006,5 +145006,22 @@
   {"id": "greenhouse-energage", "name": "Energage", "type": "greenhouse", "target": "energage", "enabled": true},
   {"id": "greenhouse-energyandenvironmentlab", "name": "UChicago Energy &amp; Environment Lab", "type": "greenhouse", "target": "energyandenvironmentlab", "enabled": true},
   {"id": "greenhouse-energysolutionsinternships", "name": "Energy Solutions Internships", "type": "greenhouse", "target": "energysolutionsinternships", "enabled": true},
-  {"id": "greenhouse-enformion", "name": "Enformion", "type": "greenhouse", "target": "enformion", "enabled": true}
+  {"id": "greenhouse-enformion", "name": "Enformion", "type": "greenhouse", "target": "enformion", "enabled": true},
+  {"id": "greenhouse-enlacehealth", "name": "Enlace Health", "type": "greenhouse", "target": "enlacehealth", "enabled": true},
+  {"id": "greenhouse-ensemble", "name": "Ensemble", "type": "greenhouse", "target": "ensemble", "enabled": true},
+  {"id": "greenhouse-envoymortgage", "name": "Envoy Mortgage", "type": "greenhouse", "target": "envoymortgage", "enabled": true},
+  {"id": "greenhouse-equityzen", "name": "EquityZen", "type": "greenhouse", "target": "equityzen", "enabled": true},
+  {"id": "greenhouse-ethos", "name": "Ethos", "type": "greenhouse", "target": "ethos", "enabled": true},
+  {"id": "greenhouse-exactera", "name": "Exactera", "type": "greenhouse", "target": "exactera", "enabled": true},
+  {"id": "greenhouse-1456754456yhgbhfg", "name": "Davidson Kempner Capital Management", "type": "greenhouse", "target": "1456754456yhgbhfg", "enabled": true},
+  {"id": "greenhouse-1stdibscom", "name": "Careers at 1stDibs", "type": "greenhouse", "target": "1stdibscom", "enabled": true},
+  {"id": "greenhouse-240tutoringinc", "name": "240 Tutoring, Inc", "type": "greenhouse", "target": "240tutoringinc", "enabled": true},
+  {"id": "greenhouse-2kmadrid", "name": "2K Madrid", "type": "greenhouse", "target": "2kmadrid", "enabled": true},
+  {"id": "greenhouse-5minlab", "name": "5minlab", "type": "greenhouse", "target": "5minlab", "enabled": true},
+  {"id": "greenhouse-a1msolutions", "name": "A1M Solutions", "type": "greenhouse", "target": "a1msolutions", "enabled": true},
+  {"id": "greenhouse-aavantgardebio", "name": "AAVantgarde Bio", "type": "greenhouse", "target": "aavantgardebio", "enabled": true},
+  {"id": "greenhouse-agilize", "name": "Agilize", "type": "greenhouse", "target": "agilize", "enabled": true},
+  {"id": "greenhouse-aiedu", "name": "The AI Education Project", "type": "greenhouse", "target": "aiedu", "enabled": true},
+  {"id": "greenhouse-airup", "name": "air up", "type": "greenhouse", "target": "airup", "enabled": true},
+  {"id": "greenhouse-alabaster", "name": "Alabaster", "type": "greenhouse", "target": "alabaster", "enabled": true}
 ]
