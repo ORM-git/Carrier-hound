@@ -63,7 +63,7 @@ process.env.NEXT_PUBLIC_SUPABASE_URL =
 process.env.SUPABASE_SERVICE_ROLE_KEY =
   process.env.SUPABASE_SERVICE_ROLE_KEY || "mock-service-role-key";
 
-import { ADMIN_EMAIL } from "../src/lib/admin/constants";
+import { ADMIN_EMAIL } from "../src/lib/admin/allowList.server";
 import {
   listPendingEarlyAccessRequests,
   approveEarlyAccessRequest,

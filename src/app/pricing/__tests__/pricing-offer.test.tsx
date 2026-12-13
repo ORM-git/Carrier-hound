@@ -134,6 +134,37 @@ describe("pricing offer + mobile per-day design", () => {
     expect(document.body.style.overflow).toBe("");
   });
 
+  it("the offer sheets centre on the pricing column, not the viewport, and keep the slide-up", async () => {
+    // jsdom has no layout, so stand in the real desktop geometry: a 1440 viewport with the
+    // column laid out inside the shell's rail offset (left 244, width 1024 => centre 756).
+    const column = container.querySelector("[data-cm-align='pricing-column']")!;
+    const rectSpy = vi.spyOn(column, "getBoundingClientRect").mockReturnValue({
+      left: 244, right: 1268, width: 1024, top: 0, bottom: 0, height: 0, x: 244, y: 0, toJSON: () => ({}),
+    } as DOMRect);
+    const widthSpy = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1440);
+    const shiftOf = (id: string) => container.querySelector<HTMLElement>(`#${id}`)!.style.getPropertyValue("--cm-sheet-shift");
+
+    await act(async () => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    // 756 - 720 = 36px right of where a viewport-centred fixed sheet sits.
+    for (const id of ["cmChoiceSheet", "cmWheelSheet", "cmResultSheet"]) expect(shiftOf(id)).toBe("36px");
+
+    // Mobile: the column spans the viewport, so nothing moves.
+    widthSpy.mockReturnValue(390);
+    rectSpy.mockReturnValue({ left: 0, right: 390, width: 390, top: 0, bottom: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+    await act(async () => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    for (const id of ["cmChoiceSheet", "cmWheelSheet", "cmResultSheet"]) expect(shiftOf(id)).toBe("0px");
+
+    // The horizontal alignment rides on `translate`, so the slide-up transform is untouched.
+    const css = container.querySelector("style")!.textContent!;
+    expect(css).toContain("translate: var(--cm-sheet-shift, 0px) 0;");
+    expect(css).toContain("transform: translateY(105%);");
+    expect(css).toContain(".cm-sheet.show { transform: translateY(0); }");
+  });
+
   it("mobile tabs show per-day price and total derived from plan config", () => {
     const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
     const text = picker.textContent!;
@@ -343,20 +374,55 @@ describe("signed-in offer (server API)", () => {
     expect(mockFetch).toHaveBeenCalledWith("/api/billing/offer", expect.objectContaining({ headers: { Authorization: "Bearer tok-1" } }));
     expect(container.querySelector("#cmBar")!.className).toContain("show");
     expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    // A live offer leaves the sheets in the layout: only a spent offer locks them.
+    for (const id of ["cmChoiceSheet", "cmWheelSheet", "cmResultSheet"]) {
+      expect(container.querySelector(`#${id}`)!.hasAttribute("hidden")).toBe(false);
+    }
+    expect(container.querySelector("#cm-offer")!.getAttribute("data-cm-offer-locked")).toBeNull();
     const card = container.querySelector('[data-plan-card="monthly"]')!;
     expect(card.textContent).toContain("40% off applied");
     expect(card.textContent).toContain("then ₹799/month");
     expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹479");
   });
 
-  it("used offer: no wheel, no discount", async () => {
+  it("used offer: no wheel, no discount, and the page says the offer is spent", async () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "used" }) });
     await mount();
     await act(async () => {
       vi.advanceTimersByTime(2000);
     });
     expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
-    expect(container.querySelector("#cmBar")!.className).not.toContain("show");
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    // A dead wheel that looks alive is worse than no wheel: the state is stated in one line.
+    expect(container.querySelector("#cmBar")!.className).toContain("note");
+    expect(container.querySelector("#cmBarNote")!.textContent).toContain("already been used");
+    expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
+    expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).toContain("₹799");
+  });
+
+  it("expired offer: no wheel, and the page says the offer has expired", async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "expired" }) });
+    await mount();
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmBarNote")!.textContent).toContain("has expired");
+    expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
+  });
+
+  it("a failed offer read is stated, never papered over with the local guest offer", async () => {
+    mockFetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: "OFFER_UNAVAILABLE" }) });
+    await mount();
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    // The guest flow would have opened the wheel and shown 40% off that the charge never honours.
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmBarNote")!.textContent).toContain("could not load your discount");
+    expect(localStorage.getItem("cm_offer_v1")).toBeNull();
     expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
   });
 
@@ -426,6 +492,56 @@ describe("signed-in offer (server API)", () => {
     expect(container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.textContent).toBe("Spin");
   });
 
+  it("a spin answered with an expired row states the end instead of a fake win", async () => {
+    mockFetch.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return { ok: true, json: async () => activeOffer({ status: "expired" }) };
+      return { ok: true, json: async () => ({ offer: null }) };
+    });
+    await mount();
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.click();
+      vi.advanceTimersByTime(1300);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(container.querySelector("#cmResultSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmBarNote")!.textContent).toContain("has expired");
+    expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
+  });
+
+  it("an account with no live offer has no wheel in the layout, and cannot spin one up", async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "expired" }) });
+    await mount();
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    // The bar said "expired" while the wheel stayed laid out underneath it. Both read the same state now.
+    for (const id of ["cmChoiceSheet", "cmWheelSheet", "cmResultSheet"]) {
+      expect(container.querySelector(`#${id}`)!.hasAttribute("hidden")).toBe(true);
+    }
+    expect(container.querySelector("#cm-offer")!.getAttribute("data-cm-offer-locked")).toBe("true");
+    expect(container.querySelector("#cmBar")!.className).toContain("note");
+
+    // A page open from before the state was known must not be able to claim either.
+    (window as any).CareermonkeOffer.open();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.click();
+      vi.advanceTimersByTime(1500);
+      await Promise.resolve();
+    });
+    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmResultSheet")!.className).not.toContain("show");
+    expect(mockFetch.mock.calls.filter((c: any[]) => c[1]?.method === "POST")).toHaveLength(0);
+  });
+
   it("buy with an active offer uses the one-time path with offerId, never the subscription path", async () => {
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true"; // even with auto-renew on, the offer is a one-time order
     mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
@@ -471,17 +587,15 @@ describe("signed-in offer (server API)", () => {
     expect(container.querySelector("#cmBar")!.className).not.toContain("show");
   });
 
-  it("GET failure (503) degrades to the local flow", async () => {
+  it("GET failure (503) is stated, and a signed-in page never falls back to the local guest offer", async () => {
     mockFetch.mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: "x", code: "OFFER_UNAVAILABLE" }) });
     await mount();
     await act(async () => {
       vi.advanceTimersByTime(1300);
     });
-    // Entry choice shows first; "Try your luck" opens the wheel as before.
-    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
-    });
-    expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
+    // Before this, the page silently ran the guest flow: 40% off on screen, list price on the Razorpay sheet.
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmBarNote")!.textContent).toContain("could not load your discount");
+    expect(localStorage.getItem("cm_offer_v1")).toBeNull();
   });
 });

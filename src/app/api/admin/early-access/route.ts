@@ -8,7 +8,7 @@ import {
   rejectEarlyAccessRequest,
 } from "@/lib/admin/earlyAccess";
 
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 
 export const runtime = "edge";
 

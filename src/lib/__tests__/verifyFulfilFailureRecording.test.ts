@@ -15,7 +15,7 @@ vi.mock("@/lib/events/failedEvents", () => ({
   recordFailedEvent: (...args: any[]) => (recordFailedEvent as any)(...args),
 }));
 vi.mock("@/lib/db/rpcRetry", () => ({ rpcWithRetry: (fn: any) => fn() }));
-vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({ reportRequestErrorToSentry: () => {} }));
+vi.mock("@/lib/monitoring/sentryServerReporter", () => ({ reportRequestErrorToSentry: () => {} }));
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 
 import { POST as verifyPOST } from "@/app/api/billing/razorpay/verify/route";

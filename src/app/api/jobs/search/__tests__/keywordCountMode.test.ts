@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
+import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 
 // A keyword search must not ask for an exact count: its OR of unindexed substring branches
 // scans every row and hits the 15s statement timeout. Filters without a keyword stay exact.
@@ -39,7 +40,11 @@ beforeAll(async () => {
 }, 60000);
 beforeEach(() => { seen.countModes = []; });
 
-describe("search count mode", () => {
+// FEED_NO_COUNT (on by default since #1627) removes the count request entirely, so this suite pins it off to keep
+// testing the count mode it exists for, and the default no-count shape is asserted beside it below.
+describe("search count mode (FEED_NO_COUNT pinned off)", () => {
+  beforeEach(() => __setFeedNoCountForTests(false));
+  afterEach(() => __setFeedNoCountForTests(null));
   it("keyword search requests an estimated count, never exact", async () => {
     await search(new Request("https://x.test/api/jobs/search?q=engineer"));
     expect(seen.countModes).toContain("estimated");
@@ -48,5 +53,19 @@ describe("search count mode", () => {
   it("a filter without a keyword still requests an exact count", async () => {
     await search(new Request("https://x.test/api/jobs/search?category=engineering"));
     expect(seen.countModes).toContain("exact");
+  });
+});
+
+describe("no-count mode (the default)", () => {
+  beforeEach(() => { __setFeedNoCountForTests(true); seen.countModes = []; });
+  afterEach(() => __setFeedNoCountForTests(null));
+
+  it("neither a keyword search nor a plain filter requests any count", async () => {
+    const keyword = await (await search(new Request("https://x.test/api/jobs/search?q=engineer"))).json();
+    const filter = await (await search(new Request("https://x.test/api/jobs/search?category=engineering"))).json();
+    expect(seen.countModes.length).toBeGreaterThan(0);
+    expect(seen.countModes.every((m) => m === undefined)).toBe(true);
+    expect(keyword.totalCount).toBeNull();
+    expect(filter.totalCount).toBeNull();
   });
 });

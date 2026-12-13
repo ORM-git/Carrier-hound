@@ -2,6 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
+import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 import {
   normalizeDate,
   cleanText,
@@ -48,9 +49,14 @@ interface BambooHRResponse {
 
 export class BambooHRAdapter implements SourceAdapter {
   readonly type = 'bamboohr';
+  /** Detail fetches are one request per posting, so reuse whatever the pipeline already stored. */
+  readonly preloadsKnownJobs = true;
+  /** Bounded per board so a large board still finishes inside its budget and writes what it has. */
+  maxDetailFetchesPerBoard = 50;
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
+    const startedAt = (ctx?.now ?? Date.now)();
     const url = `https://${slug}.bamboohr.com/careers/list`;
     const data = await politeFetchJson<BambooHRResponse | BambooHRJob[]>(url);
 
@@ -72,6 +78,40 @@ export class BambooHRAdapter implements SourceAdapter {
 
     const companyName = source.name.replace(/\s*\(BambooHR\)$/i, '').trim();
     const nowIso = new Date().toISOString();
+
+    // The list endpoint carries no description field at all. The body is one request per posting at
+    // /careers/{id}/detail -> result.jobOpening.description (HTML, 2,924 chars on the board probed
+    // 13 Dec 2026). Only postings the pipeline has never seen are fetched here: a row already stored
+    // without a body is backlog, and the backfill owns that. Retrying backlog in the hourly shard is
+    // how 38k missing rows would become 38k requests inside one day's fires.
+    const budget = detailBudget(ctx, startedAt);
+    const stats = emptyDetailStats();
+    const descriptionById = new Map<string, string>();
+    for (const j of rawList) {
+      const jobId = String(j.id || j.jobOpeningId || '');
+      if (!jobId) continue;
+      const known = ctx?.knownJobs?.get(`${slug}-${jobId}`);
+      if (known) {
+        if (isStubDescription(known.description)) stats.backlog++;
+        else stats.reused++;
+        continue;
+      }
+      if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
+        stats.deferred++;
+        continue;
+      }
+      stats.fetched++;
+      try {
+        const detail = await politeFetchJson<{ result?: { jobOpening?: { description?: string | null } } }>(
+          `https://${slug}.bamboohr.com/careers/${jobId}/detail`
+        );
+        const desc = cleanAndTruncateDescription(detail?.result?.jobOpening?.description, 4000);
+        if (desc) descriptionById.set(jobId, desc);
+      } catch {
+        // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
+      }
+    }
+    logDetailPass(source.name, stats);
 
     return rawList
       .filter((j) => j && (j.jobOpeningName || j.title) && (j.id || j.jobOpeningId))
@@ -101,7 +141,7 @@ export class BambooHRAdapter implements SourceAdapter {
           remote_eligibility: detectRemoteEligibility(location, remote),
           job_type: sourceEmploymentType(title, j.employmentStatusLabel),
           seniority: detectSeniority(title),
-          description: cleanAndTruncateDescription(j.description, 1500),
+          description: descriptionById.get(jobId) || null,
           apply_url: applyUrl,
           source_url: `https://${slug}.bamboohr.com/careers`,
           category: source.category || detectCategory(title, [j.departmentLabel || '']),

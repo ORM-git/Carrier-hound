@@ -14,26 +14,44 @@ export const runtime = "edge";
 /**
  * GET /api/jobs/suggested-searches (owner, 9 Dec): replaces the hardcoded engineering
  * Suggested Searches sidebar list. Signed-in users pass their own saved roles (?roles=);
- * everyone else gets the biggest live categories. Every returned suggestion is backed by
- * a live count > 0, so its click always returns results.
+ * everyone else gets the biggest live categories. Every returned suggestion is backed by a
+ * live row, so its click always returns results.
  *
  * Public, read-only, anon key only over jobs_public (the masked surface anonymous search
  * uses): no paid field (company, salary, description, apply URL) can ever appear here.
  *
- * Honesty rule for the non-empty guarantee: the count predicate per category is a STRICT
- * SUBSET of the predicate /api/jobs/search applies for the same `category` value
- * (search/route.ts category chain): equality on the DB category values only, never the
- * title-ilike fallbacks. Subset count > 0 implies the search predicate is non-empty, so the
+ * 503 fix (11 Dec). The first version ran one `count: "exact"` per category, 13 of them in
+ * parallel, with a 4s abort. Measured against production that can never succeed:
+ *   - a single exact count through jobs_public with the base predicates is cancelled by the
+ *     database statement timeout (57014) at ~15s, before the 4s abort is even the issue;
+ *   - 13 parallel category queries queue behind each other: the first six answer in ~1s and
+ *     the rest take 11-16s, two of them hitting 57014.
+ * So every category came back null, `anyOk` stayed false, and every request answered 503.
+ * Exact counts on this surface are not affordable, and neither is a fan-out.
+ *
+ * What it does now: ONE early-stopping read of active rows (no ORDER BY - an ordered read
+ * through the view's `is_active OR status` predicate cannot use an index and hits the same
+ * timeout), histogrammed in memory. Each returned suggestion is proven non-empty by the rows
+ * actually returned, which is a stronger guarantee than a count. Ranking is by presence in
+ * that sample rather than a full count, so the list is "busiest in a live sample", not an
+ * exact census; the sidebar shows the same five suggestions for the same purpose.
+ *
+ * Honesty rule for the non-empty guarantee: the row predicate per category is a STRICT
+ * SUBSET of the predicate /api/jobs/search applies for the same `category` value (search
+ * route's category chain): equality on the DB category values only, never the title-ilike
+ * fallbacks. A live row in that subset implies the search predicate is non-empty, so the
  * guarantee holds even if the two clauses drift apart. Keep COUNT_VALUES in sync with the
  * search route's equality sets.
  *
  * Chosen defaults (labeled per owner rule): 5 suggestions max, 3 roles max, 60 chars per
- * role, 5-minute shared cache so the count fan-out runs at most ~12x/hour globally.
+ * role, 5-minute shared cache so the sample runs at most ~12x/hour globally.
  */
 const MAX_SUGGESTIONS = 5;
 const MAX_ROLES = 3;
 const MAX_ROLE_LEN = 60;
-const COUNT_TIMEOUT_MS = 4000;
+const SAMPLE_LIMIT = 1000;
+const SAMPLE_TIMEOUT_MS = 4000;
+const PROBE_TIMEOUT_MS = 2500;
 const RATE_LIMIT = { maxRequests: 60, windowSeconds: 60 };
 const rateLimitStore = new Map<string, { count: number; resetAt: number }>();
 
@@ -66,62 +84,101 @@ interface Suggestion {
   category: string;
 }
 
-// Counts do not depend on ?roles=, so they are computed once per TTL per isolate and roles
-// are applied after. Single-flight: concurrent misses share one fan-out, so the per-IP rate
-// limit can never multiply the 16-count fan-out 60x. (A single grouped query would need an
-// owner-run SQL function; PostgREST cannot GROUP BY through the client.)
-const COUNTS_TTL_MS = 5 * 60 * 1000;
-let countsCache: { at: number; counts: Map<string, number> } | null = null;
-let countsInFlight: Promise<Map<string, number> | null> | null = null;
+// The live set does not depend on ?roles=, so it is computed once per TTL per isolate and
+// roles are applied after. Single-flight: concurrent misses share one sample read, so the
+// per-IP rate limit can never multiply it 60x.
+const SCORES_TTL_MS = 5 * 60 * 1000;
+let scoresCache: { at: number; scores: Map<string, number> } | null = null;
+let scoresInFlight: Promise<Map<string, number> | null> | null = null;
 
-async function countCategory(client: any, category: string): Promise<number | null> {
+/**
+ * One early-stopping read of active rows, histogrammed by DB category value.
+ * No ORDER BY on purpose: ordering by posted_at through jobs_public (is_active OR status)
+ * cannot use an index and was cancelled at the statement timeout in production.
+ */
+async function readLiveCategorySample(client: any): Promise<Map<string, number> | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), SAMPLE_TIMEOUT_MS);
   try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), COUNT_TIMEOUT_MS);
-    try {
-      // Same base predicates as /api/jobs/search (jobs_public is is_active OR status active).
-      const { count, error } = await client
-        .from("jobs_public")
-        .select("id", { count: "exact", head: true })
-        .or(VISIBLE_SOURCE_FILTER)
-        .eq("is_active", true)
-        .eq("status", "active")
-        .in("category", countValues(category))
-        .abortSignal(ctrl.signal);
-      if (error) return null;
-      return typeof count === "number" ? count : null;
-    } finally {
-      clearTimeout(timer);
+    // Same base predicates as /api/jobs/search (jobs_public is is_active OR status active).
+    const { data, error } = await client
+      .from("jobs_public")
+      .select("category")
+      .or(VISIBLE_SOURCE_FILTER)
+      .eq("is_active", true)
+      .eq("status", "active")
+      .limit(SAMPLE_LIMIT)
+      .abortSignal(ctrl.signal);
+    if (error || !Array.isArray(data)) return null;
+    const counts = new Map<string, number>();
+    for (const row of data) {
+      const c = row?.category;
+      if (typeof c === "string" && c.length > 0) counts.set(c, (counts.get(c) ?? 0) + 1);
     }
+    return counts;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-async function getCategoryCounts(client: any): Promise<Map<string, number> | null> {
+/** Filter-value scores from the sample: sum over that filter value's DB category values. */
+function scoresFromSample(sample: Map<string, number>): Map<string, number> {
+  const scores = new Map<string, number>();
+  for (const c of JOB_FUNCTION_VALUES) {
+    let n = 0;
+    for (const v of countValues(c)) n += sample.get(v) ?? 0;
+    if (n > 0) scores.set(c, n);
+  }
+  return scores;
+}
+
+async function getCategoryScores(client: any): Promise<Map<string, number> | null> {
   const now = Date.now();
-  if (countsCache && now - countsCache.at < COUNTS_TTL_MS) return countsCache.counts;
-  if (countsInFlight) return countsInFlight;
-  countsInFlight = (async () => {
-    const categories = JOB_FUNCTION_VALUES;
-    const results = await Promise.all(categories.map((c) => countCategory(client, c)));
-    const counts = new Map<string, number>();
-    let anyOk = false;
-    categories.forEach((c, i) => {
-      const n = results[i];
-      if (n !== null) {
-        anyOk = true;
-        counts.set(c, n);
-      }
-    });
-    if (!anyOk) return null;
-    countsCache = { at: Date.now(), counts };
-    return counts;
+  if (scoresCache && now - scoresCache.at < SCORES_TTL_MS) return scoresCache.scores;
+  if (scoresInFlight) return scoresInFlight;
+  scoresInFlight = (async () => {
+    const sample = await readLiveCategorySample(client);
+    if (!sample) {
+      // Serve the last good list rather than 503 when the database stalls.
+      return scoresCache ? scoresCache.scores : null;
+    }
+    const scores = scoresFromSample(sample);
+    scoresCache = { at: Date.now(), scores };
+    return scores;
   })();
   try {
-    return await countsInFlight;
+    return await scoresInFlight;
   } finally {
-    countsInFlight = null;
+    scoresInFlight = null;
+  }
+}
+
+/**
+ * Existence probe for one category the sample did not cover (a saved role's category, or a
+ * small category). LIMIT 1 stops at the first matching row, so this stays cheap; it never
+ * asks for a count.
+ */
+async function categoryHasJobs(client: any, category: string): Promise<boolean> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), PROBE_TIMEOUT_MS);
+  try {
+    const { data, error } = await client
+      .from("jobs_public")
+      .select("id")
+      .or(VISIBLE_SOURCE_FILTER)
+      .eq("is_active", true)
+      .eq("status", "active")
+      .in("category", countValues(category))
+      .limit(1)
+      .abortSignal(ctrl.signal);
+    if (error) return false;
+    return Array.isArray(data) && data.length > 0;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -169,9 +226,9 @@ async function getHandler(req: Request) {
     );
   }
 
-  const counts = await getCategoryCounts(client);
-  if (!counts) {
-    log.warn("all category counts failed");
+  const scores = await getCategoryScores(client);
+  if (!scores) {
+    log.warn("live category sample failed");
     return NextResponse.json(
       { error: "Suggestions unavailable." },
       { status: 503, headers: { "Cache-Control": "no-store" } }
@@ -179,14 +236,19 @@ async function getHandler(req: Request) {
   }
 
   const suggestions: Suggestion[] = [];
+  const covered = new Set<string>();
   for (const pair of rolePairs) {
-    if ((counts.get(pair.category) ?? 0) > 0) {
+    // In the sample: proven live. Otherwise one cheap existence probe, still a live row.
+    const live = scores.has(pair.category) || (await categoryHasJobs(client, pair.category));
+    if (live && !covered.has(pair.category)) {
       suggestions.push({ name: pair.role, category: pair.category });
+      covered.add(pair.category);
     }
   }
-  const covered = new Set(suggestions.map((s) => s.category));
-  const top = JOB_FUNCTION_VALUES.filter((c) => !covered.has(c) && (counts.get(c) ?? 0) > 0)
-    .sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0));
+
+  const top = JOB_FUNCTION_VALUES.filter((c) => !covered.has(c) && (scores.get(c) ?? 0) > 0).sort(
+    (a, b) => (scores.get(b) ?? 0) - (scores.get(a) ?? 0)
+  );
   for (const c of top) {
     if (suggestions.length >= MAX_SUGGESTIONS) break;
     suggestions.push({ name: jobFunctionLabel(c), category: c });

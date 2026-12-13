@@ -783,7 +783,7 @@ async function runTests() {
 
     const liveJobsResult = await getLiveJobs({ search: "security" });
     assert.deepStrictEqual(liveJobsResult.jobs, [], "Must return empty jobs on 403");
-    assert.strictEqual(liveJobsResult.totalCount, 0, "Must return totalCount 0 on 403");
+    assert.strictEqual(liveJobsResult.totalCount, null, "Must return totalCount null (unknown) on 403, never 0");
     assert.strictEqual(liveJobsResult.error, "forbidden", "Must flag error as forbidden");
 
     const singleJobResult = await getLiveJobById("job-001");

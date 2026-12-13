@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 # public.jobs CHECK constraints (NOT VALID ones still apply to new/updated rows).
@@ -58,6 +59,48 @@ def sanitize_salaries(jobs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]],
         if _non_finite(job.get("salary_min")) or _non_finite(job.get("salary_max")):
             job = {**job, "salary_min": None, "salary_max": None, "salary_period": None}
             sanitized.append(rejection(job, "sanitize", "non-finite salary set to null"))
+        out.append(job)
+    return out, sanitized
+
+
+# A posted_at this far ahead of now is not a posting time. Board feeds publish date-only fields (Date_Opened
+# and friends) that a writer stores verbatim, and a placeholder or a future-dated opening pins the row to the
+# top of the guest feed under newest-sort until the date arrives. A day of tolerance keeps a board's clock
+# skew out of it.
+FUTURE_POSTED_AT_TOLERANCE = timedelta(days=1)
+POSTED_AT_CLAMPED = "_posted_at_clamped"
+
+
+def parse_timestamp(value: Any) -> datetime | None:
+    """ISO-8601 to an aware UTC datetime, or None. A naive value is UTC, the same rule as _normalize_iso_date."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
+
+
+def sanitize_future_posted_at(
+    jobs: list[dict[str, Any]], now: datetime | None = None, tolerance: timedelta = FUTURE_POSTED_AT_TOLERANCE
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """A posted_at more than `tolerance` in the future is replaced by the row's own first-seen (first_seen_at,
+    else last_seen_at, which the row builder sets to the fetch time), and the row is marked so an update of an
+    existing row keeps the date it already has instead of being re-dated on every run. The row is never
+    rejected and nothing is clamped to now: a date problem must not lose the job, and now() would keep moving.
+    A date in the past, midnight or not, is untouched: this only fires on a value ahead of the clock."""
+    cutoff = (now or datetime.now(timezone.utc)) + tolerance
+    out: list[dict[str, Any]] = []
+    sanitized: list[dict[str, Any]] = []
+    for job in jobs:
+        posted = parse_timestamp(job.get("posted_at"))
+        if posted is None or posted <= cutoff:
+            out.append(job)
+            continue
+        first_seen = parse_timestamp(job.get("first_seen_at")) or parse_timestamp(job.get("last_seen_at"))
+        job = {**job, "posted_at": first_seen.isoformat() if first_seen else None, POSTED_AT_CLAMPED: True}
+        sanitized.append(rejection(job, "sanitize", "posted_at in the future replaced by first seen"))
         out.append(job)
     return out, sanitized
 

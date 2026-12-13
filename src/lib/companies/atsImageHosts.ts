@@ -55,6 +55,18 @@ export const ATS_HOST_KEYWORDS = [
   "adzuna.co.uk",
   // Adzuna India: ingested country "in" (scripts/scraper/fetch_aggregators_and_india.py); redirect_url is www.adzuna.in
   "adzuna.in",
+  // Arbeitnow family, observed live as company-logo sources on /jobs (12 Dec): the feed's own domain was being
+  // rendered as the employer's mark. One feed, several TLDs; the base domain is already listed above.
+  "arbeitnow.ch",
+  "arbeitnow.co.uk",
+  // Job boards the old CompanyLogo local list refused and this list did not: the consolidation ran both ways.
+  // naukri.com was caught by companyLogo.test.tsx on the first keeper run, which is the argument for one list.
+  "naukri.com",
+  // Our own hosts and preview deployments: never an employer's mark.
+  "careermonke.com",
+  "netlify.app",
+  "netlify.com",
+  "localhost",
   "monster.com",
   "simplyhired.com",
   "dice.com",

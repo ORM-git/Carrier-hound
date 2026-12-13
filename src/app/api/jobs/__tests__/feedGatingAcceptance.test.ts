@@ -9,6 +9,7 @@
  *   disclosed"), no employer identity; Pro: full access.
  * Complements #1006 (flag matrix, ranking only) and #1037 (privacy matrix, flags at defaults).
  */
+import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
@@ -252,12 +253,13 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
     ["datePosted 24h (IDC is 48h old)", { datePosted: "24h" }, [IDA, IDB]],
     ["all combined (AND)", CONSTRAINT_QS, [IDA]],
   ];
-  // Owner, 6 Dec: includeCompany is paid-only (it unmasks a locked employer). Free: ignored, full set.
-  // Pro: still enforced.
-  it.each(ROUTE_NAMES)("%s / free: includeCompany is ignored - full set, not the 1 matching row", async (route) => {
+  // Owner, 6 Dec: includeCompany was paid-only (it unmasks a locked employer). Owner, 12 Dec: the lock is off,
+  // so a Free account's includeCompany filters like everyone else's. The assertions read the gate, so flipping
+  // COMPANY_FILTER_REQUIRES_PRO back restores and re-asserts the 6 Dec policy with no edit here.
+  it.each(ROUTE_NAMES)("%s / free: includeCompany follows the company gate", async (route) => {
     const { status, body } = await ROUTES[route]("free", { includeCompany: "acmeqxid corp" });
     expect(status).toBe(200);
-    expect(ids(body)).toEqual([...ALL].sort());
+    expect(ids(body)).toEqual(COMPANY_FILTER_REQUIRES_PRO ? [...ALL].sort() : [IDA]);
   });
   it.each(ROUTE_NAMES)("%s / pro: includeCompany still filters to the named company", async (route) => {
     const { status, body } = await ROUTES[route]("pro", { includeCompany: "acmeqxid corp" });
@@ -282,14 +284,19 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
     for (const j of body.jobs.filter((x: any) => x.id !== IDC)) expect(j.tierProvenance.tier).toBe(0);
   });
 
-  it.each(ROUTE_NAMES)("%s: includeCompany without the service key never broadens and never narrows for Free (degraded empty)", async (route) => {
-    // The route no longer 503s on includeCompany for non-Pro (the constraint is dropped before the
-    // service-key gate); the jobs_public fallback cannot express company constraints at all, so it
-    // fails closed as a degraded empty result. Either way the hidden employer cannot shape the set.
+  it.each(ROUTE_NAMES)("%s: includeCompany without the service key never broadens and never narrows for Free", async (route) => {
+    // While the gate is on the constraint is dropped before the service-key check, so the request answers 200
+    // with the jobs_public feed. With the gate off it reaches the same fail-closed 503 excludeCompany gets,
+    // because jobs_public cannot express a company constraint at all. Either way it never broadens the set.
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     const { status, body } = await ROUTES[route]("free", { includeCompany: "Acmeqxid Corp" });
-    expect(status).toBe(200);
-    expect(body.jobs).toEqual([]);
+    if (COMPANY_FILTER_REQUIRES_PRO) {
+      expect(status).toBe(200);
+      expect(body.jobs).toEqual([]);
+    } else {
+      expect(status).toBe(503);
+      expect(body.jobs).toEqual([]);
+    }
   });
 
   it.each(ROUTE_NAMES)("%s: open company constraints (excludeCompany) without the service key still fail closed (503), never broaden", async (route) => {
@@ -308,10 +315,13 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
 const NON_PRO = CELLS.filter(([, t]) => t !== "pro");
 const OPEN_ORACLE = NON_PRO.map(([r, t]) => [r, t, "excludeCompany"] as const);
 describe("FINDING F5: non-Pro includeCompany/excludeCompany narrow results by masked employer name", () => {
-  it.each(NON_PRO)("FIXED POLICY %s / %s ?includeCompany=<name>: a masked attribute must not change the non-Pro result set", async (route, tier) => {
+  // Owner, 12 Dec: with the company gate off this is the accepted trade - a non-Pro account can narrow by
+  // employer name. The assertion follows the gate instead of pretending the leak is closed.
+  it.each(NON_PRO)("POLICY (gate-aware) %s / %s ?includeCompany=<name>", async (route, tier) => {
     const a = ids((await ROUTES[route](tier, { includeCompany: "Acmeqxid Corp" })).body);
     const b = ids((await ROUTES[route](tier, { includeCompany: "Borealqxid Corp" })).body);
-    expect(a).toEqual(b);
+    if (COMPANY_FILTER_REQUIRES_PRO) expect(a).toEqual(b);
+    else expect(a).not.toEqual(b);
   });
   it.each(OPEN_ORACLE)("EVIDENCE %s / %s ?%s=<name>: result set depends on the hidden employer", async (route, tier, param) => {
     const a = ids((await ROUTES[route](tier, { [param]: "Acmeqxid Corp" })).body);

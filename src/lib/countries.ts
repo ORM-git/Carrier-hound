@@ -167,6 +167,33 @@ export const COUNTRY_CODE_TO_NAME: Record<string, string> = {
   NP: "Nepal",
   PR: "Puerto Rico",
   UZ: "Uzbekistan",
+  // Owner report 11 Dec: live rows whose only country signal is the location text ("Remote - Nicaragua") read as
+  // remote-anywhere because the name was not in this table, so they were served to a Country: IN reader. Names that
+  // appear in live locations and were missing.
+  NI: "Nicaragua",
+  HN: "Honduras",
+  EC: "Ecuador",
+  MD: "Moldova",
+  KZ: "Kazakhstan",
+  AL: "Albania",
+  MK: "North Macedonia",
+  HK: "Hong Kong",
+};
+
+/**
+ * Country names that are not the canonical name above but name the same country. Used where a location string is
+ * matched against countries (eligibility): "Czech Republic" is the same country as Czechia, and a job that says so
+ * was treated as having no country at all.
+ */
+export const COUNTRY_NAME_ALIASES: Record<string, string> = {
+  "czech republic": "CZ",
+  "united states of america": "US",
+  "great britain": "GB",
+  "south korea": "KR",
+  "republic of korea": "KR",
+  holland: "NL",
+  "uae": "AE",
+  "viet nam": "VN",
 };
 
 /**
@@ -260,6 +287,29 @@ export function savedCountriesOrClause(codes: string[], equalityOnly: boolean): 
   const countryClauses = codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
   if (countryClauses.length === 0) return null;
   return [...countryClauses, ...SAVED_COUNTRY_REMOTE_CLAUSES].join(",");
+}
+
+/**
+ * The same saved-countries superset, as two ordered reads instead of one OR.
+ *
+ * The single or() above cannot be served by an index: its country half is an equality and its remote
+ * half is three boolean columns with no index, so the planner gives up and seq-scans the visible table
+ * (measured on jobs_public 12 Dec: 873-1613 ms, Seq Scan, 642,459 rows removed for a 1,000-row pool).
+ * Split into a country arm the composite index on (country_code, job_type, posted_at, id) serves in list
+ * order, and a remote arm, each read with its own ORDER BY ... LIMIT, the two merge in the caller.
+ *
+ * The arms overlap by construction: a remote job that also carries a saved country code satisfies both.
+ * A caller that merges them must dedupe by id (see mergePoolArms), or the pool carries that card twice.
+ *
+ * Only the equality rule has a country arm worth indexing. With the rule off the country half is a
+ * case-insensitive location match, no index serves it, and the caller keeps the single or().
+ */
+export function savedCountriesSplitArms(codes: string[], equalityOnly: boolean): { countryCodes: string[]; remoteClause: string } | null {
+  if (!equalityOnly || codes.length === 0) return null;
+  return {
+    countryCodes: [...codes, COUNTRY_REMOTE_ANYWHERE_CODE],
+    remoteClause: SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES.join(","),
+  };
 }
 
 export type ExplicitCountryConstraint =

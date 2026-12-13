@@ -151,6 +151,7 @@ export default function CookieNotice() {
           We use only essential cookies for sign-in and anonymous error monitoring.{" "}
           <Link
             href="/privacy"
+            prefetch={false}
             className="text-[#2563EB] hover:text-[#1D4ED8] font-semibold underline underline-offset-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 rounded-sm"
           >
             Learn more

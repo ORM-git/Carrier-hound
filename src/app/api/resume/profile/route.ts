@@ -1,0 +1,119 @@
+// POST /api/resume/profile
+//
+// Owner report 11 Dec: a signed-in user uploaded a resume, the browser upsert to candidate_profiles failed, the
+// client caught it with a console.warn, and the page went back to "Add your resume" with the file already in
+// storage. Nothing on screen said the save had failed.
+//
+// This route is the write path of last resort for a confirmed profile. It re-reads the session from the bearer
+// token, so the row's owner is always the verified user and never a client-supplied id, and it writes with the
+// service role - a policy or a column the deployed schema does not carry can no longer turn a save into silence.
+// It only ever writes the columns the profile itself owns.
+import { NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+import { upsertCandidateProfileRow } from "@/lib/resume/serverProfileWrite";
+
+export const runtime = "edge";
+
+const COLUMNS = [
+  "user_id",
+  "name",
+  "email",
+  "phone",
+  "location",
+  "headline",
+  "summary",
+  "skills",
+  "experience_json",
+  "education_json",
+  "certifications",
+  "raw_resume_text",
+  "confirmed_at",
+  "updated_at",
+] as const;
+
+function getSupabaseAdmin() {
+  const supabaseUrl =
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.SUPABASE_URL ||
+    "https://szakevhxhwpeskidvtfs.supabase.co";
+  const serviceKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+
+  if (!supabaseUrl || !serviceKey) {
+    throw new Error("Missing Supabase service role configuration");
+  }
+
+  return createClient(supabaseUrl, serviceKey, {
+    auth: { persistSession: false },
+  });
+}
+
+async function handlePost(req: Request) {
+  try {
+    const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      return NextResponse.json({ error: "Missing or invalid authorization token" }, { status: 401 });
+    }
+    const token = authHeader.replace("Bearer ", "").trim();
+    if (!token) {
+      return NextResponse.json({ error: "Missing or invalid authorization token" }, { status: 401 });
+    }
+
+    const supabaseAdmin = getSupabaseAdmin();
+    const {
+      data: { user },
+      error: userError,
+    } = await supabaseAdmin.auth.getUser(token);
+    if (userError || !user) {
+      return NextResponse.json({ error: "Invalid user session token" }, { status: 401 });
+    }
+
+    const body = await req.json().catch(() => null);
+    const profile = body?.profile;
+    if (!profile || typeof profile !== "object") {
+      return NextResponse.json({ error: "Missing profile payload" }, { status: 400 });
+    }
+
+    // The owner is the verified session, never the body: a client cannot write another user's row.
+    const row: Record<string, unknown> = { user_id: user.id };
+    for (const column of COLUMNS) {
+      if (column === "user_id") continue;
+      if (profile[column] !== undefined) row[column] = profile[column];
+    }
+    if (!row.confirmed_at) row.confirmed_at = new Date().toISOString();
+    if (!row.updated_at) row.updated_at = new Date().toISOString();
+    if (!row.email) row.email = user.email ?? null;
+
+    // The owner is the verified session, passed to the write path rather than trusted to the row: the helper
+    // discards any user_id the row carries, so a body-supplied one cannot reach the write.
+    let { error } = await upsertCandidateProfileRow(supabaseAdmin, user.id, row);
+
+    // Deployed schema may predate the location column; drop it and retry once rather than fail the save.
+    if (error && (error.message?.includes("location") || error.code === "42703")) {
+      delete row.location;
+      const retry = await upsertCandidateProfileRow(supabaseAdmin, user.id, row);
+      error = retry.error;
+    }
+
+    if (error) {
+      return NextResponse.json(
+        { error: `Your resume could not be saved: ${error.message}` },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({ ok: true });
+  } catch (err: any) {
+    return NextResponse.json(
+      { error: `Your resume could not be saved: ${err?.message || "unknown error"}` },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(req: Request) {
+  // A private write of the caller's own profile must never be stored by any cache.
+  const res = await handlePost(req);
+  res.headers.set("Cache-Control", "private, no-store");
+  return res;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluateSourceHealth, IngestRunSnapshot } from "@/lib/observability/sourceHealth";
+import { buildRunCoverage, evaluateSourceHealth, IngestRunSnapshot } from "@/lib/observability/sourceHealth";
 const policy = { maxFailuresInWindow: 1, staleAfterHours: 24 };
 const now = "2026-11-06T12:00:00.000Z";
 describe("source health classification", () => {
@@ -231,5 +231,314 @@ describe("source health classification", () => {
       expect(result.status).toBe("healthy");
       expect(result.lastSuccessAt).toBe("2026-11-06T11:05:00.000Z");
     });
+
+    it("a light cycle that declares the two shards it covers is complete, not overdue (the 2026-12-09 shape)", () => {
+      const runs: IngestRunSnapshot[] = [4, 5].map((shard_id) => ({
+        started_at: "2026-12-09T12:47:00Z",
+        finished_at: "2026-12-09T15:10:00Z",
+        status: "warning",
+        coverage: { cycle_id: "48305295799-1", shard_id, expected_shards: 2, covered_shards: [4, 5] },
+      }));
+      const result = evaluateSourceHealth(runs, { maxFailuresInWindow: 1, staleAfterHours: 12, cycleDeadlineMinutes: 90 }, "2026-12-09T18:08:00.000Z");
+      expect(result.status).toBe("healthy");
+    });
+
+    it("a full run that declares twelve shards and delivers ten is still overdue and incomplete", () => {
+      const all = Array.from({ length: 12 }, (_, i) => i);
+      const runs: IngestRunSnapshot[] = all.slice(0, 10).map((shard_id) => ({
+        started_at: "2026-12-09T20:00:00Z",
+        finished_at: "2026-12-09T21:00:00Z",
+        status: "warning",
+        coverage: { cycle_id: "cycle-full-short", shard_id, expected_shards: 12, covered_shards: all },
+      }));
+      const result = evaluateSourceHealth(runs, { maxFailuresInWindow: 1, staleAfterHours: 12, cycleDeadlineMinutes: 90 }, "2026-12-09T23:00:00.000Z");
+      expect(result.status).toBe("degraded");
+      expect(result.reason).toContain("expected 12 shards, received 10");
+      expect(result.reason).toContain("missing shard(s): 10, 11");
+    });
+
+    it("a failed shard inside a declared light cycle is still degraded", () => {
+      const runs: IngestRunSnapshot[] = [
+        { finished_at: "2026-12-09T15:10:00Z", status: "warning", coverage: { cycle_id: "c-light-fail", shard_id: 4, expected_shards: 2, covered_shards: [4, 5] } },
+        { finished_at: "2026-12-09T15:11:00Z", status: "failed", coverage: { cycle_id: "c-light-fail", shard_id: 5, expected_shards: 2, covered_shards: [4, 5] } },
+      ];
+      const result = evaluateSourceHealth(runs, { maxFailuresInWindow: 1, staleAfterHours: 12 }, "2026-12-09T18:08:00.000Z");
+      expect(result.status).toBe("degraded");
+      expect(result.reason).toContain("failing shard(s): 5");
+    });
+
+    it("counts only the failures since the newest success: one bad cycle after a good one is one", () => {
+      const pair = (id: string, at: string, status: string) =>
+        [0, 1].map((shard_id) => ({
+          started_at: at,
+          finished_at: at,
+          status,
+          coverage: { cycle_id: id, shard_id, expected_shards: 2 },
+        })) as IngestRunSnapshot[];
+      const runs = [
+        ...pair("cycle-old-fail", "2026-11-06T06:00:00Z", "failed"),
+        ...pair("cycle-middle-ok", "2026-11-06T08:00:00Z", "success"),
+        ...pair("cycle-new-fail", "2026-11-06T10:00:00Z", "failed"),
+      ];
+      const result = evaluateSourceHealth(runs, { maxFailuresInWindow: 1, staleAfterHours: 4 }, "2026-11-06T10:30:00.000Z");
+      expect(result.status).toBe("degraded");
+      expect(result.consecutiveFailures).toBe(1);
+    });
+
+    it("counts consecutive failures, so a recovered pipeline stops being reported as failing", () => {
+      const cycle = (id: string, at: string, status: string) =>
+        [0, 1].map((shard_id) => ({
+          started_at: at,
+          finished_at: at,
+          status,
+          coverage: { cycle_id: id, shard_id, expected_shards: 2 },
+        })) as IngestRunSnapshot[];
+      const runs = [
+        ...cycle("old-fail-1", "2026-11-06T06:00:00Z", "failed"),
+        ...cycle("old-fail-2", "2026-11-06T08:00:00Z", "failed"),
+        ...cycle("new-ok", "2026-11-06T10:00:00Z", "success"),
+      ];
+      const result = evaluateSourceHealth(runs, { maxFailuresInWindow: 1, staleAfterHours: 4 }, "2026-11-06T10:30:00.000Z");
+      expect(result.status).toBe("healthy");
+    });
+  });
+});
+
+describe("run coverage a run records about itself", () => {
+  it("keeps the full-run claim when no subset was declared", () => {
+    expect(buildRunCoverage({ cycleId: "c", shardId: 3, totalShards: 12, isScheduledRun: true })).toMatchObject({
+      cycle_id: "c", shard_id: 3, expected_shards: 12, total_shards_in_cycle: 12,
+    });
+    expect(buildRunCoverage({ cycleId: "c", shardId: null, totalShards: null, isScheduledRun: false })).toMatchObject({
+      cycle_id: "c", shard_id: 0, expected_shards: 1, total_shards_in_cycle: 1,
+    });
+  });
+
+  it("declares the light subset as the cycle's own scope", () => {
+    expect(buildRunCoverage({ cycleId: "c", shardId: 5, totalShards: 12, isScheduledRun: true, coveredShards: [5, 4] })).toMatchObject({
+      cycle_id: "c", shard_id: 5, expected_shards: 2, covered_shards: [4, 5], total_shards_in_cycle: 12,
+    });
+  });
+
+  it("drops shard ids outside the total and ignores a fully invalid list", () => {
+    expect(buildRunCoverage({ cycleId: "c", shardId: 0, totalShards: 12, isScheduledRun: true, coveredShards: [12, 99] })).toMatchObject({
+      cycle_id: "c", shard_id: 0, expected_shards: 12, total_shards_in_cycle: 12,
+    });
+  });
+});
+
+describe("a gap is not a failure: incomplete cycles report in their own words", () => {
+  const policy = { maxFailuresInWindow: 3, staleAfterHours: 24 };
+  const nowIso = "2026-12-12T05:15:00.000Z";
+
+  // A dispatch cancelled two seconds after creation never starts a job and writes no ingest_runs row, so the check
+  // sees a cycle with missing shards rather than a cancelled run. Four such cycles past the 90-minute deadline were
+  // counted as four failures on 2026-12-12 ("intermittent: 4 of the last 6 cycles failed") when nothing had failed.
+  const at = (hourOffsetFromNow: number) =>
+    new Date(Date.parse(nowIso) - hourOffsetFromNow * 60 * 60 * 1000).toISOString();
+  // A cycle that never finished: it declared 2 shards and only one wrote a row.
+  const gapCycle = (id: string, hoursAgo: number) =>
+    [{ started_at: at(hoursAgo), finished_at: at(hoursAgo), status: "success", coverage: { cycle_id: id, shard_id: 0, expected_shards: 2 } }];
+  // A cycle that finished: both shards present.
+  const wholeCycle = (id: string, hoursAgo: number) =>
+    [0, 1].map((shard_id) => ({
+      started_at: at(hoursAgo),
+      finished_at: at(hoursAgo),
+      status: "success",
+      coverage: { cycle_id: id, shard_id, expected_shards: 2 },
+    }));
+  const failedCycle = (id: string, hoursAgo: number) =>
+    [0, 1].map((shard_id) => ({
+      started_at: at(hoursAgo),
+      finished_at: at(hoursAgo),
+      status: "failed",
+      coverage: { cycle_id: id, shard_id, expected_shards: 2 },
+    }));
+
+  it("says the cycles did not complete, and does not call them failed", () => {
+    // newest first: healthy, then four gaps, then a healthy one
+    const runs = [
+      ...wholeCycle("ok-new", 1),
+      ...gapCycle("gap-1", 2),
+      ...gapCycle("gap-2", 3),
+      ...gapCycle("gap-3", 4),
+      ...gapCycle("gap-4", 5),
+      ...wholeCycle("ok-old", 6),
+    ];
+    const result = evaluateSourceHealth(runs, policy, nowIso);
+    expect(result.status).not.toBe("degraded");
+    expect(result.reason ?? "").not.toContain("cycles failed");
+  });
+
+  it("alerts when the gaps are sustained: no complete success for longer than staleAfterHours", () => {
+    // Every cycle a gap, and the last complete success is well past the 24h stale window: a chronic outage wearing a
+    // quiet week's clothes must not read as amber forever.
+    const runs = [
+      ...gapCycle("gap-1", 30),
+      ...gapCycle("gap-2", 31),
+      ...gapCycle("gap-3", 32),
+      ...gapCycle("gap-4", 33),
+      ...wholeCycle("ok-old", 40),
+    ];
+    const result = evaluateSourceHealth(runs, policy, nowIso);
+    expect(result.status).toBe("degraded");
+    expect(result.reason ?? "").toContain("Last success is older than");
+  });
+
+  it("still reports degraded when a shard actually failed", () => {
+    const runs = [
+      ...wholeCycle("ok-new", 1),
+      ...failedCycle("bad-1", 2),
+      ...failedCycle("bad-2", 3),
+      ...failedCycle("bad-3", 4),
+      ...failedCycle("bad-4", 5),
+      ...wholeCycle("ok-old", 6),
+    ];
+    const result = evaluateSourceHealth(runs, policy, nowIso);
+    expect(result.status).toBe("degraded");
+    expect(result.reason ?? "").toContain("failed");
+  });
+});
+
+describe("intermittent failures: a flap the consecutive rule cannot see", () => {
+  const flapPolicy = { maxFailuresInWindow: 3, staleAfterHours: 24 };
+  const nowFlap = "2026-11-06T12:00:00.000Z";
+  // oldest first; the array is ordered newest-first for evaluateSourceHealth
+  const runsFor = (statuses: string[]) =>
+    statuses.map((status, i) => ({
+      started_at: new Date(Date.parse("2026-11-06T00:00:00Z") + i * 60 * 60 * 1000).toISOString(),
+      finished_at: new Date(Date.parse("2026-11-06T00:30:00Z") + i * 60 * 60 * 1000).toISOString(),
+      status,
+    })).reverse();
+
+  it("reports degraded when the newest cycle is healthy but the window keeps failing", () => {
+    // oldest -> newest: f f f s f s
+    const result = evaluateSourceHealth(runsFor(["failed", "failed", "failed", "success", "failed", "success"]), flapPolicy, nowFlap);
+    expect(result.status).toBe("degraded");
+    expect(result.reason).toBe("intermittent: 4 of the last 6 cycles failed");
+    expect(result.consecutiveFailures).toBe(0);
+    expect(result.failureWindowCycles).toBe(6);
+  });
+
+  it("recovers on its own once the failures age out of the window", () => {
+    // the same flap, then six quiet cycles
+    const statuses = ["failed", "failed", "failed", "success", "failed", "success", ...Array(6).fill("success")];
+    const result = evaluateSourceHealth(runsFor(statuses), flapPolicy, nowFlap);
+    expect(result.status).toBe("healthy");
+  });
+
+  it("still reports degraded for three consecutive failures", () => {
+    const result = evaluateSourceHealth(runsFor(["success", "success", "failed", "failed", "failed"]), flapPolicy, nowFlap);
+    expect(result.status).toBe("degraded");
+    expect(result.consecutiveFailures).toBe(3);
+    expect(result.reason).not.toContain("intermittent");
+  });
+
+  it("applies its own floor of two when maxFailuresInWindow is 1", () => {
+    // maxFailuresInWindow 1 is what the worker alert path passes. One failure inside the window is the consecutive
+    // rule's business; the intermittent rule waits for a second one.
+    const floorPolicy = { maxFailuresInWindow: 1, staleAfterHours: 24 };
+    // oldest -> newest: f s f s s s
+    const result = evaluateSourceHealth(runsFor(["failed", "success", "failed", "success", "success", "success"]), floorPolicy, nowFlap);
+    expect(result.status).toBe("degraded");
+    expect(result.reason).toBe("intermittent: 2 of the last 6 cycles failed");
+    expect(result.consecutiveFailures).toBe(0);
+  });
+
+  it("stays healthy on a single failure in the window even at maxFailuresInWindow 1", () => {
+    const floorPolicy = { maxFailuresInWindow: 1, staleAfterHours: 24 };
+    // oldest -> newest: s s f s s s
+    const result = evaluateSourceHealth(runsFor(["success", "success", "failed", "success", "success", "success"]), floorPolicy, nowFlap);
+    expect(result.status).toBe("healthy");
+  });
+
+  it("does not call a source intermittent on a history shorter than the window", () => {
+    const floorPolicy = { maxFailuresInWindow: 1, staleAfterHours: 4 };
+    const runs = [
+      { started_at: "2026-11-06T08:00:00Z", finished_at: "2026-11-06T08:00:00Z", status: "failed" },
+      { started_at: "2026-11-06T09:00:00Z", finished_at: "2026-11-06T09:00:00Z", status: "failed" },
+      { started_at: "2026-11-06T10:00:00Z", finished_at: "2026-11-06T10:00:00Z", status: "success" },
+    ] as IngestRunSnapshot[];
+    const result = evaluateSourceHealth(runs, floorPolicy, "2026-11-06T10:30:00.000Z");
+    expect(result.status).toBe("healthy");
+  });
+
+  it("does not alert on a single isolated failure", () => {
+    const result = evaluateSourceHealth(runsFor(["success", "success", "failed", "success", "success", "success"]), flapPolicy, nowFlap);
+    expect(result.status).toBe("healthy");
+  });
+});
+
+describe("a light run declares what it set out to cover", () => {
+  const lightRun = (shardId: number, coveredShards?: number[]) => ({
+    finished_at: "2026-11-06T10:00:00Z",
+    status: "success",
+    per_source_counts: {
+      coverage: buildRunCoverage({
+        cycleId: "cycle-light",
+        shardId,
+        totalShards: 4,
+        isScheduledRun: true,
+        ...(coveredShards ? { coveredShards } : {}),
+      }),
+    },
+  });
+
+  it("declares the two shards a light run covers, not the whole set", () => {
+    const coverage = buildRunCoverage({
+      cycleId: "cycle-light",
+      shardId: 0,
+      totalShards: 4,
+      isScheduledRun: true,
+      coveredShards: [0, 1],
+    });
+    expect(coverage.expected_shards).toBe(2);
+  });
+
+  it("reads as healthy to the gate when the light run recorded both of its shards", () => {
+    const result = evaluateSourceHealth([lightRun(0, [0, 1]), lightRun(1, [0, 1])], policy, now);
+    expect(result.status).toBe("healthy");
+  });
+
+  it("is the bug we are fixing: an undeclared light run reads as an incomplete cycle", () => {
+    const result = evaluateSourceHealth([lightRun(0), lightRun(1)], policy, now);
+    expect(result.status).not.toBe("healthy");
+  });
+});
+
+describe("coverage records what a fire actually covered, and what that costs", () => {
+  // Measured mean shard time, 38 rows 10-12 Dec 2026. The estimate is named as an estimate so a dashboard
+  // cannot read it as a promise; the freshness number is stated so nobody has to derive it from a shard count.
+  const started = "2026-12-12T06:00:00.000Z";
+
+  it("a one-shard fire of twelve says what is left and when the cycle lands", () => {
+    const cov = buildRunCoverage({
+      cycleId: "cycle-1", shardId: 3, totalShards: 12, isScheduledRun: true,
+      coveredShards: [3], shardStartedAt: started,
+    });
+    expect(cov.shard_id).toBe(3);
+    expect(cov.expected_shards).toBe(1); // this fire's own claim
+    expect(cov.total_shards_in_cycle).toBe(12); // the machine's, which is what freshness is measured against
+    expect(cov.shards_remaining).toBe(11);
+    // 11 shards x 64.1 min = 705.1 min after the fire started
+    expect(cov.cycle_completes_at_estimate).toBe(new Date(Date.parse(started) + 11 * 64.1 * 60_000).toISOString());
+    expect(cov.board_freshness_hours_estimate).toBeCloseTo(12.8, 1);
+    expect(cov.shard_started_at).toBe(started);
+  });
+
+  it("a full fire has nothing left to run and still states the freshness it buys", () => {
+    const cov = buildRunCoverage({
+      cycleId: "cycle-2", shardId: null, totalShards: 12, isScheduledRun: true,
+      coveredShards: null, shardStartedAt: started,
+    });
+    expect(cov.shards_remaining).toBe(0);
+    expect(cov.cycle_completes_at_estimate).toBe(new Date(Date.parse(started)).toISOString());
+    expect(cov.board_freshness_hours_estimate).toBeCloseTo(12.8, 1);
+  });
+
+  it("never invents a completion time it was not given a start for", () => {
+    const cov = buildRunCoverage({ cycleId: "cycle-3", shardId: 1, totalShards: 12, isScheduledRun: true, coveredShards: [1] });
+    expect(cov.cycle_completes_at_estimate).toBeNull();
+    expect(cov.board_freshness_hours_estimate).toBeCloseTo(12.8, 1);
   });
 });

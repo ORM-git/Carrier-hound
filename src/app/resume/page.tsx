@@ -11,7 +11,9 @@ import {
   deleteCandidateProfile,
   saveCandidateProfileLocally,
   saveCandidateProfileToSupabase,
+  getLatestResumeFile,
 } from "@/lib/resume/storage";
+import { fetchOnboardingResumePresence } from "@/lib/resume/presence";
 import { CandidateProfile } from "@/lib/resume/types";
 import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
@@ -68,7 +70,17 @@ export default function ResumePage() {
 
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   const [isPro, setIsPro] = useState(false);
+  // False while the billing answer is not definitive. Downstream surfaces must not read an unknown
+  // answer as Free, so they get no plan at all until this is true.
+  const [isProDefinitive, setIsProDefinitive] = useState(false);
   const [loading, setLoading] = useState(true);
+  // Whether the profile read actually answered. A failed read is not an empty resume: an empty state here invites
+  // the user to upload over a profile that exists, so the empty state renders only after a read that succeeded.
+  const [readFailed, setReadFailed] = useState(false);
+  // Owner report 11 Dec: the upload writes the file to storage before any profile row exists, and the page only
+  // ever read the row. A resume that was uploaded but whose save failed was drawn as the empty "Add your resume"
+  // card. This holds the newest stored file so the empty state can say what actually happened.
+  const [storedResumeFile, setStoredResumeFile] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
 
   // Resume card state
@@ -95,14 +107,17 @@ export default function ResumePage() {
   }, [isMenuOpen]);
 
   const loadData = useCallback(async (userId?: string) => {
+    setReadFailed(false);
     try {
       const [proRes, cp] = await Promise.all([
         getProAccessStatus(userId),
         getCandidateProfile(userId),
       ]);
       setIsPro(proRes.isPro);
+      setIsProDefinitive(Boolean(proRes.isDefinitive));
       if (cp && cp.confirmedAt) {
         setCandidate(cp);
+        setStoredResumeFile(null);
         if (typeof window !== "undefined") {
           const savedLabel = localStorage.getItem("careermonke_resume_title");
           if (savedLabel) {
@@ -113,9 +128,29 @@ export default function ResumePage() {
         }
       } else {
         setCandidate(null);
+        // A storage read that fails means "unknown", not "no file": it must never turn into a read failure.
+        let latest: string | null = null;
+        try {
+          latest = await getLatestResumeFile(userId);
+        } catch {
+          latest = null;
+        }
+        setStoredResumeFile(latest);
+        if (!latest) {
+          // The same file can arrive through the other door: a resume uploaded during onboarding Step 2 lives in
+          // the same private bucket under <uid>/onboarding/ and is recorded in onboarding_resume_uploads. Read it
+          // without holding the page on it: an unreachable or placeholder Supabase URL must never delay the
+          // empty state, which is the first thing the user sees.
+          void fetchOnboardingResumePresence(userId)
+            .then((presence) => {
+              if (presence.storagePath) setStoredResumeFile(presence.storagePath);
+            })
+            .catch(() => {});
+        }
       }
     } catch {
       setCandidate(null);
+      setReadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -225,7 +260,7 @@ export default function ResumePage() {
   ).toUpperCase();
 
   return (
-    <LoggedInAppShell pageLabel="RESUME" user={user} isPro={isPro}>
+    <LoggedInAppShell pageLabel="RESUME" user={user} isPro={isProDefinitive ? isPro : undefined} hasOwnPageHeading>
       <MobileResumeDesktopNotice />
       <div className="hidden sm:contents" data-testid="desktop-resume-tools">
       <div className="w-full max-w-[1176px] mx-auto px-4 lg:px-0 py-6 sm:py-8 space-y-6">
@@ -605,15 +640,46 @@ export default function ResumePage() {
           /* =============================================================== */
           /* EMPTY STATE: centred icon, one line, upload button               */
           /* =============================================================== */
+          readFailed ? (
+          <div data-testid="resume-read-failed" className="bg-white rounded-2xl ring-1 ring-slate-200 p-5 sm:p-6 max-w-xl mx-auto space-y-4" role="alert">
+            <h2 className="text-lg font-bold">Couldn&apos;t load your resume</h2>
+            <p className="text-sm text-slate-600">Something went wrong reading your saved resume. Your resume is still there; it just did not load.</p>
+            <button
+              type="button"
+              data-testid="resume-read-retry"
+              onClick={() => {
+                if (!user) return;
+                setLoading(true);
+                void loadData(user.id);
+              }}
+              className="min-h-[44px] px-5 py-2 rounded-full bg-blue-600 text-white font-semibold"
+            >
+              Try again
+            </button>
+          </div>
+          ) : (
           <div data-testid="resume-empty-state" className="bg-white rounded-2xl ring-1 ring-slate-200 p-5 sm:p-6 max-w-xl mx-auto space-y-4">
-            <h2 className="text-lg font-bold">Add your resume</h2>
-            <p className="text-sm text-slate-600">Upload a file or enter your details.</p>
+            {storedResumeFile ? (
+              <>
+                <h2 className="text-lg font-bold">Your resume file is uploaded</h2>
+                <p className="text-sm text-slate-600">
+                  The file is saved, but its details were not confirmed, so nothing is filled in yet. Upload it again
+                  to review the details and press Confirm &amp; save.
+                </p>
+              </>
+            ) : (
+              <>
+                <h2 className="text-lg font-bold">Add your resume</h2>
+                <p className="text-sm text-slate-600">Upload a file or enter your details.</p>
+              </>
+            )}
             <div className="flex flex-col sm:flex-row gap-3">
               <button type="button" data-testid="empty-upload-resume-button" onClick={() => fileInputRef.current?.click()} className="min-h-[44px] px-5 py-2 rounded-full bg-blue-600 text-white font-semibold">Upload resume</button>
               <button type="button" onClick={() => router.push("/resume/manual")} className="min-h-[44px] px-5 py-2 rounded-full border border-slate-300 font-semibold">Fill manually</button>
             </div>
             <p className="text-xs text-slate-500">PDF, DOCX or TXT. Up to 10MB.</p>
           </div>
+          )
         )}
 
       </div>
@@ -680,7 +746,7 @@ export default function ResumePage() {
 
       <input ref={fileInputRef} type="file" accept=".pdf,.docx,.txt" aria-label="Choose resume file" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (file) setSelectedFile(file); event.target.value = ""; }} />
       {selectedFile && <section aria-label="Review uploaded resume" className="w-full max-w-4xl mx-auto px-4 py-4">
-        <ResumeUploadAndConfirm key={`${selectedFile.name}-${selectedFile.lastModified}-${selectedFile.size}`} reviewOnly selectedFile={selectedFile} isPro={isPro} onProfileConfirmed={handleProfileConfirmed} />
+        <ResumeUploadAndConfirm key={`${selectedFile.name}-${selectedFile.lastModified}-${selectedFile.size}`} reviewOnly selectedFile={selectedFile} isPro={isProDefinitive ? isPro : undefined} onProfileConfirmed={handleProfileConfirmed} />
       </section>}
 
       </div>

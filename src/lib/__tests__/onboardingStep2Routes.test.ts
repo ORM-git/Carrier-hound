@@ -17,7 +17,7 @@ vi.mock("@cloudflare/next-on-pages", () => ({
   getRequestContext: vi.fn(() => (state.cfEnv ? { env: state.cfEnv, ctx: {} } : undefined)),
 }));
 
-import { POST as postLinkedIn } from "@/app/api/onboarding/linkedin/route";
+import { POST as postLinkedIn, GET as getLinkedIn } from "@/app/api/onboarding/linkedin/route";
 import { POST as postResume } from "@/app/api/onboarding/resume/route";
 import { RESUME_MIME } from "@/lib/onboarding/step2Resume";
 import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
@@ -41,6 +41,8 @@ function makeAdmin(opts: {
   upsertCommitsThenThrows?: boolean;
   /** The pointer re-read after a failed upsert is unavailable: "error" returns an error, "throw" throws. */
   rereadFails?: "error" | "throw";
+  /** What the auth record holds for user_metadata.linkedin_url, for the read side. */
+  linkedinUrl?: string | null;
 } = {}) {
   const calls = {
     updateUserById: [] as any[],
@@ -60,7 +62,9 @@ function makeAdmin(opts: {
     auth: {
       getUser: vi.fn(async (t: string) => {
         boom("getUser");
-        return t === "good" ? { data: { user: { id: USER_ID } }, error: null } : { data: { user: null }, error: { message: "bad" } };
+        return t === "good"
+          ? { data: { user: { id: USER_ID, user_metadata: opts.linkedinUrl ? { linkedin_url: opts.linkedinUrl } : {} } }, error: null }
+          : { data: { user: null }, error: { message: "bad" } };
       }),
       admin: {
         updateUserById: vi.fn(async (id: string, attrs: any) => {
@@ -412,5 +416,53 @@ describe("thrown failures return a clean 500 and never leave an orphan blob", ()
       const newPath = state.admin.calls.uploads[0].path;
       expect(state.admin.calls.removes.flat()).not.toContain(newPath);
     }
+  });
+});
+
+function linkedInGet(token = "good") {
+  return new Request("http://localhost/api/onboarding/linkedin", {
+    method: "GET",
+    headers: { authorization: `Bearer ${token}`, "cf-connecting-ip": "1.2.3.4" },
+  });
+}
+
+// Owner report, 12 Dec: the save succeeded, the toast said so, and after a reload the field was empty. POST writes
+// user_metadata on the auth record; the page read the copy of that object the browser cached at sign-in. This route is
+// the read side, so a reload asks the record instead of the cache.
+describe("GET /api/onboarding/linkedin", () => {
+  it("returns the stored URL, normalized, with no-store", async () => {
+    state.admin = makeAdmin({ linkedinUrl: "https://www.linkedin.com/in/jane-doe/" });
+    const res = await getLinkedIn(linkedInGet());
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe(NO_STORE);
+    expect(await res.json()).toEqual({ ok: true, linkedinUrl: "https://www.linkedin.com/in/jane-doe" });
+    // A read never writes.
+    expect(state.admin.calls.updateUserById).toHaveLength(0);
+  });
+
+  it("answers null when nothing is stored, so the field stays empty rather than showing a broken value", async () => {
+    state.admin = makeAdmin();
+    const res = await getLinkedIn(linkedInGet());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, linkedinUrl: null });
+  });
+
+  it("answers null for a stored value that is not a LinkedIn profile URL", async () => {
+    state.admin = makeAdmin({ linkedinUrl: "https://evil.test/in/jane" });
+    const res = await getLinkedIn(linkedInGet());
+    expect(await res.json()).toEqual({ ok: true, linkedinUrl: null });
+  });
+
+  it("401 without a valid token", async () => {
+    state.admin = makeAdmin({ linkedinUrl: "https://www.linkedin.com/in/jane-doe" });
+    expect((await getLinkedIn(linkedInGet("bad"))).status).toBe(401);
+    const bare = new Request("http://localhost/api/onboarding/linkedin", { method: "GET" });
+    expect((await getLinkedIn(bare)).status).toBe(401);
+  });
+
+  it("503 while the feature flag is off", async () => {
+    process.env[FLAG] = "false";
+    state.admin = makeAdmin({ linkedinUrl: "https://www.linkedin.com/in/jane-doe" });
+    expect((await getLinkedIn(linkedInGet())).status).toBe(503);
   });
 });

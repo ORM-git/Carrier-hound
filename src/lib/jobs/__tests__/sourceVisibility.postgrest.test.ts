@@ -99,6 +99,11 @@ const JOBSPY = [201, 202, 203, 204, 205].map(ID);
 const sorted = (ids: string[]) => [...ids].sort();
 const idsOf = (body: any): string[] => (body.jobs || []).map((j: any) => j.id);
 const call = async (route: string, url: string, token?: string) => {
+  // The recordings are of the COUNTED list requests. FEED_NO_COUNT now defaults on and changes that request shape, so
+  // this suite pins it off until the fixtures are re-recorded with it on (issue #1629). Until then the no-count
+  // request sequence has no recorded-exchange coverage here; feedNoCount.test.ts covers its rows. Set on the same
+  // module instance the route loads, because modules are reset after each test.
+  (await import("@/lib/jobs/feedNoCount")).__setFeedNoCountForTests(false);
   const { GET } = await import(route);
   const res: Response = await GET(new Request(`http://localhost${url}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }));
   return { status: res.status, body: await res.json() };

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { MoreHorizontal, Ban, CheckCircle2, Share2, Flag } from "lucide-react";
+import { MoreHorizontal, Ban, CheckCircle2, Share2, Flag, Undo2 } from "lucide-react";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { toast } from "react-toastify";
 import type { LiveJob } from "@/lib/jobs/service";
@@ -11,6 +11,8 @@ export interface JobCardMenuProps {
   job: LiveJob;
   onRemoveFromList: () => void;
   onAlreadyApplied: () => void;
+  /** This job already carries the applied mark, so the applied row offers its inverse instead. */
+  isApplied?: boolean;
   className?: string;
   /** Free/guest view: the employer is hidden, so share text and the report email never include it. */
   locked?: boolean;
@@ -20,6 +22,7 @@ export function JobCardMenu({
   job,
   onRemoveFromList,
   onAlreadyApplied,
+  isApplied = false,
   className = "",
   locked = false,
 }: JobCardMenuProps) {
@@ -194,7 +197,8 @@ export function JobCardMenu({
             <span>Remove From List</span>
           </button>
 
-          {/* Row 2: Already Applied */}
+          {/* Row 2: Already Applied - or its inverse once the mark is set, so a mis-click is not permanent.
+              Same slot, same write, one label: the row says what clicking it does. */}
           <button
             ref={(el) => { itemRefs.current[1] = el; }}
             role="menuitem"
@@ -208,8 +212,10 @@ export function JobCardMenu({
             }}
             className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] font-medium text-[#1E293B] hover:bg-[#F1F5F9] hover:text-[#0F172A] rounded-lg transition text-left cursor-pointer focus:bg-[#F1F5F9] focus:outline-none"
           >
-            <CheckCircle2 className="w-4 h-4 text-[#64748B] shrink-0" />
-            <span>Already Applied</span>
+            {isApplied
+              ? <Undo2 className="w-4 h-4 text-[#64748B] shrink-0" />
+              : <CheckCircle2 className="w-4 h-4 text-[#64748B] shrink-0" />}
+            <span>{isApplied ? "Clear Applied Mark" : "Already Applied"}</span>
           </button>
 
           {/* Row 3: Share */}

@@ -8,6 +8,7 @@
 
 import {
   COUNTRY_CODE_TO_NAME,
+  COUNTRY_NAME_ALIASES,
   matchCountryWithStrictFallback,
   getCountryName,
   isRemoteAnywhereCode,
@@ -70,9 +71,16 @@ function getCountryTables() {
   return (countryTables ??= {
     // Inverted map: lowercase country name -> code
     nameToCode: Object.fromEntries(Object.entries(COUNTRY_CODE_TO_NAME).map(([code, name]) => [name.toLowerCase(), code])),
-    matchers: Object.entries(COUNTRY_CODE_TO_NAME).map(
-      ([code, name]) => [code, name.toLowerCase(), new RegExp(`\\b${code}\\b`, "i")] as const
-    ),
+    matchers: [
+      ...Object.entries(COUNTRY_CODE_TO_NAME).map(
+        ([code, name]) => [code, name.toLowerCase(), new RegExp(`\\b${code}\\b`, "i")] as const
+      ),
+      // Names that mean the same country as a canonical name ("Czech Republic" for Czechia). Same shape so the
+      // caller needs no second loop; the code regex is the alias itself, word-bounded, never the bare 2-letter code.
+      ...Object.entries(COUNTRY_NAME_ALIASES).map(
+        ([alias, code]) => [code as string, alias, new RegExp(`\\b${alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i")] as const
+      ),
+    ],
   });
 }
 
@@ -152,10 +160,72 @@ export function normalizeUserCountries(locations: string[] | null | undefined): 
  * Checks whether a job location contains an explicit reference to a foreign country
  * outside the user's allowed country list.
  */
+// US states and territories, by abbreviation and by name. A location tail is often a state ("Remote - Texas",
+// "Remote - CA"), and a state is a country signal only when it is the reader's own country: "Remote - CA" must drop
+// for an India reader and must NOT drop for a US reader, which is why a state maps to US rather than to "foreign".
+const US_STATES: Record<string, string[]> = Object.fromEntries([
+  ...["al", "ak", "az", "ar", "ca", "co", "ct", "de", "fl", "ga", "hi", "id", "il", "in", "ia", "ks", "ky", "la",
+    "me", "md", "ma", "mi", "mn", "ms", "mo", "mt", "ne", "nv", "nh", "nj", "nm", "ny", "nc", "nd", "oh", "ok",
+    "or", "pa", "ri", "sc", "sd", "tn", "tx", "ut", "vt", "va", "wa", "wv", "wi", "wy", "dc", "pr", "gu", "vi",
+    "as", "mp"].map((code) => [code, ["US"] as string[]] as const),
+  ...["alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida",
+    "georgia", "hawaii", "idaho", "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana", "maine",
+    "maryland", "massachusetts", "michigan", "minnesota", "mississippi", "missouri", "montana", "nebraska",
+    "nevada", "new hampshire", "new jersey", "new mexico", "new york", "north carolina", "north dakota", "ohio",
+    "oklahoma", "oregon", "pennsylvania", "rhode island", "south carolina", "south dakota", "tennessee", "texas",
+    "utah", "vermont", "virginia", "washington", "west virginia", "wisconsin", "wyoming",
+    "district of columbia", "puerto rico"].map((name) => [name, ["US"] as string[]] as const),
+]);
+
+// Short spellings that are not a country's name or code in COUNTRY_CODE_TO_NAME.
+const SHORT_COUNTRY_TAILS: Record<string, string[]> = {
+  us: ["US"], usa: ["US"], "u.s.": ["US"], "u.s": ["US"], "u.s.a.": ["US"], "u.s.a": ["US"],
+  "united states": ["US"], "united states of america": ["US"],
+  uk: ["GB"], "u.k.": ["GB"], "u.k": ["GB"], gb: ["GB"], "great britain": ["GB"], "united kingdom": ["GB"],
+};
+
+/**
+ * Every code a location tail can mean. A tail is ambiguous on purpose - "DE" is Delaware and Germany, "CA" is
+ * California and Canada - so a tail maps to ALL of its meanings, and the row is eligible when ANY of them is the
+ * reader's country. That keeps a California job for a US reader while dropping it for an India reader.
+ */
+let tailTable: Map<string, string[]> | undefined;
+function getTailTable() {
+  if (tailTable) return tailTable;
+  const table = new Map<string, string[]>();
+  const add = (key: string, codes: string[]) => {
+    const k = key.trim().toLowerCase();
+    if (!k) return;
+    table.set(k, [...new Set([...(table.get(k) ?? []), ...codes])]);
+  };
+  for (const [name, codes] of Object.entries(US_STATES)) add(name, codes);
+  for (const [name, codes] of Object.entries(SHORT_COUNTRY_TAILS)) add(name, codes);
+  for (const [code, name] of Object.entries(COUNTRY_CODE_TO_NAME)) {
+    add(code, [code]);
+    add(name, [code]);
+  }
+  for (const [name, code] of Object.entries(COUNTRY_NAME_ALIASES)) add(name, [code]);
+  return (tailTable = table);
+}
+
 function hasForeignCountryRestriction(location: string, allowedCodes: string[]): boolean {
   if (!location) return false;
   const loc = location.toLowerCase();
   const allowedSet = new Set(allowedCodes.map((c) => c.toUpperCase()));
+
+  // "Remote - US", "Remote - USA", "Remote - UK" name a country in the tail. The loop below used to skip the
+  // two-letter code matcher for every string containing "remote", so all three passed for a reader in another
+  // country (QA, 11 Dec) - the common spellings, not the rare ones. The tail is resolved against short country
+  // spellings and the country-name table only, so "Remote - APAC", "Remote - EMEA" and "Remote - Global" stay
+  // unknown and keep passing.
+  const tail = (/^remote\s*[-\u2013\u2014:]\s*(.+)$/i.exec(loc)?.[1] || "").trim().replace(/[.\s]+$/, "");
+  if (tail) {
+    const tailCodes = getTailTable().get(tail);
+    // A tail we can settle: eligible when any of its meanings is the reader's country, foreign otherwise. A tail we
+    // cannot settle (APAC, EMEA, LATAM, Global, "No Preference") stays unknown and falls through to the loop below,
+    // which is how it passes today.
+    if (tailCodes && tailCodes.length > 0) return !tailCodes.some((code) => allowedSet.has(code));
+  }
 
   for (const [code, name, codeRegex] of getCountryTables().matchers) {
     if (allowedSet.has(code)) continue;

@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
 import { recordFailedEvent } from "@/lib/events/failedEvents";
+import { recordProviderPayment } from "@/lib/billing/paymentOrderPaymentId";
 import { retireUnentitledMandate } from "@/lib/billing/retireMandate";
 import { createLogger } from "@/lib/observability/logger";
 import { verifyWebhookSignatureBytes } from "@/lib/billing/webhookSignature";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
+import { capturePaymentEvent, paymentPersonProperties } from "@/lib/analytics/posthogServer";
 
 const baseLog = createLogger({ context: { route: "/api/billing/razorpay/webhook" } });
 
@@ -611,6 +613,24 @@ export async function POST(req: Request) {
         );
       }
 
+      // Billing fact, server-side: a subscription cycle the provider has charged. already_processed means this
+      // exact payment was granted before (provider retry), so it must not be counted twice.
+      if (!(renewalRes as any).already_processed) {
+        const renewalPlan = dbOrder?.plan_code || (renewalRes as any)?.plan_code || null;
+        await capturePaymentEvent({
+          distinctId: (renewalRes as any)?.user_id || dbOrder?.user_id || null,
+          event: "payment_completed",
+          plan: renewalPlan,
+          kind: eventType === "subscription.activated" ? "subscription" : "renewal",
+          mode: serverMode,
+          amountPaise: amountPaise ?? dbOrder?.amount_paise ?? null,
+          currency: cleanCurrency,
+          transactionKey: cleanPaymentId,
+          personProperties: paymentPersonProperties(renewalPlan, new Date()),
+          env: await getCloudflareEnv(),
+        });
+      }
+
       return NextResponse.json(
         {
           received: true,
@@ -822,7 +842,7 @@ export async function POST(req: Request) {
       // Query payment_orders authoritatively
       const { data: dbOrder, error: orderLookupErr } = await supabaseAdmin
         .from("payment_orders")
-        .select("id, provider, mode, user_id, status, plan_code")
+        .select("id, provider, mode, user_id, status, plan_code, addon_code")
         .eq("provider_order_id", orderId)
         .maybeSingle();
 
@@ -974,6 +994,19 @@ export async function POST(req: Request) {
         );
       }
 
+      // The payment reference lands here, after the RPC error check and before the success check, so it also runs when
+      // the RPC reports success = false: the already_paid and ORDER_INVALID_STATE replays, where the row is paid and
+      // the id is still missing. What protects it is not this position but the guard inside recordProviderPayment,
+      // which only writes onto a row that is status = 'paid' with no payment id yet, and never throws. Moving this
+      // call is safe for an unpaid row only because of that guard, so do not replace it with an unguarded write.
+      const paymentEntity = payload.payload?.payment?.entity;
+      await recordProviderPayment(supabaseAdmin, {
+        providerOrderId: orderId,
+        paymentId: paymentEntity?.id,
+        method: paymentEntity?.method,
+        amountPaise: paymentEntity?.amount,
+      });
+
       if (!fulfilRes || !fulfilRes.success) {
         const isGenuinelyPaid =
           fulfilRes?.already_paid === true ||
@@ -1063,6 +1096,26 @@ export async function POST(req: Request) {
           { error: "Failed to record webhook event receipt", code: "RECEIPT_WRITE_FAILED" },
           { status: 500 }
         );
+      }
+
+      // Billing fact, server-side: the provider confirmed this order and this delivery flipped it to paid. The
+      // already_paid / ORDER_INVALID_STATE paths above return before this, so a webhook retry (or the client
+      // verify arriving first) cannot report the same order twice.
+      if (!(fulfilRes as any).already_paid) {
+        const payEntity = payload.payload?.payment?.entity;
+        const paidPlan = (dbOrder as any).addon_code || dbOrder.plan_code || null;
+        await capturePaymentEvent({
+          distinctId: userId,
+          event: "payment_completed",
+          plan: paidPlan,
+          kind: (dbOrder as any).addon_code ? "addon" : "plan",
+          mode: serverMode,
+          amountPaise: typeof payEntity?.amount === "number" ? payEntity.amount : (dbOrder as any).amount_paise ?? null,
+          currency: typeof payEntity?.currency === "string" ? payEntity.currency : null,
+          transactionKey: orderId,
+          personProperties: paymentPersonProperties(paidPlan, new Date()),
+          env: await getCloudflareEnv(),
+        });
       }
 
       return NextResponse.json(

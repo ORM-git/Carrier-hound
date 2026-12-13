@@ -61,7 +61,9 @@ export default function CoverLetterModal({
     if (typeof isPro === "boolean") {
       setIsProUser(isPro);
     } else {
-      getProAccessStatus().then((res) => setIsProUser(res.isPro)).catch(() => setIsProUser(null));
+      getProAccessStatus()
+        .then((res) => setIsProUser(res.isDefinitive === false ? null : res.isPro))
+        .catch(() => setIsProUser(null));
     }
   }, [isPro]);
 

@@ -118,7 +118,7 @@ describe("Company section", () => {
     const { container } = renderDetail();
     expect(container.querySelector("style")).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name: "Company" })[0]);
-    expect(container.querySelector("style")?.textContent).toContain('@media (max-width: 767px) { button[aria-label="Back to top"] { display: none; } }');
+    expect(container.querySelector("style")?.textContent).toContain('@media (max-width: 767px) { button[data-floating-back-to-top] { display: none; } }');
     fireEvent.click(screen.getAllByRole("button", { name: "Overview" })[0]);
     expect(container.querySelector("style")).toBeNull();
   });

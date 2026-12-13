@@ -25,6 +25,9 @@ interface WorkableJob {
   department?: string;
   publishedOn?: string;
   published?: string;
+  /** The widget endpoint sends snake_case; the camelCase fields above cover fixtures and older payloads. */
+  published_on?: string;
+  created_at?: string;
   type?: string;
   telecommuting?: boolean;
   url?: string;
@@ -41,7 +44,11 @@ export class WorkableAdapter implements SourceAdapter {
 
   async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
-    const url = `https://apply.workable.com/api/v1/widget/accounts/${slug}`;
+    // `details=true` is what puts the posting body in this same response. Without it the widget
+    // endpoint returns the list row only (no description key at all), which is why every Workable
+    // row in production had no body. Verified live 13 Dec 2026: 1000heads 16 jobs / 7,080 chars,
+    // 12go 3,764, 1global 80 jobs / 8,373. No extra request, so no budget change.
+    const url = `https://apply.workable.com/api/v1/widget/accounts/${slug}?details=true`;
     const data = await politeFetchJson<WorkableResponse>(url);
 
     if (!data || !Array.isArray(data.jobs)) {
@@ -60,7 +67,9 @@ export class WorkableAdapter implements SourceAdapter {
         const remote = Boolean(j.telecommuting) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type);
         const description = cleanAndTruncateDescription(j.description, 4000);
-        const postedAt = normalizeDate(j.publishedOn || j.published);
+        // published_on / created_at are what the live widget endpoint actually returns; without them every
+        // Workable row stored posted_at null and sorted to the bottom of the feed (found 11 Dec 2026 on 64 boards).
+        const postedAt = normalizeDate(j.publishedOn || j.published || j.published_on || j.created_at);
         const category = source.category || detectCategory(title, [j.department || '']);
         const seniority = detectSeniority(title);
         const countryCode = j.countryCode ? j.countryCode.toUpperCase() : detectCountryCode(location);

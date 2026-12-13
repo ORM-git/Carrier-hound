@@ -115,7 +115,9 @@ describe("Work Model multi-select never forces remoteOnly", () => {
     expect(last().remoteOnly).toBe(true);
     await chooseWorkModel([]); // deselect everything in the popover
     expect(last().remoteOnly).toBe(false);
-    expect(last().workModel).toBe("");
+    // An explicit clear now travels as "all" so it beats a saved Work model row (savedValueOverride);
+    // the route reads "all" as no constraint. The stale remoteOnly must still be gone.
+    expect(last().workModel).toBe("all");
 
     cleanup();
     await mount("/jobs?remote=true&workModel=remote");
@@ -127,7 +129,7 @@ describe("Work Model multi-select never forces remoteOnly", () => {
     await mount("/jobs?remote=true&type=contract");
     fireEvent.click(screen.getAllByRole("button", { name: /Clear all/ })[0]);
     await flush();
-    expect(last()).toMatchObject({ remoteOnly: false, workModel: "", jobType: "" });
+    expect(last()).toMatchObject({ remoteOnly: false, workModel: "all", jobType: "all" });
   });
 
   it("browser back/forward restores each entry without carrying a stale remoteOnly", async () => {

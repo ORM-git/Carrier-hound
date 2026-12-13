@@ -34,6 +34,11 @@ def salary_normalization_columns(job: dict[str, Any]) -> dict[str, Any]:
         "salary_period_inferred": (not stated) if has_salary else None,
         "salary_conversion_assumed": None,
     }
+    # An unstated period is never annualized: the stored salary_period may be an adapter default, and a default is
+    # not evidence. What changes here is provenance: the row records that its period was assumed, so an audit can
+    # always tell a published period from a defaulted one.
+    if has_salary and not stated and job.get("salary_period") is not None:
+        out["salary_conversion_assumed"] = True
     rule = ANNUALIZATION.get(job.get("salary_period")) if stated else None
     if rule is None or (lo is None and hi is None) or (lo is not None and hi is not None and lo > hi):
         return out

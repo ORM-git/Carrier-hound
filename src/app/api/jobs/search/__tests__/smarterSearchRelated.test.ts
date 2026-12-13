@@ -122,7 +122,7 @@ describe("smarter search: short first page topped up with related titles", () =>
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.jobs.map((j: any) => j.title)).toEqual(["Photographer", "Videographer", "Photo Editor"]);
-    expect(body.totalCount).toBe(3);
+    expect(body.totalCount).toBeNull(); // FEED_NO_COUNT: the rows are the claim
     expect(body.hasNextPage).toBe(false);
     expect(Object.keys(body).sort()).not.toContain("relatedMatch");
     // stage B query is title-only: never company, description, location or category

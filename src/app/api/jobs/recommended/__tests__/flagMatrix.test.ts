@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { MATRIX_CASES, MATRIX_JOBS, MATRIX_NOW, MATRIX_PREFS } from "./fixtures/flagMatrixFixtures";
+import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 import { MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: [] as string[], redis: new Map<string, string>(), redisCalls: [] as string[], redisInits: 0 }));
@@ -115,12 +116,27 @@ beforeAll(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(MATRIX_NOW);
   state.tables = { jobs: MATRIX_JOBS, jobs_public: MATRIX_JOBS, subscriptions: [], user_preferences: MATRIX_PREFS };
+  // These baselines are the all-off bodies compared byte for byte against pre-wiring main, so FEED_NO_COUNT (on by
+  // default since #1627) is pinned off here. Its default behaviour is pinned by feedNoCountParity.test.ts.
+  __setFeedNoCountForTests(false);
   GET = (await import("@/app/api/jobs/recommended/route")).GET;
   for (const f of STATES) runs[label(f)] = await runState(f);
 }, 120000);
 afterAll(() => { vi.useRealTimers(); for (const k of ENV) delete process.env[k]; });
 
 const golden = () => readFileSync(join(__dirname, "fixtures", "flag-matrix-all-off.golden.json"), "utf8");
+// The goldens were generated on main, before the paging contract (QA live, 11 Dec): every path now carries
+// hasNextPage as a boolean, and nextCursor where the cursor paths have one. They are stripped from both sides so the
+// comparison still pins main's body, and the contract itself is asserted separately below rather than re-baselined
+// into the golden.
+const PAGING_KEYS = ["hasNextPage", "nextCursor"];
+const withoutPaging = (v: any): any =>
+  Array.isArray(v) ? v.map(withoutPaging)
+  : v && typeof v === "object"
+    ? Object.fromEntries(Object.entries(v).filter(([k]) => !PAGING_KEYS.includes(k)).map(([k, x]) => [k, withoutPaging(x)]))
+    : v;
+const goldenWithoutPaging = () => JSON.stringify(withoutPaging(JSON.parse(golden())), null, 1);
+const bodyOf = (b: any) => (b && typeof b === "object" && "jobs" in b ? b : null);
 const each = (pred: (f: Flags) => boolean) => Object.values(runs).filter((r) => pred(r.flags));
 const strip = (b: any) => ({ ...b, jobs: b.jobs.map(({ tierProvenance: _t, ...j }: any) => j) });
 
@@ -128,17 +144,26 @@ describe("baseline", () => {
   it("baseline capture: all-OFF bodies (written to GOLDEN_WRITE when set; otherwise compared)", () => {
     const text = JSON.stringify(allOffBodies(runs.T0C0P0), null, 1);
     if (process.env.GOLDEN_WRITE) { writeFileSync(process.env.GOLDEN_WRITE, text); return; }
-    expect(text).toBe(golden());
+    expect(JSON.stringify(withoutPaging(allOffBodies(runs.T0C0P0)), null, 1)).toBe(goldenWithoutPaging());
+  });
+  it("the paging contract holds on every path: hasNextPage is present and boolean", () => {
+    for (const r of Object.values(runs))
+      for (const c of r.cases)
+        for (const b of c.bodies) {
+          const body = bodyOf(b);
+          if (!body) continue; // an error body carries no list
+          expect(typeof (body as any).hasNextPage, `${r.label} ${c.name}`).toBe("boolean");
+        }
   });
 });
 
 const UNDERFILLED_FILTER_CASES = new Set(["u1 last 7 days", "u1 explicit country IN"]);
 describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
-  it("M1 all-OFF is byte-identical to the pre-wiring main baseline", () => {
-    expect(JSON.stringify(allOffBodies(runs.T0C0P0), null, 1)).toBe(golden());
+  it("M1 all-OFF is byte-identical to the pre-wiring main baseline, apart from the paging contract", () => {
+    expect(JSON.stringify(withoutPaging(allOffBodies(runs.T0C0P0)), null, 1)).toBe(goldenWithoutPaging());
   });
-  it("M2 RANKING_POOL_VERSION alone changes nothing (T0C0P1 == baseline)", () => {
-    expect(JSON.stringify(allOffBodies(runs.T0C0P1), null, 1)).toBe(golden());
+  it("M2 RANKING_POOL_VERSION alone changes nothing (T0C0P1 == baseline), apart from the paging contract", () => {
+    expect(JSON.stringify(withoutPaging(allOffBodies(runs.T0C0P1)), null, 1)).toBe(goldenWithoutPaging());
   });
   it("M3 zero cache reads/writes in every state except T0C1P1 (cache off, pool version unset, or tiers on)", () => {
     for (const r of each((f) => !(f.C && f.P && !f.T))) {

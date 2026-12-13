@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { hasAdminGoogleProvider, isUserEmailVerified } from "../admin/constants";
 import {
   ADMIN_EMAIL,
   getAdminEmailSet,
-  hasAdminGoogleProvider,
   isEmailInAdminList,
-  isUserEmailVerified,
   isVerifiedAdminUser,
-} from "../admin/constants";
+} from "../admin/allowList.server";
 import { cn } from "../utils";
 
 describe("admin/constants & utils", () => {

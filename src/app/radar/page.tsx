@@ -5,11 +5,23 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
 import ProLockScreen from "@/components/billing/ProLockScreen";
+import RadarErrorBoundary from "@/components/radar/RadarErrorBoundary";
 import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import type { User } from "@supabase/supabase-js";
 
 // Dynamically import JobRadarGlobe with SSR disabled for Mapbox GL JS
+// NEXT_PUBLIC_CM_GLOBE_DESIGN gates the ported design. Off, the existing globe is what ships; on,
+// his new globe mounts in its place. Flipping it is a Cloudflare env change plus a redeploy.
+const CM_GLOBE_DESIGN = process.env.NEXT_PUBLIC_CM_GLOBE_DESIGN === "true";
+
+const CmGlobe = dynamic(() => import("@/components/radar/cmGlobe/CmGlobe"), {
+  ssr: false,
+  loading: () => (
+    <div className="w-full h-[calc(100vh-56px)] min-h-[540px] bg-[#070F3A]" aria-busy="true" />
+  ),
+});
+
 const JobRadarGlobe = dynamic(() => import("@/components/JobRadarGlobe"), {
   ssr: false,
   loading: () => (
@@ -75,7 +87,7 @@ export default function RadarPage() {
 
   if (access === "checking") {
     return (
-      <LoggedInAppShell pageLabel="RADAR" user={user} isPro={false}>
+      <LoggedInAppShell pageLabel="RADAR" user={user}>
         <div className="flex-1 flex items-center justify-center min-h-[60vh] p-6">
           <div className="text-center space-y-3" role="status">
             <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
@@ -88,7 +100,7 @@ export default function RadarPage() {
 
   if (access === "error") {
     return (
-      <LoggedInAppShell pageLabel="RADAR" user={user} isPro={false}>
+      <LoggedInAppShell pageLabel="RADAR" user={user}>
         <div className="flex-1 flex items-center justify-center min-h-[60vh] p-6">
           <div className="text-center space-y-3" role="alert">
             <p className="text-sm font-semibold text-slate-700">We couldn&apos;t verify your radar access.</p>
@@ -124,7 +136,9 @@ export default function RadarPage() {
       hideFooter
       mainClassName="flex-1 w-full relative bg-[#f2f3f5] overflow-hidden flex flex-col"
     >
-      <JobRadarGlobe />
+      <RadarErrorBoundary>
+        {CM_GLOBE_DESIGN ? <CmGlobe /> : <JobRadarGlobe />}
+      </RadarErrorBoundary>
     </LoggedInAppShell>
   );
 }

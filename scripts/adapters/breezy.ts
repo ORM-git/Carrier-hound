@@ -12,6 +12,7 @@ import {
   detectRemoteEligibility,
   normalizeDate,
 } from '../utils/sanitizer';
+import { parseSalary } from '../../src/lib/salary/parser';
 
 export interface BreezyJob {
   id: string;
@@ -33,9 +34,47 @@ export interface BreezyJob {
     };
   };
   department?: string;
+  /** Formatted pay as the board publishes it, e.g. "$90,000 - $135,000 / year". */
+  salary?: string;
   published_at?: string;
   updated_at?: string;
+  /** The live /json feed sends published_date; the camel/snake *_at fields cover fixtures and older payloads. */
+  published_date?: string;
   description?: string;
+}
+
+
+/**
+ * Row 22: Breezy publishes pay as one formatted string on the list response, and the adapter used to
+ * drop it and assert salary_period 'yearly' regardless. Parse the published field when it holds an
+ * amount; when it does not (or is absent) leave the salary columns empty and the period unknown, so a
+ * source that says nothing is recorded as saying nothing rather than as a yearly figure.
+ */
+export function breezySalaryColumns(
+  rawSalary: string | undefined,
+  title: string,
+  location: string,
+): Pick<NormalizedJob, 'salary_text' | 'salary_min' | 'salary_max' | 'currency' | 'salary_period' | 'salary_period_stated'> {
+  const parsed = rawSalary ? parseSalary(rawSalary, { title, location, isExplicitSalaryField: true }) : null;
+  const hasSalary = parsed != null && (parsed.salary_min != null || parsed.salary_max != null);
+  if (!hasSalary) {
+    return {
+      salary_text: null,
+      salary_min: null,
+      salary_max: null,
+      currency: 'USD',
+      salary_period: undefined,
+      salary_period_stated: undefined,
+    };
+  }
+  return {
+    salary_text: parsed!.salary_text,
+    salary_min: parsed!.salary_min,
+    salary_max: parsed!.salary_max,
+    currency: parsed!.currency || 'USD',
+    salary_period: parsed!.salary_period ?? undefined,
+    salary_period_stated: parsed!.salary_period_stated,
+  };
 }
 
 export class BreezyAdapter implements SourceAdapter {
@@ -43,7 +82,11 @@ export class BreezyAdapter implements SourceAdapter {
 
   async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
-    const url = `https://${slug}.breezy.hr/json`;
+    // `verbose=true` is what puts the posting body in this same response. Plain /json carries no
+    // description key at all (checked on six live boards, 13 Dec 2026), which is why every Breezy
+    // row in production had no body. Measured cost: 3.4x-12.7x the bytes, ~7.9KB per posting
+    // (bitdeer 126 jobs: 174KB -> 991KB), with the same single request and no wall-clock change.
+    const url = `https://${slug}.breezy.hr/json?verbose=true`;
     const data = await politeFetchJson<BreezyJob[]>(url);
 
     if (!Array.isArray(data)) {
@@ -69,7 +112,8 @@ export class BreezyAdapter implements SourceAdapter {
         const remote = Boolean(j.location?.is_remote) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type?.name ?? j.type?.id);
         const description = cleanAndTruncateDescription(j.description, 4000);
-        const postedAt = normalizeDate(j.published_at || j.updated_at);
+        // published_date is what the live feed actually sends (found 11 Dec 2026: 2,760 jobs on one board, 0 dated).
+        const postedAt = normalizeDate(j.published_at || j.published_date || j.updated_at);
         const category = source.category || detectCategory(title, [j.department || '']);
         const seniority = detectSeniority(title);
         const countryCode = j.location?.country?.code
@@ -95,11 +139,7 @@ export class BreezyAdapter implements SourceAdapter {
           description,
           apply_url: applyUrl,
           source_url: applyUrl,
-          salary_text: null,
-          salary_min: null,
-          salary_max: null,
-          currency: 'USD',
-          salary_period: 'yearly',
+          ...breezySalaryColumns(j.salary, title, location),
           category,
           posted_at: postedAt,
           discovered_at: nowIso,

@@ -6,7 +6,8 @@ import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { applyFeedConstraints, datePostedCutoff } from "@/lib/preferences/feedConstraints";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { applyRequiredYears } from "@/lib/preferences/advancedFilters";
-import { applyCategoryFallback } from "@/lib/jobs/categoryTitleFallback";
+import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
+import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 
 export function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -34,48 +35,31 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
   const { category, remoteOnly, countryCodeParam, locationParam, jobTypeParam, levelParam, experienceParam, workModelParam, dateParam, feedConstraints, requiredYears, companyParam, salaryMinParam, sourceTypeParam, hasServiceKey, cleanQuery } = ctx;
       // Category filter matching getLiveJobs logic
       if (category && category !== "all") {
-        const c = sanitizeSearchQuery(category).toLowerCase().trim();
-        if (c === "trending") {
-          query = query.in("category", ["ai", "engineering", "devops"]);
-        } else if (c === "tech") {
-          query = query.in("category", ["engineering", "devops", "ai", "software"]);
-        } else if (c === "ai" || c === "ai-ml" || c === "ai-machine-learning" || c === "machine-learning") {
-          query = query.or("category.eq.ai,category.eq.ai-ml,title.ilike.%machine learning%,title.ilike.%deep learning%,title.ilike.%llm%,title.ilike.%nlp%,title.imatch.\\yAI\\y,title.ilike.ai %,title.ilike.% ai %,title.ilike.% ai,title.ilike.ai");
-        } else if (c === "data" || c === "data-analytics" || c === "data-science") {
-        query = query.or("category.eq.data,category.eq.data-analytics,title.ilike.%data %,title.ilike.%analytics%,title.ilike.%database%");
-      } else if (c === "engineering" || c === "software") {
-        query = query.in("category", ["engineering", "software"]);
+        const c = resolveCategoryParam(sanitizeSearchQuery(category)).key;
+      const categorySpec = categoryFilterSpec(c);
+      if (categorySpec) {
+        // One definition, shared with the catalog that counts this chip (categoryTitleFallback.categoryFilterSpec):
+        // the stored category values it selects, then the whole-word title terms that also belong to it. The count
+        // and the page cannot drift, because neither has a list of its own.
+        query = categorySpec.terms.length
+          ? query.or(categoryFilterOrClause(categorySpec))
+          : query.in("category", categorySpec.categories);
       } else if (c === "internships") {
         query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
       } else if (c === "remote") {
         query = query.eq("remote", true);
       } else if (c === "fresher") {
         query = query.or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship");
-      } else if (c === "operations") {
-        query = query.or("category.eq.operations,title.ilike.%operation%,title.ilike.%ops%");
-      } else if (c === "cyber-security") {
-        query = query.or("category.eq.cyber-security,title.ilike.%security%,title.ilike.%cyber%");
-      } else if (c === "customer-support") {
-        query = query.or("category.eq.customer-support,title.ilike.%support%,title.ilike.%customer%,title.ilike.%success%");
-      } else if (c === "legal") {
-        query = query.or("category.eq.legal,title.ilike.%legal%,title.ilike.%compliance%");
-      } else if (c === "healthcare") {
-        query = query.or("category.eq.healthcare,title.ilike.%health%,title.ilike.%clinical%");
-      } else if (c === "education") {
-        query = applyCategoryFallback(query, "education");
-      } else if (c === "logistics") {
-        query = applyCategoryFallback(query, "logistics");
-      } else if (c === "construction-trades") {
-        query = applyCategoryFallback(query, "construction-trades");
-      } else if (c === "hospitality") {
-        query = applyCategoryFallback(query, "hospitality");
-      } else if (c === "retail") {
-        query = applyCategoryFallback(query, "retail");
       } else if (c === "other") {
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
       } else {
-        query = query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
+        // Resolved category: exact values only (see categoryParam.ts). Unresolved values keep the historical
+        // wildcard so the capture recorder still mirrors what an unrecognised slug used to do; the routes reject it.
+        const resolvedCategory = resolveCategoryParam(sanitizeSearchQuery(category));
+        query = resolvedCategory.kind === "resolved"
+          ? query.in("category", resolvedCategory.values)
+          : query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
     }
 
@@ -157,12 +141,14 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
       }
     }
 
-    // Salary Min filter (only where salary exists)
+    // Salary Min filter. A job with no salary recorded is unknown, not too low: 82.5% of active jobs carry no
+    // salary_min, so a null-excluding clause removes most of the population instead of refining it. Unknown rows
+    // stay, and rank below rows that clear the floor. Same shape as the years and skills clauses (or(is.null, ...)).
     if (salaryMinParam) {
       if (hasServiceKey) {
         const minVal = parseInt(salaryMinParam, 10);
         if (!isNaN(minVal) && minVal > 0) {
-          query = query.not("salary_min", "is", null).gte("salary_min", minVal);
+          query = query.or(`salary_min.is.null,salary_min.gte.${minVal}`);
         }
       }
     }

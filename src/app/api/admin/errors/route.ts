@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { verifyAdminSession, getSupabaseAdmin } from "@/lib/admin/auth";
 import { logAdminAction } from "@/lib/admin/auditLog";
 import { groupErrorEvents, type StoredErrorEvent } from "@/lib/monitoring/errorEvents";
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 
 export const runtime = "edge";
 

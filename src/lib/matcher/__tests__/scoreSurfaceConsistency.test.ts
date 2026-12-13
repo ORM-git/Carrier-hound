@@ -69,7 +69,10 @@ describe("rows 12/43: card, detail and AI panel show one number and one label", 
     // The card's gates moved into one shared function (src/lib/matcher/displayScore.ts), used by the card and the
     // tracker badge alike; the fallback still resolves through displayMatchScore rather than a second formatter.
     expect(src("src/lib/matcher/displayScore.ts")).toContain("return displayMatchScore(job, computeFitDiagnostics(candidate, toFitInput(job)));");
-    expect(src("src/app/jobs/page.tsx")).toContain("return jobMatchScore(job, candidate, isPro, signedIn, { allowLocalFit: true });");
+    // Owner decision 12 Dec: the card prints only a server score, so it calls the shared gate with the local fit
+    // fallback off. The detail keeps the fallback (one job, no ordering for the number to disagree with).
+    expect(src("src/app/jobs/page.tsx")).toContain("return cardMatchScore(job, candidate, isPro, signedIn);");
+    expect(src("src/app/jobs/page.tsx")).not.toContain("allowLocalFit: true");
     expect(src("src/components/jobs/JobDetailView.tsx")).toContain("const matchScore = isUnlocked ? displayMatchScore(job, diagnostics) : freeServerScore;");
   });
 

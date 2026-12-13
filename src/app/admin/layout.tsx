@@ -2,10 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getAuthUser } from "@/lib/auth/session";
-import { ADMIN_EMAIL, isVerifiedAdminUser } from "@/lib/admin/constants";
 import AdminNav from "./AdminNav";
-import type { User } from "@supabase/supabase-js";
+import { adminAuthHeaders } from "./adminAuthHeaders";
 
 export default function AdminLayout({
   children,
@@ -13,7 +11,7 @@ export default function AdminLayout({
   children: React.ReactNode;
 }) {
   const router = useRouter();
-  const [adminUser, setAdminUser] = useState<User | null>(null);
+  const [adminEmail, setAdminEmail] = useState<string>("");
   const [isAuthorized, setIsAuthorized] = useState<boolean>(false);
   const [checking, setChecking] = useState<boolean>(true);
 
@@ -21,10 +19,21 @@ export default function AdminLayout({
     let isMounted = true;
 
     async function checkAuth() {
-      // Cryptographic Verification via Supabase Auth (admin list + verified email)
+      // The allow-list is server-only, so the shell asks for the verdict instead of importing it.
+      // The answer is this admin's own address, never the list.
+      //
+      // The Bearer header is not optional here. The server accepts the session cookie too, but the
+      // cookie copy of the access token can be stale, and an expired cookie answers this call with
+      // 403 - which used to bounce a signed-in admin to "/" with no message. adminAuthHeaders()
+      // refreshes the token through getSession() first, exactly as every other admin page does.
       try {
-        const user = await getAuthUser();
-        if (!user || !isVerifiedAdminUser(user)) {
+        const res = await fetch("/api/admin/me", {
+          cache: "no-store",
+          credentials: "same-origin",
+          headers: await adminAuthHeaders(),
+        });
+        const body = res.ok ? await res.json().catch(() => null) : null;
+        if (!body?.isAdmin) {
           if (typeof window !== "undefined") {
             window.location.replace("/");
           } else {
@@ -34,7 +43,7 @@ export default function AdminLayout({
         }
 
         if (isMounted) {
-          setAdminUser(user);
+          setAdminEmail(typeof body.email === "string" ? body.email : "");
           setIsAuthorized(true);
           setChecking(false);
         }
@@ -69,7 +78,7 @@ export default function AdminLayout({
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans">
       {/* Admin Top Navigation Header */}
-      <AdminNav adminEmail={adminUser?.email || ADMIN_EMAIL} />
+      <AdminNav adminEmail={adminEmail} />
 
       {/* Main Admin Content Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -78,7 +87,7 @@ export default function AdminLayout({
 
       {/* Admin Footer */}
       <footer className="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500 space-y-1">
-        <div>Career Monke Internal Admin Console • Restricted to {ADMIN_EMAIL}</div>
+        <div>Career Monke Internal Admin Console • Restricted to {adminEmail}</div>
         <div className="text-[11px] text-slate-400">© 2026 Olive Ridley Media Private Limited. All rights reserved.</div>
       </footer>
     </div>

@@ -17,6 +17,12 @@ const PREFETCH_OPTOUT_ALLOWLIST = new Set([
   "src/components/GuideHeader.tsx",
   "src/components/UserMenu.tsx",
   "src/components/Footer.tsx",
+  // Guest-only routes: a signed-out visitor is not about to open /login, /signup,
+  // /pricing or /privacy, and prefetching them cost 9 requests and ~45KB on every
+  // guest feed load (measured on build 2add0bc).
+  "src/components/shell/AppTopBar.tsx",
+  "src/components/LandingTopArtifact.tsx",
+  "src/components/CookieNotice.tsx",
 ]);
 const CLIENT_FETCH_ORIGINS = ["unavatar.io"];
 let passed = 0;
