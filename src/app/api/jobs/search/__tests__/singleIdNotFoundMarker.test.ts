@@ -68,13 +68,13 @@ beforeAll(async () => {
 }, 60000);
 
 beforeEach(() => {
-  state.users = {};
+  state.users = { "tok-free": { id: "u_free", email: "free@example.com" } };
   state.tables = { jobs: [{ ...BASE }, { ...EXPIRED }], jobs_public: [], subscriptions: [] };
 });
 
 describe("single-id not-found marker", () => {
   it("an id that exists nowhere answers with the definitive marker", async () => {
-    const res = await search(req("http://localhost/api/jobs/search?id=55555555-5555-4555-8555-555555555555"));
+    const res = await search(req("http://localhost/api/jobs/search?id=55555555-5555-4555-8555-555555555555", "tok-free"));
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.jobs).toEqual([]);
@@ -82,16 +82,16 @@ describe("single-id not-found marker", () => {
   });
 
   it("an inactive job is still served, so the marker never means expired", async () => {
-    const json = await (await search(req(`http://localhost/api/jobs/search?id=${GONE_ID}`))).json();
+    const json = await (await search(req(`http://localhost/api/jobs/search?id=${GONE_ID}`, "tok-free"))).json();
     expect(json.jobs).toHaveLength(1);
     expect(json.jobs[0].id).toBe(GONE_ID);
     expect(json.jobLookup ?? null).toBeNull();
   });
 
-  it("with the lock flag on, a guest reading that inactive row gets no place and no salary", async () => {
+  it("with the lock flag on, a Free reader gets no place and no salary on that inactive row", async () => {
     process.env.LOCK_LOCATION_SALARY_ENABLED = "true";
     try {
-      const json = await (await search(req(`http://localhost/api/jobs/search?id=${GONE_ID}`))).json();
+      const json = await (await search(req(`http://localhost/api/jobs/search?id=${GONE_ID}`, "tok-free"))).json();
       expect(json.jobs[0].location).toBe("");
       expect(json.jobs[0].salary ?? "").toBe("");
       expect(json.jobs[0].comp_masked).toBe(true);
@@ -103,7 +103,7 @@ describe("single-id not-found marker", () => {
   });
 
   it("with the flag off the payload is unchanged, which is the owner's byte-identical rule", async () => {
-    const json = await (await search(req(`http://localhost/api/jobs/search?id=${GONE_ID}`))).json();
+    const json = await (await search(req(`http://localhost/api/jobs/search?id=${GONE_ID}`, "tok-free"))).json();
     expect(json.jobs[0].location).toBe("Bengaluru, India");
     expect(json.jobs[0].comp_masked ?? null).toBeNull();
   });

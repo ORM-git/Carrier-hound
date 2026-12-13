@@ -124,8 +124,12 @@ afterEach(() => {
 });
 
 describe("company filter plan gate (owner, 6 Dec; opened 12 Dec)", () => {
-  it("guest: ?company follows the gate - filtered while it is off, ignored while it is on", async () => {
-    expect(await ids("?company=Acme")).toEqual(NOT_PAID_COMPANY());
+  // Owner, 13 Dec 15:04 ("login jaroori he"): search requires a session, so the guest column of this table is gone -
+  // a guest is refused before any filter runs. The non-paid behaviour below is the Free reader's.
+  it("a guest is refused, never answered", async () => {
+    const res = await search(req("?company=Acme"));
+    expect(res.status).toBe(401);
+    expect((await res.json()).code).toBe("AUTH_REQUIRED");
   });
 
   it("Free user: ?company follows the gate", async () => {
@@ -136,10 +140,6 @@ describe("company filter plan gate (owner, 6 Dec; opened 12 Dec)", () => {
     expect(await ids("?company=Acme", "tok-pro")).toEqual([ACME.id]);
   });
 
-  it("guest: includeCompany follows the gate", async () => {
-    expect(await ids("?includeCompany=Acme")).toEqual(NOT_PAID_COMPANY());
-  });
-
   it("Free user: includeCompany follows the gate", async () => {
     expect(await ids("?includeCompany=Acme", "tok-free")).toEqual(NOT_PAID_COMPANY());
   });
@@ -148,20 +148,16 @@ describe("company filter plan gate (owner, 6 Dec; opened 12 Dec)", () => {
     expect(await ids("?includeCompany=Acme", "tok-pro")).toEqual([ACME.id]);
   });
 
-  it("guest: excludeCompany stays open and filters", async () => {
-    expect(await ids("?excludeCompany=Acme")).toEqual([OTHER.id]);
+  it("Free user: excludeCompany stays open and filters", async () => {
+    expect(await ids("?excludeCompany=Acme", "tok-free")).toEqual([OTHER.id]);
   });
 
-  it("guest: company=all stays unfiltered", async () => {
-    expect(await ids("?company=all")).toEqual(BOTH);
+  it("Free user: company=all stays unfiltered", async () => {
+    expect(await ids("?company=all", "tok-free")).toEqual(BOTH);
   });
 
   // Free-text search (owner, 6 Dec): company matching in the search box is paid-only.
   // "Acme" appears only as a company name, never in a title/description.
-  it("guest: free-text q does not match company", async () => {
-    expect(await ids("?q=Acme")).toEqual([]);
-  });
-
   it("Free user: free-text q does not match company", async () => {
     expect(await ids("?q=Acme", "tok-free")).toEqual([]);
   });
@@ -170,11 +166,11 @@ describe("company filter plan gate (owner, 6 Dec; opened 12 Dec)", () => {
     expect(await ids("?q=Acme", "tok-pro")).toEqual([ACME.id]);
   });
 
-  it("guest: multi-word free-text q does not match company", async () => {
-    expect(await ids("?q=Acme%20Corp")).toEqual([]);
+  it("Free user: multi-word free-text q does not match company", async () => {
+    expect(await ids("?q=Acme%20Corp", "tok-free")).toEqual([]);
   });
 
-  it("guest: free-text q still matches title", async () => {
-    expect(await ids("?q=Engineer")).toEqual(BOTH);
+  it("Free user: free-text q still matches title", async () => {
+    expect(await ids("?q=Engineer", "tok-free")).toEqual(BOTH);
   });
 });

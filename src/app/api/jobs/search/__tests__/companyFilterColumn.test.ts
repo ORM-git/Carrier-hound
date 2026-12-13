@@ -79,13 +79,11 @@ describe("the Pro company filter", () => {
     expect(seen.filters.join(" | ")).not.toContain("company_slug");
   });
 
-  it("a guest request carrying a company param is answered, never 503", async () => {
-    // Owner, 12 Dec: with COMPANY_FILTER_REQUIRES_PRO off the param is APPLIED for a guest rather than ignored;
-    // either way the request is answered, never a 503.
+  // The guest case is a refusal now (owner, 13 Dec 15:04). This file's mock answers every token as one Pro
+  // reader, so it cannot also produce a Free-tier case - the tier gate itself is companyFilterPlanGate's subject.
+  it("a guest request is refused rather than answered", async () => {
     const res = await search(new Request("https://x.test/api/jobs/search?company=Particle41&pageSize=5"));
-    expect(res.status).toBe(200);
-    // Owner, 12 Dec: COMPANY_FILTER_REQUIRES_PRO is off, so a guest's company param IS applied (and on `company`,
-    // never company_slug). While the gate is on it was ignored instead. Both are answered, never a 503.
-    expect(seen.ilikes.some(([col]) => col === "company")).toBe(!COMPANY_FILTER_REQUIRES_PRO);
+    expect(res.status).toBe(401);
+    expect((await res.json()).code).toBe("AUTH_REQUIRED");
   });
 });

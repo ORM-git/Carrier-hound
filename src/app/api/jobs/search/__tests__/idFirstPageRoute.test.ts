@@ -67,7 +67,10 @@ beforeAll(async () => {
   search = (await import("@/app/api/jobs/search/route")).GET;
 }, 60000);
 
-const get = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`));
+// Owner, 13 Dec 15:04 ("login jaroori he"): search requires a session. These cases assert the query shape,
+// not the reader, so the caller is a plain signed-in Free account.
+const AUTH = { Authorization: "Bearer tok-free" };
+const get = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`, { headers: AUTH }));
 const ids = async (res: Response) => ((await res.json()).jobs as any[]).map((j) => j.id);
 const QS = "country=IN&jobType=full-time&workModel=remote";
 
@@ -77,7 +80,7 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     state.selects = [];
     state.inFilters = [];
     state.shuffleOnIn = false;
-    state.users = {};
+    state.users = { "tok-free": { id: "u_free", email: "free@example.com" } };
     state.tables = { jobs: [mk(1), mk(2), mk(3)], jobs_public: [mk(1), mk(2), mk(3)], subscriptions: [] };
   });
 
