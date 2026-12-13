@@ -46,6 +46,18 @@ describe("browser Supabase client", () => {
     expect(request.mock.calls[0][0]).toBe("lock:sb-auth-token");
   });
 
+  it("runs the work unlocked when another tab holds the lock past the timeout", async () => {
+    // A lock that rejected on timeout would turn a rare logout into a common one; the work runs anyway.
+    const request = vi.fn(() => new Promise(() => {})); // never settles: another tab holds it
+    vi.stubGlobal("navigator", { ...globalThis.navigator, locks: { request } });
+    const { createClient } = await import("@/lib/supabase/client");
+    createClient();
+    const lock = seen.options.auth.lock;
+    const work = vi.fn(async () => "refreshed-unlocked");
+    await expect(lock("lock:sb-auth-token", 5, work)).resolves.toBe("refreshed-unlocked");
+    expect(work).toHaveBeenCalledTimes(1);
+  });
+
   it("the lock still runs the work in a browser without the Web Locks API", async () => {
     vi.stubGlobal("navigator", { ...globalThis.navigator, locks: undefined });
     const { createClient } = await import("@/lib/supabase/client");
