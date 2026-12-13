@@ -13,6 +13,7 @@ import {
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_CODE_TO_NAME, countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { applyCityFilter } from "@/lib/jobs/locationFilter";
 
 const log = createLogger({ context: { module: "api/jobs" } });
 
@@ -108,9 +109,9 @@ export async function searchJobs(
     query = query.or(`title.ilike.%${q}%,company.ilike.%${q}%`);
   }
 
-  if (city) {
-    query = query.ilike("location", `%${city}%`);
-  }
+  // The shared predicate: this was a raw `ilike("%" + city + "%")` with no comma handling and no sanitising, the most
+  // likely place a sixth copy of the city filter would have appeared.
+  query = applyCityFilter(query, city);
 
   if (categoryTokens.length > 0) {
     if (categoryTokens.includes("trending")) {

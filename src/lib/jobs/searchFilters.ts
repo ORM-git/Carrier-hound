@@ -9,7 +9,7 @@ import { applyRequiredYears } from "@/lib/preferences/advancedFilters";
 import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 
-import { locationOrClause, resolveLocationFilter } from "./locationFilter";
+import { applyCityFilter } from "./locationFilter";
 
 export function sanitizeSearchQuery(input: string): string {
   if (!input) return "";
@@ -81,19 +81,8 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
       }
     }
 
-    if (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") {
-      // A picked city is a metro with several spellings, not a substring: "Bengaluru, Karnataka" used to become
-      // "%bengaluru karnataka%", which matches nothing in a corpus that writes "Bengaluru, Karnataka". See
-      // locationFilter.ts for the measurement and the alias list.
-      const resolved = resolveLocationFilter(locationParam);
-      if (resolved.kind === "remote") {
-        query = query.or("remote.eq.true,location.ilike.%remote%");
-      } else {
-        const clause = locationOrClause(resolved.patterns);
-        if (clause) query = query.or(clause);
-        else if (resolved.patterns.length === 1) query = query.ilike("location", "%" + resolved.patterns[0] + "%");
-      }
-    }
+    // One predicate, one place (applyCityFilter).
+    query = applyCityFilter(query, locationParam);
 
     const jobTypeClause = jobTypeOrClause(jobTypeParam);
     if (jobTypeClause) query = query.or(jobTypeClause);

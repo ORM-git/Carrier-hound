@@ -10,6 +10,8 @@ export interface GeoLocation {
   region: 'americas' | 'europe' | 'asia_pac' | 'global';
   coordinates: [number, number]; // [lng, lat]
   aliases?: string[];
+  /** For a metro made of distinct cities (Delhi NCR), the spellings of each city, keyed by its own name. */
+  subCities?: Record<string, string[]>;
 }
 
 export interface ResolvedLocation {
@@ -266,7 +268,48 @@ export const TRUSTED_CITIES: GeoLocation[] = [
     countryCode: 'IN',
     region: 'asia_pac',
     coordinates: [77.1025, 28.7041],
-    aliases: ['delhi', 'new delhi', 'gurgaon', 'gurugram', 'noida', 'faridabad', 'ghaziabad'],
+    // The region as the NCR Planning Board defines it (ncrpb.nic.in/ncrconstituent.html, constituent areas as on
+    // April 2018): NCT Delhi; Haryana - Faridabad, Gurugram, Nuh, Rohtak, Sonepat, Rewari, Jhajjhar, Panipat, Palwal,
+    // Bhiwani, Charkhi Dadri, Mahendragarh, Jind, Karnal; Uttar Pradesh - Meerut, Ghaziabad, Gautam Budh Nagar,
+    // Bulandshahr, Baghpat, Hapur, Shamli, Muzaffarnagar; Rajasthan - Alwar, Bharatpur. A filter called Delhi NCR
+    // that carries only part of that list lies by omission, the same way a Gurugram chip listing Noida lies.
+    aliases: [
+      'delhi', 'new delhi',
+      'faridabad', 'gurugram', 'gurgaon', 'nuh', 'mewat', 'rohtak', 'sonipat', 'sonepat', 'rewari', 'jhajjar', 'jhajjhar',
+      'panipat', 'palwal', 'bhiwani', 'charkhi dadri', 'mahendragarh', 'jind', 'karnal',
+      'noida', 'greater noida', 'meerut', 'ghaziabad', 'bulandshahr', 'baghpat', 'hapur', 'shamli', 'muzaffarnagar',
+      'alwar', 'bharatpur',
+    ],
+    // Every city in the region answers for itself, with its own spellings. Only a value naming the region expands to
+    // all of it. Without an entry here a city would fall through to the alias list above and a "Sonipat" selection
+    // would return the whole of NCR - the bug that made "Gurugram" return Noida rows.
+    subCities: {
+      delhi: ['delhi', 'new delhi'],
+      faridabad: ['faridabad'],
+      gurugram: ['gurugram', 'gurgaon'],
+      nuh: ['nuh', 'mewat'],
+      rohtak: ['rohtak'],
+      sonipat: ['sonipat', 'sonepat'],
+      rewari: ['rewari'],
+      jhajjar: ['jhajjar', 'jhajjhar'],
+      panipat: ['panipat'],
+      palwal: ['palwal'],
+      bhiwani: ['bhiwani'],
+      'charkhi dadri': ['charkhi dadri'],
+      mahendragarh: ['mahendragarh'],
+      jind: ['jind'],
+      karnal: ['karnal'],
+      noida: ['noida', 'greater noida'], // Gautam Budh Nagar district
+      meerut: ['meerut'],
+      ghaziabad: ['ghaziabad'],
+      bulandshahr: ['bulandshahr'],
+      baghpat: ['baghpat'],
+      hapur: ['hapur'],
+      shamli: ['shamli'],
+      muzaffarnagar: ['muzaffarnagar'],
+      alwar: ['alwar'],
+      bharatpur: ['bharatpur'],
+    },
   },
   {
     id: 'chennai',
