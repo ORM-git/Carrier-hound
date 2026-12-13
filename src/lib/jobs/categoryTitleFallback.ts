@@ -37,7 +37,9 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   finance: ["finance", "financial", "accountant", "accounting", "controller", "treasury", "fp&a", "financial analyst", "bookkeeper"],
   // Phrases only: a bare "product" is what turned "production" into a product job.
   product: ["product manager", "product owner", "product management", "product lead", "product analyst", "product designer", "head of product", "product operations", "product marketing", "director of product", "vp product"],
-  design: ["designer", "design", "ux", "ui", "graphic design", "product design", "visual design", "interaction design", "design lead", "design system"],
+  // 13 Dec: bare "design" came out - it is what put "Health Policy Design Lead" on the healthcare page and what the
+  // 12 Dec revert was about. The occupations (designer, ux, ui, the discipline phrases) stay.
+  design: ["designer", "ux", "ui", "graphic design", "product design", "visual design", "interaction design", "design lead", "design system"],
   hr: ["human resources", "human resource", "recruiter", "recruiting", "recruitment", "talent acquisition", "people operations", "people ops", "people partner", "head of people", "talent partner", "hr", "hrbp", "hr manager", "hr generalist", "payroll", "compensation", "employee relations", "learning and development", "hris"],
   // Owner, 11 Dec: mobile-dev was the last live chip with no branch anywhere, so it fell to the same raw
   // `category.ilike.%mobile-dev%,title.ilike.%mobile-dev%` substring. That unindexed OR is what made
@@ -53,7 +55,10 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   // one the first version of this list dropped. Whole phrases, so "database" alone cannot pull in "Database Marketing".
   data: ["data engineer", "data scientist", "data analyst", "data analytics", "data science", "data architect", "data warehouse", "data platform", "big data", "database administrator", "database engineer", "database developer", "dba", "analytics manager", "analytics engineer", "business intelligence"],
   "data-science": ["data scientist", "data science", "applied scientist", "machine learning scientist"],
-  analytics: ["analytics", "analytics engineer", "product analyst", "business intelligence", "reporting analyst"],
+  // 13 Dec: "product analyst" came out. A product analyst is a product role - 191 of its 216 title hits sat outside
+  // the data categories - and the Product chip already carries the term. "reporting analyst" stays: reporting is the
+  // BI half of data work, not a different occupation.
+  analytics: ["analytics", "analytics engineer", "business intelligence", "reporting analyst"],
   "business-intelligence": ["business intelligence", "bi developer", "bi analyst", "power bi", "tableau"],
   bi: ["business intelligence", "bi developer", "bi analyst", "power bi", "tableau"],
   security: ["security engineer", "security analyst", "security architect", "security specialist", "security operations", "security consultant", "cybersecurity", "cyber security", "cyber defense", "cyber defence", "cyber", "infosec", "appsec", "soc analyst", "threat intelligence", "vulnerability", "penetration test"],
@@ -73,9 +78,19 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   // Healthcare reader saw 7 healthcare rows and 18 others while the catalog said 1. Whole words and whole phrases
   // only, and the catalog counts with this same list (countCategories below), so the chip and the page agree.
   operations: ["operations", "operation", "operational", "ops", "business operations", "revenue operations", "process improvement"],
-  "customer-support": ["customer support", "customer service", "customer success", "customer experience", "technical support", "support engineer", "support specialist", "support analyst", "support agent", "support representative", "support", "help desk", "call center", "contact center", "client support"],
+  "customer-support": ["customer support", "customer service", "customer success", "customer experience", "technical support", "support engineer", "support specialist", "support analyst", "support agent", "support representative", "help desk", "call center", "contact center", "client support"],
   legal: ["legal", "compliance", "regulatory", "paralegal", "counsel", "attorney", "lawyer", "contracts manager", "contract manager"],
-  healthcare: ["healthcare", "health", "clinical", "medical", "nurse", "nursing", "pharma", "pharmaceutical", "biotech", "patient", "physician", "hospital", "therapist"],
+  // 13 Dec: bare "health" came out - it reached 3,491 rows that are not healthcare (Health Policy Design Lead, health
+  // insurance sales, health-tech marketing). Removing it alone also dropped real care occupations that only ever said
+  // "health" (mental health counsellor, community health worker, health informatics), so the disciplines it was
+  // standing in for are now their own phrases. "pharma", "pharmaceutical" and "biotech" came out for the same reason
+  // in a different shape: they name an industry, so they matched every occupation inside it, including a pharma sales
+  // rep. What stays is the science and clinical pairings, spelled out, because the predicate is one OR of whole-word
+  // terms and cannot express "this word only when that word is also there".
+  healthcare: ["healthcare", "clinical", "medical", "nurse", "nursing", "patient", "physician", "hospital", "therapist",
+    "mental health", "behavioral health", "community health", "public health", "allied health", "home health",
+    "health informatics", "health information",
+    "pharma scientist", "pharmaceutical scientist", "biotech scientist", "biotech engineer", "clinical research associate"],
   // "ai" is whole-word only, so "Airtel" and "Air India" stay out; the phrases carry the rest of the field.
   // "genai" and "gen ai" are here because a whole word cannot match "GenAI" as one token the way the old %ai%
   // substring could, and "ml engineer" for the same reason: the titles say ML, not machine learning.
@@ -88,10 +103,20 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   recruiting: ["recruiter", "recruiting", "recruitment", "talent acquisition"],
   talent: ["talent acquisition", "talent partner", "talent management"],
   people: ["people operations", "people ops", "people partner", "head of people"],
-  "supply-chain": ["supply chain", "logistics", "procurement", "sourcing", "inventory"],
+  // 13 Dec: "sourcing" came out - it pulled "Talent Sourcing Specialist" and "Talent Acquisition" roles into Logistics.
+  // Procurement stays: it names the buying occupation, not just the activity.
+  "supply-chain": ["supply chain", "logistics", "procurement", "inventory"],
   warehouse: ["warehouse", "fulfilment", "fulfillment", "distribution center"],
-  transportation: ["transportation", "freight", "fleet", "dispatch"],
-  driving: ["driver", "driving", "cdl"],
+  // 13 Dec: "fleet" came out (603 of its 675 hits were not logistics - mostly `other` and engineering), and so did
+  // "transportation": it is the domain, not the occupation, and it matched a transportation mechanic, a pipe
+  // superintendent on a transportation project and a programme director for transportation. Freight and dispatch name
+  // the coordinating role, so those stay.
+  transportation: ["freight", "dispatch"],
+  // 13 Dec: empty. A CDL driver is a different occupation from a logistics coordinator, and these three terms were the
+  // only ones adding drivers to the Logistics chip (5,737 of the "driver" hits were already stored as logistics, and the
+  // outside 573 were HR and engineering titles that happen to contain the word). Kept as an empty list rather than
+  // deleted so the key still documents the decision.
+  driving: [],
   "product-marketing": ["product marketing", "go to market", "gtm"],
   growth: ["growth marketing", "growth manager", "growth engineer", "demand generation"],
   "growth-marketing": ["growth marketing", "demand generation", "performance marketing"],
