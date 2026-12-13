@@ -944,34 +944,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
         )
       : null;
-    // The level arm is built WITHOUT the exception term - the exception has its own arm below. OR'd into the level
-    // clause the term costs that clause its index plan (measured on jobs, 13 Dec: 5,689 ms for the OR against
-    // 3,423 ms for level alone and 48 ms for the exception alone; merged, 1,445 ms for the same 1,000 rows in the
-    // same order). Passing the terms as `[]` is how the arm says "no exception"; every other part of the intent -
-    // the saved countries and the relevance clause - still travels.
-    const levelOnlyIntent: PoolIntent = { ...poolIntent, roleExceptions: [] };
     const readStrictPool = () => {
-      const baseRead: Promise<any> = !strictPoolArms
-        ? Promise.resolve(buildPoolQuery(answers, dbPaging, false, undefined, strictFilters, false, undefined, undefined, levelOnlyIntent))
-        : (() => {
-            const readArm = (arm: "country" | "remote") =>
-              Promise.resolve(buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, arm, levelOnlyIntent));
-            return Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
-              const error = countryRes?.error || remoteRes?.error;
-              if (error) return { data: null, error };
-              return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], RECOMMENDED_POOL_SIZE), error: null };
-            });
-          })();
-      // The saved-role exception reads as its own arm. The paged read keeps the OR; its range is one page.
-      if (dbPaging || poolIntent.roleExceptions.length === 0) return baseRead;
-      const exceptionRead = Promise.resolve(
-        buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, undefined, poolIntent, true)
-      );
-      return Promise.all([baseRead, exceptionRead]).then(([baseRes, exceptionRes]: any[]) => {
-        // The exception arm can only add rows, so a failure there serves the level pool rather than failing the feed.
-        if (baseRes?.error) return baseRes;
-        if (exceptionRes?.error || !Array.isArray(exceptionRes?.data)) return baseRes;
-        return { data: mergePoolArms([baseRes?.data || [], exceptionRes.data], RECOMMENDED_POOL_SIZE), error: null };
+      if (!strictPoolArms) return buildPoolQuery(answers, dbPaging, false, undefined, strictFilters, false, undefined, undefined, poolIntent);
+      const readArm = (arm: "country" | "remote") =>
+        Promise.resolve(buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, arm, poolIntent));
+      return Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
+        const error = countryRes?.error || remoteRes?.error;
+        if (error) return { data: null, error };
+        return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], RECOMMENDED_POOL_SIZE), error: null };
       });
     };
     let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), dbPaging ? undefined : STRICT_SLOW_MS);
