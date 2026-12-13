@@ -1835,11 +1835,18 @@ async function cheapDegradedResponse(
       try {
         const { data: { user } } = await admin.auth.getUser(token);
         if (user) {
-          const ent = await Promise.race([
-            getServerEntitlement(user.id).catch(() => null),
-            new Promise<null>((resolve) => setTimeout(() => resolve(null), ENTITLEMENT_ON_DEADLINE_MS)),
-          ]);
-          if (ent) isPro = Boolean(ent.isPro);
+          // clearTimeout once either side settles, not unref: unref would let the process exit while the read is
+          // still pending, which hides a hung read instead of bounding it. The timer exists to bound the wait.
+          let entTimer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            const ent = await Promise.race([
+              getServerEntitlement(user.id).catch(() => null),
+              new Promise<null>((resolve) => { entTimer = setTimeout(() => resolve(null), ENTITLEMENT_ON_DEADLINE_MS); }),
+            ]);
+            if (ent) isPro = Boolean(ent.isPro);
+          } finally {
+            if (entTimer !== undefined) clearTimeout(entTimer);
+          }
         }
       } catch { /* unknown stays unknown */ }
     }
