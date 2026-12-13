@@ -19,6 +19,7 @@ const NON_EMPLOYER_ATS_SOURCE_TYPES = [
   "weworkremotely",
   "jsonld",
   "htmllist",
+  "careerspage",
   "embeddedjson",
   "jsonapi",
   "wpjobs",
