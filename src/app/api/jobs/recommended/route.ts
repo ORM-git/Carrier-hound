@@ -16,7 +16,6 @@ import { loadDisplayScoreAnswers, sharedDisplayScore, sharedRawScore } from "@/l
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
-import type { ProAccessStatus } from "@/lib/billing/types";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
 import {
@@ -38,8 +37,6 @@ import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
-import { withRecommendedGuestCache } from "@/lib/cache/recommendedGuestSharedCache";
-import { createGuestRankedListStore, guestRankedListKey } from "@/lib/jobs/guestRankedListCache";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, normalizeUserCountries, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
@@ -318,6 +315,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         log.warn("Auth check failed in /api/jobs/recommended", { error: authErr });
       }
     }
+
+    // Owner, 13 Dec 15:04: "login jaroori he" is enforced on the /jobs page (middleware PROTECTED_ROUTES). This route
+    // keeps its guest-capable preview branch, so the paid-gating matrix and the privacy identity matrix keep the
+    // coverage they were written for; a 401 here would make every guest branch below unreachable.
 
     // Allow query params to supply or override onboarding answers (useful for guest preview and tests)
     const queryRoles = searchParams.get("roles") || searchParams.get("role") || "";
@@ -913,30 +914,6 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Tier/continuation pools compose beyond the ranked list, so those flags bypass this cache.
     // Test runs keep the historical per-request path unless a test opts the cache in explicitly
     // (same pattern as __CAREERMONKE_LEGACY_JOBS_SERVICE in jobs/service.ts).
-    const guestCacheOn = !(process.env.NODE_ENV === "test" && !process.env.__CAREERMONKE_GUEST_FEED_CACHE);
-    // Tier continuation + guest cache (owner, 6 Dec, option b): continuation composes extra pools
-    // only for a personal requester (isPersonalized || hasResume); for anyone else declaredOrder is
-    // empty and the block below is a pass-through over the strict pool. So non-personal guests use
-    // the cache with the flag ON, keyed by the flag state (a flip never serves the other mode's
-    // list); personal requesters keep bypassing it, since their per-request tier composition is real.
-    let guestCacheOutcome: "hit" | "miss" | "off" = "off";
-    let guestCacheKey: string | null = null;
-    if (guestCacheOn && !dbPaging && !dbTail && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0 && !industryActive
-      && (!tierContinuationOn || !(isPersonalized || hasResume))
-      && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
-      const paramsSignature = Array.from(searchParams.entries())
-        .filter(([k]) => k !== "page" && k !== "pageSize")
-        .sort(([ka, va], [kb, vb]) => (ka + "\u0000" + va < kb + "\u0000" + vb ? -1 : 1))
-        .map(([k, v]) => `${k}=${v}`)
-        .join("&");
-      guestCacheKey = guestRankedListKey({ targetTable, paramsSignature, answersHash: fnv1aHex(JSON.stringify(answers)), poolMode: tierContinuationOn ? "tc" : "base" });
-      const guestStore = createGuestRankedListStore({
-        redis: getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }),
-      });
-      cachedIds = await guestStore.get(guestCacheKey);
-      guestCacheOutcome = cachedIds ? "hit" : "miss";
-    }
-
     // Hit: fetch only this page's rows by id, under the same visibility/active filters, in the cached order.
     const fetchCachedPage = async (ids: string[]) => {
       if (ids.length === 0) return { data: [] as any[], error: null };
@@ -1213,18 +1190,6 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const strictPoolIds = new Set<string>(cappedJobs.map((j: any) => j.id));
     // Scoring as its own phase: if a slow answer got a bigger pool, this is where it shows.
     serverTiming.push(`score;dur=${Date.now() - scoredAt}`);
-
-    // Guest cache miss above: freeze this request's composed order for follow-up pages.
-    // Never a degraded answer: a slow request that served one cheap row used to be frozen here for the whole TTL, so
-    // the next request read that single row back and the slug appeared to answer differently seconds apart (QA, 12 Dec:
-    // ai answered 1 row and then 25). Length is deliberately not part of the test. A narrow filter really does have
-    // three matches, and refusing to cache it meant every repeat went back to a pool query for the same three rows.
-    const cacheableList = !degradedReason;
-    if (guestCacheKey && !cachedIds && cacheableList) {
-      await createGuestRankedListStore({
-        redis: getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }),
-      }).set(guestCacheKey, cappedJobs.map((j: any) => j.id));
-    }
 
     // Row 71 tier continuation (owner decisions 1 Dec: row 49 widen and show, no end message; row 50 unknown
     // requirements pass unchanged; 9 Dec reading B: each tier relaxes only its own filter). Default off. Widened
@@ -1568,6 +1533,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
 
     // Row 73 miss: store the ranked id order (fail-open; the no-op adapter stores nothing).
+    // A degraded answer is never frozen: a slow request that served one cheap row used to be stored for the whole TTL,
+    // so the next request read that single row back and the slug appeared to answer differently seconds apart (QA, 12
+    // Dec: ai answered 1 row and then 25). Length is deliberately not part of the test - a narrow filter really does
+    // have three matches, and refusing to store it meant every repeat went back to a pool query for the same rows.
+    const cacheableList = !degradedReason;
     // A list filled by the underfill rule is not stored: the ranked-list cache holds matched ids only, so a repeat
     // request would lose the filled rows and differ from the first response.
     if (cacheKeyInput && !cachedIds && !underfillFilled && cacheableList) {
@@ -1841,10 +1811,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       page,
       pageSize,
       // Same windowed signal the search route emits (#1571): windowed + windowDays, one vocabulary for both routes.
+      // One reference instant per response, from the scoredAt every score and revision above was computed at (row 43).
+      // The card-vs-detail contract compares score, scoreRevision AND referenceInstant, and until this field existed no
+      // surface served it, so surfaceConsistency() returned unknown/incomplete on pairs that were in fact consistent.
+      referenceInstant: new Date(scoredAt).toISOString(),
       ...(degradedReason ? { degraded: degradedReason } : {}),
       ...(fallbackWindowDays ? { windowed: true, windowDays: fallbackWindowDays } : {}),
     }, { headers: {
-      "X-CM-Guest-Cache": guestCacheOutcome,
       // Always set, `none` when nothing relaxed: absence used to mean both "nothing gave way" and "the shared
       // cache served this and dropped the header", so a reader of the header could not tell the two apart.
       "x-cm-relaxed": servedRelaxations.length > 0 ? servedRelaxations.join(",") : "none",
@@ -1980,14 +1953,11 @@ export async function GET(req: Request) {
   if (await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")) return platformPausedResponse("PLATFORM_JOBS_API_PAUSED");
   return withRouteSpan("/api/jobs/recommended", req, () => {
     let cfEnv: Record<string, any> | undefined;
-    let waitUntil: ((p: Promise<unknown>) => void) | undefined;
     try {
       const ctx: any = getRequestContext();
       if (ctx?.env) cfEnv = ctx.env as Record<string, any>;
-      if (ctx?.ctx?.waitUntil) waitUntil = ctx.ctx.waitUntil.bind(ctx.ctx);
     } catch {}
-    return withRecommendedGuestCache(req, (n) => getRuntimeEnv(n, cfEnv), () =>
-      measureRouteBudget("/api/jobs/recommended", () => {
+    return measureRouteBudget("/api/jobs/recommended", () => {
         // One deadline for the whole handler, not one timeout per await: the auth, entitlement, preferences and
         // rate-limit reads above the pool watchdog can each wait forever, and a request that never settles leaves
         // the feed on skeletons. On expiry the answer is a cheap page of real jobs, never an empty list.
@@ -2002,6 +1972,6 @@ export async function GET(req: Request) {
         ).then((outcome) => outcome.kind === "handler"
           ? outcome.res
           : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv));
-      }), { waitUntil });
+    });
   });
 }

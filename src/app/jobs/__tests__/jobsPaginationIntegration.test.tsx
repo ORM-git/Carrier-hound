@@ -520,12 +520,15 @@ describe("reset and isolation", () => {
     await mount();
     expect(h.calls[0]?.sortBy).toBe("match");
     expect(screen.getAllByRole("button", { name: "For You" }).length).toBeGreaterThan(0);
-    const sortButtons = screen.getAllByRole("button", { name: /Sort by Recommended:/ });
+    const sortButtons = screen.getAllByRole("button", { name: /Sort by: Recommended/ });
     fireEvent.click(sortButtons[0]);
     fireEvent.click(screen.getByRole("button", { name: "Most recent" }));
     await flush();
     const newest = h.calls.filter((c) => c.sortBy === "newest");
     expect(newest.map((c) => c.page)).toEqual([1, 2]);
+    // The trigger names the sort that is on (audit, 13 Dec: it kept reading "Recommended" after Most recent).
+    expect(screen.getAllByRole("button", { name: /Sort by: Most recent/ }).length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("button", { name: /Sort by: Recommended/ })).toHaveLength(0);
   });
 
   it("desktop warms and refills the same way", async () => {

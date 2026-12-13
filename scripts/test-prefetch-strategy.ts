@@ -21,6 +21,11 @@ const PREFETCH_OPTOUT_ALLOWLIST = new Set([
   // /pricing or /privacy, and prefetching them cost 9 requests and ~45KB on every
   // guest feed load (measured on build 2add0bc).
   "src/components/shell/AppTopBar.tsx",
+  // Same-route nav links: the rail and the top bar render the same NAV_ITEMS on
+  // every page, so their own item was prefetching the route already on screen.
+  // The opt-out is conditional (prefetchFor compares href to the current path),
+  // never a blanket prefetch={false} on in-app navigation.
+  "src/components/shell/AppIconRail.tsx",
   "src/components/LandingTopArtifact.tsx",
   "src/components/CookieNotice.tsx",
 ]);

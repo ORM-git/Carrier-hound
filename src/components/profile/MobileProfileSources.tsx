@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Linkedin, FileCheck2, Check, Upload } from "lucide-react";
 import type { CandidateProfile } from "@/lib/resume/types";
 import { createClient } from "@/lib/supabase/client";
@@ -28,6 +29,7 @@ export default function MobileProfileSources({ email, initialLinkedinUrl = "", c
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const router = useRouter();
   const enabled = isOnboardingStep2EnabledClient();
   const saved = Boolean(savedUrl) && url === savedUrl;
 
@@ -67,12 +69,23 @@ export default function MobileProfileSources({ email, initialLinkedinUrl = "", c
     setSaving(true); setError(null);
     try {
       const { data: { session } } = await createClient().auth.getSession();
-      if (!session?.access_token) throw new Error("Your session expired. Please sign in again.");
+      // A session that is gone is not a message under a button: it is the condition every other page answers with a
+      // trip to /login, so it gets the same treatment here (owner report 13 Dec: four presses and no save, because the
+      // only signal was a 12px red line). returnTo keeps the reader on the page they were editing.
+      if (!session?.access_token) {
+        router.replace("/login?returnTo=/profile");
+        return;
+      }
       const response = await fetch("/api/onboarding/linkedin", {
         method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
         body: JSON.stringify({ linkedinUrl: checked.normalizedUrl }),
       });
       const body = await response.json().catch(() => ({}));
+      // The route answers 401 when the token is no longer valid even though the browser still holds one.
+      if (response.status === 401) {
+        router.replace("/login?returnTo=/profile");
+        return;
+      }
       if (!response.ok) throw new Error(body.error || "Couldn't save your LinkedIn URL. Please try again.");
       // Saved status follows server acknowledgement only, not a draft or failed request.
       const result = validateAndNormalizeLinkedInUrl(body.linkedinUrl);

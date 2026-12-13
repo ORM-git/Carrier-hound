@@ -165,6 +165,10 @@ export const ROBOTS_OWN_HOSTS = new Set([
   'recruiting.paylocity.com',
   'api.manatal.com',
   'ats.rippling.com',
+  // robots.txt is per authority: rippling.com/robots.txt `Disallow: /api` governs rippling.com, and
+  // api.rippling.com serves a 404 (no rules). Reading the marketing site's file here would silently stop
+  // the per-posting detail fetch, so this host answers for itself.
+  'api.rippling.com',
   'careers-here.icims.com',
   'externalsp-spplus.icims.com',
   'jobs.atos.net',

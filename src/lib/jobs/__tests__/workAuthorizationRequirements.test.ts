@@ -123,7 +123,15 @@ describe("row 29: flag OFF is byte-identical; wiring and policy", () => {
     expect(getFlagDefinition(WORK_AUTH_REQUIREMENTS_FLAG)).toMatchObject({ defaultEnabled: false, rule: "strict_true", scope: "server" });
   });
   it("call sites: Pro detail response and ingest (probed column only)", () => {
-    expect(readFileSync("src/app/api/jobs/pro/route.ts", "utf8")).toContain("NextResponse.json({ job: withWorkAuthorizationRequirements(await withStoredSupplementalFields(formattedJob, supabaseAdmin as never)), isPro: true })");
+    // The literal line changes every time the payload gains a field (referenceInstant did, #2126), which is not what this
+    // guards: it guards that the Pro detail response is still wrapped. Assert the wrapping call inside the detail return,
+    // not the exact text of the return.
+    const proRoute = readFileSync("src/app/api/jobs/pro/route.ts", "utf8");
+    const detailReturnAt = proRoute.lastIndexOf("NextResponse.json({ job:");
+    expect(detailReturnAt).toBeGreaterThan(0);
+    const detailReturn = proRoute.slice(detailReturnAt, detailReturnAt + 400);
+    expect(detailReturn).toContain("withWorkAuthorizationRequirements(");
+    expect(detailReturn).toContain("withStoredSupplementalFields(");
     const ingest = readFileSync("scripts/ingest.ts", "utf8");
     expect(ingest).toContain("if (process.env[WORK_AUTH_REQUIREMENTS_FLAG] === 'true') {");
     expect(ingest).toContain("if (hasWorkAuthColumn) Object.assign(row, workAuthorizationIngestColumns(j, process.env[WORK_AUTH_REQUIREMENTS_FLAG]));");

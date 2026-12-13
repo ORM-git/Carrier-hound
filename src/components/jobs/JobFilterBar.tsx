@@ -113,6 +113,10 @@ export default function JobFilterBar({
   isPro = true,
   savedDisplay,
 }: JobFilterBarProps) {
+  // The sort trigger names the sort that is ON (audit, 13 Dec: it kept reading "Recommended" after Most recent was
+  // chosen, while its aria-label read "Sort by Recommended: Most recent" - the control disagreed with itself).
+  const sortTriggerLabel = filters.sort === "newest" ? "Most recent" : "Recommended";
+
   // Popover state
   const [activePopover, setActivePopover] = useState<string | null>(null);
   const [draftFilters, setDraftFilters] = useState<JobFilterValues>(filters);
@@ -246,11 +250,11 @@ export default function JobFilterBar({
             type="button"
             ref={(el) => { triggerRefs.current["sort_mobile"] = el; }}
             onClick={() => handleOpenPopover("sort_mobile")}
-            aria-label={`Sort by Recommended: ${filters.sort === "match" ? "Top matched" : "Most recent"}`}
+            aria-label={`Sort by: ${sortTriggerLabel}`}
             className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-full border border-[#CBD5E1] bg-white text-[#0F172A] text-xs font-semibold hover:bg-[#F1F5F9] transition cursor-pointer shadow-2xs"
           >
             <ArrowUpDown className="w-3.5 h-3.5 text-[#475569]" />
-            <span>Recommended</span>
+            <span>{sortTriggerLabel}</span>
             <ChevronDown className="w-3 h-3 text-[#475569]" />
           </button>
           {activePopover === "sort_mobile" && (
@@ -642,11 +646,11 @@ export default function JobFilterBar({
               type="button"
               onClick={() => handleOpenPopover("sort")}
               aria-expanded={activePopover === "sort"}
-              aria-label={`Sort by Recommended: ${filters.sort === "match" ? "Top matched" : "Most recent"}`}
+              aria-label={`Sort by: ${sortTriggerLabel}`}
               className="h-8 px-2 lg:px-2.5 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A] text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 hover:bg-[#F8FAFC] cursor-pointer shadow-2xs shrink-0 whitespace-nowrap"
             >
               <ArrowUpDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
-              <span className="truncate max-w-[90px] sm:max-w-[130px]">Recommended</span>
+              <span className="truncate max-w-[90px] sm:max-w-[130px]">{sortTriggerLabel}</span>
               <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
@@ -1254,9 +1258,12 @@ export default function JobFilterBar({
       </div>
 
       {/* =================================================================== */}
-      {/* 3. ACTIVE FILTERS STRIP (When activeCount > 0)                       */}
+      {/* 3. ACTIVE FILTERS STRIP (When anything is applied, including Search) */}
       {/* =================================================================== */}
-      {activeCount > 0 && (
+      {/* Two counts, two meanings: the badge counts drawer filters (activeCount) and must not include the keyword,
+          because the badge labels the drawer; the strip shows everything applied, and Search is a chip on it with its
+          own remove button, so a search-only state must not hide the strip that carries it. */}
+      {(activeCount > 0 || Boolean(search?.trim())) && (
         // Real touch targets stay inside each chip, including when rows wrap.
         // Desktop only: on mobile the Filters count badge is the summary (the strip is removed there).
         <div data-testid="active-filters-strip" className="hidden md:flex flex-wrap items-center gap-2 pt-1 border-t border-[#E2E8F0] text-xs">

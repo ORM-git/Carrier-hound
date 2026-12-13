@@ -85,10 +85,13 @@ import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
+import { COMPANY_CATEGORY_LABELS, normalizeIndustryList } from "@/lib/preferences/advancedFilters";
+import type { CompanyCategoryId } from "@/lib/preferences/advancedFilters";
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
+import { activeFilterGroupCount } from "@/lib/jobs/activeFilterCount";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
@@ -2493,6 +2496,35 @@ function JobsPageInner() {
     }
   };
 
+  const appliedPreferredIndustries = user && activeTab === "recommended" && sortBy === "match" &&
+    savedFeedConstraintsEnforced() && serverCapabilities?.industryFilter === true &&
+    preferences?.advancedPreferencesAvailable !== false
+    ? normalizeIndustryList(preferences?.preferredIndustries)
+    : [];
+
+  const handleRemovePreferredIndustry = async (industry: CompanyCategoryId) => {
+    if (!user) return;
+    try {
+      const client = createClient();
+      const { data, error } = await client.from("user_preferences").select("preferred_industries").eq("user_id", user.id).single();
+      if (error) throw error;
+      const current: string[] = data?.preferred_industries ?? [];
+      const next = current.filter((value) => value !== industry);
+      if (next.length !== current.length) {
+        // Compare the saved list so a concurrent edit is not silently overwritten. PostgREST accepts
+        // a PostgreSQL array literal for equality; quote all elements, including any unknown old values.
+        const currentLiteral = `{${current.map((value) => `"${value.replace(/["\\]/g, "\\$&")}"`).join(",")}}`;
+        const result = await client.from("user_preferences")
+          .update({ preferred_industries: next }).eq("user_id", user.id)
+          .eq("preferred_industries", currentLiteral).select("preferred_industries").single();
+        if (result.error) throw result.error;
+      }
+      window.dispatchEvent(new Event("careermonke_preferences_updated"));
+    } catch {
+      toast.error("Could not remove that saved industry. Try again.");
+    }
+  };
+
   // Right-panel summary rows, derived only from the live filter state. A row may carry its own removal, because a
   // filter the reader cannot see is a filter they cannot take off.
   const currentFilterRows: Array<{ label: string; value: string; onRemove?: () => void }> = [
@@ -2662,6 +2694,15 @@ function JobsPageInner() {
     sortBy,
   ]);
 
+  // The badge on the All Filters button and the count in the drawer header are one number (audit, 13 Dec: the button
+  // read 1 while the header read 2 for the same state). The drawer seeds its Country control from the saved country,
+  // so its count includes a saved priority the feed is applying; the toolbar counted explicit filters only. Both now
+  // call activeFilterGroupCount with the same values.
+  const badgeFilterValues: JobFilterValues = {
+    ...filterValues,
+    countryCode: filterValues.countryCode || (queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || "")),
+  };
+
   const handleFilterChange = (patch: Partial<JobFilterValues>) => {
     dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
     if (patch.countryCode !== undefined) setSelectedCountryCode(patch.countryCode);
@@ -2783,6 +2824,9 @@ function JobsPageInner() {
           onSearchChange={setSearch}
           searchPlaceholder={isPro ? "Search by title or company" : "Search by title"}
           user={user}
+          // A null user before the session read settles is "not known yet", not a guest: the bar must not paint
+          // "Log in / Get started" over a live session and swap it a second later (audit, 13 Dec).
+          authResolved={sessionResolved}
           isPro={isPro}
           hidePlanPill
           // Mobile feed shows the same tabs (the old External carve-out went away with the tab itself).
@@ -2934,7 +2978,7 @@ function JobsPageInner() {
                   onClearSearch={() => setSearch("")}
                   onChange={handleFilterChange}
                   onClearAll={handleResetFilters}
-                  activeCount={phoneSavedFilters ? savedPreferenceCount : activeFiltersCount}
+                  activeCount={phoneSavedFilters ? savedPreferenceCount : activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   hiddenCount={hiddenJobIds.length}
                   onOpenAllFilters={() => { yearsEpoch.current++; setAllFiltersDrawerOpen(true); }}
                   onOpenMobileFilters={() => (phoneSavedFilters ? setPreferencesOpen(true) : setMobileFiltersOpen(true))}
@@ -2956,7 +3000,7 @@ function JobsPageInner() {
                   filters={filterValues}
                   onApply={handleApplyAllFilters}
                   onResetAll={handleResetFilters}
-                  activeCount={activeFiltersCount}
+                  activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   triggerRef={allFiltersTriggerRef}
                   savedFallback={{ countryCode: queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || "") }}
                   yearsControl={{
@@ -3010,7 +3054,7 @@ function JobsPageInner() {
                   filters={filterValues}
                   onApply={handleApplyAllFilters}
                   onResetAll={handleResetFilters}
-                  activeCount={activeFiltersCount}
+                  activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   hiddenCount={hiddenJobIds.length}
                   hideHiddenJobs={isPhone}
                   triggerRef={filtersTriggerRef}
@@ -3362,7 +3406,7 @@ function JobsPageInner() {
                         "No filters applied. Showing all listings in this tab.", which is a claim about the reader's
                         filters - false beside a list narrowed by entitlement (the Pro-only hidden view) and false for
                         a reader whose only filters are saved ones. Rows when there are filters, silence when there are none. */}
-                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 ? null : (
+                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 && appliedPreferredIndustries.length === 0 ? null : (
                       <dl className="space-y-1.5 text-xs">
                         {currentFilterRows.map((row) => (
                           <div key={row.label} className="flex items-start justify-between gap-3">
@@ -3379,6 +3423,19 @@ function JobsPageInner() {
                                   ×
                                 </button>
                               )}
+                            </dd>
+                          </div>
+                        ))}
+                        {appliedPreferredIndustries.map((industry) => (
+                          <div key={industry} className="flex items-start justify-between gap-3">
+                            <dt className="text-[#475569] shrink-0">Industry (saved)</dt>
+                            <dd className="font-semibold text-[#0F172A] text-right truncate">
+                              {COMPANY_CATEGORY_LABELS[industry]}
+                              <button type="button" onClick={() => void handleRemovePreferredIndustry(industry)}
+                                aria-label={`Remove ${COMPANY_CATEGORY_LABELS[industry]} from saved industries`}
+                                className="ml-1.5 text-[#2563EB] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded">
+                                ×
+                              </button>
                             </dd>
                           </div>
                         ))}

@@ -80,7 +80,10 @@ let search: (r: Request) => Promise<Response>;
 const get = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`, { headers: { Authorization: "Bearer tok-in" } }));
 // No Authorization header: a guest. The owner's requirement is every category for every reader, and a guest whose
 // category feed ends is the same bug as a signed-in reader's (owner, 13 Dec).
-const getGuest = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`));
+// A guest can no longer call this route (owner, 13 Dec: "login jaroori he"), so the guest-shaped cases run as a
+// signed-in reader with eligibility off - the same reader, minus the filter that would narrow the ladder's own rows.
+const getGuest = (qs: string) =>
+  search(new Request(`http://localhost/api/jobs/search?${qs}&eligibility=off`, { headers: { Authorization: "Bearer tok-in" } }));
 
 beforeAll(async () => {
   Object.assign(process.env, {

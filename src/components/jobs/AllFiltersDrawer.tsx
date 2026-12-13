@@ -5,6 +5,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import SavedPrioritiesNote from "./SavedPrioritiesNote";
 import { X, ChevronRight, ChevronDown, Search, Building, Plus, Eraser, Lock } from "lucide-react";
 import { JobFilterValues } from "./JobFilterBar";
+import { activeFilterGroupCount } from "@/lib/jobs/activeFilterCount";
 import { CANONICAL_EXPERIENCE_LEVELS, EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
 import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
@@ -468,26 +469,9 @@ export default function AllFiltersDrawer({
   if (draft.sourceType) chips.push({ key: "src", label: `Source: ${filterValueLabel(SOURCE_TYPE_FILTER_LABELS, draft.sourceType)}`, remove: () => setDraft((p) => ({ ...p, sourceType: "" })) });
   if (draft.hidden) chips.push({ key: "hid", label: "Hidden Jobs", remove: () => setDraft((p) => ({ ...p, hidden: false })) });
 
-  // Badge rule (one number everywhere): count filter GROUPS away from default, mirroring the page's
-  // activeFiltersCount, so the drawer badge, the All Filters button badge and the Active row agree.
-  // Multi-select picks inside one group (e.g. three levels) still count once.
-  const groupCount =
-    (draft.countryCode ? 1 : 0) +
-    (draft.location ? 1 : 0) +
-    (draft.category ? 1 : 0) +
-    (draft.level ? 1 : 0) +
-    (draft.jobType ? 1 : 0) +
-    (draft.workModel ? 1 : 0) +
-    (draft.datePosted && draft.datePosted !== "all" && draft.datePosted !== "Any time" ? 1 : 0) +
-    (draft.experience && draft.experience !== "all" && draft.experience !== "All Experience" ? 1 : 0) +
-    (draft.salaryMin ? 1 : 0) +
-    (draft.sourceType ? 1 : 0) +
-    (draft.company ? 1 : 0) +
-    ((draft.excludedTitles?.length ?? 0) > 0 ? 1 : 0) +
-    ((draft.includedCompanies?.length ?? 0) > 0 ? 1 : 0) +
-    ((draft.excludedCompanies?.length ?? 0) > 0 ? 1 : 0) +
-    (yearsOn && draft.requiredYears && draft.requiredYears.mode !== "inherit" ? 1 : 0) +
-    (draft.hidden ? 1 : 0);
+  // Badge rule (one number everywhere): one shared function, so the drawer header and the All Filters button can
+  // never disagree (audit, 13 Dec: the button read 1 while this header read 2 for the same state).
+  const groupCount = activeFilterGroupCount(draft, { yearsOn });
   if (listsEnabled) {
     for (const k of ["excludedTitles", "includedCompanies", "excludedCompanies"] as const)
       for (const v of draft[k] ?? []) chips.push({ key: `${k}-${v}`, label: LIST_CHIP[k] + v, remove: () => setList(k, (draft[k] ?? []).filter((x) => x !== v)) });

@@ -12,6 +12,7 @@
 /api/ai /.netlify/functions/ai 200!
 /api/jobs/pro /.netlify/functions/jobs-pro 200!
 /job-search /jobs 301!
+/jobs.html /jobs 301!
 /job-search/all /jobs 301!
 /paywall /jobs 301!
 /dashboard /jobs 301!

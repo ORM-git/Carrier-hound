@@ -81,12 +81,19 @@ export class BambooHRAdapter implements SourceAdapter {
 
     // The list endpoint carries no description field at all. The body is one request per posting at
     // /careers/{id}/detail -> result.jobOpening.description (HTML, 2,924 chars on the board probed
-    // 13 Dec 2026). Only postings the pipeline has never seen are fetched here: a row already stored
+    // 13 Dec 2026).
+    //
+    // The same response carries `jobOpening.datePosted` ("2026-01-07" on bakerave, 13 Dec 2026), and the
+    // list carries no date at all - not even `createdDate`, which is why 39,086 bamboohr rows are stored
+    // with posted_at = null and sort to the tail of every newest-first feed (and drop out of the
+    // `posted_at.gte(...)` widening window in jobs/recommended entirely). So the detail pass stores the
+    // date too. Only postings the pipeline has never seen are fetched here: a row already stored
     // without a body is backlog, and the backfill owns that. Retrying backlog in the hourly shard is
     // how 38k missing rows would become 38k requests inside one day's fires.
     const budget = detailBudget(ctx, startedAt);
     const stats = emptyDetailStats();
     const descriptionById = new Map<string, string>();
+    const postedAtById = new Map<string, string>();
     for (const j of rawList) {
       const jobId = String(j.id || j.jobOpeningId || '');
       if (!jobId) continue;
@@ -102,11 +109,14 @@ export class BambooHRAdapter implements SourceAdapter {
       }
       stats.fetched++;
       try {
-        const detail = await politeFetchJson<{ result?: { jobOpening?: { description?: string | null } } }>(
-          `https://${slug}.bamboohr.com/careers/${jobId}/detail`
-        );
-        const desc = cleanAndTruncateDescription(detail?.result?.jobOpening?.description, 4000);
+        const detail = await politeFetchJson<{
+          result?: { jobOpening?: { description?: string | null; datePosted?: string | null } };
+        }>(`https://${slug}.bamboohr.com/careers/${jobId}/detail`);
+        const opening = detail?.result?.jobOpening;
+        const desc = cleanAndTruncateDescription(opening?.description, 4000);
         if (desc) descriptionById.set(jobId, desc);
+        const postedAt = normalizeDate(opening?.datePosted);
+        if (postedAt) postedAtById.set(jobId, postedAt);
       } catch {
         // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
       }
@@ -145,7 +155,7 @@ export class BambooHRAdapter implements SourceAdapter {
           apply_url: applyUrl,
           source_url: `https://${slug}.bamboohr.com/careers`,
           category: source.category || detectCategory(title, [j.departmentLabel || '']),
-          posted_at: normalizeDate(j.createdDate),
+          posted_at: postedAtById.get(jobId) ?? normalizeDate(j.createdDate),
           discovered_at: nowIso,
           last_seen_at: nowIso,
           verified: true,

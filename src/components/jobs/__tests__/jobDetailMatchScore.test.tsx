@@ -7,7 +7,8 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
-import type { LiveJob } from "@/lib/jobs/service";
+import { keepSameJobLogoIdentity, type LiveJob } from "@/lib/jobs/service";
+import { detailJobForEntitlement } from "@/lib/matcher/scoreCache";
 import type { CandidateProfile } from "@/lib/resume/types";
 
 vi.mock("@/components/CookieNotice", () => ({ useCookieNoticeHeight: () => 0 }));
@@ -148,6 +149,32 @@ describe("honest states: never a percentage", () => {
     expect(screen.queryByTestId("desktop-match-score")).toBeNull();
     expect(screen.queryAllByTestId("match-tile")).toHaveLength(0);
   };
+
+  it("shows no number or bars for Wise when widened or zero-raw, but shows the strict job's number", () => {
+    const wise = { ...job, id: "68b1ebff-d2bd-46af-9ef7-f923356e35ad", title: "FP&A Analyst (Finance Business Partnering)" };
+    const listing = { ...wise, matchScore: null, tierProvenance: { tier: 1, relaxations: ["category"] } };
+    const fresh = { ...wise, matchScore: 65, scoreRevision: "p.1" };
+    const merged = keepSameJobLogoIdentity(fresh, listing);
+    expect(merged.tierProvenance).toEqual(listing.tierProvenance);
+    const oldScore = vi.fn(() => 78);
+    const widened = detailJobForEntitlement(merged, [listing], true, "snapshot", oldScore)!;
+    const widenedView = show({ job: widened });
+    expect(screen.getByTestId("detail-broader-match").textContent).toBe("Broader match");
+    noNumbers();
+    expect(screen.queryAllByRole("progressbar")).toHaveLength(0);
+    widenedView.unmount();
+
+    const zeroRaw = detailJobForEntitlement({ ...wise, matchScoreSuppressed: true, matchScore: null }, [], true, "snapshot", oldScore)!;
+    const zeroView = show({ job: zeroRaw });
+    expect(oldScore).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("detail-broader-match")).toBeNull();
+    noNumbers();
+    expect(screen.queryAllByRole("progressbar")).toHaveLength(0);
+    zeroView.unmount();
+
+    show({ job: { ...job, matchScore: 74 } });
+    expect(screen.getByTestId("desktop-match-score").textContent).toContain("74%");
+  });
 
   it("no resume: the prompt says what the score is, on phone and desktop", () => {
     show({ candidate: null, resumeState: "none" });

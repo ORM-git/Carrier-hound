@@ -113,6 +113,8 @@ export interface LiveJob {
   matchScore?: number | null;
   /** Preference-based parts of matchScore as % of each part's maximum (server, non-paid inputs for Free). Detail responses only. */
   matchBreakdown?: MatchBreakdown | null;
+  /** Server deliberately withheld a rejected score; do not synthesize a fit fallback. */
+  matchScoreSuppressed?: boolean;
   /** Server-stamped revision of this job's score inputs (scoreInputRevision); a feed score is reused only on a match. */
   scoreRevision?: string | null;
   /** Set only with NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED: the older card revision this row's score replaced. Not rendered. */
@@ -734,18 +736,23 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   // browse level overrides it (no intersection). Unknown job titles follow the existing level predicate.
   const effectiveLevelRaw = resolveEffectiveLevel(level, preferences?.experienceLevel, { enforced: savedFeedConstraintsEnforced(), personalized: isMatchSort });
   const effectiveLevel = Array.isArray(effectiveLevelRaw) ? effectiveLevelRaw.join(",") : effectiveLevelRaw;
-  // Saved required-years range: same owner gate and personalized-feed scope; storage must exist.
-  const savedYears = savedFeedConstraintsEnforced() && isMatchSort && preferences?.advancedPreferencesAvailable !== false
+  // Saved inputs the search route applies too. They used to be gated on the match sort, so switching the sort to
+  // Most recent silently dropped the reader's excluded skills, industries, required years and exclusions (audit,
+  // 13 Dec: the newest request carried only jobType, country_code and sortBy). A sort reorders the same question;
+  // it does not get to ask a smaller one.
+  const savedInputsApply = savedFeedConstraintsEnforced() && preferences?.advancedPreferencesAvailable !== false;
+  // Saved required-years range: same owner gate and saved-input scope; storage must exist.
+  const savedYears = savedInputsApply
     ? normalizeRequiredYearsRange({ min: preferences?.requiredYearsMin, max: preferences?.requiredYearsMax })
     : normalizeRequiredYearsRange(null);
   // An explicit drawer choice overrides the saved range (inherit keeps it, any clears it) and rides the same owner gate.
   const requiredYears = savedFeedConstraintsEnforced() ? resolveRequiredYears(explicitYears, savedYears) : savedYears;
   // Saved excluded skills: same gate and scope (Free and Pro alike); decided by the server before paging.
-  const excludedSkills = savedFeedConstraintsEnforced() && isMatchSort && preferences?.advancedPreferencesAvailable !== false
+  const excludedSkills = savedInputsApply
     ? normalizeSkillList(preferences?.excludedSkills)
     : [];
   // Saved industries (real companies.category ids): same gate and scope as excluded skills.
-  const industryGate = savedFeedConstraintsEnforced() && isMatchSort && preferences?.advancedPreferencesAvailable !== false;
+  const industryGate = savedInputsApply;
   const industriesInclude = industryGate ? normalizeIndustryList(preferences?.preferredIndustries) : [];
   const industriesExclude = industryGate ? normalizeIndustryList(preferences?.excludedIndustries) : [];
   const industriesActive = industriesInclude.length > 0 || industriesExclude.length > 0;
@@ -1802,7 +1809,8 @@ export async function unlockProJobDetails(
               jobs.forEach((job) => {
                 const u = unlockedMap.get(job.id);
                 if (u) {
-                  job.matchScore = typeof u.matchScore === "number" ? u.matchScore : rankedScores?.get(job.id) ?? null;
+                  job.matchScoreSuppressed = u.matchScoreSuppressed === true;
+                  job.matchScore = job.matchScoreSuppressed ? null : typeof u.matchScore === "number" ? u.matchScore : rankedScores?.get(job.id) ?? null;
                   if (u.scoreRevision) job.scoreRevision = u.scoreRevision;
                   if (u.company) job.company = stripHtmlAndExecutableMarkup(u.company);
                   if (u.companyProfile) job.companyProfile = mapCompanyProfilePayload(u.companyProfile, job.companyId);
@@ -1889,6 +1897,7 @@ export function keepSameJobLogoIdentity(detail: LiveJob, listing: LiveJob | null
   if (!listing || listing.id !== detail.id || detail.proUnlockError) return detail;
   return {
     ...detail,
+    tierProvenance: detail.tierProvenance ?? listing.tierProvenance,
     logoUrl: detail.logoUrl || listing.logoUrl || null,
     logo_url: detail.logo_url || detail.logoUrl || listing.logo_url || listing.logoUrl || null,
     companyLogoUrl: detail.companyLogoUrl || listing.companyLogoUrl || null,
@@ -2008,6 +2017,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
                 company_id: job.company_id || job.companyId || job.companyProfile?.companyId || null,
                 companyProfile: mapCompanyProfilePayload(job.companyProfile, job.company_id),
                 matchScore: typeof job.matchScore === "number" ? job.matchScore : null,
+                matchScoreSuppressed: job.matchScoreSuppressed === true,
                 matchBreakdown: job.matchBreakdown && typeof job.matchBreakdown === "object" ? job.matchBreakdown : null,
                 scoreRevision: job.scoreRevision ?? null,
               },

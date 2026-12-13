@@ -1,0 +1,97 @@
+name: Job description backfill
+
+# Fills posting bodies for the sources whose adapters need more than the list payload:
+# workable and breezy (one request per board - the feed carries the body behind a param),
+# bamboohr, oracle and paylocity (one request per posting - the body only exists on a detail endpoint).
+#
+# Safety rules this workflow is built around:
+#   * It NEVER replaces a description that already exists. The script only selects rows with no body at
+#     all, inserts with ON CONFLICT DO NOTHING, and guards its only UPDATE on the stored text being
+#     null or empty. Overwriting a good body with a worse one is the one failure nobody would see.
+#   * Every fire applies, and every fire is bounded. Each source writes at most LIMIT rows (default
+#     5,000) and the job stops at 120 minutes; whatever is left waits for the next day, because the run
+#     is resumable. The per-source report prints on every run, applied or not, so the numbers are visible
+#     whether or not anyone is watching.
+#   * A dispatch can still run report-only (mode=report) for a one-off look. That is not the default:
+#     he approved a drain, and a workflow that writes nothing until someone flips a setting does nothing.
+#   * Reverting is deleting this file. Nothing else is touched - no schema, no env var, no cron elsewhere.
+#   * It stops the whole run on the first 429/403/503 and exits non-zero, so a block is loud.
+#   * Every source prints what it attempted and what it wrote, and a source that had rows with no body
+#     and wrote none fails the run (exit 4). A backfill that quietly does nothing is the same shape as
+#     an ingest run that expires rows and prints success.
+#
+# Cost, for the run that does the work: ~106k detail requests for bamboohr/oracle/paylocity at one
+# request per second per registrable domain (paylocity has a 2s floor), plus one request per board for
+# workable and breezy. Two hours covers a large slice; the run is resumable and re-running continues
+# where it stopped.
+
+on:
+  schedule:
+    # Daily, 02:00 UTC, inside the two-hour window the job is allowed.
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'apply = write (default), report = count what would be written'
+        required: true
+        type: choice
+        options:
+          - apply
+          - report
+        default: apply
+      source:
+        description: 'Comma-separated sources, or "all"'
+        required: false
+        type: string
+        default: 'all'
+      limit:
+        description: 'Rows each source may write this fire (0 = no cap)'
+        required: false
+        type: string
+        default: '5000'
+
+concurrency:
+  group: description-backfill
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Backfill descriptions
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          DISPATCH_MODE: ${{ github.event.inputs.mode }}
+          DISPATCH_SOURCE: ${{ github.event.inputs.source }}
+          DISPATCH_LIMIT: ${{ github.event.inputs.limit }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            MODE="${DISPATCH_MODE:-apply}"
+          else
+            MODE="apply"
+          fi
+          SOURCE="${DISPATCH_SOURCE:-all}"
+          LIMIT="${DISPATCH_LIMIT:-5000}"
+          ARGS="--source=${SOURCE} --limit=${LIMIT}"
+          if [ "$MODE" != "apply" ]; then
+            ARGS="${ARGS} --dry"
+          fi
+          echo "mode=${MODE} source=${SOURCE} limit=${LIMIT}"
+          npx tsx scripts/backfill-source-descriptions.ts ${ARGS}

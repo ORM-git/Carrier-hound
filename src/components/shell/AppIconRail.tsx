@@ -29,6 +29,23 @@ export interface NavItem {
 // on the feed's first load for no benefit, so the rail links to them cold.
 export const NO_PREFETCH_HREFS = new Set(["/pricing", "/privacy", "/privacy-policy", "/login", "/signup"]);
 
+/**
+ * The `prefetch` value for an in-app nav link.
+ *
+ * A prefetch of the route you are already on is always waste: it re-fetches the
+ * payload the page is rendering and parses it on the main thread. The nav arrays
+ * here and in AppTopBar are the same items on every page, so on /jobs the rail
+ * was prefetching /jobs, on /resume /resume, and so on for each item. The check
+ * has to happen at render time, because whether a link is the current route
+ * depends on where the reader is, not on which file the link lives in.
+ */
+export function prefetchFor(href: string, pathname: string): false | undefined {
+  const path = href.split("?")[0].replace(/\/$/, "") || "/";
+  const here = (pathname || "/").split("?")[0].replace(/\/$/, "") || "/";
+  if (path === here) return false;
+  return NO_PREFETCH_HREFS.has(href) ? false : undefined;
+}
+
 export const NAV_ITEMS: NavItem[] = [
   {
     id: "jobs",
@@ -167,7 +184,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
                   <Link
                     key={item.id}
                     href={item.href}
-                    prefetch={NO_PREFETCH_HREFS.has(item.href) ? false : undefined}
+                    prefetch={prefetchFor(item.href, pathname)}
                     aria-label={item.label}
                     aria-current={active ? "page" : undefined}
                     className={`w-full h-[46px] flex items-center gap-3 px-3 rounded-[12px] transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 relative group ${
@@ -191,7 +208,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
                 <Link
                   key={item.id}
                   href={item.href}
-                  prefetch={NO_PREFETCH_HREFS.has(item.href) ? false : undefined}
+                  prefetch={prefetchFor(item.href, pathname)}
                   aria-label={item.label}
                   aria-current={active ? "page" : undefined}
                   className={`w-[56px] h-[56px] flex flex-col items-center justify-center rounded-[12px] transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 relative group ${
@@ -227,6 +244,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
           {isExpanded ? (
             <Link
               href="/settings"
+              prefetch={prefetchFor("/settings", pathname)}
               aria-label="Settings"
               aria-current={pathname === "/settings" ? "page" : undefined}
               className={`w-full h-[46px] flex items-center gap-3 px-3 rounded-[12px] transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 relative group ${
@@ -243,6 +261,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
           ) : (
             <Link
               href="/settings"
+              prefetch={prefetchFor("/settings", pathname)}
               aria-label="Settings"
               aria-current={pathname === "/settings" ? "page" : undefined}
               className={`w-[56px] h-[56px] flex items-center justify-center rounded-xl transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 group ${
