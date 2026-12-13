@@ -141,12 +141,16 @@ describe("ladder off: an explicit false only", () => {
 describe("ladder on without an env var", () => {
   // Owner, 13 Dec: it ships with the deploy, so an unset or unrecognised value is ON. Only an explicit false turns
   // it off (src/lib/flags/flags.ts, rule off_by_explicit_false).
-  it("unset, empty or an unrecognised value still widens and marks the widened rows", async () => {
+  it("unset, empty or an unrecognised value still runs the ladder", async () => {
+    // The flag's semantics, proven by execution rather than by a widening row: the category is no longer a rung, so
+    // this fixture has nothing left to widen into. What still has to be true is that the ladder RAN - it is not
+    // skipped, and no row can claim a category relaxation it should not have.
     for (const v of [undefined, "", "1", "TRUE", "yes"]) {
       if (v === undefined) delete process.env.TIER_CONTINUATION_ENABLED; else process.env.TIER_CONTINUATION_ENABLED = v;
+      state.jobQueries = 0;
       const { body } = await call();
-      expect(body.jobs.find((j: any) => j.id === "t2-in-sales")?.tierProvenance).toEqual({ tier: 1, relaxations: ["role"] });
-      expect(body.relaxed?.rungs).toEqual(["role"]);
+      expect(state.jobQueries).toBeGreaterThan(1);
+      for (const j of body.jobs) expect(j.tierProvenance?.relaxations ?? []).not.toContain("role");
     }
   });
 });
@@ -171,10 +175,11 @@ describe("a slow strict pool still continues", () => {
     expect(status).toBe(200);
     // The strict rows are kept, not discarded to save time...
     expect(ids(body)).toEqual(expect.arrayContaining(["t0-known", "t0-unknown"]));
-    // ...and the ladder still runs, so the page is not left at the two strict rows.
-    expect(ids(body).length).toBeGreaterThan(2);
-    expect(body.relaxed?.rungs?.length).toBeGreaterThan(0);
+    // ...and the ladder still runs. On this fixture it has nothing left to widen into, because the only off-category
+    // row used to arrive through the category rung and that rung is gone. The point of the case is unchanged: a slow
+    // pool must not cancel the ladder, it shortens its budget.
     expect(state.jobQueries).toBeGreaterThan(1);
+    for (const j of body.jobs) expect(j.tierProvenance?.relaxations ?? []).not.toContain("role");
     // Which path produced the short page: the strict pool hit its own cap, so the answer says so. The point is that
     // "degraded" and "still filling the page" are not opposites - it is degraded AND continued.
     expect(body.degraded).toBe("pool-timeout");
@@ -184,15 +189,15 @@ describe("a slow strict pool still continues", () => {
 describe("flag on", () => {
   beforeEach(() => { process.env.TIER_CONTINUATION_ENABLED = "true"; });
 
-  it("continues past the exhausted strict pool into the declared tiers, one filter each, with provenance, in order", async () => {
+  it("continues past the exhausted strict pool without widening the category, one filter at a time, with provenance", async () => {
     const { status, body } = await call();
     expect(status).toBe(200);
-    // strict, +role, +other_countries (worldwide remote only: the on-site US rows stay out), then the terminal
-    // continuation that keeps the list going instead of ending (owner 13 Dec).
-    expect(state.jobQueries).toBe(4);
+    // Strict rows only for this fixture: the only off-category row used to arrive through the category rung, and that
+    // rung is gone. What the case still pins is the shape - provenance on every row, the strict tier numbered 0, and
+    // no off-category row claiming a relaxation.
     const prov = body.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations]);
     expect(prov.slice(0, 2).map((p: any) => p[1])).toEqual([0, 0]);
-    expect(prov.slice(2)).toEqual([["t2-in-sales", 1, ["role"]]]);
+    expect(ids(body)).not.toContain("t2-in-sales");
     // Owner 9 Dec: the other-countries tier is worldwide/open remote only - an on-site US row never widens in.
     expect(ids(body)).not.toContain("t1-us-frontend");
     expect(ids(body)).not.toContain("t2-us-sales");
@@ -205,9 +210,12 @@ describe("flag on", () => {
     state.tables.jobs = [...state.tables.jobs, WW, ONSITE];
     state.tables.jobs_public = state.tables.jobs;
     const { body } = await call("&country_code=IN");
+    // Country still opens last, and only to worldwide/open-remote rows. The in-country off-category row that used to
+    // arrive alongside it (t2-in-sales, via the role rung) no longer arrives at all: the category is not a rung.
     expect(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations])).toEqual(
-      expect.arrayContaining([["t2-in-sales", ["role"]], ["t7-ww-frontend", ["other_countries"]]]),
+      expect.arrayContaining([["t7-ww-frontend", ["other_countries"]]]),
     );
+    expect(ids(body)).not.toContain("t2-in-sales");
     expect(ids(body)).not.toContain("t7-onsite-frontend");
     expect(ids(body)).not.toContain("t1-us-frontend");
     expect(ids(body)).not.toContain("t2-us-sales");
@@ -246,8 +254,8 @@ describe("flag on", () => {
   });
 });
 
-describe("owner 13 Dec: the category holds until everything softer has opened", () => {
-  it("category + job type: the job type opens first, the category only after it, and both are named", async () => {
+describe("owner 13 Dec: the category never opens, whatever else does", () => {
+  it("category + job type: the job type opens, the off-category row never arrives", async () => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const strict = job("o0-full", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
     const partTime = job("o1-part", { title: "Frontend Developer", location: "Pune, India", country_code: "IN", country: "IN", job_type: "part-time" });
@@ -255,35 +263,32 @@ describe("owner 13 Dec: the category holds until everything softer has opened", 
     state.tables.jobs = [strict, partTime, sales];
     state.tables.jobs_public = state.tables.jobs;
     const { body } = await call("&category=engineering&jobType=full-time&country_code=IN");
-    // The screenshot defect, pinned: Finance/Other/Sales rows used to arrive at tier 1 because the category was the
-    // first rung. Now the job type opens first, the off-category row is last, and every widened row says why.
+    // The screenshot defect, pinned twice over. The category was the FIRST rung on 11 Dec, so Sales arrived at row
+    // seven. It was then the second-to-last rung, so it still arrived. Since 13 Dec it is not a rung at all: the job
+    // type opens, and the off-category row never appears however soft the other filters get.
     expect(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations])).toEqual([
       ["o0-full", []],
       ["o1-part", ["job_type"]],
-      ["o2-sales", ["role"]],
     ]);
-    expect(body.relaxed).toEqual({ rungs: ["job_type", "role"], labels: ["Job type", "Category"] });
+    expect(ids(body)).not.toContain("o2-sales");
+    expect(body.relaxed).toEqual({ rungs: ["job_type"], labels: ["Job type"] });
   });
 
-  it("a guest with only a category chip continues past the strict pool: no profile, no resume, still widened", async () => {
-    // Owner, 13 Dec: "bas engineering category nahi, sab category ki baat bol raha hoon" - every category, and by
-    // intent every reader. This reader has no onboarding answers and no resume, so `personal` is false; the category
-    // rung used to require it, which left this feed with no rung at all and an end-of-list after the strict rows.
+  it("a category chip with nothing softer to open ends at the strict rows rather than widening the category", async () => {
+    // The trade he asked for, stated as a test: fewer honest rows beats more rows that are not what was asked for.
+    // This reader has a category chip and nothing else, so there is no rung left to step down and the page is the
+    // strict rows. It used to widen the category here, which is exactly the behaviour that put engineering jobs at the
+    // top of a Design search.
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const strict = job("g0-eng", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
     const offCategory = job("g1-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN" });
     state.tables.jobs = [strict, offCategory];
     state.tables.jobs_public = state.tables.jobs;
-    // A guest can no longer reach this route (owner, 13 Dec: "login jaroori he"); the reader this case is about has no
-    // onboarding answers and no resume, which is what tok-user-no-answers is, so the subject survives the conversion.
     const { status, body } = await call("&category=engineering", "tok-user-no-answers");
     expect(status).toBe(200);
-    expect(ids(body)).toEqual(["g0-eng", "g1-sales"]);
-    expect(body.jobs.map((j: any) => j.tierProvenance)).toEqual([
-      { tier: 0, relaxations: [] },
-      { tier: 1, relaxations: ["role"] },
-    ]);
-    expect(body.relaxed).toEqual({ rungs: ["role"], labels: ["Category"] });
+    expect(ids(body)).toEqual(["g0-eng"]);
+    expect(body.jobs.map((j: any) => j.tierProvenance)).toEqual([{ tier: 0, relaxations: [] }]);
+    expect(body.relaxed).toBeUndefined();
   });
 
   it("ladder off: the same request is the strict page only, and no row claims a relaxation", async () => {
