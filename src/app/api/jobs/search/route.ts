@@ -6,6 +6,7 @@ import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
+import { hiddenFilterEnabled } from "@/lib/jobs/visibility";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -208,6 +209,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv)
     );
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
+    // Hiding is a visibility filter, not scoring: it can only remove rows an admin hid. Asked once per request (the
+    // probe is cached for five minutes) so every query shape below can apply it without awaiting inside a builder.
+    const hiddenFilterOn = targetTable === "jobs" ? await hiddenFilterEnabled(supabaseAdmin) : false;
     const sponsorshipFilterOn = sponsorshipFilterActive(searchParams, process.env, targetTable);
 
     // Check optional Pro entitlement and user preferences via Bearer token
@@ -293,11 +297,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote, description"
         : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote";
 
-      const { data: rawJobRow, error: singleError } = await (supabaseAdmin
-        .from(targetTable)
-        .select(singleColumns as any).or(VISIBLE_SOURCE_FILTER) as any)
-        .eq("id", cleanId)
-        .maybeSingle();
+      // A hidden job is not a job: the single read honours hiding the same way the list does, so a link to a hidden
+      // job answers "not found" rather than showing it.
+      let singleQuery = (supabaseAdmin.from(targetTable).select(singleColumns as any).or(VISIBLE_SOURCE_FILTER) as any).eq("id", cleanId);
+      if (hiddenFilterOn) singleQuery = singleQuery.eq("hidden", false);
+      const { data: rawJobRow, error: singleError } = await singleQuery.maybeSingle();
 
       if (singleError) {
         log.error("single query error", { error: singleError.message || singleError });
@@ -616,6 +620,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         .select(selectOverride ?? selectColumns, countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active");
+      // Both RPCs this branch can pick return SETOF jobs, so the filter applies to them exactly as it does to the table.
+      if (hiddenFilterOn) query = query.eq("hidden", false);
 
       if (yearsBandsExpr) query = query.or(yearsBandsExpr);
 

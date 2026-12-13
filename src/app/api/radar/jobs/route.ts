@@ -1,3 +1,4 @@
+import { hiddenFilterEnabled } from "@/lib/jobs/visibility";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
@@ -132,6 +133,9 @@ export async function GET(req: Request) {
         .or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active");
+
+      // The drawer must not show a job an admin has hidden. Inert until jobs.hidden exists.
+      if (await hiddenFilterEnabled(supabaseAdmin)) query = query.eq("hidden", false);
 
       if (worldwideRemote) {
         query = query.or(REMOTE_OR);

@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { __setHiddenFilterForTests } from "@/lib/jobs/visibility";
 
 const h = vi.hoisted(() => ({
   rows: [] as any[],
@@ -88,6 +89,7 @@ function call(qs: string, token?: string) {
 }
 
 beforeEach(() => {
+  __setHiddenFilterForTests(null);
   h.rows = [row];
   h.error = null;
   h.table = "";
@@ -228,4 +230,22 @@ describe("GET /api/radar/jobs", () => {
     expect(body).not.toHaveProperty("jobs");
     expect(body).not.toHaveProperty("degraded");
   });
+
+  // Wiring, not the helper: with the flag on, this route is the one that adds the filter, on the base table.
+  it("excludes hidden jobs on the base table once jobs.hidden exists, and adds nothing while it does not", async () => {
+    __setHiddenFilterForTests(false);
+    expect((await call("city=sf-bay")).status).toBe(200);
+    expect(h.table).toBe("jobs");
+    expect(h.eqs).not.toContainEqual(["hidden", false]);
+
+    h.eqs = [];
+    __setHiddenFilterForTests(true);
+    expect((await call("city=sf-bay")).status).toBe(200);
+    expect(h.table).toBe("jobs");
+    expect(h.eqs).toContainEqual(["hidden", false]);
+  });
+});
+
+afterEach(() => {
+  __setHiddenFilterForTests(null);
 });
