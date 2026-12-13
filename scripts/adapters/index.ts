@@ -15,6 +15,7 @@ import { GemAdapter } from './gem';
 import { KekaAdapter } from './keka';
 import { ZohoRecruitAdapter } from './zohorecruit';
 import { GreythrAdapter } from './greythr';
+import { FreshteamAdapter } from './freshteam';
 import { JazzHRAdapter } from './jazzhr';
 import { RipplingAdapter } from './rippling';
 import { IcimsAdapter } from './icims';
@@ -54,6 +55,7 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   keka: new KekaAdapter(),
   zoho_recruit: new ZohoRecruitAdapter(),
   greythr: new GreythrAdapter(),
+  freshteam: new FreshteamAdapter(),
   jazzhr: new JazzHRAdapter(),
   rippling: new RipplingAdapter(),
   eightfold: new EightfoldAdapter(),

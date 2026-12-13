@@ -15,6 +15,7 @@ export type SourceType =
   | 'keka'
   | 'zoho_recruit'
   | 'greythr'
+  | 'freshteam'
   | 'jazzhr'
   | 'rippling'
   | 'eightfold'
