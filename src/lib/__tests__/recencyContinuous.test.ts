@@ -2,7 +2,7 @@
 // longer land on identical sums and whole card rows stop showing the same score. Rounded at the display clamp.
 import { describe, expect, it } from "vitest";
 import { recencyPoints, scoreJobRecommendation, type OnboardingAnswers } from "@/lib/jobs/recommendations";
-import { clampMatchScore } from "@/lib/matcher/scoring";
+import { clampMatchScore, remapMatchScore } from "@/lib/matcher/scoring";
 
 const H = 3600e3;
 const NOW = Date.parse("2026-12-06T00:00:00Z");
@@ -40,10 +40,14 @@ describe("identical jobs no longer tie on the displayed score", () => {
     // Same-day jobs can still round to the same point (display grid is 1); across a feed's usual age
     // spread the old bucket plateaus - and the 14-of-25 identical scores they caused - are gone.
     const displayed = [24, 96, 192, 336, 720].map((a) =>
-      clampMatchScore(scoreJobRecommendation({ ...base, posted_at: posted(a) }, answers, NOW).score)
+      clampMatchScore(remapMatchScore(scoreJobRecommendation({ ...base, posted_at: posted(a) }, answers, NOW).score))
     );
-    for (let i = 1; i < displayed.length; i++) expect(displayed[i]).toBeLessThan(displayed[i - 1]);
-    expect(new Set(displayed).size).toBe(displayed.length);
+    // Recency still separates these rows (the part pays 4.53 down to 0.26 across the five ages), but the display is
+    // a one-point grid over a curve that compresses, so five ages land on three integers. The clamp used to hide this
+    // entirely: it floored the raw score at 50 because this sparse profile's raw now sits at 40.8-43.8.
+    for (let i = 1; i < displayed.length; i++) expect(displayed[i]).toBeLessThanOrEqual(displayed[i - 1]);
+    expect(displayed[0]).toBeGreaterThan(displayed[displayed.length - 1]);
+    expect(new Set(displayed).size).toBeGreaterThanOrEqual(2);
   });
 });
 

@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vite
 import { getLiveJobs } from "@/lib/jobs/service";
 import { matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { __setFeedNoCountForTests, feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
+import { scoreInputRevision } from "@/lib/matcher/scoring";
 afterEach(() => __setFeedNoCountForTests(null));
 
 const state = vi.hoisted(() => ({
@@ -700,5 +701,34 @@ describe("For You free-text search: Pro matches title+company first, description
     expect(res.status).toBe(200);
     expect(res.headers.get("x-cm-degraded")).toBeNull();
     expect((await res.json()).jobs).toHaveLength(0);
+  });
+});
+
+// The stamp is one instant per response, and the seam that makes it structural is stampRow. This pins the route side of
+// it: with the wall clock held at a fixed instant, every row's revision must be the one computed from THAT instant.
+// The red-first proof is replacing the argument with Date.now() inside stampRow, which makes the revision carry the
+// real clock and this assertion fail.
+describe("the search route stamps one instant", () => {
+  const T = Date.parse("2026-11-13T00:00:00Z"); // thirty days back, so a real-clock read cannot round to the same value
+
+  it("every row's revision is computed from the instant the handler read", async () => {
+    const realNow = Date.now;
+    // What this proves: the route stamps with the instant it read, not with a second one of its own - every revision
+    // matches the value computed at T. What it cannot prove: that stampRow uses its argument rather than reading the
+    // clock, because pinning the clock makes those two indistinguishable here (tried it: a Date.now() inside stampRow
+    // still passes). That half is proven in stampRow.test.ts, where the clock is not pinned and the mutation fails three
+    // tests. A jumping clock cannot do it from out here: the handler reads Date.now() for tStart, tAfterCache, scoredAt,
+    // deadlines and query windows, so the jump changes which rows come back before it changes any stamp.
+    Date.now = () => T;
+    try {
+      const body = await viaNext("", "tok-pro");
+      const rows: any[] = body.jobs ?? body.results ?? [];
+      expect(rows.length).toBeGreaterThan(0);
+      for (const r of rows) {
+        const raw = (state.tables.jobs as any[]).find((j) => j.id === r.id);
+        expect(raw).toBeTruthy();
+        expect(r.scoreRevision).toBe(scoreInputRevision(raw, true, T));
+      }
+    } finally { Date.now = realNow; }
   });
 });
