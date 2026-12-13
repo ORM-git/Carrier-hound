@@ -23,6 +23,7 @@ import { detectPayPeriod, parseSalary } from "../salary/parser";
 import { convertCurrency } from "../salary/fx";
 import type { CandidateProfile } from "../resume/types";
 import { skillKey } from "./skillKey";
+import { containsStrictDegree, isNonRoleTerm } from "./roleTermRules";
 
 export interface OnboardingAnswers {
   roles?: string[];
@@ -378,12 +379,28 @@ export function buildRelevancePrefilter(answers?: OnboardingAnswers | null): { o
   const safe = (s: string) => s.toLowerCase().replace(/[%_(),"'`;\\$*]/g, " ").replace(/\s+/g, " ").trim();
   // Superset of every way isRelevantToProfile can pass a job
   const terms = new Set<string>();
+  /**
+   * Every term goes through the rules the resume-driven feed already applies to a candidate's own words
+   * (src/lib/jobs/roleTermRules.ts): a resume section heading or a degree line is not a search term. Without this the
+   * prefilter sent "summary", "education" and "b.tech computer science" to a leading-wildcard title ILIKE, and those
+   * matched half the corpus - the pool was "latest 1,000 jobs containing the word Summary" (#1454). Imported, not
+   * copied: a second list of headings here would drift from the one the feed uses.
+   */
+  const addTerm = (raw: string) => {
+    const original = String(raw ?? "");
+    // The rules run on the term as written, before `safe()` strips punctuation: "B.Tech" is a degree only while the dot
+    // is still there, and normalizing first turned it into "b tech", which no rule recognizes.
+    if (isNonRoleTerm(original) || containsStrictDegree(original)) return;
+    const v = safe(original);
+    if (v.length < 2) return;
+    terms.add(v);
+  };
   for (const f of Array.from(profile.fields)) {
-    for (const k of [...(FIELD_TITLE_KEYWORDS[f] || []), ...(EXCLUSIVE_FIELD_KEYWORDS[f] || [])]) terms.add(safe(k));
+    for (const k of [...(FIELD_TITLE_KEYWORDS[f] || []), ...(EXCLUSIVE_FIELD_KEYWORDS[f] || [])]) addTerm(k);
   }
-  if (profile.fields.has("engineering")) ["engineer", "engineering", "developer", "programmer", "technical"].forEach((t) => terms.add(t));
-  for (const t of profile.roleTokens) terms.add(safe(t));
-  for (const s of profile.skills.slice(0, MAX_PREFILTER_SKILLS)) terms.add(safe(s));
+  if (profile.fields.has("engineering")) ["engineer", "engineering", "developer", "programmer", "technical"].forEach((t) => addTerm(t));
+  for (const t of profile.roleTokens) addTerm(t);
+  for (const s of profile.skills.slice(0, MAX_PREFILTER_SKILLS)) addTerm(s);
   const termList = Array.from(terms).filter((t) => t.length >= 2);
   const categories = Object.entries(CATEGORY_FIELD)
     .filter(([, f]) => profile.fields.has(f))
