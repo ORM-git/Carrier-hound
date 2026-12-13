@@ -12,6 +12,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+import { isJobEligible } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
@@ -173,6 +174,22 @@ describe("source visibility under real PostgREST semantics", () => {
     expectVisibility(idsOf(body), [102, 103, 108]);
     expect(body.totalCount).toBe(idsOf(body).length);
     expect(body.jobs.every((j: any) => j.applyUrl)).toBe(true); // hydrated from the real server
+  });
+
+  // The eligibility clause is the one line in this change that decides which rows exist at all, and every other test
+  // of it evaluates a logic tree or calls the JS function. This scenario sends a reader country, so the clause appears
+  // in a request the real server answers, and the assertion is the one that matters: the rows that come back are rows
+  // `isJobEligible` admits, and the foreign ones are gone. Seed rows eligible for India: 101, 102, 104, 106, 303.
+  it("/api/jobs/recommended service branch + reader country IN: the eligibility clause reaches the server, and only eligible rows come back", async () => {
+    process.env.SUPABASE_SERVICE_ROLE_KEY = SERVICE;
+    const { body } = await call("@/app/api/jobs/recommended/route", "/api/jobs/recommended?country_code=IN&pageSize=100", PRO_TOKEN);
+    const jobs: any[] = body.jobs || [];
+    expectVisibility(idsOf(body), [101, 102, 104, 106, 303]);
+    for (const job of jobs) {
+      expect(isJobEligible(job, ["India"]), `served a row the authority rejects: ${job.id} ${job.location} ${job.countryCode}`).toBe(true);
+    }
+    // The foreign rows the pool used to serve, named so a widening predicate shows up as a row rather than a count.
+    for (const id of [103, 105, 107, 108, 301, 302]) expect(idsOf(body)).not.toContain(ID(id));
   });
 
   it("every recorded exchange is still exercised (no stale evidence)", () => {
