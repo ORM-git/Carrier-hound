@@ -368,9 +368,11 @@ function generateTestCorpus(count: number = 320) {
   return jobs;
 }
 
-const req = (url: string, token?: string) =>
+// Owner, 13 Dec 15:04 ("login jaroori he"): recommended requires a session, so a call with no explicit token is now
+// made by the reader closest to the old guest shape - a Free account with no answers (no preferences, no resume).
+const req = (url: string, token: string = "tok-user-no-answers") =>
   new Request(url, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    headers: { Authorization: `Bearer ${token}` },
   });
 
 let recommendedRoute: (r: Request) => Promise<Response>;
