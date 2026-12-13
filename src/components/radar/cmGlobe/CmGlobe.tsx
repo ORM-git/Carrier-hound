@@ -15,9 +15,9 @@ import { useCmGlobe } from "./runtime";
  *
  * The scene lives in ./runtime.ts as one hook with one effect: it owns the map asset, the renderer,
  * the frame loop and every listener it adds, and its cleanup cancels the frames, removes the
- * listeners and disposes every geometry, material and texture. This component owns the markup and the
- * fallback, and passes the failure message up so a device without WebGL says so instead of showing a
- * blank sky.
+ * listeners, hands the WebGL context back and disposes the renderer. This component owns the markup
+ * and the fallback, and passes the failure message up so a device without WebGL says so instead of
+ * showing a blank sky.
  *
  * Mounted only when NEXT_PUBLIC_CM_GLOBE_DESIGN === "true"; the existing globe stays live until this
  * one is verified.
