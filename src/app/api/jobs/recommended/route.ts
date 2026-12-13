@@ -1320,8 +1320,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const personal = isPersonalized || hasResume;
       const hasLevelFilter = Boolean(levelParam && levelParam.trim().toLowerCase() !== "all");
       const hasExperienceFilter = Boolean(experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()));
-      // The rungs this request can step down, in ladder order (softest first, category second to last, country
-      // last). Only filters the reader actually set appear, so a rung never relaxes something that was not asked for.
+      // The rungs this request can step down, in ladder order (softest first, country last). Only filters the reader
+      // actually set appear, so a rung never relaxes something that was not asked for.
       const declaredOrder: Relaxation[] = planRungs({
         date: Boolean(dateParam && datePostedCutoff(dateParam)),
         // No work_model rung (owner, 13 Dec, second report): a relaxed work model answers a "Remote" chip with on-site
@@ -1331,7 +1331,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"), // saved country-level places open at T7
         other_countries: Boolean((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
           || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))),
-      }).map((rung) => (rung === "category" ? "role" : rung) as Relaxation);
+      });
       const rowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
       rowsByIdForLadder = rowsById;
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
