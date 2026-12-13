@@ -1,6 +1,7 @@
 import { CandidateProfile, WorkExperienceItem } from "../resume/types";
 import { SKILLS_TAXONOMY } from "../resume/parser";
 import { recencyPoints } from "../jobs/recommendations";
+import { extractJobExperience } from "../jobs/jobExperience";
 
 export interface FitDiagnosticsResult {
   score: number; // 0 to 100
@@ -555,10 +556,22 @@ export function computeFitDiagnostics(
     }
   }
 
-  // 3. Experience & Seniority Alignment (Weight: 15% - based on actual years, not position count)
+  // 3. Years of experience (Weight: 15%). This is the YEARS part, not relevant experience: the job's stated
+  // requirement is a number of years and belongs to the tile that says years.
+  //
+  // Until 13 Dec 2026 this part read the candidate's years alone, so "7+ years" and "new grad" scored identically for
+  // the same candidate. When the ad states a figure, the candidate's years are compared against it: inside or above
+  // the band scores full, one year short scores 12, two or more short scores 8. Being over the band is deliberately
+  // not penalised here - the seniority rule owns over-qualification, and penalising one mismatch twice would stop the
+  // composition being explainable. A row that states no figure keeps the old candidate-side ladder, because absent
+  // data must not become a penalty.
+  const jobYears = extractJobExperience({ title: normalizedJob.title, description: normalizedJob.description });
   let experienceScore = 0;
 
-  if (yearsOfExperience >= 5) experienceScore = 15;
+  if (jobYears.requiredYearsMin !== null) {
+    const shortfall = jobYears.requiredYearsMin - yearsOfExperience;
+    experienceScore = shortfall <= 0 ? 15 : shortfall <= 1 ? 12 : 8;
+  } else if (yearsOfExperience >= 5) experienceScore = 15;
   else if (yearsOfExperience >= 2) experienceScore = 12;
   else if (yearsOfExperience >= 0.5) experienceScore = 8;
   else if (yearsOfExperience > 0) experienceScore = 4;
