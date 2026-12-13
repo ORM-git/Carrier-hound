@@ -83,7 +83,9 @@ import {
 } from "@/lib/jobs/filterValueLabels";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
-import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
+import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
+/** Pages a single reader gesture may pull beyond the lookahead while the feed keeps yielding rows. */
+const PAGE_GESTURE_CEILING = 6;
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 import { COMPANY_CATEGORY_LABELS, normalizeIndustryList } from "@/lib/preferences/advancedFilters";
 import type { CompanyCategoryId } from "@/lib/preferences/advancedFilters";
@@ -1125,6 +1127,18 @@ function JobsPageInner() {
   // stopped instead of re-reading the newest rows. Cleared with the cursor whenever the query changes.
   const tailCursorRef = useRef<string | null>(null);
   const hasNextPageRef = useRef(false);
+  // The lookahead bound counts pages fetched against pages the reader has actually RENDERED. On a degraded answer most
+  // fetched rows never survive the filter, so the loader can be three pages ahead of what rendered while the reader is
+  // still asking for more - and at that point refillTarget returns null and both automatic paths die, which is the feed
+  // that would not scroll (owner, 13 Dec, measured: 36 cards rendered, five pages fetched, six End presses, zero
+  // requests). These two allow extra pages per reader gesture, bounded by YIELD rather than by a magic number: the
+  // allowance resets whenever a page adds rows, and two consecutive pages that add nothing end the run.
+  const gesturePagesRef = useRef(0);
+  // YIELD, not gestures: how many decisions in a row have been made without a single new card being RENDERED, and the
+  // rendered-card count at the last decision. A reader who is stuck looks like this; a reader who is merely scrolling
+  // does not, because their pages render cards. Nothing about event types enters this decision.
+  const cardlessDecisionsRef = useRef(0);
+  const seenAtDecisionRef = useRef(0);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const autoLoadArmedRef = useRef(true);
   // Bounded look-ahead (see refillTarget): the rendered page the reader has read into, the
@@ -1650,6 +1664,10 @@ function JobsPageInner() {
           const added = nextRows.slice(prevRows.length);
           if (added.length) {
             grew = true;
+            // The page yielded: the per-gesture allowance starts again.
+            gesturePagesRef.current = 0;
+          }
+          if (added.length) {
             // Re-ranking may place new cards above the reader; remember their card to hold it in place.
             scrollAnchorRef.current ??= readScrollAnchor();
           }
@@ -1701,12 +1719,30 @@ function JobsPageInner() {
   // Repeated reports coalesce: the deepest page wins and a running chain re-checks once it settles.
   const reachPage = (page: number) => {
     reachedPageRef.current = Math.max(reachedPageRef.current, page);
+    // Did anything actually RENDER since the last decision? If not, the feed is swallowing rows, which is the only
+    // state that earns the escape.
+    const seenNow = seenJobIdsRef.current.size;
+    if (seenNow > seenAtDecisionRef.current) cardlessDecisionsRef.current = 0;
+    else cardlessDecisionsRef.current += 1;
+    seenAtDecisionRef.current = seenNow;
     if (pageLoaderRef.current.busy) {
       pendingRefillRef.current = true;
       return;
     }
-    const target = hasNextPageRef.current ? refillTarget(loadedPageRef.current, reachedPageRef.current) : null;
-    if (target === null) return;
+    const normal = nextRefillTarget({
+      loaded: loadedPageRef.current,
+      reached: reachedPageRef.current,
+      hasNextPage: hasNextPageRef.current,
+      gesturePages: gesturePagesRef.current,
+      cardlessPages: cardlessDecisionsRef.current,
+      ceiling: PAGE_GESTURE_CEILING,
+      // One page per real gesture: the token advances on wheel/key/touch only, and the escape spends it.
+      gestureEscapeAllowed: true,
+    });
+    if (normal === null) return;
+    // Count a page taken on the yield escape, so one gesture cannot pull the whole feed.
+    if (normal !== refillTarget(loadedPageRef.current, reachedPageRef.current)) gesturePagesRef.current += 1;
+    const target = normal;
     refillTargetRef.current = target;
     void loadAhead();
   };
@@ -1775,6 +1811,9 @@ function JobsPageInner() {
     // A gesture near the tail during a running chain is not lost: reachPage keeps ONE pending refill.
     const armFromInput = () => {
       autoLoadArmedRef.current = true;
+      // A fresh gesture gets a fresh allowance: the reader is asking for more, and the last gesture's budget says
+      // nothing about this one.
+      gesturePagesRef.current = 0;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const rect = el.getBoundingClientRect();

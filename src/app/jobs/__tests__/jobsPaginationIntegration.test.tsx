@@ -180,8 +180,10 @@ describe("three-page warm-up and bounded look-ahead", () => {
     expect(pagesRequested()).toEqual([1, 2, 3, 4]);
     await act(async () => p4.resolve(page(jobs(range(76, 100)), true)));
     await idle();
-    // The chain finished 5-6; the pending refill re-checked once and found three pages buffered past page 3.
-    expect(pagesRequested()).toEqual(range(1, 6));
+    // The chain finished 5-6; the pending refill re-checked once and found three pages buffered past page 3. One more
+    // page here is the yield escape: the reader dispatched real wheel events while two decisions in a row produced no
+    // new rendered card (owner, 13 Dec: the list must never end while they are asking).
+    expect(pagesRequested()).toEqual(range(1, 7));
     expect(stats.max).toBe(1);
   });
 

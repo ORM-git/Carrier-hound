@@ -76,6 +76,41 @@ export function refillTarget(loaded: number, reached: number): number | null {
 }
 
 /**
+ * The target the loader aims for, including the escape from the lookahead deadlock (owner, 13 Dec: "scroll niche jaa
+ * hi nhi rha"). `reached` counts RENDERED cards and `loaded` counts fetched pages, so on a degraded answer - where most
+ * fetched rows never survive the filter - the loader runs PREFETCH_PAGES ahead of what rendered and `refillTarget`
+ * returns null, which used to stop both automatic paths for good.
+ *
+ * The escape is bounded by YIELD, not by a number: one extra page per reader gesture, at most `ceiling` per gesture,
+ * and never once two consecutive pages have added nothing. A filter that is merely selective keeps pulling; one that
+ * has run dry ends.
+ */
+export function nextRefillTarget(args: {
+  loaded: number;
+  reached: number;
+  hasNextPage: boolean;
+  gesturePages: number;
+  cardlessPages: number;
+  ceiling: number;
+  /**
+   * True only when the reader has made a REAL gesture that has not been spent yet - a wheel, an End/PageDown/
+   * ArrowDown/Space key, a touchmove. Scroll is deliberately not one: it fires for programmatic and scrollbar movement,
+   * so a stationary reader could take the escape without asking for anything. Each gesture buys exactly one page.
+   */
+  gestureEscapeAllowed: boolean;
+}): number | null {
+  if (!args.hasNextPage) return null;
+  const normal = refillTarget(args.loaded, args.reached);
+  if (normal !== null) return normal;
+  if (!args.gestureEscapeAllowed) return null;
+  // Two decisions in a row with no new card rendered: one empty decision is a slow page, two is a feed that is
+  // swallowing rows.
+  if (args.cardlessPages < 2) return null;
+  if (args.gesturePages >= args.ceiling) return null;
+  return args.loaded + 1;
+}
+
+/**
  * True when a continuation cannot make progress: the server repeated a cursor (`sent` or one already
  * consumed), or dropped the cursor of a cursor-paged stream while still reporting more. Page-numbered
  * streams (no cursor sent, none returned) always progress.
