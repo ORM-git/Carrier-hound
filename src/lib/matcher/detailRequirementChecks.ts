@@ -19,11 +19,12 @@ import { buildRequirementChecklist } from "./requirementChecklist";
 import { extendedDescriptionSections } from "@/lib/jobs/descriptionSections";
 import { structuredDescriptionList } from "@/lib/jobs/descriptionSections";
 
+/** Only what the checklist needs, so a LiveJob (which has no index signature) is assignable as-is. */
 export type RequirementChecklistJob = {
   description?: string | null;
   skills?: string[] | null;
   requirements?: unknown;
-} & Record<string, unknown>;
+};
 
 export function computeDetailRequirementChecks(input: {
   shown: RequirementChecklistJob | null | undefined;

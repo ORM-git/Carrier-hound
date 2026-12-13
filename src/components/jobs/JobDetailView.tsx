@@ -38,10 +38,7 @@ import {
   Lock,
   MapPin,
   Sparkles,
-  ArrowRight,
-  Check,
   CheckCircle2,
-  XCircle,
   AlertCircle,
   Clock,
   Briefcase,
@@ -53,7 +50,6 @@ import {
   Laptop,
   TrendingUp,
   Calendar,
-  Building2,
   Globe,
   ChevronRight,
 } from "lucide-react";
@@ -299,7 +295,6 @@ export default function JobDetailView({
   const [activeTab, setActiveTab] = useState<"overview" | "company">("overview");
   const [isScrolled, setIsScrolled] = useState(false);
   const [shareStatus, setShareStatus] = useState<"idle" | "success" | "error">("idle");
-  const [shareErrorMsg, setShareErrorMsg] = useState<string>("");
   const [companyProfileLoading, setCompanyProfileLoading] = useState(false);
   const [companyScrollVersion, setCompanyScrollVersion] = useState(0);
 
@@ -354,13 +349,11 @@ export default function JobDetailView({
         throw new Error("Could not copy link in this browser context");
       }
       setShareStatus("success");
-      setShareErrorMsg("");
       setTimeout(() => {
         setShareStatus((cur) => (cur === "success" ? "idle" : cur));
       }, 2500);
-    } catch (err: any) {
+    } catch {
       setShareStatus("error");
-      setShareErrorMsg(err?.message || "Failed to copy link to clipboard");
     }
   };
 
