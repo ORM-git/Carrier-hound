@@ -1,7 +1,7 @@
 /**
  * Merges the unit-test shards' coverage and applies the whole-suite thresholds.
  *
- * CI runs `npm run test:unit` as three vitest shards (vitest.shard.config.ts and
+ * CI runs `npm run test:unit` as two vitest shards (vitest.shard.config.ts and
  * .github/workflows/ci.yml). Each shard writes its own istanbul map to
  * coverage-shard-<n>/coverage-final.json. A shard only sees about a third of the
  * suite, so its percentages are a fraction of the suite's and the thresholds in
@@ -14,7 +14,7 @@
  *     CI: reads coverage-shards/ (the downloaded artifacts), writes coverage/.
  *
  *   npx tsx scripts/merge-coverage.ts --dir . --out coverage
- *     After running the three shards locally with --coverage.reportsDirectory=coverage-shard-<n>.
+ *     After running the two shards locally with --coverage.reportsDirectory=coverage-shard-<n>.
  *
  * Flags: --dir <path> (default coverage-shards), --out <path> (default coverage),
  *        --expect <n> (default 3, the number of shard reports to merge).
@@ -51,7 +51,7 @@ const expectedShards = Number(flag("expect", "3"));
 
 const files = findCoverageFiles(inputDir);
 if (files.length !== expectedShards) {
-  // Fail rather than merge what is there: two of three shards would report a
+  // Fail rather than merge what is there: one of two shards would report a
   // lower total as if it were the whole suite, and the gate would still pass.
   console.error(
     `[coverage] expected ${expectedShards} shard reports under ${inputDir}/, found ${files.length}` +

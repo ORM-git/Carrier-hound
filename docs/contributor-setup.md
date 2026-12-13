@@ -45,8 +45,8 @@ parallel:
 | Static, Type & Policy Checks | type check, lint, and the policy checks (error budget, account deletion, sub-processor inventory, API versioning, release versioning, schema dump freshness, config drift, suite-runner integrity, shard assignment integrity) |
 | Python Scraper Suites | `python -m pytest -q scripts/scraper/ scripts/analysis/` |
 | Build & Budgets | `npm run build`, the performance budget, the tail latency gate, the public sourcemap guard, the bundle size budget |
-| Script Test Suites (shard N/6) | `npm run test:suite -- --shard N/6`, six shards in parallel |
-| Unit Tests (vitest, shard N/3) | `npm run test:unit -- --config vitest.shard.config.ts --shard N/3 --coverage --coverage.reportsDirectory=coverage-shard-N`, three shards in parallel |
+| Script Test Suites (shard N/3) | `npm run test:suite -- --shard N/3`, three shards in parallel |
+| Unit Tests (vitest, shard N/2) | `npm run test:unit -- --config vitest.shard.config.ts --shard N/2 --coverage --coverage.reportsDirectory=coverage-shard-N`, two shards in parallel |
 | Coverage Gate | `npx tsx scripts/merge-coverage.ts`, merges the three shard reports and applies the thresholds in `coverage-thresholds.json` |
 
 Every suite still runs on every pull request and every push to main; the shards only decide which job runs which
