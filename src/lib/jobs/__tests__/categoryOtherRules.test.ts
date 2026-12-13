@@ -18,6 +18,13 @@ describe("the other bucket's families now classify", () => {
     // behavioral health and the social-care family
     ["Board Certified Behavior Analyst (BCBA)", "healthcare"],
     ["Registered Behavior Technician (RBT)", "healthcare"],
+    // 13 Dec: the branch's alternation was `behaviou?ral?`, which requires "behaviora", so the ABA-therapy
+    // role itself ("Behavior Technician", 3,614 active rows) fell through to 'other' while
+    // "Behavioral Technician" classified. The optional group is the fix; both spellings are pinned.
+    ["Behavior Technician", "healthcare"],
+    ["Entry-Level Behavior Technician (BT)", "healthcare"],
+    ["Behaviour Technician", "healthcare"],
+    ["Behavioral Technician", "healthcare"],
     ["Direct Support Professional (DSP)", "healthcare"],
     ["Social Worker - Child Protection", "healthcare"],
     ["Speech Language Pathologist", "healthcare"],
