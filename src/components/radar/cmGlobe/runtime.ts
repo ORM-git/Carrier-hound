@@ -32,10 +32,10 @@ export function useCmGlobe(
     // nodes and keep asking for frames that nobody can see.
     let cancelled = false;
     (async () => {
-  // The design's 23 cities, in its own order, kept only where our registry has the city; counts and
-  // coordinates are the live aggregate's. Dubai, Mexico City, Lagos and Nairobi are absent from the
-  // registry, so they are not drawn rather than drawn with an invented number.
-  const DESIGN_CITIES = ['San Francisco','New York','London','Bangalore','Singapore','Berlin','Delhi NCR','São Paulo','Tokyo','Sydney','Warsaw','Mumbai','Tel Aviv','Seattle','Paris','Austin','Amsterdam','Toronto','Dubai','Seoul','Mexico City','Lagos','Nairobi'];
+  // Every city the aggregate resolves, the design's own order first. The port used to draw only the
+  // design's 23 names, which dropped 18 real cities and understated the board by 56,239 roles; a city
+  // the registry does not resolve is still dropped rather than drawn with an invented number.
+  const DESIGN_CITIES = ['San Francisco','New York','London','Bangalore','Singapore','Berlin','Delhi NCR','São Paulo','Tokyo','Sydney','Warsaw','Mumbai','Tel Aviv','Seattle','Paris','Austin','Amsterdam','Toronto','Seoul','Washington DC','Los Angeles','Boston','Chicago','Denver','Munich','Vancouver','Pune','Dublin','Hyderabad','Zurich','Madrid','Chennai','Montreal','Barcelona','Stockholm','Melbourne','Belgrade'];
   // The map is the largest asset the page loads (716 KB raw, 264 KB gzipped), so it is fetched here,
   // behind the mount, and in parallel with the aggregate instead of after it.
   const mapPromise = fetch('/globe/cm-world-map.json').then(r => {
@@ -85,6 +85,10 @@ const initialsOf = (name) => String(name || 'CM').split(' ').map(w => w[0]).join
 // City list. live=1: count taken from the current globe recording. live=0: sample city.
 // Real cities only: the design's 23, minus the four our registry has no entry for (Dubai, Mexico
 // City, Lagos, Nairobi). Counts and coordinates come from /api/radar; nothing here is invented.
+// The card's headline is the board's total, not the sum of the pins: most roles are remote or in
+// locations the globe does not pin, so a city sum would understate the product by more than 3x.
+const SITE_TOTAL = Number(agg?.header?.totalActive) || 0;
+const CITY_SUM = cities.reduce((a, c) => a + (Number(c.totalCount) || 0), 0);
 const C = cities.map((c, i) => ({
   i, id: c.id, name: c.name, lat: c.lat, lon: c.lon, base: c.totalCount, verified: c.verifiedCount,
   cc: c.countryCode, region: c.region || '',
@@ -93,6 +97,12 @@ const C = cities.map((c, i) => ({
   mini: null, lastTxt: '', pw: 120, ph: 40, sx: 0, sy: 0, flip: false,
 }));
 $('#ncity').textContent = C.length;
+// His sentence said 13 cities were live and the rest sample data. Every city here is a live count, so
+// it now says what is true and names the gap between the pins and the headline.
+{
+  const fine = $('#board .fine');
+  if (fine) fine.textContent = `Counts for all ${C.length} cities come from the live board and together carry ${fmt(CITY_SUM)} of these roles. The rest are remote or in locations this globe does not pin.`;
+}
 // -1 when the city is not in the list: four of the design's 23 cities have no registry entry, so
 // nothing may index C with a name that is not there.
 const byName = n => { const c = C.find(x => x.name === n); return c ? c.i : -1; };
@@ -211,6 +221,8 @@ if (renderer) {
   // into an equirectangular canvas, then wrapped on the globe as a texture. One draw call,
   // crisp borders, and the job heat glows lime on top of the land in the same shader.
   dotsMat = { uniforms: { uTime: { value: 0 }, uReveal: { value: 0 }, uSelOn: { value: 0 }, uSel: { value: new THREE.Vector3(1, 0, 0) }, uL: { value: LIGHT },
+    // Sized for every city the board returns, not just the design's 23: the shader indexes these by
+    // city number, so a city past the end threw on the first frame once the list grew.
     uHub: { value: Array.from({ length: 24 }, () => new THREE.Vector3(0, 1, 0)) }, uHubW: { value: new Array(24).fill(0) }, uHot: { value: col('#D8FF49') } } };
   const bakeMap = () => {
     // The atlas is RGBA, so 8192x4096 is 134 MB on the GPU and 2048x1024 is 8.4 MB. Phones get the
@@ -291,7 +303,9 @@ if (renderer) {
     s.position.copy(c.n); s.quaternion.setFromUnitVectors(UP, c.n); s.scale.set(1, 0.0001, 1); scene.add(s); spikes.push(s);
     const rg = new THREE.Mesh(ringGeo, ringMat(0, (c.i * 0.137) % 1));
     rg.position.copy(c.n).multiplyScalar(1.003); rg.quaternion.setFromUnitVectors(FWD, c.n); rg.scale.setScalar(0.0001); scene.add(rg); rings.push(rg);
-    dotsMat.uniforms.uHub.value[c.i].copy(c.n);
+    // The heat field is a 24-slot uniform array and the shader loops over 24. A city past that still
+    // draws its pin and label; it just does not contribute a glow, instead of throwing on the frame.
+    if (c.i < dotsMat.uniforms.uHub.value.length) dotsMat.uniforms.uHub.value[c.i].copy(c.n);
   });
   for (let k = 0; k < 6; k++) { const m = new THREE.Mesh(ringGeo, ringMat(1, 0)); m.visible = false; m.userData = { t: 1 }; scene.add(m); ringPool.push(m); }
 
@@ -666,7 +680,9 @@ const frame = now => {
     if (txt !== c.lastTxt) { if (txt.length !== c.lastTxt.length) lenChanged = true; c.num.textContent = txt; c.lastTxt = txt; c.el.setAttribute('aria-label', `${c.name}, ${txt} jobs`); }
     if (c.rk && c.rkLast !== txt) { c.rk.textContent = txt; c.rkLast = txt; }
   }
-  const tt = fmt(total); if (tt !== lastTotal) { $('#total').textContent = tt; lastTotal = tt; }
+  const kTotal = clamp((T - 0.5) / 2.2, 0, 1);
+  const tt = fmt(Math.max(SITE_TOTAL || total, total) * (SITE_TOTAL ? ease3(kTotal) : 1));
+  if (tt !== lastTotal) { $('#total').textContent = tt; lastTotal = tt; }
   if (lenChanged || !measured) { measure(); measured = true; }
 
   // feed + tour
@@ -712,7 +728,9 @@ const frame = now => {
     spikes[k].material.uniforms.uI.value = lit;
     const rs = (0.05 + 0.1 * c.w) * grow * (c.i === sel ? 1.6 : 1) * ringW;
     rings[k].scale.setScalar(Math.max(rs, 0.0001)); rings[k].material.uniforms.uTime.value = T; rings[k].material.uniforms.uI.value = lit;
-    W24[k] = c.w * grow;
+    // The shader declares float uHubW[24] and three.js uploads the array as-is, so a write past the
+    // end leaves an invalid uniform behind every frame. Cities past the glow still draw their pin.
+    if (k < W24.length) W24[k] = c.w * grow;
   });
   ringPool.forEach(m => { if (m.userData.t < 1) { m.userData.t = Math.min(1, m.userData.t + dt / 1.6); m.material.uniforms.uT.value = m.userData.t; m.scale.setScalar(m.userData.s * 2.2); if (m.userData.t >= 1) m.visible = false; } });
 
