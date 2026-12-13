@@ -13,7 +13,7 @@ import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequire
 import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { CandidateProfile } from "../resume/types";
 import type { MatchBreakdown } from "./displayScore";
-import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision, remapMatchScore, displayScoreFromRankedRow } from "../matcher/scoring";
+import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision, displayScoreFromRankedRow } from "../matcher/scoring";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
@@ -32,7 +32,6 @@ import {
 import {
   rankJobsByRecommendation,
   rankContinuation,
-  scoreJobRecommendation,
   hasOnboardingAnswers,
   buildRelevancePrefilter,
   answersFromCandidate,
@@ -1522,14 +1521,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (!isPro) {
         try { signedInSession = Boolean((await supabase.auth.getSession())?.data?.session?.access_token); } catch { signedInSession = false; }
       }
+      // A Free card shows the ranker's score for that row, or nothing. It used to fall back to re-scoring the row
+      // with its skills, description and salary stripped, and showing that as the job's match - a number about the
+      // masking rather than about the job, which is how five cards out of six read exactly 50% (owner, 13 Dec).
       const freeCardScore = (row: any): number | null => {
         if (!signedInSession) return null;
         const ranked = rankedScores.get(row.id);
-        if (typeof ranked === "number") return ranked;
-        if (!preferences || !hasOnboardingAnswers(preferences as any)) return null;
-        const masked = { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-        const r = scoreJobRecommendation(masked, preferences as any, scoredAt);
-        return typeof r?.score === "number" && Number.isFinite(r.score) ? remapMatchScore(r.score) : null;
+        return typeof ranked === "number" ? ranked : null;
       };
       const mappedJobs: LiveJob[] = data.map((row: any) => {
         const resolvedLogo = (isPro && row.company && row.company !== "Verified Employer")

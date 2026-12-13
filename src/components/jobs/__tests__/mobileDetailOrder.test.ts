@@ -19,7 +19,10 @@ describe("mobile detail order (item 17)", () => {
   it("score row keeps the overall and all three component scores with readable, honest labels", () => {
     const score = detail.slice(detail.indexOf('testId="mobile-match-score"'), detail.indexOf("(3) CONTENT ORDER"));
     for (const label of ["Experience Level", "Skill", "Role Match", "matchLabel", "expSubScore", "skillSubScore", "roleSubScore"]) expect(score).toContain(label);
-    expect(detail).not.toMatch(/Industry/); // no industry dimension exists in FitDiagnosticsResult
+    // No industry dimension exists in FitDiagnosticsResult, and the score row must not name one. The scan is over
+    // the score row rather than the whole file: since 13 Dec the file also carries a comment explaining why the
+    // third part is Company type and NOT Industry, and a comment naming what the part is not is not a dimension.
+    expect(score).not.toMatch(/Industry/);
     const tiles = detail.slice(detail.indexOf("function MatchScoreTiles"), detail.indexOf("function MatchScorePrompt"));
     expect(score + tiles).not.toMatch(/text-\[(9|10)px\]/);
   });

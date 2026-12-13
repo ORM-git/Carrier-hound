@@ -316,12 +316,13 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                       isPro={isPro}
                                     />
                                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">
-                                      {scoreDescription ? "PREVIEW SCORE" : cardZeroSkills
-                                        ? "EXPERIENCE MATCH"
-                                        : (() => {
-                                            const tier = matchTier(matchScore);
-                                            return tier ? MATCH_TIER_CARD_LABEL[tier] : "FAIR MATCH";
-                                          })()}
+                                      {/* The caption names the match, never a dimension the card has no data for.
+                                          It used to switch to "EXPERIENCE MATCH" exactly when the card carried no
+                                          skills - naming the one thing it could not see, over a floored number. */}
+                                      {scoreDescription ? "PREVIEW SCORE" : (() => {
+                                        const tier = matchTier(matchScore);
+                                        return tier ? MATCH_TIER_CARD_LABEL[tier] : "FAIR MATCH";
+                                      })()}
                                     </div>
                                   </div>
 
