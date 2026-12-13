@@ -6,7 +6,8 @@ import { RECOMMENDED_DEADLINE_ENV, resolveResponseDeadlineMs, withResponseDeadli
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
-import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { jobHasAnySkill } from "@/lib/jobs/skillKey";
+import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
@@ -80,6 +81,12 @@ type PoolIntent = {
 export const runtime = "edge";
 
 const RECOMMENDED_POOL_SIZE = 1000;
+
+/**
+ * Extra rows a paged read fetches while a skill exclusion is active. The exclusion drops rows after the fetch, so
+ * the over-fetch is what keeps a page of 25 at 25 when some of the fetched rows list an excluded skill.
+ */
+const EXCLUSION_OVERFETCH_ROWS = 100;
 
 /** Largest possible uuid: the starting anchor for the null-posted segment, so `id.lt` covers every row in it. */
 const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
@@ -374,7 +381,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Candidate columns: only what ranking, capping and the Free card read. status/is_active/last_seen_at are
     // filtered in SQL, never read here. Pro-only payload columns are hydrated for the returned page only.
     const hasResume = hasResumeSignals(answers.resumeProfile);
-    const selectCols = hasServiceKey
+    const selectColsBase = hasServiceKey
       ? "id, title, company, company_id, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, first_seen_at, posted_at, created_at, category, country, country_code" +
         (hasResume ? ", description, skills" : isPro && (answers.preferredSkills?.length ?? 0) > 0 ? ", skills" : "") // resume matching (and Pro preferred skills) read them
       : "id, title, location, remote, remote_scope, remote_eligibility, job_type, first_seen_at, last_seen_at, posted_at, created_at, status, is_active, category, country, country_code";
@@ -390,6 +397,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
     const excludedSkillKeys =
       hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
+    // An active exclusion filters the pool in memory (see the post-filter below), so the pool has to carry the skill
+    // list it is filtered on. Measured free: a 300-row select costs the same with skills as without. (The readiness
+    // flag still gates it: with the flag off the saved exclusions stay IGNORED, never a 503 - owner, 9 Dec.)
+    const needsSkillsForExclusion = excludedSkillKeys.length > 0;
+    const selectCols = needsSkillsForExclusion && !selectColsBase.includes("skills") ? `${selectColsBase}, skills` : selectColsBase;
     // Industry include/exclude: real companies.category ids, decided in the database by jobs_matching_industry_filter
     // BEFORE paging. This route used to ignore the params the client already sends for the For-you tab, so the saved
     // industry filter was silently decorative on the tab most readers land on (owner report, 12 Dec). Same contract as
@@ -483,6 +495,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // exceptions, the saved countries and the relevance pre-filter together - so a slow request served a feed
     // that was not the user's (live, 13 Dec: level=entry with a saved "Senior Software Developer" answered
     // degraded pool-timeout with zero senior titles, the exact defect the exception exists to fix).
+    // With an exclusion active the paged read over-fetches by this many rows so that dropping excluded rows cannot
+    // hand the reader a short page: the filter runs after the fetch, and a page of 25 has to stay 25.
+    const exclusionOverfetch = excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0;
     const poolIntent: PoolIntent = {
       roleExceptions: levelExceptionTerms(levelParam, answers.roles || []),
       savedCountryCodes: normalizeEligibleCountries(
@@ -492,12 +507,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     };
 
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false) => {
-    const relationRpc = excludedSkillKeys.length > 0 || industryActive;
-    let query = (excludedSkillKeys.length
-      ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
-      : industryActive
-        ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
-        : supabaseAdmin.from(targetTable))
+    // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
+    // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
+    // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
+    // RPC, i.e. one query at ten times the cost, and it sometimes runs to its budget ceiling instead of finishing.
+    const relationRpc = industryActive;
+    let query = (industryActive
+      ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
+      : supabaseAdmin.from(targetTable))
       .select(selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
 
@@ -768,7 +785,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       .order("id", { ascending: false })
       .range(
         tail ? tail.from : dbPaging ? (dbCursor ? 0 : pageFrom) : 0,
-        tail ? tail.to : dbPaging ? (dbCursor ? pageSize : pageFrom + pageSize) : RECOMMENDED_POOL_SIZE - 1
+        tail
+          ? tail.to
+          : dbPaging
+            ? (dbCursor ? pageSize + exclusionOverfetch : pageFrom + pageSize + exclusionOverfetch)
+            : RECOMMENDED_POOL_SIZE - 1
       );
     };
 
@@ -1052,7 +1073,20 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         }
       }
     }
-    const { data: rawJobs, error } = poolOutcome.result;
+    const { data: rawPoolRows, error } = poolOutcome.result;
+    // The exclusion, applied to the rows already fetched: a job that lists an excluded skill is dropped, and a job
+    // with no skill data is kept (it has nothing that matches). Same rule the RPC enforced, moved off the query
+    // because running it there cost the pool ten times the time.
+    const rawJobs = needsSkillsForExclusion
+      ? (rawPoolRows || []).filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
+      : rawPoolRows;
+    // Every other read that can put a row on this page - the continuation pool, the tail past the pool, the ladder's
+    // terminal read - has to honour the same exclusion, or the filter looks like it did nothing: the pool came back
+    // with two rows and the refill filled the page with twenty-five the reader had excluded.
+    const applySkillExclusion = (rows: any[] | null | undefined): any[] =>
+      needsSkillsForExclusion
+        ? (rows || []).filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
+        : (rows || []);
     timing.rows("candidateRows", rawJobs?.length ?? 0);
 
     if (error) {
@@ -1287,7 +1321,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           terminalFilters, ladderRungs.includes("other_countries"),
         ), Math.min(1200, TIER_QUERY_CAP_MS));
         if (outcome.kind === "ok" && !outcome.result?.error) {
-          const rawTerminal: any[] = outcome.result?.data || [];
+          const rawTerminalAll: any[] = outcome.result?.data || [];
+          // The tail fills the page past the pool, so it has to honour the same exclusion: without this, an excluded
+          // skill's rows came back here and the filter looked like it did nothing (a page of 25, all of them React).
+          const rawTerminal = applySkillExclusion(rawTerminalAll);
           ladderTailHasNext = rawTerminal.length >= take;
           const seen = new Set<string>(cappedJobs.map((j: any) => j.id));
           ladderTailRows = rawTerminal.filter((j: any) => !seen.has(j.id)).slice(0, need);
@@ -1349,7 +1386,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           // shows is still proof that the query had more rows, and filtering first reported the end of the list early
           // (QA, 11 Dec). The wrong side to be wrong on, because a lying end is what he photographed twice.
           tailHasNext = rawTail.length > take;
-          const data: any[] = rawTail.filter((j: any) => !seenIds.has(j.id));
+          const data: any[] = applySkillExclusion(rawTail).filter((j: any) => !seenIds.has(j.id));
           tailRows = data.slice(0, take);
 
         } else {
@@ -1379,7 +1416,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           log.warn("Continuation query failed; serving the matched list only", { error: contError.message || contError });
         } else {
           const seen = new Set<string>(cappedJobs.map((j: any) => j.id));
-          continuationRows = rankContinuation((contData || []).filter((j: any) => !seen.has(j.id)), answers, scoredAt, {
+          continuationRows = rankContinuation(applySkillExclusion(contData).filter((j: any) => !seen.has(j.id)), answers, scoredAt, {
             roleExceptions: levelExceptionTerms(levelParam, answers.roles || []),
           });
         }

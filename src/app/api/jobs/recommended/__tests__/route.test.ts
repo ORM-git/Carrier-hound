@@ -907,6 +907,44 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    // Owner, 13 Dec: the exclusion used to swap the base relation for the excluded-skills RPC, and from the route's
+    // own Server-Timing that pool query cost 2,149-5,500 ms against 288-404 ms on the table - one query at ten times
+    // the cost, sometimes running to its ceiling instead of finishing, which is how a filter ended up serving an
+    // empty degraded page. The exclusion now filters the fetched pool in memory. These three are the contract: a
+    // full page, none of it listing the excluded skill, and a normal (not degraded) answer - the last one is what
+    // stops a fix that "works" by falling back to the wider list.
+    it("an excluded skill drops its rows, still fills the page, and is not a degraded answer", async () => {
+      process.env.CM_EXCLUDED_SKILLS_RPC = "1";
+      try {
+        const excludedIds = new Set(
+          (state.tables.jobs as any[])
+            .filter((j) => Array.isArray(j.skills) && j.skills.some((s: string) => String(s).trim().toLowerCase() === "typescript"))
+            .map((j) => j.id)
+        );
+        expect(excludedIds.size).toBeGreaterThan(0);
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25&excludedSkills=%5B%22TypeScript%22%5D", "tok-free-with-answers")
+        );
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        // A filter that makes the pool cheap by falling back to the wider list would pass the first two and fail this.
+        expect(body.degraded).toBeFalsy();
+        expect(res.headers.get("x-cm-degraded")).toBeNull();
+        expect(body.jobs.length).toBe(25);
+        for (const job of body.jobs) expect(excludedIds.has(job.id)).toBe(false);
+        // And it actually removed something: the same request without the exclusion must serve at least one row the
+        // filtered answer does not. Without this the test passes on an unfiltered page that happens not to show a
+        // CSS job in its first 25 (mutation-proof: with the filter disabled, only this line fails).
+        const baseline = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+        );
+        const baselineIds = new Set(((await baseline.json()).jobs || []).map((j: any) => j.id));
+        expect([...baselineIds].some((id) => !body.jobs.some((j: any) => j.id === id))).toBe(true);
+      } finally {
+        delete process.env.CM_EXCLUDED_SKILLS_RPC;
+      }
+    }, 25000);
+
     it("the cheap read is the category's own rows, never another category's", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const restore = await hangFirstJobsQueries(3);
