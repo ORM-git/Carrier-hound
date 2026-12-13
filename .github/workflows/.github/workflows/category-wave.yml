@@ -1,0 +1,69 @@
+name: Category wave (scratch branch, dry-run by default)
+
+# Scratch-branch runner for the measured category waves. The instrument is scripts/backfill-job-category.ts on this
+# branch (--from / --to / --apply / --csv); this file only supplies the parameters for one wave and runs it, because
+# workflow_dispatch needs the workflow on the default branch and the rules this wave applies are not there yet.
+#
+# Change the env block, commit, and the push runs the next wave. Every run is recorded in category_rewrite_runs by
+# the script itself, and the CSV is uploaded before anything is trusted.
+
+on:
+  push:
+    paths:
+      - '.github/workflows/category-wave.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: category-wave
+  cancel-in-progress: false
+
+env:
+  WAVE_FROM: 'other'
+  WAVE_TO: ''
+  WAVE_MODE: 'dry'
+  WAVE_LIMIT: '220000'
+  WAVE_START_AFTER: ''
+
+jobs:
+  wave:
+    name: Category wave (parameters in the env block)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run the wave
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          args=(--from "$WAVE_FROM" --limit "$WAVE_LIMIT" --csv "wave-${WAVE_FROM}-${WAVE_MODE}.csv")
+          if [[ -n "$WAVE_TO" ]]; then args+=(--to "$WAVE_TO"); fi
+          if [[ -n "$WAVE_START_AFTER" ]]; then args+=(--start-after "$WAVE_START_AFTER"); fi
+          if [[ "$WAVE_MODE" == "write" ]]; then args+=(--apply); fi
+          npx tsx scripts/backfill-job-category.ts "${args[@]}" | tee wave-output.txt
+
+      - name: Upload the audit CSV and the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: category-wave-${{ env.WAVE_FROM }}-${{ env.WAVE_MODE }}
+          path: |
+            wave-*.csv
+            wave-output.txt
+          if-no-files-found: warn
+          retention-days: 30
