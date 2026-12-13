@@ -191,3 +191,30 @@ describe("the 12 December shape, from ingest_runs rows to the exit code", () => 
     expect(d.exitCode).toBe(1);
   });
 });
+
+describe("a closed gap is history, an open gap is a failure", () => {
+  const base = {
+    health: { status: "healthy", reason: null } as any,
+    freshness: { status: "not_configured", staleSources: [], neverSeenSources: [], unknownSources: [], insufficientEvidenceSources: [] } as any,
+    expectedSourceCount: 100,
+  };
+  const gap = (open: boolean) => ({
+    status: "exceeded" as const, maxGapHours: 12.5,
+    from: "2026-12-11T16:23:30.941Z", to: open ? "2026-12-13T06:52:14.483Z" : "2026-12-12T04:52:23.949Z",
+    thresholdHours: 8, successes: 50, open,
+  });
+
+  it("a gap that closed inside the window is a notice and the job passes", () => {
+    const d = decideSourceHealthGate({ ...base, successGaps: gap(false) });
+    expect(d.exitCode).toBe(0);
+    expect(d.alert).toBeUndefined();
+    expect(String(d.notice)).toContain("has since closed");
+  });
+
+  it("a gap that is still open is an error with an alert", () => {
+    const d = decideSourceHealthGate({ ...base, successGaps: gap(true) });
+    expect(d.exitCode).toBe(1);
+    expect(d.alert?.kind).toBe("degraded");
+    expect(String(d.error)).toContain("no ingest cycle completed");
+  });
+});
