@@ -752,3 +752,59 @@ describe("the empty-field hints no longer claim a requirement the save ignores",
     expect(onSave).toHaveBeenCalledTimes(1);
   });
 });
+
+// Owner, 13 Dec "kardo": six categories carry no job titles, so the role list cannot express them and the
+// signed-in phone could not reach them at all (Other alone held 75 feed rows). They are selectable rows in the
+// Job Function section, writing the category itself - never a role named after it.
+describe("PreferencesSheet titleless categories", () => {
+  const SIX = ["Other", "Education", "Logistics", "Construction & Skilled Trades", "Hospitality", "Retail"];
+  const categoryGroup = () => within(screen.getByRole("group", { name: "Categories" }));
+
+  it("offers the six as selectable rows and saves the category, with no invented role", async () => {
+    const { onSave } = setup({ roles: [] });
+    openGroup("Basic");
+    fireEvent.click(screen.getByRole("button", { name: "Choose job functions" }));
+    for (const label of SIX) expect(categoryGroup().getByRole("checkbox", { name: label })).toBeTruthy();
+    fireEvent.click(categoryGroup().getByRole("checkbox", { name: "Other" }));
+    expect((categoryGroup().getByRole("checkbox", { name: "Other" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByTestId("job-function-chips").textContent).toContain("Other");
+    await act(async () => update());
+    const saved = lastSaved(onSave);
+    expect(saved.categories).toEqual(["other"]);
+    expect(saved.roles).toEqual([]);
+  });
+
+  it("reopens with a saved category checked, and removing its pill clears it", async () => {
+    const { onSave } = setup({ roles: [], categories: ["retail"] });
+    openGroup("Basic");
+    expect(screen.getByTestId("job-function-chips").textContent).toContain("Retail");
+    fireEvent.click(screen.getByRole("button", { name: "Add job function" }));
+    expect((categoryGroup().getByRole("checkbox", { name: "Retail" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Retail" }));
+    await act(async () => update());
+    expect(lastSaved(onSave).categories).toEqual([]);
+  });
+
+  it("the category search narrows the six rows too, and a matching row keeps the empty state away", () => {
+    setup({ roles: [] });
+    openGroup("Basic");
+    fireEvent.click(screen.getByRole("button", { name: "Choose job functions" }));
+    fireEvent.change(screen.getByLabelText("Search job functions"), { target: { value: "hosp" } });
+    expect(categoryGroup().getByRole("checkbox", { name: "Hospitality" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: "Other" })).toBeNull();
+    expect(screen.queryByText("No matching roles in our list.")).toBeNull();
+  });
+
+  it("keeps the saved roles' own categories alongside a picked one", async () => {
+    const { onSave } = setup({ roles: ["Frontend Developer"] });
+    openGroup("Basic");
+    fireEvent.click(screen.getByRole("button", { name: "Add job function" }));
+    fireEvent.click(categoryGroup().getByRole("checkbox", { name: "Other" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await act(async () => update());
+    expect(lastSaved(onSave).categories).toEqual(["engineering", "other"]);
+    expect(lastSaved(onSave).roles).toEqual(["Frontend Developer"]);
+  });
+});
