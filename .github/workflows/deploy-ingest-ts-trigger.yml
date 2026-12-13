@@ -23,6 +23,11 @@ concurrency:
 
 jobs:
   deploy:
+    # workflow_dispatch takes any branch from the dropdown. The artifact here is the clock: a branch
+    # build would change which workflows fire while main says otherwise, and /version would then
+    # report a commit truthfully that is not the commit running production. Push events are already
+    # restricted to main above; this closes the dispatch path.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
