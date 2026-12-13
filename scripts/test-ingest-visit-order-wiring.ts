@@ -19,6 +19,8 @@ import {
   buildVisitIndex,
   orderSliceByVisitAge,
   visitOrderEnabled,
+  promoteNeverVisited,
+  NEVER_VISITED_BUDGET_SECONDS,
   INGEST_VISIT_ORDER_FLAG,
   VISIT_HISTORY_RUNS,
 } from "./ingest";
@@ -41,8 +43,8 @@ console.log("Visit order wiring");
 
 // The ordering runs on the shard's own slice, from history the run already reads.
 check(
-  "the loop orders the slice with orderSliceByVisitAge",
-  /sources = orderSliceByVisitAge\(sources, lastVisited\)/.test(ingestSource)
+  "the loop orders the visited sources with orderSliceByVisitAge",
+  /orderSliceByVisitAge\(visited, lastVisited\)/.test(ingestSource)
 );
 check(
   "the flag is read from the environment",
@@ -126,6 +128,47 @@ const zeros = buildVisitIndex([
   { started_at: "2026-12-13T00:00:00Z", per_source_counts: { "keka-empty": 0 } },
 ]);
 check("an empty board counts as attempted", zeros.has("keka-empty"));
+
+// The cap: a never-visited block is bounded by its detail cost, not by a count, and deferred sources land after the
+// visited ones rather than at the head. Measured 13 Dec 2026: 1 s per unseen posting, 33.1 postings per source.
+check(
+  "the loop promotes a bounded block",
+  /const promotion = promoteNeverVisited\(sources, lastVisited\)/.test(ingestSource)
+);
+check(
+  "deferred never-visited sources go after the visited ones",
+  /sources = \[\.\.\.promotion\.promoted, \.\.\.orderSliceByVisitAge\(visited, lastVisited\), \.\.\.promotion\.deferred\]/.test(
+    ingestSource
+  )
+);
+check(
+  "coverage records how many were promoted and deferred",
+  /unvisited_promoted: unvisitedPromoted/.test(ingestSource) &&
+    /unvisited_deferred: unvisitedDeferred/.test(ingestSource)
+);
+check("the budget is 30 minutes of the 100-minute deadline", NEVER_VISITED_BUDGET_SECONDS === 1800);
+
+const bambooBlock = Array.from({ length: 600 }, (_, i) => ({
+  id: `bamboo-${i}`,
+  type: "bamboohr",
+}));
+const bambooPromotion = promoteNeverVisited(bambooBlock, new Map());
+check(
+  "600 never-visited bamboo boards are capped to what the budget affords",
+  bambooPromotion.promoted.length === 54
+);
+check(
+  "and the rest are deferred, not dropped",
+  bambooPromotion.promoted.length + bambooPromotion.deferred.length === 600
+);
+check(
+  "600 bamboo boards clear over 12 visits, not one",
+  Math.ceil(600 / bambooPromotion.promoted.length) === 12
+);
+
+const kekaBlock = Array.from({ length: 446 }, (_, i) => ({ id: `keka-${i}`, type: "keka" }));
+const kekaPromotion = promoteNeverVisited(kekaBlock, new Map());
+check("446 never-visited keka boards all fit in one visit", kekaPromotion.promoted.length === 446);
 
 console.log(
   `\n${checks} checks passed. History window: ${VISIT_HISTORY_RUNS} runs. Flag: ${INGEST_VISIT_ORDER_FLAG}.`

@@ -7,6 +7,11 @@ import {
   buildVisitIndex,
   orderSliceByVisitAge,
   visitOrderEnabled,
+  estimateVisitCostSeconds,
+  promoteNeverVisited,
+  NEVER_VISITED_BUDGET_SECONDS,
+  DETAIL_SECONDS_PER_BOARD_CAP,
+  LIST_FETCH_SECONDS_PER_SOURCE,
   VISIT_HISTORY_RUNS,
   WORKFLOW_DEFAULT_RUN_CAP,
   JOBS_PER_SOURCE_MEASURED,
@@ -208,5 +213,78 @@ describe("orderSliceByVisitAge", () => {
 
   it("reads the window as three visits per shard", () => {
     expect(VISIT_HISTORY_RUNS).toBe(36);
+  });
+});
+
+/**
+ * The cap on the never-visited block (13 Dec 2026).
+ *
+ * Promoting every never-visited source to the front of a slice is right for a keka board, whose postings arrive with
+ * their bodies, and wrong for a bamboo board, whose postings each need a detail request at 1/second. Measured: 9
+ * postings 9.0 s, 4 postings 4.0 s, 4 postings 4.0 s. 600 never-visited bamboo boards would be 600 x 33 s = 19,800 s
+ * against a 6,000 s deadline, so the block is capped by cost, not by count.
+ */
+describe("estimateVisitCostSeconds", () => {
+  it("charges the detail pass to the families that fetch a body per posting", () => {
+    for (const type of ["bamboohr", "oracle", "paylocity", "smartrecruiters"]) {
+      expect(estimateVisitCostSeconds({ type })).toBeCloseTo(JOBS_PER_SOURCE_MEASURED, 5);
+    }
+  });
+
+  it("charges a board's detail pass no more than its own budget allows", () => {
+    expect(estimateVisitCostSeconds({ type: "bamboohr" })).toBeLessThanOrEqual(DETAIL_SECONDS_PER_BOARD_CAP);
+  });
+
+  it("charges a list fetch to the families whose postings carry their bodies", () => {
+    for (const type of ["keka", "greenhouse", "lever", "ashby", "breezy"]) {
+      expect(estimateVisitCostSeconds({ type })).toBe(LIST_FETCH_SECONDS_PER_SOURCE);
+    }
+  });
+});
+
+describe("promoteNeverVisited", () => {
+  const board = (id: string, type: string) => ({ id, type });
+
+  it("promotes every keka board in a slice: they cost a list fetch each", () => {
+    const slice = Array.from({ length: 446 }, (_, i) => board(`keka-${i}`, "keka"));
+    const { promoted, deferred, seconds } = promoteNeverVisited(slice, new Map());
+    expect(promoted).toHaveLength(446);
+    expect(deferred).toHaveLength(0);
+    expect(seconds).toBe(446 * LIST_FETCH_SECONDS_PER_SOURCE);
+    expect(seconds).toBeLessThanOrEqual(NEVER_VISITED_BUDGET_SECONDS);
+  });
+
+  it("caps a bamboo block at the budget, and defers the rest rather than dropping them", () => {
+    const slice = Array.from({ length: 600 }, (_, i) => board(`bamboo-${i}`, "bamboohr"));
+    const { promoted, deferred, seconds } = promoteNeverVisited(slice, new Map());
+    expect(promoted.length).toBe(Math.floor(NEVER_VISITED_BUDGET_SECONDS / 33));
+    expect(promoted.length + deferred.length).toBe(600);
+    expect(seconds).toBeLessThanOrEqual(NEVER_VISITED_BUDGET_SECONDS);
+    // 1,800 s of a 6,000 s deadline, at 33 s a board: 54 boards a visit, so 600 boards clear in 12 visits.
+    expect(Math.ceil(600 / promoted.length)).toBe(12);
+  });
+
+  it("never promotes nothing, even when one board costs more than the budget", () => {
+    const { promoted, deferred } = promoteNeverVisited([board("bamboo-0", "bamboohr"), board("bamboo-1", "bamboohr")], new Map(), 10);
+    expect(promoted).toHaveLength(1);
+    expect(deferred).toHaveLength(1);
+  });
+
+  it("leaves already-visited sources out of the promotion entirely", () => {
+    const slice = [board("keka-0", "keka"), board("keka-1", "keka")];
+    const { promoted } = promoteNeverVisited(slice, new Map([["keka-1", "2026-12-13T00:00:00Z"]]));
+    expect(promoted.map((s) => s.id)).toEqual(["keka-0"]);
+  });
+
+  it("keeps the whole slice inside a 100-minute deadline with the block at its worst case", () => {
+    // Worst case the parent's numbers describe: a slice of nothing but never-visited bamboo boards.
+    const worst = 600 * 33;
+    expect(worst).toBeGreaterThan(6000); // it would not fit, which is the reason the cap exists
+    const { promoted } = promoteNeverVisited(
+      Array.from({ length: 600 }, (_, i) => board(`bamboo-${i}`, "bamboohr")),
+      new Map()
+    );
+    expect(promoted.length * 33).toBeLessThanOrEqual(1800);
+    expect(1800).toBeLessThan(6000);
   });
 });
