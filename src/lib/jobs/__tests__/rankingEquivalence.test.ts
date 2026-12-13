@@ -15,6 +15,7 @@ import * as current from "../recommendations";
 import * as legacy from "./recommendations.legacy";
 import * as currentElig from "../eligibility";
 import * as legacyElig from "./eligibility.legacy";
+import { collapseSubsumedTerms } from "../termSubsumption";
 import { COUNTRY_CODE_TO_NAME } from "../../countries";
 import type { OnboardingAnswers, ResumeRankingSignals } from "../recommendations";
 
@@ -203,8 +204,21 @@ describe("ranking equivalence with the pre-optimization implementation", () => {
       // Owner P0 (6 Dec): the SQL prefilter intentionally caps saved roles at the top 3. Compare
       // against the legacy output with the same cap applied, so drift in everything EXCEPT the
       // intentional cap still fails here.
+      // Owner 10 Dec: the clause also collapses branches a shorter branch already covers
+      // (termSubsumption.ts). The term set is still compared exactly, and the clause must be exactly the
+      // legacy clause minus those covered branches, so a real change to what can enter the pool fails here.
       const legacyCapped = legacy.buildRelevancePrefilter({ ...a, roles: (a.roles || []).slice(0, 3) });
-      expect(current.buildRelevancePrefilter(a)).toStrictEqual(legacyCapped);
+      const now = current.buildRelevancePrefilter(a);
+      expect(now?.terms).toStrictEqual(legacyCapped?.terms);
+      expect(now?.categories).toStrictEqual(legacyCapped?.categories);
+      if (!legacyCapped) {
+        // No relevance signals at all: the gate is open and there is no clause to build.
+        expect(now).toBeNull();
+      } else {
+        const expectedParts = collapseSubsumedTerms(legacyCapped.terms).kept.map((t) => `title.ilike.%${t}%`);
+        if (legacyCapped.categories.length > 0) expectedParts.push(`category.in.(${legacyCapped.categories.join(",")})`);
+        expect(now?.orClause).toBe(expectedParts.join(","));
+      }
     }
     for (const t of [...TITLES, null, "HR Business Partner", "UX Researcher"]) {
       expect(current.fieldsForTitle(t)).toStrictEqual(legacy.fieldsForTitle(t));

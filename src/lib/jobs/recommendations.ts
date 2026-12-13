@@ -23,6 +23,7 @@ import { detectPayPeriod, parseSalary } from "../salary/parser";
 import { convertCurrency } from "../salary/fx";
 import type { CandidateProfile } from "../resume/types";
 import { skillKey } from "./skillKey";
+import { collapseSubsumedTerms } from "./termSubsumption";
 
 export interface OnboardingAnswers {
   roles?: string[];
@@ -385,12 +386,18 @@ export function buildRelevancePrefilter(answers?: OnboardingAnswers | null): { o
   for (const t of profile.roleTokens) terms.add(safe(t));
   for (const s of profile.skills.slice(0, MAX_PREFILTER_SKILLS)) terms.add(safe(s));
   const termList = Array.from(terms).filter((t) => t.length >= 2);
+  // Collapsing subsumed branches is not slicing: a branch whose substring is already in the OR matches no row
+  // of its own, so the clause below is the same predicate with fewer branches (owner, 10 Dec). The live
+  // full-stack profile generated 71 branches of which 41 were redundant (%engineer% alone covered 15:
+  // platform / infrastructure / cloud / mobile / qa / test / automation / security / application / devops /
+  // data / ml / ai engineer, engineering manager, forward deployed engineer). `terms` stays the full relevant
+  // set; the clause carries the minimal equivalent of it, in the same order.
   const categories = Object.entries(CATEGORY_FIELD)
     .filter(([, f]) => profile.fields.has(f))
     .map(([c]) => c)
     .concat(Array.from(profile.fields).filter((f) => !UNTRUSTED_JOB_CATEGORIES.has(f)));
   const uniqueCategories = Array.from(new Set(categories));
-  const parts = termList.map((t) => `title.ilike.%${t}%`);
+  const parts = collapseSubsumedTerms(termList).kept.map((t) => `title.ilike.%${t}%`);
   if (uniqueCategories.length > 0) parts.push(`category.in.(${uniqueCategories.join(",")})`);
   return { orClause: parts.join(","), terms: termList, categories: uniqueCategories };
 }
