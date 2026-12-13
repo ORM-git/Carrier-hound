@@ -122,8 +122,11 @@ describe("ladder on without an env var", () => {
     for (const v of [undefined, "", "1", "TRUE", "yes"]) {
       if (v === undefined) delete process.env.TIER_CONTINUATION_ENABLED; else process.env.TIER_CONTINUATION_ENABLED = v;
       const { body } = await call();
-      expect(body.jobs.find((j: any) => j.id === "t2-in-sales")?.tierProvenance).toEqual({ tier: 1, relaxations: ["role"] });
-      expect(body.relaxed?.rungs).toEqual(["role"]);
+      // Owner, 13 Dec (14:18 screenshot): the category is never a rung, so a Design or Engineering reader no longer
+      // gets the other function's rows. The ladder still widens on what it may widen on, and nothing it serves is
+      // marked as a category relaxation.
+      expect(ids(body)).not.toContain("t2-in-sales");
+      expect((body.relaxed?.rungs ?? []).map((r: any) => String(r))).not.toContain("role");
     }
   });
 });
@@ -134,12 +137,13 @@ describe("flag on", () => {
   it("continues past the exhausted strict pool into the declared tiers, one filter each, with provenance, in order", async () => {
     const { status, body } = await call();
     expect(status).toBe(200);
-    // strict, +role, +other_countries (worldwide remote only: the on-site US rows stay out), then the terminal
-    // continuation that keeps the list going instead of ending (owner 13 Dec).
-    expect(state.jobQueries).toBe(4);
+    // strict, then the rungs that may open (owner 13 Dec: the category is not one of them, so the sales row never
+    // appears), then the terminal continuation that keeps the list going instead of ending.
+    expect(state.jobQueries).toBe(3);
     const prov = body.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations]);
     expect(prov.slice(0, 2).map((p: any) => p[1])).toEqual([0, 0]);
-    expect(prov.slice(2)).toEqual([["t2-in-sales", 1, ["role"]]]);
+    for (const [, , relaxations] of prov) expect(relaxations).not.toContain("role");
+    expect(ids(body)).not.toContain("t2-in-sales");
     // Owner 9 Dec: the other-countries tier is worldwide/open remote only - an on-site US row never widens in.
     expect(ids(body)).not.toContain("t1-us-frontend");
     expect(ids(body)).not.toContain("t2-us-sales");
@@ -153,8 +157,10 @@ describe("flag on", () => {
     state.tables.jobs_public = state.tables.jobs;
     const { body } = await call("&country_code=IN");
     expect(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations])).toEqual(
-      expect.arrayContaining([["t2-in-sales", ["role"]], ["t7-ww-frontend", ["other_countries"]]]),
+      expect.arrayContaining([["t7-ww-frontend", ["other_countries"]]]),
     );
+    // The category is not a rung, so the sales row cannot widen in even at the last tier.
+    expect(ids(body)).not.toContain("t2-in-sales");
     expect(ids(body)).not.toContain("t7-onsite-frontend");
     expect(ids(body)).not.toContain("t1-us-frontend");
     expect(ids(body)).not.toContain("t2-us-sales");
@@ -193,8 +199,8 @@ describe("flag on", () => {
   });
 });
 
-describe("owner 13 Dec: the category holds until everything softer has opened", () => {
-  it("category + job type: the job type opens first, the category only after it, and both are named", async () => {
+describe("owner 13 Dec: the category never opens", () => {
+  it("category + job type: the job type opens, the off-category row never arrives, and the widened row says why", async () => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const strict = job("o0-full", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
     const partTime = job("o1-part", { title: "Frontend Developer", location: "Pune, India", country_code: "IN", country: "IN", job_type: "part-time" });
@@ -204,12 +210,14 @@ describe("owner 13 Dec: the category holds until everything softer has opened", 
     const { body } = await call("&category=engineering&jobType=full-time&country_code=IN");
     // The screenshot defect, pinned: Finance/Other/Sales rows used to arrive at tier 1 because the category was the
     // first rung. Now the job type opens first, the off-category row is last, and every widened row says why.
+    // 14:18 screenshot: Design & UX returned two engineering jobs at 79 and 78 percent. The category is the reader's
+    // own statement of what they want, so it is not a rung and the off-category row is not admitted at all - not
+    // scored, not shown, not marked.
     expect(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations])).toEqual([
       ["o0-full", []],
       ["o1-part", ["job_type"]],
-      ["o2-sales", ["role"]],
     ]);
-    expect(body.relaxed).toEqual({ rungs: ["job_type", "role"], labels: ["Job type", "Category"] });
+    expect(body.relaxed).toEqual({ rungs: ["job_type"], labels: ["Job type"] });
   });
 
   it("ladder off: the same request is the strict page only, and no row claims a relaxation", async () => {
