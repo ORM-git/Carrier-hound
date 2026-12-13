@@ -167,14 +167,14 @@ function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = ""
 // percent of its own maximum (Role /40, Location /30, Level /20, Job type /10, Recency /5). A separate block from
 // MatchScoreTiles on purpose: the four-column resume tiles row is pinned by scripts/test-job-detail-redesign.ts.
 function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: {
-  overall: number | null; parts: { label: string; value: number }[]; matchLabel: string; testId: string; className?: string;
+  overall: number | null; parts: { label: string; value: number | null; unknownLabel?: string }[]; matchLabel: string; testId: string; className?: string;
 }) {
   const tiles: ScoreTile[] = [{ label: "Overall", value: overall, overall: true }, ...parts];
   return (
     <section data-testid={testId} aria-labelledby={`${testId}-heading`} className={`space-y-2.5 ${className}`}>
       <h2 id={`${testId}-heading`} className="text-[16px] font-bold text-[#0F172A]">Match Score</h2>
       <dl className="grid grid-cols-3 gap-1.5 sm:gap-2">
-        {tiles.map(({ label, value, overall: isOverall }) => (
+        {tiles.map(({ label, value, overall: isOverall, unknownLabel }: { label: string; value: number | null; overall?: boolean; unknownLabel?: string }) => (
           <div
             key={label}
             data-testid={isOverall ? "match-tile-overall" : "match-tile"}
@@ -186,6 +186,10 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
                   <span className={`${isOverall ? "font-black" : "font-semibold"} text-[22px] min-[360px]:text-[26px] sm:text-[30px] tabular-nums`}>{value}</span>
                   <span className="text-[11px] sm:text-xs font-semibold text-[#475569]">%</span>
                 </>
+              ) : unknownLabel ? (
+                // A part the reader never set says so, in words. A dash reads as "we could not measure it"; "Not set"
+                // says why (owner, 13 Dec: an unset preference must never render as a zero score).
+                <span className="font-semibold text-[13px] sm:text-sm text-[#94A3B8]">{unknownLabel}</span>
               ) : (
                 <span className="font-semibold text-[22px] min-[360px]:text-[26px] sm:text-[30px] text-[#94A3B8]">—</span>
               )}
@@ -406,11 +410,15 @@ export default function JobDetailView({
   // experience/15) and only belong on screen when the total itself came from them, which happens only when the row carries
   // no server score and displayMatchScore fell back to the fit diagnostics. Locked viewers keep the masked tile row.
   const serverScore = typeof job.matchScore === "number" && !Number.isNaN(job.matchScore);
+  // The tiles are only drawn from the source that produced the ring: the server score with its own breakdown, or the
+  // browser fit with its own sub-scores. The 13 Dec 95-over-80.45 panel was not this guard failing - it was the server
+  // adopting the feed's number over the detail's breakdown, closed by making the revision cover the answers.
   const prefParts = job.matchBreakdown && ((isUnlocked && serverScore) || !hasConfirmedResume || !diagnostics)
     ? [
         { label: "Role", value: job.matchBreakdown.role },
         { label: "Location", value: job.matchBreakdown.location },
-        { label: "Level", value: job.matchBreakdown.level },
+        // A level the reader never set is not a 0% match. Say "Not set" rather than a number that reads as a verdict.
+        { label: "Level", value: job.matchBreakdown.level, unknownLabel: "Not set" },
         { label: "Job type", value: job.matchBreakdown.jobType },
         { label: "Recency", value: job.matchBreakdown.recency },
       ]
@@ -1077,7 +1085,7 @@ export default function JobDetailView({
                 {prefParts ? (
                   prefPartsHaveEvidence ? (
                   <div data-testid="desktop-pref-subscores" className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
-                    {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked />)}
+                    {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} />)}
                   </div>
                   ) : null
                 ) : (

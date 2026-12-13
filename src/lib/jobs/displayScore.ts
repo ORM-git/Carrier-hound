@@ -84,7 +84,9 @@ export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, 
   return raw === null ? null : remapMatchScore(raw);
 }
 
-export interface MatchBreakdown { role: number; location: number; level: number; jobType: number; recency: number }
+// `level` is null when the reader has saved no seniority level: a part that was never set is not a 0% match, and the
+// panel must say so rather than print a zero (owner, 13 Dec).
+export interface MatchBreakdown { role: number; location: number; level: number | null; jobType: number; recency: number }
 const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency: 5 } as const;
 
 /**
@@ -98,7 +100,9 @@ export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | nu
   const b = scoreJobRecommendation(input, answers, now).breakdown;
   const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
   return {
-    role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct(b.locationScore, BREAKDOWN_MAX.location), level: pct(b.experienceScore, BREAKDOWN_MAX.level),
+    role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct(b.locationScore, BREAKDOWN_MAX.location),
+    // No saved level means the part was never measured, not that it scored zero: report it as unset.
+    level: answers.experienceLevel ? pct(b.experienceScore, BREAKDOWN_MAX.level) : null,
     jobType: pct(b.jobTypeScore, BREAKDOWN_MAX.jobType), recency: pct(b.recencyScore, BREAKDOWN_MAX.recency),
   };
 }
