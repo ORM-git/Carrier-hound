@@ -2004,6 +2004,43 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     expect(res.totalCount).toBeNull(); // no rows found, and no count claimed: unknown, never 0
   });
 
+  // Owner, 13 Dec: the eligibility rule is the reader's to turn off, and /api/jobs/search already honours that
+  // (eligibility_filter, plus eligibility=on|off). This route applied it unconditionally, so a reader who had turned
+  // it off in search still had it applied here. Asserted at both layers: the database stops filtering (the pool read
+  // carries no eligibility clause and returns the restricted row), and the response stops claiming a report. The
+  // card does not come back either way - the scorer's own country gate still zeroes that row, which is a separate
+  // rule and is not what this flag controls.
+  it("eligibility off: the saved opt-out and the eligibility=off param stop the query filter and the report", async () => {
+    const poolReads = () => state.reads.filter((r) => r.table.startsWith("jobs"));
+    // The eligibility predicate is the clause that carries rule 3's null tolerance; `country_code.eq.IN` alone is not
+    // evidence of it, because the route's own country filter emits that too.
+    const carriesEligibility = () => poolReads().some((r) => r.clauses.some((c) => c.includes("remote_eligibility.is.null")));
+
+    // Control: the rule runs, its clause is in the query, and the body says what it removed.
+    state.reads = [];
+    const on = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN))).json();
+    expect(carriesEligibility()).toBe(true);
+    expect(on.appliedEligibility).toBeTruthy();
+    expect((on.jobs || []).map((j: any) => j.id)).not.toContain("us-remote-intern");
+
+    // Saved opt-out, same reader and same request: no clause in the query, no report in the body.
+    const prefsRow = state.tables.user_preferences.find((p: any) => p.user_id === USER_ID);
+    prefsRow.eligibility_filter = false;
+    state.reads = [];
+    const off = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN))).json();
+    expect(carriesEligibility()).toBe(false);
+    expect(off).not.toHaveProperty("appliedEligibility");
+    // The pool itself stopped hiding the row, which is the proof the filter is off rather than just unreported.
+    expect(state.queries.some((q) => q.table.startsWith("jobs") && q.ids.includes("us-remote-intern"))).toBe(true);
+
+    // The request param beats the saved preference in both directions.
+    prefsRow.eligibility_filter = true;
+    state.reads = [];
+    const forcedOff = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&eligibility=off", TOKEN))).json();
+    expect(carriesEligibility()).toBe(false);
+    expect(forcedOff).not.toHaveProperty("appliedEligibility");
+  });
+
   it("an explicit filter with no matches is honest and is never silently cleared", async () => {
     const res = await getLiveJobs(pageCall({ search: "Quantum Chef" }) as any);
     expect(res.isDegraded).toBe(false);

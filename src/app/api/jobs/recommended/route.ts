@@ -249,6 +249,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Handler entry, before the pre-pool group. Those four reads run before `strictStart` and were therefore
     // invisible in Server-Timing: the header reported ~1.7s while the client waited ~3.4s. Measured, not inferred.
     const handlerStart = Date.now();
+    // The saved eligibility preference, read with the other prefs. Undefined means "never chose", which is on.
+    let eligibilityFilterPref: boolean | undefined;
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     if (authHeader && authHeader.startsWith("Bearer ") && hasServiceKey) {
       const token = authHeader.replace("Bearer ", "").trim();
@@ -274,7 +276,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             settleWithin(
               supabaseAdmin
                 .from("user_preferences")
-                .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency")
+                .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter")
                 .eq("user_id", user.id)
                 .maybeSingle(),
               PREPOOL_READ_BUDGET_MS,
@@ -290,6 +292,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           isPro = entitlement ? Boolean(entitlement.isPro) : false;
           displayAnswers = loadedDisplayAnswers;
           const prefs = prefsResult.data;
+          // Owner, 13 Dec: the eligibility filter is the reader's to turn off, and /api/jobs/search already honours
+          // that preference (eligibility_filter, plus the eligibility=on|off param). The recommended feed used to
+          // apply the rule unconditionally, so a reader who had turned it off in search still had it applied here.
+          eligibilityFilterPref = (prefs as any)?.eligibility_filter;
 
           if (prefs) {
             dbAnswers = {
@@ -360,6 +366,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     };
     // The reader's location eligibility, computed once and used by both the query predicate and the JS authority.
     const eligibilityCountries = [answers.country, answers.countryCode, ...(answers.locations || [])].filter(Boolean) as string[];
+    // Same precedence as search: an explicit eligibility=on|off on the request beats the saved preference, and the
+    // saved preference beats the default. Off means the rule does not run at all, so nothing is filtered and the
+    // response does not claim an eligibility report.
+    const eligibilityParam = searchParams.get("eligibility");
+    const isEligibilityActive = eligibilityParam === "off" ? false : eligibilityParam === "on" ? true : eligibilityFilterPref !== false;
     const eligibilityNormalized = normalizeUserCountries(eligibilityCountries);
     const eligibilityCodes = eligibilityNormalized.codes;
     const eligibilityNames = eligibilityNormalized.names;
@@ -580,7 +591,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // scorer's all-zero rejection is exactly where the 50% cards came from (eligibility.ts:713 and the seniority
     // gates). The predicate is proven never to drop a row isJobEligible admits (eligibilityPredicate.test.ts); the JS
     // filter after the query stays the authority for the two branches SQL cannot express.
-    if (eligibilityCodes.length > 0) {
+    if (isEligibilityActive && eligibilityCodes.length > 0) {
       query = query.or(eligibilityOrFilter(eligibilityCodes, eligibilityNames));
     }
 
@@ -1156,14 +1167,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Belt and braces on the pool: the query narrowed to eligible rows, and this is the authority that decides. A
     // remote row whose location names a foreign country, and an "India" that means Indiana, both pass the SQL
     // predicate and are removed here - the same function the search route calls, so the two routes cannot disagree.
-    const eligibility = applyEligibilityFilter(applySkillExclusion(rawPoolRows), eligibilityCountries);
+    const eligibility = applyEligibilityFilter(applySkillExclusion(rawPoolRows), eligibilityCountries, { filterEnabled: isEligibilityActive });
     const rawJobs = eligibility.eligibleJobs;
     const appliedEligibility = eligibility.appliedEligibility;
     // Every other read that can put a row on this page - the continuation pool, the tail past the pool, the ladder's
     // terminal read - has to pass the same two filters, or they look like they did nothing: the pool came back with
     // two rows and the refill filled the page with twenty-five the reader could not take (the 50% cards).
     const admitRows = (rows: any[] | null | undefined): any[] =>
-      applyEligibilityFilter(applySkillExclusion(rows), eligibilityCountries).eligibleJobs;
+      applyEligibilityFilter(applySkillExclusion(rows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
     timing.rows("candidateRows", rawJobs?.length ?? 0);
 
     if (error) {
