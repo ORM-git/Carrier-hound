@@ -786,7 +786,10 @@ export function displayMatchScore(job: MatchScoreEvidence & { matchScore?: numbe
 export const MATCH_SCORE_FLOOR = 50;
 export const MATCH_SCORE_CEIL = 99;
 export function clampMatchScore(score: number): number {
-  return Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
+  // Owner, 13 Dec: a computed zero is a zero, so the floor applies to a positive score only. Without this a raw 0
+  // that reached the display as a wire score would be lifted back to 50 after the remap below let it through.
+  const floor = score > 0 ? MATCH_SCORE_FLOOR : 0;
+  return Math.max(floor, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
 }
 
 /**
@@ -810,6 +813,11 @@ export function clampMatchScore(score: number): number {
 export function remapMatchScore(raw: number): number {
   if (typeof raw !== "number" || Number.isNaN(raw)) return MATCH_SCORE_FLOOR;
   const r = Math.max(0, Math.min(100, raw));
+  // Owner, 13 Dec 20:20: a row whose relevance is genuinely zero shows 0, not the floor. Measured on live before this:
+  // Marketing + India served 65 of 75 cards at 50%, and the two sampled rows scored total 0 with all five breakdown
+  // parts at zero - a number invented over an empty breakdown. Only the exact zero moves; the curve above it, and
+  // every anchor on it (78 -> 95, 100 -> 99), is unchanged.
+  if (r <= 0) return 0;
   const v = r <= 78 ? 50 + (r * 45) / 78 : 95 + ((r - 78) * 4) / 22;
   return Math.round(Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, v)) * 100) / 100;
 }

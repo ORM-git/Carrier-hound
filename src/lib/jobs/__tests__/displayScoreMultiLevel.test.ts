@@ -25,11 +25,12 @@ describe("display score parity for a multi-level saved profile (feed card, detai
       }
     });
   }
-  it("raw eligibility/rank 0 is distinct from the display floor", async () => {
+  it("raw eligibility/rank 0 is shown as 0, and a positive raw keeps the display floor", async () => {
     const answers = await loadDisplayScoreAnswers(db(prefs("director")), "u");
     const raw = scoreJobRecommendation(row("Junior Frontend Engineer"), answers!, NOW).score;
     const shown = sharedDisplayScore(row("Junior Frontend Engineer"), answers, true, NOW)!;
-    expect(shown).toBeGreaterThanOrEqual(50);
+    // Owner, 13 Dec 20:20: a computed zero shows 0 rather than the floor. Everything else is unchanged.
+    expect(shown).toBe(raw > 0 ? Math.max(50, remapMatchScore(raw)) : 0);
     expect(shown).toBe(remapMatchScore(raw));
   });
   it("a changed saved selection changes the shown score on every surface together", async () => {
