@@ -1378,7 +1378,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // soft filter cleared. Two things are NOT cleared, because they are not preferences: the reader's country (an
     // ineligible row cannot appear at all) and the salary floor (a stated floor is not something the feed overrules).
     // Removed with the tail, the page simply ends where it used to - which is what the test pins.
-    let ladderTailAdded = 0;
     // The keyset sort only. Under the match sort the page order is a score order and a posted_at anchor does not
     // describe it, so a "continue past the oldest row" query would re-serve rows this walk already saw - measured:
     // 40 rows served over a 36-row corpus. The match sort is served by /api/jobs/recommended anyway (#2011).
@@ -1444,7 +1443,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
               servedIds.add(String(r.id));
               // The terminal state says so: every rung, so the card can say why it is here and print no number.
               baseProvenance.set(String(r.id), { tier: tailTier, relaxations: tailRelaxations });
-              ladderTailAdded++;
             }
             tierProvenance = baseProvenance;
             const lastTail: any = rows[rows.length - 1];
