@@ -130,11 +130,18 @@ export async function setJobHidden(admin: any, input: SetHiddenInput): Promise<S
     return { ok: false, status: 409, unavailable: true, error: probe.reason || "Job moderation is not available yet." };
   }
 
-  const patch = hidden
-    ? { hidden: true, hidden_at: new Date().toISOString(), hidden_reason: reason, hidden_by: input.actor }
-    : { hidden: false, hidden_at: null, hidden_reason: null, hidden_by: null };
+  // Two literal writes rather than one computed object: the mass-assignment guard treats a variable handed to
+  // update() as a possible passthrough of caller-supplied fields, and a literal cannot be. It also makes the columns
+  // this route can ever touch visible at the call site.
+  const write = hidden
+    ? admin
+        .from("jobs")
+        .update({ hidden: true, hidden_at: new Date().toISOString(), hidden_reason: reason, hidden_by: input.actor })
+    : admin
+        .from("jobs")
+        .update({ hidden: false, hidden_at: null, hidden_reason: null, hidden_by: null });
 
-  const { data, error } = await admin.from("jobs").update(patch).eq("id", id).select(SELECT_AFTER_WRITE).maybeSingle();
+  const { data, error } = await write.eq("id", id).select(SELECT_AFTER_WRITE).maybeSingle();
   if (error) return { ok: false, status: 500, error: error.message || "The job could not be updated." };
   if (!data) return { ok: false, status: 404, error: "No job with that id." };
   return { ok: true, status: 200, job: data };

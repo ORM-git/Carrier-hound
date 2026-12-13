@@ -1,4 +1,4 @@
-import { excludeHidden } from "@/lib/jobs/visibility";
+import { hiddenFilterEnabled } from "@/lib/jobs/visibility";
 import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/continuationGate";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
@@ -201,6 +201,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv)
     );
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
+    // Asked once per request (the probe is cached) so the query builders below stay synchronous: one of them is handed
+    // to withQueryBudget as a builder, and an async builder would change that contract.
+    const hiddenFilterOn = targetTable === "jobs" ? await hiddenFilterEnabled(supabaseAdmin) : false;
 
     // Check optional Pro entitlement and user preferences via Bearer token
     let isPro = false;
@@ -852,7 +855,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       if (ids.length === 0) return { data: [] as any[], error: null };
       let q = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) q = q.eq("is_active", true);
-      if (targetTable === "jobs") q = await excludeHidden(supabaseAdmin, q);
+      if (hiddenFilterOn) q = q.eq("hidden", false);
       const { data, error: pageError } = await q.in("id", ids);
       const byId = new Map<string, any>((data || []).map((r: any) => [r.id, r]));
       return { data: ids.filter((id) => byId.has(id)).map((id) => byId.get(id)), error: pageError };
@@ -915,10 +918,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const slug = sanitizeSearchQuery(categoryParam).toLowerCase().trim();
       return slug && slug !== "all" ? expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c)) : [];
     })();
-    const buildCheapRecentQuery = async (withCategory: boolean) => {
+    const buildCheapRecentQuery = (withCategory: boolean) => {
       let query = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) query = query.eq("is_active", true);
-      if (targetTable === "jobs") query = await excludeHidden(supabaseAdmin, query);
+      if (hiddenFilterOn) query = query.eq("hidden", false);
       if (withCategory && cheapCategoryValues.length > 0) query = query.in("category", cheapCategoryValues);
       return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize);
     };
@@ -1687,6 +1690,9 @@ async function cheapDegradedResponse(
     const admin = getSupabaseAdminClient(cfEnv, true);
     const hasServiceKey = Boolean(getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv));
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
+    // Asked once per request (the probe is cached) so the query builders below stay synchronous: one of them is handed
+    // to withQueryBudget as a builder, and an async builder would change that contract.
+    const hiddenFilterOn = targetTable === "jobs" ? await hiddenFilterEnabled(admin) : false;
     // Only the columns a masked card reads: no description, no skills, no apply_url, no company identity.
     const cols = "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code";
     const slug = (params.get("category") || "").toLowerCase().trim();
@@ -1694,7 +1700,7 @@ async function cheapDegradedResponse(
     const read = async (withCategory: boolean) => {
       let q = admin.from(targetTable).select(cols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) q = q.eq("is_active", true);
-      if (targetTable === "jobs") q = await excludeHidden(admin, q);
+      if (hiddenFilterOn) q = q.eq("hidden", false);
       if (withCategory && cats.length > 0) q = q.in("category", cats);
       const query = Promise.resolve(q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize));
       query.catch(() => undefined);

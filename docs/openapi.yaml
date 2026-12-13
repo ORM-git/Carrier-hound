@@ -226,6 +226,24 @@ paths:
       responses:
         "200": { description: Job lookup payload }
         "403": { description: Not an admin }
+  /api/admin/jobs/moderation:
+    get:
+      tags: [admin]
+      summary: Jobs an admin has hidden (empty with a reason until the moderation migration is applied)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Hidden jobs and whether hiding is available yet }
+        "403": { description: Not an admin }
+    post:
+      tags: [admin]
+      summary: Hide or unhide a job, audited before the write and refused with 409 while the migration is missing
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: The updated job }
+        "400": { description: Malformed request }
+        "403": { description: Not an admin }
+        "409": { description: Job moderation is not available until jobs.hidden exists }
+        "503": { description: The audit entry could not be written; nothing changed }
   /api/admin/flags:
     get:
       tags: [admin]

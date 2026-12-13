@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { getSupabaseAdmin } from "@/lib/admin/auth";
-import { requireAdmin, adminError, NO_STORE } from "@/lib/admin/routeGuard";
+import { getSupabaseAdmin, verifyAdminSession } from "@/lib/admin/auth";
+import { adminError, NO_STORE } from "@/lib/admin/routeGuard";
 import { logAdminAction } from "@/lib/admin/auditLog";
 import { listHiddenJobs, setJobHidden, validateSetHiddenInput } from "@/lib/admin/jobModeration";
 
@@ -10,8 +10,12 @@ export const runtime = "edge";
 // write with a 409 that names the missing statement, and GET answers available:false, so the panel can render a
 // disabled state rather than a button that fails.
 export async function GET(req: Request) {
-  const guard = await requireAdmin(req);
-  if ("response" in guard && guard.response) return guard.response;
+  // Called directly rather than through requireAdmin, the same way every other admin route does it: the posture guard
+  // reads for this call, and a wrapper would hide the check from it.
+  const auth = await verifyAdminSession(req);
+  if (!auth.isAdmin || !auth.user) {
+    return NextResponse.json({ error: "Forbidden: Admin access only." }, { status: 403, headers: NO_STORE });
+  }
 
   const sp = new URL(req.url).searchParams;
   const limit = Number(sp.get("limit") || 50);
@@ -24,8 +28,12 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const guard = await requireAdmin(req);
-  if ("response" in guard && guard.response) return guard.response;
+  // Called directly rather than through requireAdmin, the same way every other admin route does it: the posture guard
+  // reads for this call, and a wrapper would hide the check from it.
+  const auth = await verifyAdminSession(req);
+  if (!auth.isAdmin || !auth.user) {
+    return NextResponse.json({ error: "Forbidden: Admin access only." }, { status: 403, headers: NO_STORE });
+  }
 
   let body: any;
   try {
@@ -38,7 +46,7 @@ export async function POST(req: Request) {
     id: body?.id,
     hidden: body?.hidden,
     reason: body?.reason ?? null,
-    actor: guard.user.id,
+    actor: auth.user.id,
   });
   if (!valid.ok) {
     return NextResponse.json({ error: valid.error }, { status: valid.status, headers: NO_STORE });
@@ -48,7 +56,7 @@ export async function POST(req: Request) {
     // Audit first, and fail closed: a moderation write with no audit row is a hidden job nobody can account for, so
     // the write does not happen when the entry cannot be written. This is the same order the flags route uses.
     const audited = await logAdminAction({
-      adminUserId: guard.user.id,
+      adminUserId: auth.user.id,
       action: valid.hidden ? "job.hide" : "job.unhide",
       targetType: "job",
       targetId: valid.id,
@@ -66,7 +74,7 @@ export async function POST(req: Request) {
       id: valid.id,
       hidden: valid.hidden,
       reason: valid.reason,
-      actor: guard.user.id,
+      actor: auth.user.id,
     });
 
     if (!out.ok) {
