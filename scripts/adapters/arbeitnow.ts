@@ -30,16 +30,58 @@ interface ArbeitnowJob {
 
 interface ArbeitnowResponse {
   data?: ArbeitnowJob[];
+  links?: { next?: string | null };
+}
+
+// The feed is paginated at 300 postings per page and returns only the newest page by default. Reading one
+// page per run is why 121 of 300 slugs on the live feed were missing from our active set and why postings
+// that scrolled off page 1 were never re-seen (measured 2026-12-13). Capped so a runaway feed cannot walk
+// forever; a repeated page, a failed page or an empty page all end the walk without discarding what we have.
+export const ARBEITNOW_MAX_PAGES = 20;
+
+export async function collectArbeitnowPages(
+  fetchJson: (url: string) => Promise<ArbeitnowResponse>,
+  firstUrl: string,
+  maxPages: number = ARBEITNOW_MAX_PAGES
+): Promise<ArbeitnowJob[]> {
+  const seenPages = new Set<string>();
+  const rows: ArbeitnowJob[] = [];
+  let pageError: unknown = null;
+  let url: string | null = firstUrl;
+  for (let page = 0; page < maxPages && url; page++) {
+    if (seenPages.has(url)) break;
+    seenPages.add(url);
+    let data: ArbeitnowResponse | null = null;
+    try {
+      data = await fetchJson(url);
+    } catch (err) {
+      pageError = err;
+      break; // a failed page is not proof the board ended; keep what we already collected
+    }
+    if (!data || !Array.isArray(data.data)) break;
+    if (data.data.length === 0) break; // a 200 with no rows is the end of the feed, not a failure
+    rows.push(...data.data);
+    url = data.links?.next ?? null;
+  }
+  // A first-page failure is not an empty board. Rethrowing it lets ingest record the source as failed
+  // (recordSourceFailure, board health, retryWithBackoff, self-heal) instead of writing ok:true/fetched:0,
+  // which reads as a healthy feed whose every posting has quietly expired. Only a feed that genuinely
+  // answered with nothing returns an empty list.
+  if (rows.length === 0 && pageError) throw pageError;
+  return rows;
 }
 
 export class ArbeitnowAdapter implements SourceAdapter {
   readonly type = 'arbeitnow';
 
   async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
-    const url = source.target || 'https://www.arbeitnow.com/api/job-board-api';
-    const data = await politeFetchJson<ArbeitnowResponse>(url);
+    const first = source.target || 'https://www.arbeitnow.com/api/job-board-api';
+    const rows = await collectArbeitnowPages(
+      (url) => politeFetchJson<ArbeitnowResponse>(url),
+      first
+    );
 
-    if (!data || !Array.isArray(data.data)) {
+    if (rows.length === 0) {
       return [];
     }
 
@@ -49,8 +91,15 @@ export class ArbeitnowAdapter implements SourceAdapter {
     // rather than stored under the feed's name: inventing an employer is the defect being fixed, and the
     // pipeline refuses a job with no company at all (scripts/ingest.ts, "if (!job.company ...) return false"),
     // so there is nowhere honest to put it. 2,184 jobs across 5 feed brands were being counted as companies.
-    return data.data
-      .filter((j) => j && j.title && j.company_name && (j.url || j.slug))
+    // Pages can overlap while the feed rotates, so keep the first row per slug rather than by position.
+    const seenSlugs = new Set<string>();
+    const unique = rows.filter((j) => {
+      if (!j || !j.title || !j.company_name || !(j.url || j.slug)) return false;
+      if (seenSlugs.has(j.slug)) return false;
+      seenSlugs.add(j.slug);
+      return true;
+    });
+    return unique
       .filter((j) => !isSourceSelfCompany(cleanText(j.company_name), source))
       .map((j): NormalizedJob => {
         const title = cleanText(j.title);
