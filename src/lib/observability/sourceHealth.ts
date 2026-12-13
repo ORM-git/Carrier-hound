@@ -112,6 +112,11 @@ export interface SuccessGapResult {
   thresholdHours: number;
   /** Completed cycles the gap was measured between. */
   successes: number;
+  /**
+   * True when the largest gap is the one still open - nothing has completed since it started. A closed gap is history:
+   * it says an outage happened this week, not that ingest is unwell now, and the gate must not treat the two alike.
+   */
+  open: boolean;
 }
 
 /** A cycle that finished and wrote rows. "warning" means some source warned but the shard still ingested. */
@@ -134,7 +139,7 @@ export function evaluateSuccessGaps(
   }
   points.sort((a, b) => a - b);
   if (points.length === 0) {
-    return { status: "insufficient", maxGapHours: null, from: null, to: null, thresholdHours, successes: 0 };
+    return { status: "insufficient", maxGapHours: null, from: null, to: null, thresholdHours, successes: 0, open: false };
   }
   let maxMs = 0;
   let fromMs = points[0];
@@ -149,10 +154,12 @@ export function evaluateSuccessGaps(
   }
   // The gap that has not closed yet is the one that matters most: nothing has completed since.
   const open = ref - points[points.length - 1];
+  let isOpen = false;
   if (open > maxMs) {
     maxMs = open;
     fromMs = points[points.length - 1];
     toMs = ref;
+    isOpen = true;
   }
   const maxGapHours = Math.round((maxMs / 3600000) * 10) / 10;
   return {
@@ -162,6 +169,7 @@ export function evaluateSuccessGaps(
     to: new Date(toMs).toISOString(),
     thresholdHours,
     successes: points.length,
+    open: isOpen,
   };
 }
 
