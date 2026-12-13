@@ -2852,10 +2852,21 @@ async function main() {
                 }
               }
               if (toInsert.length > 0) {
-                const { data: insertedRows, error: insErr } = await supabase
-                  .from('jobs')
-                  .insert(toInsert)
-                  .select('id, source_job_id');
+                const doInsert = () =>
+                  supabase
+                    .from('jobs')
+                    .insert(toInsert)
+                    .select('id, source_job_id');
+                let { data: insertedRows, error: insErr } = await doInsert();
+                // One retry before the row-by-row fallback, for the same reason the update path retries: a statement
+                // timeout on a batch of N rows otherwise falls straight into the fallback, where every row that also
+                // times out is counted, so one transient statement can spend N rows of a budget sized at 1 percent
+                // (50 for a 5,000-row source) and fail the shard the budget exists to protect. If the retry times
+                // out too, the fallback is doing exactly what it is for: isolating the rows that really are bad.
+                if (insErr && isStatementTimeout(insErr)) {
+                  await new Promise((r) => setTimeout(r, UPDATE_RETRY_DELAY_MS));
+                  ({ data: insertedRows, error: insErr } = await doInsert());
+                }
 
                 if (!insErr && insertedRows) {
                   stats.inserted += insertedRows.length;
