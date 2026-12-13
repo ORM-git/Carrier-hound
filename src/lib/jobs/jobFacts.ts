@@ -13,6 +13,7 @@
 import { formatJobType } from "./formatJobType";
 import { inferJobLevel } from "./jobLevel";
 import { isDuplicateWorkModelLocation, workModelDetailLabel } from "./workModel";
+import { formatJobLocation } from "@/lib/jobs/formatLocation";
 
 /** What a surface says when the source does not carry the fact. Never a blank chip. */
 export const UNKNOWN_LOCATION = "Unlisted";
@@ -100,7 +101,8 @@ export function experienceFact(job: FactSource | null | undefined): string | nul
 
 export function jobFacts(job: FactSource): JobFacts {
   const workModel = workModelDetailLabel(job);
-  const location = job.location?.trim() || UNKNOWN_LOCATION;
+  // Display boundary: the stored value is never rewritten, only shown.
+  const location = formatJobLocation(job.location) || UNKNOWN_LOCATION;
   const salary = job.salary?.trim() || UNKNOWN_SALARY;
   return {
     location,
