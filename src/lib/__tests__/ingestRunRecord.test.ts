@@ -7,20 +7,43 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
  */
 type Row = Record<string, any>;
 
-function makeSupabase(behaviour: { error?: { message: string } | null; throw?: Error } = {}) {
+function makeSupabase(
+  behaviour: { error?: { message: string } | null; throw?: Error; updateMatches?: number } = {}
+) {
   const inserted: Row[] = [];
+  const updated: Row[] = [];
   const supabase = {
     from(table: string) {
       return {
         insert(rows: Row[]) {
           if (behaviour.throw) throw behaviour.throw;
           if (table === "ingest_runs") inserted.push(...rows);
-          return Promise.resolve({ error: behaviour.error ?? null });
+          // .select('id') after an insert returns the new rows, which is how insertRunStart learns its id.
+          return {
+            select: () => Promise.resolve({ data: rows.map((_, i) => ({ id: `run-${i + 1}` })), error: behaviour.error ?? null }),
+            then: (onFulfilled: any) => Promise.resolve({ error: behaviour.error ?? null }).then(onFulfilled),
+          };
+        },
+        update(row: Row) {
+          const matches = behaviour.updateMatches ?? 1;
+          return {
+            eq(_column: string, _value: string) {
+              return {
+                select: () => {
+                  if (matches > 0 && table === "ingest_runs") updated.push(row);
+                  return Promise.resolve({
+                    data: matches > 0 ? [{ id: "run-1" }] : [],
+                    error: behaviour.error ?? null,
+                  });
+                },
+              };
+            },
+          };
         },
       };
     },
   };
-  return { supabase, inserted };
+  return { supabase, inserted, updated };
 }
 
 function summary(over: Row = {}): Row {
@@ -247,5 +270,88 @@ describe("recordIngestRun", () => {
     });
     expect(ok).toBe(false);
     expect(inserted).toHaveLength(0);
+  });
+});
+
+/**
+ * The start row (13 Dec 2026).
+ *
+ * ingest_runs was written only when a run ended, so "no run has recorded" and "no run is happening" were the same
+ * evidence. A run that was writing tens of thousands of rows stayed invisible for its whole hour. The start row closes
+ * that, and the thing it must not do is read as a completed run anywhere.
+ */
+describe("insertRunStart", () => {
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.resetModules();
+  });
+  afterEach(() => {
+    warn.mockRestore();
+  });
+
+  it("writes a running row with no finish time, marked in flight, and returns its id", async () => {
+    const mod = await import("../../../scripts/ingest");
+    mod.__setIngestRunsCapabilityForTests(true);
+    const { supabase, inserted } = makeSupabase();
+    const id = await mod.insertRunStart(supabase as any, {
+      startedAt: "2026-12-13T04:17:00.000Z",
+      isDryRun: false,
+      isShardedRun: true,
+      isScheduledRun: true,
+    });
+    expect(id).toBe("run-1");
+    expect(inserted).toHaveLength(1);
+    const row = inserted[0];
+    expect(row.status).toBe("running");
+    expect(row.finished_at).toBeNull();
+    expect(row.started_at).toBe("2026-12-13T04:17:00.000Z");
+    expect(row.per_source_counts.coverage.in_flight).toBe(true);
+  });
+
+  it("writes nothing on a dry run, so a rehearsal leaves no row that looks like a run", async () => {
+    const mod = await import("../../../scripts/ingest");
+    mod.__setIngestRunsCapabilityForTests(true);
+    const { supabase, inserted } = makeSupabase();
+    const id = await mod.insertRunStart(supabase as any, {
+      startedAt: "2026-12-13T04:17:00.000Z",
+      isDryRun: true,
+      isShardedRun: true,
+      isScheduledRun: true,
+    });
+    expect(id).toBeNull();
+    expect(inserted).toHaveLength(0);
+  });
+
+  it("records the end of the run by updating that row, not by adding a second one", async () => {
+    const mod = await import("../../../scripts/ingest");
+    mod.__setIngestRunsCapabilityForTests(true);
+    const { supabase, inserted, updated } = makeSupabase();
+    const ok = await mod.recordIngestRun(supabase as any, summary() as any, {
+      isDryRun: false,
+      isShardedRun: true,
+      isScheduledRun: true,
+      runId: "run-1",
+    });
+    expect(ok).toBe(true);
+    expect(updated).toHaveLength(1);
+    expect(updated[0].status).not.toBe("running");
+    expect(updated[0].finished_at).toBeTruthy();
+    expect(inserted).toHaveLength(0);
+  });
+
+  it("still writes a row when the start row is gone, so a run is never unrecorded", async () => {
+    const mod = await import("../../../scripts/ingest");
+    mod.__setIngestRunsCapabilityForTests(true);
+    const { supabase, inserted, updated } = makeSupabase({ updateMatches: 0 });
+    const ok = await mod.recordIngestRun(supabase as any, summary() as any, {
+      isDryRun: false,
+      isShardedRun: true,
+      isScheduledRun: true,
+      runId: "run-gone",
+    });
+    expect(ok).toBe(true);
+    expect(updated).toHaveLength(0);
+    expect(inserted).toHaveLength(1);
   });
 });

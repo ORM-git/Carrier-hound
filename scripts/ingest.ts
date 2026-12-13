@@ -1671,6 +1671,8 @@ export interface IngestRunRecordOptions {
   /** What this visit to its shard covered. Recorded in coverage so the next visit can resume, and so a cut run
    *  cannot read as a complete one. */
   shardProgress?: ShardProgress | null;
+  /** The row this run wrote when it started (insertRunStart). When present the run is recorded by updating it. */
+  runId?: string | null;
 }
 
 /** Coverage of one visit to one shard, in numbers rather than in shape. */
@@ -1727,6 +1729,62 @@ export function pickShardCursor(rows: readonly any[], shardId: number | null): S
     sliceSize: Number.isSafeInteger(size) && size > 0 ? size : null,
     from: typeof top.row?.finished_at === 'string' ? top.row.finished_at : null,
   };
+}
+
+/**
+ * The row a run writes when it STARTS.
+ *
+ * The record is written at the end, so from the table alone "no run has recorded" and "no run is happening" look
+ * identical, which is the same trap as a wired board that has never been fetched: on 13 Dec a run that was writing
+ * tens of thousands of rows was invisible in ingest_runs for its whole hour. This writes status "running" with
+ * finished_at null at the start, and the run updates that same row when it ends, so there is still one row per run.
+ *
+ * A row like this must never read as a completed run. Every reader that judges whether a run happened keys on
+ * finished_at: radarAggregate orders by finished_at with nullsFirst:false, scripts/check-source-health.ts filters
+ * finished_at >= since, and src/lib/observability/sourceHealth.ts skips status "running" outright (isInFlightRun), so
+ * an in-flight row neither completes a cycle nor fails a shard. The fire guard in .github/workflows/ingest.yml reads
+ * the GitHub Actions API for running or succeeded "Ingest Jobs" jobs, not this table, so no row here can block a fire.
+ */
+export async function insertRunStart(
+  supabase: SupabaseClient | null,
+  opts: { startedAt: string; isDryRun: boolean; isShardedRun: boolean; isScheduledRun: boolean }
+): Promise<string | null> {
+  if (!hasIngestRunsTable || !supabase || opts.isDryRun) return null;
+  try {
+    const effectiveCycleId = CYCLE_ID || (opts.isShardedRun ? `cycle-${opts.startedAt}` : `standalone-${opts.startedAt}`);
+    const coverage = {
+      ...buildRunCoverage({
+        cycleId: effectiveCycleId,
+        shardId: SHARD_INDEX,
+        totalShards: TOTAL_SHARDS,
+        isScheduledRun: opts.isScheduledRun,
+        coveredShards: COVERED_SHARDS,
+        shardStartedAt: opts.startedAt,
+      }),
+      in_flight: true,
+    };
+    const row: Record<string, any> = {
+      started_at: opts.startedAt,
+      finished_at: null,
+      status: 'running',
+      companies_processed: 0,
+      total_active: 0,
+      total_verified: 0,
+      per_source_counts: { coverage },
+    };
+    if (hasCoverageColumn) row.coverage = coverage;
+    const { data, error } = await supabase.from('ingest_runs').insert([row]).select('id');
+    if (error) {
+      console.warn(`   \u26a0\ufe0f ingest_runs start row NOT written: ${error.message}`);
+      return null;
+    }
+    const id = Array.isArray(data) && data[0] && data[0].id ? String(data[0].id) : null;
+    if (id) console.log(`[Run Record] start row ${id} written (status running): an in-flight run is visible in ingest_runs.`);
+    return id;
+  } catch (err: any) {
+    console.warn(`   \u26a0\ufe0f ingest_runs start row NOT written: ${err?.message || err}`);
+    return null;
+  }
 }
 
 /**
@@ -1793,6 +1851,17 @@ export async function recordIngestRun(
     }
     if (hasCoverageColumn) {
       runRecord.coverage = coverageWithProgress;
+    }
+    if (opts.runId) {
+      const { data: updated, error: updateError } = await supabase
+        .from('ingest_runs')
+        .update(runRecord)
+        .eq('id', opts.runId)
+        .select('id');
+      if (!updateError && Array.isArray(updated) && updated.length > 0) return true;
+      console.warn(
+        `   \u26a0\ufe0f ingest_runs start row ${opts.runId} could not be updated (${updateError?.message || 'no row matched'}); writing a new row instead.`
+      );
     }
     const { error } = await supabase.from('ingest_runs').insert([runRecord]);
     if (error) {
@@ -1982,6 +2051,14 @@ async function main() {
     console.log(`\n🎉 Cleanup complete.`);
     return;
   }
+
+  // Before any source is fetched: the row that says this run is happening. Fail-open, like every other record here.
+  const runRowId = await insertRunStart(supabase, {
+    startedAt: new Date(startTime).toISOString(),
+    isDryRun,
+    isShardedRun,
+    isScheduledRun,
+  });
 
   let sources = loadSourcesConfig();
   if (sourceFilter) {
@@ -2204,6 +2281,7 @@ async function main() {
       boardRecordsOut,
       selfHealOn: SELF_HEAL_ON,
       forcedStatus: 'failed',
+      runId: runRowId,
     });
   };
 
@@ -2857,6 +2935,7 @@ async function main() {
     boardRecordsOut,
     selfHealOn: SELF_HEAL_ON,
     shardProgress,
+    runId: runRowId,
   });
 
   // Hand new / ineligible-logo companies to the shared logo repair loop (fail-open until the

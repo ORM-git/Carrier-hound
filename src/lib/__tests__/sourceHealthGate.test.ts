@@ -191,3 +191,36 @@ describe("the 12 December shape, from ingest_runs rows to the exit code", () => 
     expect(d.exitCode).toBe(1);
   });
 });
+
+/**
+ * A window holding only runs still in flight (13 Dec 2026).
+ *
+ * Since a run writes its ingest_runs row when it starts, the health cron can sample a window whose only rows are
+ * status "running" with finished_at null. That is not evidence of a problem and it is not evidence of health: the run
+ * is happening and freshness has not been judged. The exit code stays the unavailable one, and the line must say so,
+ * because "Source health is healthy" printed by a gate that judged nothing is the worst of the three outcomes.
+ */
+describe("a window of only in-flight runs", () => {
+  it("says the run is in flight and freshness was not judged, and never prints the healthy line", () => {
+    const d = decideSourceHealthGate({
+      health: {
+        status: "in_progress",
+        reason: "No completed ingest run in the window; the newest run is still in flight.",
+      },
+      freshness: freshness({ status: "insufficient_evidence" }),
+      expectedSourceCount: 3,
+    });
+    expect(d.exitCode).toBe(2);
+    expect(d.message).toBeUndefined();
+    expect(String(d.error)).toContain("in flight");
+    expect(String(d.error)).toContain("freshness has not been judged");
+    expect(String(d.notice)).toContain("in progress");
+    expect(d.alert?.kind).toBe("unavailable");
+  });
+
+  it("keeps the healthy line for a window that actually judged both questions", () => {
+    const d = decideSourceHealthGate({ health: health(), freshness: freshness({ status: "healthy" }), expectedSourceCount: 3 });
+    expect(d.exitCode).toBe(0);
+    expect(String(d.message)).toContain("Source health is healthy");
+  });
+});
