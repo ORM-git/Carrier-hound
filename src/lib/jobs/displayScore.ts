@@ -2,7 +2,7 @@ import { hasOnboardingAnswers, hasResumeSignals, scoreJobRecommendation, type On
 import { normalizeUserCountries } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
-import { remapMatchScore } from "@/lib/matcher/scoring";
+import { remapMatchScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { normalizeSkillList } from "./skillKey";
 import { savedFeedConstraintsEnforcedFor } from "@/lib/preferences/feedConstraints";
 
@@ -100,5 +100,24 @@ export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | nu
   return {
     role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct(b.locationScore, BREAKDOWN_MAX.location), level: pct(b.experienceScore, BREAKDOWN_MAX.level),
     jobType: pct(b.jobTypeScore, BREAKDOWN_MAX.jobType), recency: pct(b.recencyScore, BREAKDOWN_MAX.recency),
+  };
+}
+
+/**
+ * The one place a response stamps a row's score, its parts and their revision.
+ *
+ * The property this makes structural: one instant per response. The static guard (#1977) checks that scoring calls
+ * receive their instant as an argument, which cannot see an instant read outside a scoring call - a route computing
+ * `Date.now()` twice still passes it. So the stamping lives here, where the instant is an argument and there is no
+ * clock in scope to read a second time. A route that computes any of the three inline has left the seam.
+ *
+ * `instant` is the response's reference instant: the same value a route passes to the query windows it builds, so the
+ * rows it returns and the numbers it stamps them with describe the same moment.
+ */
+export function stampRow(row: any, answers: OnboardingAnswers | null, includePaidInputs: boolean, instant: number) {
+  return {
+    scoreRevision: scoreInputRevision(row, includePaidInputs, instant),
+    matchScore: sharedDisplayScore(row, answers, includePaidInputs, instant),
+    matchBreakdown: sharedDisplayBreakdown(row, answers, includePaidInputs, instant),
   };
 }

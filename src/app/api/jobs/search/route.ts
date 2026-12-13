@@ -3,7 +3,7 @@ import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
 import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/idFirstPage";
-import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, stampRow } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { applyRequiredYears, EXCLUDED_SKILLS_RPC, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
@@ -343,6 +343,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         ? (formatSalaryUnlessUnknown(jobRow.salary_min, jobRow.salary_max, jobRow.currency, jobRow.salary_period, { displayCurrency: preferredCurrency }) || jobRow.salary_text || null)
         : originalSalary;
 
+      // One stamp per row, from the response's single instant - see stampRow for why this is not computed inline.
+      const stamp = stampRow(jobRow, displayAnswers, isPro, scoredAt);
+
       // Stored top_keywords are derived from the locked description: non-Pro gets title-only keywords.
       const singleTopKeywords = isPro && Array.isArray(jobRow.top_keywords) && jobRow.top_keywords.length > 0
         ? jobRow.top_keywords.slice(0, 8)
@@ -403,11 +406,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         description: isInactive || !isPro ? "" : (jobRow.description || ""),
         // The card's experience chip: one derivation, from the full text the server just read.
         experience: experienceFact(jobRow),
-        scoreRevision: scoreInputRevision(jobRow, isPro, scoredAt),
+        scoreRevision: stamp.scoreRevision,
         // Numeric score is paid-only (owner, 24 Nov): never sent to guest/Free.
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
-        matchScore: (isPro || userId) ? sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) : null,
-        matchBreakdown: (isPro || userId) ? sharedDisplayBreakdown(jobRow, displayAnswers, isPro, scoredAt) : null,
+        matchScore: (isPro || userId) ? stamp.matchScore : null,
+        matchBreakdown: (isPro || userId) ? stamp.matchBreakdown : null,
         skills: isPro ? (jobRow.skills || []) : [],
         postedAt: jobRow.posted_at || jobRow.created_at,
         firstSeenAt: jobRow.first_seen_at ?? null,
