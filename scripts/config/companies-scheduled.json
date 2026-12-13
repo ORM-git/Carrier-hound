@@ -144359,5 +144359,33 @@
     "type": "htmllist",
     "target": "xbattery.energy/careers",
     "enabled": true
+  },
+  {
+    "id": "htmllist-clayworks-space",
+    "name": "ClayWorks",
+    "type": "htmllist",
+    "target": "clayworks.space/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-counton-ai",
+    "name": "CountAI",
+    "type": "htmllist",
+    "target": "counton.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-t9l-com",
+    "name": "Technology 9 Labs",
+    "type": "htmllist",
+    "target": "t9l.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-xiotz-com",
+    "name": "xIoTz Private Limited",
+    "type": "htmllist",
+    "target": "xiotz.com/careers",
+    "enabled": true
   }
 ]
