@@ -3041,7 +3041,7 @@ function JobsPageInner() {
                         </div>
                       ))}
                     </div>
-                  ) : showsDegradedFeedState(activeTab, isDegraded) && displayedJobs.length === 0 ? (
+                  ) : showsDegradedFeedState(activeTab, isDegraded) ? (
                     /* Degraded / HTTP 503 error state */
                     <div data-testid="search-degraded-state" className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-6 sm:p-14 text-center space-y-3 shadow-none">
                       <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
