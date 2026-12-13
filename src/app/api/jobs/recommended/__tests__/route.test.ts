@@ -582,6 +582,66 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 15000);
 
+    it("a degraded fallback page carries no score: those rows were never ranked against this reader", async () => {
+      // Measured live, 13 Dec, on the deployed build: the first feed request of a session took 5,580 ms, answered
+      // degraded "pool-timeout", and every one of its 25 rows read exactly 50% - while the same URL seconds later
+      // answered 91.63 / 91.61 / 88.91. Those rows are ranked with null answers on purpose (rankPool: the fallback
+      // pool was never selected with the reader's role or country in it, so it "ships unscored"), and then the
+      // display path scored them anyway. Against this reader every one scored a raw 0, which remapMatchScore floors
+      // to 50. A page of 50s is a lie that looks like an answer, and it is the first screen a new session sees.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let jobsQueries = 0;
+      const hangFirst = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try {
+                      Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                    } catch (e) {
+                      rej2(e);
+                    }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hangFirst(r) : r;
+            };
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) => {
+          const builder = db.from(table);
+          if ((table === "jobs" || table === "jobs_public") && jobsQueries++ === 0) return hangFirst(builder);
+          return builder;
+        },
+      };
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        const body = await res.json();
+        expect(body.jobs.length).toBeGreaterThan(0);
+        // The defect, named: no row on a degraded page may carry a number, and none may carry the floor.
+        expect(body.jobs.filter((j: any) => j.matchScore === 50)).toEqual([]);
+        expect(body.jobs.filter((j: any) => typeof j.matchScore === "number")).toEqual([]);
+        expect(body.jobs.every((j: any) => j.matchScore === null)).toBe(true);
+      } finally {
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+        delete (globalThis as any).__mockSupabaseClient;
+      }
+    }, 15000);
+
     it("the degraded fallback asks the user's question: the saved role, the saved country and the relevance term all survive a timeout", async () => {
       // Live, 13 Dec: level=entry with a saved "Senior Software Developer" answered `degraded: "pool-timeout"` with
       // zero senior titles on every page. The strict pool timed out, and the fallback rebuilt the pool from

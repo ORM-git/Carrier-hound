@@ -1544,6 +1544,18 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       }
     }
 
+    // A degraded fallback page carries no score. `rankPool` above ranks those rows with null answers on purpose -
+    // the pool was never selected with this reader's role or country in it - and its comment says they "ship
+    // unscored". The display path did not honour that: it scored them against the reader anyway, every row scored a
+    // raw 0, and remapMatchScore floors a raw 0 to 50. So a whole degraded page read "50% match" on rows that
+    // matched nothing, which is worse than showing no number because it looks like an answer. Measured live 13 Dec
+    // (first feed request of a session, strict pool over budget): 25 rows, every score exactly 50, then the same
+    // URL seconds later with real scores. Unscored is honest; 50 percent was the lie.
+    const displayScoreFor = (row: any): number | null =>
+      relaxedFallbackPool
+        ? null
+        : sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt);
+
     // Format response according to entitlement (Masked for Free, Unmasked for Pro)
     const formattedJobs = paginatedJobs.map((row: any) => {
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
@@ -1583,7 +1595,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           companyLogoUrl: row.companies?.logo_url || null,
           logoUrl: row.logo_url || row.companies?.logo_url || null,
           logo_url: row.logo_url || row.companies?.logo_url || null,
-          matchScore: sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
+          matchScore: displayScoreFor(row),
           scoreRevision: scoreInputRevision(row, true, scoredAt),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
         }, lockOn, true);
@@ -1617,7 +1629,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         logo_url: null,
         // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
         // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
-        matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt) : null,
+        matchScore: (isPro || isSignedIn) ? displayScoreFor(row) : null,
         scoreRevision: scoreInputRevision(row, false, scoredAt),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
       }, lockOn, false);
