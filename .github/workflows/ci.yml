@@ -209,10 +209,11 @@ jobs:
     name: Script Test Suites (shard ${{ matrix.shard }}/6, static export)
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # Four of the six shards run a suite that reads the static export the build job uploads, and they keep needs: build
-    # and the download step on purpose: without the artifact the download fails with "Artifact not found for name:
-    # static-export". Shard 2 runs test-internal-route-audit.ts, shard 3 test-url-state-assertions.ts (fails without
-    # out/, measured), shard 4 test-prompt5-base.cjs, shard 5 test-zoom-reflow.ts. Only 1 and 6 are free of it.
+    # Two of the six shards run a suite that reads the static export the build job uploads: shard 3 runs
+    # test-url-state-assertions.ts and shard 5 runs test-zoom-reflow.ts, and both load built pages in a browser to
+    # assert URL state and zoom at 400%. A fixture would make them pass while covering nothing that ships, so they
+    # stay slow on purpose. They keep needs: build and the download step: without the artifact the download fails
+    # with "Artifact not found for name: static-export".
     needs: build
 
     strategy:
@@ -220,7 +221,7 @@ jobs:
       # hide whether the other five were green.
       fail-fast: false
       matrix:
-        shard: [2, 3, 4, 5]
+        shard: [3, 5]
 
     steps:
       - name: Checkout Code
@@ -260,16 +261,17 @@ jobs:
     name: Script Test Suites (shard ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # These five shards read no file the build produces, so they do not wait for it: that wait was most of the
-    # difference between 6m38s and about 4m52s. They still gate the aggregate job, so a red shard here fails CI
-    # exactly as it did before - the split changes when they start, not whether their result counts.
+    # These four shards read no file the build produces, measured rather than assumed: test-internal-route-audit.ts
+    # (shard 2) builds its own fixture in a temp dir, and test-prompt5-base.cjs (shard 4) reads OUT_DIR only behind
+    # existsSync guards - both pass in a tree with no out/. They still gate the aggregate job, so a red shard here
+    # fails CI exactly as it did before: the split changes when they start, not whether their result counts.
 
     strategy:
       # Report every shard's result even when one fails: a red shard should not
       # hide whether the other five were green.
       fail-fast: false
       matrix:
-        shard: [1, 6]
+        shard: [1, 2, 4, 6]
 
     steps:
       - name: Checkout Code
