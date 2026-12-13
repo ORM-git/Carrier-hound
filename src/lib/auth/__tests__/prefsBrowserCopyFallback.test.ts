@@ -40,6 +40,8 @@ const prefs = (over: Record<string, unknown> = {}) => ({
 /** A supabase client whose every read answers the same way: the row (or none), and whether a tombstone exists. */
 function client({ row = null as any, cleared = false, failWide = false } = {}) {
   const calls: string[] = [];
+  /** Every write the code under test attempts. The fallback must never make the cache a source. */
+  const writes: string[] = [];
   const builder = (kind: "row" | "tombstone") => {
     const b: any = {
       select: () => b,
@@ -56,11 +58,26 @@ function client({ row = null as any, cleared = false, failWide = false } = {}) {
     };
     return b;
   };
+  const recordWrite = (name: string) => {
+    writes.push(name);
+    const chain: any = {
+      select: () => chain,
+      single: async () => ({ data: null, error: null }),
+      maybeSingle: async () => ({ data: null, error: null }),
+      then: (resolve: any) => Promise.resolve({ data: null, error: null }).then(resolve),
+    };
+    return chain;
+  };
   return {
     calls,
+    writes,
     from: () => ({
       ...builder("row"),
       select: (cols: string) => (cols === "deleted_at" ? builder("tombstone") : builder("row")),
+      insert: () => recordWrite("insert"),
+      upsert: () => recordWrite("upsert"),
+      update: () => recordWrite("update"),
+      delete: () => recordWrite("delete"),
     }),
   } as any;
 }
@@ -86,6 +103,15 @@ describe("a reader whose preferences exist only in the browser", () => {
     expect(result.locations).toEqual(["India"]);
     expect(result.countryCode).toBe("IN");
     expect(result.onboardingCompleted).toBe(true);
+  });
+
+  it("performs no write: the copy can never become a source", async () => {
+    writeCopy(USER, prefs());
+    const supabase = client({ row: null });
+
+    await getUserPreferences(USER, supabase);
+
+    expect(supabase.writes).toEqual([]);
   });
 
   it("never gets another account's copy, even with a row missing", async () => {
