@@ -72,6 +72,9 @@ function SettingsPageInner() {
   // The loaded row: a save spreads it so fields this form does not edit (country, eligibility,
   // saved feed constraints) are never erased.
   const [loadedPrefs, setLoadedPrefs] = useState<UserPreferences | null>(null);
+  // Whether the saved preferences have actually been read. Until they have, the form is showing defaults it would save
+  // over the user's real values, so a save is refused rather than quietly dropped (see handleSavePreferences).
+  const [prefsRead, setPrefsRead] = useState<"loading" | "ready" | "error">("loading");
   const [experienceLevel, setExperienceLevel] = useState<UserPreferences["experienceLevel"]>("");
   const [remotePreference, setRemotePreference] = useState<UserPreferences["remotePreference"]>("any");
   const [locations, setLocations] = useState<string[]>([]);
@@ -124,15 +127,10 @@ function SettingsPageInner() {
     }
   };
 
-  useEffect(() => {
-    getAuthUser().then((u) => {
-      if (!u) {
-        router.replace("/login?returnTo=/settings");
-        return;
-      }
-      setUser(u);
-
-      getUserPreferences(u.id).then((p) => {
+  const loadPreferences = React.useCallback((userId: string) => {
+    setPrefsRead("loading");
+    return getUserPreferences(userId)
+      .then((p) => {
         setLoadedPrefs(p);
         setRoles(p.roles || []);
         setExperienceLevel(p.experienceLevel || "");
@@ -144,7 +142,24 @@ function SettingsPageInner() {
         // An explicit choice wins; otherwise the form starts in the currency of the saved country.
         setSalaryCurrency(p.salaryCurrency || defaultSalaryCurrency(p.country, p.countryCode));
         setDailyDigestOptIn(p.dailyDigestOptIn ?? false);
+        setPrefsRead("ready");
+      })
+      .catch(() => {
+        // Nothing to fall back to: the form is showing defaults, and saving them would overwrite what the user saved
+        // last time. The form says so and offers a retry instead of accepting input it cannot merge.
+        setPrefsRead("error");
       });
+  }, []);
+
+  useEffect(() => {
+    getAuthUser().then((u) => {
+      if (!u) {
+        router.replace("/login?returnTo=/settings");
+        return;
+      }
+      setUser(u);
+
+      loadPreferences(u.id);
 
       loadSubscription();
 
@@ -168,11 +183,22 @@ function SettingsPageInner() {
 
       setLoading(false);
     });
-  }, [router, loadSubscription]);
+  }, [router, loadSubscription, loadPreferences]);
 
   const handleSavePreferences = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingPrefs) return;
+    // The gate below returns early when workAuth is still empty, and workAuth is empty exactly while the saved
+    // preferences are still being read. A save in that window used to do nothing at all: no request, no toast, no
+    // error, and the user believed it worked. Refuse it out loud instead, before any other check can return silently.
+    if (prefsRead !== "ready") {
+      toast.error(
+        prefsRead === "error"
+          ? "Your saved preferences could not be loaded, so nothing was saved. Use Retry above, then save again."
+          : "Your saved preferences are still loading. Try saving again in a moment."
+      );
+      return;
+    }
     // Same rule as onboarding: one of {1}, {2}, {3}, {2,3}. Never filled in for the user.
     if (!isWorkAuthComplete(workAuth)) {
       setWorkAuthError("Choose your work authorization before saving.");
@@ -438,6 +464,33 @@ function SettingsPageInner() {
               Target Job Preferences
             </h2>
 
+            {prefsRead === "error" && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-900"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span className="flex-1">
+                  We could not load your saved preferences, so saving is paused. Your saved values are still there; retry
+                  the read before changing anything.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => user && loadPreferences(user.id)}
+                  className="px-3 py-1.5 rounded-full bg-amber-900 text-white text-xs font-bold"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+
+            {prefsRead === "loading" && (
+              <p role="status" className="text-[13px] text-[#414D73]">
+                Loading your saved preferences. Saving stays disabled until they arrive, so nothing you had saved before
+                gets overwritten.
+              </p>
+            )}
+
             <div className="space-y-3">
               <label className="block text-[13px] font-bold text-[#414D73]">
                 Target Roles
@@ -581,11 +634,13 @@ function SettingsPageInner() {
             <div className="pt-2">
               <button
                 type="submit"
-                disabled={savingPrefs}
+                disabled={savingPrefs || prefsRead !== "ready"}
                 className="inline-flex items-center gap-1.5 h-[50px] px-6 rounded-full bg-[#D8FF49] hover:bg-[#C9F238] text-[#0B1437] font-bold text-sm transition cursor-pointer disabled:opacity-60"
               >
                 <Save className="w-4 h-4" />
-                <span>{savingPrefs ? "Saving..." : "Save Preferences"}</span>
+                <span>
+                  {savingPrefs ? "Saving..." : prefsRead === "loading" ? "Loading preferences..." : "Save Preferences"}
+                </span>
               </button>
             </div>
           </form>

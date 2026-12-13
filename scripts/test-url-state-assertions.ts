@@ -236,6 +236,16 @@ export function serializeJobUrlParams(state: Partial<ParsedJobUrlState>): string
  * document that is being replaced is not a false predicate), but when the predicate never becomes true it throws an
  * AssertionError carrying the step label, so a real regression still fails and a slow box just waits.
  */
+// The errors that mean "the page navigated under the waiter", and nothing else. Kept as one list so the retry rule and
+// its negative control agree: anything outside it is a real failure and is reported at the step that hit it.
+const DOCUMENT_REPLACEMENT =
+  /Execution context was destroyed|Cannot find context|Navigating frame was detached|Node with given id does not belong to the document/i;
+
+function isDocumentReplacement(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return DOCUMENT_REPLACEMENT.test(msg);
+}
+
 async function expectCondition(page: any, predicate: () => boolean, label: string, timeoutMs = 20_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let lastError = "";
@@ -255,8 +265,18 @@ async function expectCondition(page: any, predicate: () => boolean, label: strin
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       lastError = msg;
-      // Document replaced under the injected function: keep waiting on the new one. Anything else is the predicate
-      // still being false, and the deadline check above decides when that becomes a failure.
+      // Only a document replaced under the injected function is a retry: the reload and history steps are expected to
+      // destroy the old context, so the wait has to move to the new one. Every other error used to be retried until the
+      // deadline as well, which is how a thrown error inside the page spent whole CI runs reading as "the selector never
+      // appeared" - a 43s timeout instead of the error that actually happened. Fail on those immediately.
+      if (!isDocumentReplacement(err)) {
+        throw new assert.AssertionError({
+          message: `${label} (failed after ${timeoutMs - remaining}ms; error: ${msg})`,
+          actual: false,
+          expected: true,
+          operator: "==",
+        });
+      }
       await new Promise((r) => setTimeout(r, 100));
     }
   }
@@ -286,6 +306,37 @@ async function runSuite() {
     }
     assert.strictEqual(waiterThrew, true, "expectCondition must throw when the condition never becomes true");
     console.log("  -> [NEGATIVE CONTROL] expectCondition throws when the condition never becomes true.");
+
+    // The other half of the rule, which the 43s timeout on #2035's run showed was missing: a document replaced under
+    // the waiter is retried, because the reload and history steps are supposed to destroy the old context, while any
+    // other error fails at once instead of being retried until the deadline hides it.
+    let calls = 0;
+    const replacingPage = {
+      waitForFunction: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("Execution context was destroyed, most likely because of a navigation.");
+        return true;
+      },
+    };
+    await expectCondition(replacingPage, () => true, "negative control: document replacement is retried", 2_000);
+    assert.strictEqual(calls, 2, "expectCondition retries a document replacement instead of failing the step");
+
+    let realErrorCalls = 0;
+    const brokenPage = {
+      waitForFunction: async () => {
+        realErrorCalls += 1;
+        throw new TypeError("Cannot read properties of undefined (reading 'id')");
+      },
+    };
+    let realErrorThrew = false;
+    try {
+      await expectCondition(brokenPage, () => true, "negative control: a real page error fails the step", 5_000);
+    } catch (err) {
+      realErrorThrew = err instanceof assert.AssertionError && String((err as Error).message).includes("reading 'id'");
+    }
+    assert.strictEqual(realErrorThrew, true, "expectCondition fails at once on a real page error, naming it");
+    assert.strictEqual(realErrorCalls, 1, "expectCondition must not retry a real page error");
+    console.log("  -> [NEGATIVE CONTROL] a real page error fails at once and names itself; only a document replacement is retried.");
     assert.strictEqual(
       parseJobUrlParams("?tab=saved").activeTab,
       "recommended",
@@ -475,13 +526,28 @@ async function runSuite() {
     // Step E: Real Browser Page Reload
     await waitForUrlQuiet(page);
     await page.reload({ waitUntil: "domcontentloaded" });
+    // The billing answer re-runs the URL-init effect on [isPro] (see detailReloadProRace.test.tsx): a cold load reads
+    // the detail locked, then reads it again as Pro, and the second answer can still be in flight when the detail first
+    // paints. Settle the URL before asserting, so the assertion is made on the answer that will stay rather than
+    // mid-transition.
+    await waitForUrlQuiet(page);
     await expectCondition(
       page,
       () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null,
       "Page reload preserved id param and the detail view",
       20_000
     );
-    await page.waitForSelector('[aria-label="Back to jobs list"]', { timeout: 30000 });
+    // The 30s waitForSelector that used to sit here could not fail for the reason the trace showed: the detail paints and
+    // is then dropped when the billing answer lands, so the element exists at the moment it is asked for. Wait out the
+    // settle window and assert the detail is STILL there - a reload that bounces the reader back to the list is the
+    // defect, and it should fail here with this label instead of timing out as a flake.
+    await new Promise((r) => setTimeout(r, 2000));
+    await expectCondition(
+      page,
+      () => location.href.includes("id=") && document.querySelector('[aria-label="Back to jobs list"]') !== null,
+      "Page reload kept the detail view after the billing answer settled",
+      20_000
+    );
     console.log("  -> [PASS-LOCAL] Page reload preserved selected job detail view.");
 
     // Test 6: [SIMULATION] Browser Auth Token & Stale Async Lifecycle Simulation (simulated token update, does not mount modals)

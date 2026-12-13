@@ -86,6 +86,20 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
     return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
   }
 
+  // A window that holds only runs still in flight (status "running", finished_at null) is not "no data" and it is
+  // certainly not healthy: the run is happening and the freshness question has not been judged yet. It goes ahead of the
+  // freshness verdict because with no completed run there is nothing for freshness to be measured from, and a stale
+  // per-source record is the one case that still outranks it, which is why the guard is here.
+  if (health.status === "in_progress" && freshness.staleSources.length === 0) {
+    const reason = String(health.reason || "a run is still in flight");
+    return {
+      exitCode: 2,
+      notice: `source-health in progress: ${reason}`,
+      error: `[SOURCE-HEALTH-UNAVAILABLE] ${reason}; per-source freshness has not been judged yet.`,
+      alert: { kind: "unavailable", summary: `${reason}; per-source freshness has not been judged yet` },
+    };
+  }
+
   if (freshness.status === "degraded") {
     const summary = `per-source freshness degraded - ${freshnessParts(freshness)}`;
     return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };

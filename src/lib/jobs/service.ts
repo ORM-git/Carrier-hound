@@ -1,4 +1,5 @@
 import { trackFeedImpression } from "@/lib/analytics/userEvents";
+import { locationOrClause, resolveLocationFilter } from "@/lib/jobs/locationFilter";
 import type { WorkAuthRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import type { SupplementalJobFieldsWire } from "@/lib/jobs/supplementalJobFieldsWire";
 import { classifyApplyDestination, type ApplyDestination } from "./applyDestination";
@@ -1112,11 +1113,15 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     }
 
     if (location && location.trim() && location.toLowerCase() !== "all") {
-      const loc = location.trim().replace(/[%_(),\"'`;\\$*]/g, " ").trim();
-      if (loc.toLowerCase() === "remote") {
+      // Same rule as the search route: resolve to the city's spellings and OR them. This path used to strip the comma
+      // to a space without collapsing whitespace, so "Bengaluru, Karnataka" became "%bengaluru  karnataka%".
+      const resolved = resolveLocationFilter(location);
+      if (resolved.kind === "remote") {
         query = query.or("remote.eq.true,location.ilike.%remote%");
-      } else if (loc) {
-        query = query.ilike("location", "%" + loc + "%");
+      } else {
+        const clause = locationOrClause(resolved.patterns);
+        if (clause) query = query.or(clause);
+        else if (resolved.patterns.length === 1) query = query.ilike("location", "%" + resolved.patterns[0] + "%");
       }
     }
 

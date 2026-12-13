@@ -1316,6 +1316,10 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   }
   if (
     combined.includes('product manager') ||
+    // 13 Dec: 'product owner' was reaching 'other' here while categoryTitleFallback, occupationClassifier and
+    // jobFunctionFilter all filed it under product. The program/project split moved the delivery terms out of this
+    // rule; the product owner stayed behind with no rule to claim it.
+    combined.includes('product owner') ||
     combined.includes('product management') ||
     combined.includes('head of product')
   ) {
