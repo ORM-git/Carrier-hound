@@ -4,9 +4,17 @@ The code for this ships inert. `src/lib/admin/jobModeration.ts` probes for `jobs
 `/api/admin/jobs/moderation` answers `available: false` with the reason "the job moderation migration has not been
 applied" until the statements below are run. Nothing here has been run against production.
 
-Hiding has to drop a job out of **every** surface that shows it - the feed, search, the radar drawer, the detail read and
-the sitemap - and those all read the `jobs_public` view. That is why the read side is one predicate on the view rather
-than a filter in each route: two filters drift, one predicate cannot.
+Hiding has to drop a job out of **every** surface that shows it. Measuring the reads showed that in the production
+configuration they do not go through `jobs_public` at all: the service key is present, so the feed, search, the radar
+drawer, the Pro detail read, the ticker and top 10 query `jobs` directly. `jobs_public` is the fallback for a keyless
+deployment.
+
+So there are two read-side pieces, and both are needed:
+
+1. `src/lib/jobs/visibility.ts` - a cached probe for `jobs.hidden` and one `applyHiddenFilter`, wired into every `jobs`
+   read (search including both RPC shapes, recommended, the radar drawer, the Pro detail read and its bulk unlock, the
+   ticker). With no column it adds nothing and the query is byte-identical, so this ships before the DDL safely.
+2. The `jobs_public` predicate in statement 6 below, which covers the keyless path.
 
 ## Statements for the owner, in order, one at a time
 
@@ -51,7 +59,8 @@ it also cannot run inside a transaction block, so run it on its own.
 
 ### 6. Take hidden jobs out of the public view
 
-This is the statement that actually hides anything. It is the view's current definition (read from `pg_get_viewdef` at
+This is the statement that covers the keyless deployment. The production reads are covered by the code in
+`src/lib/jobs/visibility.ts`; this one keeps the fallback path honest too. It is the view's current definition (read from `pg_get_viewdef` at
 11:45 IST on 13 Dec) with one predicate added. Grants survive `create or replace view` because the column list and types
 are unchanged.
 
