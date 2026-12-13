@@ -23,6 +23,7 @@ export type SourceType =
   | 'successfactors'
   | 'jsonld'
   | 'htmllist'
+  | 'careerspage'
   | 'kula'
   | 'comeet'
   | 'paylocity'
