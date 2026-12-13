@@ -144289,5 +144289,40 @@
     "type": "htmllist",
     "target": "seezo.io/jobs",
     "enabled": true
+  },
+  {
+    "id": "htmllist-sporthood-in",
+    "name": "Sporthood",
+    "type": "htmllist",
+    "target": "sporthood.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-taoautomation-com",
+    "name": "TAO Automation",
+    "type": "htmllist",
+    "target": "taoautomation.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-cogniphi-com",
+    "name": "Cogniphi Technologies",
+    "type": "htmllist",
+    "target": "cogniphi.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-enliteresearch-com",
+    "name": "Enlite Research",
+    "type": "htmllist",
+    "target": "enliteresearch.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-starair-in",
+    "name": "Star Air",
+    "type": "htmllist",
+    "target": "starair.in/careers",
+    "enabled": true
   }
 ]
