@@ -897,6 +897,40 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       return () => { delete (globalThis as any).__mockSupabaseClient; };
     };
 
+    it("a degraded answer on a later page still serves that page, never an empty page that claims the end", async () => {
+      // Measured live 13 Dec (issue #2148): `page=2&pageSize=50` answered 200 with `x-cm-degraded: pool-timeout-fallback`,
+      // zero rows and `hasNextPage: false` while thousands of rows sat behind it. The fallbacks fetch one page from the
+      // start (`.limit(pageSize)`, or `from`/`to` left undefined) and the page assembly then slices `from..to + 1` out
+      // of that, so every degraded request past the first page sliced an empty range. A degraded answer must never
+      // assert an end: it carries its reason and whatever rows it has.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(3);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=2&pageSize=5", "tok-user-no-answers"));
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.degraded).toBe("pool-timeout-fallback");
+        // The reader asked for a window and is served it.
+        expect(body.jobs.length).toBeGreaterThan(0);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("a page past the end of the corpus says so, without a degraded reason dressing a failure up as an end", async () => {
+      // The other half of #2148, and the reason the first case cannot stand alone: zero rows and `hasNextPage: false`
+      // is the honest answer when the corpus really ended, and the dishonest one when a query failed. The difference
+      // is whether the answer says it degraded. This is the honest side; the case above is the failing side.
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=8&pageSize=50", "tok-user-no-answers"));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.jobs.length).toBe(0);
+      expect(body.hasNextPage).toBe(false);
+      expect(body.degraded).toBeFalsy();
+      expect(res.headers.get("x-cm-degraded")).toBeNull();
+    }, 25000);
+
     it("pool, plain pool and windowed pool all time out: the cheap recent read serves cards, not an empty page", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const restore = await hangFirstJobsQueries(3);

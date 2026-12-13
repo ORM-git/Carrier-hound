@@ -868,6 +868,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const to = from + pageSize - 1;
 
     let paginatedJobs: any[] = [];
+    // Set when a degraded fallback fetched the requested window itself (`range(from, to + 1)`), so the page
+    // assembly below takes that window as-is instead of slicing `from..to + 1` out of it a second time.
+    let poolWindowServed = false;
     let totalCount = 0;
 
     // Row 73 shared ranked-list cache (#978 contract), behind SHARED_RANKING_CACHE_ENABLED (default off). Also needs
@@ -985,7 +988,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       let query = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) query = query.eq("is_active", true);
       if (withCategory && cheapCategoryValues.length > 0) query = query.in("category", cheapCategoryValues);
-      return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize);
+      // The window the reader asked for, plus one probe row. This used to be `.limit(pageSize)` from the start of
+      // the table, and the page assembly then sliced `from..to + 1` out of those rows: every degraded request past
+      // the first page sliced an empty range and answered 200 with no jobs and `hasNextPage: false` while the
+      // corpus sat behind it (issue #2148, measured live 13 Dec).
+      return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
     };
     let fallbackWindowDays: number | null = null;
     const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
@@ -1105,6 +1112,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         if (cheap.length > 0 && cheapOutcome.kind === "ok") {
           poolOutcome = cheapOutcome;
           degradedReason = "pool-timeout-fallback";
+          poolWindowServed = true;
           log.warn("Served the cheap recent read after the pool budget expired", { reason: degradedReason, rows: cheap.length });
         } else {
           // The cheap read found nothing, so this is a real failure: a non-2xx answer, so the page shows a retry
@@ -1519,7 +1527,15 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       paginatedJobs = ordered.slice(from, to + 1);
     } else {
       // A cursor page is tail rows only: from/to describe a page number this request does not have.
-      paginatedJobs = tailPageByCursor ? [] : dbPaging ? dbPageRows : cachedIds ? cappedJobs : displayOrdered(cappedJobs).slice(from, to + 1);
+      paginatedJobs = tailPageByCursor
+        ? []
+        : dbPaging
+          ? dbPageRows
+          : cachedIds
+            ? cappedJobs
+            : poolWindowServed
+              ? displayOrdered(cappedJobs).slice(0, pageSize)
+              : displayOrdered(cappedJobs).slice(from, to + 1);
       if (tailActive) {
         // Owner, 11 Dec review: tail rows already came from a query that selected their columns. Hydrating them
         // stripped them to the narrow detail set ("Untitled Position" over "Verified Employer"), and the refill could
