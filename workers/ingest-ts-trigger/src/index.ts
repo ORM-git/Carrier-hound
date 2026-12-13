@@ -29,6 +29,9 @@ export interface Env {
   WORKFLOW_FILE?: string;
   TARGET_BRANCH?: string;
   STALE_MINUTES?: string;
+  /** Set by the deploy workflow's --var, so /version can answer what is running. */
+  WORKER_COMMIT?: string;
+  WORKER_BUILT_AT?: string;
 }
 
 export interface RunInfo {
@@ -379,7 +382,24 @@ export default {
       })
     );
   },
-  async fetch(): Promise<Response> {
+  /**
+   * `GET /version` answers "what is running here", which nothing could answer before: the
+   * registry in this file decides how often each workflow fires, so a stale deploy silently
+   * changes the schedule while the repo says otherwise. The values come from the deploy
+   * workflow's --var; "unknown" means it was deployed by hand without them.
+   */
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/version") {
+      return new Response(
+        JSON.stringify({
+          worker: "carrier-hound-ingest-ts-trigger",
+          commit: env.WORKER_COMMIT || "unknown",
+          builtAt: env.WORKER_BUILT_AT || "unknown",
+        }),
+        { headers: { "content-type": "application/json", "cache-control": "no-store" } }
+      );
+    }
     return new Response("Not found", { status: 404 });
   },
 };

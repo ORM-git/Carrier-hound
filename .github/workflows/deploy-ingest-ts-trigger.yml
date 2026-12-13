@@ -1,0 +1,68 @@
+name: Deploy ingest-ts-trigger worker
+
+# Deploys the Cloudflare worker that is the real clock for this repo's workflows. Until this
+# workflow existed, nothing in the repo deployed it: `workers/ingest-ts-trigger` had only src,
+# test and wrangler.toml, so the code on main and the code running could drift silently and
+# nothing detected it. The worker's registry decides how often each workflow fires, so a stale
+# deploy means the merged numbers do not describe what is running.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "workers/ingest-ts-trigger/**"
+      - ".github/workflows/deploy-ingest-ts-trigger.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-ingest-ts-trigger
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # A missing secret is a setup gap, not a broken build. Skipping with a notice keeps the
+      # board honest: a red X on every push to this path would train people to ignore red.
+      - name: Check the Cloudflare secrets are configured
+        id: secrets
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          missing=""
+          [ -n "$CF_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$CF_ACCOUNT" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          if [ -n "$missing" ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Deploy skipped::Missing repository secret(s):$missing. Add them at Settings > Secrets and variables > Actions > New repository secret on ORM-git/Carrier-hound (repository level, not organisation or environment). CLOUDFLARE_API_TOKEN needs Workers Scripts: Edit on the account that owns carrier-hound-ingest-ts-trigger; CLOUDFLARE_ACCOUNT_ID is that account's id."
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.secrets.outputs.present == 'true'
+        with:
+          node-version: "22"
+
+      - name: Deploy
+        if: steps.secrets.outputs.present == 'true'
+        working-directory: workers/ingest-ts-trigger
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "deploying commit ${GITHUB_SHA} built at ${BUILT_AT}"
+          npx --yes wrangler@3 --version
+          npx --yes wrangler@3 deploy \
+            --var WORKER_COMMIT:"${GITHUB_SHA}" \
+            --var WORKER_BUILT_AT:"${BUILT_AT}"
+          echo "deployed commit ${GITHUB_SHA} at ${BUILT_AT}"
+          echo "::notice title=Worker deployed::commit ${GITHUB_SHA}, built ${BUILT_AT}. Ask the worker /version to confirm what is live."

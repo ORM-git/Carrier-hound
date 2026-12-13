@@ -98,8 +98,16 @@ describe("checkAndDispatch", () => {
     await expect(checkAndDispatch({ GITHUB_TOKEN: "SECRET123" }, f, NOW)).rejects.toThrow(/HTTP 401/);
     try { await checkAndDispatch({ GITHUB_TOKEN: "SECRET123" }, f, NOW); } catch (e: any) { expect(String(e.message)).not.toContain("SECRET123"); }
   });
-  it("has no HTTP surface", async () => {
-    expect((await worker.fetch()).status).toBe(404);
+  it("has no dispatch surface over HTTP: only a read-only /version", async () => {
+    // The worker's only HTTP surface is /version, added so the deployed commit can be asked for
+    // rather than inferred from dispatch timings. Nothing over HTTP can dispatch a workflow.
+    const version = await worker.fetch(new Request("https://worker.test/version"), {} as any);
+    expect(version.status).toBe(200);
+    for (const path of ["/", "/dispatch", "/run", "/ingest", "/version/dispatch"]) {
+      expect((await worker.fetch(new Request(`https://worker.test${path}`), {} as any)).status).toBe(404);
+    }
+    const post = await worker.fetch(new Request("https://worker.test/version", { method: "POST" }), {} as any);
+    expect(post.status).toBe(200); // a read-only answer; POST changes nothing
   });
 });
 
