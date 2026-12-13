@@ -6,7 +6,7 @@ import { radarCityBucket } from "@/lib/geo/radarCityBucket";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { checkDataCeiling } from "@/lib/api/dataCeiling";
-import { checkSharedRateLimit } from "@/lib/api/sharedRateLimit";
+import { checkEndpointLimit } from "@/lib/api/limitStore";
 import { getClientIpFromRequest } from "@/lib/ai/serviceHandler";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 import { createErrorResponse } from "@/lib/api/errorResponse";
@@ -111,10 +111,7 @@ export async function GET(req: Request) {
           retryAfter: ceiling.retryAfter || 1,
         });
       }
-      const ipLimit =
-        process.env.NODE_ENV === "test" || process.env.VITEST
-          ? { allowed: true, retryAfter: 0 }
-          : await checkSharedRateLimit(`radarjobs:ip:${getClientIpFromRequest(req)}`, 60, 60);
+      const ipLimit = await checkEndpointLimit(getClientIpFromRequest(req), "radarjobs", 60, 60);
       if (!ipLimit.allowed) {
         return createErrorResponse(429, "Too many requests. Please try again shortly.", {
           retryAfter: ipLimit.retryAfter || 1,

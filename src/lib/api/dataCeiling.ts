@@ -13,7 +13,7 @@
 
 import { getClientIpFromRequest } from "@/lib/ai/serviceHandler";
 
-import { checkSharedRateLimit } from "./sharedRateLimit";
+import { resolveLimitStore } from "./limitStore";
 
 /** Sum of the per-endpoint budgets a single client could plausibly use in a minute, with headroom. */
 export const DATA_CEILING = {
@@ -28,18 +28,12 @@ export interface CeilingVerdict {
 
 /** Counts this request against the shared data ceiling. Fails open when the store is unavailable. */
 export async function checkDataCeiling(req: Request): Promise<CeilingVerdict> {
-  // Under the test runner there is no shared store and every request in a suite shares one fake IP, so
-  // counting there would throttle the suite itself. The ceiling is covered by its own unit test with an
-  // injected store, and end to end by the live measurement after deploy.
-  if (process.env.NODE_ENV === "test" || process.env.VITEST) return { allowed: true, retryAfter: 0 };
+  const store = resolveLimitStore();
+  if (!store) return { allowed: true, retryAfter: 0 };
   const ip = getClientIpFromRequest(req);
   try {
-    const res = await checkSharedRateLimit(
-      `data:ip:${ip}`,
-      DATA_CEILING.maxRequests,
-      DATA_CEILING.windowSeconds
-    );
-    return { allowed: res.allowed !== false, retryAfter: res.retryAfter || 0 };
+    const res = await store(`data:ip:${ip}`, DATA_CEILING.maxRequests, DATA_CEILING.windowSeconds);
+    return { allowed: res?.allowed !== false, retryAfter: res?.retryAfter || 0 };
   } catch {
     // Availability beats the ceiling: a store outage must not turn the feed into an error page.
     return { allowed: true, retryAfter: 0 };
