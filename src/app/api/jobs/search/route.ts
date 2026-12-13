@@ -25,7 +25,7 @@ import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
-import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly } from "@/lib/salary/minFilter";
+import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
@@ -35,7 +35,7 @@ import { SEARCH_EDGE_CACHE_FLAG, applyGuestEdgeCache, searchEdgeCacheEnabled } f
 import { SEARCH_CACHE_BEFORE_LIMITER_FLAG, searchCacheBeforeLimiterEnabled } from "@/lib/cache/searchCacheBeforeLimiter";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
-import { planRungs, rungLabels, RUNG_RELAXATION, type LadderRung } from "@/lib/jobs/relaxationLadder";
+import { planRungs, rungLabels, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION, type LadderRung } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import type { Relaxation } from "@/lib/checklist/tierContinuation";
 import { FEED_SESSION_SECRET_ENV, MAX_MEMBERS, orderSurvivors, readFeedPage } from "@/lib/pagination/feedSession";
@@ -556,6 +556,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       level: levelParam, experience: experienceParam, workModel: workModelParam, date: dateParam, salaryMin: salaryMinParam,
     };
     type FilterBar = typeof strictFilterBar;
+    // The salary floor is hard (owner, 13 Dec): it is not a rung, so no widened query drops it. The only way past it is
+    // the reader asking, `belowFloor=1`, and the rows that answer that ask are marked like any other widened row.
+    const salaryFloorActive = Boolean(salaryMinParam && parseInt(salaryMinParam, 10) > 0);
+    const belowFloor = salaryFloorActive && belowFloorRequested(searchParams.get(BELOW_FLOOR_PARAM));
+    if (belowFloor) strictFilterBar.salaryMin = "";
     let filterBar: FilterBar = strictFilterBar;
 
     // Keyset cursor decoding
@@ -1299,8 +1304,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // An addition AFTER the page, never a change to how the page is built: the strict query above ran exactly as it
     // always did, and only a page that came up short is filled from the rungs. Order and labels come from
     // src/lib/jobs/relaxationLadder.ts, the same module /api/jobs/recommended reads, so the two routes cannot drift.
-    let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = null;
     let ladderAdded = 0;
+    let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = null;
+    // Reader-requested widening past the floor: those rows carry the same provenance a rung's rows carry, so the card
+    // says "Salary" instead of presenting a below-floor job as a strict match.
+    if (belowFloor) {
+      const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), searchParams.get("salaryMinCurrency"));
+      const marked = new Map<string, { tier: number; relaxations: Relaxation[] }>();
+      for (const r of rows as any[]) {
+        if (salaryBelowFloor(r, floorUsdYearly)) marked.set(String(r.id), { tier: 0, relaxations: [SALARY_FLOOR_RELAXATION] });
+      }
+      if (marked.size > 0) tierProvenance = marked;
+    }
     const ladderOn = ladderEnabled({ TIER_CONTINUATION_ENABLED: getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) });
     // 0 is the strict query. A cursor written before the ladder existed carries no rung and decodes as 0, so an old
     // cursor continues the strict page instead of erroring or restarting the list.
@@ -1308,7 +1323,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
       && !industryActive && rows.length < pageSize) {
       const rungs = planRungs({
-        salary: Boolean(salaryMinParam && parseInt(salaryMinParam, 10) > 0),
         date: Boolean(dateParam && datePostedCutoff(dateParam)),
         work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
         job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
@@ -1319,10 +1333,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         other_countries: Boolean(countryCodeParam && countryCodeParam.trim() && countryCodeParam.trim().toLowerCase() !== "all"),
       });
       if (rungs.length > 0) {
-        tierProvenance = new Map(rows.map((r: any) => [String(r.id), { tier: 0, relaxations: [] as Relaxation[] }]));
+        const baseProvenance = new Map<string, { tier: number; relaxations: Relaxation[] }>(
+          rows.map((r: any) => [String(r.id), { tier: 0, relaxations: [] as Relaxation[] }]),
+        );
+        for (const [id, provenance] of tierProvenance ?? []) baseProvenance.set(id, provenance);
+        tierProvenance = baseProvenance;
         const have = new Set(rows.map((r: any) => String(r.id)));
         const cleared: Record<LadderRung, Partial<FilterBar>> = {
-          salary: { salaryMin: "" }, date: { date: "" }, work_model: { workModel: "", remoteOnly: false },
+          date: { date: "" }, work_model: { workModel: "", remoteOnly: false },
           job_type: { jobType: "" }, seniority: { level: "", experience: "" }, place: { location: "" },
           category: { category: "" }, other_countries: { countryCode: "", location: "" },
         };
@@ -1578,6 +1596,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
       totalCount: approximateTotalCount,
       totalCountScope,
+      // There is room on this page and a floor is still applied: rows below it may be the rest of the feed. The client
+      // offers "show jobs below my floor", and that is the only thing that ever sets belowFloor=1.
+      ...(salaryFloorActive && !belowFloor && rows.length < pageSize ? { belowFloorAvailable: true } : {}),
       // Only present when a statement timeout forced a narrower posted_at window: the client can say so.
       ...(windowDaysApplied !== null ? { windowed: true, windowDays: windowDaysApplied } : {}),
       nextCursor,
