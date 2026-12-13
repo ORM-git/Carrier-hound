@@ -10,6 +10,8 @@
  * Run: npx tsx scripts/test-ingest-overlap-guard.ts
  */
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decideOverlap, type GuardRun } from './lib/ingest-overlap-guard';
@@ -123,6 +125,78 @@ for (const c of cases) {
   check(`${c.name} - the workflow's jq program and the TypeScript function agree word for word`,
     ts.skip === jq.skip && ts.reason === jq.reason, { ts, jq });
 }
+
+
+// ---- The exact shell text the workflow runs ---------------------------------------------------------
+// Everything above tests the program. This drives the step's own run: block, extracted from ingest.yml at test
+// time, with a stand-in gh on PATH that answers from a fixture - closing the last untested link in the chain.
+
+function guardStepScript(): string {
+  const yml = fs.readFileSync(path.join(here, '..', '.github', 'workflows', 'ingest.yml'), 'utf8').split('\n');
+  const from = yml.findIndex((l, i) => l.trim() === 'run: |'
+    && yml.slice(Math.max(0, i - 14), i).some((x) => x.includes('Check for a recent real run')));
+  if (from === -1) throw new Error('guard step run block not found in ingest.yml');
+  const indent = (yml[from + 1].match(/^ */) || [''])[0].length;
+  const body: string[] = [];
+  for (let i = from + 1; i < yml.length; i++) {
+    const line = yml[i];
+    if (line.trim() === '') { body.push(''); continue; }
+    const lead = (line.match(/^ */) || [''])[0].length;
+    if (lead < indent) break;
+    body.push(line.slice(indent));
+  }
+  return body.join('\n');
+}
+
+function runShellGuard(runs: any[]): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-guard-'));
+  const fixture = path.join(dir, 'runs.json');
+  fs.writeFileSync(fixture, JSON.stringify({ workflow_runs: runs }));
+  const gh = path.join(dir, 'gh');
+  const ghBody = [
+    '#!/usr/bin/env bash',
+    'set -euo pipefail',
+    'url="$2"; filter=""',
+    'shift 2 || true',
+    'while [ $# -gt 0 ]; do case "$1" in --jq) filter="$2"; shift 2;; *) shift;; esac; done',
+    'case "$url" in',
+    `  *"/runs?per_page="*) jq -r "$filter" "${fixture}" ;;`,
+    `  *"/jobs?"*) id=$(echo "$url" | sed -E 's#.*/runs/([0-9]+)/jobs.*#\\1#'); jq -c --argjson id "$id" '{jobs: ((.workflow_runs[] | select(.id == $id) | .jobs) // [])}' "${fixture}" | jq -r "$filter" ;;`,
+    '  *) echo "stand-in gh: unexpected url $url" >&2; exit 1 ;;',
+    'esac',
+  ].join('\n');
+  fs.writeFileSync(gh, ghBody);
+  fs.chmodSync(gh, 0o755);
+  const out = path.join(dir, 'gh_output');
+  fs.writeFileSync(out, '');
+  const script = path.join(dir, 'step.sh');
+  fs.writeFileSync(script, guardStepScript());
+  const res = spawnSync('bash', [script], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH}`,
+      REPO: 'fixture/repo',
+      RUN_ID: String(SELF),
+      RECENT_MINUTES: '50',
+      EVENT: 'schedule',
+      DB_SKIP: 'false',
+      GITHUB_OUTPUT: out,
+    },
+  });
+  if (res.status !== 0) throw new Error(`guard step failed: ${res.stderr || res.stdout}`);
+  return fs.readFileSync(out, 'utf8');
+}
+
+const writingNow = [run({ id: 1, status: 'in_progress', conclusion: null, created_at: '2026-12-13T01:00:00Z',
+  jobs: [job('Ingest Jobs (Shard 4 of 12)', 'in_progress', null)] }) as any];
+const quiet = [run({ id: 2, status: 'queued', conclusion: null, created_at: '2026-12-13T02:00:00Z',
+  jobs: [job('Ingest Jobs (Shard 7 of 12)', 'queued', null)] }) as any];
+
+const shellWriting = runShellGuard(writingNow);
+check("the step's own shell text skips when a run is writing right now", shellWriting.includes('skip=true'), shellWriting);
+const shellQuiet = runShellGuard(quiet);
+check("the step's own shell text does not skip when nothing is writing", shellQuiet.includes('skip=false'), shellQuiet);
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
