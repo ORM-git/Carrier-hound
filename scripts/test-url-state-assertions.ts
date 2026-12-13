@@ -315,6 +315,40 @@ export async function waitForDashboardSettled(page: any, timeoutMs = 20_000): Pr
   );
 }
 
+/**
+ * A settle waiter answers "is this page in one of its acceptable states", not "has it stopped moving". The dashboard
+ * waiter above accepts /jobs as settled, so an evaluate issued straight after it can land while the client-side
+ * redirect is still committing - puppeteer then throws "execution context destroyed", which reads like a product
+ * failure and is actually the probe reading one destination while the page moves to another. So after the settle,
+ * wait until the pathname stops changing, and branch on the destination that is really on screen: a redirect gets
+ * its own assertions instead of being absorbed as "settled" and then ignored.
+ */
+export async function waitForStablePath(page: any, stableForMs = 400, timeoutMs = 8_000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  let last = "";
+  let stableSince = Date.now();
+  while (Date.now() < deadline) {
+    let path: string;
+    try {
+      path = await page.evaluate(() => window.location.pathname);
+    } catch {
+      // The context was destroyed by a navigation that is still in flight: that is the condition being waited on.
+      last = "";
+      stableSince = Date.now();
+      await new Promise((r) => setTimeout(r, 100));
+      continue;
+    }
+    if (path !== last) {
+      last = path;
+      stableSince = Date.now();
+    } else if (Date.now() - stableSince >= stableForMs) {
+      return path;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return last;
+}
+
 async function runSuite() {
   const isNegativeControl = process.argv.includes("--negative-control");
 
@@ -422,6 +456,35 @@ async function runSuite() {
       `the waiter must return when the page settles rather than after a budget (returned at ${elapsedFromStubStart}ms)`
     );
     console.log(`  -> [NEGATIVE CONTROL] the waiter returned at ${elapsedFromStubStart}ms from load, when the page settled (${SETTLE_MS}ms), not on a fixed sleep.`);
+
+    // Proof for the settle-then-read fix. The dashboard waiter accepts "/jobs" as settled, so an evaluate issued
+    // straight after it can land while that redirect is committing and puppeteer throws "execution context
+    // destroyed". A stub page whose evaluate throws until the navigation lands stands in for that: the helper must
+    // ride it out and return the destination actually on screen, so the caller branches instead of reading a page
+    // that is leaving.
+    let stubEvaluates = 0;
+    const navigatingPage = {
+      evaluate: async () => {
+        stubEvaluates += 1;
+        if (stubEvaluates <= 2) {
+          throw new Error("Execution context was destroyed, most likely because of a navigation.");
+        }
+        return "/jobs";
+      },
+    };
+    const stablePath = await waitForStablePath(navigatingPage, 200, 5_000);
+    assert.strictEqual(
+      stablePath,
+      "/jobs",
+      "the helper returns the destination the page settled on, not the one it was leaving"
+    );
+    assert.ok(
+      stubEvaluates > 2,
+      "the helper retried through the destroyed context instead of letting the caller evaluate across it"
+    );
+    console.log(
+      `  -> [NEGATIVE CONTROL] a navigation that destroys the context no longer fails the read: ${stubEvaluates} evaluates, settled path ${stablePath}.`
+    );
 
     (globalThis as any).document = realDocument;
     (globalThis as any).location = realLocation;
@@ -1029,19 +1092,46 @@ async function runSuite() {
 
       // 7.1 Mount Shipped TailorResumeModal
       await waitForDashboardSettled(modalPage);
-      const dashboardState = await modalPage.evaluate(() => {
-        const btns = Array.from(document.querySelectorAll("button"));
-        const aiBtn = btns.find((b) => b.textContent && b.textContent.includes("AI Resume"));
-        const clBtn = btns.find((b) => b.textContent && b.textContent.includes("Cover Letter"));
-        const url = window.location.pathname;
-        const text = document.body.innerText;
-        return {
-          hasAiBtn: Boolean(aiBtn),
-          hasClBtn: Boolean(clBtn),
-          isRedirectedToJobs: url === "/jobs",
-          isComingSoon: text.includes("Coming soon") || text.includes("Redirecting to Jobs"),
-        };
-      });
+      // Read the destination the settle left us on before touching any DOM. Evaluating dashboard DOM unconditionally
+      // here is what broke this suite: the waiter accepts "/jobs" as settled, and a redirect that commits mid-evaluate
+      // destroys the execution context, so the failure said nothing about the product. Branch on the destination.
+      const settledPath = await waitForStablePath(modalPage);
+      const dashboardState =
+        settledPath === "/dashboard"
+          ? await modalPage.evaluate(() => {
+              const btns = Array.from(document.querySelectorAll("button"));
+              const aiBtn = btns.find((b) => b.textContent && b.textContent.includes("AI Resume"));
+              const clBtn = btns.find((b) => b.textContent && b.textContent.includes("Cover Letter"));
+              const url = window.location.pathname;
+              const text = document.body.innerText;
+              return {
+                hasAiBtn: Boolean(aiBtn),
+                hasClBtn: Boolean(clBtn),
+                isRedirectedToJobs: url === "/jobs",
+                isComingSoon: text.includes("Coming soon") || text.includes("Redirecting to Jobs"),
+              };
+            })
+          : await (async () => {
+              const text = await modalPage.evaluate(() => (document.body ? document.body.innerText : ""));
+              return {
+                hasAiBtn: false,
+                hasClBtn: false,
+                isRedirectedToJobs: settledPath === "/jobs",
+                isComingSoon: text.includes("Coming soon") || text.includes("Redirecting to Jobs"),
+              };
+            })();
+
+      if (settledPath === "/jobs") {
+        // A redirect is a legal outcome for this fixture, so assert what the destination must show - not merely that
+        // the dashboard's buttons are absent.
+        await modalPage.waitForSelector('[data-testid="job-card"]', { timeout: 15000 });
+        assert.strictEqual(
+          dashboardState.isRedirectedToJobs,
+          true,
+          "/dashboard redirected to /jobs and the destination rendered the jobs feed"
+        );
+        console.log("  -> [PASS-LOCAL] 7.0 /dashboard redirected to /jobs; destination asserted on the feed it renders.");
+      }
 
       if (!dashboardState.hasAiBtn) {
         // Under restore-product-no-ai, /dashboard redirects to /jobs and AI tool entry points are removed
