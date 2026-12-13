@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
   COUNTRY_EQUALITY_FLAG,
+  COUNTRY_EQUALITY_SAFE_CODES,
   SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES,
   SAVED_COUNTRY_REMOTE_CLAUSES,
+  countryEqualityApplies,
   countryEqualityOnly,
   countryFilter,
   explicitCountryConstraint,
   getCountryFilterClause,
   savedCountriesOrClause,
+  savedCountriesSplitArms,
 } from "@/lib/countries";
 
 const REMOTE_ANYWHERE = "XX";
@@ -26,7 +29,7 @@ describe("countryFilter", () => {
   it("with the rule on: the picked country, or no country at all, and no location text", () => {
     expect(countryFilter("IN", true)).toEqual({ kind: "or", expr: `country_code.in.(IN,${REMOTE_ANYWHERE})` });
     expect(countryFilter("in", true)).toEqual({ kind: "or", expr: `country_code.in.(IN,${REMOTE_ANYWHERE})` });
-    expect(countryFilter("  gb  ", true)).toEqual({ kind: "or", expr: `country_code.in.(GB,${REMOTE_ANYWHERE})` });
+    expect(countryFilter("  ae  ", true)).toEqual({ kind: "or", expr: `country_code.in.(AE,${REMOTE_ANYWHERE})` });
     const on = countryFilter("IN", true);
     if (on.kind === "or") {
       expect(on.expr).not.toContain("ilike");
@@ -34,8 +37,8 @@ describe("countryFilter", () => {
     }
   });
 
-  it("a code with no display name keeps the null half with the rule on", () => {
-    expect(countryFilter("ZZ", true)).toEqual({ kind: "or", expr: `country_code.in.(ZZ,${REMOTE_ANYWHERE})` });
+  it("a code with no display name builds no clause, rule on or off", () => {
+    expect(countryFilter("ZZ", true)).toEqual({ kind: "eq", code: "ZZ" });
     expect(countryFilter("ZZ", false)).toEqual({ kind: "eq", code: "ZZ" });
   });
 
@@ -56,8 +59,8 @@ describe("countryFilter", () => {
 
 describe("savedCountriesOrClause (recommended, saved countries)", () => {
   it("pins the exact generated or() string with the rule on: the in-list, no country, and the boolean remote half", () => {
-    expect(savedCountriesOrClause(["IN", "GB"], true)).toBe(
-      `country_code.in.(IN,GB,${REMOTE_ANYWHERE}),${REMOTE_BOOLEAN}`
+    expect(savedCountriesOrClause(["IN", "AE"], true)).toBe(
+      `country_code.in.(IN,AE,${REMOTE_ANYWHERE}),${REMOTE_BOOLEAN}`
     );
   });
 
@@ -92,9 +95,9 @@ describe("savedCountriesOrClause (recommended, saved countries)", () => {
 
 describe("explicitCountryConstraint (recommended, picked country)", () => {
   it("multi-code pick with the rule on: in-list plus no country", () => {
-    expect(explicitCountryConstraint(["IN", "GB"], "India", true)).toEqual({
+    expect(explicitCountryConstraint(["IN", "AE"], "India", true)).toEqual({
       kind: "or",
-      expr: `country_code.in.(IN,GB,${REMOTE_ANYWHERE})`,
+      expr: `country_code.in.(IN,AE,${REMOTE_ANYWHERE})`,
     });
   });
 
@@ -128,5 +131,69 @@ describe("countryEqualityOnly", () => {
 
   it("is off when the variable is unset", () => {
     expect(countryEqualityOnly({})).toBe(false);
+  });
+});
+
+/**
+ * The measured-safe set: the country rule only reaches equality where the location-text branch was measured
+ * to add almost nothing. Everything else keeps today's clause, so the flag cannot take a country past a miss
+ * share nobody measured.
+ */
+describe("COUNTRY_EQUALITY_SAFE_CODES", () => {
+  it("names exactly the three countries measured lowest, in order", () => {
+    expect([...COUNTRY_EQUALITY_SAFE_CODES]).toEqual(["US", "IN", "AE"]);
+  });
+
+  it("with the rule on, every safe country is the equality in-list and no location text", () => {
+    for (const code of COUNTRY_EQUALITY_SAFE_CODES) {
+      const f = countryFilter(code, true);
+      expect(f).toEqual({ kind: "or", expr: `country_code.in.(${code},${REMOTE_ANYWHERE})` });
+      if (f.kind === "or") expect(f.expr).not.toContain("ilike");
+      expect(countryFilter(code.toLowerCase(), true)).toEqual(f);
+    }
+  });
+
+  it("with the rule on, a country outside the set keeps today's clause byte for byte", () => {
+    for (const code of ["GB", "AU", "DE", "CA", "SG", "MX", "GE"]) {
+      expect(countryFilter(code, true)).toEqual({ kind: "or", expr: getCountryFilterClause(code) });
+    }
+  });
+
+  it("with the rule off, nothing changes for any country", () => {
+    for (const code of [...COUNTRY_EQUALITY_SAFE_CODES, "GB", "AU"]) {
+      expect(countryFilter(code, false)).toEqual({ kind: "or", expr: getCountryFilterClause(code) });
+    }
+  });
+
+  it("the predicate needs the flag on, a non-empty list, and every code safe", () => {
+    expect(countryEqualityApplies(["US"], true)).toBe(true);
+    expect(countryEqualityApplies(["US", "IN", "AE"], true)).toBe(true);
+    expect(countryEqualityApplies(["US", "GB"], true)).toBe(false);
+    expect(countryEqualityApplies(["US"], false)).toBe(false);
+    expect(countryEqualityApplies([], true)).toBe(false);
+    expect(countryEqualityApplies([" us "], true)).toBe(true);
+  });
+
+  it("a saved list is equality only when every saved country is safe, and only then splits into arms", () => {
+    expect(savedCountriesOrClause(["US", "IN"], true)).toBe(
+      `country_code.in.(US,IN,${REMOTE_ANYWHERE}),${REMOTE_BOOLEAN}`
+    );
+    expect(savedCountriesOrClause(["US", "GB"], true)).toBe(
+      `${getCountryFilterClause("US")},${getCountryFilterClause("GB")},${REMOTE}`
+    );
+    expect(savedCountriesSplitArms(["US", "IN"], true)).not.toBeNull();
+    expect(savedCountriesSplitArms(["US", "GB"], true)).toBeNull();
+    expect(savedCountriesSplitArms(["US"], false)).toBeNull();
+  });
+
+  it("an explicit pick follows the same rule", () => {
+    expect(explicitCountryConstraint(["US", "AE"], "United States", true)).toEqual({
+      kind: "or",
+      expr: `country_code.in.(US,AE,${REMOTE_ANYWHERE})`,
+    });
+    expect(explicitCountryConstraint(["GB"], "United Kingdom", true)).toEqual({
+      kind: "or",
+      expr: getCountryFilterClause("GB"),
+    });
   });
 });
