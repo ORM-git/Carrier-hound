@@ -703,7 +703,7 @@ export default function ResumePage() {
             </div>
             {/* The parse's own status line ("Reading your resume...") lives in ResumeUploadAndConfirm, which renders
                 as soon as a file is chosen; this card only needs to stop inviting a second upload and show it is busy. */}
-            <p className="text-xs text-slate-500">PDF, DOCX or TXT. Up to 10MB.</p>
+            <p className="text-xs text-slate-500">PDF, DOCX, TXT or MD. Up to 10MB.</p>
           </div>
           )
         )}
