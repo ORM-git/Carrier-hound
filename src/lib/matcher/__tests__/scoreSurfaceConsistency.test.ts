@@ -169,12 +169,12 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
       expect(detailLabel(n)).toBe("Strong match");
       expect(cardLabel(n)).toBe("STRONG MATCH");
     }
-    for (const n of [60, 70, 79]) {
+    for (const n of [65, 70, 79]) {
       expect(matchTier(n)).toBe("good");
       expect(getMatchThresholdLabel(n)).toBe("Good match");
       expect(cardLabel(n)).toBe("GOOD MATCH");
     }
-    for (const n of [0, 49, 59]) {
+    for (const n of [0, 49, 64]) {
       expect(matchTier(n)).toBe("fair");
       expect(getMatchThresholdLabel(n)).toBe("Fair match");
       expect(cardLabel(n)).toBe("FAIR MATCH");

@@ -9,11 +9,15 @@
 
 export type MatchTier = "strong" | "good" | "fair";
 
-/** The single threshold table. 80 and above is strong, 60 and above is good, anything else is fair. */
+/** The single threshold table. 80 and above is strong, 65 and above is good, anything else is fair.
+ *
+ * Owner direction 13 Dec: calibrate the labels to the measured score distribution (India sample:
+ * median 51.5, p75 64.7, 22% at or above 70). At 60 the top third of the feed read "GOOD MATCH";
+ * at 65 the badge sits on the quarter of rows that are actually above the bulk. */
 export function matchTier(score: number | null | undefined): MatchTier | null {
   if (score === null || score === undefined || !Number.isFinite(score)) return null;
   if (score >= 80) return "strong";
-  if (score >= 60) return "good";
+  if (score >= 65) return "good";
   return "fair";
 }
 
