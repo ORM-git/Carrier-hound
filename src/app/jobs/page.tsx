@@ -2808,6 +2808,7 @@ function JobsPageInner() {
                 candidate={candidate}
                 resumeState={resumeState}
                 requirementChecks={detailRequirementChecks}
+                preferredCompanyTypes={preferences?.preferredIndustries ?? []}
                 user={user}
                 isPro={proFieldsVisible}
                 isSaved={savedJobIds.includes(selectedJob.id)}

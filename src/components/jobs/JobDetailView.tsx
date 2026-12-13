@@ -58,6 +58,8 @@ import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import type { RequirementCheck } from "@/lib/matcher/requirementChecklist";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
+import { buildRequirementChecklist } from "@/lib/matcher/requirementChecklist";
+import { companyTypeFit } from "@/lib/matcher/companyTypeFit";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
 
@@ -113,6 +115,8 @@ interface JobDetailViewProps {
   resumeState?: ResumeState;
   /** One tick/cross/neutral state per requirement, computed where the candidate profile lives. Null: judge nothing. */
   requirementChecks?: RequirementCheck[] | null;
+  /** The company types the reader targets (the same ids the industry gate stores). Drives the Company type part. */
+  preferredCompanyTypes?: string[];
 }
 
 export type ResumeState = "loading" | "none" | "unconfirmed" | "confirmed";
@@ -199,14 +203,14 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
 /** Honest non-score states. Never shows a percentage. */
 /** One desktop sub-score row: label, masked-or-real % and a bar of the same value. The bar never renders a
  *  width for a locked or unavailable score (empty track), so the mask cannot leak through styling. */
-function SubScoreBar({ label, value, isUnlocked }: { label: string; value: number | null; isUnlocked: boolean }) {
+function SubScoreBar({ label, value, isUnlocked, unknownLabel = "—" }: { label: string; value: number | null; isUnlocked: boolean; unknownLabel?: string }) {
   const shown = isUnlocked && value !== null;
   return (
     <div className="text-[#334155]">
       <div className="flex items-center justify-between">
         <span>{label}</span>
         <span className="text-[15px] font-semibold text-[#0F172A] tabular-nums">
-          {isUnlocked ? (value !== null ? `${value}%` : "—") : "••%"}
+          {isUnlocked ? (value !== null ? `${value}%` : unknownLabel) : "••%"}
         </span>
       </div>
       <div
@@ -273,6 +277,7 @@ export default function JobDetailView({
   onLoadCompanyProfile,
   resumeState: resumeStateProp,
   requirementChecks = null,
+  preferredCompanyTypes,
 }: JobDetailViewProps) {
   const isUnlocked = isPro && !job.proUnlockError;
   // Location and salary show to everyone, but only Pro sees the real value; non-Pro gets a blurred
@@ -1075,6 +1080,15 @@ export default function JobDetailView({
                   <div className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     <SubScoreBar label="Experience Level" value={expSubScore} isUnlocked={isUnlocked} />
                     <SubScoreBar label="Skill" value={skillSubScore} isUnlocked={isUnlocked} />
+                    {/* Third named part (owner, 13 Dec). It reads Company type, not Industry: the data is the
+                        employer's four-bucket type, and labelling it Industry would put a real number under a name
+                        that describes something else. Unknown - not 0 - when the row carries no company category. */}
+                    <SubScoreBar
+                      label="Company type"
+                      value={companyTypeFit(job.company_category, preferredCompanyTypes).score}
+                      isUnlocked={isUnlocked}
+                      unknownLabel="Unknown"
+                    />
                     <SubScoreBar label="Role Match" value={roleSubScore} isUnlocked={isUnlocked} />
                   </div>
                 )}
