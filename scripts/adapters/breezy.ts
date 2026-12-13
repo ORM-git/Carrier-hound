@@ -82,7 +82,11 @@ export class BreezyAdapter implements SourceAdapter {
 
   async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
-    const url = `https://${slug}.breezy.hr/json`;
+    // `verbose=true` is what puts the posting body in this same response. Plain /json carries no
+    // description key at all (checked on six live boards, 13 Dec 2026), which is why every Breezy
+    // row in production had no body. Measured cost: 3.4x-12.7x the bytes, ~7.9KB per posting
+    // (bitdeer 126 jobs: 174KB -> 991KB), with the same single request and no wall-clock change.
+    const url = `https://${slug}.breezy.hr/json?verbose=true`;
     const data = await politeFetchJson<BreezyJob[]>(url);
 
     if (!Array.isArray(data)) {

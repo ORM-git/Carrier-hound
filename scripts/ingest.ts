@@ -1101,9 +1101,13 @@ export async function loadKnownJobsForSource(
   if (!hasSourceIdColumn) return { known, degraded: null };
   const since = new Date(Date.now() - KNOWN_JOB_REUSE_HOURS * 60 * 60 * 1000).toISOString();
   try {
+    // `description` is read from job_descriptions, not from jobs: since the description offload, the
+    // ingest never writes jobs.description (see the offload branch below), so this preload read null
+    // for every row and detail reuse was dead - SmartRecruiters refetched up to 50 details per board
+    // per run, every run. This is a fix, not a refactor.
     const { data, error } = await supabase
       .from('jobs')
-      .select('source_job_id, description, salary_min, salary_max, currency, salary_period, salary_text')
+      .select('id, source_job_id, salary_min, salary_max, currency, salary_period, salary_text')
       .eq('source_id', buildSourceId(source.type, source.target))
       .gte('last_seen_at', since)
       .limit(2000);
@@ -1112,8 +1116,31 @@ export async function loadKnownJobsForSource(
       console.warn(`   ⚠️ [Detail Reuse] ${source.name}: ${why}; fetching every detail.`);
       return { known, degraded: why };
     }
-    for (const row of (data || []) as Array<{ source_job_id: string | null } & KnownJob>) {
-      if (row.source_job_id) known.set(row.source_job_id, row);
+    const rows = (data || []) as Array<{ id: string; source_job_id: string | null } & KnownJob>;
+    const descriptionByJobId = new Map<string, string | null>();
+    if (hasJobDescriptionsTable) {
+      const ids = rows.map((r) => r.id).filter((id): id is string => !!id);
+      // Chunked: a single `in` list of 2,000 UUIDs is a ~74KB URL and PostgREST rejects it.
+      for (let i = 0; i < ids.length; i += 200) {
+        const chunk = ids.slice(i, i + 200);
+        const { data: descRows, error: descErr } = await supabase
+          .from('job_descriptions')
+          .select('job_id, description_text')
+          .in('job_id', chunk);
+        if (descErr) {
+          const why = `known-job description preload failed (${descErr.message})`;
+          console.warn(`   ⚠️ [Detail Reuse] ${source.name}: ${why}; fetching every detail.`);
+          return { known, degraded: why };
+        }
+        for (const d of (descRows || []) as Array<{ job_id: string; description_text: string | null }>) {
+          descriptionByJobId.set(d.job_id, d.description_text);
+        }
+      }
+    }
+    for (const row of rows) {
+      if (!row.source_job_id) continue;
+      const { id, ...rest } = row;
+      known.set(row.source_job_id, { ...rest, description: descriptionByJobId.get(id) ?? null } as KnownJob);
     }
   } catch (err) {
     // Counted, not swallowed: a feature that turned itself off must not leave the run looking green.

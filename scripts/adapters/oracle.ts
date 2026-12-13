@@ -1,6 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
+import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   cleanText,
@@ -40,10 +41,22 @@ export interface OracleReq {
   secondaryLocations?: { Name?: string }[];
 }
 
+export interface OracleRequisitionDetail {
+  Id?: string | number;
+  ExternalDescriptionStr?: string | null;
+  ExternalQualificationsStr?: string | null;
+  ExternalResponsibilitiesStr?: string | null;
+}
+
 export class OracleCloudAdapter implements SourceAdapter {
   readonly type = 'oracle';
+  /** Detail fetches are one request per posting, so reuse whatever the pipeline already stored. */
+  readonly preloadsKnownJobs = true;
+  /** Bounded per board so a large board still finishes inside its budget and writes what it has. */
+  maxDetailFetchesPerBoard = 50;
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
+    const startedAt = (ctx?.now ?? Date.now)();
     const [hostRaw, siteRaw] = source.target.split(':');
     const host = (hostRaw || '').trim().toLowerCase();
     const site = (siteRaw || '').trim();
@@ -74,6 +87,43 @@ export class OracleCloudAdapter implements SourceAdapter {
     const companyName = source.name.replace(/\s*\(Oracle\)$/i, '').trim();
     const slug = `${host.split('.')[0]}-${site.toLowerCase()}`;
     const nowIso = new Date().toISOString();
+
+    // The requisition list carries only ShortDescriptionStr, a ~129-char snippet. The full posting is
+    // one request per requisition at recruitingCEJobRequisitionDetails/{Id} (verified 13 Dec 2026:
+    // ExternalDescriptionStr 3,401 chars plus Qualifications and Responsibilities). Only requisitions
+    // the pipeline has never seen are fetched here; stored rows without a real body are backlog for
+    // the backfill, so the hourly shard never turns 39k stubs into 39k requests.
+    const budget = detailBudget(ctx, startedAt);
+    const stats = emptyDetailStats();
+    const fullDescriptionById = new Map<string, string>();
+    for (const r of all) {
+      if (!r || r.Id == null || !r.Title) continue;
+      const id = String(r.Id);
+      const known = ctx?.knownJobs?.get(`${slug}-${id}`);
+      if (known) {
+        if (isStubDescription(known.description)) stats.backlog++;
+        else stats.reused++;
+        continue;
+      }
+      if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
+        stats.deferred++;
+        continue;
+      }
+      stats.fetched++;
+      try {
+        const detail = await politeFetchJson<OracleRequisitionDetail>(
+          `https://${host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails/${encodeURIComponent(id)}?onlyData=true`
+        );
+        const body = [detail?.ExternalDescriptionStr, detail?.ExternalQualificationsStr, detail?.ExternalResponsibilitiesStr]
+          .filter((x): x is string => !!x && !!x.trim())
+          .join('\n\n');
+        const desc = cleanAndTruncateDescription(body, 4000);
+        if (desc) fullDescriptionById.set(id, desc);
+      } catch {
+        // A failed detail leaves the row with its list snippet; the backfill picks it up later.
+      }
+    }
+    logDetailPass(source.name, stats);
     const seen = new Set<string>();
     const out: NormalizedJob[] = [];
     for (const r of all) {
@@ -102,7 +152,8 @@ export class OracleCloudAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, r.ContractType || undefined),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(r.ShortDescriptionStr || undefined, 1500), // list gives a short snippet only
+        description:
+          fullDescriptionById.get(id) || cleanAndTruncateDescription(r.ShortDescriptionStr || undefined, 1500), // full body when fetched; the list snippet is only a fallback and is treated as missing on the next run
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,
