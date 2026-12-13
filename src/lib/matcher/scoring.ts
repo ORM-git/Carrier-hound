@@ -758,12 +758,38 @@ const PAID_SCORE_INPUT_COLUMNS = ["description", "skills", "salary_text", "salar
  * the non-recency base can be fractional, the displayed score can differ by at most 1 point inside one recency
  * step window without the revision moving; the drift self-heals at the next step.
  */
-export function scoreInputRevision(row: Record<string, unknown>, includePaidInputs: boolean, now: number): string {
+/**
+ * A stable digest of the answers a score was computed over.
+ *
+ * The revision used to cover only the row, so two routes that scored the same row against different answers produced the
+ * same revision: the detail adopted the feed's number and printed its own breakdown underneath it (owner report, 13 Dec:
+ * ring 95 over tiles that sum to 80.45 on a Marketing Manager row). The digest is part of the revision now, so a number is
+ * only reused by a surface that scored the same row with the same answers. Keys are sorted at every level, so two
+ * equal answer objects always hash the same whatever order they were built in.
+ */
+export function scoreAnswersRevision(answers: unknown): string {
+  if (answers === null || answers === undefined) return "none";
+  const canonical = (value: any): any => {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value && typeof value === "object") {
+      const out: Record<string, any> = {};
+      for (const k of Object.keys(value).sort()) out[k] = canonical(value[k]);
+      return out;
+    }
+    return value;
+  };
+  return fnv1aHex(JSON.stringify(canonical(answers)));
+}
+
+export function scoreInputRevision(row: Record<string, unknown>, includePaidInputs: boolean, now: number, answers?: unknown): string {
   const cols: readonly string[] = includePaidInputs ? [...SCORE_INPUT_COLUMNS, ...PAID_SCORE_INPUT_COLUMNS] : SCORE_INPUT_COLUMNS;
   // Recency is a continuous decay now, so hash its integer contribution: the revision stays stable between
   // refetches (the score cache keeps working) and moves when the job ages into another recency point.
   const inputs = [...cols.map((c) => row[c] ?? null), Math.round(recencyPoints(row as Parameters<typeof recencyPoints>[0], now))];
-  return `${MATCH_SCORE_VERSION}.${includePaidInputs ? "p" : "f"}.${fnv1aHex(JSON.stringify(inputs))}`;
+  // The answers segment: the same row scored against different answers is a different score, so it is a different
+  // revision. Cost of the stricter revision: within one reader it only moves when their saved answers change (a
+  // preference save, a resume confirmation), which is one cache miss and one recompute per row - not per request.
+  return `${MATCH_SCORE_VERSION}.${includePaidInputs ? "p" : "f"}.${fnv1aHex(JSON.stringify(inputs))}.a-${scoreAnswersRevision(answers)}`;
 }
 
 /**

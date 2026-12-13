@@ -382,7 +382,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         description: isInactive || !isPro ? "" : (jobRow.description || ""),
         // The card's experience chip: one derivation, from the full text the server just read.
         experience: experienceFact(jobRow),
-        scoreRevision: scoreInputRevision(jobRow, isPro, scoredAt),
+        scoreRevision: scoreInputRevision(jobRow, isPro, scoredAt, displayAnswers),
         // Numeric score is paid-only (owner, 24 Nov): never sent to guest/Free.
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
         matchScore: (isPro || userId) ? sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) : null,
@@ -1523,7 +1523,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           applyDestination: classifyApplyDestination(row.apply_url || ""),
           // Lean list row: description stays server-side; the single-job branch above stays complete.
           ...leanProListFields(row),
-          scoreRevision: scoreInputRevision(row, true, scoredAt),
+          scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),
           matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
           postedAt: row.posted_at || row.created_at,
           firstSeenAt: row.first_seen_at ?? null,
@@ -1564,7 +1564,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // server-side. The card renders it; the description itself still never leaves the server.
         experience: experienceFact(row),
         skills: [],
-        scoreRevision: scoreInputRevision(row, false, scoredAt),
+        scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswers),
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
         matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
         postedAt: row.posted_at || row.created_at,
