@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { fetchJsonShared } from "@/lib/jobs/sharedJsonFetch";
 
 export type CategoryOption = { id: string; label: string; count: number };
 
@@ -48,10 +49,12 @@ export function useCategoryCatalog(filters: { countryCode?: string | null; jobTy
     setState((prev) => ({ ...prev, loading: true }));
 
     const url = `/api/jobs/categories${key ? `?${key}` : ""}`;
+    // Shared in flight: the phone panel, the desktop drawer and the function picker all mount this hook, and each
+    // used to issue its own identical GET at the same moment.
     const read = () =>
-      fetch(url, { headers: { accept: "application/json" } }).then((res) =>
-        res.ok ? res.json() : Promise.reject(new Error(String(res.status)))
-      );
+      fetchJsonShared<{ categories?: CategoryOption[]; degraded?: boolean; approximate?: boolean }>(url, {
+        headers: { accept: "application/json" },
+      });
 
     read()
       // One retry: the failure this covers is a blip (a dropped socket, a gateway answer, an edge cold start), and a
