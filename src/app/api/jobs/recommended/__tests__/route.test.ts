@@ -700,10 +700,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(levelClause).toContain("title.ilike.%senior software developer%");
         // The saved country, as the eligible superset the strict pool narrows to.
         expect(issued).toContain("country_code.eq.US");
-        // The relevance pre-filter. "title.ilike.%software%" is a term only the relevance clause produces - the
-        // exception term is the longer "title.ilike.%senior software developer%" - so this cannot pass on the
-        // exception's coat-tails.
-        expect(issued).toContain("title.ilike.%software%");
+        // The relevance pre-filter, as one escaped imatch alternation. "software" is a term only the relevance
+        // clause produces - the exception term is the longer "senior software developer" - so this cannot pass
+        // on the exception's coat-tails.
+        expect(issued).toContain('title.imatch."(');
+        expect(issued).toContain("software");
         const body = await res.json();
         expect(body.degraded).toBe("pool-timeout");
       } finally {
