@@ -3276,7 +3276,11 @@ async function cheapDegradedResponse(
         "x-cm-relaxed": relaxedHeader,
         ...(status >= 500 ? { "Retry-After": "2" } : {}),
         // The deadline mark names an internal budget; an unresolved reader gets the coarse total like every other path.
-        "Server-Timing": resolved.timingReader ? `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"` : `total;dur=${Math.round(elapsedMs)}`,
+        // A timing reader gets both: a lane summing total;dur used to see nothing at all on the slowest answers and read
+        // the absence as speed, so the deadline path now publishes the same total as the clean one beside its own mark.
+        "Server-Timing": resolved.timingReader
+          ? `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}", total;dur=${Math.round(elapsedMs)}`
+          : `total;dur=${Math.round(elapsedMs)}`,
       },
     });
     response.headers.set("X-CM-Request-ID", timing.requestId);

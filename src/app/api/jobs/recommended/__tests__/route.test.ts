@@ -1494,6 +1494,9 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(res.status).toBe(200);
         expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
         expect(res.headers.get("Server-Timing")).toContain("deadline;dur=");
+        // Every other path publishes total;dur. This one published only `deadline`, so a lane summing total;dur saw
+        // nothing on the slowest responses and read the absence as speed (measured 13 Dec on build 0327603).
+        expect(res.headers.get("Server-Timing")).toContain("total;dur=");
         const body = await res.json();
         expect(body.degraded).toBe("deadline-fallback");
         expect(body.jobs.length).toBe(5);
