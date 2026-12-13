@@ -50,7 +50,7 @@ const LIST_MODE = new Set(['workable', 'breezy']);
  * fill it. Rippling's v2 list has no date field at all, which leaves every row sorting to the tail of a
  * `posted_at DESC NULLS LAST` feed. Fill-only: a row that already has a date is never touched.
  */
-const POSTED_AT_FILL = new Set(['rippling', 'bamboohr']);
+const POSTED_AT_FILL = new Set(['rippling', 'bamboohr', 'careerplug']);
 const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity', 'careerplug', 'rippling', 'successfactors']);
 const ALL_SOURCES = [...LIST_MODE, ...DETAIL_MODE];
 

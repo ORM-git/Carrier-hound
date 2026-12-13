@@ -8,6 +8,8 @@ import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from
 // target = "{tenant}" (the subdomain). Each row is <a aria-label="{title} in {place}" href="/jobs/{numeric id}"> with a
 // .name span (title) and a .job-location block. Pages are 30 rows, linked as /jobs?page=N.
 // robots.txt (careerplug.com and tenant hosts) disallows /j/, /apply-style paths, /jobs.js and /manage/; only /jobs and /jobs?page=N are read.
+// The detail GET on /jobs/{id} redirects to /jobs/{id}/apps/new (the application form with the posting embedded); that
+// is the page both the body and the date are read from, so the code assumes /jobs/{id} is a posting page at its peril.
 // One GET per page, at most CAREERPLUG_MAX_PAGES pages per board; the page links are built here, never followed from the HTML.
 export const CAREERPLUG_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,80}$/;
 export const CAREERPLUG_MAX_PAGES = 8;
@@ -58,6 +60,32 @@ async function tenantAllowsJobs(slug: string): Promise<boolean> {
     tenantRobotsCache.set(slug, rules);
   }
   return !robotsBlocks(rules, '/jobs') && !robotsBlocks(rules, '/jobs?page=2');
+}
+
+/**
+ * `datePosted` out of the page's JSON-LD JobPosting block, as ISO. The posting page carries no visible date we can
+ * trust (the bare /jobs/{id} URL 302s to /jobs/{id}/apps/new and the only date-shaped strings there are form
+ * timestamps), but it does embed one `application/ld+json` JobPosting with `datePosted` - verified live 13 Dec 2026
+ * on culligan-careers job 3730958: "2026-12-11T14:19:35+00:00". Null when the block, the field or the date is missing.
+ */
+export function parseCareerPlugPostedAt(html: string): string | null {
+  const blocks = [...(html || '').matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)];
+  for (const b of blocks) {
+    let data: any;
+    try {
+      data = JSON.parse(b[1]);
+    } catch {
+      continue; // a malformed block is not a date
+    }
+    for (const node of Array.isArray(data) ? data : [data]) {
+      if (!node || typeof node !== 'object') continue;
+      if (String(node['@type'] || '').toLowerCase() !== 'jobposting') continue;
+      if (typeof node.datePosted !== 'string') continue;
+      const d = new Date(node.datePosted);
+      if (!Number.isNaN(d.getTime())) return d.toISOString();
+    }
+  }
+  return null;
 }
 
 export interface CareerPlugRow { id: string; title: string; location: string }
@@ -132,6 +160,7 @@ export class CareerPlugAdapter implements SourceAdapter {
     const budget = detailBudget(ctx, startedAt);
     const stats = emptyDetailStats();
     const descriptionById = new Map<string, string>();
+    const postedAtById = new Map<string, string>();
     for (const j of seen.values()) {
       const known = ctx?.knownJobs?.get(`${slug}-${j.id}`);
       if (known) {
@@ -148,6 +177,8 @@ export class CareerPlugAdapter implements SourceAdapter {
         const page = await politeFetchText(`https://${slug}.careerplug.com/jobs/${j.id}`, { rateLimitMs: CAREERPLUG_INTERVAL_MS });
         const desc = cleanAndTruncateDescription(parseCareerPlugDetail(page || ''), 4000);
         if (desc) descriptionById.set(j.id, desc);
+        const postedAt = parseCareerPlugPostedAt(page || '');
+        if (postedAt) postedAtById.set(j.id, postedAt);
       } catch {
         // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
       }
@@ -183,7 +214,7 @@ export class CareerPlugAdapter implements SourceAdapter {
         currency: 'USD',
         salary_period: 'yearly',
         category: source.category || detectCategory(j.title, []),
-        posted_at: null as any,
+        posted_at: postedAtById.get(j.id) ?? null,
         discovered_at: nowIso,
         last_seen_at: nowIso,
         verified: true,
