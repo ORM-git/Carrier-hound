@@ -95,6 +95,7 @@ describe("what the owner will notice, recorded rather than discovered", () => {
 
 describe("cached display scores are invalidated", () => {
   it("the score version moved past the pre-looseness value", () => {
-    expect(MATCH_SCORE_VERSION).toBeGreaterThanOrEqual(4);
+    // 4 is #2071's bump for the graded parts; this change adds its own so cached display scores drop again.
+    expect(MATCH_SCORE_VERSION).toBeGreaterThanOrEqual(5);
   });
 });
