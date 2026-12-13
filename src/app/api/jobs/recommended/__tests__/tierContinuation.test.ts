@@ -170,7 +170,9 @@ describe("flag on", () => {
   it("a rung that never settles still serves the strict page, inside its own cap", async () => {
     // Owner, 13 Dec: a widened row is a bonus, never a reason to lose the rows already in hand. Before the per-rung
     // cap this spent the whole tier budget and the request answered at its deadline with no rows.
-    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    // Budget 6000, not 2000: at 2000 the tier budget (1334ms) sat inside this case's own 3000ms bound, so the
+    // case passed with the cap mutated out. The fixture must be able to fail.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "6000";
     state.hangJobsQueryNo = 2; // the first rung query
     const started = Date.now();
     const { status, body } = await call();
