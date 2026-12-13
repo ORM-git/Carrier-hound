@@ -628,11 +628,36 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
             };
           },
         });
+      // The fallback's own read is answered with a one-row page, so the page-filling continuation below is a
+      // property of this test rather than of how many rows the fixture happened to return. Without that, the
+      // continuation only fires when the fallback page came back short, and the read count swung between 1 and 2
+      // on a busy runner - which is a test hoping for a path rather than testing it.
+      const shortPage = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                Promise.resolve(
+                  (t as any).then((r: any) => ({ ...r, data: Array.isArray(r?.data) ? r.data.slice(0, 1) : r?.data }))
+                ).then(onF, onR);
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? shortPage(r) : r;
+            };
+          },
+        });
       (globalThis as any).__mockSupabaseClient = {
         ...db,
         from: (table: string) => {
           const builder = db.from(table);
-          if ((table === "jobs" || table === "jobs_public") && jobsReads++ < STRICT_READS) return hang(builder);
+          if (table === "jobs" || table === "jobs_public") {
+            const n = jobsReads++;
+            if (n < STRICT_READS) return hang(builder);
+            if (n === STRICT_READS) return shortPage(builder);
+          }
           return builder;
         },
       };
@@ -649,12 +674,18 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         // The strict pool's reads hung and never ran, so the first jobs read that reached the table is the
         // fallback's. (A page-filling continuation read follows it, and it legitimately skips the relevance term.)
         expect(jobsReads).toBeGreaterThan(STRICT_READS);
-        // Exactly two jobs reads reached the table: the fallback's, then the page-filling continuation (which
-        // legitimately skips the relevance term). A future extra strict read would settle first and satisfy the
-        // assertions below while the fallback was broken, so the count is part of the guard: it fails loudly on a
-        // change to the pool's shape rather than passing quietly.
-        expect(state.reads.filter((r) => r.table.startsWith("jobs")).length).toBe(2); // the fallback, then the page-filling continuation
-        const fallback = state.reads[0];
+        // Two reads, asserted separately rather than as one number: the fallback's own read, then the page-filling
+        // continuation that the short page above guarantees. A future extra strict read would settle first and
+        // satisfy the assertions below while the fallback was broken, so the absence of a third read is part of the
+        // guard too.
+        const [fallback, continuation, ...extraJobsReads] = state.reads.filter((r) => r.table.startsWith("jobs"));
+        // The invariant the read count was standing in for: the FIRST read to reach the table is the fallback's own
+        // query, carrying the saved role, the saved country and the relevance term. That survives any change in how
+        // many stages fit inside the budget, which a count of reads does not.
+        expect(state.reads[0], "the first read to reach the table must be the fallback's").toBe(fallback);
+        expect(fallback, "the degraded fallback must issue its own jobs read").toBeTruthy();
+        expect(continuation, "a short fallback page must be filled by a continuation read").toBeTruthy();
+        expect(extraJobsReads, "no third jobs read: the fallback and its continuation are the whole degraded path").toEqual([]);
         const clauses = fallback?.clauses ?? [];
         expect(clauses.length).toBeGreaterThan(0);
         const issued = clauses.join(" | ");
