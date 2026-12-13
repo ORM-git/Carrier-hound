@@ -1329,14 +1329,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const startRung = cursor?.rung ?? 0;
     if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
       && !industryActive && rows.length < pageSize) {
+      // Neither the work model nor the category is a rung (owner, 13 Dec): the reader asked for them, and nothing
+      // below the page may open them again. They are absent from this input rather than passed and ignored, so a
+      // filter that cannot widen is visible at the call site.
       const rungs = planRungs({
         date: Boolean(dateParam && datePostedCutoff(dateParam)),
-        work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
         job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
         seniority: Boolean((levelParam && levelParam.trim().toLowerCase() !== "all")
           || (experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()))),
         place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"),
-        category: Boolean(category && category !== "all"),
         other_countries: Boolean(countryCodeParam && countryCodeParam.trim() && countryCodeParam.trim().toLowerCase() !== "all"),
       });
       if (rungs.length > 0) {
@@ -1346,10 +1347,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         for (const [id, provenance] of tierProvenance ?? []) baseProvenance.set(id, provenance);
         tierProvenance = baseProvenance;
         const have = new Set(rows.map((r: any) => String(r.id)));
+        // One entry per rung, and no entry for a filter that is not one: keying this map by LadderRung is what
+        // makes "a rung that clears the category" impossible to write by accident.
         const cleared: Record<LadderRung, Partial<FilterBar>> = {
-          date: { date: "" }, work_model: { workModel: "", remoteOnly: false },
+          date: { date: "" },
           job_type: { jobType: "" }, seniority: { level: "", experience: "" }, place: { location: "" },
-          category: { category: "" }, other_countries: { countryCode: "", location: "" },
+          other_countries: { countryCode: "", location: "" },
         };
         const firstRungIndex = Math.max(0, startRung - 1);
         const ladderDeadline = Date.now() + LADDER_BUDGET_MS;
