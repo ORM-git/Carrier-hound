@@ -211,6 +211,8 @@ export default function JobFilterBar({
   const isSaved = (k: "countryCode" | "jobType" | "workModel") => savedKeys.includes(k);
   const savedTitle = "From your saved preferences. It ranks your results; confirm it to filter strictly.";
 
+  const sortLabel = filters.sort === "match" ? "Top matched" : "Most recent";
+
   // Formatted labels for chips
   const levelInfo = formatMultiLabel(filters.level, "Level", EXPERIENCE_LEVEL_LABELS);
   const jobTypeInfo = formatMultiLabel(shown.jobType, "Job type", JOB_TYPE_FILTER_LABELS);
@@ -246,11 +248,11 @@ export default function JobFilterBar({
             type="button"
             ref={(el) => { triggerRefs.current["sort_mobile"] = el; }}
             onClick={() => handleOpenPopover("sort_mobile")}
-            aria-label={`Sort by Recommended: ${filters.sort === "match" ? "Top matched" : "Most recent"}`}
+            aria-label={`Sort by: ${sortLabel}`}
             className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-full border border-[#CBD5E1] bg-white text-[#0F172A] text-xs font-semibold hover:bg-[#F1F5F9] transition cursor-pointer shadow-2xs"
           >
             <ArrowUpDown className="w-3.5 h-3.5 text-[#475569]" />
-            <span>Recommended</span>
+            <span>{sortLabel}</span>
             <ChevronDown className="w-3 h-3 text-[#475569]" />
           </button>
           {activePopover === "sort_mobile" && (
@@ -642,11 +644,11 @@ export default function JobFilterBar({
               type="button"
               onClick={() => handleOpenPopover("sort")}
               aria-expanded={activePopover === "sort"}
-              aria-label={`Sort by Recommended: ${filters.sort === "match" ? "Top matched" : "Most recent"}`}
+              aria-label={`Sort by: ${sortLabel}`}
               className="h-8 px-2 lg:px-2.5 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A] text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 hover:bg-[#F8FAFC] cursor-pointer shadow-2xs shrink-0 whitespace-nowrap"
             >
               <ArrowUpDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
-              <span className="truncate max-w-[90px] sm:max-w-[130px]">Recommended</span>
+              <span className="truncate max-w-[90px] sm:max-w-[130px]">{sortLabel}</span>
               <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 

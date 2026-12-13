@@ -520,10 +520,19 @@ describe("reset and isolation", () => {
     await mount();
     expect(h.calls[0]?.sortBy).toBe("match");
     expect(screen.getAllByRole("button", { name: "For You" }).length).toBeGreaterThan(0);
-    const sortButtons = screen.getAllByRole("button", { name: /Sort by Recommended:/ });
+    const sortButtons = screen.getAllByRole("button", { name: /^Sort by/ });
+    expect(sortButtons.length).toBeGreaterThan(0);
+    for (const button of sortButtons) {
+      expect(button.getAttribute("aria-label")).toBe("Sort by: Top matched");
+      expect(button.textContent).toBe("Top matched");
+    }
     fireEvent.click(sortButtons[0]);
     fireEvent.click(screen.getByRole("button", { name: "Most recent" }));
     await flush();
+    for (const button of screen.getAllByRole("button", { name: /^Sort by/ })) {
+      expect(button.getAttribute("aria-label")).toBe("Sort by: Most recent");
+      expect(button.textContent).toBe("Most recent");
+    }
     const newest = h.calls.filter((c) => c.sortBy === "newest");
     expect(newest.map((c) => c.page)).toEqual([1, 2]);
   });
