@@ -39,6 +39,8 @@ export interface OracleReq {
   ContractType?: string | null;
   ShortDescriptionStr?: string | null;
   secondaryLocations?: { Name?: string }[];
+  /** Returned only when `expand` asks for it. Carries the city when PrimaryLocation is country-only. */
+  workLocation?: { TownOrCity?: string | null; Region1?: string | null; Country?: string | null }[];
 }
 
 export interface OracleRequisitionDetail {
@@ -46,6 +48,27 @@ export interface OracleRequisitionDetail {
   ExternalDescriptionStr?: string | null;
   ExternalQualificationsStr?: string | null;
   ExternalResponsibilitiesStr?: string | null;
+}
+
+/**
+ * Locations for one requisition. PrimaryLocation is the source of truth when it names a city
+ * ("Bengaluru, Karnataka, India"). Some tenants publish only the country there and put the city in
+ * workLocation[].TownOrCity instead - verified live 2026-12-13 on Nokia's tenant
+ * (fa-evmr-saasfaprod1, site CX_1): PrimaryLocation "India", workLocation[0].TownOrCity "Bangalore".
+ * That city is only returned when `expand` asks for requisitionList.workLocation, so the fetch does.
+ * A country-only primary keeps the country in the string ("Bangalore, India") rather than dropping it.
+ */
+export function oracleLocations(
+  r: Pick<OracleReq, 'PrimaryLocation' | 'secondaryLocations' | 'workLocation'>
+): string[] {
+  const primary = cleanText(r.PrimaryLocation || '');
+  const towns = Array.from(new Set((r.workLocation || []).map((w) => cleanText(w.TownOrCity || '')).filter(Boolean)));
+  const secondary = (r.secondaryLocations || []).map((s) => s.Name).filter((x): x is string => !!x);
+  const countryOnly = !!primary && !primary.includes(',');
+  const locs = countryOnly && towns.length
+    ? [...towns.map((t) => `${t}, ${primary}`), ...secondary]
+    : [primary, ...secondary];
+  return locs.filter((x): x is string => !!x);
 }
 
 export class OracleCloudAdapter implements SourceAdapter {
@@ -68,7 +91,7 @@ export class OracleCloudAdapter implements SourceAdapter {
     for (let page = 0; page < MAX_PAGES; page++) {
       const url =
         `https://${host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true` +
-        `&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=${site},limit=${LIMIT},offset=${page * LIMIT}`;
+        `&expand=requisitionList.secondaryLocations,requisitionList.workLocation&finder=findReqs;siteNumber=${site},limit=${LIMIT},offset=${page * LIMIT}`;
       const data = await politeFetchJson<{ items?: { TotalJobsCount?: number; requisitionList?: OracleReq[] }[] }>(url);
       const it = data?.items?.[0];
       if (!it || !Array.isArray(it.requisitionList)) {
@@ -132,7 +155,7 @@ export class OracleCloudAdapter implements SourceAdapter {
       if (seen.has(id)) continue;
       seen.add(id);
       const title = cleanText(r.Title);
-      const locs = [r.PrimaryLocation, ...(r.secondaryLocations || []).map((s) => s.Name)].filter((x): x is string => !!x);
+      const locs = oracleLocations(r);
       const location = cleanText(Array.from(new Set(locs)).join('; ') || 'Unspecified');
       const wt = (r.WorkplaceTypeCode || r.WorkplaceType || '').toUpperCase();
       const remote = wt === 'REMOTE' || detectRemote(title, location);
