@@ -1953,7 +1953,7 @@ function JobsPageInner() {
     if (selectedJob?.id) phCapture("job_viewed", { jobId: selectedJob.id });
   }, [selectedJob?.id]);
 
-  // Similar jobs: same category first, country only as fallback; API-fetched if direct link
+  // Similar jobs: same category only; API-fetched if direct link
   const similarJobs = useMemo(() => {
     if (!selectedJob) return [];
     const pool = liveJobs.length > 1 ? liveJobs : (apiSimilarJobs.length > 0 ? apiSimilarJobs : liveJobs);
