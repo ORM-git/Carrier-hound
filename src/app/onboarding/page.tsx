@@ -13,7 +13,6 @@ import {
 } from "@/lib/auth/session";
 import { UserPreferences } from "@/lib/auth/types";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
-import { phCapture } from "@/lib/analytics/posthog";
 import { track } from "@/lib/analytics/taxonomy";
 import { Loader2, AlertCircle } from "lucide-react";
 import { toast } from "react-toastify";

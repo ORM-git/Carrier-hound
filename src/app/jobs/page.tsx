@@ -33,7 +33,6 @@ import "./mobile-reference.css";
 import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
 import ProUpgradeScreen from "@/components/billing/ProUpgradeScreen";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
-import { formatJobType } from "@/lib/jobs/formatJobType";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
 import { matchCountryWithStrictFallback } from "@/lib/countries";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
@@ -2612,6 +2611,7 @@ function JobsPageInner() {
     hidden: effectiveViewHiddenJobs,
     sort: sortBy,
   }), [
+    preferences?.salaryCurrency,
     selectedCountryCode,
     selectedLocation,
     selectedCategory,
@@ -2628,7 +2628,6 @@ function JobsPageInner() {
     selectedIncludedCompanies,
     selectedExcludedCompanies,
     selectedYears,
-    viewHiddenJobs,
     effectiveViewHiddenJobs,
     sortBy,
   ]);
@@ -3198,7 +3197,6 @@ function JobsPageInner() {
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
-                        const formattedJobType = formatJobType(job.type);
 
                         return (
                           <motion.article
