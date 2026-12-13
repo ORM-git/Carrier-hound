@@ -895,8 +895,20 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // default for many non-tech roles. Here the gate has already passed, so the category is a hint rather than proof and
   // may name its own field.
   if (roleScore < 40 && userCategories.length > 0 && category) {
-    const jobField = fieldForCategory(category) ?? (category === "engineering" ? "engineering" : null);
-    const profileFields = new Set(userCategories.map((c) => fieldForCategory(c)).filter(Boolean) as string[]);
+    // Both sides go through the same normaliser. Production stores SLUGS in user_preferences.categories
+    // (engineering x18, engineering+tech x6, marketing x4 ...), so mapping only the job side would have silently taken
+    // the 15 points away from the 18 readers who picked "engineering" - the opposite of the intent.
+    const fieldOf = (c: string): string | null => {
+      const f = fieldForCategory(c);
+      if (f) return f;
+      if (c === "engineering") return "engineering";
+      return null;
+    };
+    const jobField = fieldOf(category);
+    const profileFields = new Set(userCategories.map(fieldOf).filter(Boolean) as string[]);
+    // "tech" is a UI pill that expands to three fields and exists as no stored job value; without this it matches
+    // nothing on either side.
+    if (userCategories.some((c) => c === "tech")) { profileFields.add("engineering"); profileFields.add("devops"); profileFields.add("data"); }
     const matches = jobField ? profileFields.has(jobField) : userCategories.some((c) => c === category || category.includes(c));
     if (matches) {
       roleScore = Math.min(40, roleScore + 15);
