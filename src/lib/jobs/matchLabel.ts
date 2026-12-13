@@ -49,3 +49,12 @@ export function matchTierForRow(score: number | null | undefined, rolePercent?: 
   if (typeof rolePercent === "number" && Number.isFinite(rolePercent) && rolePercent <= 0) return null;
   return matchTier(score);
 }
+
+/**
+ * The card's label for a row whose role part is zero. Owner, 13 Dec, confirmed twice: "Different role". It is
+ * authorised copy, not a placeholder, and it replaces the tier label rather than sitting beside it.
+ */
+export const ROLE_ZERO_CARD_LABEL = "Different role";
+
+/** The detail's sentence form of the same fact. */
+export const ROLE_ZERO_SENTENCE_LABEL = "This job is a different role from the ones you match";

@@ -40,10 +40,11 @@ const renderCard = (props: Record<string, unknown>) =>
   );
 
 describe("the match label follows the role part, not the total", () => {
-  it("role 0 at 73% claims no tier", () => {
+  it("role 0 at 73% says Different role, never a tier", () => {
     const { unmount } = renderCard({ job: { ...fixtureJob(1), matchBreakdown: breakdown(0) } });
     expect(document.body.textContent).not.toContain("GOOD MATCH");
     expect(document.body.textContent).not.toContain("STRONG MATCH");
+    expect(screen.getAllByText("Different role").length).toBeGreaterThan(0);
     unmount();
   });
 

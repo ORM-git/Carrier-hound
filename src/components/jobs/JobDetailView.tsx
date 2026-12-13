@@ -55,7 +55,7 @@ import {
 } from "lucide-react";
 
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
-import { MATCH_TIER_SENTENCE_LABEL, matchTierForRow } from "@/lib/jobs/matchLabel";
+import { MATCH_TIER_SENTENCE_LABEL, ROLE_ZERO_SENTENCE_LABEL, matchTierForRow } from "@/lib/jobs/matchLabel";
 import type { RequirementCheck } from "@/lib/matcher/requirementChecklist";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
 import { companyTypeFit } from "@/lib/matcher/companyTypeFit";
@@ -426,7 +426,10 @@ export default function JobDetailView({
   // The role part gates the label (owner, 13 Dec): a row whose role component is zero is not a good match, however
   // much location, job type and recency add up to. Same rule as the card, same table.
   const matchTierValue = matchTierForRow(matchScore, job.matchBreakdown?.role);
-  const matchLabel = matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : "";
+  // A role-zero row carries the owner's sentence instead of a tier it has not earned (13 Dec: "Different role").
+  const matchLabel = matchTierValue
+    ? MATCH_TIER_SENTENCE_LABEL[matchTierValue]
+    : (matchScore !== null && job.matchBreakdown && job.matchBreakdown.role <= 0 ? ROLE_ZERO_SENTENCE_LABEL : "");
 
   // One posted-age label, computed once. A date that exists but does not parse (a literal "recently"
   // from a feed) renders nothing at all: no dangling "· " in the header and no empty pill on mobile.
