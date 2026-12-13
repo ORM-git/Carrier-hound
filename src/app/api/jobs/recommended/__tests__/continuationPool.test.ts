@@ -102,7 +102,9 @@ describe("flag off (default)", () => {
     expect(state.jobQueries).toBe(1);
     // The paging contract (QA live, 11 Dec): hasNextPage is present and boolean on every path. Nothing else is added.
     // referenceInstant joined the payload with #2126 (row 43 card-vs-detail); it is a clock, not a body-shape change.
-    expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "page", "pageSize", "referenceInstant"]);
+    // appliedEligibility (#2181) is the eligibility filter's own report, present because this reader has a country;
+    // it is not a continuation field. Everything the continuation pool could add is still absent.
+    expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "page", "pageSize", "referenceInstant"]);
     expect(typeof body.hasNextPage).toBe("boolean");
   });
 });

@@ -19,6 +19,8 @@ import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnr
 import { NextResponse } from "next/server";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
+import { applyEligibilityFilter } from "@/lib/jobs/eligibility";
+import { eligibilityOrFilter } from "@/lib/jobs/eligibilityPredicate";
 import {
   buildRankedListKey, decodeRankedListValue, encodeRankedListValue, entryFreshness, filterSignature, valueMatchesKey,
   CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput,
@@ -247,6 +249,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Handler entry, before the pre-pool group. Those four reads run before `strictStart` and were therefore
     // invisible in Server-Timing: the header reported ~1.7s while the client waited ~3.4s. Measured, not inferred.
     const handlerStart = Date.now();
+    // The saved eligibility preference, read with the other prefs. Undefined means "never chose", which is on.
+    let eligibilityFilterPref: boolean | undefined;
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     if (authHeader && authHeader.startsWith("Bearer ") && hasServiceKey) {
       const token = authHeader.replace("Bearer ", "").trim();
@@ -272,7 +276,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             settleWithin(
               supabaseAdmin
                 .from("user_preferences")
-                .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency")
+                .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter")
                 .eq("user_id", user.id)
                 .maybeSingle(),
               PREPOOL_READ_BUDGET_MS,
@@ -288,6 +292,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           isPro = entitlement ? Boolean(entitlement.isPro) : false;
           displayAnswers = loadedDisplayAnswers;
           const prefs = prefsResult.data;
+          // Owner, 13 Dec: the eligibility filter is the reader's to turn off, and /api/jobs/search already honours
+          // that preference (eligibility_filter, plus the eligibility=on|off param). The recommended feed used to
+          // apply the rule unconditionally, so a reader who had turned it off in search still had it applied here.
+          eligibilityFilterPref = (prefs as any)?.eligibility_filter;
 
           if (prefs) {
             dbAnswers = {
@@ -356,6 +364,16 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       resumeProfile: dbAnswers.resumeProfile ?? null,
       preferredSkills: dbAnswers.preferredSkills ?? [],
     };
+    // The reader's location eligibility, computed once and used by both the query predicate and the JS authority.
+    const eligibilityCountries = [answers.country, answers.countryCode, ...(answers.locations || [])].filter(Boolean) as string[];
+    // Same precedence as search: an explicit eligibility=on|off on the request beats the saved preference, and the
+    // saved preference beats the default. Off means the rule does not run at all, so nothing is filtered and the
+    // response does not claim an eligibility report.
+    const eligibilityParam = searchParams.get("eligibility");
+    const isEligibilityActive = eligibilityParam === "off" ? false : eligibilityParam === "on" ? true : eligibilityFilterPref !== false;
+    const eligibilityNormalized = normalizeUserCountries(eligibilityCountries);
+    const eligibilityCodes = eligibilityNormalized.codes;
+    const eligibilityNames = eligibilityNormalized.names;
 
     const isPersonalized = hasOnboardingAnswers(answers);
 
@@ -567,6 +585,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // 2. Remote only hard filter
     if (filters.remoteOnly) {
       query = query.eq("remote", true);
+    }
+
+    // 3. The reader's own eligibility rule, in the query. The feed used to serve rows this rule rejects, and the
+    // scorer's all-zero rejection is exactly where the 50% cards came from (eligibility.ts:713 and the seniority
+    // gates). The predicate is proven never to drop a row isJobEligible admits (eligibilityPredicate.test.ts); the JS
+    // filter after the query stays the authority for the two branches SQL cannot express.
+    if (isEligibilityActive && eligibilityCodes.length > 0) {
+      query = query.or(eligibilityOrFilter(eligibilityCodes, eligibilityNames));
     }
 
     // T7 (owner 9 Dec): the other-countries tier holds worldwide/open remote rows only - never a
@@ -1134,16 +1160,21 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // The exclusion, applied to the rows already fetched: a job that lists an excluded skill is dropped, and a job
     // with no skill data is kept (it has nothing that matches). Same rule the RPC enforced, moved off the query
     // because running it there cost the pool ten times the time.
-    const rawJobs = needsSkillsForExclusion
-      ? (rawPoolRows || []).filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
-      : rawPoolRows;
-    // Every other read that can put a row on this page - the continuation pool, the tail past the pool, the ladder's
-    // terminal read - has to honour the same exclusion, or the filter looks like it did nothing: the pool came back
-    // with two rows and the refill filled the page with twenty-five the reader had excluded.
     const applySkillExclusion = (rows: any[] | null | undefined): any[] =>
       needsSkillsForExclusion
         ? (rows || []).filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
         : (rows || []);
+    // Belt and braces on the pool: the query narrowed to eligible rows, and this is the authority that decides. A
+    // remote row whose location names a foreign country, and an "India" that means Indiana, both pass the SQL
+    // predicate and are removed here - the same function the search route calls, so the two routes cannot disagree.
+    const eligibility = applyEligibilityFilter(applySkillExclusion(rawPoolRows), eligibilityCountries, { filterEnabled: isEligibilityActive });
+    const rawJobs = eligibility.eligibleJobs;
+    const appliedEligibility = eligibility.appliedEligibility;
+    // Every other read that can put a row on this page - the continuation pool, the tail past the pool, the ladder's
+    // terminal read - has to pass the same two filters, or they look like they did nothing: the pool came back with
+    // two rows and the refill filled the page with twenty-five the reader could not take (the 50% cards).
+    const admitRows = (rows: any[] | null | undefined): any[] =>
+      applyEligibilityFilter(applySkillExclusion(rows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
     timing.rows("candidateRows", rawJobs?.length ?? 0);
 
     if (error) {
@@ -1425,7 +1456,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           const rawTerminalAll: any[] = outcome.result?.data || [];
           // The tail fills the page past the pool, so it has to honour the same exclusion: without this, an excluded
           // skill's rows came back here and the filter looked like it did nothing (a page of 25, all of them React).
-          const rawTerminal = applySkillExclusion(rawTerminalAll);
+          const rawTerminal = admitRows(rawTerminalAll);
           ladderTailHasNext = rawTerminal.length >= take;
           const seen = new Set<string>(cappedJobs.map((j: any) => j.id));
           ladderTailRows = rawTerminal.filter((j: any) => !seen.has(j.id)).slice(0, need);
@@ -1491,7 +1522,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           // shows is still proof that the query had more rows, and filtering first reported the end of the list early
           // (QA, 11 Dec). The wrong side to be wrong on, because a lying end is what he photographed twice.
           tailHasNext = rawTail.length > take;
-          const data: any[] = applySkillExclusion(rawTail).filter((j: any) => !seenIds.has(j.id));
+          const data: any[] = admitRows(rawTail).filter((j: any) => !seenIds.has(j.id));
           tailRows = data.slice(0, take);
 
         } else {
@@ -1521,7 +1552,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           log.warn("Continuation query failed; serving the matched list only", { error: contError.message || contError });
         } else {
           const seen = new Set<string>(cappedJobs.map((j: any) => j.id));
-          continuationRows = rankContinuation(applySkillExclusion(contData).filter((j: any) => !seen.has(j.id)), answers, scoredAt, {
+          continuationRows = rankContinuation(admitRows(contData).filter((j: any) => !seen.has(j.id)), answers, scoredAt, {
             roleExceptions: levelExceptionTerms(levelParam, answers.roles || []),
           });
         }
@@ -1834,6 +1865,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       ...(salaryFloorActive && !belowFloor && formattedJobs.length < pageSize ? { belowFloorAvailable: true } : {}),
       personalized: isPersonalized || hasResume,
       isPro,
+      // The same field the search route reports, from the same function, so a reader (or a test) can see what the
+      // reader's own location eligibility removed rather than guessing why the list is shorter.
+      ...(appliedEligibility ? { appliedEligibility } : {}),
       // Unknown entitlement is its own state, not a Free verdict (owner, 12 Dec): both reads failed, so the rows are
       // unscored and the client says so in one line rather than offering a Free "add a resume" prompt to a Pro reader.
       ...(entitlementUnknown ? { entitlementUnknown: true } : {}),

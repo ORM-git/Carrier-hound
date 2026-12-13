@@ -121,11 +121,13 @@ describe("golden: flag-off output equals current main", () => {
     const text = JSON.stringify(out, null, 1);
     if (process.env.GOLDEN_WRITE) { writeFileSync(process.env.GOLDEN_WRITE, text); return; }
     // hasNextPage and nextCursor are stripped from both sides: the paging contract (every path carries hasNextPage as
-    // a boolean) is newer than this golden and is asserted below instead of being re-baselined into it.
+    // a boolean) is newer than this golden and is asserted below instead of being re-baselined into it. appliedEligibility
+    // (#2181) is stripped for the same reason: a per-request report of what the eligibility filter removed, not part of
+    // the body this golden pins.
     const withoutPaging = (v: any): any =>
       Array.isArray(v) ? v.map(withoutPaging)
       : v && typeof v === "object"
-        ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "hasNextPage" && k !== "nextCursor" && k !== "referenceInstant").map(([k, x]) => [k, withoutPaging(x)]))
+        ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "hasNextPage" && k !== "nextCursor" && k !== "referenceInstant" && k !== "appliedEligibility").map(([k, x]) => [k, withoutPaging(x)]))
         : v;
     const g = JSON.parse(readFileSync(join(__dirname, "fixtures", "recommended-flag-off.golden.json"), "utf8"));
     expect(JSON.stringify(withoutPaging(out), null, 1)).toBe(JSON.stringify(withoutPaging(g), null, 1));
