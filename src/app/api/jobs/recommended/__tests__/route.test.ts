@@ -868,6 +868,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(res.status).toBe(200);
         expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-fallback");
         expect(res.headers.get("Server-Timing")).toContain("cheap;dur=");
+        // The phase entries the exclusion investigation needs: the pool as a whole, the arms it was read in,
+        // and scoring separately, so a slow answer can be attributed instead of guessed at.
+        const timingHeader = res.headers.get("Server-Timing") || "";
+        expect(timingHeader).toContain("pool;dur=");
+        expect(timingHeader).toContain("score;dur=");
         const body = await res.json();
         expect(body.degraded).toBe("pool-timeout-fallback");
         expect(body.jobs.length).toBe(5);

@@ -953,9 +953,23 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         )
       : null;
     const readStrictPool = () => {
-      if (!strictPoolArms) return buildPoolQuery(answers, dbPaging, false, undefined, strictFilters, false, undefined, undefined, poolIntent);
-      const readArm = (arm: "country" | "remote") =>
-        Promise.resolve(buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, arm, poolIntent));
+      if (!strictPoolArms) {
+        const soloStart = Date.now();
+        return Promise.resolve(buildPoolQuery(answers, dbPaging, false, undefined, strictFilters, false, undefined, undefined, poolIntent))
+          .then((res: any) => {
+            serverTiming.push(`soloArm;dur=${Date.now() - soloStart}`);
+            return res;
+          });
+      }
+      const readArm = (arm: "country" | "remote") => {
+        const armStart = Date.now();
+        return Promise.resolve(buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, arm, poolIntent))
+          .then((res: any) => {
+            // One entry per arm: a serial second call shows as two entries instead of hiding inside one total.
+            serverTiming.push(`${arm}Arm;dur=${Date.now() - armStart}`);
+            return res;
+          });
+      };
       return Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
         const error = countryRes?.error || remoteRes?.error;
         if (error) return { data: null, error };
@@ -963,15 +977,19 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       });
     };
     let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), dbPaging ? undefined : STRICT_SLOW_MS);
+    // Where the pool phase actually went, alongside the per-arm entries readStrictPool pushes.
+    serverTiming.push(`pool;dur=${Date.now() - strictStart}`);
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
       // Strict pool over budget: fall back to the plain pool (no prefilter, no saved-country superset -
       // the guest-shaped query) with whatever time is left, so the feed still renders (QA, owner P0).
       log.warn("Strict pool exceeded budget; serving the plain pool", { personalized: isPersonalized });
       poolDegraded = true;
       degradedReason = "pool-timeout";
+      const plainStart = Date.now();
       poolOutcome = await withQueryBudget(
         buildPoolQuery({} as OnboardingAnswers, false, false, undefined, strictFilters, false, undefined, undefined, poolIntent)
       );
+      serverTiming.push(`plainPool;dur=${Date.now() - plainStart}`);
     }
     // Pro free-text search: the description-inclusive query runs only when title+company left the page short, inside
     // the remaining budget. If it times out, the title+company rows already fetched are served (never an error).
@@ -989,11 +1007,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // matching jobs with an honest flag beats an empty list.
       const postedAfter = new Date(Date.now() - FALLBACK_WINDOW_DAYS * 86_400_000).toISOString();
       log.warn("Recommended pool queries exceeded the tier budget; trying the windowed pool", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized, windowDays: FALLBACK_WINDOW_DAYS });
+      const windowedStart = Date.now();
       const fallbackOutcome = await withQueryBudget(
         buildPoolQuery({} as OnboardingAnswers, false, false, undefined, strictFilters, false, postedAfter, undefined, poolIntent),
         undefined,
         queryDeadline
       );
+      serverTiming.push(`windowed;dur=${Date.now() - windowedStart}`);
       const fallbackRows = fallbackOutcome.kind === "ok" ? fallbackOutcome.result?.data : null;
       if (fallbackOutcome.kind === "ok" && !fallbackOutcome.result?.error && Array.isArray(fallbackRows) && fallbackRows.length > 0) {
         poolOutcome = fallbackOutcome;
@@ -1084,6 +1104,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const dbHasNext = dbPaging ? (rawJobs || []).length > pageSize : false;
     const dbCount = dbPaging && typeof poolOutcome.result?.count === "number" ? poolOutcome.result.count : null;
     let cappedJobs = dbPaging ? dbPageRows : cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
+    // Scoring as its own phase: if a slow answer got a bigger pool, this is where it shows.
+    serverTiming.push(`score;dur=${Date.now() - scoredAt}`);
 
     // Guest cache miss above: freeze this request's composed order for follow-up pages.
     // Never a degraded answer: a slow request that served one cheap row used to be frozen here for the whole TTL, so
