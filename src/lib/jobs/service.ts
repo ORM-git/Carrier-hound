@@ -56,9 +56,14 @@ export interface LiveJob {
   location: string;
   date: string;
   salary: string;
-  /** Experience bounds (jobs.min/max_experience_years). Absent until the part-B migration and the select change; the card falls back to "0+ years exp". */
+  /** Experience bounds (jobs.min/max_experience_years). Queryable, but nothing in this repo writes them; the card reads `experience` below instead. */
   min_experience_years?: number | null;
   max_experience_years?: number | null;
+  /**
+   * The experience label both surfaces print, derived server-side from the job's full text (experienceFact) before a
+   * lean row drops its description. Null when the server could not read the text; jobFacts then prints "0+ years".
+   */
+  experience?: string | null;
   category: string;
   role_category?: RoleCategory | string | null;
   company_category?: CompanyCategory | string | null;

@@ -12,6 +12,7 @@ import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclus
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { leanProListFields } from "@/lib/jobs/leanList";
+import { experienceFact } from "@/lib/jobs/jobFacts";
 import { NextResponse } from "next/server";
 import { isTransientUpstreamError } from "@/lib/jobs/transientUpstreamError";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
@@ -271,10 +272,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const normalizedUserCountries = normalizeUserCountries(userLocations);
 
     // The non-Pro list mapper hardcodes company "Verified Employer" and logoUrl null, so it never reads the companies join: only Pro selects it.
+    // description is selected server-side only, to derive the card's experience chip from the job's own text
+    // (experienceFact). It is still never sent to a non-Pro client: the response sets description: "".
     const selectColumns = (isPro && hasServiceKey)
       ? "*, companies(name, logo_url, category, canonical_domain, domain)"
       : hasServiceKey
-      ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, role_category, top_keywords, is_remote"
+      ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, role_category, top_keywords, is_remote, description"
       : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, role_category, top_keywords, is_remote";
 
     const displayAnswers = await loadDisplayScoreAnswers(supabaseAdmin, userId, cfEnv);
@@ -283,10 +286,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const idParam = searchParams.get("id");
     if (idParam) {
       const cleanId = sanitizeSearchQuery(idParam).trim();
+      // description is read server-side for the experience chip and never returned (the response sets description: "").
       const singleColumns = (isPro && hasServiceKey)
         ? "*, companies(name, logo_url, category, canonical_domain, domain)"
         : hasServiceKey
-        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote"
+        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote, description"
         : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote";
 
       const { data: rawJobRow, error: singleError } = await (supabaseAdmin
@@ -397,6 +401,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         salary_display: isInactive || (!isPro && !userId) ? null : displaySalary,
         salary_original: isInactive || (!isPro && !userId) ? null : originalSalary,
         description: isInactive || !isPro ? "" : (jobRow.description || ""),
+        // The card's experience chip: one derivation, from the full text the server just read.
+        experience: experienceFact(jobRow),
         scoreRevision: scoreInputRevision(jobRow, isPro, scoredAt),
         // Numeric score is paid-only (owner, 24 Nov): never sent to guest/Free.
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
@@ -1452,6 +1458,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         applyUrl: "",
         applyDestination: classifyApplyDestination(""),
         description: "",
+        // The same experience derivation the Pro branch and the detail use, from the full text this query read
+        // server-side. The card renders it; the description itself still never leaves the server.
+        experience: experienceFact(row),
         skills: [],
         scoreRevision: scoreInputRevision(row, false, scoredAt),
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
