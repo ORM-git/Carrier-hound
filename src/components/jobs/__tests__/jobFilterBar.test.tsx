@@ -37,6 +37,33 @@ describe("JobFilterBar - Chip Labels and Unclipped Popovers", () => {
     cleanup();
   });
 
+  it("a locked Company chip is tappable and takes the reader to the upgrade path, instead of doing nothing", () => {
+    // Owner, 13 Dec: a Free reader who tapped the locked Company chip got nothing at all - the button was
+    // disabled, so no prompt, no navigation and no reason. A locked control that does nothing reads as broken
+    // rather than gated. It stays visibly locked and now runs the same upgrade path the header uses.
+    const onLockedProTap = vi.fn();
+    render(
+      <JobFilterBar
+        filters={defaultFilters}
+        onChange={vi.fn()}
+        onClearAll={vi.fn()}
+        activeCount={0}
+        hiddenCount={0}
+        onOpenAllFilters={vi.fn()}
+        onOpenMobileFilters={vi.fn()}
+        isMobileFiltersOpen={false}
+        mobileFiltersTriggerRef={{ current: null }}
+        hasConfirmedResume={false}
+        isPro={false}
+        onLockedProTap={onLockedProTap}
+      />
+    );
+    const chip = screen.getByLabelText("Company filter: Pro feature") as HTMLButtonElement;
+    expect(chip.disabled).toBe(false);
+    fireEvent.click(chip);
+    expect(onLockedProTap).toHaveBeenCalledTimes(1);
+  });
+
   it("does not wrap chips inside an overflow-x-auto container that clips popovers", () => {
     const { container } = renderFilterBar();
 
