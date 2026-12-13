@@ -134,6 +134,16 @@ const ELIGIBILITY_RE =
 const BOILERPLATE_RE =
   /\b(?:is (?:currently )?recruiting|our recruiting team|recruiting team will|recruiting@|reports to:?\s*recruiting|twice weekly payroll|faster pay|application process|submit your application|keep (?:it|your resume) on file)\b/i;
 
+/**
+ * Company praise and customer lists: the names in "industry leaders like Unilever, Uber, Anthropic, Snowflake and
+ * Siemens use X" are other companies, and a taxonomy term among them is that company, not a skill of the candidate.
+ * One blurb of this shape poisoned two rows in the sample, which is why it is a pattern rather than a gazetteer.
+ */
+const COMPANY_PRAISE_RE =
+  // "our customers" and "leading companies" are deliberately absent: "make sure our customers succeed" is a duty,
+  // and dropping that sentence took a real Salesforce requirement with it in the sample.
+  /\b(?:industry leaders? like|trusted by|used by (?:\w+ ){0,3}(?:teams|companies|brands|customers)|customers include|purpose-built for|is the platform for|chosen by)\b/i;
+
 /** Funding and valuation sentences describe the company's balance sheet. */
 const FUNDING_RE = /\b(?:raised\s+\$|series\s+[a-e]\b|valuation\b|total funding|backed by)\b/i;
 
@@ -220,14 +230,18 @@ export function segmentDescription(description: string): DescriptionSection[] {
 
 /** Drops whole sentences a predicate matches. Sentence granularity keeps the rest of a paragraph usable. */
 function dropSentences(text: string, re: RegExp): { text: string; dropped: number } {
-  const sentences = text.split(/(?<=[.!?;])\s+/);
+  // Split on line breaks and bullets as well as punctuation: a bullet list has no full stops, so splitting only on
+  // sentence punctuation makes one match drop a whole block of unrelated requirements.
+  const sentences = text.split(/(?<=[.!?;])\s+|\n+|\s*[\u2022\u25aa\u2023]\s*|\s+-\s+/);
   const kept: string[] = [];
   let dropped = 0;
   for (const s of sentences) {
     if (re.test(s)) { dropped++; continue; }
     kept.push(s);
   }
-  return { text: kept.join(" "), dropped };
+  // Join with a line break, not a space: sentenceStart() stops at a newline, so a negation in one surviving sentence
+  // cannot leak forward into the next one and reject a real match.
+  return { text: kept.join("\n"), dropped };
 }
 
 export interface SkillExtractionInput {
@@ -291,6 +305,7 @@ export function extractJobSkills(
   let excludedSectionChars = 0;
   let boilerplateDropped = 0;
   let fundingDropped = 0;
+  let companyPraiseDropped = 0;
 
   const push = (source: SkillSource, raw: string) => {
     if (!raw.trim()) return;
@@ -308,6 +323,8 @@ export function extractJobSkills(
     text = boiler.text; boilerplateDropped += boiler.dropped;
     const funding = dropSentences(text, FUNDING_RE);
     text = funding.text; fundingDropped += funding.dropped;
+    const praise = dropSentences(text, COMPANY_PRAISE_RE);
+    text = praise.text; companyPraiseDropped += praise.dropped;
     if (text.trim()) groups.push({ source, text });
   };
 
