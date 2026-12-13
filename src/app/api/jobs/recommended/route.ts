@@ -1059,7 +1059,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         ? rankJobsByRecommendation(candidateJobs, tierAnswers, scoredAt, {
             roleExceptions: levelExceptionTerms(strictFilters.level, tierAnswers.roles || []),
           })
-        : rankJobsByRecommendation(candidateJobs, null, scoredAt);
+        : rankJobsByRecommendation(candidateJobs, null, scoredAt, {
+            // The saved roles travel even with no onboarding answers, so the exception rows are scored against the
+            // role that admitted them instead of arriving unscored (see the note in recommendations.ts).
+            roleExceptions: levelExceptionTerms(strictFilters.level, tierAnswers.roles || []),
+          });
 
       // Drop rows with matchScore <= 0 (ineligible under saved preferences or not relevant to the user's role).
       // A saved "remote" preference is additive and is handled in ranking. A fully relaxed tier can be left with

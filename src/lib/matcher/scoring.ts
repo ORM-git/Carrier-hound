@@ -763,7 +763,12 @@ export function displayMatchScore(job: { matchScore?: number | null }, fallback:
 }
 
 /** Display clamp shared by every match-score surface (cards, detail, Match Insights). Idempotent on a remapped score. */
-export const MATCH_SCORE_FLOOR = 50;
+/**
+ * The floor is gone (owner, 13 Dec): a saved job must never show 0%, and where a path genuinely cannot score a row
+ * the honest display is NO NUMBER, not a floor. The floor did not prevent a zero - it manufactured a number over
+ * one, which is why a row nobody had scored read 50%.
+ */
+export const MATCH_SCORE_FLOOR = 0;
 export const MATCH_SCORE_CEIL = 99;
 export function clampMatchScore(score: number): number {
   return Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
