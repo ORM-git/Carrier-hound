@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // corpus larger than that is where the tail exists.
 
 const POOL_READ = 1000; // CLIENT_MATCH_POOL: how much of the corpus the composed pool reads
-const BUDGET = 200; // CONTINUATION_CARD_BUDGET: cards the tail may serve past the composed pool
+const SESSION_BOUND = 20000; // TAIL_SESSION_CARD_BOUND: the furthest one session may walk past the composed pool
 
 const calls: Array<{ ors: string[]; range: number[] | null }> = [];
 
@@ -40,7 +40,8 @@ function fakeClient(poolRows: any[], corpusRows: any[], tailError: any = null) {
         lte() { return b; },
         order() { return b; },
         range(from: number, to: number) { range = [from, to]; return b; },
-        limit() { return b; },
+        // The pool and tail reads ask for N rows with .limit(N) instead of .range(0, N-1) (#1595).
+        limit(n: number) { range = [0, n - 1]; return b; },
         then(res: any, rej: any) {
           calls.push({ ors: [...ors], range });
           const asked = range ? range[1] - range[0] + 1 : 25;
@@ -98,22 +99,24 @@ async function page(pool: any[], c: any[], pageNo: number, cursor?: string) {
   return { res, tailQueries: Math.max(0, calls.filter((x) => x.ors.some((o) => o.includes("posted_at.lt.")) || !x.ors.some((o) => o.includes("title.ilike"))).length - 1) };
 }
 
-/** Pages from the first tail page onward until the feed ends. */
-async function drainTail(pool: any[], c: any[]) {
+/** Pages from the first tail page onward until the feed ends, or the page limit is reached. */
+async function drainTail(pool: any[], c: any[], maxPages = 21) {
   const firstTailPage = Math.floor(POOL_READ / 25) + 1;
   const served: string[] = [];
   const perPage: number[] = [];
+  const hasNext: boolean[] = [];
   let cursor: string | undefined;
   let pages = 0;
-  for (let p = firstTailPage; p <= firstTailPage + 20; p++) {
+  for (let p = firstTailPage; p < firstTailPage + maxPages; p++) {
     const { res, tailQueries } = await page(pool, c, p, cursor);
     served.push(...res.jobs.map((j: any) => j.id));
     perPage.push(tailQueries);
+    hasNext.push(Boolean(res.hasNextPage));
     cursor = res.tailCursor ?? undefined;
     pages++;
     if (!res.hasNextPage) break;
   }
-  return { served, perPage, pages, ended: pages < 21 };
+  return { served, perPage, hasNext, pages, ended: pages < maxPages };
 }
 
 const matchedPool = corpus(3, 0, "Backend Engineer");
@@ -150,9 +153,9 @@ describe("the feed continues past the matched pool", () => {
     expect(indices).toEqual([...indices].sort((a, b) => a - b));
     // The tail opens at the first corpus row the composed pool never read.
     expect(indices[0]).toBe(POOL_READ);
-    // ...and runs gap-free from there until the card budget stops it.
+    // ...and runs gap-free from there to the end of the corpus, not to a card count.
     expect(indices).toEqual(Array.from({ length: served.length }, (_, i) => POOL_READ + i));
-    expect(served.length).toBe(BUDGET);
+    expect(served.length).toBe(c.length - POOL_READ);
     expect(perPage.every((n) => n <= 3)).toBe(true);
   });
 
@@ -190,12 +193,46 @@ describe("the feed continues past the matched pool", () => {
     expect(served.map((id) => order.get(id))).toEqual(Array.from({ length: served.length }, (_, i) => POOL_READ + i));
   });
 
-  it("stops at the card budget instead of walking the whole corpus", async () => {
-    const c = corpus(1400);
-    const { served, ended } = await drainTail(matchedPool, c);
+  it("walks past where the 200-card budget used to stop, with no gap and no repeat", async () => {
+    // Owner, 12 Dec: "unlimited jobs". The old cap ended the list 200 cards past the composed pool, which is
+    // 8 pages at the default size - a wall a reader reaches. This walk crosses 1,200 cards, six times further
+    // than the old budget allowed, and asserts the list is still continuous and still has a next page there.
+    // Asserting the served length alone would only prove the new constant exists; the property is that the
+    // rows keep coming, in order, one after the other.
+    const c = corpus(2600);
+    const { served, hasNext } = await drainTail(matchedPool, c, 50);
 
-    expect(served.length).toBe(BUDGET);
-    expect(ended).toBe(true);
+    const order = new Map(c.map((r, i) => [r.id, i]));
+    expect(new Set(served).size).toBe(served.length);
+    expect(served.length).toBeGreaterThan(1200);
+    expect(served.map((id) => order.get(id))).toEqual(Array.from({ length: served.length }, (_, i) => POOL_READ + i));
+    // The page that serves the 1,200th card still reports more, so the client keeps asking.
+    expect(hasNext[Math.floor(1200 / 25) - 1]).toBe(true);
+  });
+
+  it("stops at the session bound, which sits two orders past where the old one did", async () => {
+    // The bound is a ceiling against one session draining the corpus, not the reader's end. The page that
+    // starts at the bound itself serves nothing and ends the list; the page just inside it still serves.
+    const c = corpus(21500);
+    // The first page whose offset reaches the bound: (page - 1) * 25 - POOL_READ === SESSION_BOUND.
+    const atBoundPage = (POOL_READ + SESSION_BOUND) / 25 + 1;
+    const insidePage = atBoundPage - 1;
+    const insideFrom = (insidePage - 1) * 25;
+    // One page before the bound: it serves, and it still says there is more.
+    const beforeFrom = insideFrom - 25;
+    const before = await page(matchedPool, c, insidePage - 1, `t1|${c[beforeFrom - 1].posted_at}|${c[beforeFrom - 1].id}`);
+    expect(before.res.jobs.length).toBe(25);
+    expect(before.res.hasNextPage).toBe(true);
+
+    // The last page the bound allows: it serves a full page, and that is where the session stops.
+    const inside = await page(matchedPool, c, insidePage, `t1|${c[insideFrom - 1].posted_at}|${c[insideFrom - 1].id}`);
+    expect(inside.res.jobs.length).toBe(25);
+    expect(inside.res.hasNextPage).toBe(false);
+
+    // Past it: nothing, and no next page.
+    const atBound = await page(matchedPool, c, atBoundPage, `t1|${c[insideFrom + 24].posted_at}|${c[insideFrom + 24].id}`);
+    expect(atBound.res.jobs.length).toBe(0);
+    expect(atBound.res.hasNextPage).toBe(false);
   });
 
   it("continues from the keyset anchor instead of re-reading the newest rows", async () => {

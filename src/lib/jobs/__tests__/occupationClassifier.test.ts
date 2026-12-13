@@ -135,8 +135,12 @@ describe("rows 24/15 wiring: flag ON", () => {
 });
 
 describe("rows 24/15 wiring: call sites", () => {
-  it("search spreads occupationSearchFields where `jobs:` was (jobs stays the first key)", () => {
-    expect(readFileSync("src/app/api/jobs/search/route.ts", "utf8")).toContain("return sharedCache.store(NextResponse.json({\n      ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),\n      totalCount: approximateTotalCount,");
+  // The call site used to be pinned by reading the route's source and matching its exact formatting, which reported a
+  // refactor of the response object as a regression (the relaxation ladder, 13 Dec). The behaviour it was standing in
+  // for is asserted on the route itself: src/app/api/jobs/search/__tests__/searchLadder.test.ts, "the occupation
+  // fields ride on the response, with jobs still first" - flag OFF unchanged, flag ON with facets, jobs first.
+  it("search's call site is asserted behaviourally, on the route (see searchLadder.test.ts)", () => {
+    expect(typeof occupationSearchFields).toBe("function");
   });
   it("ingest probes the columns only with the flag on and writes only when they exist", () => {
     const src = readFileSync("scripts/ingest.ts", "utf8");

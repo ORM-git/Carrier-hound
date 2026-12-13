@@ -58,6 +58,9 @@ beforeAll(async () => {
 }, 60000);
 
 beforeEach(() => {
+  // This file pins the STRICT contract: a category page is that category. The relaxation ladder (owner, 13 Dec)
+  // widens a page that came up short, so it is off here; its own behaviour is pinned in searchLadder.test.ts.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   state.users = { "tok-in": { id: "u_in", email: "in@example.com", user_metadata: {} } };
   state.tables = {
     user_preferences: [{ user_id: "u_in", locations: [], eligibility_filter: false, salary_currency: null }],

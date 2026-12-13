@@ -172,6 +172,50 @@ describe("GET /api/radar/jobs", () => {
     expect(body.isPaid).toBe(true);
   });
 
+  it("fills the drawer's logo slots from the company row, which is where the mark actually lives", async () => {
+    // AECOM in production: companies.domain = aecom.com and a mirrored PNG, while all 3,084 active jobs carry a
+    // null jobs.logo_url and a null canonical_domain. The chain got nothing and the panel drew a green "A".
+    h.isPro = true;
+    h.rows = [
+      {
+        ...row,
+        logo_url: null,
+        canonical_domain: null,
+        companies: { logo_url: "https://cdn.test/aecom.png", domain: "aecom.com" },
+      },
+    ];
+    const body = await (await call("city=sf-bay", "token")).json();
+    expect(body.jobs[0].companyLogoUrl).toBe("https://cdn.test/aecom.png");
+    expect(body.jobs[0].domain).toBe("aecom.com");
+    // The job-level slot stays the job-level value: the chain's own precedence decides which one renders.
+    expect(body.jobs[0].logoUrl).toBeNull();
+  });
+
+  it("keeps the job-level logo when the company has none, and the job domain when it is the only one", async () => {
+    h.isPro = true;
+    h.rows = [
+      { ...row, logo_url: "https://jobs.test/acme.png", canonical_domain: "acme.test", companies: null },
+    ];
+    const body = await (await call("city=sf-bay", "token")).json();
+    expect(body.jobs[0].logoUrl).toBe("https://jobs.test/acme.png");
+    expect(body.jobs[0].companyLogoUrl).toBeNull();
+    expect(body.jobs[0].domain).toBe("acme.test");
+  });
+
+  it("masks the company logo and domain for a viewer who is not paying", async () => {
+    h.rows = [
+      {
+        ...row,
+        canonical_domain: "aecom.com",
+        companies: { logo_url: "https://cdn.test/aecom.png", domain: "aecom.com" },
+      },
+    ];
+    const body = await (await call("city=sf-bay")).json();
+    // A logo names the employer the mask is hiding, so it is gated with the name.
+    expect(body.jobs[0].companyLogoUrl).toBeNull();
+    expect(body.jobs[0].domain).toBeNull();
+  });
+
   it("reports hasNextPage from the extra row", async () => {
     h.rows = Array.from({ length: 11 }, (_, i) => ({ ...row, id: `job-${i}` }));
     const body = await (await call("city=sf-bay")).json();
