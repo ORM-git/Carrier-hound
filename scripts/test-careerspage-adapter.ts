@@ -64,3 +64,32 @@ assert.strictEqual(locationOrDefault(undefined), 'India', 'a page that names no 
 assert.strictEqual(locationOrDefault(''), 'India');
 
 console.log('careerspage adapter test: all passed');
+
+// --- the role-noun gate: a level suffix or a qualifier must not hide a role --------------------------
+// The gate reads the last word of a heading, so before this it dropped "Junior CMS Developer II",
+// "SEO Executive (Remote)" and "Graphic Designer 2" while keeping "Senior UX/UI Designer". That is
+// backwards for an adapter whose job is finding roles, so trailing level tokens and qualifiers are
+// skipped before the noun is tested. The reverse cases are here because a gate that stops dropping
+// anything is not a fix.
+const withTitle = (from: string, to: string) => pageA.replace(from, to);
+const kept = (html: string, title: string) =>
+  extractSinglePageRows(html, 'https://www.revivalpixel.com/career/').some((r) => r.title === title);
+
+assert(kept(withTitle('Junior CMS Developer', 'Junior CMS Developer II'), 'Junior CMS Developer II'),
+  'a trailing roman numeral does not hide a role');
+assert(kept(withTitle('SEO Executive', 'SEO Executive (Remote)'), 'SEO Executive (Remote)'),
+  'a trailing parenthetical does not hide a role');
+assert(kept(withTitle('Graphic Designer', 'Graphic Designer 2'), 'Graphic Designer 2'),
+  'a trailing digit does not hide a role');
+assert(kept(withTitle('UX/UI Designer', 'Senior UX/UI Designer'), 'Senior UX/UI Designer'),
+  'a leading qualifier still keeps the role');
+
+// The reverse: these must still be dropped, or the gate has stopped doing its job.
+assert(!kept(withTitle('Junior CMS Developer', 'Executive Lead Generation'), 'Executive Lead Generation'),
+  'a heading that does not end in a role noun is still dropped');
+assert(!kept(withTitle('Junior CMS Developer', 'Remote'), 'Remote'),
+  'a heading that is nothing but a qualifier is not a role');
+// Named gap, not a defect introduced here: a prose line that happens to end in a role noun ("We are
+// hiring a Graphic Designer") passes this gate, because SENTENCE_RE does not match it and the noun is
+// a role noun. That was true before this change and is unchanged by it; it needs a sentence rule, not
+// a suffix rule, and it is recorded in the PR rather than asserted as if it worked.

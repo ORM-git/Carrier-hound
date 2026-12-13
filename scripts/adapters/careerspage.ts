@@ -81,9 +81,36 @@ const ROLE_NOUNS = new Set([
   'engineer','engineering','developer','development','manager','management','designer','design','executive','analyst','analytics','intern','internship','lead','leader','director','officer','specialist','consultant','architect','scientist','science','head','associate','coordinator','assistant','recruiter','recruitment','writer','tester','testing','qa','administrator','admin','administration','strategist','strategy','editor','accountant','accounts','accounting','technician','trainee','representative','operator','advisor','controller','supervisor','partner','partnerships','researcher','research','producer','counsel','marketing','sales','support','operations','product','finance','hr','people','growth','content','success','security','legal','art','video','media','brand','communications','community','business','program','project','delivery','quality','procurement','logistics','supply','chain','intelligence','learning','training','talent','acquisition','customer','client','service','services','relations','planning','compliance','risk','audit','tax','payroll','facilities','production','maintenance','owner','specialist.','intern.'
 ]);
 
+const TRAILING_QUALIFIERS = new Set([
+  'remote', 'hybrid', 'onsite', 'on', 'site', 'contract', 'contractual', 'fulltime', 'full', 'time', 'parttime', 'part',
+  'urgent', 'immediate', 'immediately', 'hiring', 'wanted', 'required', 'openings', 'opening', 'vacancy', 'vacancies',
+]);
+const ROMAN = /^(i|ii|iii|iv|v|vi|vii|viii|ix|x)$/;
+
+/**
+ * Does this heading end in a role noun?
+ *
+ * The suffix matters and the noun is what decides. A title that ends in a level or a qualifier - "Junior CMS Developer II",
+ * "SEO Executive (Remote)", "Graphic Designer 2" - ends in a role noun once that suffix is dropped, and those are the
+ * ordinary board titles this adapter exists to find. Testing the raw last word dropped them and kept "Senior UX/UI
+ * Designer", which is exactly backwards. So trailing level tokens, bare digits and qualifier words are skipped first.
+ */
 function endsInRoleNoun(t: string): boolean {
-  const w = t.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').trim().split(/\s+/).pop() || '';
-  return ROLE_NOUNS.has(w);
+  const words = t
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  while (words.length > 0) {
+    const w = words[words.length - 1];
+    if (ROMAN.test(w) || /^\d+$/.test(w) || TRAILING_QUALIFIERS.has(w)) {
+      words.pop();
+      continue;
+    }
+    break;
+  }
+  return words.length > 0 && ROLE_NOUNS.has(words[words.length - 1]);
 }
 
 function titleLike(t: string): boolean {
