@@ -37,7 +37,12 @@ let rows: Row[] = [];
 let radarDataAsOf: string | null = null;
 let requestedPaths: string[] = [];
 
-const hoursAgo = (h: number) => new Date(Date.now() - h * 60 * 60 * 1000).toISOString();
+// One frozen instant for the whole file. Every fixture timestamp is derived from it, so a gap between building the
+// rows and setting the payload cannot change the numbers a test asserts on - which is what made this suite's
+// lag-hours assertion drift by a bucket on a slow runner, and what made the freshness status read "ahead" when two
+// `Date.now()` calls landed a millisecond apart.
+const NOW = Date.now();
+const hoursAgo = (h: number) => new Date(NOW - h * 60 * 60 * 1000).toISOString();
 
 /** A cycle that never finished: it declared 2 shards and only one wrote a row, past the 90-minute deadline. */
 const gapCycle = (id: string, h: number): Row[] => [
@@ -118,7 +123,10 @@ describe("scripts/check-source-health.ts exit codes", () => {
         ...wholeCycle("ok-old", 6),
       ];
       // The radar is current against the newest completed ingest, so the radar rule has nothing to say.
-      radarDataAsOf = hoursAgo(1);
+      // Derived from the same instant as the newest row rather than from a second `hoursAgo` call: two calls a
+      // millisecond apart made the payload look ahead of the data, which read as "insufficient" on a slow runner and
+      // as "ok" on a fast one. A fixed 30-minute gap removes the ordering question from the test.
+      radarDataAsOf = new Date(Date.parse(hoursAgo(1)) - 30 * 60 * 1000).toISOString();
       requestedPaths = [];
       const r = await runCli();
 

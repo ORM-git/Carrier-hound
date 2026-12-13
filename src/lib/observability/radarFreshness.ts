@@ -35,6 +35,12 @@ export interface RadarFreshnessResult {
   reason?: string;
 }
 
+/**
+ * How far the payload may sit ahead of the newest ingest before it is treated as unjudgeable. Clock skew and fixture
+ * ordering live well inside this; a payload actually ahead of its data does not.
+ */
+export const AHEAD_TOLERANCE_MS = 60_000;
+
 const parse = (v: string | null | undefined): number | null => {
   if (!v) return null;
   const ms = Date.parse(v);
@@ -57,7 +63,12 @@ export function evaluateRadarFreshness(input: RadarFreshnessInput): RadarFreshne
 
   // The payload ahead of the newest ingest cannot happen through this path, but a clock or a stale cached payload can
   // produce it. Treat it as nothing to judge rather than as healthy: a negative lag is not evidence of freshness.
-  if (payloadAt > ingestAt) {
+  //
+  // Within a minute it is not a clock difference worth judging: the payload and the ingest rows are written by
+  // different processes, and a fixture that derives both from `now` produces a sub-second ordering that means
+  // nothing. That tolerance is also what stopped this check from flapping in CI - a fixture one millisecond apart
+  // read as "ahead" on a cold runner and as "ok" on a warm laptop.
+  if (payloadAt - ingestAt > AHEAD_TOLERANCE_MS) {
     return {
       status: "insufficient",
       lagHours: null,
@@ -66,7 +77,9 @@ export function evaluateRadarFreshness(input: RadarFreshnessInput): RadarFreshne
     };
   }
 
-  const lagHours = Math.round(((ingestAt - payloadAt) / 3600000) * 10) / 10;
+  // Clamped at zero: inside the tolerance above the difference can be a few milliseconds negative, and -0 in a
+  // JSON payload reads as a bug to whoever finds it.
+  const lagHours = Math.max(0, Math.round(((ingestAt - payloadAt) / 3600000) * 10) / 10);
   return {
     status: lagHours > thresholdHours ? "behind" : "ok",
     lagHours,
