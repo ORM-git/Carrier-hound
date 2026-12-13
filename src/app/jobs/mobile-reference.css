@@ -1,6 +1,11 @@
 /* Screenshot-grounded mobile Jobs presentation. Desktop and shared landing markup keep their own styles. */
 @media (max-width: 639px) {
   .cm-jobs-reference { background: #f5f5f7; color: #111; }
+  /* Android Chrome's edge-to-edge reserves the status-bar area above the page's own box and paints it with the
+     document background, so a white strip sat above the tinted brand row on a real phone. Tint the document for
+     the length of the mobile list so the inset and the header read as one surface. */
+  html:has(.cm-jobs-reference.cm-mobile-list),
+  body:has(.cm-jobs-reference.cm-mobile-list) { background: #f5f5f7; }
   /* The shared brand row (wordmark left, profile icon right) sits above the bar; match the page tint, no divider.
      It is hidden in the mobile job detail, where the bar itself is hidden. */
   .cm-jobs-reference.cm-mobile-list [data-testid="app-mobile-brand-row"] { background: #f5f5f7; border: 0; }
