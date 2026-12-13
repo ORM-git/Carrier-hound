@@ -139,6 +139,37 @@ describe("extractCity", () => {
     expect(extractCity({ location: "India - Bengaluru" }).cityName).toBe("Bengaluru");
   });
 
+  /**
+   * The flat-refusal check, made permanent.
+   *
+   * Twice now a dictionary change has been judged by whether these stayed refused while `unknown_city_with_region`
+   * moved. That is the signature of a dictionary that grew correctly rather than one that got looser, and it should
+   * not depend on someone remembering to measure it: a rebuild that starts resolving "Europe" to a town in Belgium
+   * fails here.
+   */
+  describe("refusals that must survive every dictionary rebuild", () => {
+    const MUST_REFUSE: Array<[string, string]> = [
+      ["India", "not_a_city"],
+      ["United States", "not_a_city"],
+      ["Hybrid", "not_a_city"],
+      ["2 Locations", "not_a_city"],
+      ["Europe", "not_a_city"],
+      ["All of New York State", "not_a_city"],
+      ["Unspecified", "not_a_city"],
+      ["San Francisco; New York City", "multi_city"],
+      ["Springfield", "ambiguous_name"],
+      ["Remote", "remote_only"],
+    ];
+
+    for (const [location, reason] of MUST_REFUSE) {
+      it(`refuses ${JSON.stringify(location)}`, () => {
+        const result = extractCity({ location });
+        expect(result.cityId, `${location} must not resolve`).toBeNull();
+        expect(result.reason).toBe(reason);
+      });
+    }
+  });
+
   it("is pure: the same row always extracts the same city", () => {
     const row = { location: "Austin, TX", title: "Engineer", description: "Great team." };
     expect(extractCity(row)).toEqual(extractCity(row));
