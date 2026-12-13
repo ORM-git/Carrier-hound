@@ -928,7 +928,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             result: {
               jobs: rows,
               totalCount: count,
-              nextCursor: null,
+              // The server's anchor, passed through rather than dropped: this hard-coded null is why a degraded page
+              // could not be continued even when the route had handed back a cursor.
+              nextCursor: typeof json.nextCursor === "string" && json.nextCursor ? json.nextCursor : null,
               // With no total, a full page is the only honest evidence that more may follow.
               hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
               isDegraded: degradedShort,

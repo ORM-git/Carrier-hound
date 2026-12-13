@@ -1799,6 +1799,9 @@ async function cheapDegradedResponse(
       status,
       headers: {
         "x-cm-degraded": reason,
+        // Same convention as the healthy path: always present, `none` when nothing relaxed. A degraded page has
+        // relaxed nothing, and an absent header used to mean both that and "the header was dropped".
+        "x-cm-relaxed": "none",
         ...(status >= 500 ? { "Retry-After": "2" } : {}),
         "Server-Timing": `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"`,
       },
@@ -1868,7 +1871,16 @@ async function cheapDegradedResponse(
       logo_url: null,
       matchScore: null,
     }));
-    return answer({ jobs, totalCount: null, degraded: reason, isPro: false, personalized: false, page: 1, pageSize }, 200, reason);
+    // A page that carries rows must not look like the end of the list. This answer has no total (unknown, never a
+    // false zero) and used to carry neither a cursor nor hasNextPage, so the reader's page had nothing to continue
+    // from and simply stopped - the exact end-of-list the owner keeps reporting, just without the sentence. The rows
+    // in hand anchor the next request: it either finds more below them or finds none, and finding none honestly is a
+    // different thing from claiming the list ended here.
+    const lastServed = jobs.length ? rows[Math.min(rows.length, jobs.length) - 1] : null;
+    const anchor = lastServed
+      ? { nextCursor: encodeFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }) }
+      : {};
+    return answer({ jobs, totalCount: null, degraded: reason, hasNextPage: Boolean(anchor.nextCursor), isPro: false, personalized: false, page: 1, pageSize, ...anchor }, 200, reason);
   } catch (err: any) {
     baseLog.error("Deadline fallback failed", { error: err?.message || err });
     return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
