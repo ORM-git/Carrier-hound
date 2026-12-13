@@ -81,9 +81,14 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   // 13 Dec: the bare word was 7,179 of this chip's 8,100 disagreements - "operations" is the qualifier in "Talent
   // Operations", "Sales Operations", "Maintenance Operations", so it matched every role inside a department. The
   // occupations below keep the jobs the chip exists for and drop the qualifier use.
+  // 13 Dec: the "ops" abbreviation stays, as occupations only. The bare term "ops" went with the bare "operations",
+  // but "Ops Manager" is an operations job and categorySpecAgreement pins it, so the abbreviated forms are listed
+  // beside the spelled-out ones rather than left to the qualifier that used to catch them.
   operations: ["operations manager", "operations analyst", "operations associate", "operations coordinator",
     "operations specialist", "operations director", "operations lead", "head of operations", "director of operations",
-    "vp of operations", "operations executive", "business operations", "revenue operations", "process improvement"],
+    "vp of operations", "operations executive", "ops manager", "ops analyst", "ops associate", "ops coordinator",
+    "ops specialist", "ops director", "ops lead", "head of ops", "director of ops", "vp of ops",
+    "business operations", "revenue operations", "process improvement"],
   "customer-support": ["customer support", "customer service", "customer success", "customer experience", "technical support", "support engineer", "support specialist", "support analyst", "support agent", "support representative", "support", "help desk", "call center", "contact center", "client support"],
   // 13 Dec: bare "compliance" reached 2,778 rows and 1,096 of them were stored in another real category -
   // "Compliance Testing Engineer" is an engineer. The compliance occupations stay.
