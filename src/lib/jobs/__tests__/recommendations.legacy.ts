@@ -25,6 +25,7 @@ import { isEarlyCareerJob } from "../experienceLevels";
 import { detectPayPeriod, parseSalary } from "../../salary/parser";
 import { convertCurrency } from "../../salary/fx";
 import type { CandidateProfile } from "../../resume/types";
+import { profileDepthFactor, skillOverlapCoverage } from "../recommendations";
 
 export interface OnboardingAnswers {
   roles?: string[];
@@ -675,23 +676,26 @@ export function scoreJobRecommendation(
       }
     }
 
-    if (exactPhraseMatch) {
-      roleScore = 40;
-    } else {
-      const tokens = extractRoleTokens(userRoles);
-      let matchedTokens = 0;
-      for (const t of tokens) {
-        if (t.length >= 3 && title.includes(t)) {
-          matchedTokens++;
-        }
-      }
-      if (matchedTokens >= 2) {
-        roleScore = 32;
-        reasons.push("Strong title keyword match");
-      } else if (matchedTokens === 1) {
-        roleScore = 20;
-        reasons.push("Title keyword match");
-      }
+    // Graded role credit, mirrored from the current scorer (see ROLE_TITLE_WEIGHT there): the title's share of the
+    // saved role plus the reader's share of the job's stack. The harness proves the prepared path still matches this
+    // naive one; it does not claim the scoring rules never change.
+    const tokens = extractRoleTokens(userRoles);
+    let matchedTokens = 0;
+    for (const t of tokens) {
+      if (t.length >= 3 && title.includes(t)) matchedTokens++;
+    }
+    const countable = tokens.filter((t) => t.length >= 3);
+    const titleCoverage = exactPhraseMatch ? 1 : countable.length > 0 ? Math.min(1, matchedTokens / countable.length) : 0;
+    const answersSkills = (answers as { skills?: unknown }).skills;
+    const userSkillsForRole = [
+      ...(Array.isArray(answersSkills) ? (answersSkills as string[]) : []),
+      ...((answers.resumeProfile?.skills as string[] | undefined) ?? []),
+    ];
+    const skillCoverage = skillOverlapCoverage(job as any, userSkillsForRole);
+    roleScore = Math.round(40 * (0.7 * titleCoverage + 0.3 * skillCoverage));
+    if (!exactPhraseMatch) {
+      if (titleCoverage >= 0.66) reasons.push("Strong title keyword match");
+      else if (titleCoverage > 0) reasons.push("Title keyword match");
     }
   }
 
@@ -837,8 +841,9 @@ export function scoreJobRecommendation(
   // seeker are scaled after the cap (entry seekers are already hard-filtered above).
   const seniorityFactor = userExp === "mid" ? seniorityFactorForMid(title) : 1;
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
-  const totalScore =
+  const rawTotal =
     Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score) * seniorityFactor;
+  const totalScore = rawTotal * profileDepthFactor(answers);
 
   return {
     job,

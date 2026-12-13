@@ -484,6 +484,59 @@ function extractRoleTokens(roles: string[]): string[] {
   return Array.from(tokens);
 }
 
+/**
+ * Graded role credit (owner, 13 Dec). A title used to earn 40 points for a saved-role match, 32 for two tokens, 20
+ * for one and 0 for none - which is why a feed read as two answers, one low cluster and one high, with nothing
+ * between. The title's share of the saved role now pays in proportion, and a third of the part rides on how much of
+ * the job's skill list the reader actually has, so two "Software Engineer" rows asking for different stacks no longer
+ * score the same.
+ */
+export const ROLE_TITLE_WEIGHT = 0.7;
+export const ROLE_SKILL_WEIGHT = 0.3;
+export const ROLE_MAX_POINTS = 40;
+
+/**
+ * How much of the profile exists to judge a row against (owner, 13 Dec). A reader who supplied roles, level and
+ * location - no skills, no resume - saw the same 90s as a reader who supplied everything, because the parts they
+ * could not match were worth nothing and the parts they could were worth everything. A score is a claim about fit;
+ * with half the profile missing the honest claim is weaker. This scales what a row can earn by how much of the
+ * profile exists, and it is not a penalty for having no resume - it is what we actually know.
+ */
+export const PROFILE_DEPTH_MIN = 0.55;
+
+function present(v: unknown): boolean {
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === "string") return v.trim().length > 0;
+  return Boolean(v);
+}
+
+export function profileDepthFactor(a: {
+  roles?: unknown; experienceLevel?: unknown; locations?: unknown; country?: unknown;
+  remotePreference?: unknown; employmentTypes?: unknown; skills?: unknown; resumeProfile?: unknown;
+}): number {
+  // Deliberately does NOT read resumeProfile: the ranked path scores a row against a base variant that drops the
+  // resume so it cannot qualify a row on its own, and if the depth factor counted it the same reader would score
+  // differently depending on which variant scored them. A reader's depth must be a property of the reader.
+  const signals = [
+    present(a.roles), present(a.experienceLevel), present(a.locations) || present(a.country),
+    present(a.remotePreference), present(a.employmentTypes), present(a.skills),
+  ];
+  const supplied = signals.filter(Boolean).length;
+  return PROFILE_DEPTH_MIN + (1 - PROFILE_DEPTH_MIN) * (supplied / signals.length);
+}
+
+/** 0..1: how much of the job's skill list the reader actually has. 0 when either side is empty. */
+export function skillOverlapCoverage(job: { skills?: unknown } & Record<string, unknown>, userSkills: readonly string[]): number {
+  const jobSkills = Array.isArray(job.skills)
+    ? job.skills.filter((x): x is string => typeof x === "string").map((x) => x.toLowerCase().trim()).filter(Boolean)
+    : [];
+  const user = new Set(userSkills.map((x) => x.toLowerCase().trim()).filter(Boolean));
+  if (jobSkills.length === 0 || user.size === 0) return 0;
+  // Share of the JOB'S stack the reader has. Dividing by the smaller side would let a reader with one matching
+  // skill earn full coverage against a five-skill job.
+  return Math.min(1, jobSkills.filter((x) => user.has(x)).length / jobSkills.length);
+}
+
 export type JobScoringCandidate = {
   title?: string | null;
   category?: string | null;
@@ -857,22 +910,23 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
       }
     }
 
-    if (exactPhraseMatch) {
-      roleScore = 40;
-    } else {
-      let matchedTokens = 0;
-      for (const t of p.roleTokens) {
-        if (title.includes(t)) {
-          matchedTokens++;
-        }
-      }
-      if (matchedTokens >= 2) {
-        roleScore = 32;
-        reasons.push("Strong title keyword match");
-      } else if (matchedTokens === 1) {
-        roleScore = 20;
-        reasons.push("Title keyword match");
-      }
+    // Graded, not all-or-nothing: the title's share of the saved role, plus how much of the job's stack the reader
+    // has. A row that matches on both earns the full 40; a row that matches on the name alone earns the title share.
+    let matchedTokens = 0;
+    for (const t of p.roleTokens) {
+      if (title.includes(t)) matchedTokens++;
+    }
+    const titleCoverage = exactPhraseMatch ? 1 : p.roleTokens.length > 0 ? Math.min(1, matchedTokens / p.roleTokens.length) : 0;
+    const answersSkills = (answers as { skills?: unknown }).skills;
+    const userSkillsForRole = [
+      ...(Array.isArray(answersSkills) ? (answersSkills as string[]) : []),
+      ...((answers.resumeProfile?.skills as string[] | undefined) ?? []),
+    ];
+    const skillCoverage = skillOverlapCoverage(job as any, userSkillsForRole);
+    roleScore = Math.round(ROLE_MAX_POINTS * (ROLE_TITLE_WEIGHT * titleCoverage + ROLE_SKILL_WEIGHT * skillCoverage));
+    if (!exactPhraseMatch) {
+      if (titleCoverage >= 0.66) reasons.push("Strong title keyword match");
+      else if (titleCoverage > 0) reasons.push("Title keyword match");
     }
   }
 
@@ -1027,8 +1081,10 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // The five parts below are 40/30/20/10/5 points, so this sum runs on a 105-point scale before the cap. The UI
   // shows each part as a percentage of its own maximum and the ring as remapMatchScore(totalScore), which is why
   // a zero part and a high ring coexist. See the note on remapMatchScore.
-  const totalScore =
+  const rawTotal =
     Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) * seniorityFactor;
+  // What we know about the reader decides how strong a claim we can make about the fit.
+  const totalScore = rawTotal * profileDepthFactor(answers);
 
   return {
     job,
