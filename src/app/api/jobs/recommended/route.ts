@@ -34,7 +34,7 @@ import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
-import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
+import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
@@ -152,14 +152,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const clientIp = getClientIpFromRequest(req);
       const ipLimit = await checkSharedRateLimit(
         `recommended:ip:${clientIp}`,
-        SEARCH_RATE_LIMIT.maxRequests,
-        SEARCH_RATE_LIMIT.windowSeconds,
+        FEED_RATE_LIMIT.maxRequests,
+        FEED_RATE_LIMIT.windowSeconds,
         () =>
           checkRateLimit(
             clientIp,
             searchRateLimitStore,
-            SEARCH_RATE_LIMIT.maxRequests,
-            SEARCH_RATE_LIMIT.windowSeconds * 1000
+            FEED_RATE_LIMIT.maxRequests,
+            FEED_RATE_LIMIT.windowSeconds * 1000
           )
       );
 
