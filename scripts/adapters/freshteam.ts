@@ -77,6 +77,10 @@ export class FreshteamAdapter implements SourceAdapter {
     // The list is paged; read every page the pager advertises, so a big board is not silently cut at page one.
     for (let page = 1; page <= 20; page++) {
       // Ask the tenant's own robots.txt rather than relying on the vendor apex failing open (freshteam.com has no A record).
+      // The parser is conservative on purpose: it ignores Allow, so a tenant that writes `Allow: /jobs` before
+      // `Disallow: /` is refused even though the longest match permits /jobs. 10times.freshteam.com is exactly that
+      // case (verified 2026-12-13), which is why this adapter currently fetches no board at all. An Allow-aware
+      // parser is the fix; until then this is a named coverage limitation, not a working adapter.
       if (!(await tenantAllows(`${tenant}.freshteam.com`, ['/jobs'], 1000))) {
         throw new Error('freshteam: the tenant robots.txt disallows /jobs');
       }
