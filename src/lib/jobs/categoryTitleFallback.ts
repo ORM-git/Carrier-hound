@@ -153,7 +153,10 @@ const PILL_CATEGORY_VALUES: Record<string, string[]> = {
  *
  * These two are answered instead from the rows that really exist, by whole-word title terms and nothing else. The
  * terms are deliberately specific: no bare "security" (that is every guard and every building) and no bare "mobile"
- * (that is "Mobile, AL" and "Mobile Home Sales"). Measured over all 681,276 active rows with these exact terms and
+ * (that is "Mobile, AL", "Mobile Home Sales", a Mobile Phlebotomist, a Mobile Semi-Trailer Technician and a nurse on a
+ * mobile medication unit). "mobile app" on its own was still a qualifier rather than a role - it matched "Sr. Product
+ * Manager, Mobile App" and "Product Designer - Mobile App" - so the mobile terms are role phrases only: mobile
+ * developer / engineer / app developer / app engineer / application developer / application engineer. Measured over all 681,276 active rows with these exact terms and
  * this exact matcher: cyber-security 4,680 rows (4,151 stored devops, 529 other), mobile-dev 799 (775 engineering,
  * 24 other), and zero physical-security rows - no Security Guard, Security Officer, Armed Security Floater or
  * Security Technician.
@@ -168,7 +171,8 @@ const BRIDGED_SLUG_TERMS: Record<string, string[]> = {
     "security operations", "threat", "vulnerability", "red team", "blue team",
   ],
   "mobile-dev": [
-    "mobile developer", "mobile engineer", "mobile app", "ios developer", "ios engineer",
+    "mobile developer", "mobile engineer", "mobile app developer", "mobile app engineer",
+    "mobile application developer", "mobile application engineer", "ios developer", "ios engineer",
     "android developer", "android engineer", "react native", "flutter",
   ],
 };
