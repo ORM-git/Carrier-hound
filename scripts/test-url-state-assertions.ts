@@ -824,9 +824,45 @@ async function runSuite() {
     await page.setViewport({ width: 1280, height: 800 });
     await setupPageMocks(page, { isSigned: true, isPro: true, cookieNotice: false });
 
+    // Network log for the first navigation, so a failure here says what the page actually did instead of only that a
+    // selector never appeared. A redirect to /login and a feed that rendered nothing both look like "no job card".
+    const nav: Array<{ url: string; status: number | null; redirected?: boolean }> = [];
+    const onResponse = (res: any) => {
+      const u = res.url();
+      if (u.startsWith(`http://localhost:${PORT}`) || u.includes("/rest/v1/") || u.includes("/auth/v1")) {
+        nav.push({ url: u.slice(0, 160), status: res.status(), redirected: res.request && res.request().redirectChain().length > 0 });
+      }
+    };
+    page.on("response", onResponse);
+
     // Step A: Initial load of recommended jobs feed
-    await page.goto(`http://localhost:${PORT}/jobs`, { waitUntil: "domcontentloaded" });
-    await page.waitForSelector('[data-testid="job-card"]', { timeout: 15000 });
+    const documentResponse = await page.goto(`http://localhost:${PORT}/jobs`, { waitUntil: "domcontentloaded" });
+    // The harness serves files out of `out/`; a missing page is a 404 with the body "Not Found", and waiting 15s for a
+    // job card on it reports a selector timeout that says nothing about the real cause. Fail on the status instead.
+    assert.strictEqual(
+      documentResponse ? documentResponse.status() : 0,
+      200,
+      `the harness must serve the jobs page, not a fallback (out/jobs.html missing or the export did not emit it)`
+    );
+    try {
+      await page.waitForSelector('[data-testid="job-card"]', { timeout: 15000 });
+    } catch (err) {
+      // The diagnostic is the point of this catch: it must say WHERE the page ended up and WHAT the server answered.
+      const landedOn = page.url();
+      const body = await page.evaluate(() => (document.body ? document.body.innerText.slice(0, 300) : "")).catch(() => "<unreadable>");
+      const cookies = await page.cookies().catch(() => []);
+      const authCookies = cookies.filter((c: any) => String(c.name).includes("auth-token")).map((c: any) => c.name);
+      page.off("response", onResponse);
+      console.error(
+        `[DIAG] the jobs feed never rendered a card.\n` +
+          `  landed on: ${landedOn}\n` +
+          `  auth cookies present: ${authCookies.length > 0 ? authCookies.join(", ") : "NONE"}\n` +
+          `  responses: ${nav.map((n) => `${n.status} ${n.url}${n.redirected ? " (redirected)" : ""}`).join(" | ") || "none"}\n` +
+          `  visible text: ${JSON.stringify(body)}`
+      );
+      throw err;
+    }
+    page.off("response", onResponse);
     const initialUrl = page.url();
     assert.ok(initialUrl.includes("/jobs"), "Initial URL is /jobs");
 
