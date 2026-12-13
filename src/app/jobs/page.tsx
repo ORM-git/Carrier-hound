@@ -303,7 +303,6 @@ function JobsPageInner() {
     mq.addEventListener?.("change", update);
     return () => mq.removeEventListener?.("change", update);
   }, []);
-  const effectiveViewHiddenJobs = viewHiddenJobs && !isPhone;
 
   // Search & Filter state
   const [search, setSearch] = useState("");
@@ -424,6 +423,12 @@ function JobsPageInner() {
   // LOCK_LOCATION_SALARY_ENABLED defaults off. An unknown read can therefore show a paying user's
   // salary and location to someone whose plan we could not confirm.
   const proFieldsVisible = isPro || !isProDefinitive;
+
+  // Owner's paid feature, 13 Dec: the Hidden Jobs view is Pro-only. Hiding is browser-local (cm_hidden_jobs_<userId>),
+  // so there is no server list to refuse - what has to hold is that a non-Pro reader never sees the hidden view, whether
+  // they opened /jobs?hidden=true directly or the chip set it. proFieldsVisible keeps a Pro reader's view while billing
+  // is still unknown; the effect below closes it the moment billing says Free, and the existing sync then strips the param.
+  const effectiveViewHiddenJobs = viewHiddenJobs && !isPhone && proFieldsVisible;
   const [accessContextReady, setAccessContextReady] = useState(false);
   // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
   // (the resume profile, the preferences) is what the request carries, and it is bounded by FEED_BOOTSTRAP_GATE_MS.
@@ -1087,6 +1092,13 @@ function JobsPageInner() {
   // context lands in. That makes a real downgrade the one transition that must still refetch: the rows on screen
   // are the server's Pro rows, and a Free account must not keep reading them. Only a definitive true -> false
   // does it, so the ordinary unknown -> answer path (either way) never fires a second request.
+  // A definitive Free answer closes the hidden view. The chip is locked for Free as well, so this is the second half
+  // of one rule rather than a separate behaviour: no path leaves a non-Pro reader looking at hidden rows.
+  useEffect(() => {
+    if (!isProDefinitive || isPro) return;
+    setViewHiddenJobs(false);
+  }, [isPro, isProDefinitive]);
+
   const prevDefinitiveProRef = useRef<boolean | null>(null);
   useEffect(() => {
     if (!isProDefinitive) return;
@@ -3404,15 +3416,11 @@ function JobsPageInner() {
                         </button>
                       )}
                     </div>
-                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 && appliedPreferredIndustries.length === 0 ? (
-                      // Before the session settles the panel does not know whether anything is saved, so it claims
-                      // nothing: the guest line used to render over a live session and be replaced (audit, 13 Dec).
-                      sessionResolved ? (
-                        <p className="text-xs text-[#475569]">No filters applied. Showing all listings in this tab.</p>
-                      ) : (
-                        <span data-testid="filter-summary-pending" className="block h-3 w-40 rounded bg-slate-100 animate-pulse" aria-hidden="true" />
-                      )
-                    ) : (
+                    {/* Owner, 13 Dec: with nothing applied the panel renders nothing. It used to print
+                        "No filters applied. Showing all listings in this tab.", which is a claim about the reader's
+                        filters - false beside a list narrowed by entitlement (the Pro-only hidden view) and false for
+                        a reader whose only filters are saved ones. Rows when there are filters, silence when there are none. */}
+                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 && appliedPreferredIndustries.length === 0 ? null : (
                       <dl className="space-y-1.5 text-xs">
                         {currentFilterRows.map((row) => (
                           <div key={row.label} className="flex items-start justify-between gap-3">

@@ -1198,7 +1198,24 @@ export default function JobFilterBar({
           </div>
           )}
 
-          {/* Hidden Jobs Toggle Chip */}
+          {/* Hidden Jobs Toggle Chip (Pro-only; owner, 13 Dec - it drew a Lock icon and stayed clickable) */}
+          {!isPro ? (
+            <button
+              type="button"
+              disabled
+              aria-label="Hidden Jobs: Pro feature"
+              title="Hidden Jobs is a Pro feature"
+              className="h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 sm:gap-1.5 shadow-2xs shrink-0 whitespace-nowrap bg-white border-[#CBD5E1] text-[#94A3B8] cursor-not-allowed"
+            >
+              <Lock className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+              <span className="whitespace-nowrap">Hidden Jobs</span>
+              {hiddenCount > 0 && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-slate-200 text-slate-700 shrink-0">
+                  {hiddenCount}
+                </span>
+              )}
+            </button>
+          ) : (
           <button
             type="button"
             onClick={() => onChange({ hidden: !filters.hidden })}
@@ -1217,6 +1234,8 @@ export default function JobFilterBar({
               </span>
             )}
           </button>
+
+          )}
 
           {/* All Filters Button */}
           <button

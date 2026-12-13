@@ -112,19 +112,22 @@ describe("Current filters panel lists saved preferences", () => {
     expect(panel().queryByText("Product / YC")).toBeNull();
   });
 
-  it("keeps 'No filters applied' when there is nothing saved and nothing explicit", async () => {
+  // Owner, 13 Dec: with nothing applied the panel is silent. It used to print "No filters applied. Showing all
+  // listings in this tab.", which is a claim the panel cannot make when the list is narrowed by entitlement.
+  it("renders no rows and no claim when there is nothing saved and nothing explicit", async () => {
     h.prefs = {};
     await mount("/jobs");
     const p = panel();
-    expect(p.getByText(/No filters applied\. Showing all listings in this tab\./)).toBeTruthy();
+    expect(p.queryByText(/No filters applied/)).toBeNull();
+    expect(p.queryByText(/Showing all listings/)).toBeNull();
     expect(p.queryByText(/\(saved\)/)).toBeNull();
   });
 
-  it("shows no saved rows for a signed-out visitor", async () => {
+  it("shows no saved rows and makes no claim for a signed-out visitor", async () => {
     h.user = null;
     await mount("/jobs");
     const p = panel();
-    expect(p.getByText(/No filters applied/)).toBeTruthy();
+    expect(p.queryByText(/No filters applied/)).toBeNull();
     expect(p.queryByText(/\(saved\)/)).toBeNull();
   });
 
