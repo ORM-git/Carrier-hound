@@ -100,3 +100,31 @@ describe("design holds one discipline, and data center is a building", () => {
     });
   });
 });
+
+describe("the two rows the guard used to drop to 'other'", () => {
+  // Named because the keeper traced them: the design branch skipped on any engineering discipline word, and the
+  // engineering branch needs the word "design", so these two left design and landed in 'other'. Requiring the design
+  // word in the engineering-design rule keeps both where they were.
+  it("Director, UX - Hardware stays design", () => {
+    expect(detectCategory("Director, UX - Hardware")).toBe("design");
+  });
+  it("Master - Elektro- und Informationstechnik Analog Chipdesign stays design", () => {
+    expect(detectCategory("Master - Elektro- und Informationstechnik Analog Chipdesign")).toBe("design");
+  });
+  it("neither title reaches 'other'", () => {
+    expect(detectCategory("Director, UX - Hardware")).not.toBe("other");
+    expect(detectCategory("Master - Elektro- und Informationstechnik Analog Chipdesign")).not.toBe("other");
+  });
+});
+
+describe("a discipline named at a data center keeps its own branch", () => {
+  it("Construction Project Safety Advisor - Data Center is construction-trades", () => {
+    expect(detectCategory("Construction Project Safety Advisor - Data Center")).toBe("construction-trades");
+  });
+  it("Recruiter, Data Center Infrastructure is not claimed by the facility rule", () => {
+    // It is devops today through the existing 'infrastructure' branch, which is not this rule's business. What this
+    // pins is that the facility rule does not take a title whose real discipline is named: the role list it requires
+    // has no "recruiter" in it.
+    expect(detectCategory("Recruiter, Data Center Infrastructure")).not.toBe("operations");
+  });
+});

@@ -1345,15 +1345,15 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     /\b(?:civil|structural|mechanical|electrical|electronic|hardware|pcb|vlsi|asic|fpga|analog|analogue|semiconductor|embedded|circuit|silicon|chassis|hvac|piping|thermal|geotechnical|facade|tooling|jig|fixture)\b/i.test(
       titleOnly
     );
-  if (
-    engineeringDesignTitle &&
-    /\bdesign/i.test(titleOnly)
-  ) {
+  // The title must also say design. Two rows in the corpus name an engineering discipline without saying design and
+  // are not engineering roles: "Director, UX - Hardware" is a UX role that mentions hardware, and "Master - Elektro- und
+  // Informationstechnik Analog Chipdesign" does not contain the word design at all (Chipdesign is one word). Requiring
+  // the design word keeps both in design, and it is what makes this a rule rather than a keyword match.
+  if (engineeringDesignTitle && /\b(design|designer|designs|drafting|draftsman|\bcad\b|\bbim\b)\b/i.test(titleOnly)) {
     return 'engineering';
   }
   if (
-    !engineeringDesignTitle &&
-    (combined.includes('design') ||
+    combined.includes('design') ||
     /\b(ui|ux)\b/i.test(combined) ||
     combined.includes('product design') ||
     combined.includes('graphic design') ||
@@ -1362,7 +1362,6 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     // Title-tech guard: 'Photographer Software Engineer' is engineering.
     (!hasTechnicalWord &&
       /\b(photographers?|videographers?|photo editors?|video editors?|cinematographers?|photojournalists?)\b/i.test(combined))
-    )
   ) {
     return 'design';
   }
@@ -1411,8 +1410,18 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   // It sits here, immediately before the data branch, rather than at the top of the function on purpose: a title that
   // names a stronger discipline first keeps it. "Construction Project Safety Advisor - Data Center" is construction
   // work at a data center, and the corpus fixture pins that it must not become a data role.
-  if (/\bdata cent(?:er|re)\b/i.test(titleOnly) && !/construction/i.test(titleOnly)) {
-    return 'operations';
+  // A construction title at a data center is construction work: "Construction Project Safety Advisor - Data Center" is
+  // a safety role on a construction site that happens to be a data center. Decided here as its own case, not as an
+  // exclusion on the rule below, because the construction-trades branch that owns this shape sits after the data branch
+  // and would never see the title.
+  // The rule only fires when the title also names a facility role, so a job that is really another discipline keeps it:
+  // "Recruiter, Data Center Infrastructure" is not claimed here.
+  const dataCenterRole =
+    /\b(technicians?|engineers?|operators?|managers?|facilit\w+|specialists?|supervisors?|leads?|directors?|coordinators?|associates?|apprentices?|mechanics?|electricians?|planners?|administrators?|admin|staff|analysts?|advisors?|consultants?)\b/i.test(
+      titleOnly
+    );
+  if (/\bdata cent(?:er|re)\b/i.test(titleOnly) && dataCenterRole) {
+    return /\bconstruction\b/i.test(titleOnly) ? 'construction-trades' : 'operations';
   }
   if (
     combined.includes('data ') ||
