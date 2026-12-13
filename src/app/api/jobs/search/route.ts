@@ -678,9 +678,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const explicitLocation = Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all");
     const savedCityParam = cityCleared || !cityParam.trim() || cityParam.trim().toLowerCase() === "all" ? "" : cityParam.trim();
     if (!explicitLocation && savedCityParam) {
-      // The saved city narrows this feed too, so switching to Newest does not silently drop it. It resolves through
-      // the same registry the explicit location filter uses: a bare `location ILIKE '%gurgaon%'` returns 1,651 of the
-      // 2,259 rows Gurugram has, so one spelling silently dropped a third of the results for whoever picked it.
+      // The saved city narrows this feed too, so switching to Newest does not silently drop it. Both this and the
+      // explicit block below resolve through the location registry, in this route and in recommended: one bare
+      // `location ILIKE '%gurgaon%'` returns 1,651 of the 2,259 rows Gurugram has.
       const resolvedCity = resolveLocationFilter(savedCityParam);
       const cityClause = resolvedCity.kind === "patterns" ? locationOrClause(resolvedCity.patterns) : null;
       if (cityClause) query = query.or(cityClause);

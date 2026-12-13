@@ -1,4 +1,5 @@
 import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/continuationGate";
+import { locationOrClause, resolveLocationFilter } from "@/lib/jobs/locationFilter";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
@@ -612,17 +613,23 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // 4. Location hard filter
     const explicitLocation = Boolean(filters.location && filters.location.trim() && filters.location.toLowerCase() !== "all");
     if (explicitLocation) {
-      const loc = sanitizeSearchQuery(filters.location);
-      if (loc.toLowerCase() === "remote") {
+      // Resolved to the city's spellings, the same resolver the search route uses: one substring returns 1,651 of the
+      // 2,259 rows Gurugram has, so a reader on Match sort saw two thirds of what Newest showed them.
+      const resolved = resolveLocationFilter(filters.location);
+      if (resolved.kind === "remote") {
         query = query.or("remote.eq.true,location.ilike.%remote%");
-      } else if (loc) {
-        query = query.ilike("location", "%" + loc + "%");
+      } else {
+        const clause = locationOrClause(resolved.patterns);
+        if (clause) query = query.or(clause);
+        else if (resolved.patterns.length === 1) query = query.ilike("location", "%" + resolved.patterns[0] + "%");
       }
     } else if (answers.city) {
-      // 4b. Saved city (Preferences Location section): the same single `location ILIKE` the explicit city filter
-      // runs, so it adds no query shape of its own. An explicit city in the bar always wins over the saved one.
-      const savedCity = sanitizeSearchQuery(String(answers.city));
-      if (savedCity) query = query.ilike("location", "%" + savedCity + "%");
+      // 4b. Saved city (Preferences Location section), through the same resolver as the explicit filter above so the
+      // two cannot disagree about a city's spellings. An explicit city in the bar always wins over the saved one.
+      const resolvedCity = resolveLocationFilter(String(answers.city));
+      const cityClause = resolvedCity.kind === "patterns" ? locationOrClause(resolvedCity.patterns) : null;
+      if (cityClause) query = query.or(cityClause);
+      else if (resolvedCity.patterns.length === 1) query = query.ilike("location", "%" + resolvedCity.patterns[0] + "%");
     }
 
     // 5. Job type hard filter
