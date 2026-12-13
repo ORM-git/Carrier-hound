@@ -154,3 +154,25 @@ describe("boilerplate and funding sentences describe the company, not the job", 
     expect(r.skills).not.toContain("Valuation");
   });
 });
+
+describe("a customer list names other companies, not the candidate's skills", () => {
+  it("does not read a company out of an industry-leaders sentence", () => {
+    const description = [
+      "About Pigment",
+      "Industry leaders like Unilever, Uber, Anthropic, Snowflake, and Siemens use Pigment every day.",
+      "Requirements",
+      "Five years of enterprise sales experience.",
+    ].join("\n");
+    const r = extractJobSkills({ title: "People Operations Partner", description, company: "Pigment" });
+    expect(r.skills).not.toContain("Snowflake");
+  });
+
+  it("drops a trusted-by sentence with no heading to exclude", () => {
+    const r = extractJobSkills({
+      title: "Account Executive",
+      description: "Trusted by GitLab, Notion and Figma to run their revenue operations. We are hiring a seller.",
+      company: "Acme",
+    });
+    expect(r.skills).not.toContain("GitLab");
+  });
+});
