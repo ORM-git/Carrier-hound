@@ -248,6 +248,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
+    // Owner, 13 Dec 15:04: "login jaroori he". The feed requires a session, so its sibling must too - a gate on
+    // one route while this one answers 200 is worse than no gate, because it looks done. Named refusal, no rows.
+    if (!userId) {
+      return NextResponse.json(
+        { error: "Unauthorized: sign in to search jobs", code: "AUTH_REQUIRED", jobs: [], totalCount: 0, hasNextPage: false },
+        { status: 401 }
+      );
+    }
+
     const eligibilityQueryParam = searchParams.get("eligibility");
     let isEligibilityActive = userEligibilityPref;
     if (eligibilityQueryParam === "off") {
