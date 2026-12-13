@@ -245,7 +245,9 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
     // score was computed over (13 Dec), and the breakdown is the same score's parts, so a signed-in reader's revision and
     // breakdown differ from a guest's by construction. Nothing outside the score may differ - the id set, and every
     // public field, is asserted below and above unchanged.
-    const SCORE_KEYS = ["matchScore", "scoreRevision", "matchBreakdown"];
+    // scoreBasis (13 Dec) is the same score's own provenance - it says whether the number was computed, absent or a
+    // zero - so it belongs in the allowance by the rule above, not as a new exemption.
+    const SCORE_KEYS = ["matchScore", "scoreRevision", "matchBreakdown", "scoreBasis"];
     for (const id of ALL) {
       expect(drop(f[id], [...SALARY_KEYS, ...SCORE_KEYS])).toEqual(drop(g[id], [...SALARY_KEYS, ...SCORE_KEYS]));
       for (const k of PUBLIC) expect(p[id][k], `${route} ${id} ${k}`).toEqual(f[id][k]);

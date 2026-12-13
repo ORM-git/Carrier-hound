@@ -66,7 +66,11 @@ function run() {
   }
 
   // Check 3: CircularMatchRing is strictly guarded by matchScore !== null
-  const hasUnguardedRing = cardCode.includes("<CircularMatchRing") && !cardCode.includes("matchScore !== null");
+  // Owner, 13 Dec: the guard that keeps the ring off an unscored row is now `cardScore === null || cardScore === 0`
+  // (cardScore = matchScore), which returns the "Not scored yet" tile before any ring is drawn. Either literal is a
+  // real guard; the check's point is that the ring is never reached without one.
+  const hasScoreGuard = cardCode.includes("matchScore !== null") || cardCode.includes("cardScore === null || cardScore === 0");
+  const hasUnguardedRing = cardCode.includes("<CircularMatchRing") && !hasScoreGuard;
   if (hasUnguardedRing) {
     failures.push("RENDER LEAK: CircularMatchRing rendered without matchScore !== null guard.");
   } else {
@@ -77,11 +81,15 @@ function run() {
   // Owner-approved copy, 9 Dec: "Upload your resume to see your real match" claimed a score nobody
   // had. The unconfirmed panel now says "Scored on your preferences." and the guard's point stands:
   // the percentage only renders behind the matchScore !== null guard.
+  // Owner, 13 Dec: the card's score panel is no longer a `matchScore !== null ?` ternary. It draws the ring only for a
+  // computed positive score and the "Not scored yet" tile for a null or a 0, and the add-a-resume prompt is gone
+  // entirely. Either shape satisfies this check's point: no percentage without a score that was actually computed.
+  const hasComputedScoreGuard =
+    cardCode.includes("matchScore !== null ?") ||
+    (cardCode.includes("cardScore === null || cardScore === 0") && cardCode.includes('data-testid="card-score-unavailable"'));
   const hasListingFacts =
     cardCode.includes("Job Facts") ||
-    (cardCode.includes("matchScore !== null ?") &&
-      cardCode.includes("Scored on your preferences.") &&
-      !cardCode.includes("Upload your resume to see your real match"));
+    (hasComputedScoreGuard && !cardCode.includes("Upload your resume to see your real match"));
   if (!hasListingFacts) {
     failures.push('PANEL ERROR: Missing listing facts panel or conditioned Fit Match panel.');
   } else {

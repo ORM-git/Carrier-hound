@@ -23,14 +23,19 @@ function PreviewActions() {
 
 /** Same visual renderer as Jobs. No API calls, user data, personal percentages or live vacancy claim. */
 export default function LandingJobsPreview() {
-  const [scores, setScores] = useState([0, 0]);
+  // Owner, 13 Dec: this preview is an illustration, not a served row, so it never passes through the card's zero state.
+  // A served 0 means "the scoring had nothing to say"; here 0 was only the start of a fill animation, and the card
+  // correctly draws "Not scored yet" for it, which made the marketing page call its own sample job unscored for a
+  // frame. The arc now starts at 1 - positive, so the ring and its label are drawn from the first paint - and the
+  // same 80ms transition fills it to the owner-selected values.
+  const [scores, setScores] = useState([1, 1]);
   useEffect(() => {
     const targets = [90, 95]; // Owner-selected illustrative preview values, not a visitor's fit.
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setScores(targets);
       return;
     }
-    // Let the zero-length arc paint, then the shared ring's stroke transition fills it.
+    // Let the starting arc paint, then the shared ring's stroke transition fills it.
     const timer = window.setTimeout(() => setScores(targets), 80);
     return () => window.clearTimeout(timer);
   }, []);

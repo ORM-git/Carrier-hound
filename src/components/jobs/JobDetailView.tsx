@@ -21,6 +21,7 @@ import { CandidateProfile } from "@/lib/resume/types";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, isMatchScoreSuppressed, toFitInput } from "@/lib/matcher/scoring";
 import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
 import { barsHaveEvidence } from "@/lib/matcher/prefPartsEvidence";
+import { topContributionParts } from "@/lib/matcher/topParts";
 import { companySourceLabel } from "@/lib/company-profile/industryTags";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { jobDescriptionText } from "@/lib/jobs/descriptionText";
@@ -402,16 +403,23 @@ export default function JobDetailView({
   const freeServerScore = typeof job.matchScore === "number" && !Number.isNaN(job.matchScore) && typeof job.scoreRevision === "string" && job.scoreRevision.includes(".f.")
     ? displayMatchScore(job, null) : null;
   const matchScore = isUnlocked ? displayMatchScore(job, diagnostics) : freeServerScore;
+  // Owner, 13 Dec: the same rule as the card, on this surface too - a computed 0 is not a percentage worth printing and
+  // "0%" over "Fair match" contradicts itself. So a zero is treated as no score: the panel shows the existing unscored
+  // wording, and neither the number nor its verdict appears.
+  const hasComputedScore = matchScore !== null && matchScore !== 0;
   // Real percentages need a confirmed resume AND usable diagnostics; anything else gets an honest state, never a number.
   const scoreState: "loading" | "none" | "unconfirmed" | "unavailable" | "ready" =
-    !isUnlocked && matchScore !== null ? "ready"
+    // A computed zero is its own answer: the panel says the details are not available rather than showing 0%, and it
+    // does not offer the resume prompt for a score that was actually computed.
+    matchScore === 0 ? "unavailable"
+    : !isUnlocked && hasComputedScore ? "ready"
     // Owner 9 Dec: a viewer with no confirmed resume still sees the real (server, preference-based) percentage; the upload prompt is a secondary nudge below it.
-    : matchScore !== null && !hasConfirmedResume ? "ready"
+    : hasComputedScore && !hasConfirmedResume ? "ready"
     // A read that has overstayed the window settles on the unavailable sentence rather than checking forever.
     : resumeState === "loading" ? (loadingSettled ? "unavailable" : "loading")
     : resumeState === "unconfirmed" ? "unconfirmed"
     : !hasConfirmedResume ? "none"
-    : diagnostics && matchScore !== null ? "ready"
+    : diagnostics && hasComputedScore ? "ready"
     : "unavailable";
 
   const subScore = (points: number, max: number) => Math.min(100, Math.max(0, Math.round((points / max) * 100)));
@@ -458,7 +466,7 @@ export default function JobDetailView({
 
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
   // and "STRONG MATCH" on the card).
-  const matchTierValue = matchTier(matchScore);
+  const matchTierValue = hasComputedScore ? matchTier(matchScore) : null;
   const matchLabel = matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : "";
 
   // One posted-age label, computed once. A date that exists but does not parse (a literal "recently"
@@ -1094,7 +1102,7 @@ export default function JobDetailView({
 
           {/* Right: Match card on the right with total % and sub-scores (Desktop) */}
           {!scoreSuppressed && <div className="hidden lg:block w-[280px] shrink-0">
-            {scoreState === "ready" && matchScore !== null ? (
+            {scoreState === "ready" && hasComputedScore ? (
               <div data-testid="desktop-match-score" className="p-1.5 rounded-[18px] bg-gradient-to-b from-[#DBEAFE] to-[#EFF6FF] ring-1 ring-[#BFDBFE]">
                 <div className="flex items-end justify-between gap-3 px-3.5 pt-3 pb-3">
                   <div className="text-[34px] font-bold text-[#0F172A] leading-none tabular-nums">
@@ -1109,7 +1117,9 @@ export default function JobDetailView({
                 {prefParts ? (
                   prefPartsHaveEvidence ? (
                   <div data-testid="desktop-pref-subscores" className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
-                    {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} />)}
+                    {/* Owner, 13 Dec: the overall score plus the three parts that contributed most to it - not all
+                        six. A part that contributed nothing is never one of the three (see topContributionParts). */}
+                    {topContributionParts(prefParts).map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} />)}
                   </div>
                   ) : (
                     // Owner, 13 Dec: the number stays, the contradiction goes. Five empty bars under a total read as an
@@ -1169,7 +1179,7 @@ export default function JobDetailView({
               className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"
               matchLabel={matchLabel}
               overall={matchScore}
-              parts={prefParts}
+              parts={topContributionParts(prefParts)}
             />
           ) : prefParts ? (
             // Same row, same explanation: the phone prints the ring's number and the same basis sentence the desktop

@@ -49,13 +49,16 @@ describe("match score panel: one scorer for the total and its bars", () => {
     expect(screen.getByTestId("mobile-pref-score")).toBeTruthy();
     expect(screen.queryByTestId("mobile-match-score")).toBeNull();
 
-    // Arithmetic: total first, then role, location, level, job type, recency, each exactly the server value.
-    expect(tileValues()).toEqual([92, 0, 100, 100, 100, 100]);
+    // Owner, 13 Dec, verbatim: "sabka 6 ka 6 mat dikhaoo. only 3 dikhao overall jitna ata he and baki 3 jisme jyada
+    // hoane". The total first, then the THREE parts that contributed most - location, level and job type at 100 each.
+    // Role is 0 on this row, so it is not one of the three: a zero part explains nothing and must never take a slot.
+    expect(tileValues()).toEqual([92, 100, 100, 100]);
 
-    // The desktop bar row reads the same five parts, in the same order.
+    // The desktop bar row names the same three parts, by contribution.
     const bars = within(screen.getByTestId("desktop-pref-subscores"));
     expect(bars.getAllByRole("progressbar").map((b) => Number(b.getAttribute("aria-valuenow"))))
-      .toEqual([0, 100, 100, 100, 100]);
+      .toEqual([100, 100, 100]);
+    expect(bars.queryByText("Role")).toBeNull();
   });
 
   it("no server score on the row: the total is the fit score the bars decompose", () => {
