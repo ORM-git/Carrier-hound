@@ -16,6 +16,7 @@ export type SourceType =
   | 'zoho_recruit'
   | 'greythr'
   | 'freshteam'
+  | 'recruiterbox'
   | 'jazzhr'
   | 'rippling'
   | 'eightfold'
