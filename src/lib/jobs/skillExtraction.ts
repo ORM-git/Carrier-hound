@@ -76,6 +76,8 @@ const COMPILED: CompiledSkill[] = SKILLS_TAXONOMY.map((name) => {
 export interface SkillExtractionInput {
   title?: string | null;
   description?: string | null;
+  /** The employer's name. A taxonomy term that is also the employer's own name is the company, not a skill. */
+  company?: string | null;
 }
 
 export interface SkillExtractionResult {
@@ -111,7 +113,11 @@ export interface SkillExtractionOptions {
 /** Production defaults. The measurement harness toggles these one at a time to attribute a change to a fix. */
 export const SKILL_EXTRACTION_OPTIONS: Required<SkillExtractionOptions> = {
   excludeCompanySections: true,
-  dropHedges: true,
+  // OFF deliberately. The skills array feeds an exclusion filter: a reader who excludes Python does not want a job
+  // that offers Python as "a plus" either, so dropping the term would make the filter under-exclude - the failure a
+  // reader notices as "the filter does not work". A hedge is a confidence signal for ranking, not a reason to lose
+  // the term.
+  dropHedges: false,
   dropEligibility: true,
   preferRequirements: true,
 };
@@ -123,6 +129,44 @@ const HEDGE_RE =
 /** Conditions of employment. "security clearance" is the worst one: it makes every cleared defence job a Security skill. */
 const ELIGIBILITY_RE =
   /\b(?:security clearance|clearance required|active clearance|must be eligible|eligible to obtain|authori[sz]ed to work|work authori[sz]ation|right to work|background check|drug (?:test|screen)|export control|itar)\b/i;
+
+/** Recruiter and agency boilerplate: it describes the hiring process or the agency's payroll, not the job. */
+const BOILERPLATE_RE =
+  /\b(?:is (?:currently )?recruiting|our recruiting team|recruiting team will|recruiting@|reports to:?\s*recruiting|twice weekly payroll|faster pay|application process|submit your application|keep (?:it|your resume) on file)\b/i;
+
+/** Funding and valuation sentences describe the company's balance sheet. */
+const FUNDING_RE = /\b(?:raised\s+\$|series\s+[a-e]\b|valuation\b|total funding|backed by)\b/i;
+
+/** Removes tags, attribute text and the entities that survive them, so markup cannot be read as a skill. */
+export function stripMarkup(text: string): string {
+  return text
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&(?:nbsp|amp|lt|gt|quot|apos|#39|#x27|mdash|ndash|rsquo|lsquo|ldquo|rdquo|hellip|bull);/gi, " ")
+    .replace(/&#\d+;/g, " ")
+    .replace(/&[a-z]{2,8};/gi, " ")
+    // Collapse runs of spaces and blank lines but KEEP line breaks: the section splitter reads headings per line,
+    // and flattening the whole description onto one line would silently disable it.
+    .replace(/[ \t]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{3,}/g, "\n\n");
+}
+
+/** A sentence that says the term is absent cannot be evidence that it is present. */
+const NEGATION_RE = /(?:\bno\b|\bnot\b|\bnever\b|\bwithout\b|n't\b|\bexcluding\b|\bexcept\b)/i;
+
+function sentenceStart(text: string, index: number): number {
+  for (let i = index - 1; i >= 0; i--) {
+    const ch = text[i];
+    if (ch === "." || ch === "!" || ch === "?" || ch === "\n" || ch === ";") return i + 1;
+  }
+  return 0;
+}
+
+function isNegatedAt(text: string, index: number): boolean {
+  return NEGATION_RE.test(text.slice(sentenceStart(text, index), index));
+}
 
 type SectionKind = "company" | "requirements" | "responsibilities" | "benefits";
 
@@ -189,6 +233,8 @@ function dropSentences(text: string, re: RegExp): { text: string; dropped: numbe
 export interface SkillExtractionInput {
   title?: string | null;
   description?: string | null;
+  /** The employer's name. A taxonomy term that is also the employer's own name is the company, not a skill. */
+  company?: string | null;
 }
 
 export interface SkillExtractionResult {
@@ -208,6 +254,10 @@ export interface SkillExtractionResult {
   eligibilityDropped: number;
   /** Characters of company-blurb and benefits text that were never read. */
   excludedSectionChars: number;
+  /** Matches rejected because the sentence said the term was absent. */
+  negated: number;
+  /** Matches rejected because the term is the employer's own name. */
+  selfNamed: number;
 }
 
 /**
@@ -229,15 +279,18 @@ export function extractJobSkills(
   if (!title && !description.trim()) {
     return {
       skills: [], fromTitle: false, contextRejected: 0, descriptionChars: 0,
-      sources: [], hedgeDropped: 0, eligibilityDropped: 0, excludedSectionChars: 0,
+      sources: [], hedgeDropped: 0, eligibilityDropped: 0, excludedSectionChars: 0, negated: 0, selfNamed: 0,
     };
   }
 
-  const sections = segmentDescription(description);
+  // Markup first: a class attribute is not a skill, and 53 of 93 live rows in the sample carried raw HTML.
+  const sections = segmentDescription(stripMarkup(description));
   const groups: Array<{ source: SkillSource; text: string }> = [];
   let hedgeDropped = 0;
   let eligibilityDropped = 0;
   let excludedSectionChars = 0;
+  let boilerplateDropped = 0;
+  let fundingDropped = 0;
 
   const push = (source: SkillSource, raw: string) => {
     if (!raw.trim()) return;
@@ -250,6 +303,11 @@ export function extractJobSkills(
       const r = dropSentences(text, HEDGE_RE);
       text = r.text; hedgeDropped += r.dropped;
     }
+    // Recruiter/agency and funding boilerplate: neither describes the job the reader would be doing.
+    const boiler = dropSentences(text, BOILERPLATE_RE);
+    text = boiler.text; boilerplateDropped += boiler.dropped;
+    const funding = dropSentences(text, FUNDING_RE);
+    text = funding.text; fundingDropped += funding.dropped;
     if (text.trim()) groups.push({ source, text });
   };
 
@@ -266,7 +324,7 @@ export function extractJobSkills(
   if (!haystack.trim()) {
     return {
       skills: [], fromTitle: false, contextRejected: 0, descriptionChars: description.length,
-      sources: [], hedgeDropped, eligibilityDropped, excludedSectionChars,
+      sources: [], hedgeDropped, eligibilityDropped, excludedSectionChars, negated: 0, selfNamed: 0,
     };
   }
 
@@ -276,11 +334,24 @@ export function extractJobSkills(
 
   const hits: Array<{ name: string; source: SkillSource; priority: number; order: number }> = [];
   let contextRejected = 0;
+  let negated = 0;
+  let selfNamed = 0;
+
+  const companyTokens = new Set(
+    String(input.company || "").toLowerCase().split(/[^a-z0-9.+#]+/).filter((t) => t.length > 2),
+  );
 
   COMPILED.forEach((skill, order) => {
     if (!skill.pattern.test(haystack)) return;
     if (skill.context && !skill.context.test(haystack)) { contextRejected++; return; }
-    const source = groups.find((g) => skill.pattern.test(g.text))?.source ?? "other";
+    // "Figma is growing our team" is the company. A term equal to the employer's own name is never the skill.
+    if (companyTokens.has(skill.name.toLowerCase())) { selfNamed++; return; }
+    const group = groups.find((g) => skill.pattern.test(g.text));
+    const source = group?.source ?? "other";
+    if (group) {
+      const m = skill.pattern.exec(group.text);
+      if (m && isNegatedAt(group.text, m.index)) { negated++; return; }
+    }
     hits.push({ name: skill.name, source, priority: PRIORITY[source], order });
   });
 
@@ -296,5 +367,7 @@ export function extractJobSkills(
     hedgeDropped,
     eligibilityDropped,
     excludedSectionChars,
+    negated,
+    selfNamed,
   };
 }

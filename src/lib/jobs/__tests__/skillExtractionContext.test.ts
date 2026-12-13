@@ -2,7 +2,7 @@
 // description text, trimmed around the match - not invented examples - because a rule that only passes on invented
 // examples is the failure this file exists to prevent.
 import { describe, expect, it } from "vitest";
-import { extractJobSkills, segmentDescription, SKILL_EXTRACTION_OPTIONS } from "@/lib/jobs/skillExtraction";
+import { extractJobSkills, segmentDescription, stripMarkup, SKILL_EXTRACTION_OPTIONS } from "@/lib/jobs/skillExtraction";
 
 const OLD = { excludeCompanySections: false, dropHedges: false, dropEligibility: false, preferRequirements: false };
 
@@ -49,17 +49,21 @@ describe("eligibility language is not a skill", () => {
   });
 });
 
-describe("a hedge is not a requirement", () => {
-  it("drops a nice-to-have", () => {
-    const description = [
-      "Requirements",
-      "Experience with Tableau is a plus.",
-      "Strong stakeholder management.",
-    ].join("\n");
+describe("a hedge keeps the term, because the field feeds an exclusion filter", () => {
+  it("keeps a nice-to-have by default", () => {
+    // Reversed on 13 Dec: dropping the term made the exclusion filter under-exclude, which the reader experiences as
+    // "the filter does not work". A job that offers Python as a plus is still a job a Python-excluder does not want.
+    const description = ["Requirements", "Experience with Tableau is a plus.", "Strong stakeholder management."].join("\n");
     const fixed = extractJobSkills({ title: "Engagement Manager", description });
-    expect(fixed.skills).not.toContain("Tableau");
-    expect(fixed.hedgeDropped).toBeGreaterThan(0);
-    expect(extractJobSkills({ title: "Engagement Manager", description }, OLD).skills).toContain("Tableau");
+    expect(fixed.skills).toContain("Tableau");
+    expect(SKILL_EXTRACTION_OPTIONS.dropHedges).toBe(false);
+  });
+
+  it("still drops the sentence when the switch is on, for measurement", () => {
+    const description = ["Requirements", "Experience with Tableau is a plus."].join("\n");
+    const dropped = extractJobSkills({ title: "Engagement Manager", description }, { dropHedges: true });
+    expect(dropped.skills).not.toContain("Tableau");
+    expect(dropped.hedgeDropped).toBeGreaterThan(0);
   });
 
   it("keeps the same term when it is stated as required", () => {
@@ -88,7 +92,7 @@ describe("requirements outrank responsibilities when the cap binds", () => {
 describe("the options are switches, and all-off reproduces the old behaviour", () => {
   it("defaults every rule on", () => {
     expect(SKILL_EXTRACTION_OPTIONS).toEqual({
-      excludeCompanySections: true, dropHedges: true, dropEligibility: true, preferRequirements: true,
+      excludeCompanySections: true, dropHedges: false, dropEligibility: true, preferRequirements: true,
     });
   });
   it("all-off keeps the company sector, the hedge and the clearance", () => {
@@ -97,5 +101,56 @@ describe("the options are switches, and all-off reproduces the old behaviour", (
     expect(old.skills).toContain("Security");
     expect(old.skills).toContain("Tableau");
     expect(old.excludedSectionChars).toBe(0);
+  });
+});
+
+describe("markup is not text", () => {
+  it("does not read a CSS class or an html binding as a skill", () => {
+    const description = '<div class="fabric-5qovnk-root MuiBox-root css-9jay18" data-bind="html: pageData()"><p>Real Estate</p></div>';
+    const r = extractJobSkills({ title: "Real Estate Acquisition Consultant", description });
+    expect(r.skills).not.toContain("CSS");
+    expect(r.skills).not.toContain("HTML");
+  });
+
+  it("keeps the words the tags wrapped", () => {
+    expect(stripMarkup("<p>Python &amp; SQL</p>")).toContain("Python");
+    expect(stripMarkup("<p>Python &amp; SQL</p>")).toContain("SQL");
+  });
+});
+
+describe("a negation is not evidence", () => {
+  it("rejects a term the sentence says is absent", () => {
+    const description = "We do not employ machine learning technologies during this phase.";
+    const r = extractJobSkills({ title: "Middle Project Manager", description });
+    expect(r.skills).not.toContain("Machine Learning");
+    expect(r.negated).toBeGreaterThan(0);
+  });
+
+  it("keeps the same term when the sentence affirms it", () => {
+    const r = extractJobSkills({ title: "ML Engineer", description: "You will build machine learning models." });
+    expect(r.skills).toContain("Machine Learning");
+  });
+});
+
+describe("the employer's own name is not a skill", () => {
+  it("rejects a term that is the company", () => {
+    const description = "Figma is growing our team of passionate creatives and builders on a mission.";
+    const r = extractJobSkills({ title: "Account Executive", description, company: "Figma" });
+    expect(r.skills).not.toContain("Figma");
+    expect(r.selfNamed).toBeGreaterThan(0);
+  });
+});
+
+describe("boilerplate and funding sentences describe the company, not the job", () => {
+  it("drops a recruiter boilerplate sentence", () => {
+    const description = ["Responsibilities", "Support families in crisis.", "Our recruiting team will review your application."].join("\n");
+    const r = extractJobSkills({ title: "Social Worker", description });
+    expect(r.skills).not.toContain("Recruiting");
+  });
+
+  it("drops a funding sentence", () => {
+    const description = ["Requirements", "Five years of nursing experience.", "We raised a $250M Series E at a $2.3B valuation."].join("\n");
+    const r = extractJobSkills({ title: "Nurse", description });
+    expect(r.skills).not.toContain("Valuation");
   });
 });
