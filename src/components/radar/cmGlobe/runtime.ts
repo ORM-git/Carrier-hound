@@ -436,7 +436,7 @@ const renderJobs = async (skeleton) => {
       // eslint-disable-next-line @next/next/no-img-element -- built as a node, not JSX; the drawer is imperative DOM
       const img = document.createElement('img');
       img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
-      img.addEventListener('error', () => img.remove());
+      img.onerror = () => img.remove();
       img.src = cands[0];
       logo.append(img);
     }
