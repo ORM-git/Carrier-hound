@@ -55,7 +55,10 @@ describe("an empty breakdown is not drawn", () => {
   it("Free with a real .f. score and an unconfirmed resume: the same, because the zeros are the same measurement", () => {
     render(detail(freeZeroJob, false, unconfirmed));
     // The card is on screen at all, so this case exercises the gate rather than asserting on nothing.
-    expect(screen.queryByText("Match Score")).not.toBeNull();
+    // The panel is on screen at all, so this exercises the gate rather than asserting on nothing. The phone prints the
+    // ring and the basis line for this row instead of a "Match Score" heading (13 Dec), so assert the panel, not a title.
+    expect(screen.queryByTestId("desktop-match-score")).not.toBeNull();
+    expect(screen.queryByTestId("mobile-score-basis")).not.toBeNull();
     expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
     expect(screen.queryByTestId("mobile-pref-score")).toBeNull();
   });

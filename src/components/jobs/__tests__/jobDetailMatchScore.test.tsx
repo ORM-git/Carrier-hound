@@ -157,6 +157,9 @@ describe("honest states: never a percentage", () => {
     expect(screen.getByTestId("desktop-match-score").textContent).toContain("95");
     expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
     expect(screen.getByTestId("desktop-score-basis").textContent).toContain("resume and skills");
+    // Same row, same words: the phone prints the same basis sentence, not a different story from the fit sub-scores.
+    expect(screen.getByTestId("mobile-score-basis").textContent).toContain("resume and skills");
+    expect(screen.getByTestId("desktop-score-basis").textContent).toBe(screen.getByTestId("mobile-score-basis").querySelector("p")!.textContent);
   });
 
   it("a resume read that never resolves settles on the unavailable sentence instead of checking forever", () => {

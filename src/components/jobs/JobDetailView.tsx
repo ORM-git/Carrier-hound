@@ -209,6 +209,13 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
 /** Honest non-score states. Never shows a percentage. */
 /** One desktop sub-score row: label, masked-or-real % and a bar of the same value. The bar never renders a
  *  width for a locked or unavailable score (empty track), so the mask cannot leak through styling. */
+/** The one line that explains a total whose preference parts are all zero. Both surfaces print this exact sentence. */
+function scoreBasisLine(matchScore: number | null): string {
+  return (matchScore ?? 0) > 0
+    ? "None of your preference parts matched this job, so this score comes from your resume and skills."
+    : "Nothing in your preferences, resume or skills matched this job.";
+}
+
 function SubScoreBar({ label, value, isUnlocked, unknownLabel = "—" }: { label: string; value: number | null; isUnlocked: boolean; unknownLabel?: string }) {
   const shown = isUnlocked && value !== null;
   return (
@@ -1108,9 +1115,7 @@ export default function JobDetailView({
                     // Owner, 13 Dec: the number stays, the contradiction goes. Five empty bars under a total read as an
                     // invented number, so instead of the bars the panel says what the score is actually based on.
                     <p data-testid="desktop-score-basis" className="rounded-[14px] bg-white px-3.5 py-3 text-[12px] text-[#475569] leading-snug">
-                      {(matchScore ?? 0) > 0
-                        ? "None of your preference parts matched this job, so this score comes from your resume and skills."
-                        : "Nothing in your preferences, resume or skills matched this job."}
+                      {scoreBasisLine(matchScore)}
                     </p>
                   )
                 ) : (
@@ -1166,6 +1171,17 @@ export default function JobDetailView({
               overall={matchScore}
               parts={prefParts}
             />
+          ) : prefParts ? (
+            // Same row, same explanation: the phone prints the ring's number and the same basis sentence the desktop
+            // does, rather than a second, different story built from the fit sub-scores (owner, 13 Dec).
+            <section data-testid="mobile-score-basis" className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0] space-y-1.5">
+              <div className="flex items-baseline gap-1 text-[#0F172A]">
+                <span className="font-black text-[26px] tabular-nums">{matchScore}</span>
+                <span className="text-[12px] font-semibold text-[#475569]">%</span>
+                <span className="ml-1 text-[11px] font-bold uppercase tracking-wide text-[#1E3A8A]">{matchLabel}</span>
+              </div>
+              <p className="text-[12px] text-[#475569] leading-snug">{scoreBasisLine(matchScore)}</p>
+            </section>
           ) : (
           <MatchScoreTiles
             testId="mobile-match-score"

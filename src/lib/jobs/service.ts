@@ -2306,8 +2306,8 @@ export async function getTopRankedJobsForCandidate(
 
   // getLiveJobs already ranked these with the shared recommendation scorer (relevance gate included);
   // diagnostics only explain the match and carry that same score.
+  // Every job the feed served is explained, zero score included: a row is never absent because of its number.
   const scored = result.jobs
-    .filter((job) => typeof job.matchScore === "number" && job.matchScore > 0)
     .map((job) => {
       const diagnostics = computeFitDiagnostics(candidate, {
         id: job.id,

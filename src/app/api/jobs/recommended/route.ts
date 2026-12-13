@@ -891,7 +891,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         if (keptSoFar >= needed) break;
         const r = sharedRawScore(rows[i], displayAnswersFor(rows[i]), isPro, scoredAt);
         raw.set(rows[i].id, r);
-        const keep = r === null || r > 0 || tierOf(rows[i]) > 0 || admittedByException(rows[i]) || Boolean(explicitCategory);
+        // A row is never dropped because of its score (owner, 13 Dec): the score decides where it sits, never whether it
+        // is served. A zero-scoring row prints 0 and sorts to the bottom of its tier.
+        const keep = true;
         if (keep) keptSoFar++;
       }
       const kept = rows.filter((row) => {
@@ -899,7 +901,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         // `?? null` because Map.get is typed number | null | undefined: the `raw.has` guard above already returned
         // for a row outside the scored window, so undefined cannot reach here, and null keeps the row.
         const r = raw.get(row.id) ?? null;
-        return r === null || r > 0 || tierOf(row) > 0 || admittedByException(row) || Boolean(explicitCategory);
+        return true;
       });
       // His rule first (exact before broader), then the printed score inside each tier.
       const byTierThenScore = (a: any, b: any) => {
@@ -1241,9 +1243,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // A saved "remote" preference is additive and is handled in ranking. A fully relaxed tier can be left with
       // no answers; ranking then returns its unscored latest-jobs fallback, which this filter must not empty.
       // For the strict pool hasOnboardingAnswers(answers) === isPersonalized, so this is unchanged there.
-      const qualifyingJobs = !relaxedFallbackPool && isPersonalized && hasOnboardingAnswers(tierAnswers)
-        ? rankedJobs.filter((job) => (job.matchScore ?? job._matchScore ?? 0) > 0)
-        : rankedJobs;
+      // Every ranked row is served, zero score or not: the ranker already excluded the rows it judged unrelated (see
+      // rankJobsByRecommendation), and a second score gate here dropped rows that had passed it.
+      const qualifyingJobs = rankedJobs;
 
       return capJobsPerCompany(qualifyingJobs, 3, 30);
     };
