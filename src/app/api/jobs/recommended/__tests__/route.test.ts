@@ -922,13 +922,17 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // The other half of #2148, and the reason the first case cannot stand alone: zero rows and `hasNextPage: false`
       // is the honest answer when the corpus really ended, and the dishonest one when a query failed. The difference
       // is whether the answer says it degraded. This is the honest side; the case above is the failing side.
-      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=8&pageSize=50", "tok-user-no-answers"));
-      expect(res.status).toBe(200);
-      const body = await res.json();
-      expect(body.jobs.length).toBe(0);
-      expect(body.hasNextPage).toBe(false);
-      expect(body.degraded).toBeFalsy();
-      expect(res.headers.get("x-cm-degraded")).toBeNull();
+      for (const qs of ["page=8&pageSize=50", "page=500&pageSize=25", "page=500&pageSize=50"]) {
+        const res = await recommendedRoute(req(`http://localhost/api/jobs/recommended?${qs}`, "tok-user-no-answers"));
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.jobs.length).toBe(0);
+        // An empty page cannot claim another page exists: measured live on the deployed build, `page=500` answered 200
+        // with zero rows and `hasNextPage: true`, which is an invitation to page forever.
+        expect(body.hasNextPage).toBe(false);
+        expect(body.degraded).toBeFalsy();
+        expect(res.headers.get("x-cm-degraded")).toBeNull();
+      }
     }, 25000);
 
     it("pool, plain pool and windowed pool all time out: the cheap recent read serves cards, not an empty page", async () => {

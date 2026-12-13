@@ -1806,13 +1806,19 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // is not - rather than from a flag being set. One extra empty request on a full last page is the price; an
       // absent field is not. Independent of the cursor above: the cursor is which rows the next tail request returns,
       // this is whether the client is told a tail exists, and a page can honestly have one without the other.
-      hasNextPage: dbPaging
-        ? dbHasNext
-        : tailActive
-          ? tailHasNext || (to + 1 < cappedJobs.length)
-          : cachedIds
-            ? page * pageSize < cachedIds.length
-            : ladderTailHasNext || formattedJobs.length >= pageSize,
+      // A page with no rows cannot claim another page exists. Whatever a branch thinks it has behind it, an empty page
+      // that says `hasNextPage: true` invites the client to keep asking - measured live 13 Dec on the deployed build:
+      // `page=500` answered 200, zero rows, `hasNextPage: true`, not degraded. A client that trusts the flag keeps
+      // paging and an anonymous caller can do it forever, so the empty page decides this one on its own.
+      hasNextPage: formattedJobs.length === 0
+        ? false
+        : dbPaging
+          ? dbHasNext
+          : tailActive
+            ? tailHasNext || (to + 1 < cappedJobs.length)
+            : cachedIds
+              ? page * pageSize < cachedIds.length
+              : ladderTailHasNext || formattedJobs.length >= pageSize,
       // Which filters gave way to fill this page. Absent when every row is a strict match, so a filtered feed that
       // needed no widening answers exactly as it did before.
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
