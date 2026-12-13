@@ -1294,6 +1294,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (marked.size > 0) tierProvenance = marked;
     }
     const ladderOn = ladderEnabled({ TIER_CONTINUATION_ENABLED: getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) });
+    // The rungs this request stepped, and the ids already on the page. Declared out here because the tail below
+    // continues from them: the tail is the same list, one state past the last rung.
+    let ladderRungs: LadderRung[] = [];
+    const servedIds = new Set<string>((rows as any[]).map((r: any) => String(r.id)));
     // 0 is the strict query. A cursor written before the ladder existed carries no rung and decodes as 0, so an old
     // cursor continues the strict page instead of erroring or restarting the list.
     const startRung = cursor?.rung ?? 0;
@@ -1309,13 +1313,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         category: Boolean(category && category !== "all"),
         other_countries: Boolean(countryCodeParam && countryCodeParam.trim() && countryCodeParam.trim().toLowerCase() !== "all"),
       });
+      ladderRungs = rungs;
       if (rungs.length > 0) {
         const baseProvenance = new Map<string, { tier: number; relaxations: Relaxation[] }>(
           rows.map((r: any) => [String(r.id), { tier: 0, relaxations: [] as Relaxation[] }]),
         );
         for (const [id, provenance] of tierProvenance ?? []) baseProvenance.set(id, provenance);
         tierProvenance = baseProvenance;
-        const have = new Set(rows.map((r: any) => String(r.id)));
+        const have = servedIds;
         const cleared: Record<LadderRung, Partial<FilterBar>> = {
           date: { date: "" }, work_model: { workModel: "", remoteOnly: false },
           job_type: { jobType: "" }, seniority: { level: "", experience: "" }, place: { location: "" },
@@ -1358,6 +1363,64 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             hasNextPage = rows.length >= pageSize;
           }
         }
+      }
+    }
+
+    // ---- The tail: the list does not end (owner, 13 Dec: "list khatma n hone wale") ----------------------
+    // /api/jobs/recommended continues past its composed ladder into rows that are not matches for the reader's
+    // filters, served with no score and no claim of a match. This is the same state for search: once the strict page
+    // and every softer rung are exhausted, the page continues newest-first past the oldest row served, with every
+    // soft filter cleared. Two things are NOT cleared, because they are not preferences: the reader's country (an
+    // ineligible row cannot appear at all) and the salary floor (a stated floor is not something the feed overrules).
+    // Removed with the tail, the page simply ends where it used to - which is what the test pins.
+    let ladderTailAdded = 0;
+    if (ladderOn && sessionServed === null && !rowsCache.hit && rows.length < pageSize) {
+      const anchorRow: any = rows.length > 0 ? rows[rows.length - 1] : (cursor ? null : null);
+      const tailNeed = pageSize - rows.length;
+      const tailFilters: FilterBar = {
+        ...strictFilterBar, date: "", workModel: "", remoteOnly: false, jobType: "", level: "", experience: "",
+        location: "", category: "",
+      };
+      const tailTier = ladderRungs.length + 1;
+      const previousFilterBar = filterBar;
+      filterBar = tailFilters;
+      try {
+        const tailQuery: any = buildSearchQuery(
+          null,
+          anchorRow ? { posted_at: cursorTs(anchorRow.posted_at) ?? null, id: anchorRow.id } : (cursor ? { posted_at: cursor.posted_at ?? null, id: cursor.id } : null),
+          0, tailNeed + 1,
+        );
+        const tailResult: any = await tailQuery;
+        if (tailResult?.error || !Array.isArray(tailResult?.data)) {
+          log.warn("search tail query failed; the page ends where the rungs ended", { error: tailResult?.error?.message });
+        } else {
+          const freshTail = (tailResult.data as any[]).filter((r) => !servedIds.has(String(r.id)));
+          // Eligibility holds here exactly as it holds on the strict page: same predicate, same country list.
+          const usable = isEligibilityFilterActive
+            ? freshTail.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true }))
+            : freshTail;
+          const take = usable.slice(0, tailNeed);
+          if (take.length > 0) {
+            const baseProvenance = tierProvenance ?? new Map<string, { tier: number; relaxations: Relaxation[] }>(
+              (rows as any[]).map((r: any) => [String(r.id), { tier: 0, relaxations: [] as Relaxation[] }]),
+            );
+            for (const r of take) {
+              rows.push(r);
+              servedIds.add(String(r.id));
+              // The terminal state says so: every rung, so the card can say why it is here and print no number.
+              baseProvenance.set(String(r.id), { tier: tailTier, relaxations: ladderRungs });
+              ladderTailAdded++;
+            }
+            tierProvenance = baseProvenance;
+            const lastTail: any = rows[rows.length - 1];
+            nextCursor = encodeCursor(cursorTs(lastTail.posted_at), lastTail.id, { ...(cursorKeyOpts(lastTail) ?? {}), rung: tailTier });
+            hasNextPage = rows.length >= pageSize;
+          }
+        }
+      } catch (err) {
+        log.warn("search tail threw; the page ends where the rungs ended", { error: err instanceof Error ? err.message : String(err) });
+      } finally {
+        filterBar = previousFilterBar;
       }
     }
 
@@ -1524,7 +1587,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           // Lean list row: description stays server-side; the single-job branch above stays complete.
           ...leanProListFields(row),
           scoreRevision: scoreInputRevision(row, true, scoredAt),
-          matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
+          // A widened row prints no number (owner, 13 Dec: a row that is not a match must not wear a percentage).
+          // The rungs and the tail both mark their rows, so this one rule covers every row that is here by relaxing.
+          matchScore: (tierProvenance?.get(String(row.id))?.tier ?? 0) > 0 ? null : sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
           postedAt: row.posted_at || row.created_at,
           firstSeenAt: row.first_seen_at ?? null,
           companyDomain: row.companies?.domain || null,
@@ -1565,8 +1630,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         experience: experienceFact(row),
         skills: [],
         scoreRevision: scoreInputRevision(row, false, scoredAt),
-        // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
-        matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
+        // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null. A widened row is null
+        // too: the same rule as the Pro branch above.
+        matchScore: (isPro || userId) && !((tierProvenance?.get(String(row.id))?.tier ?? 0) > 0) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
