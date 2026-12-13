@@ -248,6 +248,143 @@ export function resumeIndexForSlice(sliceIds: readonly string[], attemptedIds: r
 }
 
 /**
+ * Visit order (13 Dec 2026).
+ *
+ * The slice a shard walks came from a fixed config file and the deadline cuts its tail, so a source appended to the
+ * config waited behind everything wired before it. Measured on 13 Dec: 502 keka boards were appended in twelve hours,
+ * sat at the tail of every shard's slice, and 467 of them had never been attempted in any recorded run - which reads
+ * as "wired and dead" in the corpus while nothing was wrong with the board, the adapter or the ingest. The deadline is
+ * not the fix (it buys about 12-18% of capacity against a schedule already running at 97% utilisation); the fix is to
+ * stop walking the slice in config order. This orders each shard's slice never-attempted first, then longest wait
+ * first, so a newly wired source is fetched at its shard's next fire and a cut run's leftovers are the next run's
+ * head. No new table and no new write: ingest_runs.per_source_counts already records every source a run attempted.
+ */
+export const INGEST_VISIT_ORDER_FLAG = 'INGEST_VISIT_ORDER';
+
+/** Unset means on. A starvation fix must not be disabled by an omitted variable; only an explicit off value turns it off. */
+export function visitOrderEnabled(value: string | undefined | null): boolean {
+  const normalised = (value ?? '').trim().toLowerCase();
+  return !(normalised === 'off' || normalised === 'false' || normalised === '0');
+}
+
+/**
+ * How many recent runs the visit-order pass reads. A fire visits one shard, so 36 runs is three visits per shard: enough
+ * to date every source that has been visited in this cycle, at 655 KB for the whole read (measured 13 Dec 2026) - one
+ * query per shard, not one per source.
+ */
+export const VISIT_HISTORY_RUNS = 36;
+
+/**
+ * The most recent attempt time per source id, read from the runs' own per_source_counts.
+ *
+ * Keys are source ids and the value is the count that run wrote for that source; zeros are recorded too, so a source
+ * that answered with nothing is still a source that was attempted. A source missing from the index has not been
+ * attempted in the window.
+ */
+export function buildVisitIndex(rows: readonly any[]): Map<string, string> {
+  const lastAttempt = new Map<string, string>();
+  for (const row of rows) {
+    const at = String(row?.started_at ?? row?.finished_at ?? '');
+    const counts = row?.per_source_counts;
+    if (!at || !counts || typeof counts !== 'object') continue;
+    for (const key of Object.keys(counts)) {
+      if (key === 'coverage' || key === 'ai_enrichment') continue;
+      const previous = lastAttempt.get(key);
+      if (!previous || at > previous) lastAttempt.set(key, at);
+    }
+  }
+  return lastAttempt;
+}
+
+/**
+ * What a never-visited source costs before it is visited, which is the number that decides how many of them one visit can
+ * afford to promote.
+ *
+ * A source that has never been fetched has every one of its postings unseen, and the families that fetch a body per
+ * posting (bamboohr, oracle, paylocity, smartrecruiters) pay for all of them in one visit. Measured 13 Dec 2026 on three
+ * real bamboo boards at the pipeline's real 1 request/second pacing: 9 postings 9.0 s, 4 postings 4.0 s, 4 postings
+ * 4.0 s, so 1 second per unseen posting. A board's detail pass stops at 60% of its per-source timeout
+ * (descriptionFetch.detailBudget, 60 s default), which caps one board at 36 s.
+ *
+ * A never-visited keka or greenhouse board pays none of that: its postings arrive with their bodies in the list
+ * response, so it costs about a list fetch. That asymmetry is why the cap below is a cost budget and not a source count.
+ */
+export const DETAIL_PASS_TYPES: ReadonlySet<string> = new Set(['bamboohr', 'oracle', 'paylocity', 'smartrecruiters']);
+export const DETAIL_SECONDS_PER_POSTING = 1;
+export const DETAIL_SECONDS_PER_BOARD_CAP = 36;
+export const LIST_FETCH_SECONDS_PER_SOURCE = 1.5;
+
+/**
+ * How much of the 100-minute in-code deadline the never-visited block may take: 30 minutes.
+ *
+ * The block is there to stop a newly wired source waiting behind a whole slice, not to let it eat the visit. At the
+ * worst case above this promotes about 54 detail-bearing boards (1,800 / 33 s) or about 1,200 boards that carry their
+ * own bodies (1,800 / 1.5 s) in one visit, and the remaining 70 minutes walk the rest of the slice as before.
+ */
+export const NEVER_VISITED_BUDGET_SECONDS = 1_800;
+
+/**
+ * Whether this visit asked for the order and cannot apply it. A run log that cannot tell "ordered" from "order asked
+ * for and not applied" is the same silent divergence that made 446 wired boards look dead, so the branch says so.
+ */
+export function visitOrderFallback(flagOn: boolean, historyRows: number): boolean {
+  return flagOn && historyRows === 0;
+}
+
+/** Estimated seconds a never-visited source of this family costs before anything else in the slice is touched. */
+export function estimateVisitCostSeconds(source: { type: string }): number {
+  if (!DETAIL_PASS_TYPES.has(source.type)) return LIST_FETCH_SECONDS_PER_SOURCE;
+  return Math.min(JOBS_PER_SOURCE_MEASURED * DETAIL_SECONDS_PER_POSTING, DETAIL_SECONDS_PER_BOARD_CAP);
+}
+
+/**
+ * Split the never-visited sources of a slice into the ones this visit promotes and the ones it defers.
+ *
+ * At least one is always promoted, so a slice can never stall on a budget smaller than a single board's cost. Deferred
+ * sources are not dropped and do not lose their place in the queue: they are visited in a later rotation, and the count
+ * is recorded so the number of rotations is visible rather than guessed.
+ */
+export function promoteNeverVisited<T extends { id: string; type: string }>(
+  slice: readonly T[],
+  lastVisited: ReadonlyMap<string, string>,
+  budgetSeconds: number = NEVER_VISITED_BUDGET_SECONDS
+): { promoted: T[]; deferred: T[]; seconds: number } {
+  const promoted: T[] = [];
+  const deferred: T[] = [];
+  let seconds = 0;
+  for (const source of slice) {
+    if (lastVisited.has(source.id)) continue;
+    const cost = estimateVisitCostSeconds(source);
+    if (promoted.length > 0 && seconds + cost > budgetSeconds) {
+      deferred.push(source);
+      continue;
+    }
+    seconds += cost;
+    promoted.push(source);
+  }
+  return { promoted, deferred, seconds };
+}
+
+/**
+ * Order one shard's slice: never attempted in the window first, then the longest wait first, config order breaking ties.
+ * Returns a permutation - every source in, every source out, exactly once.
+ */
+export function orderSliceByVisitAge<T extends { id: string }>(
+  slice: readonly T[],
+  lastVisited: ReadonlyMap<string, string>
+): T[] {
+  return slice
+    .map((source, index) => ({ source, index, at: lastVisited.get(source.id) ?? null }))
+    .sort((a, b) => {
+      if (a.at === null && b.at !== null) return -1;
+      if (a.at !== null && b.at === null) return 1;
+      if (a.at !== null && b.at !== null && a.at !== b.at) return a.at < b.at ? -1 : 1;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.source);
+}
+
+/**
  * Wall-clock ceiling for the source loop, in minutes. The job timeout is 120 minutes and the run still has to write
  * what it fetched, record coverage and clean up, so the default leaves 20 minutes for that. The deadline never
  * interrupts a source that has started: it only stops the next one from starting.
@@ -1553,6 +1690,11 @@ export interface ShardProgress {
   jobs_written: number;
   stopped_by: 'cap' | 'deadline' | null;
   complete: boolean;
+  /** How the next visit chooses its order: the fixed config order, or never-attempted-first then longest-wait-first. */
+  order?: 'config' | 'visit_age';
+  /** Never-visited sources this visit promoted to the front, and the ones it deferred to a later rotation. */
+  unvisited_promoted?: number;
+  unvisited_deferred?: number;
 }
 
 /** The cursor a previous visit left for this shard, read back from ingest_runs. */
@@ -1664,28 +1806,28 @@ export async function recordIngestRun(
   }
 }
 
-/** Read the last visit's cursor for this shard out of ingest_runs. Best effort: anything unreadable starts at the top. */
-async function loadShardCursor(
+/**
+ * Read recent ingest_runs rows once per shard run: the visit-order pass needs the attempt history and the cursor needs
+ * the last visit's progress, and both come from the same rows. Best effort: anything unreadable means config order.
+ */
+async function loadRunHistory(
   supabase: SupabaseClient | null,
-  shardId: number | null,
   isSharded: boolean,
   dryRun: boolean
-): Promise<ShardCursor> {
-  if (!isSharded || !supabase || dryRun || shardId === null || !hasIngestRunsTable) {
-    return { lastSourceId: null, sliceSize: null, from: null };
-  }
+): Promise<any[]> {
+  if (!isSharded || !supabase || dryRun || !hasIngestRunsTable) return [];
   try {
     const { data, error } = await supabase
       .from('ingest_runs')
-      .select('finished_at,per_source_counts')
-      .order('finished_at', { ascending: false })
-      .limit(200);
-    if (error || !data) return { lastSourceId: null, sliceSize: null, from: null };
-    return pickShardCursor(data, shardId);
+      .select('started_at,finished_at,per_source_counts')
+      .order('started_at', { ascending: false })
+      .limit(VISIT_HISTORY_RUNS);
+    if (error || !data) return [];
+    return data;
   } catch {
-    // ALLOWLISTED: an unreadable cursor means this visit starts at the top, which is the behaviour before the cursor
-    // existed. Starting over costs time; resuming from a wrong index would cost sources.
-    return { lastSourceId: null, sliceSize: null, from: null };
+    // ALLOWLISTED: unreadable history means this visit walks its slice in config order, which is the behaviour before
+    // either the cursor or the visit order existed. Starting over costs time; resuming from a wrong index costs sources.
+    return [];
   }
 }
 
@@ -1866,22 +2008,63 @@ async function main() {
     sources = sources.slice(OFFSET, MAX_SOURCES_LIMIT ? OFFSET + MAX_SOURCES_LIMIT : undefined);
   }
 
-  // Coverage accounting (12 Dec 2026). The slice order comes from a fixed config file, so a cap that cuts the work
-  // list does not cost one run's tail: it costs the tail in every future cycle. Record where this visit stopped and
-  // start the next one there. The cursor rides in ingest_runs.per_source_counts.coverage.shard_progress, the row
-  // this code already writes, so it lives in the database and survives a deploy.
+  // Coverage accounting (12 Dec 2026, visit order 13 Dec 2026). The slice comes from a fixed config file, so a cap or
+  // a deadline that cuts the work list used to cost the tail in every future cycle. Two mechanisms answer that, and
+  // only one of them runs: with the visit order on, the slice is re-ordered never-attempted first then longest wait,
+  // and a cut run's leftovers are the next run's head by construction; with it off, the cursor in
+  // ingest_runs.per_source_counts.coverage.shard_progress records where this visit stopped. Both live in rows this
+  // code already writes, so they survive a deploy and need no migration.
   const sliceIds = sources.map((s) => s.id);
-  const shardCursor = await loadShardCursor(supabase, SHARD_INDEX, isShardedRun, isDryRun);
-  const resumeAt = resumeIndexFromCursor(sliceIds, shardCursor.lastSourceId);
-  if (resumeAt > 0) {
-    if (shardCursor.sliceSize !== null && shardCursor.sliceSize !== sliceIds.length) {
-      console.log(`[Shard Cursor] the visit at ${shardCursor.from} saw ${shardCursor.sliceSize} sources in shard ${SHARD_INDEX} and this one has ${sliceIds.length}; resuming after the last source it attempted, which is at ${resumeAt} today.`);
-    } else {
-      console.log(`[Shard Cursor] shard ${SHARD_INDEX} resumes at source ${resumeAt} of ${sliceIds.length}, where the visit at ${shardCursor.from} stopped.`);
+  const runHistory = await loadRunHistory(supabase, isShardedRun, isDryRun);
+  const VISIT_ORDER_ON = visitOrderEnabled(process.env[INGEST_VISIT_ORDER_FLAG]);
+  let orderedByVisitAge = false;
+  let unvisitedPromoted = 0;
+  let unvisitedDeferred = 0;
+  let resumeAt = 0;
+  if (VISIT_ORDER_ON && runHistory.length > 0) {
+    // Never attempted first, then longest wait. The cursor is not used here: it resumes at a position in an order that
+    // no longer exists, and the ordering itself is what carries a cut run's leftovers into the next visit.
+    const lastVisited = buildVisitIndex(runHistory);
+    const promotion = promoteNeverVisited(sources, lastVisited);
+    const visited = sources.filter((s) => lastVisited.has(s.id));
+    sources = [...promotion.promoted, ...orderSliceByVisitAge(visited, lastVisited), ...promotion.deferred];
+    orderedByVisitAge = true;
+    unvisitedPromoted = promotion.promoted.length;
+    unvisitedDeferred = promotion.deferred.length;
+    const oldest =
+      visited.length > 0
+        ? visited.map((s) => lastVisited.get(s.id) as string).reduce((a, b) => (a < b ? a : b))
+        : null;
+    const neverAttempted = promotion.promoted.length + promotion.deferred.length;
+    console.log(
+      `[Visit Order] ON: ${neverAttempted} of ${sliceIds.length} sources in shard ${SHARD_INDEX} have not been attempted in the last ${runHistory.length} runs. ${promotion.promoted.length} go first for an estimated ${promotion.seconds} s of detail and list work (${NEVER_VISITED_BUDGET_SECONDS} s budget), ${promotion.deferred.length} defer to a later rotation; then the rest longest-wait-first (oldest attempt in this slice: ${oldest ?? 'none'}).`
+    );
+    if (promotion.deferred.length > 0) {
+      const rotations = Math.ceil(neverAttempted / Math.max(1, promotion.promoted.length));
+      console.log(
+        `[Visit Order] ${promotion.deferred.length} never-visited sources deferred: at this budget the unvisited queue clears over about ${rotations} visits to this shard.`
+      );
     }
-    sources = sources.slice(resumeAt);
-  } else if (shardCursor.lastSourceId) {
-    console.warn(`[Shard Cursor] shard ${SHARD_INDEX} stopped last time at ${shardCursor.lastSourceId}, which is not in today's slice; starting at the top rather than resuming at a shifted index.`);
+  } else {
+    if (visitOrderFallback(VISIT_ORDER_ON, runHistory.length)) {
+      // Asked for and not applied: without this line the log cannot tell "ordered" from "order requested, no history".
+      console.warn(
+        `[Visit Order] ON but not applied: no readable ingest_runs history for shard ${SHARD_INDEX}, so this visit walks its slice in config order and resumes from the cursor.`
+      );
+    }
+    const shardCursor = pickShardCursor(runHistory, SHARD_INDEX);
+    resumeAt = resumeIndexFromCursor(sliceIds, shardCursor.lastSourceId);
+    if (resumeAt > 0) {
+      if (shardCursor.sliceSize !== null && shardCursor.sliceSize !== sliceIds.length) {
+        console.log(`[Shard Cursor] the visit at ${shardCursor.from} saw ${shardCursor.sliceSize} sources in shard ${SHARD_INDEX} and this one has ${sliceIds.length}; resuming after the last source it attempted, which is at ${resumeAt} today.`);
+      } else {
+        console.log(`[Shard Cursor] shard ${SHARD_INDEX} resumes at source ${resumeAt} of ${sliceIds.length}, where the visit at ${shardCursor.from} stopped.`);
+      }
+      sources = sources.slice(resumeAt);
+    } else if (shardCursor.lastSourceId) {
+      console.warn(`[Shard Cursor] shard ${SHARD_INDEX} stopped last time at ${shardCursor.lastSourceId}, which is not in today's slice; starting at the top rather than resuming at a shifted index.`);
+    }
+    if (!VISIT_ORDER_ON) console.log(`[Visit Order] OFF (${INGEST_VISIT_ORDER_FLAG}): this visit walks its slice in config order.`);
   }
   // The work this run has to do, measured before paused sources are dropped: that is the list the cap must cover.
   const sliceWorkSize = sources.length;
@@ -2647,11 +2830,16 @@ async function main() {
   // Coverage in numbers. A run that did not reach the end of its slice says so here, and the next visit to this shard
   // starts where this one stopped instead of at the top.
   const sourcesLeft = Math.max(0, sliceWorkSize - sourcesAttempted);
-  const nextIndex = sourcesLeft > 0 ? resumeAt + resumeIndexForSlice(workIds, attemptedIds) : 0;
+  // With the visit order on, the next visit does not resume at an index: it takes the never-attempted sources first and
+  // then the longest wait, so recording a position here would describe a resume that will not happen.
+  const nextIndex = orderedByVisitAge ? 0 : sourcesLeft > 0 ? resumeAt + resumeIndexForSlice(workIds, attemptedIds) : 0;
   const shardProgress: ShardProgress = {
     shard_id: SHARD_INDEX,
     slice_size: sliceIds.length,
     next_index: nextIndex,
+    order: orderedByVisitAge ? 'visit_age' : 'config',
+    unvisited_promoted: unvisitedPromoted,
+    unvisited_deferred: unvisitedDeferred,
     last_source_id: nextIndex > 0 ? (sliceIds[nextIndex - 1] ?? null) : null,
     sources_attempted: sourcesAttempted,
     sources_with_rows: summary.sources.filter((row) => (row.fetched || 0) > 0).length,

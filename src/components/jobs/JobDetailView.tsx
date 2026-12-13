@@ -38,10 +38,7 @@ import {
   Lock,
   MapPin,
   Sparkles,
-  ArrowRight,
-  Check,
   CheckCircle2,
-  XCircle,
   AlertCircle,
   Clock,
   Briefcase,
@@ -53,14 +50,15 @@ import {
   Laptop,
   TrendingUp,
   Calendar,
-  Building2,
   Globe,
   ChevronRight,
 } from "lucide-react";
 
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import type { RequirementCheck } from "@/lib/matcher/requirementChecklist";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
+import { companyTypeFit } from "@/lib/matcher/companyTypeFit";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
 
@@ -114,6 +112,10 @@ interface JobDetailViewProps {
   onLoadCompanyProfile?: () => Promise<void> | void;
   /** Where the viewer's resume stands. Omitted: derived from `candidate` (confirmed / unconfirmed / none). */
   resumeState?: ResumeState;
+  /** One tick/cross/neutral state per requirement, computed where the candidate profile lives. Null: judge nothing. */
+  requirementChecks?: RequirementCheck[] | null;
+  /** The company types the reader targets (the same ids the industry gate stores). Drives the Company type part. */
+  preferredCompanyTypes?: string[];
 }
 
 export type ResumeState = "loading" | "none" | "unconfirmed" | "confirmed";
@@ -200,23 +202,25 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
 /** Honest non-score states. Never shows a percentage. */
 /** One desktop sub-score row: label, masked-or-real % and a bar of the same value. The bar never renders a
  *  width for a locked or unavailable score (empty track), so the mask cannot leak through styling. */
-function SubScoreBar({ label, value, isUnlocked }: { label: string; value: number | null; isUnlocked: boolean }) {
+function SubScoreBar({ label, value, isUnlocked, unknownLabel = "—" }: { label: string; value: number | null; isUnlocked: boolean; unknownLabel?: string }) {
   const shown = isUnlocked && value !== null;
   return (
     <div className="text-[#334155]">
       <div className="flex items-center justify-between">
         <span>{label}</span>
         <span className="text-[15px] font-semibold text-[#0F172A] tabular-nums">
-          {isUnlocked ? (value !== null ? `${value}%` : "—") : "••%"}
+          {isUnlocked ? (value !== null ? `${value}%` : unknownLabel) : "••%"}
         </span>
       </div>
+      {/* An unknown part has no value: omit aria-valuenow rather than announcing 0, and say so in words, so a screen
+          reader hears "Unknown" instead of "0 percent" for a part nobody recorded. */}
       <div
         className="mt-1 h-1.5 rounded-full bg-[#E2E8F0] overflow-hidden"
         role="progressbar"
         aria-label={`${label} sub-score`}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={shown ? (value as number) : 0}
+        {...(shown ? { "aria-valuenow": value as number } : { "aria-valuetext": isUnlocked ? unknownLabel : "Masked" })}
       >
         <div className="h-full rounded-full bg-[#d8ff49]" style={{ width: `${shown ? value : 0}%` }} />
       </div>
@@ -273,6 +277,8 @@ export default function JobDetailView({
   isExpired = false,
   onLoadCompanyProfile,
   resumeState: resumeStateProp,
+  requirementChecks = null,
+  preferredCompanyTypes,
 }: JobDetailViewProps) {
   const isUnlocked = isPro && !job.proUnlockError;
   // Location and salary show to everyone, but only Pro sees the real value; non-Pro gets a blurred
@@ -295,7 +301,6 @@ export default function JobDetailView({
   const [activeTab, setActiveTab] = useState<"overview" | "company">("overview");
   const [isScrolled, setIsScrolled] = useState(false);
   const [shareStatus, setShareStatus] = useState<"idle" | "success" | "error">("idle");
-  const [shareErrorMsg, setShareErrorMsg] = useState<string>("");
   const [companyProfileLoading, setCompanyProfileLoading] = useState(false);
   const [companyScrollVersion, setCompanyScrollVersion] = useState(0);
 
@@ -350,13 +355,11 @@ export default function JobDetailView({
         throw new Error("Could not copy link in this browser context");
       }
       setShareStatus("success");
-      setShareErrorMsg("");
       setTimeout(() => {
         setShareStatus((cur) => (cur === "success" ? "idle" : cur));
       }, 2500);
-    } catch (err: any) {
+    } catch {
       setShareStatus("error");
-      setShareErrorMsg(err?.message || "Failed to copy link to clipboard");
     }
   };
 
@@ -437,6 +440,10 @@ export default function JobDetailView({
     return derived;
   }, [job]);
   const requirementsList = sections.requirements;
+  // Requirement tick-cross list (owner, 13 Dec). The verdicts are computed where the candidate profile already lives
+  // and arrive as states: this view renders a public posting and must not read the candidate's skills array at all
+  // (scripts/test-jobs-list-detail.ts enforces that, and it is right - the Report Issue path has no business holding
+  // private candidate data). A null or missing list means nothing is judged, which is what Free sees.
   const preferredList = sections.preferred;
   const responsibilitiesList = sections.responsibilities;
   const benefitsList = sections.benefits;
@@ -1074,6 +1081,15 @@ export default function JobDetailView({
                   <div className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     <SubScoreBar label="Experience Level" value={expSubScore} isUnlocked={isUnlocked} />
                     <SubScoreBar label="Skill" value={skillSubScore} isUnlocked={isUnlocked} />
+                    {/* Third named part (owner, 13 Dec). It reads Company type, not the industry wording: the data
+                        is the employer's four-bucket type, and calling it by the other name would put a real number under a name
+                        that describes something else. Unknown - not 0 - when the row carries no company category. */}
+                    <SubScoreBar
+                      label="Company type"
+                      value={companyTypeFit(job.company_category, preferredCompanyTypes).score}
+                      isUnlocked={isUnlocked}
+                      unknownLabel="Unknown"
+                    />
                     <SubScoreBar label="Role Match" value={roleSubScore} isUnlocked={isUnlocked} />
                   </div>
                 )}
@@ -1240,12 +1256,25 @@ export default function JobDetailView({
                     </div>
                   )}
                   <ul className="space-y-2 max-w-[720px] text-[15px] leading-[24px] text-[#0F172A]">
-                    {requirementsList.map((req, idx) => (
-                      <li key={idx} className="flex items-start gap-2.5">
-                        <span className="text-[#2563EB] font-bold select-none">•</span>
-                        <span className="flex-1 break-words">{req}</span>
-                      </li>
-                    ))}
+                    {requirementsList.map((req, idx) => {
+                      const check = requirementChecks?.[idx];
+                      const mark = check?.verdict === "match" ? "✓" : check?.verdict === "gap" ? "✗" : "•";
+                      const tone =
+                        check?.verdict === "match" ? "text-[#166534]"
+                          : check?.verdict === "gap" ? "text-[#B91C1C]"
+                            : "text-[#2563EB]";
+                      return (
+                        <li key={idx} className="flex items-start gap-2.5" data-testid="job-requirement" data-verdict={check?.verdict ?? "unknown"}>
+                          <span
+                            className={`${tone} font-bold select-none`}
+                            title={check?.verdict === "gap" && check.missing.length ? `Not on your resume: ${check.missing.join(", ")}` : undefined}
+                          >
+                            {mark}
+                          </span>
+                          <span className="flex-1 break-words">{req}</span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}
