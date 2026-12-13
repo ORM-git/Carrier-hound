@@ -125,7 +125,13 @@ export const EXTRA_CATEGORY_VALUES: string[] = [
 
 /** Canonical label for a category value; falls back to the raw value when unknown. */
 export function jobFunctionLabel(value: string): string {
-  return JOB_FUNCTION_VALUE_LABELS[value] || value;
+  // A lookup key is data, never a promise that it is a plain string. Two shapes used to come back from this map and
+  // reach a React child, which throws and lands the whole page on the route's error page (owner, 13 Dec: no error
+  // state on the Pro path): a non-string value (an object from a malformed row), and a prototype key - "__proto__"
+  // and "constructor" resolve through the prototype chain to an object, not to undefined. Own keys only, and only
+  // a string ever comes back.
+  if (typeof value !== "string" || !value) return "";
+  return Object.prototype.hasOwnProperty.call(JOB_FUNCTION_VALUE_LABELS, value) ? JOB_FUNCTION_VALUE_LABELS[value] : value;
 }
 
 /** Every value the picker can submit (for selected-state matching in simple lists). */

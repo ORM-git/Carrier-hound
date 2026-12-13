@@ -222,6 +222,12 @@ export interface GetJobsResult {
   tailCursor?: string | null;
   hasNextPage?: boolean;
   isDegraded?: boolean;
+  /**
+   * A degraded answer that still carried rows: the list is real but wider than the reader's filters (the server
+   * served its cheap corpus-wide fallback because the filtered query ran long). The page says so above the cards
+   * instead of presenting a broader set as the reader's own feed.
+   */
+  widerSet?: boolean;
   error?: string | null;
   /**
    * Set with error "unknown-category": the category the server rejected. A caller error, not a load failure - the
@@ -537,6 +543,47 @@ const DEGRADED_JOBS_RESULT: GetJobsResult = {
 };
 
 /**
+ * The longest a reader waits behind a rate limit before the retry card. Owner, 13 Dec: wait out a short limit and ask
+ * once more, because a card they can tap beats a spinner on a clock; past this the wait itself is the worse answer.
+ */
+export const RATE_LIMIT_MAX_WAIT_MS = 2000;
+
+/** `Retry-After` as milliseconds, in either of its two legal forms (delta-seconds, or an HTTP-date). */
+export function retryAfterMs(res: Response): number | null {
+  const raw = res.headers?.get?.("Retry-After");
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
+  const at = new Date(trimmed).getTime();
+  if (!Number.isFinite(at)) return null;
+  return Math.max(0, at - Date.now());
+}
+
+/**
+ * A bounded wait that a parent abort ends immediately: a query change is not a reason to sit out a rate limit.
+ *
+ * The timer and the listener are both released in the `finally`, in this function's own scope - the same shape
+ * `withStallGuard` uses, which is what the lifecycle-cleanup contract reads. A wait that is cut short leaves nothing
+ * behind, so a reader who changes filters mid-wait does not leave a pending timer holding the page.
+ */
+async function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return;
+  let wake: (() => void) | undefined;
+  const slept = new Promise<void>((resolve) => {
+    wake = resolve;
+  });
+  const timer = setTimeout(() => wake?.(), ms);
+  const onAbort = () => wake?.();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    await slept;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+/**
  * Saved constraints AND transient sheet lists. Exclusions add up; two inclusion lists intersect. An empty
  * intersection must match nothing, so it becomes include {saved} + exclude {saved} (empty by contract).
  */
@@ -788,7 +835,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // used to retry), so a single request became "Couldn't load jobs" at ~10s with no second
         // attempt. The condition is as transient as a 503 (the route says so itself: a second request
         // usually gets a plain pool), so it is retryable here too. One retry, then the degraded state.
-        const attemptRecommended = async (retryStalls: boolean): Promise<{ retryable: true } | { retryable: false; result: GetJobsResult }> => {
+        const attemptRecommended = async (
+          retryStalls: boolean
+        ): Promise<
+          | { retryable: true; rateLimited?: boolean; retryAfterMs?: number | null }
+          | { retryable: false; result: GetJobsResult }
+        > => {
           let recRes: Response | null = null;
           try {
             recRes = retryStalls
@@ -831,6 +883,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               };
             }
           }
+          if (recRes.status === 429) {
+            // A rate limit is not a load failure and it is not a reason to paint the feed twice for nothing: a short
+            // one is waited out and asked once more, a long one is the retry card straight away (owner, 13 Dec).
+            const wait = retryAfterMs(recRes);
+            log.warn("Recommended endpoint is rate limited", { retryAfterMs: wait });
+            return { retryable: true, rateLimited: true, retryAfterMs: wait };
+          }
           if (!recRes.ok) {
             log.warn(`Recommended endpoint responded with status ${recRes.status}; one retry before the degraded state.`);
             return { retryable: true };
@@ -869,6 +928,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
               isDegraded: degradedShort,
               ...(degradedShort ? { error: "degraded" } : {}),
+              // Rows served from a degraded pool are wider than the filters that were asked for. The list renders
+              // (never blank rows in hand), and this is what lets the page say the set is wider rather than pass a
+              // corpus-wide fallback off as the reader's own feed.
+              ...(degraded && rows.length > 0 ? { widerSet: true } : {}),
               // The server's entitlement answer for this request, so the page never has to gate the feed on
               // the client's own billing read.
               ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
@@ -880,6 +943,18 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (!firstRecommended.retryable) return firstRecommended.result;
         // A parent abort is the caller changing its mind: no retry, and no second request.
         if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
+        // Rate limited: wait out a short limit, and do not spend a second request on a long one.
+        if (firstRecommended.rateLimited) {
+          const wait = firstRecommended.retryAfterMs;
+          if (wait !== null && wait !== undefined && wait > RATE_LIMIT_MAX_WAIT_MS) {
+            log.warn("Recommended endpoint asked for a longer wait than a reader should sit through; showing the retry card", {
+              retryAfterMs: wait,
+            });
+            return DEGRADED_JOBS_RESULT;
+          }
+          if (typeof wait === "number") await waitFor(wait, options.signal);
+          if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
+        }
         const secondRecommended = await attemptRecommended(false);
         if (!secondRecommended.retryable) return secondRecommended.result;
         return DEGRADED_JOBS_RESULT;
@@ -947,6 +1022,36 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               bodyUnreadable = true;
             }
           }
+        }
+      }
+      // A rate limit is the one failure that must never reach the public-preview fallback below: that answers with a
+      // different, unranked list and no notice, which reads as success. Owner, 13 Dec: wait out a short limit and ask
+      // once more; a long one, or a second 429, is the retry card.
+      if (res.status === 429) {
+        const wait = retryAfterMs(res);
+        if (wait !== null && wait <= RATE_LIMIT_MAX_WAIT_MS) {
+          await waitFor(wait, options.signal);
+          res = await requestSearch();
+          if (res.ok) {
+            try {
+              json = await res.json();
+            } catch (retryReadErr) {
+              if (options.signal?.aborted) throw retryReadErr;
+              bodyUnreadable = true;
+            }
+          }
+        }
+        if (res.status === 429) {
+          await res.json().catch(() => ({}));
+          log.warn("Search route is rate limited; serving the retry state instead of a different list", { retryAfterMs: wait });
+          return {
+            jobs: [],
+            totalCount: null,
+            nextCursor: null,
+            hasNextPage: false,
+            isDegraded: true,
+            error: "degraded",
+          };
         }
       }
       // A 503 is the search route's own degraded answer - which is exactly what one transient upstream blip
