@@ -123,6 +123,25 @@ describe("the category holds until everything softer has opened", () => {
   });
 });
 
+describe("the date window is the rung that opens first after salary", () => {
+  it("a 4-day-old job appears on a 3-day page only through the date rung, and says so", async () => {
+    // The case feedConstraintRoutes pins from the other side (owner, 13 Dec): with the ladder on, an out-of-window job
+    // on a short page is correct behaviour - and it must arrive labelled as the date rung, not silently.
+    const fresh = mk("00000000-0000-4000-8000-000000000010", { posted_at: new Date(NOW - 2 * 86_400_000).toISOString() });
+    const stale = mk("00000000-0000-4000-8000-000000000011", { posted_at: new Date(NOW - 4 * 86_400_000).toISOString() });
+    state.tables.jobs = [fresh, stale];
+    state.tables.jobs_public = state.tables.jobs;
+
+    const res = await get("category=engineering&datePosted=3d&page=1&pageSize=10&sortBy=newest");
+    const body = await res.json();
+    expect(ids(body)).toEqual([fresh.id, stale.id]);
+    expect(body.jobs[0].tierProvenance.relaxations).toEqual([]);
+    expect(body.jobs[1].tierProvenance).toEqual({ tier: 1, relaxations: ["date"] });
+    expect(body.relaxed).toEqual({ rungs: ["date"], labels: ["Date posted"] });
+    expect(res.headers.get("x-cm-relaxed")).toBe("date");
+  });
+});
+
 describe("a page that needed no widening is untouched", () => {
   it("a full strict page is byte-identical with the ladder on and off", async () => {
     state.tables.jobs = [STRICT, PART_TIME];
