@@ -14,6 +14,7 @@ import PasswordInput from "@/components/auth/PasswordInput";
 import "@/styles/sora-local.css";
 import "@/styles/auth-sheet.css";
 import { X, Loader2, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
+import { track } from "@/lib/analytics/taxonomy";
 
 function GoogleIcon() {
   return (
@@ -140,6 +141,7 @@ export default function LoginPage() {
       const supabase = createClient();
       const { error: signInError } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
       if (signInError) {
+        track("login_failed", { method: "email", reason: String(signInError.code || signInError.status || "signin_error") });
         setError(friendlyAuthError(signInError, "signin"));
         setSigninFailed(true);
         setLoading(false);
@@ -148,6 +150,7 @@ export default function LoginPage() {
       // Same post-auth path as Google: /auth/callback applies the onboarding/returnTo routing.
       router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`);
     } catch {
+      track("login_failed", { method: "email", reason: "exception" });
       setError(friendlyAuthError(null, "signin"));
       setLoading(false);
     }

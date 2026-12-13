@@ -14,6 +14,7 @@ import {
 import { UserPreferences } from "@/lib/auth/types";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import { phCapture } from "@/lib/analytics/posthog";
+import { track } from "@/lib/analytics/taxonomy";
 import { Loader2, AlertCircle } from "lucide-react";
 import { toast } from "react-toastify";
 import OnboardingStep1 from "@/components/onboarding/OnboardingStep1";
@@ -22,6 +23,9 @@ import { setFirstJobsMarker } from "@/components/onboarding/onboardingMarkers";
 import { isOnboardingActive } from "@/config/onboarding";
 import { normalizeUserCountries } from "@/lib/countries";
 import { parseWorkAuth, serializeWorkAuth } from "@/lib/onboarding/workAuth";
+
+/** Step identifiers for the analytics event; index is zero-based in the event, 1-based here. */
+const ONBOARDING_STEP_NAMES: Record<1 | 2, string> = { 1: "preferences", 2: "resume" };
 
 function OnboardingPageInner() {
   const router = useRouter();
@@ -69,6 +73,12 @@ function OnboardingPageInner() {
   useEffect(() => {
     if (!isEditMode) trackFunnelEvent("onboarding_started", { path: "/onboarding" });
   }, [isEditMode]);
+
+  // Analytics: which step is on screen, and when the last one is finished. Step views are what make the
+  // drop-off between "started" and "completed" visible at all - today only the two ends are recorded.
+  useEffect(() => {
+    track("onboarding_step_viewed", { step_index: currentStep - 1, step_name: ONBOARDING_STEP_NAMES[currentStep] });
+  }, [currentStep]);
 
   // Auth gate & existing preferences check
   useEffect(() => {
@@ -276,7 +286,7 @@ function OnboardingPageInner() {
       if (!isEditMode) {
         setFirstJobsMarker(userId);
         trackFunnelEvent("onboarding_completed", { path: "/onboarding" });
-        phCapture("onboarding_completed");
+        track("onboarding_completed");
       }
 
       toast.success(

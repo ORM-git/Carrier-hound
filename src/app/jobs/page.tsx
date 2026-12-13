@@ -43,6 +43,7 @@ import { activeCount as activePreferenceCount, draftFromPreferences } from "@/li
 import JobCardContent from "@/components/jobs/JobCardContent";
 import { welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
 import { phCapture } from "@/lib/analytics/posthog";
+import { destinationHost, filterSignature, searchQueryShape, track } from "@/lib/analytics/taxonomy";
 
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { computeFitDiagnostics, FitDiagnosticsResult, compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
@@ -354,6 +355,10 @@ function JobsPageInner() {
   const [allFiltersDrawerOpen, setAllFiltersDrawerOpen] = useState(false);
   const allFiltersTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [sortBy, setSortBy] = useState<"match" | "newest">("match");
+  // Analytics: the latest filter set (assigned after the memo below) and what asked for the next page.
+  // Refs, not state, so reading them from effects and callbacks never adds a dependency or a re-render.
+  const latestFilterValuesRef = useRef<JobFilterValues | null>(null);
+  const pageTriggerRef = useRef<"auto" | "button">("auto");
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   // Saved-preference values the user has cleared or replaced on the controls this visit.
@@ -1387,6 +1392,19 @@ function JobsPageInner() {
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
           setEntitlementUnknown(Boolean((res as { entitlementUnknown?: boolean }).entitlementUnknown));
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded") && !keepRowsOnScreen);
+          // An empty first page is the answer "nothing matched". It is the only trace a search or filter
+          // set produces nothing - the pageviews look identical to a successful one.
+          if (res.jobs.length === 0 && !res.error) {
+            const query = debouncedSearch.trim();
+            if (query || activeFiltersCount > 0) {
+              const filters = latestFilterValuesRef.current;
+              track("search_zero_results", {
+                ...searchQueryShape(query),
+                ...filterSignature(filters ? { ...filters, sort: undefined, hidden: undefined } : null),
+                tab: activeTab,
+              });
+            }
+          }
           // A rejected request is not a load failure and not an empty result: it goes to the surface
           // that already answers it. Suspended accounts get the app's blocked-account notice (the same
           // stored flag the auth layer sets), everything else gets the page's own paywall.
@@ -1607,6 +1625,8 @@ function JobsPageInner() {
           setLiveJobs(nextRows);
           setHasNextPage(Boolean(res.hasNextPage));
           setPage(nextPage);
+          track("pagination_loaded", { page: nextPage, trigger: pageTriggerRef.current, tab: activeTab });
+          pageTriggerRef.current = "auto";
           loadedPageRef.current = nextPage;
           cursorRef.current = res.nextCursor ?? null;
           tailCursorRef.current = res.tailCursor ?? null;
@@ -1662,6 +1682,7 @@ function JobsPageInner() {
   // Load More / Retry: the user's own intent. Retry resumes the unfinished chain at the failed
   // continuation; otherwise one more bounded refill.
   const handleLoadMore = () => {
+    pageTriggerRef.current = "button";
     autoLoadArmedRef.current = false;
     if (refillTargetRef.current <= loadedPageRef.current) refillTargetRef.current = loadedPageRef.current + PREFETCH_PAGES;
     void loadAhead();
@@ -1984,7 +2005,15 @@ function JobsPageInner() {
 
   // Analytics: a job detail view, keyed by identity so same-job enrichment does not double-count.
   useEffect(() => {
-    if (selectedJob?.id) phCapture("job_viewed", { jobId: selectedJob.id });
+    if (!selectedJob?.id) return;
+    track("job_viewed", {
+      job_id: selectedJob.id,
+      job_source: selectedJob.applyDestination?.kind,
+      job_city: selectedJob.location,
+      job_country: selectedJob.country,
+      job_level: selectedJob.type,
+      tab: activeTab,
+    });
   }, [selectedJob?.id]);
 
   // Similar jobs: same category first, country only as fallback; API-fetched if direct link
@@ -2102,7 +2131,10 @@ function JobsPageInner() {
   // first statement, so a comment between the brace and the call reads as a missing dismissal.
   const handleResetFilters = () => {
     dismissSaved(SAVED_CONTROL_KEYS);
+    // Read before the reset lands (state updates are async): the count the reader actually cleared.
+    const clearedCount = activeFiltersCount;
     resetSessionFilters();
+    track("filters_cleared", { previous_active_filter_count: clearedCount, source: "reset_control", tab: activeTab });
   };
 
   const handleToggleApplied = async (job: LiveJob) => {
@@ -2193,6 +2225,7 @@ function JobsPageInner() {
         try {
           await removeApplicationFromTracker(job.id);
           setSavedJobIds((prev) => prev.filter((id) => id !== job.id));
+          track("job_unsaved", { job_id: job.id });
           toast.info(`Removed "${job.title}" from Liked Jobs.`);
         } catch {
           toast.error("Could not update saved job.");
@@ -2212,6 +2245,7 @@ function JobsPageInner() {
           stage: "saved",
         });
         setSavedJobIds((prev) => [...prev, job.id]);
+        track("job_saved", { job_id: job.id, job_source: job.applyDestination?.kind });
         toast.success(`Liked "${job.title}"! Saved to your tracker.`);
       } catch {
         toast.error("Could not save job.");
@@ -2598,9 +2632,48 @@ function JobsPageInner() {
     effectiveViewHiddenJobs,
     sortBy,
   ]);
+  latestFilterValuesRef.current = filterValues;
+
+  // ---- Analytics wiring (event registry: src/lib/analytics/taxonomy.ts) ----------------------------
+  // A committed search. Keyed on the debounced query, so changing a filter does not re-fire it; the
+  // filter set rides along as the context the search actually ran in. The query's words never leave
+  // the browser - only its shape (see searchQueryShape).
+  const lastTrackedSearchRef = useRef<string>("");
+  useEffect(() => {
+    const query = debouncedSearch.trim();
+    const previous = lastTrackedSearchRef.current;
+    if (query === previous) return;
+    lastTrackedSearchRef.current = query;
+    if (!query) {
+      if (previous) track("search_cleared", { previous_query_length: previous.length, tab: activeTab });
+      return;
+    }
+    const filters = latestFilterValuesRef.current;
+    track("search_submitted", {
+      ...searchQueryShape(query),
+      ...filterSignature(filters ? { ...filters, sort: undefined, hidden: undefined } : null),
+      tab: activeTab,
+    });
+  }, [debouncedSearch, activeTab]);
+
+  // Sort order changes, whatever control caused them (bar, drawer, saved filter).
+  const lastTrackedSortRef = useRef(sortBy);
+  useEffect(() => {
+    if (lastTrackedSortRef.current === sortBy) return;
+    const from = lastTrackedSortRef.current;
+    lastTrackedSortRef.current = sortBy;
+    track("sort_changed", { sort_from: from, sort_to: sortBy, tab: activeTab });
+  }, [sortBy, activeTab]);
 
   const handleFilterChange = (patch: Partial<JobFilterValues>) => {
     dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
+    track("filter_changed", {
+      path: "/jobs",
+      changed_keys: Object.keys(patch),
+      ...filterSignature({ ...filterValues, ...patch, sort: undefined, hidden: undefined }),
+      tab: activeTab,
+      source: "control",
+    });
     if (patch.countryCode !== undefined) setSelectedCountryCode(patch.countryCode);
     if (patch.location !== undefined) setSelectedLocation(patch.location);
     if (patch.category !== undefined) {
@@ -2625,7 +2698,13 @@ function JobsPageInner() {
 
   const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
     dismissSaved(SAVED_CONTROL_KEYS);
-    phCapture("filter_changed", { path: "/jobs" });
+    track("filter_changed", {
+      path: "/jobs",
+      changed_keys: Object.keys(updated),
+      ...filterSignature({ ...updated, sort: undefined, hidden: undefined }),
+      tab: activeTab,
+      source: "drawer",
+    });
     setSelectedCountryCode(updated.countryCode || "");
     setSelectedLocation(updated.location);
     setSelectedCategory(updated.category);
@@ -2809,16 +2888,28 @@ function JobsPageInner() {
                 onToggleApplied={() => handleToggleApplied(selectedJob)}
                 onApply={(e) => {
                   trackFunnelEvent("apply_started", { path: "/jobs" });
-                  phCapture("job_apply_clicked", { jobId: selectedJob?.id });
-                  if (
+                  const locked =
                     shouldShowUpgradeOnTap({
                       contextReady: accessContextReady,
                       isPro,
                       isProDefinitive,
                       signedIn: Boolean(user),
-                    }) ||
-                    selectedJob?.proUnlockError
-                  ) {
+                    }) || Boolean(selectedJob?.proUnlockError);
+                  track("job_apply_clicked", {
+                    job_id: selectedJob?.id,
+                    destination_host: selectedJob?.applyDestination?.domain ?? destinationHost(selectedJob?.applyUrl),
+                    locked,
+                    is_pro: isPro,
+                  });
+                  // An unlocked press on the anchor is a real navigation to the employer's site, so it is the
+                  // one place that can say "they actually left for the posting" rather than "they pressed Apply".
+                  if (!locked && selectedJob?.applyUrl) {
+                    track("job_apply_outbound", {
+                      job_id: selectedJob.id,
+                      destination_host: selectedJob.applyDestination?.domain ?? destinationHost(selectedJob.applyUrl),
+                    });
+                  }
+                  if (locked) {
                     handleLockedAction(e, selectedJob?.id);
                   }
                 }}

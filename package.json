@@ -28,7 +28,8 @@
     "analyze:bundle": "node scripts/analyze-bundle.js",
     "check:perf": "node scripts/check-perf-budget.mjs",
     "audit:quality": "node scripts/advisory-quality.mjs",
-    "typecheck:scripts": "NODE_OPTIONS=--max-old-space-size=6144 tsc -p tsconfig.scripts.json --noEmit"
+    "typecheck:scripts": "NODE_OPTIONS=--max-old-space-size=6144 tsc -p tsconfig.scripts.json --noEmit",
+    "analytics:events": "tsx scripts/analytics-event-table.ts"
   },
   "dependencies": {
     "@netlify/plugin-nextjs": "5.16.5",

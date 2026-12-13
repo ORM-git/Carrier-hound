@@ -9,6 +9,7 @@ import { getValidReturnUrl, getAuthUser } from "@/lib/auth/session";
 import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
 import { getSiteUrl } from "@/lib/siteUrl";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
+import { track } from "@/lib/analytics/taxonomy";
 import { TERMS_ACK_STORAGE_KEY, TERMS_VERSION } from "@/lib/auth/terms";
 import { validateEmail, validateNewPassword, friendlyAuthError } from "@/lib/auth/passwordAuth";
 import PasswordInput from "@/components/auth/PasswordInput";
@@ -137,6 +138,7 @@ export default function SignupPage() {
     setLoading(true);
     setError("");
     trackFunnelEvent("signup_started", { path: "/signup" });
+    track("signup_started", { method: "email" });
 
     try {
       // Server-enforced consent: /api/auth/signup refuses unless termsAccepted is true, then signs the user up.
@@ -148,6 +150,7 @@ export default function SignupPage() {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok && !body?.error) {
+        track("signup_failed", { method: "email", reason: "server_error" });
         setError(friendlyAuthError(null, "signup"));
         return;
       }
@@ -155,6 +158,7 @@ export default function SignupPage() {
       const data = { user: body?.user ?? null, session: body?.session ?? null } as { user: { identities?: unknown[] } | null; session: { access_token: string; refresh_token: string } | null };
 
       if (signUpError) {
+        track("signup_failed", { method: "email", reason: String(signUpError.code || "signup_rejected") });
         setError(signUpError.code === "terms_not_accepted" ? TERMS_REQUIRED_MESSAGE : friendlyAuthError(signUpError, "signup"));
         return;
       }
@@ -163,12 +167,14 @@ export default function SignupPage() {
       // obfuscated user object and NO error, and sends no verification email: identities is an
       // empty array. Showing "Check your inbox" there is a lie — nothing was created or sent.
       if (data?.user && Array.isArray((data.user as { identities?: unknown[] }).identities) && (data.user as { identities: unknown[] }).identities.length === 0) {
+        track("signup_failed", { method: "email", reason: "user_already_exists" });
         setError(friendlyAuthError({ code: "user_already_exists" }, "signup"));
         return;
       }
 
       if (!data?.user && !data?.session) {
         // No error but also no user and no session: nothing was created or sent. Never fake success.
+        track("signup_failed", { method: "email", reason: "no_user_no_session" });
         setError(friendlyAuthError(null, "signup"));
         return;
       }

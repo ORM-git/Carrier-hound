@@ -14,6 +14,9 @@ import {
 } from "@/lib/analytics/posthog";
 import { createClient } from "@/lib/supabase/client";
 import { claimSignIn } from "@/lib/analytics/signInOnce";
+import { captureAttribution, getAttribution } from "@/lib/analytics/utm";
+import { endSession, startOrContinueSession } from "@/lib/analytics/session";
+import { referrerDomain, track } from "@/lib/analytics/taxonomy";
 
 /**
  * Consent-gated PostHog wiring for the whole app. The root layout mounts only this shell: it
@@ -75,8 +78,91 @@ function PostHogProviderInner() {
     if (!ready) return;
     if (lastPageviewRef.current === url) return;
     lastPageviewRef.current = url;
-    phCapture("$pageview", { $current_url: window.location.origin + url });
+
+    // First-touch campaign attribution for this session. PostHog's own $referring_domain comes from
+    // document.referrer, but $utm_* stay null unless they are sent, which left every pageview with no
+    // channel. Sent here as event properties on the pageview so the channel is attached where it happened.
+    captureAttribution(pathname);
+    const attribution = getAttribution();
+    const pageviewProps: Record<string, unknown> = { $current_url: window.location.origin + url };
+    if (attribution?.utmSource) pageviewProps.$utm_source = attribution.utmSource;
+    if (attribution?.utmMedium) pageviewProps.$utm_medium = attribution.utmMedium;
+    if (attribution?.utmCampaign) pageviewProps.$utm_campaign = attribution.utmCampaign;
+    if (attribution?.utmTerm) pageviewProps.$utm_term = attribution.utmTerm;
+    if (attribution?.utmContent) pageviewProps.$utm_content = attribution.utmContent;
+    pageviewProps.$referring_domain = referrerDomain(document.referrer);
+    phCapture("$pageview", pageviewProps);
+
+    // Session lifecycle: one session_started per session, and a return_visit when the browser came back
+    // on a later day. Both are read from a small local record (see session.ts); neither waits on the network.
+    try {
+      const session = startOrContinueSession(window.localStorage, Date.now(), pathname);
+      if (session.isNewSession) {
+        track("session_started", {
+          session_count: session.sessionCount,
+          is_returning: session.isReturning,
+          landing_path: pathname,
+        });
+        if (session.daysSinceLastVisit !== null && session.daysSinceLastVisit >= 1) {
+          track("return_visit", {
+            days_since_last_visit: session.daysSinceLastVisit,
+            session_count: session.sessionCount,
+          });
+        }
+        // The landing event exists to answer "what brought them", so it only fires when there is an
+        // answer: a campaign parameter or an external referrer. A direct visit is already visible as a
+        // session with a $direct referring domain.
+        const hasCampaign = Boolean(attribution && (attribution.utmSource || attribution.utmMedium || attribution.utmCampaign));
+        const externalReferrer = pageviewProps.$referring_domain !== "$direct";
+        if (hasCampaign || externalReferrer) {
+          track("landing_viewed", {
+            landing_path: pathname,
+            referrer_domain: pageviewProps.$referring_domain as string,
+            utm_source: attribution?.utmSource,
+            utm_medium: attribution?.utmMedium,
+            utm_campaign: attribution?.utmCampaign,
+            utm_term: attribution?.utmTerm,
+            utm_content: attribution?.utmContent,
+            is_returning: session.isReturning,
+          });
+        }
+      }
+    } catch {
+      // session bookkeeping is best-effort
+    }
   }, [pathname, ready]);
+
+  // Session end: the last chance to report a duration and a page count. pagehide is the reliable one on
+  // mobile (visibilitychange alone can fire for a tab switch that comes back), so the first of the two
+  // sends it and the second is ignored.
+  useEffect(() => {
+    let sent = false;
+    const finish = () => {
+      if (sent) return;
+      sent = true;
+      try {
+        const ended = endSession(window.localStorage, Date.now());
+        if (ended) {
+          track("session_ended", {
+            duration_ms: ended.duration_ms,
+            page_count: ended.page_count,
+            last_path: window.location.pathname,
+          });
+        }
+      } catch {
+        // best-effort
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") finish();
+    };
+    window.addEventListener("pagehide", finish);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", finish);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   // Session mirror: identify on sign-in (login vs fresh signup), reset on sign-out.
   useEffect(() => {
@@ -95,9 +181,15 @@ function PostHogProviderInner() {
             // Identify and the sign-in event must never depend on the digest below. A rejected or hung
             // crypto.subtle call used to swallow both, which silently dropped analytics for exactly the
             // customers we care about. Identify first with what we have, unconditionally.
+            // Identify stays id-only: the address never leaves this app (posthog.ts documents why, and
+            // postHogProvider.test.tsx pins it). Internal accounts are recognised through the boolean marker
+            // below instead, which is what the project's cohort leg reads.
+            const provider = session.user.app_metadata?.provider;
+            const method = typeof provider === "string" ? provider : undefined;
             try {
               phIdentify(userId);
-              if (kind) phCapture(kind === "signup" ? "signup_completed" : "login");
+              if (kind === "signup") track("signup_completed", { method });
+              else if (kind === "login") track("login", { method });
             } catch {
               // fail-open
             }
@@ -117,6 +209,7 @@ function PostHogProviderInner() {
                 // fail-open: no marker, everything above already happened
               });
           } else if (event === "SIGNED_OUT") {
+            track("logout");
             phReset();
           }
         } catch {

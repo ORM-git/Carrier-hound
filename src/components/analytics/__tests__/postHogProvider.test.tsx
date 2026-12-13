@@ -43,6 +43,7 @@ import PostHogProvider from "../PostHogProvider";
 import { __resetSignInOnceForTests } from "@/lib/analytics/signInOnce";
 
 const flush = () => act(async () => {});
+const captures = (name: string) => facade.phCapture.mock.calls.filter(([e]) => e === name);
 
 const nav = mocks.nav;
 const setNav = (pathname: string, search = "") => {
@@ -73,10 +74,82 @@ describe("PostHogProvider", () => {
     render(<PostHogProvider />);
     await flush();
     expect(facade.initPostHog).toHaveBeenCalledTimes(1);
-    expect(facade.phCapture).toHaveBeenCalledTimes(1);
-    const [event, props] = facade.phCapture.mock.calls[0];
-    expect(event).toBe("$pageview");
+    const pageviews = facade.phCapture.mock.calls.filter(([e]) => e === "$pageview");
+    expect(pageviews).toHaveLength(1);
+    const [, props] = pageviews[0];
     expect(props.$current_url).toMatch(/\/jobs$/);
+    // Every pageview carries the referring domain, so the channel is attached where it happened.
+    expect(props.$referring_domain).toBe("$direct");
+  });
+
+  it("starts a session once, with its count, and not again on the next route", async () => {
+    const { rerender } = render(<PostHogProvider />);
+    await flush();
+    expect(captures("session_started")).toEqual([
+      ["session_started", { session_count: 1, is_returning: false, landing_path: "/jobs" }],
+    ]);
+    setNav("/pricing");
+    rerender(<PostHogProvider />);
+    await flush();
+    expect(captures("session_started")).toHaveLength(1);
+    // a direct visit has nothing to attribute, so no landing_viewed and no return_visit
+    expect(captures("landing_viewed")).toHaveLength(0);
+    expect(captures("return_visit")).toHaveLength(0);
+  });
+
+  it("captures landing_viewed with the campaign parameters the visit arrived with", async () => {
+    window.history.replaceState(null, "", "/?utm_source=bing&utm_medium=cpc&utm_campaign=launch");
+    sessionStorage.clear();
+    render(<PostHogProvider />);
+    await flush();
+    expect(captures("landing_viewed")).toEqual([
+      [
+        "landing_viewed",
+        {
+          landing_path: "/jobs",
+          referrer_domain: "$direct",
+          utm_source: "bing",
+          utm_medium: "cpc",
+          utm_campaign: "launch",
+          is_returning: false,
+        },
+      ],
+    ]);
+    const pageview = facade.phCapture.mock.calls.find(([e]) => e === "$pageview");
+    expect(pageview?.[1].$utm_source).toBe("bing");
+    window.history.replaceState(null, "", "/jobs");
+  });
+
+  it("reports a return visit when this browser comes back on a later day", async () => {
+    // an earlier session, two days ago
+    const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60 * 1000;
+    localStorage.setItem(
+      "cm_session_state",
+      JSON.stringify({ id: "s-old", startedAt: twoDaysAgo, lastSeenAt: twoDaysAgo, pageCount: 3, sessionCount: 1 }),
+    );
+    render(<PostHogProvider />);
+    await flush();
+    expect(captures("return_visit")).toEqual([
+      ["return_visit", { days_since_last_visit: 2, session_count: 2 }],
+    ]);
+  });
+
+  it("reports the session's length and page count when the page is hidden for good", async () => {
+    render(<PostHogProvider />);
+    await flush();
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    const ended = captures("session_ended");
+    expect(ended).toHaveLength(1);
+    expect(ended[0][1].page_count).toBe(1);
+    expect(typeof ended[0][1].duration_ms).toBe("number");
+    // a second hide (visibilitychange after pagehide) must not report the session twice
+    act(() => {
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(captures("session_ended")).toHaveLength(1);
   });
 
   it("captures a pageview on route change, but never twice for the same URL", async () => {
@@ -218,10 +291,11 @@ describe("PostHogProvider", () => {
     expect(facade.phIdentify.mock.calls).toEqual([["u-buyer"]]);
   });
 
-  it("sign-out resets the anonymous identity, and unmount unsubscribes", async () => {
+  it("sign-out records a logout, resets the anonymous identity, and unmount unsubscribes", async () => {
     const { unmount } = render(<PostHogProvider />);
     await flush();
     act(() => authCb?.("SIGNED_OUT", null));
+    expect(facade.phCapture).toHaveBeenCalledWith("logout");
     expect(facade.phReset).toHaveBeenCalledTimes(1);
     unmount();
     expect(mocks.unsubscribe).toHaveBeenCalledTimes(1);
