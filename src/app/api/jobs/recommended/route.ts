@@ -1817,7 +1817,27 @@ async function cheapDegradedResponse(
     const hasServiceKey = Boolean(getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv));
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
     // Only the columns a masked card reads: no description, no skills, no apply_url, no company identity.
-    const cols = "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code";
+    const cols = "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, salary_text, salary_min, salary_max, currency, salary_period";
+    // Who is calling, when it can still be established cheaply. The masked shape exists to avoid the reads that may
+    // be what hung, so this gets a short leash and its failure is reported as UNKNOWN - never as false. A Pro reader
+    // who trips the deadline used to be answered isPro: false, which is a wrong statement about their own account
+    // rather than a degraded one: they paid, waited 6.5 s, and were served the Free card while still signed in.
+    const ENTITLEMENT_ON_DEADLINE_MS = 400;
+    let isPro: boolean | null = null;
+    const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
+    const token = authHeader && authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+    if (token) {
+      try {
+        const { data: { user } } = await admin.auth.getUser(token);
+        if (user) {
+          const ent = await Promise.race([
+            getServerEntitlement(user.id).catch(() => null),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), ENTITLEMENT_ON_DEADLINE_MS)),
+          ]);
+          if (ent) isPro = Boolean(ent.isPro);
+        }
+      } catch { /* unknown stays unknown */ }
+    }
     const slug = (params.get("category") || "").toLowerCase().trim();
     const cats = slug && slug !== "all" ? expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c)) : [];
     const read = async (withCategory: boolean) => {
@@ -1851,8 +1871,10 @@ async function cheapDegradedResponse(
       companyGroupId: null,
       location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
       date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
-      salary: "",
-      salary_display: null,
+      // Salary follows the healthy path's rule: shown when the entitlement was established as Pro, hidden when it
+      // could not be established inside the leash. Never shown on a guess.
+      salary: isPro === true ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || "") : "",
+      salary_display: isPro === true ? (formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null) : null,
       salary_original: null,
       category: row.category || "other",
       remote: Boolean(row.remote),
@@ -1880,7 +1902,7 @@ async function cheapDegradedResponse(
     const anchor = lastServed
       ? { nextCursor: encodeFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }) }
       : {};
-    return answer({ jobs, totalCount: null, degraded: reason, hasNextPage: Boolean(anchor.nextCursor), isPro: false, personalized: false, page: 1, pageSize, ...anchor }, 200, reason);
+    return answer({ jobs, totalCount: null, degraded: reason, hasNextPage: Boolean(anchor.nextCursor), isPro, personalized: null, page: 1, pageSize, ...anchor }, 200, reason);
   } catch (err: any) {
     baseLog.error("Deadline fallback failed", { error: err?.message || err });
     return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");

@@ -2276,7 +2276,10 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.isPro).toBe(false);
+    // Was `toBe(false)`: the deadline path used to answer a signed-in reader as Free, which is a false statement
+    // about their own account. It now reports what it could establish - here nothing, because the read it needs is
+    // the one that hung - so the assertion is the security rule itself: a missed read must never be read as Pro.
+    expect(body.isPro).not.toBe(true);
     expect(body.jobs.length).toBeGreaterThan(0);
     // Free rows are masked: no employer name, no apply destination. Pro data behind a missed read would be a leak.
     expect(body.jobs.every((j: any) => j.company === "Verified Employer")).toBe(true);
