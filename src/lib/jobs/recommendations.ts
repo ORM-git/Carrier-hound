@@ -517,8 +517,12 @@ export function profileDepthFactor(a: {
   // Deliberately does NOT read resumeProfile: the ranked path scores a row against a base variant that drops the
   // resume so it cannot qualify a row on its own, and if the depth factor counted it the same reader would score
   // differently depending on which variant scored them. A reader's depth must be a property of the reader.
+  // A level the scorer does not recognise is not knowledge about the reader: "wizard" and "" must read the same, or a
+  // typo would buy a higher confidence than an empty field. Same parser the experience part uses, so an alias
+  // ("Entry-Level") counts exactly like its canonical value.
+  const levelKnown = parseExperienceLevels(a.experienceLevel as string | string[] | null | undefined).length > 0;
   const signals = [
-    present(a.roles), present(a.experienceLevel), present(a.locations) || present(a.country),
+    present(a.roles), levelKnown, present(a.locations) || present(a.country),
     present(a.remotePreference), present(a.employmentTypes), present(a.skills),
   ];
   const supplied = signals.filter(Boolean).length;
