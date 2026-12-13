@@ -89,30 +89,212 @@ export interface SkillExtractionResult {
   descriptionChars: number;
 }
 
+
+/**
+ * Where a match came from. The four sources are not equally strong evidence: a term in the requirements block
+ * is a requirement, the same term in a responsibilities list is what the person will do, and the same term in the
+ * company blurb is what the company is - which is why the blurb is not read at all.
+ */
+export type SkillSource = "title" | "requirements" | "responsibilities" | "other";
+
+export interface SkillExtractionOptions {
+  /** Do not read company-blurb or benefits sections at all. */
+  excludeCompanySections?: boolean;
+  /** Drop sentences that present a term as optional ("is a plus", "nice to have", "preferred", "familiarity with"). */
+  dropHedges?: boolean;
+  /** Drop sentences that are conditions of employment rather than skills ("security clearance", "authorized to work"). */
+  dropEligibility?: boolean;
+  /** When the cap is reached, keep requirements matches over responsibilities matches. */
+  preferRequirements?: boolean;
+}
+
+/** Production defaults. The measurement harness toggles these one at a time to attribute a change to a fix. */
+export const SKILL_EXTRACTION_OPTIONS: Required<SkillExtractionOptions> = {
+  excludeCompanySections: true,
+  dropHedges: true,
+  dropEligibility: true,
+  preferRequirements: true,
+};
+
+/** A term inside one of these is optional, not required. Measured on 500 live rows: the single largest false-positive class. */
+const HEDGE_RE =
+  /\b(?:is a plus|are a plus|a plus|nice[\s-]to[\s-]have|good to have|preferred|preferably|bonus points|is a bonus|advantageous|an advantage|familiarity with|exposure to)\b/i;
+
+/** Conditions of employment. "security clearance" is the worst one: it makes every cleared defence job a Security skill. */
+const ELIGIBILITY_RE =
+  /\b(?:security clearance|clearance required|active clearance|must be eligible|eligible to obtain|authori[sz]ed to work|work authori[sz]ation|right to work|background check|drug (?:test|screen)|export control|itar)\b/i;
+
+type SectionKind = "company" | "requirements" | "responsibilities" | "benefits";
+
+const HEADINGS: Array<{ kind: SectionKind; re: RegExp }> = [
+  {
+    kind: "company",
+    re: /^(?:about\s+(?:us|the\s+company|our\s+company|the\s+team|our\s+team)|\babout\b(?:\s+[\w&.,'\- ]{2,40})?|who\s+we\s+are|our\s+(?:company|mission|story|values)|company\s+(?:overview|description|profile)|the\s+company)\s*:?\s*$/i,
+  },
+  {
+    kind: "requirements",
+    re: /^(?:requirements?|qualifications?|preferred\s+qualifications|basic\s+qualifications|minimum\s+qualifications|desired\s+qualifications|what\s+you(?:'|’)?ll\s+need|what\s+we(?:'|’)?re\s+looking\s+for|what\s+you\s+bring|must[\s-]haves?|skills?(?:\s*(?:and|&)\s*experience)?|experience\s+required|who\s+you\s+are)\s*:?\s*$/i,
+  },
+  {
+    kind: "responsibilities",
+    re: /^(?:responsibilities|key\s+responsibilities|what\s+you(?:'|’)?ll\s+do|what\s+you\s+will\s+do|the\s+role|your\s+role|role\s+description|job\s+description|duties|key\s+duties|day[\s-]to[\s-]day)\s*:?\s*$/i,
+  },
+  {
+    kind: "benefits",
+    re: /^(?:benefits|perks|what\s+we\s+offer|we\s+offer|compensation(?:\s*(?:and|&)\s*benefits)?|why\s+join(?:\s+us)?)\s*:?\s*$/i,
+  },
+];
+
+/** One section of a description, with the kind its heading declared (or "other" when it had none). */
+export interface DescriptionSection {
+  kind: SectionKind | "other";
+  text: string;
+}
+
+/**
+ * Splits a description into headed sections. A line is a heading only when it is short and is nothing but a known
+ * heading phrase - "About us", "Requirements:", "What you'll do" - so a sentence that happens to start with
+ * "Requirements" is not treated as one. Text before the first heading is "other".
+ */
+export function segmentDescription(description: string): DescriptionSection[] {
+  const lines = description.split(/\r?\n/);
+  const sections: DescriptionSection[] = [];
+  let current: DescriptionSection = { kind: "other", text: "" };
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const isHeading = trimmed.length > 0 && trimmed.length <= 80 && HEADINGS.find((h) => h.re.test(trimmed));
+    if (isHeading) {
+      if (current.text.trim()) sections.push(current);
+      current = { kind: isHeading.kind, text: "" };
+      continue;
+    }
+    current.text += line + "\n";
+  }
+  if (current.text.trim()) sections.push(current);
+  return sections;
+}
+
+/** Drops whole sentences a predicate matches. Sentence granularity keeps the rest of a paragraph usable. */
+function dropSentences(text: string, re: RegExp): { text: string; dropped: number } {
+  const sentences = text.split(/(?<=[.!?;])\s+/);
+  const kept: string[] = [];
+  let dropped = 0;
+  for (const s of sentences) {
+    if (re.test(s)) { dropped++; continue; }
+    kept.push(s);
+  }
+  return { text: kept.join(" "), dropped };
+}
+
+export interface SkillExtractionInput {
+  title?: string | null;
+  description?: string | null;
+}
+
+export interface SkillExtractionResult {
+  /** Canonical taxonomy names, deduped, capped at SKILL_MATCH_LIMIT. */
+  skills: string[];
+  /** True when at least one skill came from the title (a title hit is stronger evidence). */
+  fromTitle: boolean;
+  /** How many taxonomy terms had a whole-word hit rejected by the context guard. */
+  contextRejected: number;
+  /** Characters of description actually scanned. */
+  descriptionChars: number;
+  /** Where each returned skill was first found. Same order as `skills`. */
+  sources: SkillSource[];
+  /** Sentences removed because they presented a term as optional. */
+  hedgeDropped: number;
+  /** Sentences removed because they were conditions of employment. */
+  eligibilityDropped: number;
+  /** Characters of company-blurb and benefits text that were never read. */
+  excludedSectionChars: number;
+}
+
 /**
  * Extracts canonical skills from a job title and description.
  * Deterministic and side-effect free: same input, same output, no clock, no network.
+ *
+ * The text is read as sections, and not every section is evidence about the candidate. A company blurb says what
+ * the company is ("a fast-growing cybersecurity startup"), a benefits block says what it pays for, and a clearance
+ * line says what it will check - none of them is a skill the person needs. Those are skipped, and inside the
+ * sections that remain, sentences that present a term as optional are dropped before matching.
  */
-export function extractJobSkills(input: SkillExtractionInput): SkillExtractionResult {
+export function extractJobSkills(
+  input: SkillExtractionInput,
+  options: SkillExtractionOptions = SKILL_EXTRACTION_OPTIONS,
+): SkillExtractionResult {
+  const opts = { ...SKILL_EXTRACTION_OPTIONS, ...options };
   const title = (input.title || "").trim();
   const description = (input.description || "").slice(0, DESCRIPTION_SCAN_CHARS);
-  const haystack = `${title}\n${description}`;
-  if (!haystack.trim()) return { skills: [], fromTitle: false, contextRejected: 0, descriptionChars: description.length };
-
-  const found = new Set<string>();
-  let contextRejected = 0;
-  let fromTitle = false;
-
-  for (const skill of COMPILED) {
-    if (!skill.pattern.test(haystack)) continue;
-    if (skill.context && !skill.context.test(haystack)) {
-      contextRejected++;
-      continue;
-    }
-    found.add(skill.name);
-    if (!fromTitle && skill.pattern.test(title)) fromTitle = true;
-    if (found.size >= SKILL_MATCH_LIMIT) break;
+  if (!title && !description.trim()) {
+    return {
+      skills: [], fromTitle: false, contextRejected: 0, descriptionChars: 0,
+      sources: [], hedgeDropped: 0, eligibilityDropped: 0, excludedSectionChars: 0,
+    };
   }
 
-  return { skills: Array.from(found), fromTitle, contextRejected, descriptionChars: description.length };
+  const sections = segmentDescription(description);
+  const groups: Array<{ source: SkillSource; text: string }> = [];
+  let hedgeDropped = 0;
+  let eligibilityDropped = 0;
+  let excludedSectionChars = 0;
+
+  const push = (source: SkillSource, raw: string) => {
+    if (!raw.trim()) return;
+    let text = raw;
+    if (opts.dropEligibility) {
+      const r = dropSentences(text, ELIGIBILITY_RE);
+      text = r.text; eligibilityDropped += r.dropped;
+    }
+    if (opts.dropHedges) {
+      const r = dropSentences(text, HEDGE_RE);
+      text = r.text; hedgeDropped += r.dropped;
+    }
+    if (text.trim()) groups.push({ source, text });
+  };
+
+  if (title) groups.push({ source: "title", text: title });
+  for (const section of sections) {
+    if (opts.excludeCompanySections && (section.kind === "company" || section.kind === "benefits")) {
+      excludedSectionChars += section.text.length;
+      continue;
+    }
+    push(section.kind === "requirements" ? "requirements" : section.kind === "responsibilities" ? "responsibilities" : "other", section.text);
+  }
+
+  const haystack = groups.map((g) => g.text).join("\n");
+  if (!haystack.trim()) {
+    return {
+      skills: [], fromTitle: false, contextRejected: 0, descriptionChars: description.length,
+      sources: [], hedgeDropped, eligibilityDropped, excludedSectionChars,
+    };
+  }
+
+  const PRIORITY: Record<SkillSource, number> = opts.preferRequirements
+    ? { title: 0, requirements: 1, responsibilities: 2, other: 3 }
+    : { title: 0, requirements: 1, responsibilities: 1, other: 1 };
+
+  const hits: Array<{ name: string; source: SkillSource; priority: number; order: number }> = [];
+  let contextRejected = 0;
+
+  COMPILED.forEach((skill, order) => {
+    if (!skill.pattern.test(haystack)) return;
+    if (skill.context && !skill.context.test(haystack)) { contextRejected++; return; }
+    const source = groups.find((g) => skill.pattern.test(g.text))?.source ?? "other";
+    hits.push({ name: skill.name, source, priority: PRIORITY[source], order });
+  });
+
+  hits.sort((a, b) => (a.priority - b.priority) || (a.order - b.order));
+  const kept = hits.slice(0, SKILL_MATCH_LIMIT);
+
+  return {
+    skills: kept.map((h) => h.name),
+    fromTitle: kept.some((h) => h.source === "title"),
+    contextRejected,
+    descriptionChars: description.length,
+    sources: kept.map((h) => h.source),
+    hedgeDropped,
+    eligibilityDropped,
+    excludedSectionChars,
+  };
 }
