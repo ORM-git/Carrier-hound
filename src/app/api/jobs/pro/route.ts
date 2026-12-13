@@ -9,7 +9,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
-import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
+import { countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { sanitizeSearchQuery } from "@/lib/api/jobs";
 import { detectCompanyCategory, detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 

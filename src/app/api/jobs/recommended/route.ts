@@ -16,7 +16,6 @@ import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayS
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
-import type { ProAccessStatus } from "@/lib/billing/types";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
 import {
