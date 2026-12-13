@@ -1017,6 +1017,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       let query = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) query = query.eq("is_active", true);
       if (withCategory && cheapCategoryValues.length > 0) query = query.in("category", cheapCategoryValues);
+      // B (owner, 13 Dec): the last resort was the only read in this route that ignored the reader's eligibility in
+      // SQL, and its rows were then removed in memory by applyEligibilityFilter - a read guaranteed to be wasted for
+      // a reader whose newest rows are foreign, which is how a timed-out request answered 200 with no cards. Same
+      // predicate the strict pool uses, so a degraded page carries rows the reader can actually take. This changes
+      // which rows a DEGRADED request returns and nothing else: a healthy request never reaches this function.
+      if (isEligibilityActive && eligibilityCodes.length > 0) query = query.or(eligibilityOrFilter(eligibilityCodes, eligibilityNames));
       // The window the reader asked for, plus one probe row. This used to be `.limit(pageSize)` from the start of
       // the table, and the page assembly then sliced `from..to + 1` out of those rows: every degraded request past
       // the first page sliced an empty range and answered 200 with no jobs and `hasNextPage: false` while the
@@ -1159,6 +1165,16 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       }
     }
     const { data: rawPoolRows, error } = poolOutcome.result;
+    // Owner, 13 Dec: the pool's payload is now a first-class number. Measured from outside, one guest-shaped pool read
+    // of 1,000 rows is 479,140 bytes to return 25 cards, and that half-megabyte is what a phone scroll has to outrun.
+    // This reports the same figure from inside the route, tagged with whether the select carried the heavy columns
+    // (description and skills are added for a reader with a resume), so the Pro pool can be sized without database
+    // access. A log line, not a behaviour change: the rows and their order are untouched.
+    log.info("Pool payload", {
+      rows: rawPoolRows?.length ?? 0,
+      approxBytes: JSON.stringify(rawPoolRows ?? []).length,
+      heavyCols: selectCols.includes("description"),
+    });
     // The exclusion, applied to the rows already fetched: a job that lists an excluded skill is dropped, and a job
     // with no skill data is kept (it has nothing that matches). Same rule the RPC enforced, moved off the query
     // because running it there cost the pool ten times the time.
@@ -1789,6 +1805,20 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const servedRelaxations = Array.from(new Set(
       paginatedJobs.map((j: any) => tierProvenance?.get(j.id)?.relaxations?.[0]).filter((r): r is Relaxation => Boolean(r)),
     ));
+    // A (owner, 13 Dec): a degraded answer with no rows is a failure dressed as a success. Measured live on build
+    // 0b3a67ed: 2 of 5 sequential and 4 of 8 concurrent personalized requests answered 200 with jobs: [] and
+    // x-cm-degraded: pool-timeout-fallback, because the cheap fallback's newest rows were all removed by the reader's
+    // own eligibility filter AFTER the "we served something" decision was made on the raw query rows. Emptiness is
+    // judged here, on the page that is actually going out, so every later stage (tail, continuation, ladder) still
+    // gets its chance to fill it first. A healthy empty page (no degraded reason) is untouched.
+    if (formattedJobs.length === 0 && degradedReason) {
+      log.warn("Degraded answer composed to zero rows; answering 503 so the client retries", { reason: degradedReason });
+      serverTiming.push(`total;dur=${Date.now() - strictStart}`);
+      return respond(
+        { error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "pool-timeout-empty" },
+        { status: 503, headers: { "x-cm-degraded": "pool-timeout-empty", "Retry-After": "2", "Server-Timing": serverTiming.join(", ") } }
+      );
+    }
     return respond({
       jobs: formattedJobs,
       // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
