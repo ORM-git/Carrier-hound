@@ -1092,13 +1092,21 @@ const KNOWN_JOB_REUSE_HOURS = 24;
 // The client is a parameter, not a module global: it is created inside main(), so a bare reference here
 // compiled to a ReferenceError at runtime and the surrounding catch turned it into a warning that
 // silently disabled detail reuse.
+export interface KnownJobPreloadCapabilities {
+  /** The jobs table has source_id, so a board's rows can be looked up by canonical source id. */
+  sourceIdColumn: boolean;
+  /** job_descriptions exists, so a stored body lives there rather than on jobs.description. */
+  jobDescriptionsTable: boolean;
+}
+
 export async function loadKnownJobsForSource(
   supabase: SupabaseClient,
-  source: SourceConfig
+  source: SourceConfig,
+  caps: KnownJobPreloadCapabilities
 ): Promise<{ known: Map<string, KnownJob>; degraded: string | null }> {
   const known = new Map<string, KnownJob>();
   // legacy schema: no reliable per-target key, so no reuse. Not a degradation - nothing was promised.
-  if (!hasSourceIdColumn) return { known, degraded: null };
+  if (!caps.sourceIdColumn) return { known, degraded: null };
   const since = new Date(Date.now() - KNOWN_JOB_REUSE_HOURS * 60 * 60 * 1000).toISOString();
   try {
     // `description` is read from job_descriptions, not from jobs: since the description offload, the
@@ -1118,7 +1126,7 @@ export async function loadKnownJobsForSource(
     }
     const rows = (data || []) as Array<{ id: string; source_job_id: string | null } & KnownJob>;
     const descriptionByJobId = new Map<string, string | null>();
-    if (hasJobDescriptionsTable) {
+    if (caps.jobDescriptionsTable) {
       const ids = rows.map((r) => r.id).filter((id): id is string => !!id);
       // Chunked: a single `in` list of 2,000 UUIDs is a ~74KB URL and PostgREST rejects it.
       for (let i = 0; i < ids.length; i += 200) {
@@ -1162,7 +1170,10 @@ export async function preloadKnownJobs(
   source: SourceConfig,
   stats: SourceStats
 ): Promise<Map<string, KnownJob>> {
-  const { known, degraded } = await loadKnownJobsForSource(supabase, source);
+  const { known, degraded } = await loadKnownJobsForSource(supabase, source, {
+    sourceIdColumn: hasSourceIdColumn,
+    jobDescriptionsTable: hasJobDescriptionsTable,
+  });
   if (degraded) recordSourceFailure(stats, new Error(degraded));
   return known;
 }

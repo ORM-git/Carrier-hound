@@ -207,9 +207,26 @@ async function main() {
       if (missing === 0) continue; // nothing to do on this board, so do not even fetch it
 
       stats.boards++;
+      // The adapter skips a posting it already has a real body for, and treats a stored row without one
+      // as backlog it must not fetch. So the map carries ONLY rows with a usable body: every row that
+      // still needs a body looks unseen and therefore lands inside the per-board detail budget, in list
+      // order. Passing every stored row (stubs included) would spend the budget on rows that are already
+      // complete and write nothing - the bug QA caught on #1986.
+      const knownForAdapter = new Map<string, any>();
+      for (const [key, row] of stored) {
+        if (isStubDescription(row.description)) continue;
+        knownForAdapter.set(key, {
+          description: row.description,
+          salary_min: null,
+          salary_max: null,
+          currency: null,
+          salary_period: null,
+          salary_text: null,
+        });
+      }
       let jobs;
       try {
-        jobs = await adapter.fetchJobs(source, { timeoutMs: BOARD_BUDGET_MS });
+        jobs = await adapter.fetchJobs(source, { timeoutMs: BOARD_BUDGET_MS, knownJobs: knownForAdapter });
       } catch (err) {
         console.error(`   ${source.id}: fetch failed: ${(err as Error).message}`);
         continue;
