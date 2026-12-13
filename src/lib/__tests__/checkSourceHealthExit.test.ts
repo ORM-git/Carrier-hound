@@ -108,6 +108,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
+
 });
 
 describe("scripts/check-source-health.ts exit codes", () => {
@@ -202,6 +203,29 @@ describe("scripts/check-source-health.ts exit codes", () => {
       const rec = record(r);
       expect(rec.radarFreshness.status).toBe("ok");
       expect(r.code).toBe(0);
+    },
+    120_000
+  );
+  it(
+    "a window holding only a run still in flight says so, and never prints the healthy line",
+    async () => {
+      // Since 13 Dec a run writes its ingest_runs row when it starts (status "running", finished_at null), so the health
+      // cron can sample a window whose only row is that one. The gate judged nothing, so it must not print
+      // "Source health is healthy": that is the line someone reads at 3am and believes.
+      rows = [
+        {
+          started_at: hoursAgo(0.5),
+          finished_at: null as unknown as string,
+          status: "running",
+          per_source_counts: { coverage: { cycle_id: "cycle-inflight", shard_id: 3, expected_shards: 12, in_flight: true } },
+        },
+      ];
+      radarDataAsOf = hoursAgo(0.5);
+      const r = await runCli();
+      expect(r.code).toBe(2);
+      expect(r.stderr).toContain("in flight");
+      expect(r.stderr).toContain("freshness has not been judged");
+      expect(r.stdout).not.toContain("Source health is healthy");
     },
     120_000
   );

@@ -87,9 +87,17 @@ check(
 const settingsSrc = fs.readFileSync(path.join(ROOT, "src/app/settings/page.tsx"), "utf8");
 // Preferences save locks while pending, with edited values retained on failure.
 const prefsButtonMatch = settingsSrc.match(/<button[^>]*type="submit"[^>]*>[\s\S]*?Save Preferences[\s\S]*?<\/button>/);
+// The button has to lock on BOTH: a save in flight, and the saved preferences not having loaded yet. The second is not
+// cosmetic - before it, a save during the preferences read was dropped in silence, because the work-auth gate returns
+// early while workAuth is still empty (#1923). Asserting the expression rather than one substring keeps either half
+// from being dropped later without this test noticing.
+const prefsDisabledExpr = prefsButtonMatch ? (prefsButtonMatch[0].match(/disabled=\{([^}]*)\}/)?.[1] ?? "") : "";
 check(
-  Boolean(prefsButtonMatch && prefsButtonMatch[0].includes("disabled={savingPrefs}")) && settingsSrc.includes("if (savingPrefs) return"),
-  "Settings: Save Preferences locks the button and handler while pending"
+  prefsDisabledExpr.includes("savingPrefs") &&
+    prefsDisabledExpr.includes("prefsRead") &&
+    settingsSrc.includes("if (savingPrefs) return") &&
+    settingsSrc.includes("if (prefsRead !== \"ready\")"),
+  "Settings: Save Preferences locks the button and handler while pending and until the saved preferences have loaded"
 );
 // The Notifications tab no longer has a save button: its only control was the AI matching
 // digest opt-in, which is intentionally not offered (stored choices are written back unchanged).

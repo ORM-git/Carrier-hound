@@ -27,6 +27,8 @@
  *   npx tsx scripts/backfill-job-category.ts --apply --csv /tmp/category-backfill.csv
  *   npx tsx scripts/backfill-job-category.ts --apply --limit 40000 --csv /tmp/wave1.csv
  *   npx tsx scripts/backfill-job-category.ts --apply --start-after <id printed by the previous wave> --limit 40000
+ *   npx tsx scripts/backfill-job-category.ts --from product --limit 2000        # dry run of a split's leftovers
+ *   npx tsx scripts/backfill-job-category.ts --from product --to program-management --apply --csv /tmp/wave1.csv --limit 2000
  *
  * Run it in waves and read the counts between them: a wrong rule shows up in the first wave rather than after the
  * whole bucket.
@@ -53,6 +55,17 @@ const csvArg = args.indexOf("--csv");
 const CSV = csvArg >= 0 ? args[csvArg + 1] : null;
 const startArg = args.indexOf("--start-after");
 const START_AFTER = startArg >= 0 ? args[startArg + 1] : null;
+// Which stored category to re-derive. Default 'other': the bucket this script was written for. A split like the
+// 12 Dec program-management change leaves rows behind in the category they used to belong to, and those rows are
+// not in 'other' at all, so the pass that fills 'other' can never reach them. --from names that category.
+const fromArg = args.indexOf("--from");
+const FROM = (fromArg >= 0 ? String(args[fromArg + 1] || "") : "other").trim().toLowerCase() || "other";
+// Optionally, the only destination this wave may write. A split is a one-way move: 'product -> program-management'
+// must not also re-derive every other answer a product row's title suggests, because some of those are a different
+// defect (the devops branch runs before the product branch, so "Product Manager, Platform" reads as devops). Without
+// --to a wave moves wherever the classifier points, which is right for filling 'other' and wrong for a split.
+const toArg = args.indexOf("--to");
+const TO = (toArg >= 0 ? String(args[toArg + 1] || "") : "").trim().toLowerCase();
 
 function client() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -90,7 +103,9 @@ async function main() {
   const supabase = client();
   const before = await countByCategory(supabase);
   const otherBefore = before.other || 0;
+  const fromBefore = before[FROM] || 0;
   console.log(`active rows: ${before.__total}, category=other: ${otherBefore} (${pct(otherBefore, before.__total)})`);
+  if (FROM !== "other") console.log(`re-deriving category=${FROM}: ${fromBefore} active rows`);
   console.log(APPLY ? "MODE: apply" : "MODE: dry run (nothing is written; pass --apply to write)");
 
   let scanned = 0;
@@ -131,7 +146,7 @@ async function main() {
         .from("jobs")
         .select("id, title, category, skills")
         .eq("is_active", true)
-        .eq("category", "other")
+        .eq("category", FROM)
         .order("id", { ascending: true })
         .limit(BATCH);
       if (lastId) q = q.gt("id", lastId);
@@ -151,7 +166,7 @@ async function main() {
         lastId = String(row.id);
         scanned++;
         const next = detectCategory(row.title || "");
-        if (next === "other" || next === row.category) {
+        if (next === "other" || next === row.category || (TO && next !== TO)) {
           unchanged++;
           continue;
         }
@@ -163,7 +178,7 @@ async function main() {
         const g = groups.get(key) || { category: next, roleCategory, ids: [] };
         g.ids.push(String(row.id));
         groups.set(key, g);
-        if (APPLY) lines.push(`${row.id},other,${next},${next},"${String(row.title || "").replace(/"/g, '""')}"`);
+        if (APPLY) lines.push(`${row.id},${row.category},${next},${next},"${String(row.title || "").replace(/"/g, '""')}"`);
       }
 
       if (APPLY && lines.length) {
@@ -171,14 +186,14 @@ async function main() {
         for (const g of groups.values()) {
           const patch: Record<string, unknown> = { category: g.category };
           if (g.roleCategory) patch.role_category = g.roleCategory;
-          const { error: upErr } = await supabase.from("jobs").update(patch).in("id", g.ids).eq("category", "other");
+          const { error: upErr } = await supabase.from("jobs").update(patch).in("id", g.ids).eq("category", FROM);
           if (upErr) throw new Error(`Update failed for ${g.category} (${g.ids.length} rows): ${upErr.message}`);
         }
       }
     }
 
     console.log(`\nlast id processed: ${lastId} (pass --start-after ${lastId} to continue in the next wave)`);
-    console.log(`scanned ${scanned} rows with category=other: ${moved} would move (${pct(moved, scanned)}), ${unchanged} stay other`);
+    console.log(`scanned ${scanned} rows with category=${FROM}: ${moved} would move (${pct(moved, scanned)}), ${unchanged} keep their category`);
     for (const [to, n] of Object.entries(destination).sort((a, b) => b[1] - a[1])) {
       console.log(`  -> ${to}: ${n}`);
     }
@@ -190,8 +205,10 @@ async function main() {
     if (APPLY) {
       const after = await countByCategory(supabase);
       const otherAfter = after.other || 0;
+      const fromAfter = after[FROM] || 0;
       console.log(`\nafter: category=other ${otherAfter} (${pct(otherAfter, after.__total)}), was ${otherBefore} (${pct(otherBefore, before.__total)})`);
       console.log(`other moved by ${otherBefore - otherAfter} rows`);
+      if (FROM !== "other") console.log(`category=${FROM} moved by ${fromBefore - fromAfter} rows (${fromBefore} -> ${fromAfter})`);
       await recordRunEnd(supabase, runId, {
         status: "completed",
         rows_considered: scanned,
@@ -200,8 +217,10 @@ async function main() {
         destination_counts: destination,
       });
     } else {
-      const projected = otherBefore - Math.round((moved / Math.max(scanned, 1)) * otherBefore);
-      console.log(`\nprojected if applied to all of it: category=other ~${projected} (${pct(projected, before.__total)})`);
+      if (FROM === "other") {
+        const projected = otherBefore - Math.round((moved / Math.max(scanned, 1)) * otherBefore);
+        console.log(`\nprojected if applied to all of it: category=other ~${projected} (${pct(projected, before.__total)})`);
+      }
       await recordRunEnd(supabase, runId, {
         status: "completed",
         rows_considered: scanned,
