@@ -83,7 +83,7 @@ async function main() {
   for (;;) {
     let q = supabase
       .from("jobs")
-      .select("id, title, description, skills")
+      .select("id, title, description, skills, company")
       .eq("is_active", true)
       .or("skills.is.null,skills.eq.{}")
       .order("id", { ascending: true })
@@ -115,6 +115,11 @@ async function main() {
       for (const d of descs || []) if (d?.description_text) descByJob.set(String(d.job_id), String(d.description_text));
     }
 
+    // Extraction is local and cheap; the writes are what make this slow. Updating one row per round trip measured
+    // ~2.2 rows/second against production, which is 70 hours for 564,000 rows. Twenty concurrent updates per chunk
+    // keeps the same per-row statement - no bulk upsert, which would need every NOT NULL column supplied - and turns
+    // the wall clock into something a backfill can actually finish.
+    const pending: Array<{ id: string; skills: string[] }> = [];
     for (const row of rows) {
       lastProcessedId = String(row.id);
       scanned++;
@@ -123,20 +128,29 @@ async function main() {
         emptyText++;
         continue;
       }
-      const { skills } = extractJobSkills({ title: row.title, description: text.slice(0, DESCRIPTION_CHARS) });
+      const { skills } = extractJobSkills({ title: row.title, description: text.slice(0, DESCRIPTION_CHARS), company: row.company });
       if (skills.length === 0) {
         noMatch++;
         continue;
       }
-      if (APPLY) {
-        const { error: upErr } = await supabase.from("jobs").update({ skills }).eq("id", row.id);
-        if (upErr) {
-          console.error(`Update failed for ${row.id}:`, upErr.message);
+      if (APPLY) pending.push({ id: String(row.id), skills });
+      filled++;
+      if (scanned >= LIMIT) break;
+    }
+
+    if (APPLY) {
+      const CONCURRENCY = 20;
+      for (let i = 0; i < pending.length; i += CONCURRENCY) {
+        const chunk = pending.slice(i, i + CONCURRENCY);
+        const results = await Promise.all(
+          chunk.map((p) => supabase.from("jobs").update({ skills: p.skills }).eq("id", p.id)),
+        );
+        const failed = results.find((r: any) => r.error);
+        if (failed) {
+          console.error("Update failed:", (failed as any).error.message);
           process.exit(1);
         }
       }
-      filled++;
-      if (scanned >= LIMIT) break;
     }
 
     lastId = lastProcessedId;
