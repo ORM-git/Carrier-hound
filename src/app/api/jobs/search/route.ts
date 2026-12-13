@@ -38,7 +38,7 @@ import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/
 import { FEED_SESSION_SECRET_ENV, MAX_MEMBERS, orderSurvivors, readFeedPage } from "@/lib/pagination/feedSession";
 import { STABLE_SEARCH_FLAG, SESSION_HEADER, cursorPostedAt, openSearchSession, searchBinding, sessionSecret, type OpenedSearchSession } from "@/lib/pagination/searchSessionWire";
 import { isFlagEnabled } from "@/lib/flags/flags";
-import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
+import { buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { normalizeUserCountries, applyEligibilityFilter, isJobEligible } from "@/lib/jobs/eligibility";
 import {
   detectCompanyCategory,
@@ -48,6 +48,7 @@ import {
 import { isContradictoryLevelExperience, isContradictoryLevelSearch } from "@/lib/jobs/contradictoryFilters";
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
+import { rankByCompany } from "@/lib/jobs/companyOrder";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
@@ -1281,20 +1282,37 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (relatedAppended && !feedNoCount) approximateTotalCount = rows.length;
     }
 
-    if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope });
-
-    // Session page 1: freeze the membership (page 1's rows as served, then the rest of the same query).
+    // Diversify the ORDER, not the page (companyOrder.ts). A company posting nineteen jobs used to fill nineteen of
+    // the fifty rows here, and the per-page cap that "fixed" it moved its fourth row to the end of the page: the page
+    // stopped being a slice of one ordered set, and once the page was a keyset slice a moved row could fall past the
+    // cursor and never be served at all. The rank is computed over the membership pool this route already reads for
+    // the session, so it costs one in-memory sort and no extra scan; page 1 then fetches its ids by primary key.
     let sessionOpened: OpenedSearchSession | null = null;
     if (sessionKey && binding && sessionServed === null && page === 1 && !cursorParam && hasNextPage && rows.length === pageSize) {
       try {
-        const memberCols = `id, verified, posted_at, location, remote, remote_scope, remote_eligibility, country_code${hasServiceKey ? ", country" : ""}`;
+        const memberCols = `id, company_id, verified, posted_at, location, remote, remote_scope, remote_eligibility, country_code${hasServiceKey ? ", country" : ""}`;
         const { data: mData, error: mErr } = await buildSearchQuery(null, null, 0, MAX_MEMBERS + 1, memberCols);
         if (!mErr && Array.isArray(mData)) {
           const raw = (mData as any[]).slice(0, MAX_MEMBERS);
           const eligible = isEligibilityFilterActive ? raw.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true })) : raw;
+          const ranked = rankByCompany(eligible as any[]);
+          const page1Ids = ranked.slice(0, pageSize).map((r: any) => String(r.id));
+          const { data: p1Data, error: p1Err } = await buildSearchQuery(null, null, 0, pageSize).in("id", page1Ids);
+          if (!p1Err && Array.isArray(p1Data)) {
+            const byId = new Map((p1Data as any[]).map((r: any) => [String(r.id), r]));
+            const served = page1Ids.map((id) => byId.get(id)).filter(Boolean) as any[];
+            if (served.length === pageSize) {
+              rows = served;
+              // If the client loses the session and resumes from the cursor, that cursor must not re-serve a row page
+              // 1 already showed: it sits below the oldest row served here.
+              const oldest = rows.reduce((a: any, b: any) =>
+                new Date(String(cursorTs(a.posted_at))).getTime() <= new Date(String(cursorTs(b.posted_at))).getTime() ? a : b);
+              nextCursor = encodeCursor(cursorTs(oldest.posted_at), oldest.id, cursorKeyOpts(oldest));
+            }
+          }
           sessionOpened = await openSearchSession({
             page1Ids: rows.map((r: any) => String(r.id)),
-            membershipIds: eligible.map((r: any) => String(r.id)),
+            membershipIds: ranked.map((r: any) => String(r.id)),
             moreBeyondFetch: mData.length > MAX_MEMBERS,
             binding,
             secret: sessionKey,
@@ -1306,11 +1324,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         log.warn("search session not opened; keyset cursor only", { error: sessionErr?.message || String(sessionErr) });
         sessionOpened = null;
       }
+    } else if (page === 1 && !cursorParam && sessionServed === null) {
+      // No session to rank over (the result set fits in one page, or sessions are unavailable): rank the page itself.
+      // Nothing leaves the page, so nothing can become unreachable.
+      rows = rankByCompany(rows as any[]);
     }
 
-    // Cap jobs per company server-side (max 3 per company in visible top-30)
-    // Ensures mass postings are capped even for free users using opaque company_id
-    rows = capJobsPerCompany(rows, 3, 30);
+    if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope });
 
     // One structured line per load, only when asked for, so a feed anomaly is pinned from the request itself: the
     // params as received, whether the service key was present (it decides the table), which query shape ran, and the

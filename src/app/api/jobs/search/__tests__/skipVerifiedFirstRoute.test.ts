@@ -118,15 +118,50 @@ describe("SEARCH_SKIP_VERIFIED_FIRST_ENABLED", () => {
   });
 
   it("flag ON, unindexed filter, first page: one date-order query, verified first inside the window, 2-part cursor", async () => {
+    // Each job from its own company, so the per-company cap cannot bind and this test is about the ordering rule
+    // alone. The cap has its own test below - the two rules were tangled in this one assertion before, and it
+    // pinned neither: it asserted the order the cap happened to produce rather than the order the page must have.
+    state.tables.jobs = [mk(1, false), mk(2, true), mk(3, false), mk(4, true), mk(5, false)]
+      .map((j, i) => ({ ...j, company: `Company ${i}`, company_id: `co_${i}` }));
+    state.tables.jobs_public = state.tables.jobs;
     process.env[FLAG] = "true";
     const res = await get("pageSize=4&jobType=full-time");
     expect(res.status).toBe(200);
     expect(state.queries).toHaveLength(1);
     expect(state.queries[0].orders).toEqual(["posted_at", "id"]);
     const body = await res.json();
-    expect(body.jobs.map((j: any) => j.title)).toEqual(["Role 2", "Role 4", "Role 1", "Role 3"]);
+    const jobs = body.jobs as any[];
+
+    // Verified first, and inside each verified group the dates never go newer again. That second half is a
+    // property of the page, not a description of the code: nothing asserted it before, and the company cap was
+    // breaking it on the live site (a company's fourth job was moved to the end of the page).
+    expect(jobs.map((j) => j.title)).toEqual(["Role 2", "Role 4", "Role 1", "Role 3"]);
+    // The order above encodes both rules; state them separately so a change to either one fails with its own name.
+    // mk(2) and mk(4) are the verified rows; mk(1) is the newest job overall and must still sit behind them.
+    const byTitle = new Map(jobs.map((j) => [j.title, j]));
+    const group = (titles: string[]) => titles.map((t) => byTitle.get(t) as any);
+    const desc = (rows: any[]) => rows.every((r, i) => i === 0 || new Date(r.postedAt).getTime() <= new Date(rows[i - 1].postedAt).getTime());
+    expect(group(["Role 2", "Role 4"]).map((r) => r.title)).toEqual(["Role 2", "Role 4"]);
+    expect(desc(group(["Role 2", "Role 4"]))).toBe(true); // verified rows, date-descending inside the group
+    expect(desc(group(["Role 1", "Role 3"]))).toBe(true); // unverified rows, same rule
     const cur: any = decodeCursor(String(body.nextCursor));
     expect(cur.verified).toBeUndefined();
+  });
+
+  it("five distinct companies fill a page of four in order, and the page says there is more", async () => {
+    // The per-company cap that used to shorten this page is gone: a company's position in the feed is now decided by
+    // the order (rank inside its own company, see companyOrder.ts), so a page of distinct companies is never trimmed
+    // and no row is deferred. The cap's own properties - distinct companies on page 1, every row served exactly once
+    // across the walk - are asserted in search/__tests__/companyOrderRoute.test.ts.
+    state.tables.jobs = [mk(1, false), mk(2, false), mk(3, false), mk(4, false), mk(5, false)];
+    state.tables.jobs_public = state.tables.jobs;
+    process.env[FLAG] = "true";
+    const res = await get("pageSize=4&jobType=full-time");
+    const body = await res.json();
+    const jobs = body.jobs as any[];
+    expect(jobs).toHaveLength(4);
+    expect(jobs.map((j) => j.title)).toEqual(["Role 1", "Role 2", "Role 3", "Role 4"]);
+    expect(body.hasNextPage).toBe(true);
   });
 
   it("flag ON, no unindexed filter: unchanged verified-first query", async () => {
