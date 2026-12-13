@@ -39,3 +39,14 @@ create index if not exists category_rewrite_runs_started_at_idx
 alter table public.category_rewrite_runs enable row level security;
 revoke all on public.category_rewrite_runs from anon, authenticated;
 grant all on public.category_rewrite_runs to service_role;
+
+-- ==============================================================================
+-- ROLLBACK (run manually as one autocommit statement; this migration is additive)
+-- ==============================================================================
+-- The table holds bookkeeping written by scripts/backfill-job-category.ts. Dropping it loses the record of past
+-- rewrites, so take a copy first if any run has been recorded:
+--   -- copy out:  create table public.category_rewrite_runs_keep as select * from public.category_rewrite_runs;
+--   -- undo:      drop table if exists public.category_rewrite_runs;
+-- Nothing else references the table: no foreign keys point at it, no function reads it, and the backfill treats a
+-- missing table as "not recorded" and carries on.
+
