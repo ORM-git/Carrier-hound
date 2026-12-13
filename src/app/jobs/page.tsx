@@ -1134,7 +1134,11 @@ function JobsPageInner() {
   // requests). These two allow extra pages per reader gesture, bounded by YIELD rather than by a magic number: the
   // allowance resets whenever a page adds rows, and two consecutive pages that add nothing end the run.
   const gesturePagesRef = useRef(0);
-  const cardlessPagesRef = useRef(0);
+  // YIELD, not gestures: how many decisions in a row have been made without a single new card being RENDERED, and the
+  // rendered-card count at the last decision. A reader who is stuck looks like this; a reader who is merely scrolling
+  // does not, because their pages render cards. Nothing about event types enters this decision.
+  const cardlessDecisionsRef = useRef(0);
+  const seenAtDecisionRef = useRef(0);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const autoLoadArmedRef = useRef(true);
   // Bounded look-ahead (see refillTarget): the rendered page the reader has read into, the
@@ -1653,11 +1657,10 @@ function JobsPageInner() {
           const added = nextRows.slice(prevRows.length);
           if (added.length) {
             grew = true;
-            // The page yielded: the gesture allowance starts again and the cardless run is broken.
+            // The page yielded: the per-gesture allowance starts again.
             gesturePagesRef.current = 0;
-            cardlessPagesRef.current = 0;
-          } else {
-            cardlessPagesRef.current += 1;
+          }
+          if (added.length) {
             // Re-ranking may place new cards above the reader; remember their card to hold it in place.
             scrollAnchorRef.current ??= readScrollAnchor();
           }
@@ -1709,6 +1712,12 @@ function JobsPageInner() {
   // Repeated reports coalesce: the deepest page wins and a running chain re-checks once it settles.
   const reachPage = (page: number) => {
     reachedPageRef.current = Math.max(reachedPageRef.current, page);
+    // Did anything actually RENDER since the last decision? If not, the feed is swallowing rows, which is the only
+    // state that earns the escape.
+    const seenNow = seenJobIdsRef.current.size;
+    if (seenNow > seenAtDecisionRef.current) cardlessDecisionsRef.current = 0;
+    else cardlessDecisionsRef.current += 1;
+    seenAtDecisionRef.current = seenNow;
     if (pageLoaderRef.current.busy) {
       pendingRefillRef.current = true;
       return;
@@ -1718,9 +1727,10 @@ function JobsPageInner() {
       reached: reachedPageRef.current,
       hasNextPage: hasNextPageRef.current,
       gesturePages: gesturePagesRef.current,
-      cardlessPages: cardlessPagesRef.current,
+      cardlessPages: cardlessDecisionsRef.current,
       ceiling: PAGE_GESTURE_CEILING,
-      readerScrolled: readerScrolledRef.current,
+      // One page per real gesture: the token advances on wheel/key/touch only, and the escape spends it.
+      gestureEscapeAllowed: true,
     });
     if (normal === null) return;
     // Count a page taken on the yield escape, so one gesture cannot pull the whole feed.

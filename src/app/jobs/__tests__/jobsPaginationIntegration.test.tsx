@@ -181,8 +181,8 @@ describe("three-page warm-up and bounded look-ahead", () => {
     await act(async () => p4.resolve(page(jobs(range(76, 100)), true)));
     await idle();
     // The chain finished 5-6; the pending refill re-checked once and found three pages buffered past page 3. One more
-    // page is allowed here: the reader was driving (the wheel events above), the loader is at the look-ahead bound, and
-    // the yield escape pulls exactly one page per gesture (owner, 13 Dec: the list must never end while they ask).
+    // page here is the yield escape: the reader dispatched real wheel events while two decisions in a row produced no
+    // new rendered card (owner, 13 Dec: the list must never end while they are asking).
     expect(pagesRequested()).toEqual(range(1, 7));
     expect(stats.max).toBe(1);
   });

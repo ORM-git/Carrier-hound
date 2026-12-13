@@ -93,17 +93,20 @@ export function nextRefillTarget(args: {
   cardlessPages: number;
   ceiling: number;
   /**
-   * True only while the READER is driving (a wheel, a key, a touch, a scrollbar drag). The escape below exists for the
-   * reader who is asking for more and getting nothing; it must not fire on the loader's own warm-up, which is why the
-   * bounded-lookahead contract keeps its exact numbers when nobody is touching the page.
+   * True only when the reader has made a REAL gesture that has not been spent yet - a wheel, an End/PageDown/
+   * ArrowDown/Space key, a touchmove. Scroll is deliberately not one: it fires for programmatic and scrollbar movement,
+   * so a stationary reader could take the escape without asking for anything. Each gesture buys exactly one page.
    */
-  readerScrolled: boolean;
+  gestureEscapeAllowed: boolean;
 }): number | null {
   if (!args.hasNextPage) return null;
   const normal = refillTarget(args.loaded, args.reached);
   if (normal !== null) return normal;
-  if (!args.readerScrolled) return null;
-  if (args.gesturePages >= args.ceiling || args.cardlessPages >= 2) return null;
+  if (!args.gestureEscapeAllowed) return null;
+  // Two decisions in a row with no new card rendered: one empty decision is a slow page, two is a feed that is
+  // swallowing rows.
+  if (args.cardlessPages < 2) return null;
+  if (args.gesturePages >= args.ceiling) return null;
   return args.loaded + 1;
 }
 
