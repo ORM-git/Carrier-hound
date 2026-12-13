@@ -117,7 +117,17 @@ const expectedMatch = (rows: any[]) => [...rows].sort((a, b) => {
   return a.id < b.id ? 1 : -1;
 }).map((r) => r.id);
 
-const req = (qs: string, token?: string) => new Request(`http://localhost/api/jobs/search?${qs}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+// Owner, 13 Dec 15:04 ("login jaroori he"): the feed requires a session, so these walks are signed in. The reader's
+// row turns eligibility filtering off, so the set under test is every row - the invariant (each row once, in cursor
+// order) is what these assert and it is unchanged.
+// Owner, 13 Dec 15:04 ("login jaroori he"): the feed requires a session, so a call that used to be a guest is now
+// signed in. It also asks for eligibility=off, because these walks assert the invariant over EVERY row - each row
+// once, in cursor order - and a signed-in reader's default eligibility filter would narrow the set. Calls that
+// already named a token are the suite's own eligibility cases and are untouched.
+const req = (qs: string, token?: string) =>
+  token
+    ? new Request(`http://localhost/api/jobs/search?${qs}`, { headers: { Authorization: `Bearer ${token}` } })
+    : new Request(`http://localhost/api/jobs/search?${qs}&eligibility=off`, { headers: { Authorization: "Bearer tok-in" } });
 let search: (r: Request) => Promise<Response>;
 beforeAll(async () => {
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-role-fake", COMPANY_GROUP_ID_SECRET: "group-secret-for-tests-0123456789", __CAREERMONKE_LEGACY_RATE_LIMIT: "true" });

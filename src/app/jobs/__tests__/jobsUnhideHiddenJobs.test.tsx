@@ -80,3 +80,27 @@ describe("desktop Hidden Jobs view: unhide (row 86)", () => {
     expect(new Set(stored).size).toBe(stored.length);
   });
 });
+
+describe("desktop Hidden Jobs view is Pro-only (owner, 13 Dec: the chip drew a Lock and stayed clickable)", () => {
+  it("a Free reader opening ?hidden=true gets the normal feed, not the hidden row, and a locked chip", async () => {
+    h.isPro = false;
+    h.proDefinitive = true;
+    await mount("/jobs?hidden=true");
+    // The hidden id is still in local storage; the view that would show it is what must not open.
+    expect(storedHidden()).toHaveLength(1);
+    expect(titles()).not.toContain("Fixture Analyst 1");
+    expect(titles().length).toBeGreaterThan(1); // the ordinary feed, not an error state
+    const chip = screen.getByRole("button", { name: "Hidden Jobs: Pro feature" }) as HTMLButtonElement;
+    expect(chip.disabled).toBe(true);
+    // The param is stripped by the existing sync rather than left on a URL that does nothing.
+    expect(window.location.search).not.toContain("hidden=true");
+  });
+
+  it("the same reader on the same URL as Pro still gets the hidden view", async () => {
+    h.isPro = true;
+    h.proDefinitive = true;
+    await mount("/jobs?hidden=true");
+    expect(titles()).toEqual(["Fixture Analyst 1"]);
+    expect((screen.getByRole("button", { name: "Toggle Hidden Jobs" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+});

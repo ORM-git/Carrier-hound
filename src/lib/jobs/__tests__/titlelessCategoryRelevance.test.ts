@@ -30,7 +30,8 @@ describe("a titleless saved category reaches the recommendation pipeline", () =>
 
   it("keeps the roles' own category terms and adds the picked one to the same pool clause", () => {
     const prefilter = buildRelevancePrefilter({ roles: ["Frontend Developer"], categories: ["engineering", "retail"] });
-    expect(prefilter!.orClause).toContain("title.ilike.%frontend developer%");
+    expect(prefilter!.orClause).toContain('title.imatch."(');
+    expect(prefilter!.orClause).toContain("frontend developer");
     expect(prefilter!.orClause).toMatch(/category\.in\.\([^)]*retail[^)]*\)/);
   });
 });

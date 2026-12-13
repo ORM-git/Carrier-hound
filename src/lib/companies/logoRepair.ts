@@ -20,7 +20,7 @@ import crypto from "node:crypto";
 import sharp from "sharp";
 import { eligibleLogoUrl, hostedLogoPublicUrl, logoObjectKey } from "./logoEligibility";
 import { LOGO_SAMPLE_PX, logoVisibility } from "./logoVisibility";
-import { fetchWithTimeout, getCleanImageMeta, type CompanyRecord, type FetchWithTimeoutOptions, type JobUrlInfo, type ResolveLogoOptions, type ResolvedLogoResult } from "./logoResolver";
+import { deriveCompanyDomain, fetchWithTimeout, getCleanImageMeta, type CompanyRecord, type FetchWithTimeoutOptions, type JobUrlInfo, type ResolveLogoOptions, type ResolvedLogoResult } from "./logoResolver";
 
 /**
  * Vendor/default marks observed in production that must never become a company logo. The worker also
@@ -190,9 +190,15 @@ export async function repairCompanyLogo(company: ClaimedCompany, deps: LogoRepai
 
   let resolved: ResolvedLogoResult | null;
   let rejected: ReadonlySet<string>;
+  // Kept outside the try so a failure can say whether the company had a domain to work from at all. The two failures
+  // look identical in a summary otherwise: "we cannot find this company's website" and "we found the website and it
+  // has nothing usable" are different problems with different fixes, and a dry run that reports them as one number
+  // cannot tell you where the next month of work goes (13 Dec 2026: 146 of 200 rejections landed in one bucket).
+  let jobsForCompany: Awaited<ReturnType<typeof deps.jobsFor>> = [];
   try {
     rejected = await deps.rejectedHashes(company.id);
     const jobs = await deps.jobsFor(company.id);
+    jobsForCompany = jobs;
     // logo_url is withheld so the resolver never short-circuits on a stored (possibly broken) value.
     resolved = await deps.resolve(
       { id: company.id, name: company.name, slug: company.slug, domain: company.domain, careers_url: company.careers_url, ats_type: company.ats_type, logo_url: null },
@@ -203,7 +209,23 @@ export async function repairCompanyLogo(company: ClaimedCompany, deps: LogoRepai
   } catch (e) {
     return fail(`resolver-error: ${String((e as Error)?.message || e).slice(0, 160)}`, true);
   }
-  if (!resolved) return fail("no-source: no verified ATS image, homepage icon or resolver logo for a verified domain", false);
+  if (!resolved) {
+    let derivedDomain: string | null = null;
+    try {
+      derivedDomain = deriveCompanyDomain(
+        { id: company.id, name: company.name, slug: company.slug, domain: company.domain, careers_url: company.careers_url, ats_type: company.ats_type } as any,
+        jobsForCompany as any
+      );
+    } catch {
+      derivedDomain = null;
+    }
+    return fail(
+      derivedDomain
+        ? `domain-no-image: ${derivedDomain} produced no usable image from any tier`
+        : "no-domain: no domain could be derived from the company record or its jobs",
+      false
+    );
+  }
 
   if (resolved.width > MAX_LOGO_SIDE_PX || resolved.height > MAX_LOGO_SIDE_PX) {
     return fail(`not-a-logo: ${resolved.width}x${resolved.height} image from ${resolved.source} is a banner/photo, not an icon`, false);

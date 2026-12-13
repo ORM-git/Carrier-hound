@@ -61,4 +61,37 @@ describe("a degraded feed answer that carries rows", () => {
     await waitFor(() => expect(screen.getByTestId("search-degraded-state")).toBeTruthy());
     expect(screen.queryByTestId("feed-degraded-wider")).toBeNull();
   });
+
+  // Owner decision, 12 Dec: a card never prints a number the sort did not use. A wider-than-filters answer is ranked
+  // with no profile at all, so a row's number there is the display floor (MATCH_SCORE_FLOOR = 50) over a zero-relevance
+  // score. Measured live 13 Dec: a pool-timeout answer carried AECOM 50.00, Microsoft 50.00 and Sonicwall 50.00 beside
+  // normal 78.x values, while a clean answer carried none. Printing that 50 reads as a genuine half-match.
+  it("prints no score for rows from a wider-than-filters answer", async () => {
+    h.transport = async () => ({
+      ...page([fixtureJob(1, { matchScore: 50 } as never), fixtureJob(2, { matchScore: 50 } as never)], false, 2),
+      widerSet: true,
+    });
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
+    // The floor number is not on screen, and neither is the add-a-resume prompt that would promise it a resume can change
+    // a pool that was never ranked against the reader.
+    expect(document.body.textContent).not.toMatch(/50\s*%/);
+    expect(document.body.textContent).not.toMatch(/MATCH/);
+    expect(screen.queryByTestId("card-score-unavailable")).toBeNull();
+    expect(document.body.textContent).not.toContain("Scored on your preferences");
+  });
+
+  // The other half of the same proof: the suppression must be scoped to the wider answer. Without this, a change that
+  // hid every score everywhere would pass the test above.
+  it("still prints the score for the same rows on a clean answer", async () => {
+    h.transport = async () => page([fixtureJob(1, { matchScore: 50 } as never), fixtureJob(2, { matchScore: 50 } as never)], false, 2);
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
+    expect(document.body.textContent).toMatch(/MATCH/);
+    expect(screen.queryByTestId("feed-degraded-wider")).toBeNull();
+  });
 });

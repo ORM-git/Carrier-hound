@@ -507,11 +507,12 @@ describe("client serializer: saved excluded skills", () => {
   };
   const prefs = { roles: [], categories: [], employmentTypes: [], locations: [], remotePreference: "any", dailyDigestOptIn: false, onboardingCompleted: true, updatedAt: "2026-11-25T00:00:00Z", excludedSkills: [" React ", "react", "SQL"] };
   afterEach(() => { delete process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS; });
-  it("gate off: never sent. gate on: sent once, keyed and deduped, personalized feed only", async () => {
+  it("gate off: never sent. gate on: sent once, keyed and deduped, on both sorts", async () => {
     expect((await capture({ sortBy: "match", preferences: prefs })).searchParams.get("excludedSkills")).toBeNull();
     process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS = "true";
     expect(JSON.parse((await capture({ sortBy: "match", preferences: prefs })).searchParams.get("excludedSkills")!)).toEqual(["React", "SQL"]);
-    expect((await capture({ sortBy: "newest", preferences: prefs })).searchParams.get("excludedSkills")).toBeNull();
+    // A sort reorders the same filters. Most recent still excludes the same saved skills.
+    expect(JSON.parse((await capture({ sortBy: "newest", preferences: prefs })).searchParams.get("excludedSkills")!)).toEqual(["React", "SQL"]);
     expect((await capture({ sortBy: "match", preferences: { ...prefs, advancedPreferencesAvailable: false } })).searchParams.get("excludedSkills")).toBeNull();
   });
 });

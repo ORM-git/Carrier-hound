@@ -56,7 +56,23 @@ const scan: string[] = [];
 ["src/lib/admin", "src/app/api/admin", "src/app/admin"].forEach((d) => walk(d, scan));
 scan.push("src/middleware.ts");
 const factorFiles = scan.filter((f) => /\b(aal1|aal2|totp)\b/i.test(fs.readFileSync(f, "utf8")));
-check("only mfa.ts and auth.ts mention an assurance level", factorFiles.every((f) => f === "src/lib/admin/mfa.ts" || f === "src/lib/admin/auth.ts"));
+// The enrolment surface names the factor type and reports the level the token carries; it never decides
+// access, which stays in verifyAdminSession -> secondFactorSatisfied. Listed explicitly so a new file
+// mentioning the factor is a deliberate change to this list rather than a silent one.
+const FACTOR_AWARE = new Set([
+  "src/lib/admin/mfa.ts",
+  "src/lib/admin/auth.ts",
+  "src/app/api/admin/mfa/route.ts",
+  "src/app/api/admin/mfa/recover/route.ts",
+  "src/app/api/admin/__tests__/mfaRoute.test.ts",
+  "src/app/admin/security/page.tsx",
+]);
+check(
+  "only the factor module, the admin gate and the enrolment surface mention an assurance level",
+  factorFiles.every((f) => FACTOR_AWARE.has(f))
+);
+const deciders = scan.filter((f) => /===\s*["']aal2["']/.test(fs.readFileSync(f, "utf8")));
+check("only mfa.ts decides on the assurance level", deciders.every((f) => f === "src/lib/admin/mfa.ts"));
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

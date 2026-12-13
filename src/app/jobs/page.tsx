@@ -85,10 +85,13 @@ import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
+import { COMPANY_CATEGORY_LABELS, normalizeIndustryList } from "@/lib/preferences/advancedFilters";
+import type { CompanyCategoryId } from "@/lib/preferences/advancedFilters";
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
+import { activeFilterGroupCount } from "@/lib/jobs/activeFilterCount";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
@@ -300,7 +303,6 @@ function JobsPageInner() {
     mq.addEventListener?.("change", update);
     return () => mq.removeEventListener?.("change", update);
   }, []);
-  const effectiveViewHiddenJobs = viewHiddenJobs && !isPhone;
 
   // Search & Filter state
   const [search, setSearch] = useState("");
@@ -360,6 +362,7 @@ function JobsPageInner() {
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   // Saved-preference values the user has cleared or replaced on the controls this visit.
   const [dismissedSaved, setDismissedSaved] = useState<SavedControlKey[]>([]);
+  const [sessionFiltersReset, setSessionFiltersReset] = useState(false);
   // A saved value the reader removed has to reach the query as an explicit clear. With the parameter absent
   // the route and the pool fall back to the saved row, so the chip came back on the next request: a dismiss
   // control with extra steps. "all" is the value both already read as "no constraint" (savedValueOverride).
@@ -370,8 +373,6 @@ function JobsPageInner() {
   // dismissed one has to stop being used too.
   const clearedSavedWorkModel = dismissedSaved.includes("workModel") && !selectedWorkModel;
   const queryCountryCode = clearedSavedCountry ? "all" : selectedCountryCode;
-  const queryJobType = clearedSavedJobType ? "all" : selectedJobType;
-  const queryWorkModel = clearedSavedWorkModel ? "all" : selectedWorkModel;
   const preferencesTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [_openDropdown, setOpenDropdown] = useState<string | null>(null);
 
@@ -422,6 +423,12 @@ function JobsPageInner() {
   // LOCK_LOCATION_SALARY_ENABLED defaults off. An unknown read can therefore show a paying user's
   // salary and location to someone whose plan we could not confirm.
   const proFieldsVisible = isPro || !isProDefinitive;
+
+  // Owner's paid feature, 13 Dec: the Hidden Jobs view is Pro-only. Hiding is browser-local (cm_hidden_jobs_<userId>),
+  // so there is no server list to refuse - what has to hold is that a non-Pro reader never sees the hidden view, whether
+  // they opened /jobs?hidden=true directly or the chip set it. proFieldsVisible keeps a Pro reader's view while billing
+  // is still unknown; the effect below closes it the moment billing says Free, and the existing sync then strips the param.
+  const effectiveViewHiddenJobs = viewHiddenJobs && !isPhone && proFieldsVisible;
   const [accessContextReady, setAccessContextReady] = useState(false);
   // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
   // (the resume profile, the preferences) is what the request carries, and it is bounded by FEED_BOOTSTRAP_GATE_MS.
@@ -431,6 +438,13 @@ function JobsPageInner() {
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
   const [resumeState, setResumeState] = useState<ResumeState>("loading");
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
+  // Clear all/presets reset the session, not the account. Keep the empty sentinel when
+  // there is no preference to restore. A direct chip removal still explicitly overrides it.
+  const accountFilterDisplay = savedControlDisplay(preferences);
+  const queryJobType = clearedSavedJobType ? "all" : selectedJobType ||
+    (sessionFiltersReset && !preferences?.employmentTypes?.length ? "all" : "");
+  const queryWorkModel = clearedSavedWorkModel ? "all" : selectedWorkModel ||
+    (sessionFiltersReset && !accountFilterDisplay.workModel && !isRemoteOnlyWorkModel(preferences?.remotePreference || "") ? "all" : "");
   // Suggested Searches (owner, 9 Dec): live, per-user suggestions from /api/jobs/suggested-searches.
   // null = not loaded or unavailable: the sidebar section is then simply not rendered (fail-open,
   // never a stale hardcoded list).
@@ -796,6 +810,7 @@ function JobsPageInner() {
 
       yearsEpoch.current++;
       setSelectedYears(yearsFromUrlParam(params.get("years")));
+      setSessionFiltersReset(false);
       setSearch(qSearch);
       setSelectedCategory(qCategory);
       setRemoteOnly(qRemote && (!qWorkModel || isRemoteOnlyWorkModel(qWorkModel)));
@@ -1077,6 +1092,13 @@ function JobsPageInner() {
   // context lands in. That makes a real downgrade the one transition that must still refetch: the rows on screen
   // are the server's Pro rows, and a Free account must not keep reading them. Only a definitive true -> false
   // does it, so the ordinary unknown -> answer path (either way) never fires a second request.
+  // A definitive Free answer closes the hidden view. The chip is locked for Free as well, so this is the second half
+  // of one rule rather than a separate behaviour: no path leaves a non-Pro reader looking at hidden rows.
+  useEffect(() => {
+    if (!isProDefinitive || isPro) return;
+    setViewHiddenJobs(false);
+  }, [isPro, isProDefinitive]);
+
   const prevDefinitiveProRef = useRef<boolean | null>(null);
   useEffect(() => {
     if (!isProDefinitive) return;
@@ -1088,6 +1110,12 @@ function JobsPageInner() {
   const hasConfirmedResume = Boolean(candidate && candidate.confirmedAt);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
+  // The salary floor is the one filter the feed never loosens by itself (owner, 13 Dec). The reader lifts it, here, and
+  // only this control ever sends belowFloor=1.
+  const [belowFloor, setBelowFloor] = useState(false);
+  const [belowFloorAvailable, setBelowFloorAvailable] = useState(false);
+  // A new floor is a new question: the old answer ("show me below it") no longer applies to it.
+  useEffect(() => { setBelowFloor(false); }, [selectedSalaryMin]);
   const [autoLoadPaused, setAutoLoadPaused] = useState(false);
   // One next-page request at a time; reset (abort + stale) when the list query (filters/tab/search/sort) changes.
   const pageLoaderRef = useRef(createNextPageLoader<GetJobsResult>());
@@ -1238,6 +1266,7 @@ function JobsPageInner() {
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
+      belowFloor,
       // The number carries the currency it was entered in, so the server does not read an INR target as USD.
       salaryCurrency: preferences?.salaryCurrency ?? null,
       sourceType: selectedSourceType,
@@ -1359,6 +1388,7 @@ function JobsPageInner() {
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
+      belowFloor,
       // The number carries the currency it was entered in, so the server does not read an INR target as USD.
       salaryCurrency: preferences?.salaryCurrency ?? null,
       sourceType: selectedSourceType,
@@ -1381,6 +1411,7 @@ function JobsPageInner() {
           setTotalCount(res.totalCount);
           setTotalCountScope(res.totalCountScope ?? "matched");
           setHasNextPage(Boolean(res.hasNextPage));
+          setBelowFloorAvailable(Boolean(res.belowFloorAvailable));
           cursorRef.current = res.nextCursor ?? null;
           tailCursorRef.current = res.tailCursor ?? null;
           if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
@@ -1450,6 +1481,7 @@ function JobsPageInner() {
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
+      belowFloor,
             // The number carries the currency it was entered in, so the server does not read an INR target as USD.
             salaryCurrency: preferences?.salaryCurrency ?? null,
             sourceType: selectedSourceType,
@@ -1580,6 +1612,7 @@ function JobsPageInner() {
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
+      belowFloor,
             // The number carries the currency it was entered in, so the server does not read an INR target as USD.
             salaryCurrency: preferences?.salaryCurrency ?? null,
             sourceType: selectedSourceType,
@@ -2048,6 +2081,8 @@ function JobsPageInner() {
   // country and job type that were narrowing it, and doing so silently was invisible in a single session because
   // the dismissal is state only - a reload brought the saved values straight back.
   const resetSessionFilters = () => {
+    setDismissedSaved([]);
+    setSessionFiltersReset(true);
     setSearch("");
     setSelectedCategory("");
     setSelectedCountryCode("");
@@ -2102,13 +2137,16 @@ function JobsPageInner() {
     }
   };
 
-  // Everything: the session's filters and the saved preferences behind them. This is the action labelled
-  // "Clear saved preferences" in the empty state, and the drawer's Reset All. The comment sits above the
-  // arrow body on purpose: savedPreselectContract asserts that dismissSaved(SAVED_CONTROL_KEYS) is the
-  // first statement, so a comment between the brace and the call reads as a missing dismissal.
+  // Clear all resets the filters the reader set on this screen. It does NOT dismiss their saved priorities: the
+  // drawer's own copy promises "clearing one does not change your saved priorities", and the panel lists them as
+  // applied rows - so a Clear all that also dropped them made the panel contradict its copy until a reload put them
+  // back (audit, 13 Dec). Only the button that says "Clear saved preferences" dismisses them.
   const handleResetFilters = () => {
-    dismissSaved(SAVED_CONTROL_KEYS);
     resetSessionFilters();
+  };
+  const handleClearSavedPriorities = () => {
+    resetSessionFilters();
+    dismissSaved(SAVED_CONTROL_KEYS);
   };
 
   const handleToggleApplied = async (job: LiveJob) => {
@@ -2441,8 +2479,10 @@ function JobsPageInner() {
 
   const handleApplySavedFilter = (preset: SavedFilterPreset) => {
     // A suggested search replaces the filters instead of stacking on them: a stale category, work model, level or
-    // company from the previous state would AND with the preset and return rows that do not fit it.
-    handleResetFilters();
+    // company from the previous state would AND with the preset and return rows that do not fit it. It calls the
+    // session reset directly rather than going through handleResetFilters, which is now only an alias for it: a preset
+    // must not inherit the Clear-all button's meaning if that ever changes again.
+    resetSessionFilters();
     setSearch(preset.search ?? "");
     setSelectedCategory(preset.category ?? "");
     setRemoteOnly(preset.remoteOnly ?? false);
@@ -2467,6 +2507,35 @@ function JobsPageInner() {
       toast.success("Excluded skills cleared. Refreshing your feed.");
     } catch {
       toast.error("Could not clear the excluded skills.");
+    }
+  };
+
+  const appliedPreferredIndustries = user && activeTab === "recommended" && sortBy === "match" &&
+    savedFeedConstraintsEnforced() && serverCapabilities?.industryFilter === true &&
+    preferences?.advancedPreferencesAvailable !== false
+    ? normalizeIndustryList(preferences?.preferredIndustries)
+    : [];
+
+  const handleRemovePreferredIndustry = async (industry: CompanyCategoryId) => {
+    if (!user) return;
+    try {
+      const client = createClient();
+      const { data, error } = await client.from("user_preferences").select("preferred_industries").eq("user_id", user.id).single();
+      if (error) throw error;
+      const current: string[] = data?.preferred_industries ?? [];
+      const next = current.filter((value) => value !== industry);
+      if (next.length !== current.length) {
+        // Compare the saved list so a concurrent edit is not silently overwritten. PostgREST accepts
+        // a PostgreSQL array literal for equality; quote all elements, including any unknown old values.
+        const currentLiteral = `{${current.map((value) => `"${value.replace(/["\\]/g, "\\$&")}"`).join(",")}}`;
+        const result = await client.from("user_preferences")
+          .update({ preferred_industries: next }).eq("user_id", user.id)
+          .eq("preferred_industries", currentLiteral).select("preferred_industries").single();
+        if (result.error) throw result.error;
+      }
+      window.dispatchEvent(new Event("careermonke_preferences_updated"));
+    } catch {
+      toast.error("Could not remove that saved industry. Try again.");
     }
   };
 
@@ -2639,6 +2708,15 @@ function JobsPageInner() {
     sortBy,
   ]);
 
+  // The badge on the All Filters button and the count in the drawer header are one number (audit, 13 Dec: the button
+  // read 1 while the header read 2 for the same state). The drawer seeds its Country control from the saved country,
+  // so its count includes a saved priority the feed is applying; the toolbar counted explicit filters only. Both now
+  // call activeFilterGroupCount with the same values.
+  const badgeFilterValues: JobFilterValues = {
+    ...filterValues,
+    countryCode: filterValues.countryCode || (queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || "")),
+  };
+
   const handleFilterChange = (patch: Partial<JobFilterValues>) => {
     dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
     if (patch.countryCode !== undefined) setSelectedCountryCode(patch.countryCode);
@@ -2760,6 +2838,9 @@ function JobsPageInner() {
           onSearchChange={setSearch}
           searchPlaceholder={isPro ? "Search by title or company" : "Search by title"}
           user={user}
+          // A null user before the session read settles is "not known yet", not a guest: the bar must not paint
+          // "Log in / Get started" over a live session and swap it a second later (audit, 13 Dec).
+          authResolved={sessionResolved}
           isPro={isPro}
           hidePlanPill
           // Mobile feed shows the same tabs (the old External carve-out went away with the tab itself).
@@ -2911,7 +2992,7 @@ function JobsPageInner() {
                   onClearSearch={() => setSearch("")}
                   onChange={handleFilterChange}
                   onClearAll={handleResetFilters}
-                  activeCount={phoneSavedFilters ? savedPreferenceCount : activeFiltersCount}
+                  activeCount={phoneSavedFilters ? savedPreferenceCount : activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   hiddenCount={hiddenJobIds.length}
                   onOpenAllFilters={() => { yearsEpoch.current++; setAllFiltersDrawerOpen(true); }}
                   onOpenMobileFilters={() => (phoneSavedFilters ? setPreferencesOpen(true) : setMobileFiltersOpen(true))}
@@ -2933,7 +3014,7 @@ function JobsPageInner() {
                   filters={filterValues}
                   onApply={handleApplyAllFilters}
                   onResetAll={handleResetFilters}
-                  activeCount={activeFiltersCount}
+                  activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   triggerRef={allFiltersTriggerRef}
                   savedFallback={{ countryCode: queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || "") }}
                   yearsControl={{
@@ -2987,7 +3068,7 @@ function JobsPageInner() {
                   filters={filterValues}
                   onApply={handleApplyAllFilters}
                   onResetAll={handleResetFilters}
-                  activeCount={activeFiltersCount}
+                  activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   hiddenCount={hiddenJobIds.length}
                   hideHiddenJobs={isPhone}
                   triggerRef={filtersTriggerRef}
@@ -3120,7 +3201,7 @@ function JobsPageInner() {
                             type="button"
                             /* Each label does what it says: resetting the session's filters leaves the saved
                                preferences alone, and only "Clear saved preferences" dismisses them too. */
-                            onClick={savedNarrowingActive && !hasActiveFilters ? handleResetFilters : resetSessionFilters}
+                            onClick={savedNarrowingActive && !hasActiveFilters ? handleClearSavedPriorities : resetSessionFilters}
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
                           >
                             <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
@@ -3152,7 +3233,10 @@ function JobsPageInner() {
                         const isSaved = savedJobIds.includes(job.id);
                         const staggerDelay = Math.min(index * 0.03, 0.3);
                         const diagnostics = cardDiagnosticsMap.get(job.id) ?? getJobDiagnostics(job, candidate);
-                        const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
+                        // A wider-than-filters (degraded) answer was ranked with no profile at all, so a row's number is the
+                        // display floor over a zero-relevance score, not a number this list was sorted by. Owner decision, 12
+                        // Dec: a card never prints a number the sort did not use. The feed's own wider-set line explains why.
+                        const matchScore = feedWiderSet ? null : getJobMatchScore(job, candidate, isPro, Boolean(user));
                         const cardZeroSkills = Boolean(diagnostics && diagnostics.matchedSkills && diagnostics.matchedSkills.length === 0);
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
@@ -3192,6 +3276,7 @@ function JobsPageInner() {
                               isSaved={isSaved}
                               matchScore={matchScore}
                               scoreUnavailable={entitlementUnknown}
+                              scoreSuppressed={feedWiderSet}
                               cardZeroSkills={cardZeroSkills}
                               isRecent={isRecent}
                               postedRelative={postedRelative}
@@ -3212,6 +3297,26 @@ function JobsPageInner() {
                         );
                       })}
 
+                      {/* A floor is applied and the page came up short: say so, and offer the one control that lifts it.
+                          Rows it brings back carry the existing "Broader match" pill and the sentence that says the
+                          reader asked for them, so nothing appears below the floor unannounced. */}
+                      {activeTab === "recommended" && belowFloorAvailable && !belowFloor && displayedJobs.length > 0 && (
+                        <div className="pt-4 text-center [overflow-anchor:none]" data-testid="jobs-below-floor">
+                          <p className="text-xs text-[#475569] pb-2">There are no more jobs at or above your salary floor.</p>
+                          <button
+                            type="button"
+                            onClick={() => setBelowFloor(true)}
+                            className="px-6 py-3 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#0F172A] text-xs font-bold transition shadow-none cursor-pointer min-h-[44px]"
+                          >
+                            Show jobs below my floor
+                          </button>
+                        </div>
+                      )}
+                      {activeTab === "recommended" && belowFloor && displayedJobs.length > 0 && (
+                        <p className="pt-4 text-center text-xs text-[#475569]" data-testid="jobs-below-floor-on">
+                          Showing jobs below your salary floor, as you asked.
+                        </p>
+                      )}
                       {/* Load More Pagination: strictly scoped to tabs with active server-side pagination.
                           Scrolling auto-loads via the sentinel; a button appears only for error or paused recovery. */}
                       {showLoadMoreTail && (
@@ -3238,7 +3343,7 @@ function JobsPageInner() {
                       {/* Only claim the end when we know it: with an unknown count a short page is not proof of
                           the end, and "You've reached the end of this list" over a truncated feed is a lie the
                           reader cannot check. */}
-                      {activeTab === "recommended" && !canLoadMore && totalCount !== null && displayedJobs.length > 0 && (isPhone ? !loadingJobs && !isDegraded : page > 1) && (
+                      {activeTab === "recommended" && !belowFloorAvailable && !canLoadMore && totalCount !== null && displayedJobs.length > 0 && (isPhone ? !loadingJobs && !isDegraded : page > 1) && (
                         <p data-testid="jobs-list-end" className="pt-4 text-center text-xs text-[#475569]">
                           {isPhone ? "You've reached the end of this recommended list for your current search and filters." : "You've reached the end of this list."}
                         </p>
@@ -3311,9 +3416,11 @@ function JobsPageInner() {
                         </button>
                       )}
                     </div>
-                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 ? (
-                      <p className="text-xs text-[#475569]">No filters applied. Showing all listings in this tab.</p>
-                    ) : (
+                    {/* Owner, 13 Dec: with nothing applied the panel renders nothing. It used to print
+                        "No filters applied. Showing all listings in this tab.", which is a claim about the reader's
+                        filters - false beside a list narrowed by entitlement (the Pro-only hidden view) and false for
+                        a reader whose only filters are saved ones. Rows when there are filters, silence when there are none. */}
+                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 && appliedPreferredIndustries.length === 0 ? null : (
                       <dl className="space-y-1.5 text-xs">
                         {currentFilterRows.map((row) => (
                           <div key={row.label} className="flex items-start justify-between gap-3">
@@ -3330,6 +3437,19 @@ function JobsPageInner() {
                                   ×
                                 </button>
                               )}
+                            </dd>
+                          </div>
+                        ))}
+                        {appliedPreferredIndustries.map((industry) => (
+                          <div key={industry} className="flex items-start justify-between gap-3">
+                            <dt className="text-[#475569] shrink-0">Industry (saved)</dt>
+                            <dd className="font-semibold text-[#0F172A] text-right truncate">
+                              {COMPANY_CATEGORY_LABELS[industry]}
+                              <button type="button" onClick={() => void handleRemovePreferredIndustry(industry)}
+                                aria-label={`Remove ${COMPANY_CATEGORY_LABELS[industry]} from saved industries`}
+                                className="ml-1.5 text-[#2563EB] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded">
+                                ×
+                              </button>
                             </dd>
                           </div>
                         ))}

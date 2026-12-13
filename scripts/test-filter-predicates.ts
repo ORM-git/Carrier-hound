@@ -142,7 +142,10 @@ async function run() {
 
     // 2d. Job Type predicate
     const hasJobTypeParam = routeCode.includes('searchParams.get("jobType")');
-    const hasJobTypePredicate = routeCode.includes("job_type.ilike.%full%") || routeCode.includes("job_type.eq.full-time") || routeCode.includes("jobTypeOrClause(jobTypeParam)");
+    // The relaxation ladder builds the same query from a filterBar object so one rung can clear one filter, so the
+    // clause now reads filterBar.jobType. Both spellings are the same predicate; the param still reaches it.
+    const hasJobTypePredicate = routeCode.includes("job_type.ilike.%full%") || routeCode.includes("job_type.eq.full-time")
+      || routeCode.includes("jobTypeOrClause(jobTypeParam)") || routeCode.includes("jobTypeOrClause(filterBar.jobType)");
     if (!hasJobTypeParam || !hasJobTypePredicate) {
       failures.push("route.ts: jobType parameter parsing or predicate missing!");
     } else {
@@ -151,7 +154,8 @@ async function run() {
 
     // 2e. Work Model predicate
     const hasWorkModelParam = routeCode.includes('searchParams.get("workModel")');
-    const hasWorkModelPredicate = (routeCode.includes("remote.eq.true") && routeCode.includes("location.ilike.%hybrid%")) || routeCode.includes("workModelOrClause(workModelParam)");
+    const hasWorkModelPredicate = (routeCode.includes("remote.eq.true") && routeCode.includes("location.ilike.%hybrid%"))
+      || routeCode.includes("workModelOrClause(workModelParam)") || routeCode.includes("workModelOrClause(filterBar.workModel)");
     if (!hasWorkModelParam || !hasWorkModelPredicate) {
       failures.push("route.ts: workModel parameter parsing or predicate missing!");
     } else {
@@ -160,7 +164,8 @@ async function run() {
 
     // 2f. Date Posted predicate
     const hasDateParam = routeCode.includes('searchParams.get("datePosted")');
-    const hasDatePredicate = verifyDateGuard(routeCode, "dateParam");
+    // Same indirection: the guard itself is unchanged, only the expression it reads from.
+    const hasDatePredicate = verifyDateGuard(routeCode, "dateParam") || verifyDateGuard(routeCode, "filterBar.date");
     if (!hasDateParam || !hasDatePredicate) {
       failures.push("route.ts: datePosted parameter parsing or gte('posted_at') predicate missing!");
     } else {
@@ -304,7 +309,8 @@ async function run() {
   // 5a. Static ordering check: "3-5" evaluated before "5" in route.ts and service.ts
   if (fs.existsSync(routePath)) {
     const routeCode = fs.readFileSync(routePath, "utf-8");
-    const expBlockMatch = routeCode.match(/if\s*\(experienceParam[\s\S]*?\}\s*\}\s*\n/);
+    // The block reads the filterBar now (the ladder's indirection); the ordering and the exclusions are the same code.
+    const expBlockMatch = routeCode.match(/if\s*\((?:experienceParam|filterBar\.experience)[\s\S]*?\}\s*\}\s*\n/);
     if (expBlockMatch) {
       const block = expBlockMatch[0];
       const idx35 = block.indexOf('exp.includes("3-5")');

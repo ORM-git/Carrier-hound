@@ -140,7 +140,9 @@ describe("FEED_NO_COUNT: rows and hasNextPage are identical with the flag on and
       expect(rows(off).length).toBeGreaterThan(0);
       expect(rows(on)).toEqual(rows(off));
       expect(on.hasNextPage).toEqual(off.hasNextPage);
-      expect(differingKeys(on, off)).toEqual(["totalCount"]);
+      // referenceInstant is a wall clock taken per response, so two requests differ on it wherever the route serves it;
+      // totalCount is the only behavioural difference this test is about.
+      expect(differingKeys(on, off).filter((k) => k !== "referenceInstant")).toEqual(["totalCount"]);
       expect(on.totalCount).toBeNull();
       expect(typeof off.totalCount).toBe("number");
     });

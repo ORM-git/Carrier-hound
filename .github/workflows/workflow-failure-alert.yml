@@ -28,6 +28,7 @@ on:
       - "Plan Regression"
       - "Security & Secret Scanning"
       - "Source Health Monitoring"
+      - "Job description backfill"
       - "Weekly Database Reconciliation Audit"
     types:
       - completed

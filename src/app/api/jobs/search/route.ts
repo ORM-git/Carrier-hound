@@ -1,4 +1,5 @@
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
+import { applyLocationPoolFilter } from "@/lib/jobs/locationFilter";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
@@ -25,20 +26,21 @@ import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
-import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly } from "@/lib/salary/minFilter";
+import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
-import { SEARCH_EDGE_CACHE_FLAG, applyGuestEdgeCache, searchEdgeCacheEnabled } from "@/lib/cache/guestEdgeCacheHeaders";
-import { SEARCH_CACHE_BEFORE_LIMITER_FLAG, searchCacheBeforeLimiterEnabled } from "@/lib/cache/searchCacheBeforeLimiter";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
+import { planRungs, rungLabels, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION, type LadderRung } from "@/lib/jobs/relaxationLadder";
+import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
+import type { Relaxation } from "@/lib/checklist/tierContinuation";
 import { FEED_SESSION_SECRET_ENV, MAX_MEMBERS, orderSurvivors, readFeedPage } from "@/lib/pagination/feedSession";
 import { STABLE_SEARCH_FLAG, SESSION_HEADER, cursorPostedAt, openSearchSession, searchBinding, sessionSecret, type OpenedSearchSession } from "@/lib/pagination/searchSessionWire";
 import { isFlagEnabled } from "@/lib/flags/flags";
-import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
+import { buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { normalizeUserCountries, applyEligibilityFilter, isJobEligible } from "@/lib/jobs/eligibility";
 import {
   detectCompanyCategory,
@@ -48,11 +50,12 @@ import {
 import { isContradictoryLevelExperience, isContradictoryLevelSearch } from "@/lib/jobs/contradictoryFilters";
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
+import { rankByCompany } from "@/lib/jobs/companyOrder";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
-import { sharedSearchCache, signedInRowsCache } from "@/lib/cache/sharedResponseCache";
+import { signedInRowsCache } from "@/lib/cache/sharedResponseCache";
 
 import { createLogger } from "@/lib/observability/logger";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
@@ -100,29 +103,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       process.env.__CAREERMONKE_LEGACY_RATE_LIMIT === "true";
 
     let cfEnv: Record<string, any> | undefined;
-    let waitUntil: ((p: Promise<unknown>) => void) | undefined;
     try {
       const ctx = getRequestContext();
       if (ctx?.env) {
         cfEnv = ctx.env as Record<string, any>;
       }
-      if (ctx?.ctx?.waitUntil) waitUntil = ctx.ctx.waitUntil.bind(ctx.ctx);
     } catch {}
-
-    // Latency: the guest response-cache read (one Redis round trip) starts now and runs in parallel with the
-    // rate-limit check (another round trip) instead of after it. sharedSearchCache never throws (it returns PASS on error).
-    // Stale-while-revalidate is only allowed when a waitUntil exists to run the refresh; a refresh run skips the read.
-    const sharedCachePromise = sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv), { allowStale: Boolean(waitUntil), skipRead: opts.revalidate === true, waitUntil });
-
-    // SEARCH_CACHE_BEFORE_LIMITER_ENABLED (default OFF): a fresh guest cache hit is returned before the rate limit, so it costs no
-    // database call. A miss, a stale entry, a signed-in request or any cache error falls through to the limiter unchanged.
-    if (!isLegacy && !opts.revalidate && searchCacheBeforeLimiterEnabled(getRuntimeEnv(SEARCH_CACHE_BEFORE_LIMITER_FLAG, cfEnv))) {
-      const early = await sharedCachePromise;
-      if (early.hit) {
-        log.info("search_timing", { cache: "hit-before-limiter", totalMs: Date.now() - tStart });
-        return early.hit;
-      }
-    }
 
     // A revalidation run is internal (spawned by a request that already passed the limiter): it is not counted again.
     if (!isLegacy && !opts.revalidate && !loadTestBypass(req)) {
@@ -184,20 +170,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Server-side cap: 50 rows per page, whatever the client asks. A non-numeric value falls back to 25.
     const pageSize = Number.isFinite(rawPageSize) ? Math.min(MAX_API_PAGE_SIZE, Math.max(1, rawPageSize)) : 25;
 
-    // Row 73: guest-only shared response cache, after the rate limit. OFF/signed-in/any error: normal path.
-    const sharedCache = await sharedCachePromise;
     // Owner decision 5 Dec: location and salary withheld from guests and Free (flag OFF = unchanged payloads).
     const lockOn = lockLocationSalaryEnabled(getRuntimeEnv(LOCK_LOCATION_SALARY_FLAG, cfEnv));
-    if (sharedCache.hit) return sharedCache.hit;
-    if (sharedCache.stale && waitUntil) {
-      // Serve the slightly old guest page now and rebuild it in the background (same URL, no Authorization header).
-      waitUntil(
-        getHandler(new Request(req.url, { method: "GET", headers: req.headers }), { revalidate: true })
-          .then(() => undefined, () => undefined)
-      );
-      log.info("search_timing", { cache: "stale", totalMs: Date.now() - tStart });
-      return sharedCache.stale;
-    }
     const tAfterCache = Date.now();
 
     const cleanQuery = isLegacy ? sanitizeSearchQuery(rawQuery) : sanitizeSearchQuery(rawQuery).slice(0, 100);
@@ -247,6 +221,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         isPro = false;
       }
     }
+
+    // Owner, 13 Dec 15:04: "login jaroori he" is enforced on the /jobs page (middleware PROTECTED_ROUTES), not here.
+    // This route stays the guest-capable API it was: a request without a session still gets the masked body the paid-gating
+    // matrix and the privacy identity matrix assert, so that owner policy keeps its coverage. A 401 here would make every
+    // guest branch below unreachable and retire those suites.
 
     const eligibilityQueryParam = searchParams.get("eligibility");
     let isEligibilityActive = userEligibilityPref;
@@ -476,9 +455,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       );
     }
     // Job Function v2: multi-select, resolved slugs, whole-word short hints. Flag OFF: the old single-slug branches below.
-    const jobFunctionExpr = jobFunctionFilterEnabled(getRuntimeEnv(JOB_FUNCTION_FILTER_FLAG, cfEnv)) && category && category !== "all"
-      ? jobFunctionOrExpression(category)
-      : null;
     if (isRequiredYearsRangeActive(requiredYears) && !hasServiceKey) {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -548,6 +524,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
+
+    // The filter-bar values as one object, so the relaxation ladder can hand the SAME builder a set with one filter
+    // cleared without a second query builder existing (owner, 13 Dec). Strict unless a rung is being read.
+    const strictFilterBar = {
+      category, remoteOnly, countryCode: countryCodeParam, location: locationParam, jobType: jobTypeParam,
+      level: levelParam, experience: experienceParam, workModel: workModelParam, date: dateParam, salaryMin: salaryMinParam,
+    };
+    type FilterBar = typeof strictFilterBar;
+    // The salary floor is hard (owner, 13 Dec): it is not a rung, so no widened query drops it. The only way past it is
+    // the reader asking, `belowFloor=1`, and the rows that answer that ask are marked like any other widened row.
+    const salaryFloorActive = Boolean(salaryMinParam && parseInt(salaryMinParam, 10) > 0);
+    const belowFloor = salaryFloorActive && belowFloorRequested(searchParams.get(BELOW_FLOOR_PARAM));
+    if (belowFloor) strictFilterBar.salaryMin = "";
+    let filterBar: FilterBar = strictFilterBar;
 
     // Keyset cursor decoding
     const cursor = decodeCursor(cursorParam);
@@ -619,11 +609,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
       if (yearsBandsExpr) query = query.or(yearsBandsExpr);
 
-      // Category filter matching getLiveJobs logic
-      if (jobFunctionExpr) {
-        query = query.or(jobFunctionExpr);
-      } else if (category && category !== "all") {
-        const c = resolveCategoryParam(sanitizeSearchQuery(category)).key;
+      // Category filter matching getLiveJobs logic. Read from filterBar so a relaxed rung can clear it; the rung's
+      // own resolution is computed here rather than reused from the strict request.
+      const rungCategory = filterBar.category;
+      const rungJobFunctionExpr = jobFunctionFilterEnabled(getRuntimeEnv(JOB_FUNCTION_FILTER_FLAG, cfEnv)) && rungCategory && rungCategory !== "all"
+        ? jobFunctionOrExpression(rungCategory)
+        : null;
+      const rungCategoryResolution = resolveCategoryParam(sanitizeSearchQuery(rungCategory));
+      if (rungJobFunctionExpr) {
+        query = query.or(rungJobFunctionExpr);
+      } else if (rungCategory && rungCategory !== "all") {
+        const c = rungCategoryResolution.key;
         const categorySpec = categoryFilterSpec(c);
         if (categorySpec) {
           // One definition, shared with the catalog that counts this chip (categoryTitleFallback.categoryFilterSpec):
@@ -646,18 +642,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       } else {
         // Resolved category: exact values only. The wildcard on the category column was the accidental match
         // ("Mobile, AL" for the mobile chip, "Production" for product) and the expensive plan.
-        query = categoryResolution.kind === "resolved"
-          ? query.in("category", categoryResolution.values)
+        query = rungCategoryResolution.kind === "resolved"
+          ? query.in("category", rungCategoryResolution.values)
           : query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
     }
 
-    if (remoteOnly) {
+    if (filterBar.remoteOnly) {
       query = query.eq("remote", true);
     }
 
-    if (countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") {
-      const code = sanitizeSearchQuery(countryCodeParam).toUpperCase().trim();
+    if (filterBar.countryCode && filterBar.countryCode.trim() && filterBar.countryCode.toLowerCase() !== "all") {
+      const code = sanitizeSearchQuery(filterBar.countryCode).toUpperCase().trim();
       if (code) {
         // Owner flag CM_COUNTRY_EQUALITY_ONLY (strict "true"): the picked country code plus XX in one
         // country_code list, where XX is the reserved remote-anywhere sentinel written at ingest. A null
@@ -672,24 +668,21 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    if (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") {
-      const loc = sanitizeSearchQuery(locationParam);
-      if (loc.toLowerCase() === "remote") {
-        query = query.or("remote.eq.true,location.ilike.%remote%");
-      } else if (loc) {
-        query = query.ilike("location", "%" + loc + "%");
-      }
+    if (filterBar.location && filterBar.location.trim() && filterBar.location.toLowerCase() !== "all") {
+      // Pool query through the shared resolver: a bare ilike on the typed term kept the other spellings out of the
+      // pool entirely, so "Gurgaon" could not return "Gurugram" rows however the filter below resolved them.
+      query = applyLocationPoolFilter(query, filterBar.location);
     }
 
-    const jobTypeClause = jobTypeOrClause(jobTypeParam);
+    const jobTypeClause = jobTypeOrClause(filterBar.jobType);
     if (jobTypeClause) query = query.or(jobTypeClause);
 
-    if (levelParam && levelParam.trim() && levelParam.toLowerCase() !== "all") {
-      query = applyExperienceLevelQuery(query, levelParam);
+    if (filterBar.level && filterBar.level.trim() && filterBar.level.toLowerCase() !== "all") {
+      query = applyExperienceLevelQuery(query, filterBar.level);
     }
 
-    if (experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience") {
-      const exp = experienceParam.trim().toLowerCase();
+    if (filterBar.experience && filterBar.experience.trim() && filterBar.experience.toLowerCase() !== "all" && filterBar.experience.toLowerCase() !== "all experience") {
+      const exp = filterBar.experience.trim().toLowerCase();
       if (exp.includes("8") || exp.includes("lead") || exp.includes("staff") || exp.includes("principal")) {
         query = query.or("title.ilike.%staff%,title.ilike.%principal%,title.ilike.%lead%");
       } else if (exp.includes("3-5") || exp.includes("3 to 5") || exp.includes("mid")) {
@@ -714,11 +707,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    const workModelClause = workModelOrClause(workModelParam);
+    const workModelClause = workModelOrClause(filterBar.workModel);
     if (workModelClause) query = query.or(workModelClause);
 
     // 24h / 3d / 7d / 30d. A NULL posted_at (unknown source date) never passes an active window.
-    const postedCutoff = datePostedCutoff(dateParam);
+    const postedCutoff = datePostedCutoff(filterBar.date);
     // Statement-timeout retry window (see the ladder below). Only ever set on a retry after a 57014.
 
     if (postedCutoff) query = query.gte("posted_at", postedCutoff);
@@ -750,9 +743,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Salary Min filter (only where salary exists). The threshold is converted to USD-yearly first, because the number
     // the user chose carries their own currency (Preferences target salary) and comparing an INR target as if it were
     // USD let almost every rupee row through. A request without salaryMinCurrency keeps the old behaviour exactly.
-    if (salaryMinParam) {
+    if (filterBar.salaryMin) {
       if (hasServiceKey) {
-        const minVal = parseInt(salaryMinParam, 10);
+        const minVal = parseInt(filterBar.salaryMin, 10);
         if (!isNaN(minVal) && minVal > 0) {
           const minUsdYearly = salaryMinToUsdYearly(minVal, searchParams.get("salaryMinCurrency"));
           query = applySalaryMin(query, minUsdYearly, salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
@@ -1113,11 +1106,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         queryResult = await fetchPageRows("estimated");
       }
 
-      // Statement timeout on the verified-first path (measured ~15s on broad guest filters): retry ONCE in plain date order
-      // (measured 2.4s) and put verified rows first inside the returned window in app code. Timeout-only; a normal search never gets here.
+      // Statement timeout on the verified-first path (measured ~15s on broad guest filters): retry ONCE. The retry
+      // carries the SAME order as the attempt that timed out. It used to re-issue in plain date order and lift
+      // verified rows to the front of that window in app code, which reads a different population: a verified job
+      // older than the newest page led the page on a load that did not time out and was absent from one that did,
+      // so the same URL answered two different first pages depending on the database's mood - and every page after
+      // it walked an order that changed shape underneath the cursor. Timeout-only; a normal search never gets here.
       if (queryResult.error && !isMultiWord && sortByParam === "match" && !excludedSkillKeys.length && !industryActive && isStatementTimeout(queryResult.error)) {
-        log.warn("verified-first query timed out (57014); retrying once in posted_at order");
-        verifiedOrderDropped = true;
+        log.warn("verified-first query timed out (57014); retrying once in the same order");
         queryResult = await fetchPageRows("estimated");
         usedCountMode = "estimated";
       }
@@ -1278,20 +1274,125 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (relatedAppended && !feedNoCount) approximateTotalCount = rows.length;
     }
 
-    if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope });
+    // pageSize travels with the entry: the cache refuses to store a short page (owner, 13 Dec: "list rukna nhi chyiye").
+    if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope, pageSize });
 
+    // ---- Relaxation ladder (owner, 13 Dec) ---------------------------------------------------------------
+    // An addition AFTER the page, never a change to how the page is built: the strict query above ran exactly as it
+    // always did, and only a page that came up short is filled from the rungs. Order and labels come from
+    // src/lib/jobs/relaxationLadder.ts, the same module /api/jobs/recommended reads, so the two routes cannot drift.
+    let ladderAdded = 0;
+    let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = null;
+    // Reader-requested widening past the floor: those rows carry the same provenance a rung's rows carry, so the card
+    // says "Salary" instead of presenting a below-floor job as a strict match.
+    if (belowFloor) {
+      const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), searchParams.get("salaryMinCurrency"));
+      const marked = new Map<string, { tier: number; relaxations: Relaxation[] }>();
+      for (const r of rows as any[]) {
+        if (salaryBelowFloor(r, floorUsdYearly)) marked.set(String(r.id), { tier: 0, relaxations: [SALARY_FLOOR_RELAXATION] });
+      }
+      if (marked.size > 0) tierProvenance = marked;
+    }
+    const ladderOn = ladderEnabled({ TIER_CONTINUATION_ENABLED: getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) });
+    // 0 is the strict query. A cursor written before the ladder existed carries no rung and decodes as 0, so an old
+    // cursor continues the strict page instead of erroring or restarting the list.
+    const startRung = cursor?.rung ?? 0;
+    if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
+      && !industryActive && rows.length < pageSize) {
+      const rungs = planRungs({
+        date: Boolean(dateParam && datePostedCutoff(dateParam)),
+        work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
+        job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
+        seniority: Boolean((levelParam && levelParam.trim().toLowerCase() !== "all")
+          || (experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()))),
+        place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"),
+        category: Boolean(category && category !== "all"),
+        other_countries: Boolean(countryCodeParam && countryCodeParam.trim() && countryCodeParam.trim().toLowerCase() !== "all"),
+      });
+      if (rungs.length > 0) {
+        const baseProvenance = new Map<string, { tier: number; relaxations: Relaxation[] }>(
+          rows.map((r: any) => [String(r.id), { tier: 0, relaxations: [] as Relaxation[] }]),
+        );
+        for (const [id, provenance] of tierProvenance ?? []) baseProvenance.set(id, provenance);
+        tierProvenance = baseProvenance;
+        const have = new Set(rows.map((r: any) => String(r.id)));
+        const cleared: Record<LadderRung, Partial<FilterBar>> = {
+          date: { date: "" }, work_model: { workModel: "", remoteOnly: false },
+          job_type: { jobType: "" }, seniority: { level: "", experience: "" }, place: { location: "" },
+          category: { category: "" }, other_countries: { countryCode: "", location: "" },
+        };
+        const firstRungIndex = Math.max(0, startRung - 1);
+        const ladderDeadline = Date.now() + LADDER_BUDGET_MS;
+        for (let i = firstRungIndex; i < rungs.length && rows.length < pageSize; i++) {
+          if (Date.now() > ladderDeadline) break;
+          const rung = rungs[i];
+          // The rung the cursor came from continues from that anchor; a rung reached mid-page starts at its own top.
+          const rungAnchor = i === firstRungIndex && cursor ? cursor : null;
+          filterBar = { ...strictFilterBar, ...cleared[rung] };
+          try {
+            const need = pageSize - rows.length;
+            const rungQuery: any = buildSearchQuery(null, rungAnchor, 0, need + 1);
+            const rungResult: any = await rungQuery;
+            if (rungResult?.error || !Array.isArray(rungResult?.data)) continue;
+            const fresh = (rungResult.data as any[]).filter((r) => !have.has(String(r.id)));
+            // T7: the country rung holds worldwide/open remote only - never a restricted region or an on-site row.
+            const usable = rung === "other_countries"
+              ? fresh.filter((r) => r.remote === true && (r.remote_scope === "worldwide" || r.remote_eligibility === "worldwide"))
+              : fresh;
+            for (const r of usable.slice(0, need)) {
+              have.add(String(r.id));
+              rows.push(r);
+              tierProvenance.set(String(r.id), { tier: i + 1, relaxations: [RUNG_RELAXATION[rung]] });
+              ladderAdded++;
+            }
+          } finally {
+            filterBar = strictFilterBar;
+          }
+        }
+        if (ladderAdded > 0) {
+          // The next page continues from the last row served, in that row's rung.
+          const lastRow: any = rows[rows.length - 1];
+          if (lastRow) {
+            const lastTier = tierProvenance.get(String(lastRow.id))?.tier ?? 0;
+            nextCursor = encodeCursor(cursorTs(lastRow.posted_at), lastRow.id, { ...(cursorKeyOpts(lastRow) ?? {}), rung: lastTier });
+            hasNextPage = rows.length >= pageSize;
+          }
+        }
+      }
+    }
+
+    // Diversify the ORDER, not the page (companyOrder.ts). A company posting nineteen jobs used to fill nineteen of
+    // the fifty rows here, and the per-page cap that "fixed" it moved its fourth row to the end of the page: the page
+    // stopped being a slice of one ordered set, and once the page was a keyset slice a moved row could fall past the
+    // cursor and never be served at all. The rank is computed over the membership pool this route already reads for
+    // the session, so it costs one in-memory sort and no extra scan; page 1 then fetches its ids by primary key.
     // Session page 1: freeze the membership (page 1's rows as served, then the rest of the same query).
     let sessionOpened: OpenedSearchSession | null = null;
     if (sessionKey && binding && sessionServed === null && page === 1 && !cursorParam && hasNextPage && rows.length === pageSize) {
       try {
-        const memberCols = `id, verified, posted_at, location, remote, remote_scope, remote_eligibility, country_code${hasServiceKey ? ", country" : ""}`;
+        const memberCols = `id, company_id, verified, posted_at, location, remote, remote_scope, remote_eligibility, country_code${hasServiceKey ? ", country" : ""}`;
         const { data: mData, error: mErr } = await buildSearchQuery(null, null, 0, MAX_MEMBERS + 1, memberCols);
         if (!mErr && Array.isArray(mData)) {
           const raw = (mData as any[]).slice(0, MAX_MEMBERS);
           const eligible = isEligibilityFilterActive ? raw.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true })) : raw;
+          const ranked = rankByCompany(eligible as any[]);
+          const page1Ids = ranked.slice(0, pageSize).map((r: any) => String(r.id));
+          const { data: p1Data, error: p1Err } = await buildSearchQuery(null, null, 0, pageSize).in("id", page1Ids);
+          if (!p1Err && Array.isArray(p1Data)) {
+            const byId = new Map((p1Data as any[]).map((r: any) => [String(r.id), r]));
+            const served = page1Ids.map((id) => byId.get(id)).filter(Boolean) as any[];
+            if (served.length === pageSize) {
+              rows = served;
+              // If the client loses the session and resumes from the cursor, that cursor must not re-serve a row page
+              // 1 already showed: it sits below the oldest row served here.
+              const oldest = rows.reduce((a: any, b: any) =>
+                new Date(String(cursorTs(a.posted_at))).getTime() <= new Date(String(cursorTs(b.posted_at))).getTime() ? a : b);
+              nextCursor = encodeCursor(cursorTs(oldest.posted_at), oldest.id, cursorKeyOpts(oldest));
+            }
+          }
           sessionOpened = await openSearchSession({
             page1Ids: rows.map((r: any) => String(r.id)),
-            membershipIds: eligible.map((r: any) => String(r.id)),
+            membershipIds: ranked.map((r: any) => String(r.id)),
             moreBeyondFetch: mData.length > MAX_MEMBERS,
             binding,
             secret: sessionKey,
@@ -1303,11 +1404,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         log.warn("search session not opened; keyset cursor only", { error: sessionErr?.message || String(sessionErr) });
         sessionOpened = null;
       }
+    } else if (page === 1 && !cursorParam && sessionServed === null) {
+      // No session to rank over (the result set fits in one page, or sessions are unavailable): rank the page itself.
+      // Nothing leaves the page, so nothing can become unreachable.
+      rows = rankByCompany(rows as any[]);
     }
-
-    // Cap jobs per company server-side (max 3 per company in visible top-30)
-    // Ensures mass postings are capped even for free users using opaque company_id
-    rows = capJobsPerCompany(rows, 3, 30);
 
     // One structured line per load, only when asked for, so a feed anomaly is pinned from the request itself: the
     // params as received, whether the service key was present (it decides the table), which query shape ran, and the
@@ -1430,6 +1531,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           companyLogoUrl: row.companies?.logo_url || null,
           logoUrl: resolvedLogo,
           logo_url: resolvedLogo,
+          ...(tierProvenance ? { tierProvenance: tierProvenance.get(String(row.id)) } : {}),
         }, lockOn, true);
       }
 
@@ -1469,6 +1571,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
         logo_url: null,
+        ...(tierProvenance ? { tierProvenance: tierProvenance.get(String(row.id)) } : {}),
       }, lockOn, false);
     });
 
@@ -1480,10 +1583,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       countMode: initialCountMode,
       pageSize,
     });
-    return sharedCache.store(NextResponse.json({
+    // Owner, 13 Dec: the rungs that actually put rows on this page, named the same way as on /api/jobs/recommended.
+    const servedRelaxations = Array.from(new Set(
+      (tierProvenance ? formattedJobs.map((j: any) => j.tierProvenance?.relaxations?.[0]) : [])
+        .filter((r: any): r is Relaxation => Boolean(r)),
+    ));
+    return NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
+      ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
       totalCount: approximateTotalCount,
       totalCountScope,
+      // There is room on this page and a floor is still applied: rows below it may be the rest of the feed. The client
+      // offers "show jobs below my floor", and that is the only thing that ever sets belowFloor=1.
+      ...(salaryFloorActive && !belowFloor && rows.length < pageSize ? { belowFloorAvailable: true } : {}),
       // Only present when a statement timeout forced a narrower posted_at window: the client can say so.
       ...(windowDaysApplied !== null ? { windowed: true, windowDays: windowDaysApplied } : {}),
       nextCursor,
@@ -1500,8 +1612,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         ...(diagHeader ? { "X-Jobs-Diag": diagHeader } : {}),
         // Same header the recommended route emits for a windowed page (#1573): one signal for both routes.
         ...(windowDaysApplied !== null ? { "x-cm-windowed": String(windowDaysApplied) } : {}),
+        ...(servedRelaxations.length > 0 ? { "x-cm-relaxed": servedRelaxations.join(",") } : {}),
       },
-    }));
+    });
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);
@@ -1525,6 +1638,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 // would mean four page queries on a persistently slow database, each of which can burn the full 15s statement timeout.
 const TIMEOUT_RETRY_WINDOW_DAYS = [30] as const;
 
+// The ladder's own budget, separate from the page query's: a short page is filled from at most this much extra work,
+// and a slow database stops the widening instead of holding the response. Owner, 13 Dec.
+const LADDER_BUDGET_MS = 2500;
+
 const isStatementTimeout = (e: any) =>
   e?.code === "57014" || String(e?.code) === "57014" || (typeof e?.message === "string" && (e.message.includes("57014") || e.message.toLowerCase().includes("statement timeout")));
 
@@ -1534,8 +1651,5 @@ export async function GET(req: Request) {
   const res = await withRouteSpan("/api/jobs/search", req, () =>
     measureRouteBudget("/api/jobs/search", () => getHandler(req))
   );
-  // SEARCH_EDGE_CACHE_ENABLED (default OFF): the guest-only public Cache-Control for an edge cache rule. See guestEdgeCacheHeaders.ts.
-  let cfEnv: Record<string, any> | undefined;
-  try { cfEnv = getRequestContext()?.env as Record<string, any> | undefined; } catch {}
-  return applyGuestEdgeCache(req, res, searchEdgeCacheEnabled(getRuntimeEnv(SEARCH_EDGE_CACHE_FLAG, cfEnv)));
+  return res;
 }

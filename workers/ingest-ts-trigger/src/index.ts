@@ -178,6 +178,9 @@ export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
   // hours against a six-hour cadence: a fallback that far behind is a second schedule, not a backstop.
   { key: "python-ingest", workflow: "python-ingest.yml", cadenceMinutes: 360, slackMinutes: 60, safety: "writes", realRun: "any-completed" },
   { key: "daily-digest", workflow: "daily-digest-cron.yml", cadenceMinutes: 1440, slackMinutes: 120, safety: "writes", realRun: "any-completed" },
+  // Nightly, and it writes: a missed night leaves that source's posted_at backfill a day behind, which is exactly the
+  // kind of quiet drift the fallback exists for. Its own run now fails when it had dates to fill and filled none.
+  { key: "description-backfill", workflow: "description-backfill.yml", cadenceMinutes: 1440, slackMinutes: 120, safety: "writes", realRun: "any-completed" },
   { key: "source-health", workflow: "source-health-cron.yml", cadenceMinutes: 1440, slackMinutes: 120, safety: "read", realRun: "any-completed" },
   { key: "dunning-dispatch", workflow: "dunning-dispatch-cron.yml", cadenceMinutes: 1440, slackMinutes: 180, safety: "money", realRun: "any-completed" },
   { key: "retention-purge", workflow: "retention-cron.yml", cadenceMinutes: 10080, slackMinutes: 720, safety: "deletes", realRun: "any-completed" },

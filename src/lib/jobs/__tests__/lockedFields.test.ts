@@ -39,7 +39,11 @@ describe("route wiring pins", () => {
     expect(n.match(/withLockedFields\(/g)!.length).toBe(3);
     expect(n).toContain("lockLocationSalaryEnabled(process.env[LOCK_LOCATION_SALARY_FLAG])");
   });
-  it("guest shared cache key carries the lock state", () => {
-    expect(readFileSync("src/lib/cache/sharedResponseCache.ts", "utf8")).toContain("+lock");
+  it("no cache can store a locked body: the fields the lock rewrites are per-user", () => {
+    // The guest response cache (whose key carried "+lock") is retired, so the rule moves to the surviving cache:
+    // it stores raw pre-format rows and refuses any entry holding a field the lock rewrites, which is why a
+    // masked body can never be served to a paid reader.
+    const cache = readFileSync("src/lib/cache/sharedResponseCache.ts", "utf8");
+    for (const field of ["salary_display", "salary_original", "matchScore"]) expect(cache).toContain(`"${field}"`);
   });
 });

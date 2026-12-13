@@ -31,6 +31,14 @@ export interface JobCardContentProps {
   matchScore: number | null;
   /** Entitlement could not be resolved, so no score exists for this row. Says so instead of offering to earn one. */
   scoreUnavailable?: boolean;
+  /**
+   * The row came from the server's degraded (wider-than-filters) pool, which is ranked with no profile at all, so its
+   * number is the display floor over a zero-relevance score rather than a score this list was sorted by. Owner decision,
+   * 12 Dec - a card never prints a number the sort did not use - so this card prints nothing: no badge, no "score
+   * unavailable" tile and no add-a-resume prompt, since a resume would not change this pool. The feed's own "wider than
+   * your filters" line carries the explanation.
+   */
+  scoreSuppressed?: boolean;
   cardZeroSkills: boolean;
   isRecent: boolean;
   postedRelative: string | null;
@@ -82,7 +90,7 @@ function SalaryIcon({ salary, className }: { salary: string | null | undefined; 
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, scoreUnavailable = false, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, scoreUnavailable = false, scoreSuppressed = false, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
@@ -373,7 +381,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     </div>
                                   </div>
                                 </div>
-                              ) : scoreUnavailable ? (
+                              ) : scoreSuppressed ? null : scoreUnavailable ? (
                                 <div
                                   data-testid="card-score-unavailable"
                                   className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] border border-slate-800 text-center p-3 self-stretch my-0.5 mr-0.5 min-h-[196px] flex flex-col items-center justify-center text-white"
@@ -448,7 +456,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     >
                                       <CircularMatchRing score={matchScore} size={56} strokeWidth={2.4} light />
                                     </div>
-                                  ) : scoreUnavailable ? (
+                                  ) : scoreSuppressed ? null : scoreUnavailable ? (
                                     <span
                                       data-testid="mobile-card-score-unavailable"
                                       className="h-[30px] px-2.5 rounded-full border border-slate-300 bg-slate-100 flex items-center justify-center text-[11px] font-bold text-slate-500"

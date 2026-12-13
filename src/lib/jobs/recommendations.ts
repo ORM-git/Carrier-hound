@@ -373,9 +373,19 @@ function isRelevantPrepared(job: JobScoringCandidate, profile: PreparedRelevance
 }
 
 /**
+ * A term as a literal inside the prefilter's alternation regex. `safe()` above already strips the characters that
+ * would restructure the PostgREST clause (% _ ( ) , " ' ` ; \\ $ *); this escapes the ones the regex engine reads
+ * as operators (. + ? [ ] { } ^ | and the backslash itself), so `c++`, `node.js` and `ci/cd` match themselves.
+ */
+function escapeRegexLiteral(term: string): string {
+  return term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
  * SQL pre-filter for the candidate pool: a superset of the jobs the relevance gate can pass, so the
  * pool is "latest N relevant jobs" instead of "latest N jobs". Null when the gate is open (no signals).
- * Terms are plain words safe for PostgREST ilike (no %_(),"'`;\\$* characters).
+ * Terms are plain words safe for PostgREST (no %_(),"'`;\\$* characters), emitted as one escaped
+ * `title.imatch` alternation rather than one `title.ilike` arm per term.
  */
 export function buildRelevancePrefilter(answers?: OnboardingAnswers | null): { orClause: string; terms: string[]; categories: string[] } | null {
   // Owner P0 (6 Dec): cap the SQL superset at the top 3 saved roles; the in-JS relevance gate still
@@ -398,7 +408,21 @@ export function buildRelevancePrefilter(answers?: OnboardingAnswers | null): { o
     .map(([c]) => c)
     .concat(Array.from(profile.fields).filter((f) => !UNTRUSTED_JOB_CATEGORIES.has(f)));
   const uniqueCategories = Array.from(new Set(categories));
-  const parts = termList.map((t) => `title.ilike.%${t}%`);
+  // One alternation, not one arm per term. Measured on production 13 Dec over 684,661 active rows with the
+  // route's own select list and order (posted_at DESC NULLS LAST, id DESC, LIMIT 1000): the 53 leading-wildcard
+  // arms a single "Backend Engineer" role produces cost 10,098 ms on the saved-country arm, because every
+  // candidate row evaluates all 53 predicates and the country filter makes the walk 15x longer (32,708 rows
+  // removed to collect 1,000 matches). The same predicate as one `imatch` alternation costs 211 ms, 48x, and
+  // returns the identical 1,000 ids in the identical order: EXCEPT both ways returned 0 rows on three profiles,
+  // one of them carrying regex metacharacters in its skills.
+  //
+  // `imatch` is PostgREST's `~*`, so this stays case-insensitive exactly as ILIKE was; a plain `match` would
+  // silently halve the feed. Terms are regex-escaped: `c++` unescaped is an invalid pattern ("quantifier operand
+  // invalid"), and escaped it matches the same 539 rows ILIKE '%c++%' matches, without admitting a "C Developer"
+  // row. The value is double-quoted inside or(): unquoted, PostgREST parses the parentheses itself and answers
+  // 400 "invalid regular expression: parentheses () not balanced".
+  const parts: string[] = [];
+  if (termList.length > 0) parts.push(`title.imatch."(${termList.map(escapeRegexLiteral).join("|")})"`);
   if (uniqueCategories.length > 0) parts.push(`category.in.(${uniqueCategories.join(",")})`);
   return { orClause: parts.join(","), terms: termList, categories: uniqueCategories };
 }

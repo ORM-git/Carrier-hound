@@ -113,6 +113,8 @@ export interface LiveJob {
   matchScore?: number | null;
   /** Preference-based parts of matchScore as % of each part's maximum (server, non-paid inputs for Free). Detail responses only. */
   matchBreakdown?: MatchBreakdown | null;
+  /** Server deliberately withheld a rejected score; do not synthesize a fit fallback. */
+  matchScoreSuppressed?: boolean;
   /** Server-stamped revision of this job's score inputs (scoreInputRevision); a feed score is reused only on a match. */
   scoreRevision?: string | null;
   /** Set only with NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED: the older card revision this row's score replaced. Not rendered. */
@@ -176,6 +178,8 @@ export interface GetJobsOptions {
   countryCode?: string;
   experience?: string;
   salaryMin?: number | string | null;
+  /** The reader asked to see jobs below their salary floor. Only a reader's own control ever sets this. */
+  belowFloor?: boolean;
   /** Currency the salary minimum is expressed in (the user's Preferences target currency), so it is not read as USD. */
   salaryCurrency?: string | null;
   sourceType?: string | null;
@@ -237,6 +241,8 @@ export interface GetJobsResult {
   /** Set with error "forbidden": which existing surface the rejection belongs on. */
   forbiddenSurface?: ForbiddenSurface;
   appliedEligibility?: { countries: string[]; filteredOut: number } | null;
+  /** A floor is applied and this page came up short: the page offers "show jobs below my floor". */
+  belowFloorAvailable?: boolean;
   /** The server's own entitlement answer for this request (recommended feed). Used while the client's
    *  billing read is still unknown, so the page never has to gate the feed on it. */
   isPro?: boolean;
@@ -631,12 +637,25 @@ const CLIENT_MATCH_POOL = 1000;
 const FEED_READ_WINDOW = 200;
 
 /**
- * Cards the feed may serve past the matched pool before it stops for real. At the default page size of 25
- * that is 8 pages. The tail is the visible corpus newest-first, not matches, so it is bounded: deep enough
- * that a resume matching a handful of jobs never hits a wall, shallow enough that the feed does not turn
- * into an unfiltered browser of every active job.
+ * How far one session may walk past the composed pool, in cards. This is not the reader's end: the tail ends
+ * when the corpus does - an empty window, or nothing left below the cursor. This is the ceiling that stops one
+ * session draining the corpus.
+ *
+ * Owner, 12 Dec: "han thk he but mereko unlimited jobs chyiye" - the feed must not stop while rows are left.
+ * The 200 that stood here stopped it 8 pages past the pool at the default page size, which is a wall a reader
+ * reaches. 20,000 cards is 400 tail requests at the maximum page size of 50: nobody scrolling with intent gets
+ * there, and one scraper session is capped at 20,000 rows rather than a whole category (engineering in India
+ * alone is 86,215 active rows today). Cost per request does not grow with depth - the tail is a keyset read of
+ * at most one page - so this constant buys abuse protection, not latency.
+ *
+ * It does NOT land on its own, and the reason is the opposite of what the number suggests. The tail is the corpus
+ * newest-first, not the reader's matches, so a large bound over a tail that does not apply the same admission rules as
+ * the pool would keep a list full by serving rows the reader's filters exclude. That is padding, which is the failure
+ * this whole line of work exists to remove. Before this bound is raised anywhere, the tail read must go through the
+ * same admission the pool does - skill exclusion and the eligibility filter, one helper, so a refill cannot re-serve a
+ * row the pool dropped. If the tail read cannot reach that helper, the helper moves; the constant does not.
  */
-export const CONTINUATION_CARD_BUDGET = 200;
+export const TAIL_SESSION_CARD_BOUND = 20000;
 
 /** Where the feed tail stopped: the (posted_at, id) of the last tail card served. */
 export interface FeedTailCursor {
@@ -724,18 +743,23 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   // browse level overrides it (no intersection). Unknown job titles follow the existing level predicate.
   const effectiveLevelRaw = resolveEffectiveLevel(level, preferences?.experienceLevel, { enforced: savedFeedConstraintsEnforced(), personalized: isMatchSort });
   const effectiveLevel = Array.isArray(effectiveLevelRaw) ? effectiveLevelRaw.join(",") : effectiveLevelRaw;
-  // Saved required-years range: same owner gate and personalized-feed scope; storage must exist.
-  const savedYears = savedFeedConstraintsEnforced() && isMatchSort && preferences?.advancedPreferencesAvailable !== false
+  // Saved inputs the search route applies too. They used to be gated on the match sort, so switching the sort to
+  // Most recent silently dropped the reader's excluded skills, industries, required years and exclusions (audit,
+  // 13 Dec: the newest request carried only jobType, country_code and sortBy). A sort reorders the same question;
+  // it does not get to ask a smaller one.
+  const savedInputsApply = savedFeedConstraintsEnforced() && preferences?.advancedPreferencesAvailable !== false;
+  // Saved required-years range: same owner gate and saved-input scope; storage must exist.
+  const savedYears = savedInputsApply
     ? normalizeRequiredYearsRange({ min: preferences?.requiredYearsMin, max: preferences?.requiredYearsMax })
     : normalizeRequiredYearsRange(null);
   // An explicit drawer choice overrides the saved range (inherit keeps it, any clears it) and rides the same owner gate.
   const requiredYears = savedFeedConstraintsEnforced() ? resolveRequiredYears(explicitYears, savedYears) : savedYears;
   // Saved excluded skills: same gate and scope (Free and Pro alike); decided by the server before paging.
-  const excludedSkills = savedFeedConstraintsEnforced() && isMatchSort && preferences?.advancedPreferencesAvailable !== false
+  const excludedSkills = savedInputsApply
     ? normalizeSkillList(preferences?.excludedSkills)
     : [];
   // Saved industries (real companies.category ids): same gate and scope as excluded skills.
-  const industryGate = savedFeedConstraintsEnforced() && isMatchSort && preferences?.advancedPreferencesAvailable !== false;
+  const industryGate = savedInputsApply;
   const industriesInclude = industryGate ? normalizeIndustryList(preferences?.preferredIndustries) : [];
   const industriesExclude = industryGate ? normalizeIndustryList(preferences?.excludedIndustries) : [];
   const industriesActive = industriesInclude.length > 0 || industriesExclude.length > 0;
@@ -790,8 +814,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // is the same lie as one that still filters. If they removed it, it stops being used.
         if (preferences?.remotePreference && !isExplicitClear(workModel)) recParams.set("remotePreference", preferences.remotePreference);
         if (preferences?.locations?.length) recParams.set("locations", preferences.locations.join(","));
-        // jobType === "all" is the reader clearing a saved Job type chip: the saved list must not ride along.
-        if (preferences?.employmentTypes?.length && !isExplicitClear(jobType)) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
+        // One job-type value per request. jobType === "all" is the reader clearing a saved Job type chip: the
+        // saved list must not ride along. An explicit choice ("internship" on the bar) must not ride along either:
+        // the route reads employmentTypes BEFORE jobType (recommended/route.ts), so sending both answered the
+        // saved full-time value and silently discarded the choice the reader had just made (audit, 13 Dec).
+        const explicitJobType = Boolean(jobType) && !isExplicitClear(jobType);
+        if (preferences?.employmentTypes?.length && !explicitJobType && !isExplicitClear(jobType)) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
         const prefMinSalary = preferences?.minSalary ?? (preferences as any)?.min_salary ?? salaryMin;
         if (prefMinSalary) recParams.set("minSalary", String(prefMinSalary));
         const prefCountry = (preferences as any)?.country ?? (preferences as any)?.countryCode ?? countryCode;
@@ -815,6 +843,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         appendPreferenceExclusionParams(recParams, prefExclusions);
         if (experience && experience !== "all" && experience.toLowerCase() !== "all experience") recParams.set("experience", experience);
         if (salaryMin) recParams.set("salaryMin", String(salaryMin));
+        if (salaryMin && options.belowFloor) recParams.set("belowFloor", "1");
         if (sourceType && sourceType !== "all") recParams.set("sourceType", sourceType);
         if (company && company.trim() && company.toLowerCase() !== "all") recParams.set("company", company.trim());
         if (search && search.trim()) recParams.set("search", search.trim());
@@ -923,7 +952,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             result: {
               jobs: rows,
               totalCount: count,
-              nextCursor: null,
+              // The server's anchor, passed through rather than dropped: this hard-coded null is why a degraded page
+              // could not be continued even when the route had handed back a cursor.
+              nextCursor: typeof json.nextCursor === "string" && json.nextCursor ? json.nextCursor : null,
               // With no total, a full page is the only honest evidence that more may follow.
               hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
               isDegraded: degradedShort,
@@ -935,6 +966,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               // The server's entitlement answer for this request, so the page never has to gate the feed on
               // the client's own billing read.
               ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
+              ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
             },
           };
         };
@@ -982,6 +1014,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       appendPreferenceExclusionParams(params, prefExclusions);
       if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
       if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
+      if (salaryMin && options.belowFloor) params.set("belowFloor", "1");
       if (salaryMin) {
         params.set("salaryMin", String(salaryMin));
         if (salaryCurrency && String(salaryCurrency).trim()) {
@@ -1104,6 +1137,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // Same rule on the search parse path: rows in hand are the answer, and the block is for zero rows.
           isDegraded: Boolean(json.degraded) && (json.jobs || []).length === 0,
           appliedEligibility: json.appliedEligibility || null,
+          ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
           ...(json.degraded ? { error: "degraded" } : {}),
         };
       } else if (res.ok) {
@@ -1452,10 +1486,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const composedPool = capJobsPerCompany([...cappedPool, ...continuation], 3, 30);
         const matchedSlice = composedPool.slice(from, to + 1);
         const need = Math.max(0, pageSize - matchedSlice.length);
-        // The budget bounds the cards served past the composed pool, so the pool's own length is exactly what
-        // it was before the tail existed: a longer corpus extends the feed, it does not shorten the pool.
+        // The session bound caps the cards served past the composed pool, so the pool's own length is exactly
+        // what it was before the tail existed: a longer corpus extends the feed, it does not shorten the pool.
         const tailServed = Math.max(0, from - composedPool.length);
-        const tailRemaining = Math.max(0, CONTINUATION_CARD_BUDGET - tailServed);
+        const tailRemaining = Math.max(0, TAIL_SESSION_CARD_BOUND - tailServed);
         const prevTail = parseFeedTailCursor(tailCursor);
         let tailRows: any[] = [];
         let tailExhausted = false;
@@ -1545,10 +1579,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // Never report no next page while the budget is unspent and the corpus still returned rows below the
         // anchor: a window of duplicates that ran into the attempt cap is not the end of the corpus.
         // Exhaustion is not the same as finished: a page that read past what it could show still has rows
-        // waiting below its cursor. Only a spent budget, an empty window or the end of the corpus ends the list.
+        // waiting below its cursor. Only a spent session bound, an empty window or the end of the corpus ends it.
         const tailHasMore = tailUnserved > 0 || (!tailExhausted && lastBatchRows > 0);
         const corpusHasMore = need > 0 && tailRows.length === 0 && !tailExhausted && lastBatchRows > 0;
-        moreAfterMatches = composedHasMore || (tailServedAfter < CONTINUATION_CARD_BUDGET && tailHasMore) || corpusHasMore;
+        moreAfterMatches = composedHasMore || (tailServedAfter < TAIL_SESSION_CARD_BOUND && tailHasMore) || corpusHasMore;
       }
     } else if (isMatchSort && (!candidate || relevanceTerms.length === 0)) {
       if (hasOnboardingAnswers(preferences)) {
@@ -1782,7 +1816,8 @@ export async function unlockProJobDetails(
               jobs.forEach((job) => {
                 const u = unlockedMap.get(job.id);
                 if (u) {
-                  job.matchScore = typeof u.matchScore === "number" ? u.matchScore : rankedScores?.get(job.id) ?? null;
+                  job.matchScoreSuppressed = u.matchScoreSuppressed === true;
+                  job.matchScore = job.matchScoreSuppressed ? null : typeof u.matchScore === "number" ? u.matchScore : rankedScores?.get(job.id) ?? null;
                   if (u.scoreRevision) job.scoreRevision = u.scoreRevision;
                   if (u.company) job.company = stripHtmlAndExecutableMarkup(u.company);
                   if (u.companyProfile) job.companyProfile = mapCompanyProfilePayload(u.companyProfile, job.companyId);
@@ -1869,6 +1904,7 @@ export function keepSameJobLogoIdentity(detail: LiveJob, listing: LiveJob | null
   if (!listing || listing.id !== detail.id || detail.proUnlockError) return detail;
   return {
     ...detail,
+    tierProvenance: detail.tierProvenance ?? listing.tierProvenance,
     logoUrl: detail.logoUrl || listing.logoUrl || null,
     logo_url: detail.logo_url || detail.logoUrl || listing.logo_url || listing.logoUrl || null,
     companyLogoUrl: detail.companyLogoUrl || listing.companyLogoUrl || null,
@@ -1988,6 +2024,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
                 company_id: job.company_id || job.companyId || job.companyProfile?.companyId || null,
                 companyProfile: mapCompanyProfilePayload(job.companyProfile, job.company_id),
                 matchScore: typeof job.matchScore === "number" ? job.matchScore : null,
+                matchScoreSuppressed: job.matchScoreSuppressed === true,
                 matchBreakdown: job.matchBreakdown && typeof job.matchBreakdown === "object" ? job.matchBreakdown : null,
                 scoreRevision: job.scoreRevision ?? null,
               },

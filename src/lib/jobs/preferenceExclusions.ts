@@ -36,7 +36,20 @@ export const MANAGER_TITLE_ILIKE = [
   "%general manager%",
 ];
 
-/** Clear individual-contributor signals. */
+/**
+ * Clear individual-contributor signals.
+ *
+ * The first seventeen were engineering-shaped, and that was the whole list: measured on the active corpus 13 Dec 2026,
+ * the titles that classified as `unclear` were dominated by go-to-market, retail, healthcare and service roles - account
+ * executive 1,230, customer service representative 743, sales development representative 714, business development
+ * representative 694, enterprise account executive 660, sales representative 457, executive assistant 392, plus the
+ * frontline long tail (personal trainer 5,518, deli clerk 1,100, in-store shopper 766, barista, cook, caregiver,
+ * physical therapist, medical assistant). Every one of those is an individual contributor, so leaving them `unclear` made
+ * "Manager" and "Individual contributor" return the same rows on any pool with sales or service jobs in it.
+ *
+ * Families below come from that sample, not from a guess at what a job title might be. A title carrying both signals is
+ * manager-led (see classifyTitleTrack), so "%executive%" does not pull "Chief Executive Officer" out of manager.
+ */
 export const IC_TITLE_ILIKE = [
   "%engineer%",
   "%developer%",
@@ -55,6 +68,37 @@ export const IC_TITLE_ILIKE = [
   "%tester%",
   "%qa %",
   "%associate%",
+  // Go-to-market
+  "%representative%",
+  "%executive%",
+  "%sales%",
+  "%recruiter%",
+  "%marketer%",
+  "%marketing%",
+  // Service, retail and healthcare
+  "%assistant%",
+  "%therapist%",
+  "%practitioner%",
+  "%nurse%",
+  "%clerk%",
+  "%stocker%",
+  "%crew%",
+  "%team member%",
+  "%barista%",
+  "%cook%",
+  "%baker%",
+  "%server%",
+  "%shopper%",
+  "%trainer%",
+  "%caregiver%",
+  "%driver%",
+  "%dispatcher%",
+  "%worker%",
+  "%social worker%",
+  // General
+  "%operations%",
+  "%support%",
+  "%entry level%",
 ];
 
 const ilikeAny = (value: string, patterns: string[]): boolean => {
