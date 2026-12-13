@@ -2344,13 +2344,20 @@ function JobsPageInner() {
     // Fetch full job record with description if missing, short, or has unlock error
     if (job.lean || !job.description || job.description.length < 50 || job.proUnlockError) {
       try {
-        const fullJob = await getLiveJobById(job.id, isPro);
-        if (fullJob && jobSelectionGateRef.current!.isCurrent(selectionToken)) {
+        const result = await readLiveJobById(job.id, isPro);
+        if (!jobSelectionGateRef.current!.isCurrent(selectionToken)) return;
+        if (result.status === "found") {
+          const fullJob = result.job;
           if (typeof job.matchScore === "number" && fullJob.scoreRevision && fullJob.scoreRevision === job.scoreRevision) {
             fullJob.matchScore = job.matchScore;
           }
           setSelectedJob(keepSameJobLogoIdentity({ ...fullJob, lean: false, experienceBuckets: undefined }, job));
+        } else if (result.status === "masked") {
+          // Withheld, not absent: keep the row the reader tapped and let the locked banner the detail already owns
+          // explain why the description is not here. A lean row with no explanation reads as a broken page.
+          setSelectedJob((current) => (current?.id === job.id ? { ...current, proUnlockError: current.proUnlockError ?? {} } : current));
         }
+        // missing: the row stays as the list had it; only a definitive answer may change what the reader sees.
       } catch {}
     }
   };
