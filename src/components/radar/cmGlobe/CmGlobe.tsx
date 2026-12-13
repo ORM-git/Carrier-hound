@@ -1,21 +1,26 @@
 "use client";
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 
 import "./design.css";
 import { CM_GLOBE_MARKUP } from "./markup";
+import { useCmGlobe } from "./runtime";
 
 /**
  * Career Monke Job Globe - his design, ported.
  *
  * The markup is the prototype's own body, verbatim (./markup.ts), and the stylesheet is the
  * prototype's own CSS with every selector anchored to .cm-globe-root (./design.css). Nothing here
- * restyles the design. The runtime that paints the globe and drives the drawer lives in
- * ./runtime.ts and receives real data only: city counts from /api/radar, city jobs from
- * /api/radar/jobs, and per-city weekly counts derived from posted_at.
+ * restyles the design.
  *
- * Mounted only when NEXT_PUBLIC_CM_GLOBE_DESIGN === "true"; the existing globe stays live until
- * this one is verified.
+ * The scene lives in ./runtime.ts as one hook with one effect: it owns the map asset, the renderer,
+ * the frame loop and every listener it adds, and its cleanup cancels the frames, removes the
+ * listeners and disposes every geometry, material and texture. This component owns the markup and the
+ * fallback, and passes the failure message up so a device without WebGL says so instead of showing a
+ * blank sky.
+ *
+ * Mounted only when NEXT_PUBLIC_CM_GLOBE_DESIGN === "true"; the existing globe stays live until this
+ * one is verified.
  */
 export default function CmGlobe() {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -28,32 +33,11 @@ export default function CmGlobe() {
   useLayoutEffect(() => {
     const host = markupRef.current;
     if (!host || host.childElementCount > 0) return;
-    // Parsed, not assigned as markup: the sink audit forbids string-built DOM, and the only reason this
-    // is safe is that CM_GLOBE_MARKUP is a static module constant with nothing interpolated into it. No
-    // scraped string ever reaches this parse; every data-driven string in the port is built as a node.
     const doc = new DOMParser().parseFromString(CM_GLOBE_MARKUP, "text/html");
     host.replaceChildren(...Array.from(doc.body.childNodes, (n) => document.importNode(n, true)));
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    let teardown: (() => void) | undefined;
-
-    (async () => {
-      try {
-        const mod = await import("./runtime");
-        if (cancelled || !rootRef.current) return;
-        teardown = await mod.mountCmGlobe(rootRef.current);
-      } catch (err: any) {
-        if (!cancelled) setFailed(err?.message || "The globe could not start.");
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      teardown?.();
-    };
-  }, []);
+  useCmGlobe(rootRef, setFailed);
 
   return (
     <div className="cm-globe-root h-[calc(100vh-56px)] min-h-[540px]" ref={rootRef}>
