@@ -143960,5 +143960,89 @@
     "type": "keka",
     "target": "zypp",
     "enabled": true
+  },
+  {
+    "id": "htmllist-strideahead-io",
+    "name": "Stride Ahead",
+    "type": "htmllist",
+    "target": "strideahead.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-produktiv-ai",
+    "name": "produktiv.ai",
+    "type": "htmllist",
+    "target": "produktiv.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-edureka-co",
+    "name": "Edureka",
+    "type": "htmllist",
+    "target": "edureka.co/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-metafashion-in",
+    "name": "Meta Fashion",
+    "type": "htmllist",
+    "target": "metafashion.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-kredent-com",
+    "name": "Kredent",
+    "type": "htmllist",
+    "target": "kredent.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-kimbal-io",
+    "name": "Kimbal Technologies",
+    "type": "htmllist",
+    "target": "kimbal.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-tsallaaerospace-com",
+    "name": "Tsalla Aerospace",
+    "type": "htmllist",
+    "target": "tsallaaerospace.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zango-ai",
+    "name": "Zango AI",
+    "type": "htmllist",
+    "target": "zango.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-cloutflow-com",
+    "name": "Cloutflow",
+    "type": "htmllist",
+    "target": "cloutflow.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-scobserver-in",
+    "name": "Supreme Court Observer",
+    "type": "htmllist",
+    "target": "scobserver.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-bulbul-tv",
+    "name": "Bulbulshop",
+    "type": "htmllist",
+    "target": "bulbul.tv/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-twyn-org",
+    "name": "Twyn",
+    "type": "htmllist",
+    "target": "twyn.org/careers",
+    "enabled": true
   }
 ]
