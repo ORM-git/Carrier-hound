@@ -104,6 +104,36 @@ describe("GET /api/jobs/categories", () => {
     expect(body.categories.find((c: any) => c.id === "other").count).toBe(2);
   });
 
+  it("counts a chip by the set its click returns, not by the value stored in the row", async () => {
+    // "security" resolves to "cyber-security" in the taxonomy, and the feed's cyber-security filter selects both
+    // values. Counting the stored value alone is what made a chip say Healthcare 1 while the page returned 25 rows.
+    state.rpcRows = counts([["security", 4], ["cyber-security", 6], ["data", 3]]);
+    const { body } = await call();
+    expect(body.categories.find((c: any) => c.id === "cyber-security").count).toBe(10);
+    expect(body.categories.find((c: any) => c.id === "security").count).toBe(10);
+    // The chip's id and label still come from the value the data writes; only the number changed. Both values get
+    // the taxonomy's one name, so today the drawer can show that name twice - that duplicate is older than this
+    // count and is reported, not silently collapsed here, because collapsing it would rename the settled chips.
+    expect(body.categories.find((c: any) => c.id === "security").label).toBe("Cyber Security & InfoSec");
+    expect(body.categories.find((c: any) => c.id === "data").count).toBe(3);
+  });
+
+  it("the scan path answers the same numbers as the function path for the same rows", async () => {
+    const rows = [
+      ...Array.from({ length: 4 }, () => ({ category: "security" })),
+      ...Array.from({ length: 6 }, () => ({ category: "cyber-security" })),
+      ...Array.from({ length: 3 }, () => ({ category: "data" })),
+    ];
+    state.rows = rows;
+    state.rpcRows = counts([["security", 4], ["cyber-security", 6], ["data", 3]]);
+    const fromFunction = (await call()).body.categories;
+    state.rpcError = { code: "PGRST202", message: "Could not find the function public.job_category_counts" };
+    const fromScan = (await call()).body.categories;
+    expect(fromScan).toEqual(fromFunction);
+    // Not a tautology: the scan counts rows through the spec, so it has to land on the resolved chip's number.
+    expect(fromScan.find((c: any) => c.id === "cyber-security").count).toBe(10);
+  });
+
   it("offers no category at all when the count cannot be read, rather than a stale hand-kept list", async () => {
     state.rpcError = { message: "boom" };
     const { body } = await call();
