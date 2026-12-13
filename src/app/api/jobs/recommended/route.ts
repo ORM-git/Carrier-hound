@@ -1086,6 +1086,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const readStrictPool = () => {
       if (!strictPoolArms) {
         const soloStart = Date.now();
+        // A read cut off by the strict budget never reaches the .then, so before this a timed-out pool left no trace
+        // of which arm was running (measured 14 Dec: seven cut-offs at strict;dur=2754ms and no arm entry at all,
+        // which is why the natural cost of the signed-in pool could not be attributed).
+        serverTiming.push(`soloArmStart;dur=${soloStart - strictStart}`);
         return Promise.resolve(buildPoolQuery(answers, dbPaging, false, undefined, strictFilters, false, undefined, undefined, poolIntent))
           .then((res: any) => {
             serverTiming.push(`soloArm;dur=${Date.now() - soloStart}`);
@@ -1094,6 +1098,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       }
       const readArm = (arm: "country" | "remote") => {
         const armStart = Date.now();
+        serverTiming.push(`${arm}ArmStart;dur=${armStart - strictStart}`);
         return Promise.resolve(buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, arm, poolIntent))
           .then((res: any) => {
             // One entry per arm: a serial second call shows as two entries instead of hiding inside one total.
