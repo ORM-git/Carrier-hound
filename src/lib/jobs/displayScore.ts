@@ -65,6 +65,11 @@ export async function loadDisplayScoreAnswers(
       country: countries.names[0] || null, countryCode: countries.codes[0] || null,
       resumeProfile: isOnboardingStep2EnabledServer(env) ? await loadResumeProfileForRanking(db, userId) : null,
     };
+    // The reader's own stack, from the resume profile. Without it the depth factor could only ever see five of its six
+    // signals on this path, so a complete reader was permanently capped below the feed's top (depth 0.925, best display
+    // 97.47 while the ranked page reaches 99). The reader has these skills; this path simply was not loading them.
+    const resumeSkills = normalizeSkillList((answers.resumeProfile as any)?.skills);
+    if (resumeSkills.length) answers.skills = resumeSkills;
     const preferredSkills = preloaded ? preferredSkillsFromRow(p, env) : await loadPreferredSkills(db, userId, env);
     if (preferredSkills.length) answers.preferredSkills = preferredSkills;
     return hasOnboardingAnswers(answers) || hasResumeSignals(answers.resumeProfile) ? answers : null;

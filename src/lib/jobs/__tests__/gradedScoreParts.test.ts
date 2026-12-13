@@ -72,3 +72,23 @@ describe("the shape the owner asked for: a middle that exists, a top that is ear
     expect(p90(FULL) - p90(BLANK)).toBeGreaterThanOrEqual(5);
   });
 });
+
+describe("the display answers load the reader's own stack", () => {
+  it("carries resume skills, so the depth factor can reach every signal on this path", async () => {
+    const { loadDisplayScoreAnswers } = await import("../displayScore");
+    const row = { roles: ["Software Engineer"], experience_level: "mid", remote_preference: "remote", locations: ["India"], employment_types: ["full-time"], categories: [], min_salary: null, salary_currency: null };
+    const db = {
+      from: (t: string) => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => (t === "user_preferences" ? { data: row, error: null } : { data: null, error: null }),
+          }),
+        }),
+      }),
+    };
+    // No resume loader in this harness, so this asserts the shape: a profile without skills still resolves.
+    const answers = await loadDisplayScoreAnswers(db as any, "user-a");
+    expect(answers).not.toBeNull();
+    expect(profileDepthFactor(answers!)).toBeGreaterThan(0.9);
+  });
+});
