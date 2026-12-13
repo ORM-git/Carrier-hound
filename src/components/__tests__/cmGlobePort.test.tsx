@@ -78,6 +78,10 @@ const CITIES = [
   { id: "sf-bay", name: "San Francisco", countryCode: "US", region: "americas", coordinates: [-122.4194, 37.7749], totalCount: 31740, verifiedCount: 20000, topCompanies: [] },
   { id: "nyc", name: "New York", countryCode: "US", region: "americas", coordinates: [-74.006, 40.7128], totalCount: 24957, verifiedCount: 18000, topCompanies: [] },
   { id: "london", name: "London", countryCode: "GB", region: "europe", coordinates: [-0.1278, 51.5074], totalCount: 17942, verifiedCount: 12000, topCompanies: [] },
+  // Not in the design's original 23. The port used to drop these and understated the board by
+  // 56,239 roles, so the fixture carries two of them now.
+  { id: "washington-dc", name: "Washington DC", countryCode: "US", region: "americas", coordinates: [-77.0369, 38.9072], totalCount: 8412, verifiedCount: 6000, topCompanies: [] },
+  { id: "pune", name: "Pune", countryCode: "IN", region: "apac", coordinates: [73.8567, 18.5204], totalCount: 3907, verifiedCount: 3000, topCompanies: [] },
 ];
 
 /**
@@ -282,6 +286,16 @@ describe("the ported globe builds and draws real cities", () => {
       expect(bucket, `${CITIES[i].name} would send city=${sent} and get 400`).not.toBeNull();
       expect(bucket!.name).toBe(CITIES[i].name);
     }
+  }, 30000);
+
+  it("draws every city the board returns, not only the design's original list", async () => {
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { container } = render(<CmGlobe />);
+    await waitFor(() => expect(container.querySelectorAll(".pin").length).toBe(CITIES.length), { timeout: 4000 });
+    // Washington DC and Pune were both returned by /api/radar and both silently dropped before.
+    const names = Array.from(container.querySelectorAll(".pin")).map((p) => p.getAttribute("aria-label") || "");
+    expect(names.some((n) => n.startsWith("Washington DC"))).toBe(true);
+    expect(names.some((n) => n.startsWith("Pune"))).toBe(true);
   }, 30000);
 
   it("does not draw a city the registry cannot open", async () => {
