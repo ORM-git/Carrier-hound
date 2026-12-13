@@ -61,6 +61,7 @@ import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
+import { dropZeroScoringRows } from "@/lib/jobs/pageAdmission";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -1255,11 +1256,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // from the served page here. The page comes up short on purpose and hasNextPage stays true, so the reader's next
     // page fills the gap instead of the gap being padded with rows that do not match.
     const dbPageRowsServed: any[] = dbPaging
-      ? dbPageRows.filter((row) => {
-          if (!baseDisplayAnswers) return true;
-          const r = sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt);
-          return r === null || r > 0;
-        })
+      ? dropZeroScoringRows(dbPageRows, displayAnswersFor, isPro, scoredAt)
       : [];
     const dbRowsDropped = dbPageRows.length - dbPageRowsServed.length;
     const dbHasNext = dbPaging ? (rawJobs || []).length > pageSize || dbRowsDropped > 0 : false;
