@@ -7,7 +7,7 @@ export type CategoryOption = { id: string; label: string; count: number };
 type CatalogState = {
   options: CategoryOption[];
   loading: boolean;
-  /** The count could not be read: the surface offers no category rather than a hand-kept list that may not match. */
+  /** The count could not be read and there is nothing to show: the surface says so rather than offering a list that may lie. */
   degraded: boolean;
   /** The count was a truncated scan, so it is a floor rather than a total. */
   approximate: boolean;
@@ -22,6 +22,11 @@ type CatalogState = {
  *
  * The fetch is keyed on the reader's filters, because the list must describe the set the feed would return: a
  * category with nothing behind the current filters would be a dead end.
+ *
+ * Owner, 13 Dec: no error state on the signed-in path. One failed read of this list used to empty a role picker the
+ * reader was already using, and it stayed empty until they changed a filter - an empty-but-broken answer to a
+ * question the surface had already answered. Now a failed read is retried once, and a read that still fails keeps
+ * the list that is already on screen; `degraded` is only ever true when there is nothing to show at all.
  */
 export function useCategoryCatalog(filters: { countryCode?: string | null; jobType?: string | null } = {}): CatalogState {
   const countryCode = (filters.countryCode || "").trim();
@@ -41,21 +46,42 @@ export function useCategoryCatalog(filters: { countryCode?: string | null; jobTy
 
     let cancelled = false;
     setState((prev) => ({ ...prev, loading: true }));
-    fetch(`/api/jobs/categories${key ? `?${key}` : ""}`, { headers: { accept: "application/json" } })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(String(res.status)))))
+
+    const url = `/api/jobs/categories${key ? `?${key}` : ""}`;
+    const read = () =>
+      fetch(url, { headers: { accept: "application/json" } }).then((res) =>
+        res.ok ? res.json() : Promise.reject(new Error(String(res.status)))
+      );
+
+    read()
+      // One retry: the failure this covers is a blip (a dropped socket, a gateway answer, an edge cold start), and a
+      // single one used to empty the picker for the whole session.
+      .catch(() => read())
       .then((body: { categories?: CategoryOption[]; degraded?: boolean; approximate?: boolean }) => {
         if (cancelled) return;
-        setState({
-          options: Array.isArray(body.categories) ? body.categories : [],
-          loading: false,
-          degraded: Boolean(body.degraded),
-          approximate: Boolean(body.approximate),
+        const answered = Array.isArray(body.categories) ? body.categories : [];
+        // A degraded answer carries no counts at all, so it is not an answer about which categories exist: keep the
+        // list already on screen instead of replacing it with nothing. A healthy empty answer is still taken as-is -
+        // under these filters there is no category, and offering a stale one would be a dead end.
+        setState((prev) => {
+          const keepPrevious = Boolean(body.degraded) && prev.options.length > 0;
+          return {
+            options: keepPrevious ? prev.options : answered,
+            loading: false,
+            degraded: Boolean(body.degraded) && !keepPrevious,
+            approximate: keepPrevious ? prev.approximate : Boolean(body.approximate),
+          };
         });
       })
       .catch(() => {
         if (cancelled) return;
-        // A failed fetch is the same state as an unreadable count: offer nothing rather than a list that may lie.
-        setState({ options: [], loading: false, degraded: true, approximate: false });
+        // Nothing to show is the only case that reads as unavailable; a list already on screen stays usable.
+        setState((prev) => ({
+          options: prev.options,
+          loading: false,
+          degraded: prev.options.length === 0,
+          approximate: prev.approximate,
+        }));
       });
     return () => {
       cancelled = true;

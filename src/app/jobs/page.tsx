@@ -41,6 +41,7 @@ import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
 import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
 import JobCardContent from "@/components/jobs/JobCardContent";
+import FeedRowBoundary from "@/components/jobs/FeedRowBoundary";
 import { welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
 import { phCapture } from "@/lib/analytics/posthog";
 
@@ -3120,8 +3121,10 @@ function JobsPageInner() {
                         const formattedJobType = formatJobType(job.type);
 
                         return (
+                          /* One card's crash stays in that card: without this a single bad value in a row reaches the
+                             route's error boundary and replaces the whole feed with "Unable to load jobs". */
+                          <FeedRowBoundary key={job.id} jobId={job.id}>
                           <motion.article
-                            key={job.id}
                             data-testid="job-card"
                             data-job-id={job.id}
                             data-tour={index === 0 ? "tour-job-details" : undefined}
@@ -3166,6 +3169,7 @@ function JobsPageInner() {
                               handleLockedAction={handleLockedAction}
                             />
                           </motion.article>
+                          </FeedRowBoundary>
                         );
                       })}
 
