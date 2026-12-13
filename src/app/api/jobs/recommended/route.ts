@@ -944,21 +944,25 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
         )
       : null;
+    // The level arm is built WITHOUT the exception term - the exception has its own arm below. OR'd into the level
+    // clause the term costs that clause its index plan (measured on jobs, 13 Dec: 5,689 ms for the OR against
+    // 3,423 ms for level alone and 48 ms for the exception alone; merged, 1,445 ms for the same 1,000 rows in the
+    // same order). Passing the terms as `[]` is how the arm says "no exception"; every other part of the intent -
+    // the saved countries and the relevance clause - still travels.
+    const levelOnlyIntent: PoolIntent = { ...poolIntent, roleExceptions: [] };
     const readStrictPool = () => {
       const baseRead: Promise<any> = !strictPoolArms
-        ? Promise.resolve(buildPoolQuery(answers, dbPaging, false, undefined, strictFilters, false, undefined, undefined, poolIntent))
+        ? Promise.resolve(buildPoolQuery(answers, dbPaging, false, undefined, strictFilters, false, undefined, undefined, levelOnlyIntent))
         : (() => {
             const readArm = (arm: "country" | "remote") =>
-              Promise.resolve(buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, arm, poolIntent));
+              Promise.resolve(buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, arm, levelOnlyIntent));
             return Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
               const error = countryRes?.error || remoteRes?.error;
               if (error) return { data: null, error };
               return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], RECOMMENDED_POOL_SIZE), error: null };
             });
           })();
-      // The saved-role exception reads as its own arm instead of being OR'd into the level clause. OR'd, the term
-      // takes the level clause's index plan away: measured on jobs, 13 Dec - 5,689 ms for the OR against 1,445 ms
-      // for the two arms, the same 1,000 rows, same order. The paged read keeps the OR; its range is one page.
+      // The saved-role exception reads as its own arm. The paged read keeps the OR; its range is one page.
       if (dbPaging || poolIntent.roleExceptions.length === 0) return baseRead;
       const exceptionRead = Promise.resolve(
         buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, undefined, poolIntent, true)

@@ -645,6 +645,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         // The strict pool's reads hung and never ran, so the first jobs read that reached the table is the
         // fallback's. (A page-filling continuation read follows it, and it legitimately skips the relevance term.)
         expect(jobsReads).toBeGreaterThan(STRICT_READS);
+        // Exactly two jobs reads reached the table: the fallback's, then the page-filling continuation (which
+        // legitimately skips the relevance term). A future extra strict read would settle first and satisfy the
+        // assertions below while the fallback was broken, so the count is part of the guard: it fails loudly on a
+        // change to the pool's shape rather than passing quietly.
+        expect(state.reads.filter((r) => r.table.startsWith("jobs")).length).toBe(2);
         const fallback = state.reads[0];
         const clauses = fallback?.clauses ?? [];
         expect(clauses.length).toBeGreaterThan(0);
