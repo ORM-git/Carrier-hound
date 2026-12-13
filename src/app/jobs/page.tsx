@@ -363,6 +363,7 @@ function JobsPageInner() {
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   // Saved-preference values the user has cleared or replaced on the controls this visit.
   const [dismissedSaved, setDismissedSaved] = useState<SavedControlKey[]>([]);
+  const [sessionFiltersReset, setSessionFiltersReset] = useState(false);
   // A saved value the reader removed has to reach the query as an explicit clear. With the parameter absent
   // the route and the pool fall back to the saved row, so the chip came back on the next request: a dismiss
   // control with extra steps. "all" is the value both already read as "no constraint" (savedValueOverride).
@@ -373,8 +374,6 @@ function JobsPageInner() {
   // dismissed one has to stop being used too.
   const clearedSavedWorkModel = dismissedSaved.includes("workModel") && !selectedWorkModel;
   const queryCountryCode = clearedSavedCountry ? "all" : selectedCountryCode;
-  const queryJobType = clearedSavedJobType ? "all" : selectedJobType;
-  const queryWorkModel = clearedSavedWorkModel ? "all" : selectedWorkModel;
   const preferencesTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [_openDropdown, setOpenDropdown] = useState<string | null>(null);
 
@@ -434,6 +433,13 @@ function JobsPageInner() {
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
   const [resumeState, setResumeState] = useState<ResumeState>("loading");
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
+  // Clear all/presets reset the session, not the account. Keep the empty sentinel when
+  // there is no preference to restore. A direct chip removal still explicitly overrides it.
+  const accountFilterDisplay = savedControlDisplay(preferences);
+  const queryJobType = clearedSavedJobType ? "all" : selectedJobType ||
+    (sessionFiltersReset && !preferences?.employmentTypes?.length ? "all" : "");
+  const queryWorkModel = clearedSavedWorkModel ? "all" : selectedWorkModel ||
+    (sessionFiltersReset && !accountFilterDisplay.workModel && !isRemoteOnlyWorkModel(preferences?.remotePreference || "") ? "all" : "");
   // Suggested Searches (owner, 9 Dec): live, per-user suggestions from /api/jobs/suggested-searches.
   // null = not loaded or unavailable: the sidebar section is then simply not rendered (fail-open,
   // never a stale hardcoded list).
@@ -799,6 +805,7 @@ function JobsPageInner() {
 
       yearsEpoch.current++;
       setSelectedYears(yearsFromUrlParam(params.get("years")));
+      setSessionFiltersReset(false);
       setSearch(qSearch);
       setSelectedCategory(qCategory);
       setRemoteOnly(qRemote && (!qWorkModel || isRemoteOnlyWorkModel(qWorkModel)));
@@ -2062,6 +2069,8 @@ function JobsPageInner() {
   // country and job type that were narrowing it, and doing so silently was invisible in a single session because
   // the dismissal is state only - a reload brought the saved values straight back.
   const resetSessionFilters = () => {
+    setDismissedSaved([]);
+    setSessionFiltersReset(true);
     setSearch("");
     setSelectedCategory("");
     setSelectedCountryCode("");
@@ -2116,13 +2125,16 @@ function JobsPageInner() {
     }
   };
 
-  // Everything: the session's filters and the saved preferences behind them. This is the action labelled
-  // "Clear saved preferences" in the empty state, and the drawer's Reset All. The comment sits above the
-  // arrow body on purpose: savedPreselectContract asserts that dismissSaved(SAVED_CONTROL_KEYS) is the
-  // first statement, so a comment between the brace and the call reads as a missing dismissal.
+  // Clear all resets the filters the reader set on this screen. It does NOT dismiss their saved priorities: the
+  // drawer's own copy promises "clearing one does not change your saved priorities", and the panel lists them as
+  // applied rows - so a Clear all that also dropped them made the panel contradict its copy until a reload put them
+  // back (audit, 13 Dec). Only the button that says "Clear saved preferences" dismisses them.
   const handleResetFilters = () => {
-    dismissSaved(SAVED_CONTROL_KEYS);
     resetSessionFilters();
+  };
+  const handleClearSavedPriorities = () => {
+    resetSessionFilters();
+    dismissSaved(SAVED_CONTROL_KEYS);
   };
 
   const handleToggleApplied = async (job: LiveJob) => {
@@ -2455,8 +2467,10 @@ function JobsPageInner() {
 
   const handleApplySavedFilter = (preset: SavedFilterPreset) => {
     // A suggested search replaces the filters instead of stacking on them: a stale category, work model, level or
-    // company from the previous state would AND with the preset and return rows that do not fit it.
-    handleResetFilters();
+    // company from the previous state would AND with the preset and return rows that do not fit it. It calls the
+    // session reset directly rather than going through handleResetFilters, which is now only an alias for it: a preset
+    // must not inherit the Clear-all button's meaning if that ever changes again.
+    resetSessionFilters();
     setSearch(preset.search ?? "");
     setSelectedCategory(preset.category ?? "");
     setRemoteOnly(preset.remoteOnly ?? false);
@@ -3175,7 +3189,7 @@ function JobsPageInner() {
                             type="button"
                             /* Each label does what it says: resetting the session's filters leaves the saved
                                preferences alone, and only "Clear saved preferences" dismisses them too. */
-                            onClick={savedNarrowingActive && !hasActiveFilters ? handleResetFilters : resetSessionFilters}
+                            onClick={savedNarrowingActive && !hasActiveFilters ? handleClearSavedPriorities : resetSessionFilters}
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
                           >
                             <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
