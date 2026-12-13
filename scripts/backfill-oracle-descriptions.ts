@@ -223,9 +223,11 @@ async function main() {
   const startedAt = Date.now();
   let requests = 0;
   let written = 0;
+  /** Requisitions whose detail answered and carried no body: empty at the source, not a failed request. */
+  let emptyAtSource = 0;
   let blocked: string | null = null;
   const pending: Array<{ row: OracleRow; description: string }> = [];
-  const perBoard: Array<{ board: string; empty: number; fetched: number; written: number }> = [];
+  const perBoard: Array<{ board: string; empty: number; fetched: number; written: number; blank: number }> = [];
 
   for (const { source, host, site } of boards) {
     if (blocked || requests >= MAX_REQUESTS || (Date.now() - startedAt) / 60000 >= MAX_MINUTES) break;
@@ -238,7 +240,7 @@ async function main() {
       continue;
     }
     if (rows.length === 0) continue;
-    const stat = { board: source.name, empty: rows.length, fetched: 0, written: 0 };
+    const stat = { board: source.name, empty: rows.length, fetched: 0, written: 0, blank: 0 };
     perBoard.push(stat);
     if (isDryRun) {
       // Nothing is requested in a dry run: say what this board would cost and move on.
@@ -268,6 +270,11 @@ async function main() {
           .join('\n\n');
         const desc = cleanAndTruncateDescription(body, 4000);
         if (desc) pending.push({ row, description: desc });
+        else {
+          // The request succeeded and the source has no body for this requisition. Counted, not retried.
+          emptyAtSource++;
+          stat.blank++;
+        }
       } catch (err) {
         const msg = String((err as Error)?.message || err);
         if (/\b(429|403|503)\b/.test(msg)) blocked = msg;
@@ -280,7 +287,10 @@ async function main() {
     if (supabase) {
       for (const p of pending.splice(0)) if (await writeOne(supabase, p.row, p.description)) { written++; stat.written++; }
     }
-    console.log(`   ${source.name}: ${stat.empty} rows with no body, ${stat.fetched} fetched, ${stat.written} written`);
+    console.log(
+      `   ${source.name}: ${stat.empty} rows with no body, ${stat.fetched} fetched, ${stat.written} written, ` +
+        `${stat.blank} came back with no body at the source`
+    );
   }
 
   if (isDryRun) {
@@ -288,10 +298,14 @@ async function main() {
     console.log(`\nDRY RUN (pass=${PASS}): ${total} rows across ${perBoard.length} boards would be fetched, one request each.`);
     console.log(`Estimated wall time at the 1 req/s oraclecloud.com floor: ~${(total * REQUEST_INTERVAL_MS / 3600000).toFixed(1)} hours.`);
     console.log(`Nothing was requested and nothing was written.`);
+    console.log(`"No body at the source" cannot be counted without fetching; the apply run reports it.`);
     return;
   }
 
-  console.log(`\nRequests this run: ${requests} (cap ${MAX_REQUESTS}); bodies written: ${written}.`);
+  console.log(
+    `\nRequests this run: ${requests} (cap ${MAX_REQUESTS}); bodies written: ${written}; ` +
+      `${emptyAtSource} requisitions came back with no body at the source.`
+  );
   if (blocked) {
     console.error(`STOPPED on ${blocked}. Nothing further was requested; re-run to continue where this left off.`);
     process.exit(3);

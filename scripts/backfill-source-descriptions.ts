@@ -244,6 +244,8 @@ async function main() {
       posted_at_fillable: number;
       posted_at_differs: number;
       posted_at_written: number;
+      /** Postings whose fetch succeeded and carried no body: empty at the source, not a failure. */
+      empty_at_source: number;
     }
   > = {};
 
@@ -259,6 +261,7 @@ async function main() {
       posted_at_fillable: 0,
       posted_at_differs: 0,
       posted_at_written: 0,
+      empty_at_source: 0,
     });
     console.log(`\n=== ${type}: ${boards.length} boards${LIST_MODE.has(type) ? ' (list mode: 1 request per board)' : ' (detail mode: 1 request per posting)'}`);
 
@@ -318,6 +321,10 @@ async function main() {
         continue;
       }
       stats.fetched += jobs.length;
+      // A posting whose fetch succeeded and carried no body is empty at the source, not a failed fetch.
+      // Rippling measured ~43% of these on expo; if the share is high across the second-fetch sources,
+      // the request count understates what the backfill costs per row it actually fills.
+      stats.empty_at_source += jobs.filter((j) => hasNoBodyAtAll(j.description)).length;
 
       const updates: Array<{ id: string; title: string; description: string; hasDescriptionRow: boolean }> = [];
       for (const job of jobs) {
@@ -366,7 +373,8 @@ async function main() {
     console.log(
       `--- ${type}: ${stats.boards} boards visited, ${stats.fetched} postings fetched, ` +
         `${stats.candidates} rows with no body found, ${stats.attempted} had a body to write, ` +
-        `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still missing` +
+        `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still missing, ` +
+        `${stats.empty_at_source} came back with no body at the source` +
         (POSTED_AT_FILL.has(type)
           ? `, ${stats.posted_at_fillable} rows had no posting date, ${stats.posted_at_written} ` +
             `${isDryRun ? 'would be filled' : 'filled'}, ${stats.posted_at_differs} differ and were left alone`
@@ -393,6 +401,10 @@ async function main() {
     process.exit(3);
   }
   console.log('\nDone.', JSON.stringify(summary));
+  if (isDryRun) {
+    // A dry run fetches nothing, so it cannot know how many postings come back empty at the source.
+    console.log('Dry run: nothing was fetched. "No body at the source" is measured on the apply run.');
+  }
 }
 
 main().catch((err) => {
