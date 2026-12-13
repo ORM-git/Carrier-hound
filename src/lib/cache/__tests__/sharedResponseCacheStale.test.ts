@@ -10,8 +10,9 @@ const at = (sec: number) => sec * 1000;
 
 describe("readEntry", () => {
   it("fresh inside MAX_AGE_SECONDS, stale until STALE_MAX_AGE_SECONDS, then gone", () => {
-    expect(readEntry(stored(), want, at(MAX_AGE_SECONDS - 1))).toEqual({ body: BODY, fresh: true });
-    expect(readEntry(stored(), want, at(MAX_AGE_SECONDS + 1))).toEqual({ body: BODY, fresh: false });
+    // An entry written before headers were stored carries none: the body is served, nothing is invented.
+    expect(readEntry(stored(), want, at(MAX_AGE_SECONDS - 1))).toEqual({ body: BODY, fresh: true, headers: {}, originRequestId: null });
+    expect(readEntry(stored(), want, at(MAX_AGE_SECONDS + 1))).toEqual({ body: BODY, fresh: false, headers: {}, originRequestId: null });
     expect(readEntry(stored(), want, at(STALE_MAX_AGE_SECONDS + 1))).toBeNull();
   });
   it("readValue keeps its old rule: nothing past MAX_AGE_SECONDS", () => {
