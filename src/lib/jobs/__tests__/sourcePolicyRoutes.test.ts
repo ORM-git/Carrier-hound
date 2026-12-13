@@ -134,8 +134,9 @@ describe("/api/jobs/recommended", () => {
     // Three reads, and the third is intended: the page asked for 10, the filtered set held 3, so the ladder's terminal
     // continuation runs one more pool query past the last composed row (owner, 13 Dec: the list must not end). It is
     // not a rung - no filter was set, so planRungs is empty - and it returns nothing here, which is why the ids above
-    // are unchanged. Candidates + terminal continuation + Pro hydration.
-    expect(reads.map((q) => q.table)).toEqual(["jobs", "jobs", "jobs"]);
+    // are unchanged. Candidates + terminal continuation + Pro hydration + the page-local required-years read that
+    // gives the card its experience chip (owner, 13 Dec: the chip is a fact, not a placeholder).
+    expect(reads.map((q) => q.table)).toEqual(["jobs", "jobs", "jobs", "jobs"]);
     expect(reads.every((q) => q.ors.includes(VISIBLE_SOURCE_FILTER))).toBe(true);
   });
 }

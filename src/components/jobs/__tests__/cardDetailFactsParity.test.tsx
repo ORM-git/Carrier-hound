@@ -153,15 +153,15 @@ describe("card and detail print the same facts", () => {
     expect([...card].sort()).toEqual([...detail].sort());
   });
 
-  it("a job that states no years prints 0+ years on both, never a blank cell", () => {
+  it("a job that states no years prints Not stated on both, never a blank cell", () => {
     const noYears = { ...base, title: "Product Designer", description: "Design our mobile app." } as LiveJob;
     renderDetail(noYears);
     const detail = detailFacts();
     cleanup();
     renderCard(noYears);
     const card = cardFacts();
-    expect(detail).toContain("0+ years");
-    expect(card).toContain("0+ years");
+    expect(detail).toContain("Not stated");
+    expect(card).toContain("Not stated");
     expect([...card].sort()).toEqual([...detail].sort());
   });
 });

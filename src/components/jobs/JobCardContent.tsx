@@ -244,7 +244,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     <span className="truncate">{facts.level}</span>
                                   </div>
 
-                                  {/* Row 2, Col 2: Experience. "0+ years" when the row states no requirement (owner, 13 Dec). */}
+                                  {/* Row 2, Col 2: Experience. "Not stated" when the row states no requirement (owner, 13 Dec, revised). */}
                                   <div className="col-start-2 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5" data-testid="card-experience">
                                     <Clock className="w-4 h-4 text-[#475569] shrink-0" />
                                     <span className="truncate">{facts.experience}</span>
@@ -491,7 +491,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                               {/* Card facts as a 3-column x 2-row grid: the same six facts as the detail
                                   (owner, 12 Dec: "isme 6 he to card me bhi 6 dikhna chyiye"). Chips ~24px high, 12px
                                   text. Owner, 13 Dec: salary in row 1 column 3, work model takes the cell salary left in
-                                  row 2; experience always draws, "0+ years" when the job states no requirement. */}
+                                  row 2; experience always draws, "Not stated" when the job states no requirement. */}
                               <div className="grid grid-cols-3 grid-rows-2 gap-1 pt-1" data-testid="mobile-card-facts">
                                 {showLocation && <span className="col-start-1 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   {canSeeLocation ? (

@@ -50,9 +50,22 @@ describe("experience fact (one derivation, both surfaces)", () => {
 });
 
 describe("the fact the surfaces print (owner, 13 Dec)", () => {
-  it("says 0+ years when the row states no requirement", () => {
+  // Owner, 13 Dec (revised the same night, after the live count): the chip still draws, but an absent requirement is
+  // not written as a number. "Senior / 0+ years" read as a contradiction, and the honest blank matches location's
+  // "Unlisted" and salary's "Not disclosed".
+  it("says Not stated, never 0+ years, when the row states no requirement", () => {
     expect(jobFacts({ title: "Product Designer", description: "Design our mobile app." }).experience).toBe(UNKNOWN_EXPERIENCE);
-    expect(jobFacts({ title: "Product Designer" }).experience).toBe("0+ years");
+    expect(jobFacts({ title: "Product Designer" }).experience).toBe("Not stated");
+  });
+
+  // The other half: a row that does state a requirement prints it, and the level beside it stays its own fact.
+  it("prints the requirement a row states, whatever its level says", () => {
+    const senior = jobFacts({ title: "Senior Backend Engineer", min_experience_years: 5, max_experience_years: 8 });
+    expect(senior.experience).toBe("5-8 yrs");
+    expect(senior.level).toBe("Senior");
+    const staff = jobFacts({ title: "Staff Platform Engineer", description: "You bring 9+ years of experience." });
+    expect(staff.experience).toBe("9+ yrs");
+    expect(staff.level).toBe("Staff");
   });
 
   it("still prints what the row does state", () => {

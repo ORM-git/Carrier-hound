@@ -18,11 +18,13 @@ import { isDuplicateWorkModelLocation, workModelDetailLabel } from "./workModel"
 export const UNKNOWN_LOCATION = "Unlisted";
 export const UNKNOWN_SALARY = "Not disclosed";
 /**
- * Owner, 13 Dec: "Jiska experience nahi he, 0+ experience likh dena". A job that states no years still draws the
- * chip. It fires only when experienceFact read the row and found nothing - never as a stand-in for a row whose
- * text was not sent to the surface.
+ * Owner, 13 Dec (revised the same night): a job that states no years still draws the chip, but the chip says the fact
+ * is missing instead of inventing one. "0+ years" was the first wording and it read as a requirement beside a level
+ * ("Senior / 0+ years"), so the honest blank is used, the way location says "Unlisted" and salary "Not disclosed".
+ * It fires only when experienceFact read the row and found nothing - never as a stand-in for a row whose text was not
+ * sent to the surface.
  */
-export const UNKNOWN_EXPERIENCE = "0+ years";
+export const UNKNOWN_EXPERIENCE = "Not stated";
 
 export interface JobFacts {
   /** Always a value: the job's own location, or UNKNOWN_LOCATION. */
