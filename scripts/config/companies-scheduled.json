@@ -143960,5 +143960,54 @@
     "type": "keka",
     "target": "zypp",
     "enabled": true
+  },
+  {
+    "id": "careerspage-revivalpixel-com",
+    "name": "Revival Pixel",
+    "type": "careerspage",
+    "target": "www.revivalpixel.com/career",
+    "enabled": true
+  },
+  {
+    "id": "careerspage-caletal-com",
+    "name": "Caletal Developers",
+    "type": "careerspage",
+    "target": "caletal.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "careerspage-zionstar-in",
+    "name": "ZionStar",
+    "type": "careerspage",
+    "target": "zionstar.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "careerspage-funfirst-in",
+    "name": "Funfirst Global Skillers",
+    "type": "careerspage",
+    "target": "funfirst.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "careerspage-shivlab-com",
+    "name": "Shiv Technolabs",
+    "type": "careerspage",
+    "target": "shivlab.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "careerspage-appsinvo-com",
+    "name": "AppsInvo",
+    "type": "careerspage",
+    "target": "www.appsinvo.com/career",
+    "enabled": true
+  },
+  {
+    "id": "careerspage-appcrave-co",
+    "name": "APPCRAVE Technovations",
+    "type": "careerspage",
+    "target": "appcrave.co/careers",
+    "enabled": true
   }
 ]
