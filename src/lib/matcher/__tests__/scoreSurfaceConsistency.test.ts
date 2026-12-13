@@ -104,9 +104,9 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
 
   it("search list and Pro detail call the same score and revision functions at one reference instant", () => {
     const search = src("src/app/api/jobs/search/route.ts"), pro = src("src/app/api/jobs/pro/route.ts");
-    expect(search).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt),");
+    expect(search).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),");
     expect(search).toContain("matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),");
-    expect(pro).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt),");
+    expect(pro).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),");
     // #2175 moved the Pro detail off sharedDisplayScore and onto the same raw scorer plus the same remap, with an
     // explicit null for a non-positive raw instead of the 50 that remapMatchScore(0) used to print. The property this
     // guards is unchanged - one number from the same inputs at one instant - so the assertion follows the call site
@@ -220,7 +220,10 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
   });
 
   it("KEPT (owner): /api/jobs/recommended falls back to raw onboarding answers when displayAnswers is null; search and Pro detail do not", () => {
-    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt)");
+    // The fallback now lives in one helper (displayAnswersFor) so the printed score and the stamped revision always use
+    // the same answers object, which is the whole point of the stricter revision.
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("const baseDisplayAnswers = displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null);");
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("matchScore: sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt),");
     expect(src("src/app/api/jobs/pro/route.ts")).not.toContain("displayAnswers ||");
   });
 });

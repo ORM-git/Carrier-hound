@@ -1230,7 +1230,7 @@ export function rankContinuation<T extends JobScoringCandidate = JobScoringCandi
       : answers.resumeProfile,
   };
   const ranked = rankJobsByRecommendation(jobs, relaxed, now, options);
-  return hasOnboardingAnswers(relaxed)
-    ? ranked.filter((job) => (job.matchScore ?? job._matchScore ?? 0) > 0)
-    : ranked;
+  // No score gate here either: rankJobsByRecommendation already decided relevance, and a row is never absent from the
+  // continuation because of the number it printed (owner, 13 Dec).
+  return ranked;
 }

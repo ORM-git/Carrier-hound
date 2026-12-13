@@ -29,7 +29,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 81.46,
-    "scoreRevision": "3.f.c3b22a03"
+    "scoreRevision": "3.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "b",
@@ -59,7 +59,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 78.33,
-    "scoreRevision": "3.f.cd40f66d"
+    "scoreRevision": "3.f.cd40f66d.a-b962d3d7"
    },
    {
     "id": "c",
@@ -89,15 +89,23 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.57,
-    "scoreRevision": "3.f.85daa09e"
+    "scoreRevision": "3.f.85daa09e.a-b962d3d7"
    }
   ],
   "totalCount": 4,
+  "nextCursor": "t1|2026-11-28T09:00:00.000Z|c",
   "hasNextPage": true,
   "personalized": true,
   "isPro": false,
+  "appliedEligibility": {
+   "countries": [
+    "India"
+   ],
+   "filteredOut": 0
+  },
   "page": 1,
-  "pageSize": 3
+  "pageSize": 3,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "free page 2": {
   "jobs": [
@@ -129,15 +137,22 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 65.61,
-    "scoreRevision": "3.f.9f27e76b"
+    "scoreRevision": "3.f.9f27e76b.a-b962d3d7"
    }
   ],
   "totalCount": 4,
   "hasNextPage": false,
   "personalized": true,
   "isPro": false,
+  "appliedEligibility": {
+   "countries": [
+    "India"
+   ],
+   "filteredOut": 0
+  },
   "page": 2,
-  "pageSize": 3
+  "pageSize": 3,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "guest": {
   "jobs": [
@@ -169,7 +184,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.bc1e0f5"
+    "scoreRevision": "3.f.bc1e0f5.a-none"
    },
    {
     "id": "d",
@@ -199,7 +214,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.6052b0e"
+    "scoreRevision": "3.f.6052b0e.a-none"
    },
    {
     "id": "a",
@@ -229,7 +244,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.c3b22a03"
+    "scoreRevision": "3.f.c3b22a03.a-none"
    },
    {
     "id": "b",
@@ -259,7 +274,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.cd40f66d"
+    "scoreRevision": "3.f.cd40f66d.a-none"
    },
    {
     "id": "c",
@@ -289,7 +304,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.85daa09e"
+    "scoreRevision": "3.f.85daa09e.a-none"
    },
    {
     "id": "f",
@@ -319,7 +334,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.9f27e76b"
+    "scoreRevision": "3.f.9f27e76b.a-none"
    }
   ],
   "totalCount": 6,
@@ -327,7 +342,8 @@
   "personalized": false,
   "isPro": false,
   "page": 1,
-  "pageSize": 10
+  "pageSize": 10,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "free filtered": {
   "jobs": [
@@ -359,7 +375,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 81.46,
-    "scoreRevision": "3.f.c3b22a03"
+    "scoreRevision": "3.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "b",
@@ -389,7 +405,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 78.33,
-    "scoreRevision": "3.f.cd40f66d"
+    "scoreRevision": "3.f.cd40f66d.a-b962d3d7"
    },
    {
     "id": "c",
@@ -419,7 +435,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.57,
-    "scoreRevision": "3.f.85daa09e"
+    "scoreRevision": "3.f.85daa09e.a-b962d3d7"
    },
    {
     "id": "f",
@@ -449,7 +465,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 65.61,
-    "scoreRevision": "3.f.9f27e76b"
+    "scoreRevision": "3.f.9f27e76b.a-b962d3d7"
    },
    {
     "id": "e",
@@ -478,16 +494,23 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": null,
-    "scoreRevision": "3.f.bc1e0f5"
+    "matchScore": 0,
+    "scoreRevision": "3.f.bc1e0f5.a-b962d3d7"
    }
   ],
   "totalCount": 4,
   "hasNextPage": false,
   "personalized": true,
   "isPro": false,
+  "appliedEligibility": {
+   "countries": [
+    "India"
+   ],
+   "filteredOut": 0
+  },
   "page": 1,
-  "pageSize": 10
+  "pageSize": 10,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "free remote only": {
   "jobs": [
@@ -519,14 +542,21 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 65.61,
-    "scoreRevision": "3.f.9f27e76b"
+    "scoreRevision": "3.f.9f27e76b.a-b962d3d7"
    }
   ],
   "totalCount": 1,
   "hasNextPage": false,
   "personalized": true,
   "isPro": false,
+  "appliedEligibility": {
+   "countries": [
+    "India"
+   ],
+   "filteredOut": 0
+  },
   "page": 1,
-  "pageSize": 10
+  "pageSize": 10,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  }
 }
