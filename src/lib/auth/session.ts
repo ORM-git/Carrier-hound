@@ -230,6 +230,34 @@ async function prefsRowIsCleared(supabase: any, userId: string): Promise<boolean
 }
 
 /**
+ * The one place the browser copy may be answered from, for every branch that reaches "no row".
+ *
+ * It exists as one function because a guard on one path is a guard on one path: the tombstone check was written into
+ * the main no-row branch and the two later branches - a failing wide select, and a failed read - read the copy without
+ * it, so a reader who cleared their profile got it back exactly when the database was unwell (reviewer, #2050).
+ * Every caller now gets the same three answers: cleared means blank and the copy is dropped; this account's copy
+ * means that copy; anything else means blank.
+ */
+async function fallbackToPrefsCache(
+  supabase: any,
+  userId: string,
+  reason: "no-row" | "read-failed"
+): Promise<UserPreferences> {
+  if (await prefsRowIsCleared(supabase, userId)) {
+    clearPrefsCache();
+    return emptyUserPreferences();
+  }
+  const cached = readPrefsCacheFor(userId);
+  if (!cached) return emptyUserPreferences();
+  if (reason === "no-row") {
+    log.info("no user_preferences row; ranking against the copy stored in this browser for this account");
+  } else {
+    log.warn("user_preferences read failed; ranking against the copy stored in this browser for this account");
+  }
+  return cached;
+}
+
+/**
  * Retrieves user preferences from Supabase with fallback to local storage.
  * A missing row means the user has saved nothing yet: return blank preferences
  * and write NOTHING (no seeded roles, experience level, salary or work auth).
@@ -266,18 +294,9 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
       if (!error && !data) {
         // No row for this account. Owner, 13 Dec: the browser copy was written and never read, so a reader whose
         // preferences exist only in the browser was ranked against nothing - they set their roles, the feed sent a
-        // request with no roles on it, and the product ignored them. Read the copy back, for this account only, and
-        // never when a tombstone says they cleared their profile.
-        if (await prefsRowIsCleared(supabase, userId)) {
-          clearPrefsCache();
-          return emptyUserPreferences();
-        }
-        const cached = readPrefsCacheFor(userId);
-        if (cached) {
-          log.info("no user_preferences row; ranking against the copy stored in this browser for this account");
-          return cached;
-        }
-        return emptyUserPreferences();
+        // request with no roles on it, and the product ignored them. The fallback owns the tombstone check, so every
+        // branch that reaches "no row" gets it.
+        return fallbackToPrefsCache(supabase, userId, "no-row");
       }
 
       // Unmigrated schema (or any failed read of the wide select): fall back to the base row and then each
@@ -330,21 +349,9 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
         return prefs;
       }
 
-      // No row yet or a failed read: do not let the shared local cache restore another identity.
-      if (!error && !data) {
-        const cached = readPrefsCacheFor(userId);
-        return cached ?? emptyUserPreferences();
-      }
-      if (error) {
-        // A failed read is not evidence that the row is gone, and the copy is this account's own: rank against it
-        // rather than against nothing.
-        const cached = readPrefsCacheFor(userId);
-        if (cached) {
-          log.warn("user_preferences read failed; ranking against the copy stored in this browser for this account");
-          return cached;
-        }
-        return emptyUserPreferences();
-      }
+      // No row yet or a failed read: never the shared, unscoped cache, and never a cleared profile's copy back.
+      if (!error && !data) return fallbackToPrefsCache(supabase, userId, "no-row");
+      if (error) return fallbackToPrefsCache(supabase, userId, "read-failed");
     } catch (_) {
       // Authenticated reads never use the shared, unscoped cache as an error fallback.
       return emptyUserPreferences();

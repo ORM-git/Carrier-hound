@@ -152,6 +152,27 @@ describe("a reader whose preferences exist only in the browser", () => {
 
     expect(result.roles).toEqual(["Full-Stack Developer"]);
   });
+
+  it("does not resurrect a cleared profile when the wide read is failing", async () => {
+    // The reviewer's probe against #2050: tombstone set, wide select answering 57014. The tombstone check lived only
+    // on the main no-row path, so this branch - the one that exists for a failing database - handed the copy back.
+    writeCopy(USER, prefs());
+    const supabase = client({ row: null, cleared: true, failWide: true });
+
+    const result = await getUserPreferences(USER, supabase);
+
+    expect(result.roles).toEqual([]);
+    expect(localStorage.getItem("careermonke_preferences")).toBeNull();
+  });
+
+  it("does not resurrect a cleared profile when the base-row retry also finds nothing", async () => {
+    writeCopy(USER, prefs());
+    const supabase = client({ row: null, cleared: true });
+
+    const result = await getUserPreferences(USER, supabase);
+
+    expect(result.roles).toEqual([]);
+  });
 });
 
 describe("a reader who has a row", () => {
