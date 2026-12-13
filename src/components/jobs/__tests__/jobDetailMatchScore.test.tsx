@@ -160,8 +160,10 @@ describe("honest states: never a percentage", () => {
     const widened = detailJobForEntitlement(merged, [listing], true, "snapshot", oldScore)!;
     const widenedView = show({ job: widened });
     expect(screen.getByTestId("detail-broader-match").textContent).toBe("Broader match");
-    noNumbers();
-    expect(screen.queryAllByRole("progressbar")).toHaveLength(0);
+    // Owner, 13 Dec, supersedes the earlier rule: a broader row prints its score like any other ("Broader me bhi lagao
+    // score"). What it must NOT do is print the server's preference tiles under a number the server never produced - a
+    // row with no server score draws the browser fit and that fit's own sub-scores, or nothing at all.
+    expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
     widenedView.unmount();
 
     const zeroRaw = detailJobForEntitlement({ ...wise, matchScoreSuppressed: true, matchScore: null }, [], true, "snapshot", oldScore)!;
