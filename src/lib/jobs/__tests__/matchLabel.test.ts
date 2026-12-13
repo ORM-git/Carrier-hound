@@ -8,18 +8,18 @@ describe("matchTier", () => {
     expect(MATCH_TIER_SENTENCE_LABEL.strong).toBe("Strong match");
   });
 
-  it("boundaries: 80 strong, 79 good, 65 good, 64 fair", () => {
+  it("boundaries: 80 strong, 79 good, 60 good, 59 fair", () => {
     expect(matchTier(80)).toBe("strong");
     expect(matchTier(79)).toBe("good");
-    expect(matchTier(65)).toBe("good");
-    expect(matchTier(64)).toBe("fair");
+    expect(matchTier(60)).toBe("good");
+    expect(matchTier(59)).toBe("fair");
     expect(matchTier(0)).toBe("fair");
   });
 
-  it("calibrated to the measured distribution: the median row is fair, p75 is good, the top fifth is strong", () => {
+  it("maps the measured distribution: the median row is fair, p75 is good, the top fifth is strong", () => {
     // India sample, 200 real rows, scored with the shipped scorer: median 51.5, p75 64.7, 22% >= 70.
     expect(matchTier(51.5)).toBe("fair");
-    expect(matchTier(64.7)).toBe("fair");
+    expect(matchTier(64.7)).toBe("good");
     expect(matchTier(70)).toBe("good");
     expect(matchTier(85)).toBe("strong");
     expect(matchTier(98.3)).toBe("strong");
