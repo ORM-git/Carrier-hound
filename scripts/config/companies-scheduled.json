@@ -144010,5 +144010,14 @@
   {"id": "workable-ark-diagnostics-inc", "name": "ARK Diagnostics, Inc.", "type": "workable", "target": "ark-diagnostics-inc", "enabled": true},
   {"id": "workable-ascension-publishing-group", "name": "Ascension Publishing Group", "type": "workable", "target": "ascension-publishing-group", "enabled": true},
   {"id": "workable-aro", "name": "ARO", "type": "workable", "target": "aro", "enabled": true},
-  {"id": "workable-academy-of-medical-sciences", "name": "Academy of Medical Sciences", "type": "workable", "target": "academy-of-medical-sciences", "enabled": true}
+  {"id": "workable-academy-of-medical-sciences", "name": "Academy of Medical Sciences", "type": "workable", "target": "academy-of-medical-sciences", "enabled": true},
+  {"id": "workable-access-business-technologies", "name": "Access Business Technologies", "type": "workable", "target": "access-business-technologies", "enabled": true},
+  {"id": "workable-alkaffary-group", "name": "Alkaffary Group", "type": "workable", "target": "alkaffary-group", "enabled": true},
+  {"id": "workable-actionaid-hellas", "name": "ActionAid Hellas", "type": "workable", "target": "actionaid-hellas", "enabled": true},
+  {"id": "workable-acuity-insights", "name": "Acuity Insights", "type": "workable", "target": "acuity-insights", "enabled": true},
+  {"id": "workable-admirals", "name": "Admirals Group", "type": "workable", "target": "admirals", "enabled": true},
+  {"id": "workable-alpha-theory", "name": "Alpha Theory", "type": "workable", "target": "alpha-theory", "enabled": true},
+  {"id": "workable-apexwheels", "name": "Apex Wheels", "type": "workable", "target": "apexwheels", "enabled": true},
+  {"id": "workable-assist-rx", "name": "AssistRx", "type": "workable", "target": "assist-rx", "enabled": true},
+  {"id": "workable-assistiveware", "name": "AssistiveWare", "type": "workable", "target": "assistiveware", "enabled": true}
 ]
