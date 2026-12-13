@@ -1,0 +1,154 @@
+// @vitest-environment jsdom
+/**
+ * A click that lands while a checkout is already open used to be swallowed: no message, no event, nothing.
+ * That silence is what produced four Buy clicks in 37 seconds from one person. These tests pin the two
+ * visible outcomes - the in-flight button says it is opening the checkout, and a click that still reaches
+ * the handler while the lock is held says a checkout is already open.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createElement, act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const mockHandleProCheckout = vi.fn();
+const mockGetSession = vi.fn();
+const mockGetProAccessStatus = vi.fn();
+const mockToastError = vi.fn();
+const mockPhCapture = vi.fn();
+
+vi.mock("@/lib/billing/checkout", () => ({
+  handleProCheckout: (...args: any[]) => mockHandleProCheckout(...args),
+  openRazorpaySubscription: vi.fn(),
+}));
+
+vi.mock("@/lib/supabase/client", () => ({
+  createClient: () => ({
+    from: vi.fn(),
+    auth: { getSession: mockGetSession },
+  }),
+}));
+
+vi.mock("@/lib/billing/subscription", () => ({
+  getProAccessStatus: (...args: any[]) => mockGetProAccessStatus(...args),
+}));
+
+vi.mock("@/lib/analytics/posthog", () => ({
+  phCapture: (...args: any[]) => mockPhCapture(...args),
+}));
+
+vi.mock("@/components/shell/LoggedInAppShell", () => ({
+  default: ({ children }: { children: React.ReactNode }) =>
+    createElement("div", { "data-testid": "app-shell" }, children),
+}));
+
+vi.mock("@/components/Footer", () => ({ default: () => null }));
+vi.mock("@/components/seo/BreadcrumbJsonLd", () => ({ BreadcrumbJsonLd: () => null }));
+vi.mock("react-toastify", () => ({ toast: { error: (...a: any[]) => mockToastError(...a), success: vi.fn(), info: vi.fn() } }));
+
+import PricingPage from "../page";
+
+describe("Buy button: a click always ends in a visible outcome", () => {
+  let root: Root | null = null;
+  let container: HTMLElement | null = null;
+  let originalLocation: Location;
+  const originalBillingEnv = process.env.NEXT_PUBLIC_BILLING_ENABLED;
+
+  beforeEach(() => {
+    sessionStorage.clear();
+    mockHandleProCheckout.mockReset();
+    mockGetSession.mockReset();
+    mockGetProAccessStatus.mockReset().mockResolvedValue({ isPro: false });
+    mockToastError.mockReset();
+    mockPhCapture.mockReset();
+    process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
+    originalLocation = window.location;
+    delete (window as any).location;
+    (window as any).location = { href: "http://localhost:3000/pricing", pathname: "/pricing", search: "" };
+  });
+
+  afterEach(() => {
+    if (root) {
+      act(() => root?.unmount());
+      root = null;
+    }
+    container?.remove();
+    container = null;
+    (window as any).location = originalLocation;
+    process.env.NEXT_PUBLIC_BILLING_ENABLED = originalBillingEnv;
+    vi.restoreAllMocks();
+  });
+
+  async function mountPage() {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(createElement(PricingPage));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
+  const buy = (plan: string) =>
+    container!.querySelector(`button[data-plan-code="${plan}"]`) as HTMLButtonElement;
+
+  it("says 'Opening checkout...' on the clicked plan while the sheet is opening", async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { user: { id: "free-user" } } } });
+    mockHandleProCheckout.mockImplementation(() => new Promise(() => {}));
+    await mountPage();
+
+    await act(async () => {
+      buy("weekly").click();
+      await Promise.resolve();
+    });
+
+    expect(buy("weekly").textContent).toContain("Opening checkout...");
+    expect(mockHandleProCheckout).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the user a checkout is already open instead of swallowing the click", async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { user: { id: "free-user" } } } });
+    mockHandleProCheckout.mockImplementation(() => new Promise(() => {}));
+    await mountPage();
+
+    // Two clicks inside the same lock window, before React can disable the button.
+    await act(async () => {
+      buy("weekly").click();
+      buy("weekly").click();
+    });
+
+    expect(mockHandleProCheckout).toHaveBeenCalledTimes(1);
+    expect(mockToastError).toHaveBeenCalledWith("A checkout is already open. Finish or close it first.");
+    expect(mockPhCapture).toHaveBeenCalledWith("payment_click_blocked", {
+      reason: "checkout_in_progress",
+      plan: "weekly",
+    });
+  });
+
+  it("reports payment_failed with the hook's code when the checkout reports a failure", async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { user: { id: "free-user" } } } });
+    mockHandleProCheckout.mockImplementation(async (opts: any) => {
+      opts.onFailure("ORDER_RAZORPAY_CONFIG_ERROR", "Payment configuration error");
+      opts.onError("Payment configuration error");
+    });
+    await mountPage();
+
+    await act(async () => {
+      buy("weekly").click();
+      await Promise.resolve();
+    });
+
+    expect(mockPhCapture).toHaveBeenCalledWith("payment_failed", {
+      code: "ORDER_RAZORPAY_CONFIG_ERROR",
+      plan: "weekly",
+      mode: "one_time",
+      stage: "checkout",
+      source: "pricing",
+    });
+    expect(mockToastError).toHaveBeenCalledWith("Payment configuration error");
+  });
+});

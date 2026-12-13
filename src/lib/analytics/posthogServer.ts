@@ -53,6 +53,8 @@ export interface PaymentEventInput {
   transactionKey: string | null | undefined;
   /** payment_failed only: a short machine code, never provider free text. */
   reason?: string | null;
+  /** payment_failed only: the stable code a query groups by (e.g. ORDER_RAZORPAY_CONFIG_ERROR, NO_KEY). */
+  code?: string | null;
   /** Person properties to set on payment_completed ($set). Ignored for payment_failed. */
   personProperties?: Record<string, unknown> | null;
   /** Cloudflare request env bindings, when the caller has them. */
@@ -117,6 +119,7 @@ export function buildPaymentEventPayload(input: PaymentEventInput, apiKey: strin
   }
   if (input.currency) properties.currency = String(input.currency).trim().toUpperCase();
   if (input.event === "payment_failed" && input.reason) properties.reason = input.reason;
+  if (input.event === "payment_failed" && input.code) properties.code = input.code;
   if (input.event === "payment_completed" && input.personProperties) {
     properties.$set = input.personProperties;
   }
