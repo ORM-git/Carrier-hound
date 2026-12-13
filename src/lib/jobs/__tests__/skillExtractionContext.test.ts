@@ -187,3 +187,54 @@ describe("agency boilerplate in the plural", () => {
     expect(r.skills).not.toContain("Recruiting");
   });
 });
+
+// Found by measuring recall on 150 fresh rows (13 Dec 2026): the section classifier was the single largest cause of
+// a posting producing nothing. Two failure modes, both from real rows: "About the role" and "About you" matched the
+// company heading, and a company heading with nothing after it in the heading list swallowed the whole posting.
+// The three texts below are those rows, trimmed around the match.
+describe("a heading is only a company heading when it is about the company", () => {
+  it("does not read 'About the Role at <employer>' as a company blurb", () => {
+    const description = [
+      "About the Role at RobCo",
+      "In this key role, you act as a primary driver for our revenue growth in the US market.",
+      "Pipeline Hygiene & Data Quality: Maintain rigorous CRM hygiene in Hubspot, ensuring accurate pipeline tracking.",
+    ].join("\n");
+    const fixed = extractJobSkills({ title: "Account Executive (US)", description });
+    expect(fixed.skills).toContain("HubSpot");
+  });
+
+  it("reads 'About you' as the candidate's requirements, not as the company", () => {
+    const description = [
+      "About us",
+      "We are a fast-growing cybersecurity startup redefining security analytics.",
+      "About you",
+      "You are proficient in Python and PostgreSQL, and you have shipped production services.",
+    ].join("\n");
+    const fixed = extractJobSkills({ title: "Backend Engineer", description });
+    expect(fixed.skills).toContain("Python");
+    expect(fixed.skills).not.toContain("Security");
+  });
+
+  it("does not exclude every section of a posting whose only heading is a company heading", () => {
+    const description = [
+      "About Bright Vision Technologies",
+      "Bright Vision Technologies is a technology consulting and software development company.",
+      "Job Title: Senior Cybersecurity Analyst",
+      "Requirements: Expert knowledge of Windows, macOS, Linux/Unix, and IBM i.",
+    ].join("\n");
+    const fixed = extractJobSkills({ title: "Senior Cybersecurity Analyst", description });
+    expect(fixed.skills).toContain("Linux");
+  });
+
+  it("still excludes a company block when there is other text to read", () => {
+    const description = [
+      "About us",
+      "We are a fast-growing cybersecurity startup.",
+      "What you'll do",
+      "Build the ingestion pipeline.",
+    ].join("\n");
+    const fixed = extractJobSkills({ title: "Data Engineer", description });
+    expect(fixed.skills).not.toContain("Security");
+    expect(fixed.excludedSectionChars).toBeGreaterThan(0);
+  });
+});

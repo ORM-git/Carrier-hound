@@ -265,15 +265,18 @@ type SectionKind = "company" | "requirements" | "responsibilities" | "benefits";
 const HEADINGS: Array<{ kind: SectionKind; re: RegExp }> = [
   {
     kind: "company",
-    re: /^(?:about\s+(?:us|the\s+company|our\s+company|the\s+team|our\s+team)|\babout\b(?:\s+[\w&.,'\- ]{2,40})?|who\s+we\s+are|our\s+(?:company|mission|story|values)|company\s+(?:overview|description|profile)|the\s+company)\s*:?\s*$/i,
+    // "About the role" and "About you" are the job and the candidate, not the company. Measured on 150 fresh rows
+    // (13 Dec 2026): those two headings alone cost four of eight recall misses, because everything after them was
+    // excluded as a company blurb. The catch-all keeps "About <employer>" and refuses role- and candidate-shaped text.
+    re: /^(?:about\s+(?:us|the\s+company|our\s+company|the\s+team|our\s+team)|about\s+(?!the\s+(?:role|job|position|opportunity|company)|this\s+(?:role|job|position|opportunity)|you\b|your\b|our\s+(?:team|people))[\w&.,'\- ]{2,40}|who\s+we\s+are|our\s+(?:company|mission|story|values)|company\s+(?:overview|description|profile)|the\s+company)\s*:?\s*$/i,
   },
   {
     kind: "requirements",
-    re: /^(?:requirements?|qualifications?|preferred\s+qualifications|basic\s+qualifications|minimum\s+qualifications|desired\s+qualifications|what\s+you(?:'|’)?ll\s+need|what\s+we(?:'|’)?re\s+looking\s+for|what\s+you\s+bring|must[\s-]haves?|skills?(?:\s*(?:and|&)\s*experience)?|experience\s+required|who\s+you\s+are)\s*:?\s*$/i,
+    re: /^(?:requirements?|qualifications?|preferred\s+qualifications|basic\s+qualifications|minimum\s+qualifications|desired\s+qualifications|what\s+you(?:'|’)?ll\s+need|what\s+we(?:'|’)?re\s+looking\s+for|what\s+you\s+bring|must[\s-]haves?|skills?(?:\s*(?:and|&)\s*experience)?|experience\s+required|who\s+you\s+are|about\s+you(?:rself)?)\s*:?\s*$/i,
   },
   {
     kind: "responsibilities",
-    re: /^(?:responsibilities|key\s+responsibilities|what\s+you(?:'|’)?ll\s+do|what\s+you\s+will\s+do|the\s+role|your\s+role|role\s+description|job\s+description|duties|key\s+duties|day[\s-]to[\s-]day)\s*:?\s*$/i,
+    re: /^(?:responsibilities|key\s+responsibilities|what\s+you(?:'|’)?ll\s+do|what\s+you\s+will\s+do|the\s+role|your\s+role|role\s+description|job\s+description|duties|key\s+duties|day[\s-]to[\s-]day|about\s+(?:the|this)\s+(?:role|job|position|opportunity))\s*:?\s*$/i,
   },
   {
     kind: "benefits",
@@ -433,8 +436,13 @@ export function extractJobSkills(
   };
 
   if (title) groups.push({ source: "title", text: title });
+  // A posting that is all company section has nothing left to read if every section is excluded, and a single
+  // unrecognised heading ("About Bright Vision Technologies") is enough to make that happen. Exclusion is a filter
+  // on a posting, not a way to empty it: when every section would be excluded, read them all.
+  const hasReadableSection = sections.some((s) => s.kind !== "company" && s.kind !== "benefits");
+  const excludeAll = opts.excludeCompanySections && hasReadableSection;
   for (const section of sections) {
-    if (opts.excludeCompanySections && (section.kind === "company" || section.kind === "benefits")) {
+    if (excludeAll && (section.kind === "company" || section.kind === "benefits")) {
       excludedSectionChars += section.text.length;
       continue;
     }
