@@ -9,6 +9,10 @@
  * all, and Manatal's careers-page.com was used by 400 employers and 27,205 jobs while missing from the list. A list
  * derived from observed URLs cannot contain a host nobody saw, and it picks up the next platform the week it starts
  * appearing instead of the week someone remembers it.
+ *
+ * Regenerate on a schedule, not once. The snapshot is a measurement of a moment: if a vendor's board host stops
+ * appearing in the corpus at all, its assertion in observedHostCoverage.test.ts keeps passing for the wrong reason,
+ * and a platform that has just started appearing is not in the file until someone re-runs this.
  */
 import fs from "node:fs";
 import path from "node:path";
