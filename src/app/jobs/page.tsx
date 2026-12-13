@@ -2771,6 +2771,9 @@ function JobsPageInner() {
           onSearchChange={setSearch}
           searchPlaceholder={isPro ? "Search by title or company" : "Search by title"}
           user={user}
+          // A null user before the session read settles is "not known yet", not a guest: the bar must not paint
+          // "Log in / Get started" over a live session and swap it a second later (audit, 13 Dec).
+          authResolved={sessionResolved}
           isPro={isPro}
           hidePlanPill
           // Mobile feed shows the same tabs (the old External carve-out went away with the tab itself).
@@ -3347,7 +3350,13 @@ function JobsPageInner() {
                       )}
                     </div>
                     {currentFilterRows.length === 0 && savedFilterRows.length === 0 ? (
-                      <p className="text-xs text-[#475569]">No filters applied. Showing all listings in this tab.</p>
+                      // Before the session settles the panel does not know whether anything is saved, so it claims
+                      // nothing: the guest line used to render over a live session and be replaced (audit, 13 Dec).
+                      sessionResolved ? (
+                        <p className="text-xs text-[#475569]">No filters applied. Showing all listings in this tab.</p>
+                      ) : (
+                        <span data-testid="filter-summary-pending" className="block h-3 w-40 rounded bg-slate-100 animate-pulse" aria-hidden="true" />
+                      )
                     ) : (
                       <dl className="space-y-1.5 text-xs">
                         {currentFilterRows.map((row) => (
