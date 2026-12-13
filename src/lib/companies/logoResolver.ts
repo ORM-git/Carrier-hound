@@ -281,9 +281,20 @@ export function deriveCompanyDomain(
   ashbyPublicWebsite?: string | null,
   boardHtmlOrExtractedDomain?: string | null
 ): string | null {
+  // A domain this resolver hands out becomes companies.domain and then a logo request. A board host is never an
+  // employer's own site: writing comeet.com for a Comeet-posted job asks the logo service for the platform's mark
+  // and puts a real image of the wrong company on the card (13 Dec 2026: 50 of 75 cards on page 1). So every
+  // candidate goes through one check, the same list the render path uses, and a board host yields nothing here
+  // rather than a weaker guess.
+  const ownDomain = (raw: string | null | undefined): string | null => {
+    const d = cleanDomain(raw ?? "");
+    if (!d) return null;
+    return isAtsHost(d) ? null : d;
+  };
+
   // 1. From company record: domain
   if (company.domain) {
-    const d = cleanDomain(company.domain);
+    const d = ownDomain(company.domain);
     if (d) return d;
   }
 
@@ -291,7 +302,7 @@ export function deriveCompanyDomain(
   if (company.careers_url) {
     try {
       const h = new URL(company.careers_url).hostname;
-      const d = cleanDomain(h);
+      const d = ownDomain(h);
       if (d) return d;
     } catch {}
   }
@@ -302,7 +313,7 @@ export function deriveCompanyDomain(
       if (!u) continue;
       try {
         const h = new URL(u).hostname;
-        const d = cleanDomain(h);
+        const d = ownDomain(h);
         if (d) return d;
       } catch {}
     }
@@ -312,7 +323,7 @@ export function deriveCompanyDomain(
   if (ashbyPublicWebsite) {
     try {
       const h = new URL(ashbyPublicWebsite).hostname;
-      const d = cleanDomain(h);
+      const d = ownDomain(h);
       if (d) return d;
     } catch {}
   }
@@ -325,12 +336,12 @@ export function deriveCompanyDomain(
         boardHtmlOrExtractedDomain.match(/"@type":\s*"Organization"[^}]*"url":\s*"([^"]+)"/i) ||
         boardHtmlOrExtractedDomain.match(/"url":\s*"([^"]+)"[^}]*"@type":\s*"Organization"/i);
       if (jsonLdMatch && jsonLdMatch[1]) {
-        const d = cleanDomain(jsonLdMatch[1]);
+        const d = ownDomain(jsonLdMatch[1]);
         if (d) return d;
       }
 
     } else {
-      const d = cleanDomain(boardHtmlOrExtractedDomain);
+      const d = ownDomain(boardHtmlOrExtractedDomain);
       if (d) return d;
     }
   }
@@ -666,11 +677,18 @@ export async function downloadAndValidateImage(
   url: string,
   minSize: number = 32,
   fetcher: (targetUrl: string, options?: FetchWithTimeoutOptions) => Promise<Response> = fetchWithTimeout,
-  isDeniedUrl: (targetUrl: string) => boolean = isAtsImageUrl
+  isDeniedUrl: (targetUrl: string) => boolean = isAtsImageUrl,
+  /**
+   * Reports the HTTP status of the attempt, or null when the request never produced one. A caller that needs to tell
+   * "this domain has no icon" (404) from "the service refused to answer" (429, 5xx) reads it here rather than asking
+   * again: a second request to classify a miss would double the load on a tier that is already rate-limiting us.
+   */
+  onStatus?: (status: number | null) => void
 ): Promise<ValidatedImage | null> {
   try {
     if (isDeniedUrl(url)) return null;
     const imgRes = await fetcher(url, { isDeniedUrl });
+    onStatus?.(imgRes.status);
     // Defense in depth for fetchers that do not apply isDeniedUrl on their hops.
     if (imgRes.url && isDeniedUrl(imgRes.url)) return null;
     if (!imgRes.ok) return null;
@@ -704,6 +722,7 @@ export async function downloadAndValidateImage(
       height: dims.height,
     };
   } catch {
+    onStatus?.(null);
     return null;
   }
 }
@@ -715,6 +734,19 @@ function decodeHtmlEntities(str: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'");
+}
+
+/**
+ * An og:image is a social card, and on most corporate sites that is a photograph or a wide banner
+ * (a roofing before/after shot, a photo of a truck, a video cover). A logo is square within a small
+ * tolerance, so a non-square og:image is never used as a company logo: the card keeps its letter tile
+ * instead, because a real image of the wrong thing is worse than an honest tile.
+ */
+export function isSquareishLogo(width: number, height: number, tolerance: number = 0.12): boolean {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return false;
+  const long = Math.max(width, height);
+  const short = Math.min(width, height);
+  return (long - short) / long <= tolerance;
 }
 
 /**
@@ -836,7 +868,7 @@ export async function inspectCompanyHomepage(
   // 2. Optional social-image fallback: preserve the durable logo contract's opt-out and host policy.
   if (ogImageUrl && includeOgImage && !isAtsImageUrl(ogImageUrl)) {
     const imgData = await downloadAndValidateImage(ogImageUrl, minSize);
-    if (imgData && !(await isRejected(imgData.buffer))) {
+    if (imgData && isSquareishLogo(imgData.width, imgData.height) && !(await isRejected(imgData.buffer))) {
       return {
         imageUrl: ogImageUrl,
         source: "homepage-icon",
@@ -853,34 +885,66 @@ export async function inspectCompanyHomepage(
   return null;
 }
 
+/** What a free logo service actually told us. A tier that refused to answer is not a tier that answered "no icon". */
+export type FreeLogoOutcome =
+  | { result: "found"; logo: ResolvedLogoResult }
+  | { result: "not-found"; domain: string }
+  | { result: "could-not-ask"; domain: string; status: number | null };
+
 /**
- * Free logo service fallback:
- * Queries Unavatar -> Google Favicons -> DuckDuckGo with validation.
+ * Whether a failed free-service request was an answer or a refusal.
+ *
+ * On 13 Dec 2026 eleven of sixteen probes were rate-limited by the free tier and the resolver recorded every one of
+ * them as "no logo", which means the repair run's own conversion rate was partly a measurement of its own rate
+ * limiting. 404 and 410 are answers (this domain has no icon); 429, 5xx, 401/403 and a network failure are refusals,
+ * and a refusal must be retried rather than recorded as a miss. A 200 whose body failed validation is an answer too:
+ * the service responded and the image was unusable.
  */
-export async function fetchFreeLogoService(
+export function classifyFreeServiceStatus(status: number | null): "not-found" | "could-not-ask" {
+  if (status === null) return "could-not-ask"; // network error, timeout, DNS failure: nothing was asked
+  if (status === 404 || status === 410) return "not-found";
+  if (status === 429 || status === 401 || status === 403 || status >= 500) return "could-not-ask";
+  return "not-found";
+}
+
+/**
+ * Free logo service fallback, with the reason a miss happened.
+ *
+ * Queries Unavatar -> Google Favicons -> DuckDuckGo with validation. Retry and backoff belong to the caller: this
+ * reports the three outcomes and does not sleep, so a run can pace itself instead of one tier deciding the pace.
+ */
+export async function fetchFreeLogoDetailed(
   domain: string,
   minSize: number = 32,
   fetcher: (targetUrl: string) => Promise<Response> = fetchWithTimeout,
   isRejected: (buf: Buffer) => boolean | Promise<boolean> = () => false
-): Promise<ResolvedLogoResult | null> {
+): Promise<FreeLogoOutcome> {
+  const missStatuses: (number | null)[] = [];
+  const observe = (status: number | null) => missStatuses.push(status);
+
   // Service 1: Unavatar (returns HTTP 200 image or 404 when fallback=false)
   try {
     const unavUrl = `https://unavatar.io/${domain}?fallback=false`;
-    const unavData = await downloadAndValidateImage(unavUrl, minSize, fetcher);
+    const unavData = await downloadAndValidateImage(unavUrl, minSize, fetcher, isAtsImageUrl, observe);
     if (unavData && !(await isRejected(unavData.buffer))) {
       return {
-        imageUrl: unavUrl,
-        source: "free-service",
-        serviceName: "unavatar",
-        domain,
-        buffer: unavData.buffer,
-        contentType: unavData.contentType,
-        ext: unavData.ext,
-        width: unavData.width,
-        height: unavData.height,
+        result: "found",
+        logo: {
+          imageUrl: unavUrl,
+          source: "free-service",
+          serviceName: "unavatar",
+          domain,
+          buffer: unavData.buffer,
+          contentType: unavData.contentType,
+          ext: unavData.ext,
+          width: unavData.width,
+          height: unavData.height,
+        },
       };
     }
-  } catch {}
+  } catch {
+    missStatuses.push(null);
+  }
 
   // Service 2: Google Favicon service (returns 128x128 PNG or defaults)
   try {
@@ -888,42 +952,75 @@ export async function fetchFreeLogoService(
     // This exact constructed free-service endpoint is intentional, not evidence of a company domain.
     // Keep the default deny policy for every other URL, including redirect hops and final responses.
     const googleFaviconPolicy = (targetUrl: string) => targetUrl !== gglUrl && isAtsImageUrl(targetUrl);
-    const gglData = await downloadAndValidateImage(gglUrl, minSize, fetcher, googleFaviconPolicy);
+    const gglData = await downloadAndValidateImage(gglUrl, minSize, fetcher, googleFaviconPolicy, observe);
     if (gglData && !(await isRejected(gglData.buffer))) {
       return {
-        imageUrl: gglUrl,
-        source: "free-service",
-        serviceName: "google",
-        domain,
-        buffer: gglData.buffer,
-        contentType: gglData.contentType,
-        ext: gglData.ext,
-        width: gglData.width,
-        height: gglData.height,
+        result: "found",
+        logo: {
+          imageUrl: gglUrl,
+          source: "free-service",
+          serviceName: "google",
+          domain,
+          buffer: gglData.buffer,
+          contentType: gglData.contentType,
+          ext: gglData.ext,
+          width: gglData.width,
+          height: gglData.height,
+        },
       };
     }
-  } catch {}
+  } catch {
+    missStatuses.push(null);
+  }
 
-  // Service 3: DuckDuckGo Icons
+  // Service 3: DuckDuckGo icons (via the existing path below), same classification.
   try {
     const ddgUrl = `https://icons.duckduckgo.com/ip3/${domain}.ico`;
-    const ddgData = await downloadAndValidateImage(ddgUrl, minSize, fetcher);
+    const ddgData = await downloadAndValidateImage(ddgUrl, minSize, fetcher, isAtsImageUrl, observe);
     if (ddgData && !(await isRejected(ddgData.buffer))) {
       return {
-        imageUrl: ddgUrl,
-        source: "free-service",
-        serviceName: "duckduckgo",
-        domain,
-        buffer: ddgData.buffer,
-        contentType: ddgData.contentType,
-        ext: ddgData.ext,
-        width: ddgData.width,
-        height: ddgData.height,
+        result: "found",
+        logo: {
+          imageUrl: ddgUrl,
+          source: "free-service",
+          serviceName: "duckduckgo",
+          domain,
+          buffer: ddgData.buffer,
+          contentType: ddgData.contentType,
+          ext: ddgData.ext,
+          width: ddgData.width,
+          height: ddgData.height,
+        },
       };
     }
-  } catch {}
+  } catch {
+    missStatuses.push(null);
+  }
 
-  return null;
+  // One refusal among the three is enough to make this "could not ask": we cannot claim the domain has no icon when a
+  // tier declined to answer. Reporting the most informative status keeps the reason actionable in a dry run.
+  const refusal = missStatuses.find((st) => classifyFreeServiceStatus(st) === "could-not-ask");
+  if (refusal !== undefined) {
+    return { result: "could-not-ask", domain, status: refusal };
+  }
+  return { result: "not-found", domain };
+}
+
+/**
+ * Free logo service fallback:
+ * Queries Unavatar -> Google Favicons -> DuckDuckGo with validation.
+ *
+ * Kept as the null-or-logo signature every existing caller uses; it delegates to `fetchFreeLogoDetailed` so the tier
+ * has one implementation. Callers that need to tell "no icon" from "refused to answer" should call that instead.
+ */
+export async function fetchFreeLogoService(
+  domain: string,
+  minSize: number = 32,
+  fetcher: (targetUrl: string) => Promise<Response> = fetchWithTimeout,
+  isRejected: (buf: Buffer) => boolean | Promise<boolean> = () => false
+): Promise<ResolvedLogoResult | null> {
+  const outcome = await fetchFreeLogoDetailed(domain, minSize, fetcher, isRejected);
+  return outcome.result === "found" ? outcome.logo : null;
 }
 
 /**
@@ -1006,7 +1103,7 @@ export async function resolveCompanyLogo(
       // Check board og:image
       if (ogImageUrl && !isAtsImageUrl(ogImageUrl)) {
         const imgData = await downloadAndValidateImage(ogImageUrl, 128);
-        if (imgData && !(await isRejected(imgData.buffer))) {
+        if (imgData && isSquareishLogo(imgData.width, imgData.height) && !(await isRejected(imgData.buffer))) {
           return {
             imageUrl: ogImageUrl,
             source: "ats-board",
