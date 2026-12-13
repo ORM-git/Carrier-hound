@@ -8,6 +8,7 @@ import assert from 'assert';
 import { readFileSync } from 'fs';
 import path from 'path';
 import {
+  locationOrDefault,
   extractSinglePageRows,
   extractApplyNote,
   trimLeadingTitle,
@@ -55,5 +56,11 @@ assert.strictEqual(trimLeadingTitle('Senior Engineer\nWe need a backend engineer
 const { getAdapter } = require('./adapters/index');
 assert.strictEqual(getAdapter('careerspage' as any)?.type, 'careerspage', 'careerspage is registered');
 assert(CareersPageAdapter, 'adapter class exported');
+
+
+// --- country-level default: India when the page prints no place, never a city -----------------------
+assert.strictEqual(locationOrDefault('Ahmedabad'), 'Ahmedabad', 'a page that names a city keeps the city');
+assert.strictEqual(locationOrDefault(undefined), 'India', 'a page that names no place gets the country, not a city');
+assert.strictEqual(locationOrDefault(''), 'India');
 
 console.log('careerspage adapter test: all passed');
