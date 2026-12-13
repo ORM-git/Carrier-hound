@@ -85,6 +85,8 @@ import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
+import { COMPANY_CATEGORY_LABELS, normalizeIndustryList } from "@/lib/preferences/advancedFilters";
+import type { CompanyCategoryId } from "@/lib/preferences/advancedFilters";
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
@@ -2482,6 +2484,35 @@ function JobsPageInner() {
     }
   };
 
+  const appliedPreferredIndustries = user && activeTab === "recommended" && sortBy === "match" &&
+    savedFeedConstraintsEnforced() && serverCapabilities?.industryFilter === true &&
+    preferences?.advancedPreferencesAvailable !== false
+    ? normalizeIndustryList(preferences?.preferredIndustries)
+    : [];
+
+  const handleRemovePreferredIndustry = async (industry: CompanyCategoryId) => {
+    if (!user) return;
+    try {
+      const client = createClient();
+      const { data, error } = await client.from("user_preferences").select("preferred_industries").eq("user_id", user.id).single();
+      if (error) throw error;
+      const current: string[] = data?.preferred_industries ?? [];
+      const next = current.filter((value) => value !== industry);
+      if (next.length !== current.length) {
+        // Compare the saved list so a concurrent edit is not silently overwritten. PostgREST accepts
+        // a PostgreSQL array literal for equality; quote all elements, including any unknown old values.
+        const currentLiteral = `{${current.map((value) => `"${value.replace(/["\\]/g, "\\$&")}"`).join(",")}}`;
+        const result = await client.from("user_preferences")
+          .update({ preferred_industries: next }).eq("user_id", user.id)
+          .eq("preferred_industries", currentLiteral).select("preferred_industries").single();
+        if (result.error) throw result.error;
+      }
+      window.dispatchEvent(new Event("careermonke_preferences_updated"));
+    } catch {
+      toast.error("Could not remove that saved industry. Try again.");
+    }
+  };
+
   // Right-panel summary rows, derived only from the live filter state. A row may carry its own removal, because a
   // filter the reader cannot see is a filter they cannot take off.
   const currentFilterRows: Array<{ label: string; value: string; onRemove?: () => void }> = [
@@ -3359,7 +3390,7 @@ function JobsPageInner() {
                         </button>
                       )}
                     </div>
-                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 ? (
+                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 && appliedPreferredIndustries.length === 0 ? (
                       // Before the session settles the panel does not know whether anything is saved, so it claims
                       // nothing: the guest line used to render over a live session and be replaced (audit, 13 Dec).
                       sessionResolved ? (
@@ -3384,6 +3415,19 @@ function JobsPageInner() {
                                   ×
                                 </button>
                               )}
+                            </dd>
+                          </div>
+                        ))}
+                        {appliedPreferredIndustries.map((industry) => (
+                          <div key={industry} className="flex items-start justify-between gap-3">
+                            <dt className="text-[#475569] shrink-0">Industry (saved)</dt>
+                            <dd className="font-semibold text-[#0F172A] text-right truncate">
+                              {COMPANY_CATEGORY_LABELS[industry]}
+                              <button type="button" onClick={() => void handleRemovePreferredIndustry(industry)}
+                                aria-label={`Remove ${COMPANY_CATEGORY_LABELS[industry]} from saved industries`}
+                                className="ml-1.5 text-[#2563EB] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded">
+                                ×
+                              </button>
                             </dd>
                           </div>
                         ))}
