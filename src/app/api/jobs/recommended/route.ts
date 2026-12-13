@@ -53,6 +53,7 @@ import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
 import { planRungs, rungLabels } from "@/lib/jobs/relaxationLadder";
+import { warnMissingServiceKeyOnce } from "@/lib/jobs/serviceKeyGuard";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
@@ -200,6 +201,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv)
     );
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
+    // Degraded deployment: paid-only columns are masked for every reader, Pro included. Loud once per process,
+    // never a 500 - the read still works, degraded. See src/lib/jobs/serviceKeyGuard.ts.
+    if (!hasServiceKey) warnMissingServiceKeyOnce(log);
 
     // Check optional Pro entitlement and user preferences via Bearer token
     let isPro = false;
