@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const db = vi.hoisted(() => ({ rpcCalls: 0, redis: new Map<string, string>(), rows: [] as any[] }));
+const db = vi.hoisted(() => ({ rpcCalls: 0, redis: new Map<string, string>(), rows: [] as any[], eqs: [] as Array<[string, any]> }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from() {
@@ -12,6 +12,7 @@ vi.mock("@supabase/supabase-js", () => {
       get(_t, p) {
         if (p === "then") return (res: any, rej: any) => Promise.resolve({ data: db.rows, error: null, count: db.rows.length }).then(res, rej);
         if (p === "maybeSingle" || p === "single") return async () => ({ data: null, error: null });
+        if (p === "eq") return (col: string, val: any) => { db.eqs.push([col, val]); return b; };
         return () => b;
       },
     });
@@ -39,6 +40,7 @@ vi.mock("@/lib/cache/redis", async (orig) => ({
 }));
 
 import { GET as searchGET } from "@/app/api/jobs/search/route";
+import { __setHiddenFilterForTests } from "@/lib/jobs/visibility";
 import { SEARCH_CACHE_BEFORE_LIMITER_FLAG, searchCacheBeforeLimiterEnabled } from "@/lib/cache/searchCacheBeforeLimiter";
 import { getFlagDefinition } from "@/lib/flags/flags";
 
@@ -96,5 +98,36 @@ describe("SEARCH_CACHE_BEFORE_LIMITER_ENABLED", () => {
     const res = await searchGET(new Request(URL_, { headers: { authorization: "Bearer nope", "x-forwarded-for": "203.0.113.9" } }));
     expect(res.headers.get("x-cm-shared-cache")).toBeNull();
     expect(db.rpcCalls).toBeGreaterThan(before);
+  });
+});
+
+// The production path, not the boolean shortcut: the override is "probe", so hiddenFilterEnabled runs the real probe
+// against the fake client (which answers "the column exists") and the route applies the filter itself. Search is the
+// surface a hidden job is most likely to leak through, so this is the route that has to prove it.
+describe("hidden jobs", () => {
+  afterEach(() => __setHiddenFilterForTests(null));
+
+  it("adds hidden=false through the real probe once the column exists, and nothing before it does", async () => {
+    db.eqs = [];
+    __setHiddenFilterForTests(false);
+    expect((await guest()).status).toBe(200);
+    expect(db.eqs).not.toContainEqual(["hidden", false]);
+
+    db.eqs = [];
+    // The filter only applies to the base table, and the route only picks it when the service key is configured - which
+    // is the production configuration this test is standing in for.
+    const previousKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+    try {
+      __setHiddenFilterForTests("probe");
+      // A unique query string so this call cannot be answered from the guest cache: the query builder only runs on a
+      // cache miss, and the assertion is about the query the route builds.
+      const miss = await searchGET(new Request(`${URL_}&q=hidden-probe-${Date.now()}`));
+      expect(miss.status).toBe(200);
+      expect(db.eqs).toContainEqual(["hidden", false]);
+    } finally {
+      if (previousKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      else process.env.SUPABASE_SERVICE_ROLE_KEY = previousKey;
+    }
   });
 });

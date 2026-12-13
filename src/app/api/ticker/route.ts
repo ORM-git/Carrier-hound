@@ -1,3 +1,4 @@
+import { hiddenFilterEnabled } from "@/lib/jobs/visibility";
 import { NextResponse } from "next/server";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { createClient } from "@supabase/supabase-js";
@@ -301,13 +302,14 @@ async function getHandler(req: Request) {
       const from = offset;
       const to = Math.min(offset + PAGE_SIZE - 1, MAX_CANDIDATE_ROWS - 1);
 
-      const { data: pageRows, error: jobsError } = await supabase
+      let pageQuery = supabase
         .from("jobs")
         .select("id, company, company_id, title, posted_at, created_at, logo_url").or(VISIBLE_SOURCE_FILTER)
         .eq("status", "active")
         .eq("is_active", true)
-        .order("posted_at", { ascending: false, nullsFirst: false })
-        .range(from, to);
+        .order("posted_at", { ascending: false, nullsFirst: false });
+      if (await hiddenFilterEnabled(supabase)) pageQuery = pageQuery.eq("hidden", false);
+      const { data: pageRows, error: jobsError } = await pageQuery.range(from, to);
 
       if (jobsError || !pageRows) {
         if (tickerItems.length === 0 && offset === 0) {

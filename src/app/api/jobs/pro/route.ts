@@ -1,3 +1,4 @@
+import { hiddenFilterEnabled } from "@/lib/jobs/visibility";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { withWorkAuthorizationRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import { withStoredSupplementalFields } from "@/lib/jobs/supplementalJobFieldsWire";
@@ -196,10 +197,12 @@ async function loadCompanyProfiles(supabaseAdmin: any, jobs: any[], currentJobId
   if (currentJobId && companyIds.length === 1) {
     const companyId = companyIds[0];
     try {
-      const { data: sameCompanyJobs, error } = await supabaseAdmin.from("jobs")
+      let sameCompanyQuery = supabaseAdmin.from("jobs")
         .select("id,company_id,status,is_active,title,company,location,posted_at,companies(logo_url)").or(VISIBLE_SOURCE_FILTER)
         .eq("company_id", companyId).eq("status", "active").eq("is_active", true).neq("id", currentJobId)
-        .order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(5);
+        .order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false });
+      if (await hiddenFilterEnabled(supabaseAdmin)) sameCompanyQuery = sameCompanyQuery.eq("hidden", false);
+      const { data: sameCompanyJobs, error } = await sameCompanyQuery.limit(5);
       jobsByCompany.set(companyId, error ? { status: "error", jobs: [] } : {
         status: "ready",
         jobs: (sameCompanyJobs || []).filter((job: any) => isEligibleCompanyJob(job, companyId, currentJobId)).slice(0, 5).map((job: any) => ({ id: job.id, title: job.title || "Untitled Position", company: job.company || "", location: job.location || "", postedAt: job.posted_at || null, logoUrl: job.companies?.logo_url || null })),
@@ -274,6 +277,7 @@ export async function GET(req: Request) {
           .eq("status", "active")
           .eq("is_active", true);
 
+        if (await hiddenFilterEnabled(supabaseAdmin)) query = query.eq("hidden", false);
         const countryClause = countryFilter(code, countryEqualityOnly());
         if (countryClause.kind === "or") {
           query = query.or(countryClause.expr);
@@ -332,11 +336,14 @@ export async function GET(req: Request) {
     }
 
     const [jobResponse, preferenceRow] = await Promise.all([
-      (supabaseAdmin as any)
-        .from("jobs")
+      (async () => {
+        let q = (supabaseAdmin as any)
+          .from("jobs")
         .select("id, company_id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, logo_url, companies(name, logo_url, category, canonical_domain, domain)").or(VISIBLE_SOURCE_FILTER)
-        .eq("id", id)
-        .maybeSingle(),
+          .eq("id", id);
+        if (await hiddenFilterEnabled(supabaseAdmin)) q = q.eq("hidden", false);
+        return q.maybeSingle();
+      })(),
       preferenceRowPromise,
     ]);
     const { data: job, error }: any = jobResponse;
@@ -457,10 +464,12 @@ export async function POST(req: Request) {
     const { searchParams } = new URL(req.url);
     const preferredCurrency = searchParams.get("currency") || bodyCurrency || userSalaryCurrency || undefined;
 
-    const { data: jobs, error }: any = await (supabaseAdmin as any)
+    let bulkQuery = (supabaseAdmin as any)
       .from("jobs")
       .select("id, company_id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote, logo_url, companies(name, logo_url, category, canonical_domain, domain)").or(VISIBLE_SOURCE_FILTER)
       .in("id", ids.slice(0, 100));
+    if (await hiddenFilterEnabled(supabaseAdmin)) bulkQuery = bulkQuery.eq("hidden", false);
+    const { data: jobs, error }: any = await bulkQuery;
 
     if (error) {
       return NextResponse.json({ error: "Failed to retrieve unlocked jobs" }, { status: 500 });
