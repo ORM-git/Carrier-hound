@@ -53,7 +53,7 @@ export const SEARCH_ROWS_SCHEMA_VERSION = "search-rows-v1";
 /** Computed per user after the read. An entry that contains any of these keys anywhere is never stored. */
 export const PER_USER_FIELDS = ["matchScore", "matchBreakdown", "scoreRevision", "salary_display", "salary_original", "displayAnswers", "appliedEligibility", "isSaved", "saved", "userId", "user_id"] as const;
 
-export interface RowsEntry { rows: unknown[]; hasNextPage: boolean; nextCursor: string | null; approximateTotalCount: number; totalCountScope: string }
+export interface RowsEntry { rows: unknown[]; hasNextPage: boolean; nextCursor: string | null; approximateTotalCount: number; totalCountScope: string; pageSize: number }
 export interface SignedInRowsCache { hit: RowsEntry | null; store: (e: RowsEntry) => Promise<void> }
 const ROWS_PASS: SignedInRowsCache = { hit: null, store: async () => {} };
 
@@ -62,7 +62,20 @@ function hasPerUserKey(v: unknown): boolean {
   if (v && typeof v === "object") return Object.entries(v).some(([k, x]) => (PER_USER_FIELDS as readonly string[]).includes(k) || hasPerUserKey(x));
   return false;
 }
-export const isRowsEntrySafe = (e: RowsEntry) => Array.isArray(e?.rows) && !hasPerUserKey(e);
+/**
+ * A SHORT page is never stored (owner, 13 Dec: "list rukna nhi chyiye"). A body that came back short can be a transient
+ * shortfall - a rung that timed out, a pool that degraded - and storing it would hand every reader an end-of-list the
+ * route could have filled, for the entry's whole life. This is the signed-in half of the rule the guest cache carried
+ * before it was removed with the guest surface; the rule outlived the cache, so it moved here.
+ */
+export const isShortRowsPage = (e: RowsEntry): boolean => {
+  const rows = Array.isArray(e?.rows) ? e.rows.length : null;
+  const pageSize = Number(e?.pageSize);
+  if (rows === null || !Number.isFinite(pageSize) || pageSize <= 0) return false;
+  return rows < pageSize && !e?.hasNextPage;
+};
+
+export const isRowsEntrySafe = (e: RowsEntry) => Array.isArray(e?.rows) && !hasPerUserKey(e) && !isShortRowsPage(e);
 
 /**
  * Signed-in Free/Pro only (tier null = guest: bypass). OFF, no data version, ?id=, eligibility filtering active or any

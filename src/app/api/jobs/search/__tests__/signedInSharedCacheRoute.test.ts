@@ -119,7 +119,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.resetModules());
 
-const URL_ = "http://localhost/api/jobs/search?sortBy=newest&pageSize=10";
+// pageSize matches the fixture's three rows: a short page is never stored (owner, 13 Dec: "list rukna nhi chyiye"),
+// so a request for 10 rows over a 3-row fixture would test the short-page rule instead of the cache hit this suite is
+// about. A full page keeps the subject intact.
+const URL_ = "http://localhost/api/jobs/search?sortBy=newest&pageSize=3";
 const call = async (token?: string, url = URL_) => {
   const res = await searchGET(new Request(url, { headers: token ? { authorization: `Bearer ${token}` } : {} }));
   return { status: res.status, text: await res.text() };
