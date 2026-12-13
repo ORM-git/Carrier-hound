@@ -122,6 +122,7 @@
    }
   ],
   "totalCount": 4,
+  "hasNextPage": false,
   "personalized": true,
   "isPro": false,
   "page": 1,
@@ -220,6 +221,7 @@
    }
   ],
   "totalCount": 4,
+  "hasNextPage": true,
   "personalized": true,
   "isPro": false,
   "page": 1,
@@ -259,6 +261,7 @@
    }
   ],
   "totalCount": 4,
+  "hasNextPage": false,
   "personalized": true,
   "isPro": false,
   "page": 2,
@@ -412,11 +415,12 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 50,
+    "matchScore": null,
     "scoreRevision": "3.f.bc1e0f5"
    }
   ],
   "totalCount": 4,
+  "hasNextPage": false,
   "personalized": true,
   "isPro": false,
   "page": 1,
@@ -570,11 +574,12 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 50,
+    "matchScore": null,
     "scoreRevision": "3.f.bc1e0f5"
    }
   ],
   "totalCount": 4,
+  "hasNextPage": false,
   "personalized": true,
   "isPro": false,
   "page": 1,
@@ -703,6 +708,7 @@
    }
   ],
   "totalCount": 4,
+  "hasNextPage": false,
   "personalized": true,
   "isPro": false,
   "page": 1,
@@ -921,6 +927,7 @@
    }
   ],
   "totalCount": 7,
+  "hasNextPage": false,
   "personalized": false,
   "isPro": false,
   "page": 1,
