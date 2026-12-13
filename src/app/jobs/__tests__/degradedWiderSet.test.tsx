@@ -62,24 +62,38 @@ describe("a degraded feed answer that carries rows", () => {
     expect(screen.queryByTestId("feed-degraded-wider")).toBeNull();
   });
 
-  // Owner decision, 12 Dec: a card never prints a number the sort did not use. A wider-than-filters answer is ranked
-  // with no profile at all, so a row's number there is the display floor (MATCH_SCORE_FLOOR = 50) over a zero-relevance
-  // score. Measured live 13 Dec: a pool-timeout answer carried AECOM 50.00, Microsoft 50.00 and Sonicwall 50.00 beside
-  // normal 78.x values, while a clean answer carried none. Printing that 50 reads as a genuine half-match.
-  it("prints no score for rows from a wider-than-filters answer", async () => {
+  // Owner, 13 Dec, verbatim: "Broader me bhi lagao score - har time har job ke liye dikhna chahiye." A wider-than-filters
+  // answer now prints the number the server computed and ordered by, so #2125's rule (no score on a wider set) is
+  // superseded. That rule existed because the display floor turned a raw 0 into a genuine-looking 50; zero stays zero now,
+  // and the route orders the degraded page by the number it prints.
+  it("prints the computed score on rows from a wider-than-filters answer", async () => {
     h.transport = async () => ({
-      ...page([fixtureJob(1, { matchScore: 50 } as never), fixtureJob(2, { matchScore: 50 } as never)], false, 2),
+      ...page([fixtureJob(1, { matchScore: 74 } as never), fixtureJob(2, { matchScore: 68 } as never)], false, 2),
       widerSet: true,
     });
     render(<JobsPage />);
     await flush();
 
     await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
-    // The floor number is not on screen, and neither is the add-a-resume prompt that would promise it a resume can change
-    // a pool that was never ranked against the reader.
-    expect(document.body.textContent).not.toMatch(/50\s*%/);
-    expect(document.body.textContent).not.toMatch(/MATCH/);
+    expect(document.body.textContent).toMatch(/74/);
+    expect(document.body.textContent).toMatch(/MATCH/);
     expect(screen.queryByTestId("card-score-unavailable")).toBeNull();
+    expect(document.body.textContent).not.toContain("Scored on your preferences");
+  });
+
+  // The one numberless wider set left is the emergency deadline read: it answers without the reader's answers, so
+  // nothing was scored. That row shows the explicit unavailable state, never the add-a-resume prompt, because a resume
+  // cannot change a list that was never ranked against the reader.
+  it("shows the unavailable state, not the resume prompt, when a wider set carries no number", async () => {
+    h.transport = async () => ({
+      ...page([fixtureJob(1, { matchScore: null } as never)], false, 1),
+      widerSet: true,
+    });
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
+    expect(screen.queryAllByTestId("card-score-unavailable").length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toContain("Scored on your preferences");
   });
 

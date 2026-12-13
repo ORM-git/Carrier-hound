@@ -150,6 +150,24 @@ describe("honest states: never a percentage", () => {
     expect(screen.queryAllByTestId("match-tile")).toHaveLength(0);
   };
 
+  it("the tiles account for the whole ring: a measured resume part gets its own tile", () => {
+    // Owner report, 13 Dec: ring 95 over five tiles that summed to 80.45. The resume boost (0-15) and preferred skills
+    // (0-6) are part of the same total, so when they were measured they get a tile of their own and the parts add up.
+    show({ job: { ...job, matchScore: 95, scoreRevision: "v.p.abc", matchBreakdown: { role: 100, location: 100, level: 0, jobType: 100, recency: 9, resume: 100, preferredSkills: null } } });
+    const bars = screen.getByTestId("desktop-pref-subscores");
+    // The Resume row exists and its value is 100%; three other parts are also 100%, so match on the row, not the text.
+    const resumeRow = within(bars).getByText("Resume").closest("div")!.parentElement!;
+    expect(within(resumeRow).getByText("100%")).toBeTruthy();
+    // Preferred skills were not measured for this reader, so there is no tile claiming a zero.
+    expect(within(bars).queryByText("Preferred skills")).toBeNull();
+  });
+
+  it("an unset seniority level reads Not set, never a zero", () => {
+    show({ job: { ...job, matchScore: 74, scoreRevision: "v.p.abc", matchBreakdown: { role: 100, location: 100, level: null, jobType: 100, recency: 9, resume: null, preferredSkills: null } } });
+    const bars = screen.getByTestId("desktop-pref-subscores");
+    expect(within(bars).getByText("Not set")).toBeTruthy();
+  });
+
   it("shows no number or bars for Wise when widened or zero-raw, but shows the strict job's number", () => {
     const wise = { ...job, id: "68b1ebff-d2bd-46af-9ef7-f923356e35ad", title: "FP&A Analyst (Finance Business Partnering)" };
     const listing = { ...wise, matchScore: null, tierProvenance: { tier: 1, relaxations: ["category"] } };
@@ -160,8 +178,10 @@ describe("honest states: never a percentage", () => {
     const widened = detailJobForEntitlement(merged, [listing], true, "snapshot", oldScore)!;
     const widenedView = show({ job: widened });
     expect(screen.getByTestId("detail-broader-match").textContent).toBe("Broader match");
-    noNumbers();
-    expect(screen.queryAllByRole("progressbar")).toHaveLength(0);
+    // Owner, 13 Dec, supersedes the earlier rule: a broader row prints its score like any other ("Broader me bhi lagao
+    // score"). What it must NOT do is print the server's preference tiles under a number the server never produced - a
+    // row with no server score draws the browser fit and that fit's own sub-scores, or nothing at all.
+    expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
     widenedView.unmount();
 
     const zeroRaw = detailJobForEntitlement({ ...wise, matchScoreSuppressed: true, matchScore: null }, [], true, "snapshot", oldScore)!;

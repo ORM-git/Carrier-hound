@@ -14,7 +14,11 @@ describe('one display score across feed/detail/reload',()=>{
 });
 
 describe('sharedDisplayBreakdown (resume-less preference parts, owner 9 Dec)',()=>{
- it('returns each preference part as a whole % of its own maximum',()=>{const a=prefs as any;const now=Date.now();const b=scoreJobRecommendation(row as any,a,now).breakdown;const pct=(p:number|undefined,m:number)=>Math.max(0,Math.min(100,Math.round(((p??0)/m)*100)));expect(sharedDisplayBreakdown(row as any,a,true,now)).toEqual({role:pct(b.roleScore,40),location:pct(b.locationScore,30),level:pct(b.experienceScore,20),jobType:pct(b.jobTypeScore,10),recency:pct(b.recencyScore,5)});});
+ it('returns each preference part as a whole % of its own maximum',()=>{const a=prefs as any;const now=Date.now();const b=scoreJobRecommendation(row as any,a,now).breakdown;const pct=(p:number|undefined,m:number)=>Math.max(0,Math.min(100,Math.round(((p??0)/m)*100)));// `a` is a raw preferences row, so it carries experience_level rather than the answers' experienceLevel: the level
+ // part is unset here and reports null, never a 0% tile.
+ // The two non-preference parts are part of the same total: null here because this reader has no parsed resume and no
+ // saved preferred skills, so neither was measured. The five preference parts are unchanged.
+ expect(sharedDisplayBreakdown(row as any,a,true,now)).toEqual({role:pct(b.roleScore,40),location:pct(b.locationScore,30),level:null,jobType:pct(b.jobTypeScore,10),recency:pct(b.recencyScore,5),resume:null,preferredSkills:null});});
  it('returns null without saved answers',()=>{expect(sharedDisplayBreakdown(row as any,null)).toBeNull();});
  it('strips description, skills and salary for non-paid viewers (same parts as if those fields were absent)',()=>{const a=prefs as any;const now=Date.now();const rich={...row,description:'senior graphql kubernetes dashboards',skills:['GraphQL','Kubernetes'],salary_min:100000,salary_max:200000,salary_text:'$100k - $200k',currency:'USD'};const stripped={...rich,description:undefined,skills:undefined,salary_text:undefined,salary_min:undefined,salary_max:undefined,currency:undefined};expect(sharedDisplayBreakdown(rich as any,a,false,now)).toEqual(sharedDisplayBreakdown(stripped as any,a,true,now));});
 });

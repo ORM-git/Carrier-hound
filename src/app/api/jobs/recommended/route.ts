@@ -840,19 +840,45 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     //   scorer puts at raw 0 is dropped: remapMatchScore(0) is 50, so keeping it prints a number that says nothing
     //   and outranks a row that prints 81. A row admitted deliberately (a saved role the Level facet excludes) is
     //   never dropped: no display score overrules a designed admission.
-    // - Relaxed tiers keep his ordering rule (they come after the strict rows) and sort by score within the tier,
-    //   but print no number: a row admitted by a different rule is not on the same scale as the exact rows above
-    //   it, and printing 74 under a 68 is the contradiction this fixes.
-    // - A degraded answer was never scored for admission, so it keeps its rows and prints nothing.
+    // - Relaxed tiers keep his ordering rule (they come after the strict rows) and sort by score within the tier, and
+    //   they print that score: a card never prints a number the sort did not use, and within a tier the sort uses
+    //   exactly this number. Across tiers the tier wins, which is what the card's "Broader match" pill explains.
+    // - A degraded answer keeps every row its read returned - nothing here was admitted by a score, so no score may
+    //   drop one - and the page is ordered by the number each row prints (owner, 13 Dec: har time har job ke liye
+    //   score). A row the scorer cannot see at all keeps its read order at the end instead of disappearing.
+    // The answers a row's number is computed over. A row the reader's own saved role admits past the Level filter is
+    // ranked with the level requirement dropped (rankJobsByRecommendation's exception path), so it has to print the
+    // score it was ranked with: the level-applied score is 0 for exactly those rows (measured on the saved Senior
+    // Frontend Developer row: raw 0 under Level = Entry, raw 75 with the level dropped).
+    const baseDisplayAnswers = displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null);
+    const exceptionTerms = levelExceptionTerms(strictFilters.level, answers.roles || []).map((t) => t.toLowerCase());
+    const admittedByException = (row: any) => {
+      if (exceptionTerms.length === 0) return false;
+      const title = String(row.title ?? "").toLowerCase();
+      return exceptionTerms.some((t) => title.includes(t));
+    };
+    const displayAnswersFor = (row: any) => {
+      if (!baseDisplayAnswers) return null;
+      return admittedByException(row) ? { ...baseDisplayAnswers, experienceLevel: null } : baseDisplayAnswers;
+    };
+
     const displayOrdered = (rows: any[]): any[] => {
-      const answersForDisplay = displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null);
-      if (!answersForDisplay || rows.length === 0 || relaxedFallbackPool) return rows;
-      const exceptionTerms = levelExceptionTerms(strictFilters.level, answers.roles || []).map((t) => t.toLowerCase());
-      const admittedByException = (row: any) => {
-        if (exceptionTerms.length === 0) return false;
-        const title = String(row.title ?? "").toLowerCase();
-        return exceptionTerms.some((t) => title.includes(t));
-      };
+      if (!baseDisplayAnswers || rows.length === 0) return rows;
+      if (relaxedFallbackPool) {
+        // The degraded pool is the newest rows corpus-wide, never selected with the reader's filters, so the order it
+        // arrived in is the read's order, not a relevance order. Score the page rows the same way the wire formatter
+        // does and order by that number, so the list agrees with the numbers on its cards. An unscorable row (null)
+        // sorts last and keeps its read order rather than vanishing.
+        const withRaw = rows.map((row, index) => ({ row, index, raw: sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt) }));
+        withRaw.sort((a, b) => {
+          if (a.raw !== b.raw) return (b.raw ?? -1) - (a.raw ?? -1);
+          const ap = a.row.posted_at ?? "";
+          const bp = b.row.posted_at ?? "";
+          if (ap !== bp) return ap < bp ? 1 : -1;
+          return a.index - b.index;
+        });
+        return withRaw.map((entry) => entry.row);
+      }
       const raw = new Map<string, number | null>();
       // Provenance when the ladder ran; otherwise a row outside the strict pool was admitted deliberately (a
       // continuation refill, a tail page) and is treated as relaxed: kept, and printed without a number.
@@ -863,7 +889,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       let keptSoFar = 0;
       for (let i = 0; i < rows.length; i++) {
         if (keptSoFar >= needed) break;
-        const r = sharedRawScore(rows[i], answersForDisplay, isPro, scoredAt);
+        const r = sharedRawScore(rows[i], displayAnswersFor(rows[i]), isPro, scoredAt);
         raw.set(rows[i].id, r);
         const keep = r === null || r > 0 || tierOf(rows[i]) > 0 || admittedByException(rows[i]) || Boolean(explicitCategory);
         if (keep) keptSoFar++;
@@ -1223,6 +1249,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     };
     // dbPaging: the rows ARE the page (DB order, newest first); one extra probe row only tells hasNextPage.
     const dbPageRows: any[] = dbPaging ? (rawJobs || []).slice(0, pageSize) : [];
+    // Every row a DB-paged request returns is served, scored or not: the feed may not withhold a job because of its
+    // score (guest, Free and Pro get the same ids; only field masking differs). A row that scores 0 prints 0 from the
+    // same calculation, and a row that cannot be scored at all prints nothing.
     const dbHasNext = dbPaging ? (rawJobs || []).length > pageSize : false;
     const dbCount = dbPaging && typeof poolOutcome.result?.count === "number" ? poolOutcome.result.count : null;
     // Scoring as its own phase: if a slow answer got a bigger pool, this is where it shows. Measured around the
@@ -1734,12 +1763,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           companyLogoUrl: row.companies?.logo_url || null,
           logoUrl: row.logo_url || row.companies?.logo_url || null,
           logo_url: row.logo_url || row.companies?.logo_url || null,
-          // A relaxed-tier row prints no number: it was admitted by a different rule, so its score is not on the
-          // same scale as the exact rows above it (owner, 13 Dec: a card never prints a number the sort did not use).
-          matchScore: (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) > 0
-            ? null
-            : sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
-          scoreRevision: scoreInputRevision(row, true, scoredAt),
+          // Every served row prints its number, broader tiers included (owner, 13 Dec: "Broader me bhi lagao score -
+          // har time har job ke liye dikhna chahiye"). The tier still decides the position, so a broader row can print
+          // a higher number below an exact one; the card's "Broader match" pill is what explains that.
+          matchScore: sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt),
+          scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswersFor(row)),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
         }, lockOn, true);
       }
@@ -1772,10 +1800,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         logo_url: null,
         // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
         // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
-        matchScore: (isPro || isSignedIn) && (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) === 0
-          ? sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt)
-          : null,
-        scoreRevision: scoreInputRevision(row, false, scoredAt),
+        // The tier no longer suppresses the number here either: every served row on a signed-in answer carries one.
+        matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null,
+        scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
       }, lockOn, false);
     });

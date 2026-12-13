@@ -223,8 +223,13 @@ describe("A2 identical job ids across guest / Free / Pro", () => {
     expect(Object.keys(f).sort()).toEqual(ALL);
     expect(Object.keys(p).sort()).toEqual(ALL);
     const drop = (j: any, keys: string[]) => Object.fromEntries(Object.entries(j).filter(([k]) => !keys.includes(k)));
+    // The allowance is every field that carries the score, not just its number: the revision now covers the answers the
+    // score was computed over (13 Dec), and the breakdown is the same score's parts, so a signed-in reader's revision and
+    // breakdown differ from a guest's by construction. Nothing outside the score may differ - the id set, and every
+    // public field, is asserted below and above unchanged.
+    const SCORE_KEYS = ["matchScore", "scoreRevision", "matchBreakdown"];
     for (const id of ALL) {
-      expect(drop(f[id], [...SALARY_KEYS, "matchScore"])).toEqual(drop(g[id], [...SALARY_KEYS, "matchScore"]));
+      expect(drop(f[id], [...SALARY_KEYS, ...SCORE_KEYS])).toEqual(drop(g[id], [...SALARY_KEYS, ...SCORE_KEYS]));
       for (const k of PUBLIC) expect(p[id][k], `${route} ${id} ${k}`).toEqual(f[id][k]);
       expect(p[id].salary).toBe(f[id].salary);
     }

@@ -2319,7 +2319,9 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     for (const j of body.jobs) {
       const row = fullRow(j.id);
       expect(j).toMatchObject({ company: row.company, companyId: row.company_id, applyUrl: row.apply_url, description: "", lean: true, skills: [], evidencedSkills: extractSkillsFromJob({ title: row.title, description: row.description, skills: row.skills, category: row.category } as any), logoUrl: row.logo_url, companyDomain: row.companies.domain });
-      expect(j.scoreRevision).toBe(scoreInputRevision(row, true, now));
+      // The revision now covers the answers the row was scored against, so a number is never reused across two
+      // different answer sets: pass the same answers the route scored with.
+      expect(j.scoreRevision).toBe(scoreInputRevision(row, true, now, displayAnswers));
       expect(j.matchScore).toBe(sharedDisplayScore(row, displayAnswers, true, now));
     }
     } finally {

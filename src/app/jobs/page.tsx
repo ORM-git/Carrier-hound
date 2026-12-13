@@ -3246,10 +3246,17 @@ function JobsPageInner() {
                         const isSaved = savedJobIds.includes(job.id);
                         const staggerDelay = Math.min(index * 0.03, 0.3);
                         const diagnostics = cardDiagnosticsMap.get(job.id) ?? getJobDiagnostics(job, candidate);
-                        // A wider-than-filters (degraded) answer was ranked with no profile at all, so a row's number is the
-                        // display floor over a zero-relevance score, not a number this list was sorted by. Owner decision, 12
-                        // Dec: a card never prints a number the sort did not use. The feed's own wider-set line explains why.
-                        const matchScore = feedWiderSet ? null : getJobMatchScore(job, candidate, isPro, Boolean(user));
+                        // Owner, 13 Dec: every served job shows its score, every time, wider-than-filters answers
+                        // included - the server now orders a degraded page by the number it prints. A wider set that
+                        // carries no number at all is the emergency deadline read (no preferences read, so nothing
+                        // was scored): that one shows the explicit unavailable tile, never the resume prompt, because
+                        // a resume cannot change a list that was never ranked against the reader.
+                        const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
+                        const scoreMissingOnWiderSet = feedWiderSet && matchScore === null;
+                        // Owner, 13 Dec: every served row shows its score. A broader-match row that somehow carries no
+                        // number must never fall through to the add-a-resume prompt - the reader's resume is not what
+                        // is missing. Only a row with no score and no resume on file keeps that prompt.
+                        const scoreSuppressed = matchScore === null && (job.tierProvenance?.tier ?? 0) > 0;
                         const cardZeroSkills = Boolean(diagnostics && diagnostics.matchedSkills && diagnostics.matchedSkills.length === 0);
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
@@ -3288,8 +3295,8 @@ function JobsPageInner() {
                               salaryVisible={proFieldsVisible}
                               isSaved={isSaved}
                               matchScore={matchScore}
-                              scoreUnavailable={entitlementUnknown}
-                              scoreSuppressed={feedWiderSet}
+                              scoreUnavailable={entitlementUnknown || scoreMissingOnWiderSet}
+                              scoreSuppressed={scoreSuppressed}
                               cardZeroSkills={cardZeroSkills}
                               isRecent={isRecent}
                               postedRelative={postedRelative}

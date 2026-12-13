@@ -320,7 +320,7 @@ export async function GET(req: Request) {
             applyDestination: classifyApplyDestination(j.apply_url),
             companyProfile: j.company_id ? profileMap.get(j.company_id) || null : null,
             description: resolvedDesc,
-            scoreRevision: scoreInputRevision(j, true, scoredAt),
+            scoreRevision: scoreInputRevision(j, true, scoredAt, displayAnswers),
             ...proScoreFields(j, displayAnswers, scoredAt),
             role_category: j.role_category || detectRoleCategory(j.title, j.category, j.skills),
             top_keywords: Array.isArray(j.top_keywords) && j.top_keywords.length > 0
@@ -376,7 +376,7 @@ export async function GET(req: Request) {
       ...job,
       companyProfile: job.company_id ? profileMap.get(job.company_id) || null : null,
       description: resolvedSingleDesc,
-      scoreRevision: scoreInputRevision(row, true, scoredAt),
+      scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),
       ...scoreFields,
       matchBreakdown: scoreFields.matchScore === null ? null : sharedDisplayBreakdown(row, displayAnswers, true, scoredAt),
       role_category: job.role_category || detectRoleCategory(job.title, job.category, job.skills),
@@ -501,7 +501,7 @@ export async function POST(req: Request) {
         ...(leanBatch
           ? leanProListFields({ title: j.title, description: resolvedDesc, skills: j.skills, category: j.category })
           : { description: resolvedDesc }),
-        scoreRevision: scoreInputRevision(j, true, scoredAt),
+        scoreRevision: scoreInputRevision(j, true, scoredAt, displayAnswers),
         ...proScoreFields(j, displayAnswers, scoredAt),
         role_category: j.role_category || detectRoleCategory(j.title, j.category, j.skills),
         top_keywords: Array.isArray(j.top_keywords) && j.top_keywords.length > 0
