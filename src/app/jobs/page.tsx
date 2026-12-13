@@ -2921,10 +2921,6 @@ function JobsPageInner() {
                   hasConfirmedResume={hasConfirmedResume}
                   savedDisplay={savedDisplay}
                   isPro={isPro}
-                  // Owner, 13 Dec: the locked Company chip used to be a disabled button, so a Free reader who
-                  // tapped it got nothing at all - no prompt, no navigation, nothing that said why. It now takes
-                  // the same route the header's "Upgrade to Pro" takes, rather than a second upgrade path.
-                  onLockedProTap={() => router.push("/pricing")}
                 />
 
                 <AllFiltersDrawer

@@ -30,13 +30,7 @@ describe("shouldShowUpgradeOnTap", () => {
     expect(page).toContain('data-testid="job-tap-upgrade-screen"');
     expect(page).toContain("<ProUpgradeScreen");
     expect(page).not.toContain("NON_PRO_TAP_TARGET");
-    // Owner, 5 Dec: a JOB TAP opens the upgrade screen, it never redirects. Scope the assertion to that handler:
-    // the page has other paid controls (the locked Company chip, owner 13 Dec) that legitimately send a reader to
-    // /pricing, and a whole-file check would forbid them for the wrong reason.
-    const tapAt = page.indexOf("const handleSelectJob");
-    const tapHandler = page.slice(tapAt, tapAt + 2000);
-    expect(tapHandler).not.toContain('router.push("/pricing")');
-    expect(tapHandler).toContain("setJobTapUpgradeOpen(true)");
+    expect(page).not.toContain('router.push("/pricing")');
     expect(page).toContain("setAccessContextReady(true)");
   });
 });

@@ -79,12 +79,6 @@ interface JobFilterBarProps {
   /** Owner, 6 Dec: the company filter is paid-only (it unmasks a locked employer). False shows a lock. */
   isPro?: boolean;
   /**
-   * What a tap on a locked paid control does. Owner, 13 Dec: a locked control that does nothing reads as broken
-   * rather than gated, so the chip stays visibly locked and now takes the reader to the same upgrade path the
-   * header's "Upgrade to Pro" uses. Omitted, the chip stays inert exactly as before.
-   */
-  onLockedProTap?: () => void;
-  /**
    * Onboarding/saved values shown as pre-selected on these controls only. They are NOT in `filters`: they are
    * not sent as hard filters, not counted, and not listed as active filter pills. Saved values rank the
    * Recommended feed; selecting here and confirming makes it an explicit strict filter.
@@ -117,7 +111,6 @@ export default function JobFilterBar({
   allFiltersTriggerRef,
   hasConfirmedResume,
   isPro = true,
-  onLockedProTap,
   savedDisplay,
 }: JobFilterBarProps) {
   // Popover state
@@ -1124,10 +1117,10 @@ export default function JobFilterBar({
             <div className="relative chip-company">
               <button
                 type="button"
-                onClick={onLockedProTap}
+                disabled
                 aria-label="Company filter: Pro feature"
                 title="Company filter is a Pro feature"
-                className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 sm:gap-1.5 shadow-2xs shrink-0 whitespace-nowrap bg-white border-[#CBD5E1] text-[#94A3B8] ${onLockedProTap ? "cursor-pointer hover:bg-[#F8FAFC]" : "cursor-not-allowed"}`}
+                className="h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 sm:gap-1.5 shadow-2xs shrink-0 whitespace-nowrap bg-white border-[#CBD5E1] text-[#94A3B8] cursor-not-allowed"
               >
                 <Lock className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
                 <span className="whitespace-nowrap">Company</span>
