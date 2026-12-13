@@ -4,7 +4,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, failJobsQueryNo: 0 }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, failJobsQueryNo: 0, hangJobsQueryNo: 0 }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
@@ -15,6 +15,8 @@ vi.mock("@supabase/supabase-js", () => {
       if (table.startsWith("jobs")) {
         state.jobQueries += 1;
         if (state.failJobsQueryNo === state.jobQueries) return { data: null, error: { message: "injected tier failure" } };
+        // A query that never settles: the shape a statement timeout or a stalled connection takes here.
+        if (state.hangJobsQueryNo === state.jobQueries) return new Promise(() => {}) as any;
       }
       let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
       data.sort((a, b) => {
@@ -85,6 +87,7 @@ beforeEach(() => {
   process.env.TIER_CONTINUATION_ENABLED = "false";
   state.jobQueries = 0;
   state.failJobsQueryNo = 0;
+  state.hangJobsQueryNo = 0;
   const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
   state.tables = {
     jobs, jobs_public: jobs, subscriptions: [],
@@ -162,6 +165,21 @@ describe("flag on", () => {
     const pages: string[] = [];
     for (let p = 1; p <= 3; p++) pages.push(...ids((await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=2&page=${p}`, { headers: { Authorization: "Bearer tok-free" } })).then((r) => r.json()))));
     expect(pages).toEqual(all);
+  });
+
+  it("a rung that never settles still serves the strict page, inside its own cap", async () => {
+    // Owner, 13 Dec: a widened row is a bonus, never a reason to lose the rows already in hand. Before the per-rung
+    // cap this spent the whole tier budget and the request answered at its deadline with no rows.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    state.hangJobsQueryNo = 2; // the first rung query
+    const started = Date.now();
+    const { status, body } = await call();
+    const elapsed = Date.now() - started;
+    delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    expect(status).toBe(200);
+    // The strict rows are on the page whatever the rung did.
+    expect(ids(body).slice(0, 2).sort()).toEqual(["t0-known", "t0-unknown"]);
+    expect(elapsed).toBeLessThan(3000);
   });
 
   it("a failed widened-tier query serves the strict pool instead of failing", async () => {

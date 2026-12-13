@@ -875,6 +875,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const FALLBACK_RESERVE_MS = Math.min(2500, Math.floor(TOTAL_QUERY_BUDGET_MS / 3));
     const FALLBACK_WINDOW_DAYS = 14;
     const TIER_BUDGET_MS = TOTAL_QUERY_BUDGET_MS - FALLBACK_RESERVE_MS;
+    // One rung's own ceiling. A wave of three can then cost at most this much, so a hanging rung leaves the strict
+    // page, the response deadline and the fallback reserve intact (owner, 13 Dec: a widened row is a bonus, never a
+    // reason to lose the rows already in hand).
+    const TIER_QUERY_CAP_MS = Math.min(2500, Math.max(600, Math.floor(TIER_BUDGET_MS / 2)));
     const CONTINUATION_QUERY_FLOOR_MS = Math.min(1500, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)); // scales with the test override
     // Strict pool stops waiting at 4s (QA: a plain call is ~3.6s) so the plain-pool fallback still has
     // budget left; a strict pool at/over this also skips tier widening entirely.
@@ -1169,7 +1173,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         query: async (relaxation) => {
           const spec = relaxTier[relaxation as Relaxation];
           const tierAnswers = tierAnswersFor(relaxation);
-          const tierOutcome = await withQueryBudget(buildPoolQuery(tierAnswers, false, false, undefined, { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly)));
+          // Owner, 13 Dec: one rung is capped, so a rung that never settles cannot spend the whole tier budget and
+          // leave the page to answer at its deadline. The strict rows are already in hand; the ladder must never be
+          // able to cost them.
+          const tierOutcome = await withQueryBudget(
+            buildPoolQuery(tierAnswers, false, false, undefined, { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly)),
+            TIER_QUERY_CAP_MS,
+          );
           if (tierOutcome.kind === "timeout") return { kind: "timeout" as const };
           const { data: tierRows, error: tierError } = tierOutcome.result;
           if (tierError) return { kind: "error" as const, error: tierError };
@@ -1245,7 +1255,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           answers, true, false,
           { cursor: { postedAt: ((oldest as any).posted_at as string | null) ?? null, id: String(oldest.id) }, from: terminalFrom, to: terminalFrom + take - 1 },
           terminalFilters, ladderRungs.includes("other_countries"),
-        ));
+        ), Math.min(1200, TIER_QUERY_CAP_MS));
         if (outcome.kind === "ok" && !outcome.result?.error) {
           const rawTerminal: any[] = outcome.result?.data || [];
           ladderTailHasNext = rawTerminal.length >= take;
