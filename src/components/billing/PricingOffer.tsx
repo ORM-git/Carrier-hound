@@ -524,7 +524,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       try {
         if (sessionStorage.getItem(CHOICE_SEEN_KEY)) return;
         sessionStorage.setItem(CHOICE_SEEN_KEY, "1");
-      } catch (e) {}
+      } catch {}
       syncSheetCentre();
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
@@ -821,7 +821,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
             }
           }
           throw new Error(`offer issue failed: ${res.status}`);
-        } catch (e) {
+        } catch {
           // Degrade gracefully: no claim, no discounted display; the user can retry.
           spun = spinning = false;
           spinBtn.disabled = false;
