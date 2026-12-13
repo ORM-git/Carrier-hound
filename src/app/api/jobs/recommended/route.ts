@@ -580,13 +580,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // scorer's all-zero rejection is exactly where the 50% cards came from (eligibility.ts:713 and the seniority
     // gates). The predicate is proven never to drop a row isJobEligible admits (eligibilityPredicate.test.ts); the JS
     // filter after the query stays the authority for the two branches SQL cannot express.
-    // NOT WIRED YET: the predicate (eligibilityOrFilter) is proven on 550 real corpus rows, but it drops one row
-    // that the authority admits in the Free India fixture (3 of 4 eligible rows survive). A false negative is a job
-    // the reader could take and never sees, so the query keeps fetching and the JS filter below decides until that
-    // row is understood. Do not enable this line to "finish the change".
-    // if (eligibilityCodes.length > 0) {
-    //   query = query.or(eligibilityOrFilter(eligibilityCodes, eligibilityNames));
-    // }
+    if (eligibilityCodes.length > 0) {
+      query = query.or(eligibilityOrFilter(eligibilityCodes, eligibilityNames));
+    }
 
     // T7 (owner 9 Dec): the other-countries tier holds worldwide/open remote rows only - never a
     // restricted-region or on-site job.

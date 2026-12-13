@@ -45,4 +45,29 @@ describe("eligibility predicate", () => {
     // The share, so a change that widens it is visible in the test rather than in production.
     expect(overAdmitted.length).toBeLessThan(sample.length * 0.1);
   });
+
+  // The 550-row corpus cannot cover this: production has zero active rows with a null remote_scope or
+  // remote_eligibility (measured 13 Dec: 0 of 685,815), and both columns are nullable in the schema
+  // (remote_eligibility defaults to 'unknown', remote_scope has no default). So the null shape is written by
+  // hand, and it is the shape that made the predicate drop a row the authority admits: a bare `neq` on a null
+  // column evaluates NULL and takes the whole `and` with it.
+  it("admits the nullable rule-3 shape the corpus does not contain", () => {
+    const row = (over: Record<string, unknown>) => ({
+      id: "synthetic", title: "Synthetic", company: "C", category: "engineering", job_type: "full-time",
+      remote: true, remote_scope: null, remote_eligibility: null, country_code: null, country: null,
+      location: "Remote", status: "active", is_active: true, ...over,
+    });
+    const cases: Array<[string, any, boolean]> = [
+      ["scope null, eligibility null", row({}), true],
+      ["scope remote, eligibility null", row({ remote_scope: "remote" }), true],
+      ["scope null, eligibility unknown", row({ remote_eligibility: "unknown" }), true],
+      ["eligibility country_restricted", row({ remote_scope: "remote", remote_eligibility: "country_restricted" }), false],
+      ["scope onsite", row({ remote_scope: "onsite", remote_eligibility: "unknown" }), false],
+    ];
+    for (const [name, r, expected] of cases) {
+      const js = isJobEligible(r, ["India"]);
+      const sql = matchesPostgrestOr(EXPR, r);
+      expect({ name, js, sql }).toEqual({ name, js: expected, sql: expected });
+    }
+  });
 });

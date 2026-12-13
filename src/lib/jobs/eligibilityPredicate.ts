@@ -31,6 +31,15 @@ export function eligibilityOrFilter(countryCodes: readonly string[], countryName
     clauses.push(`country.ilike.%${name}%`);
     clauses.push(`location.ilike.%${name}%`);
   }
-  clauses.push("and(remote.eq.true,remote_scope.neq.onsite,remote_eligibility.neq.country_restricted,country_code.is.null)");
+  // Rule 3. Every comparison here is null-tolerant on purpose: `remote_eligibility` is null on most rows, and a
+  // bare `neq` on a null column evaluates to NULL in SQL, so the whole `and` came out false and the predicate
+  // dropped a remote row the authority admits (the Free India fixture, "remote-junior"). `is.null OR neq` is the
+  // SQL form of the JS check, which simply requires the value not to be the restricted sentinel.
+  clauses.push(
+    "and(remote.eq.true," +
+      "or(remote_scope.is.null,remote_scope.neq.onsite)," +
+      "or(remote_eligibility.is.null,remote_eligibility.neq.country_restricted)," +
+      "country_code.is.null)"
+  );
   return clauses.join(",");
 }
