@@ -18,6 +18,7 @@ import { NextResponse } from "next/server";
 import type { ProAccessStatus } from "@/lib/billing/types";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
+import { workModelClauses } from "@/lib/jobs/workModelFilter";
 import {
   buildRankedListKey, decodeRankedListValue, encodeRankedListValue, entryFreshness, filterSignature, valueMatchesKey,
   CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput,
@@ -503,6 +504,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     if (filters.remoteOnly) {
       query = query.eq("remote", true);
     }
+
+    // 3. Work model. Until now this parameter only pushed the work_model rung onto the ladder, so the chip switched a
+    // relaxation on instead of selecting rows: it changed the answer by letting through rows that did not match it.
+    // The chip's values are remote / hybrid / onsite, and `remote` alone cannot express them - remote=false is both
+    // onsite (561,505 rows) and hybrid (38,597) - so the column that distinguishes them is remote_scope.
+    const workModelFilter = workModelClauses(filters.workModel);
+    if (workModelFilter.length > 0) query = query.or(workModelFilter.join(","));
 
     // T7 (owner 9 Dec): the other-countries tier holds worldwide/open remote rows only - never a
     // restricted-region or on-site job.
