@@ -348,6 +348,10 @@ export interface SkillExtractionResult {
   neighbourRejected: number;
   /** Characters of body text not read because the caller asked for title-only. */
   bodyIgnoredNoSignal: number;
+  /** Sentences dropped as recruiter/agency boilerplate, funding news and company praise. */
+  boilerplateDropped: number;
+  fundingDropped: number;
+  companyPraiseDropped: number;
 }
 
 /**
@@ -375,6 +379,7 @@ export function extractJobSkills(
       skills: [], fromTitle: false, contextRejected: 0, descriptionChars: 0,
       sources: [], hedgeDropped: 0, eligibilityDropped: 0, excludedSectionChars: 0, negated: 0, selfNamed: 0,
       bodyIgnoredNoSignal, titleAbbrevRejected: 0, neighbourRejected: 0,
+      boilerplateDropped: 0, fundingDropped: 0, companyPraiseDropped: 0,
     };
   }
 
@@ -481,5 +486,8 @@ export function extractJobSkills(
     titleAbbrevRejected,
     neighbourRejected,
     bodyIgnoredNoSignal,
+    boilerplateDropped,
+    fundingDropped,
+    companyPraiseDropped,
   };
 }
