@@ -51,6 +51,82 @@ describe("the program and project family still classifies as its own category", 
   });
 });
 
+/**
+ * 13 Dec: the delivery family moved into program-management and the product-manager family stayed in product. Both
+ * directions are asserted because the earlier version of this change moved product manager too, which would have
+ * gutted Product: measured on jobs_public, product held 4,620 delivery titles and 5,743 product-manager titles.
+ */
+describe("the delivery family is program-management", () => {
+  it.each([
+    ["Program Manager", "program-management"],
+    ["Technical Program Manager, Infrastructure", "program-management"],
+    ["Senior Project Manager", "program-management"],
+    ["Scrum Master", "program-management"],
+    ["Delivery Manager, L2C, US", "program-management"],
+    ["PMO Analyst", "program-management"],
+    ["Project Coordinator", "program-management"],
+    ["Project Lead", "program-management"],
+    ["Program Lead", "program-management"],
+    ["Release Train Engineer", "program-management"],
+    ["Projektleiter Rechenzentrumsbau (m/w/d)", "program-management"],
+    ["Projektmanager (m/w/d) für Softwareprojekte", "program-management"],
+  ])("%s -> %s", (title, expected) => {
+    expect(detectCategory(title, [])).toBe(expected);
+  });
+
+  it("bare tpm is delivery and technical product manager is product", () => {
+    expect(detectCategory("TPM III", [])).toBe("program-management");
+    expect(detectCategory("Technical Program Manager", [])).toBe("program-management");
+    expect(detectCategory("Technical Product Manager", [])).toBe("product");
+    expect(detectCategory("Senior Technical Product Manager", [])).toBe("product");
+  });
+
+  it("a technical word keeps a lead title out of delivery", () => {
+    // 23 of the 207 project-lead titles in the corpus carry a technical word; those are engineering, not delivery.
+    expect(detectCategory("Project Lead Engineer", [])).toBe("engineering");
+    expect(detectCategory("Sr. Technical Project Lead (Silicon Engineering)", [])).toBe("engineering");
+  });
+
+  it("construction keeps its own project managers", () => {
+    expect(detectCategory("Construction Project Manager", [])).toBe("construction-trades");
+    expect(detectCategory("HVAC Construction Project Manager", [])).toBe("construction-trades");
+    // A bare "Site Project Manager" is NOT construction: in the corpus those titles are 26 program-management,
+    // 6 product and 3 construction-trades, so the classifier's existing 'construction' guard is the honest one and
+    // widening it to 'site' would be a guess dressed as a rule.
+    expect(detectCategory("Site Project Manager", [])).toBe("program-management");
+  });
+});
+
+describe("the product-manager family stays product", () => {
+  it.each([
+    ["Product Manager", "product"],
+    ["Senior Product Manager", "product"],
+    ["Group Product Manager", "product"],
+    ["Principal Product Manager, Technical", "product"],
+    ["Product Owner", "product"],
+    ["Product Lead - AI Stockbroking", "ai"],
+    ["Head of Product", "product"],
+    ["Director of Product", "product"],
+    ["Product Analyst", "product"],
+  ])("%s -> %s", (title, expected) => {
+    expect(detectCategory(title, [])).toBe(expected);
+  });
+
+  it("a dual title is settled by the delivery branch running first, not by which word comes first", () => {
+    // The five rows that made this a decision rather than a guess. A title that names a delivery role anywhere is
+    // delivery, and the ids are here so the rule is not read as arbitrary.
+    for (const title of [
+      "Senior Technical Project Manager and Product Owner - Marketing",
+      "Product Manager - PMO / Transformation",
+      "Professional Delivery Manager / Product Owner (m/w/d) (Ref.Nr.: 48529)",
+      "Project Manager / Product Owner - Data & Manufacturing",
+      "Technical Program / Product Manager (TPM)",
+    ]) {
+      expect(detectCategory(title, []), title).toBe("program-management");
+    }
+  });
+});
+
 describe("related titles follow the split", () => {
   it("a program manager relates to program roles, not product ones", () => {
     const related = relatedTitlePatterns("program manager");

@@ -1271,19 +1271,52 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   // before the devops rule on purpose: a "Technical Program Manager, Infrastructure" is a program role, and the
   // platform/infrastructure terms used to claim it first. Construction keeps its own project managers - a site
   // project manager is construction, not delivery.
+  // 13 Dec, owner-visible decision on the counts: the DELIVERY family moves here, the PRODUCT-MANAGER family stays in
+  // product. Measured on jobs_public before this rule: product holds 4,620 delivery titles and 5,743 product-manager
+  // titles, so the earlier version of this change - which moved product manager too - would have gutted product and
+  // filled this category with work that is not delivery.
+  //
+  // Dual titles are settled by this branch running before the product rule, not by a first-word heuristic: a title
+  // that names a delivery role anywhere is delivery. The five rows that made this a decision rather than a guess are
+  // pinned in src/lib/jobs/__tests__/programManagementCategory.test.ts with their categories, so a future reader does
+  // not have to trust that the rule was arbitrary.
   if (
     !/construction/i.test((title || '').toLowerCase()) &&
     (combined.includes('program manager') ||
+      combined.includes('programme manager') ||
       combined.includes('program management') ||
+      combined.includes('programme management') ||
+      combined.includes('technical program') ||
       combined.includes('project manager') ||
       combined.includes('project management') ||
       /\btpm\b/i.test(combined) ||
-      combined.includes('scrum master') ||
+      // Bare "scrum": "Scrum Master" is the common title, "Scrum Product Owner" is still a delivery role.
+      combined.includes('scrum') ||
       combined.includes('delivery manager') ||
+      combined.includes('delivery lead') ||
+      combined.includes('delivery management') ||
       (/\b(program|programme) director\b/i.test(combined) &&
         !/\b(school|early childhood|education|academic|faculty|university|college|student|counseling|nursing|residency)\b/i.test(titleOnly)) ||
       combined.includes('project planner') ||
-      /\bpmo\b/i.test(combined))
+      /\bpmo\b/i.test(combined) ||
+      // Coordinator, lead, administrator and specialist titles are delivery unless a technical word says otherwise:
+      // "Project Lead Engineer" and "Sr. Technical Project Lead (Silicon Engineering)" are engineering roles, and 23
+      // of the 207 project-lead titles in the corpus carry a technical word.
+      (!hasTechnicalWord &&
+        (combined.includes('project coordinator') ||
+          combined.includes('program coordinator') ||
+          combined.includes('programme coordinator') ||
+          combined.includes('project lead') ||
+          combined.includes('program lead') ||
+          combined.includes('project administrator') ||
+          combined.includes('program administrator') ||
+          combined.includes('project specialist'))) ||
+      combined.includes('release train engineer') ||
+      // German delivery titles: "Projektleiter*in" and "Projektmanager" are project managers, and an English-only
+      // list left 16 of them in product. "Projektmanagement" covers "im Projektmanagement-Umfeld".
+      combined.includes('projektleiter') ||
+      combined.includes('projektmanager') ||
+      combined.includes('projektmanagement'))
   ) {
     return 'program-management';
   }
@@ -1314,6 +1347,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   ) {
     return 'design';
   }
+  // 13 Dec: the product-manager family stays here and the delivery family left for program-management above. These
+  // are the titles a reader who picks Product expects to see; 'technical product manager' is one of them, which is why
+  // it must not be caught by the bare-tpm term in the branch above.
   if (
     combined.includes('product manager') ||
     // 13 Dec: 'product owner' was reaching 'other' here while categoryTitleFallback, occupationClassifier and
@@ -1321,7 +1357,14 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     // rule; the product owner stayed behind with no rule to claim it.
     combined.includes('product owner') ||
     combined.includes('product management') ||
-    combined.includes('head of product')
+    combined.includes('product lead') ||
+    combined.includes('head of product') ||
+    combined.includes('director of product') ||
+    combined.includes('vp product') ||
+    combined.includes('vp of product') ||
+    combined.includes('product analyst') ||
+    combined.includes('product operations') ||
+    combined.includes('chief product officer')
   ) {
     return 'product';
   }

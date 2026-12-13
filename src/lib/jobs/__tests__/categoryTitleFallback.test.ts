@@ -32,7 +32,7 @@ describe("category title fallback", () => {
       "content-marketing", "customer-support", "data", "data-analytics", "data-science", "design", "driving",
       "education", "finance", "flutter", "growth", "growth-marketing", "healthcare", "hospitality", "hr", "hr-talent",
       "infosec", "ios", "legal", "logistics", "marketing", "mobile", "mobile-dev", "operations", "people", "product",
-      "product-marketing", "react-native", "recruiting", "retail", "sales", "security", "seo", "supply-chain",
+      "product-marketing", "program-management", "react-native", "recruiting", "retail", "sales", "security", "seo", "supply-chain",
       "talent", "transportation", "warehouse",
     ]);
     expect(categoryFallbackOrClause("engineering", true)).toBeNull();
