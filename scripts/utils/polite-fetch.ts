@@ -906,11 +906,11 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
       if (!response.ok) {
         const status = response.status;
         const err: any = new Error(`HTTP error ${status} (${response.statusText}) for ${url}`);
-        // A 4xx other than 408/429 does not become a success by waiting. Retrying it burns the source's
+        // A 4xx other than 408/429/403 does not become a success by waiting. Retrying it burns the source's
         // budget and reports a blocked or gone board as a slow one: measured 2026-12-11 on a greenhouse
         // board answering 404, the first response said so in 0.2s and the retry ladder took 4.7s to say
         // the same thing.
-        if (status >= 400 && status < 500 && status !== 408 && status !== 429) err.nonRetryable = true;
+        if (status >= 400 && status < 500 && status !== 408 && status !== 429 && status !== 403) err.nonRetryable = true;
         throw err;
       }
 
