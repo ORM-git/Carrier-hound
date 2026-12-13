@@ -7,6 +7,7 @@ import GuideHeader from "@/components/GuideHeader";
 import { createClient } from "@/lib/supabase/client";
 import { getValidatedAuthUser } from "@/lib/auth/session";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
+import { consumeSessionLost } from "@/lib/auth/sessionLoss";
 import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
 import { getSiteUrl } from "@/lib/siteUrl";
 import { validateEmail, friendlyAuthError } from "@/lib/auth/passwordAuth";
@@ -61,6 +62,10 @@ export default function LoginPage() {
       const queryError = params.get("error");
       if (queryError) {
         setError(queryError);
+      } else if (consumeSessionLost()) {
+        // Owner report 13 Dec: a session destroyed underneath the reader used to land on a bare login form, which
+        // reads as the product forgetting them. Say what happened; the returnTo above still sends them back.
+        setError("Your session ended unexpectedly. Sign in again to pick up where you left off.");
       }
     }
   }, []);

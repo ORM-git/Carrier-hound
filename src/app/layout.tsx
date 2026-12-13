@@ -7,6 +7,7 @@ import { ToastContainer } from "react-toastify";
 import BackToTop from "@/components/BackToTop";
 import PageViewTracker from "@/components/analytics/PageViewTracker";
 import PostHogProvider from "@/components/analytics/PostHogProvider";
+import SessionLossWatcher from "@/components/auth/SessionLossWatcher";
 import WebVitalsTracker from "@/components/analytics/WebVitalsTracker";
 import GlobalErrorReporter from "@/components/monitoring/GlobalErrorReporter";
 import { ServiceWorkerRegistrar } from "@/components/pwa/ServiceWorkerRegistrar";
@@ -129,6 +130,7 @@ export default function RootLayout({
         </Suspense>
         <Suspense fallback={null}>
           <PostHogProvider />
+          <SessionLossWatcher />
         </Suspense>
         <Suspense fallback={null}>
           <WebVitalsTracker />

@@ -14,6 +14,7 @@ import {
 } from "@/lib/preferences/feedConstraints";
 export { getValidReturnUrl } from "./returnTo";
 import { markAccountOnboardingCompleted } from "./onboarding";
+import { markIntentionalSignOut } from "./sessionLoss";
 import { clearCandidateProfileMemoryCache } from "../resume/storage";
 import { clearTrackerMemoryState } from "../tracker/storage";
 import type { User } from "@supabase/supabase-js";
@@ -696,6 +697,9 @@ export async function saveUserPreferences(prefs: UserPreferences, userId?: strin
  * Full Sign-Out with clean private cache purge.
  */
 export async function signOutUser(): Promise<void> {
+  // Announce it first: the SIGNED_OUT listener records an unexpected session loss unless this flag is set, and a
+  // reader who chose to sign out must not be told their session expired.
+  markIntentionalSignOut();
   const supabase = createClient();
   try {
     await supabase.auth.signOut();
