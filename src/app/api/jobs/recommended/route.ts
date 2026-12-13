@@ -837,7 +837,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       }
       const kept = rows.filter((row) => {
         if (!raw.has(row.id)) return true; // beyond the scored window: cannot reach this page, order preserved
-        const r = raw.get(row.id);
+        // `?? null` because Map.get is typed number | null | undefined: the `raw.has` guard above already returned
+        // for a row outside the scored window, so undefined cannot reach here, and null keeps the row.
+        const r = raw.get(row.id) ?? null;
         return r === null || r > 0 || tierOf(row) > 0 || admittedByException(row) || Boolean(explicitCategory);
       });
       // His rule first (exact before broader), then the printed score inside each tier.
