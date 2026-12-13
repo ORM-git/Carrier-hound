@@ -1,4 +1,5 @@
 import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
+import golden from "./fixtures/prepoolGolden.json";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
@@ -32,6 +33,21 @@ function projectRows(rows: any[], cols: string): any[] {
   const keys = names.map((n) => n.replace(/\([\s\S]*$/, "").trim());
   return rows.map((r) => Object.fromEntries(keys.filter((k) => k in r).map((k) => [k, r[k]])));
 }
+
+// Owner, 14 Dec: the prepool group must read the resume profile once. Counting the calls on the real loader is the
+// only assertion that catches the second read coming back, because both reads return the same profile and the response
+// is identical either way.
+const resumeCalls = vi.hoisted(() => ({ count: 0 }));
+vi.mock("@/lib/onboarding/resumeParse", async (importOriginal) => {
+  const actual: any = await importOriginal();
+  return {
+    ...actual,
+    loadResumeProfileForRanking: (...args: any[]) => {
+      resumeCalls.count += 1;
+      return actual.loadResumeProfileForRanking(...args);
+    },
+  };
+});
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
@@ -418,6 +434,7 @@ beforeEach(() => {
   };
 
   state.queries = [];
+  resumeCalls.count = 0;
   state.failWhen = null;
   state.hangWhen = null;
   state.tables = {
@@ -3382,3 +3399,51 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
     }
   }, 30000);});
+
+
+// Owner, 14 Dec: the prepool group built the display answers by re-reading the preferences row it had already read,
+// plus preferred_skills in a second read, plus the resume profile a second time - up to four sequential queries
+// inside the 1500ms budget that was expiring on every signed-in request (measured live: prepool 1619-1806ms).
+// The answers now come from the row and the profile the group already holds. Two pins: the reads happen once, and
+// the response is byte for byte what the separate-read path answered. The goldens were captured from a5c5e2d before
+// this change with the clock frozen at 2026-12-14T00:00:00Z; if a scoring change moves scoreRevision, update the
+// fixture - the hash moving is the point of the second half.
+it("the prepool group reads the resume profile once, not twice", async () => {
+  process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+  const p = "u_free_answers/onboarding/current.pdf";
+  state.tables.onboarding_resume_uploads = [{ user_id: "u_free_answers", storage_path: p }];
+  state.tables.onboarding_resume_profiles = [{ user_id: "u_free_answers", parse_status: "parsed", source_storage_path: p, profile: { jobTitles: ["Data Analyst"], skills: ["SQL", "Python"], preferredRoles: [], education: [], yearsOfExperience: 0, location: "India" } }];
+  resumeCalls.count = 0;
+  const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
+  expect(res.status).toBe(200);
+  expect(resumeCalls.count).toBe(1);
+  delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+}, 25000);
+
+it("the consolidated prepool read answers byte for byte what the separate reads answered", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-14T00:00:00.000Z"));
+  try {
+    // The corpus is built in beforeEach from Date.now(), so it is rebuilt here under the frozen clock to make the
+    // comparison exact. Both goldens were captured from a5c5e2d before this change with this same procedure.
+    const frozen = generateTestCorpus(320);
+    state.tables.jobs = frozen;
+    state.tables.jobs_public = frozen;
+
+    const off = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
+    expect(off.status).toBe(200);
+    expect(await off.text()).toBe(golden.step2Off);
+
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    const p = "u_free_answers/onboarding/current.pdf";
+    state.tables.onboarding_resume_uploads = [{ user_id: "u_free_answers", storage_path: p }];
+    state.tables.onboarding_resume_profiles = [{ user_id: "u_free_answers", parse_status: "parsed", source_storage_path: p, profile: { jobTitles: ["Data Analyst"], skills: ["SQL", "Python"], preferredRoles: [], education: [], yearsOfExperience: 0, location: "India" } }];
+    const on = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
+    expect(on.status).toBe(200);
+    // The resume still reaches scoring: the answers hash inside scoreRevision is what separates the two goldens.
+    expect(await on.text()).toBe(golden.step2On);
+  } finally {
+    delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+    vi.useRealTimers();
+  }
+}, 30000);

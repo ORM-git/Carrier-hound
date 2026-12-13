@@ -2,6 +2,7 @@ import { hasOnboardingAnswers, hasResumeSignals, scoreJobRecommendation, type On
 import { normalizeUserCountries } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
+import type { OnboardingResumeProfile } from "@/lib/onboarding/resumeProfile";
 import { remapMatchScore } from "@/lib/matcher/scoring";
 import { normalizeSkillList } from "./skillKey";
 import { savedFeedConstraintsEnforcedFor } from "@/lib/preferences/feedConstraints";
@@ -39,8 +40,10 @@ export async function loadDisplayScoreAnswers(
   db: any,
   userId: string | null,
   env?: Record<string, any>,
-  /** A user_preferences row the caller already read. Must contain the display columns plus preferred_skills. */
-  preloaded?: { row: any },
+  /** A user_preferences row the caller already read. Must contain the display columns plus preferred_skills.
+   * When the caller has also already loaded the resume profile it passes it here, and this builder issues no reads
+   * at all; without that key it reads the profile itself, which is what every other caller keeps doing. */
+  preloaded?: { row: any; resumeProfile?: OnboardingResumeProfile | null },
 ): Promise<OnboardingAnswers | null> {
   if (!userId) return null;
   try {
@@ -63,7 +66,9 @@ export async function loadDisplayScoreAnswers(
       categories: Array.isArray(p?.categories) ? p.categories : [],
       minSalary: p?.min_salary == null ? null : Number(p.min_salary), salaryCurrency: p?.salary_currency || null,
       country: countries.names[0] || null, countryCode: countries.codes[0] || null,
-      resumeProfile: isOnboardingStep2EnabledServer(env) ? await loadResumeProfileForRanking(db, userId) : null,
+      resumeProfile: preloaded && "resumeProfile" in preloaded
+        ? (preloaded.resumeProfile ?? null)
+        : (isOnboardingStep2EnabledServer(env) ? await loadResumeProfileForRanking(db, userId) : null),
     };
     const preferredSkills = preloaded ? preferredSkillsFromRow(p, env) : await loadPreferredSkills(db, userId, env);
     if (preferredSkills.length) answers.preferredSkills = preferredSkills;

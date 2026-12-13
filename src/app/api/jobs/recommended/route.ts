@@ -271,16 +271,22 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           // by the database's 30s statement timeout - and this group runs before the query budget is even set,
           // which is why a signed-in load can spend seconds here with nothing else in flight. Each read gets the
           // same deadline; a read that misses it falls back to its decoration-free value and the feed proceeds.
-          const [entitlement, loadedDisplayAnswers, prefsResult, resumeProfile] = await Promise.all([
+          // The preferences row and the resume profile are read ONCE here, and the display answers are built from
+          // those two reads instead of being read again inside the builder. The builder used to fetch this same row
+          // (plus preferred_skills in a second read, plus the resume profile) inside its own promise, so a signed-in
+          // request paid up to four sequential queries inside this 1500ms budget - measured live 14 Dec: prepool
+          // 1619-1806ms, i.e. the budget expiring on every request before the pool could start. Same answers, one
+          // source: nothing about what they mean changes, only where they come from.
+          const [entitlement, prefsResult, resumeProfile] = await Promise.all([
             // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
             // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
             // Pro score painted over it). A miss is retried unbudgeted; null means unknown, handled below.
             resolveFeedEntitlement(() => getServerEntitlement(user.id), { budgetMs: PREPOOL_READ_BUDGET_MS }),
-            settleWithin(loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv), PREPOOL_READ_BUDGET_MS, null),
             settleWithin(
               supabaseAdmin
                 .from("user_preferences")
-                .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter")
+                // preferred_skills rides along: the builder reads it off this row instead of issuing its own read.
+                .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter, preferred_skills")
                 .eq("user_id", user.id)
                 .maybeSingle(),
               PREPOOL_READ_BUDGET_MS,
@@ -290,6 +296,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
               ? settleWithin(loadResumeProfileForRanking(supabaseAdmin, user.id), PREPOOL_READ_BUDGET_MS, null)
               : Promise.resolve(null),
           ]);
+          // No reads left in here: the row and the resume profile are in hand. A missing row is "no answers", which
+          // is what the builder answered before when its own read failed.
+          const loadedDisplayAnswers = prefsResult.data
+            ? await loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv, { row: prefsResult.data, resumeProfile })
+            : null;
           // Unknown is not Free. When both reads failed the page keeps its own entitlement answer (the client already
           // resolved one) and the rows stay unscored, rather than being reported as a Free verdict.
           entitlementUnknown = entitlement === null;
