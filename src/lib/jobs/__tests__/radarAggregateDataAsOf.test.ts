@@ -98,4 +98,61 @@ describe("radar payload dataAsOf", () => {
 
     expect(payload.header.dataAsOf).toBe(iso(20));
   });
+
+  /**
+   * No evidence means no timestamp. Three paths reach the same answer, and each used to answer with the wall clock
+   * instead - the freshest possible claim made from nothing, shown to whoever read the payload. `computedAt` stays
+   * populated on all three: the build time is always known, even when the data time is not.
+   */
+  it("reports null, not the wall clock, when the table is empty", async () => {
+    const { client } = makeClient([]);
+
+    const payload = await buildRadarPayload(client);
+
+    expect(payload.header.dataAsOf).toBeNull();
+    expect(typeof payload.header.computedAt).toBe("string");
+  });
+
+  it("reports null when every row is still in flight", async () => {
+    const { client } = makeClient([row(0, null), row(10, null)]);
+
+    const payload = await buildRadarPayload(client);
+
+    expect(payload.header.dataAsOf).toBeNull();
+  });
+
+  it("reports null when the ingest_runs read fails", async () => {
+    // The reachable path QA traced: the route falls back to the anon key when the service key is missing, and
+    // anon has no SELECT on ingest_runs, so the read errors and the payload used to claim to be current.
+    class FailingQuery {
+      table: string;
+      constructor(table: string) { this.table = table; }
+      select() { return this; }
+      or() { return this; }
+      eq() { return this; }
+      in() { return this; }
+      gt() { return this; }
+      range() { return this; }
+      order() { return this; }
+      limit() { return this; }
+      maybeSingle() { return this; }
+      then(resolve: any) {
+        // Only ingest_runs is denied. The corpus read still works, which is the state an anon-key deployment is in.
+        if (this.table === "ingest_runs") {
+          return Promise.resolve(
+            resolve({ data: null, error: { code: "42501", message: "permission denied for table ingest_runs" } })
+          );
+        }
+        return Promise.resolve(resolve({ data: [], error: null }));
+      }
+    }
+    const failing = {
+      from: (table: string) => new FailingQuery(table),
+      rpc: async () => ({ data: null, error: { code: "42883", message: "function does not exist" } }),
+    };
+
+    const payload = await buildRadarPayload(failing as any);
+
+    expect(payload.header.dataAsOf).toBeNull();
+  });
 });
