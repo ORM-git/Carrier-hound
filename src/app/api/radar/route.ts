@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { reportRequestErrorToSentry } from '@/lib/monitoring/sentryServerReporter';
 
 import { createLogger } from "@/lib/observability/logger";
+import { checkDataCeiling } from "@/lib/api/dataCeiling";
 import { singleFlight } from "@/lib/cache/singleFlight";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { radarJsonResponse } from "@/lib/api/radarResponse";
@@ -52,6 +53,13 @@ async function computeRadarPayload(supabase: any, now: number): Promise<any> {
 }
 
 export async function GET(req: Request) {
+  // The aggregate is public and cheap, but it is one of the data endpoints a scraper can spread across,
+  // so it counts against the shared per-IP ceiling like the rest.
+  const ceiling = await checkDataCeiling(req);
+  if (!ceiling.allowed) {
+    return NextResponse.json({ error: "Too many requests. Please try again shortly.", retryAfter: ceiling.retryAfter || 1 }, { status: 429, headers: { "Retry-After": String(ceiling.retryAfter || 1) } });
+  }
+
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
   const now = Date.now();
 
