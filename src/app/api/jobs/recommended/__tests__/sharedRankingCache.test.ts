@@ -35,8 +35,11 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        // The card experience chip reads id+description for the returned page only (owner, 13 Dec); its own kind
+        // keeps the pool / by-id counts below meaning what they say.
+        if (prop === "select") return (cols?: string) => ((kind = cols === "id, description" ? "experience" : kind), b);
         if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
-        if (prop === "in") return (c: string, v: unknown[]) => ((kind = c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
+        if (prop === "in") return (c: string, v: unknown[]) => ((kind = kind === "experience" ? kind : c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
         if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
@@ -167,7 +170,8 @@ describe("flag on: #978 contract behavior", () => {
     expect(new Set(stored.jobIds).size).toBe(stored.jobIds.length);
     state.jobQueries = [];
     const hit = await call("pageSize=3");
-    expect(state.jobQueries).toEqual(["by-id"]);
+    expect(state.jobQueries.filter((q) => q !== "experience")).toEqual(["by-id"]);
+    expect(state.jobQueries.filter((q) => q === "experience")).toHaveLength(1);
     expect(hit.body).toEqual(miss.body);
     const hit2 = await call("pageSize=3&page=2");
     state.redis.clear();

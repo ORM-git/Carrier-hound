@@ -13,6 +13,7 @@ import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
+import { experienceFact } from "@/lib/jobs/jobFacts";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
 import type { ProAccessStatus } from "@/lib/billing/types";
@@ -1395,6 +1396,29 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       }
     }
 
+    // Owner, 13 Dec: the card's experience chip is derived from the job's own text, and the candidate columns do
+    // not carry the description (only a resume-aware query does). Read it for the rows on this page only, never the
+    // ranked pool, so a non-Pro card prints the same years the detail does. The description is still never returned.
+    // A miss leaves the chip at "0+ years", which is why this stays a page-scoped read rather than a silent default.
+    const experienceByJobId = new Map<string, string | null>();
+    if (!(isPro && hasServiceKey) && hasServiceKey && paginatedJobs.length > 0) {
+      try {
+        const ids = paginatedJobs.map((r: any) => String(r.id));
+        const outcome = await withQueryBudget(
+          supabaseAdmin.from("jobs").select("id, description").or(VISIBLE_SOURCE_FILTER).in("id", ids),
+          undefined,
+          cappedBy(Date.now() + HYDRATE_BUDGET_MS)
+        );
+        if (outcome.kind === "ok" && !outcome.result.error) {
+          for (const d of outcome.result.data || []) experienceByJobId.set(String(d.id), d.description ?? null);
+        } else if (outcome.kind === "timeout") {
+          log.warn("experience hydrate timed out", { rows: ids.length });
+        }
+      } catch (expErr: any) {
+        log.warn("experience hydrate skipped", { error: expErr?.message || String(expErr) });
+      }
+    }
+
     // Format response according to entitlement (Masked for Free, Unmasked for Pro)
     const formattedJobs = paginatedJobs.map((row: any) => {
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
@@ -1462,6 +1486,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         applyDestination: classifyApplyDestination(""),
         description: "",
         skills: [],
+        // The same derivation the detail and the Pro branch use, from the text this route read for the page.
+        experience: experienceFact({ description: row.description ?? experienceByJobId.get(String(row.id)) ?? null }),
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,

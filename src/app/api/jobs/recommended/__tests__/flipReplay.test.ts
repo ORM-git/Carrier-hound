@@ -43,8 +43,11 @@ vi.mock("@supabase/supabase-js", () => {
         return (res: any, rej: any) =>
           (delay ? new Promise((r) => setTimeout(r, delay)) : Promise.resolve()).then(() => run()).then(res, rej);
       }
+        // The card experience chip reads id+description for the returned page only (owner, 13 Dec); its own kind
+        // keeps the pool / by-id counts below meaning what they say.
+        if (prop === "select") return (cols?: string) => ((kind = cols === "id, description" ? "experience" : kind), b);
         if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
-        if (prop === "in") return (c: string, v: unknown[]) => ((kind = c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
+        if (prop === "in") return (c: string, v: unknown[]) => ((kind = kind === "experience" ? kind : c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
         if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
@@ -170,7 +173,8 @@ describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING
     expect(state.redisCalls.filter((c) => c.startsWith("set ")).length).toBe(1);
     state.jobQueries = [];
     const second = await call();
-    expect(state.jobQueries).toEqual(["by-id"]);
+    expect(state.jobQueries.filter((q) => q !== "experience")).toEqual(["by-id"]);
+    expect(state.jobQueries.filter((q) => q === "experience")).toHaveLength(1);
     expect(second).toEqual(first);
   });
   it("1000.3 bumping RANKING_POOL_VERSION forces a new key (miss), then hits again", async () => {
@@ -183,7 +187,8 @@ describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING
     expect(new Set(state.redisCalls.filter((c) => c.startsWith("set ")).map((c) => c.split(":pool-")[1].split(":")[0]))).toEqual(new Set(["wave-42", "wave-43"]));
     state.jobQueries = [];
     await call();
-    expect(state.jobQueries).toEqual(["by-id"]);
+    expect(state.jobQueries.filter((q) => q !== "experience")).toEqual(["by-id"]);
+    expect(state.jobQueries.filter((q) => q === "experience")).toHaveLength(1);
   });
   it("1000.4 flip back (unset): no cache calls and the flag-off body", async () => {
     const off = JSON.stringify(await call());
