@@ -595,6 +595,8 @@ export default function MobileFilterSheet({
                         type="button"
                         onClick={() => setDraft((p) => ({ ...p, sourceType: item.value }))}
                         className={`p-2.5 rounded-xl border text-xs font-semibold transition text-center cursor-pointer min-h-[44px] ${
+                          item.value === "aggregators" ? "col-span-2 " : ""
+                        }${
                           sourceTypeChipValue(draft.sourceType) === item.value
                             ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]"
                             : "bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A]"
