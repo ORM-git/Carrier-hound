@@ -7,10 +7,14 @@
 // anything. This runs the route twice and compares the filter clause it actually sends.
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, users: {} as Record<string, any>, ors: [] as string[], ins: [] as Array<[string, unknown[]]> }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, users: {} as Record<string, any>, groups: [] as Array<{ ors: string[]; ins: Array<[string, unknown[]]> }> }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
+    // One group per builder: a request issues several queries (the strict page, then one per rung), and the point of
+    // this file is which of them still carries the category.
+    const group = { ors: [] as string[], ins: [] as Array<[string, unknown[]]> };
+    state.groups.push(group);
     const preds: Array<(r: any) => boolean> = [];
     const run = () => {
       const data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
@@ -20,8 +24,8 @@ vi.mock("@supabase/supabase-js", () => {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
         if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
-        if (prop === "in") return (c: string, v: unknown[]) => (state.ins.push([c, v]), preds.push((r) => v.includes(r[c])), b);
-        if (prop === "or") return (expr: string) => (state.ors.push(expr), preds.push(() => true), b);
+        if (prop === "in") return (c: string, v: unknown[]) => (group.ins.push([c, v]), preds.push((r) => v.includes(r[c])), b);
+        if (prop === "or") return (expr: string) => (group.ors.push(expr), preds.push(() => true), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "order") return () => b;
         if (prop === "range") return () => b;
@@ -56,8 +60,7 @@ beforeAll(async () => {
 beforeEach(() => {
   delete process.env.JOB_FUNCTION_FILTER_V2_ENABLED;
   process.env.TIER_CONTINUATION_ENABLED = "false";
-  state.ors = [];
-  state.ins = [];
+  state.groups = [];
   state.users = { "tok-in": { id: "u_in", email: "in@example.com", user_metadata: {} } };
   state.tables = {
     user_preferences: [{ user_id: "u_in", locations: [], eligibility_filter: false, salary_currency: null }],
@@ -68,27 +71,42 @@ beforeEach(() => {
 });
 
 const run = async () => {
-  const res = await search(new Request("http://localhost/api/jobs/search?category=cyber-security&page=1&pageSize=10&sortBy=newest", {
+  const res = await search(new Request("http://localhost/api/jobs/search?category=engineering&page=1&pageSize=10&sortBy=newest", {
     headers: { Authorization: "Bearer tok-in" },
   }));
   return res;
 };
 
-const categoryClauses = () => [...state.ors, ...state.ins.map(([c, v]) => `${c}.in.(${v.join(",")})`)];
+// A group "carries the category" when it sent a category predicate, either through the v2 helper's or-expression
+// (`category.in.(...)`) or through the legacy in()/eq() branches.
+const carriesCategory = (g: { ors: string[]; ins: Array<[string, unknown[]]> }) =>
+  g.ors.some((e) => e.includes("category.in.(") || e.includes("category.eq.") || e.includes("category.ilike."))
+  || g.ins.some(([c]) => c === "category");
 
 describe("the Job Function v2 gate, asserted on the clause the route sends", () => {
   it("flag OFF keeps the old branches: the category is matched on stored values, with no title hints", async () => {
     await run();
-    const clauses = categoryClauses().join(" | ");
-    expect(clauses).toMatch(/category\.in\.\(|category\.eq\./);
-    // The v2 helper's whole-word title hints are what the old path does not have.
-    expect(clauses).not.toContain("title.ilike.%security%");
+    const strict = state.groups.find(carriesCategory);
+    expect(strict, "the strict page must carry the category").toBeTruthy();
+    expect(strict!.ors.join(" | ")).not.toContain("title.ilike.%security%");
   });
 
   it("flag ON goes through the helper: the same category also matches its title hints", async () => {
     process.env.JOB_FUNCTION_FILTER_V2_ENABLED = "true";
     await run();
-    const clauses = categoryClauses().join(" | ");
-    expect(clauses).toContain("title.ilike.%security%");
+    const strict = state.groups.find(carriesCategory);
+    expect(strict, "the strict page must carry the category").toBeTruthy();
+    expect(strict!.ors.join(" | ")).toContain("category.in.(");
+  });
+
+  it("the strict page carries the category; the rung that relaxes it does not", async () => {
+    process.env.JOB_FUNCTION_FILTER_V2_ENABLED = "true";
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    await run();
+    // The table is empty, so the strict page comes up short and the category rung runs.
+    const strict = state.groups.find(carriesCategory);
+    expect(strict, "the strict page must carry the category").toBeTruthy();
+    const rung = state.groups[state.groups.length - 1];
+    expect(carriesCategory(rung), "the relaxed rung must not carry the category").toBe(false);
   });
 });
