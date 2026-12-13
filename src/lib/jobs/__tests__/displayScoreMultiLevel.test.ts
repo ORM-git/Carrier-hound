@@ -13,15 +13,17 @@ const db = (data: any) => ({ from: () => ({ select: () => ({ eq: () => ({ maybeS
 describe("display score parity for a multi-level saved profile (feed card, detail and unlock share one function)", () => {
   const TITLES = ["Frontend Engineer", "Senior Frontend Engineer", "Junior Frontend Engineer", "Director of Frontend Engineering", "Staff Frontend Engineer"];
   for (const level of ["senior,lead", "senior,lead,director", "entry level,mid", "junior"]) {
-    it(`level "${level}": every surface shows remap(raw score) for free and paid inputs`, async () => {
+    it(`level "${level}": every surface shows the same rounded score for free and paid inputs`, async () => {
       const answers = await loadDisplayScoreAnswers(db(prefs(level)), "u");
       expect(answers?.experienceLevel).toBe(level); // stored value reaches the scorer unchanged
       for (const t of TITLES) {
         const raw = scoreJobRecommendation(row(t), answers!, NOW).score;
-        expect(sharedDisplayScore(row(t), answers, true, NOW), t).toBe(remapMatchScore(raw));
+        // One displayed number: the 13 Dec rule once, then the shared rounding, so two routes cannot print
+        // two different floats for the same row.
+        expect(sharedDisplayScore(row(t), answers, true, NOW), t).toBe(clampMatchScore(remapMatchScore(raw)));
         // free inputs hide paid fields but never change the level logic: same level penalty/boost either way
         const free = sharedDisplayScore(row(t), answers, false, NOW)!;
-        expect(free).toBeGreaterThanOrEqual(remapMatchScore(0));
+        expect(free).toBeGreaterThanOrEqual(clampMatchScore(remapMatchScore(0)));
       }
     });
   }

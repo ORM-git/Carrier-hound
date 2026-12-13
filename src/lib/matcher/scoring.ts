@@ -814,7 +814,7 @@ export function remapMatchScore(raw: number): number {
  */
 export function displayScoreFromRankedRow(r: { matchScore?: unknown; _matchScore?: unknown }): number | null {
   const raw = r.matchScore ?? r._matchScore;
-  return typeof raw === "number" && Number.isFinite(raw) ? remapMatchScore(raw) : null;
+  return typeof raw === "number" && Number.isFinite(raw) ? clampMatchScore(remapMatchScore(raw)) : null;
 }
 
 /** The one job -> fit-input mapping for cards and detail, so a fallback fit score is identical on both. */

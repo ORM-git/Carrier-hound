@@ -4,7 +4,7 @@ import { withStoredSupplementalFields } from "@/lib/jobs/supplementalJobFieldsWi
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedRawScore } from "@/lib/jobs/displayScore";
 import { NextResponse } from "next/server";
-import { remapMatchScore, scoreInputRevision } from "@/lib/matcher/scoring";
+import { clampMatchScore, remapMatchScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
@@ -231,7 +231,7 @@ async function loadCompanyProfiles(supabaseAdmin: any, jobs: any[], currentJobId
 function proScoreFields(row: any, answers: Awaited<ReturnType<typeof loadDisplayScoreAnswers>>, scoredAt: number) {
   const raw = sharedRawScore(row, answers, true, scoredAt);
   return {
-    matchScore: raw != null && raw > 0 ? remapMatchScore(raw) : null,
+    matchScore: raw != null && raw > 0 ? clampMatchScore(remapMatchScore(raw)) : null,
     ...(raw != null && raw <= 0 ? { matchScoreSuppressed: true as const } : {}),
   };
 }

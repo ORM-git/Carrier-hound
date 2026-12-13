@@ -2,7 +2,7 @@ import { hasOnboardingAnswers, hasResumeSignals, scoreJobRecommendation, type On
 import { normalizeUserCountries } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
-import { remapMatchScore } from "@/lib/matcher/scoring";
+import { clampMatchScore, remapMatchScore } from "@/lib/matcher/scoring";
 import { normalizeSkillList } from "./skillKey";
 import { savedFeedConstraintsEnforcedFor } from "@/lib/preferences/feedConstraints";
 
@@ -81,7 +81,9 @@ export function sharedRawScore(row: any, answers: OnboardingAnswers | null, incl
 
 export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
   const raw = sharedRawScore(row, answers, includePaidInputs, now);
-  return raw === null || !Number.isFinite(raw) ? null : remapMatchScore(raw);
+  // One displayed number: the 13 Dec rule applied once, then rounded through the shared formatter, so every route
+  // that prints this row's score prints the same integer.
+  return raw === null || !Number.isFinite(raw) ? null : clampMatchScore(remapMatchScore(raw));
 }
 
 export interface MatchBreakdown { role: number; location: number; level: number; jobType: number; recency: number }

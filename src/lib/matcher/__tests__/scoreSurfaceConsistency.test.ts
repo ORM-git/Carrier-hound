@@ -114,7 +114,10 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
     // function, and only a rejected row differs, by design. Brittleness worth naming: this is a source-text check, so
     // the next call-site move breaks it again; the behavioural proof of the same property is jobDetailMatchScore.
     expect(pro).toContain("sharedRawScore(row, answers, true, scoredAt)");
-    expect(pro).toContain("raw != null && raw > 0 ? remapMatchScore(raw) : null");
+    // Both routes now format through the one shared display function (remap, then the shared rounding), so the two
+    // cannot print two floats for one row: the 13 Dec removal of the display rounding surfaced exactly that - the card
+    // printed 71.79786890337793 and the detail 71.79786898585883 for the same job.
+    expect(pro).toContain("raw != null && raw > 0 ? clampMatchScore(remapMatchScore(raw)) : null");
   });
 });
 

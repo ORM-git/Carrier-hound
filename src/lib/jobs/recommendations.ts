@@ -650,6 +650,21 @@ export function recencyPoints(
   return 5 * Math.pow(0.5, ageHours / (24 * 7));
 }
 
+/**
+ * The instant a score is computed at, floored to the hour.
+ *
+ * Recency is a continuous decay of the job's exact age, so scoring at each request's own Date.now() made one job
+ * score differently on two routes milliseconds apart: measured, 14 ms of clock difference moved the raw score by
+ * 5.5e-8 (55.42074140803862 against 55.42074135315258), which reached the wire as two different floats the moment
+ * the display rounding was removed. The score is a function of the row, the answers and the hour, never of the
+ * millisecond, so two requests inside one hour compute the identical number and the hour step moves the raw score
+ * by at most 0.014 points.
+ */
+export const SCORE_REFERENCE_STEP_MS = 60 * 60 * 1000;
+export function scoreReferenceInstant(now: number): number {
+  return Math.floor(now / SCORE_REFERENCE_STEP_MS) * SCORE_REFERENCE_STEP_MS;
+}
+
 /** `now`: the response's reference instant; pass the same one to scoreInputRevision for the same row. */
 export function scoreJobRecommendation(
   job: JobScoringCandidate,
@@ -660,12 +675,15 @@ export function scoreJobRecommendation(
 }
 
 function scorePrepared(job: JobScoringCandidate, p: PreparedAnswers, now: number): ScoredJobResult {
-  if (p.userExpLevels.length < 2) return scorePreparedForLevel(job, p, now);
+  // One reference instant for the whole score, floored to the hour: the same row and answers give the same number on
+  // every route and every surface within that hour (see scoreReferenceInstant).
+  const referenceNow = scoreReferenceInstant(now);
+  if (p.userExpLevels.length < 2) return scorePreparedForLevel(job, p, referenceNow);
   // Several selected levels: any match counts. The job gets the result of its best-fitting level
   // (first level wins a tie, in canonical order), so card, detail and unlock scores stay equal.
   let best: ScoredJobResult | null = null;
   for (const level of p.userExpLevels) {
-    const r = scorePreparedForLevel(job, { ...p, userExp: level, userExpLevels: [] }, now);
+    const r = scorePreparedForLevel(job, { ...p, userExp: level, userExpLevels: [] }, referenceNow);
     if (!best || r.score > best.score) best = r;
   }
   return best as ScoredJobResult;

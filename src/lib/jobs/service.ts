@@ -14,7 +14,7 @@ import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequire
 import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { CandidateProfile } from "../resume/types";
 import type { MatchBreakdown } from "./displayScore";
-import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision, remapMatchScore, displayScoreFromRankedRow } from "../matcher/scoring";
+import { computeFitDiagnostics, FitDiagnosticsResult, withSharedScore, scoreInputRevision, clampMatchScore, remapMatchScore, displayScoreFromRankedRow } from "../matcher/scoring";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import type { UserPreferences } from "@/lib/auth/types";
 import { sanitizeExternalUrl, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
@@ -1686,7 +1686,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (!preferences || !hasOnboardingAnswers(preferences as any)) return null;
         const masked = { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
         const r = scoreJobRecommendation(masked, preferences as any, scoredAt);
-        return typeof r?.score === "number" && Number.isFinite(r.score) ? remapMatchScore(r.score) : null;
+        return typeof r?.score === "number" && Number.isFinite(r.score) ? clampMatchScore(remapMatchScore(r.score)) : null;
       };
       const mappedJobs: LiveJob[] = data.map((row: any) => {
         const resolvedLogo = (isPro && row.company && row.company !== "Verified Employer")
