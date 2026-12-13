@@ -2,6 +2,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
+import { tenantAllows } from '../utils/tenant-robots';
 import { cleanText, cleanAndTruncateDescription, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 
 // Freshworks Freshteam careers portal. Public, unauthenticated, one GET per board:
@@ -75,7 +76,11 @@ export class FreshteamAdapter implements SourceAdapter {
     const cards: FreshteamCard[] = [];
     // The list is paged; read every page the pager advertises, so a big board is not silently cut at page one.
     for (let page = 1; page <= 20; page++) {
-      const html = await politeFetchText(page === 1 ? `${base}/jobs` : `${base}/jobs?page=${page}`);
+      // Ask the tenant's own robots.txt rather than relying on the vendor apex failing open (freshteam.com has no A record).
+      if (!(await tenantAllows(`${tenant}.freshteam.com`, ['/jobs'], 1000))) {
+        throw new Error('freshteam: the tenant robots.txt disallows /jobs');
+      }
+      const html = await politeFetchText(page === 1 ? `${base}/jobs` : `${base}/jobs?page=${page}`, { skipRobotsCheck: true });
       // A page that no longer carries the card markup is a failed board, never an empty one.
       if (!html.includes('data-portal-title')) {
         if (page === 1) throw new Error('freshteam: page does not carry the job card markup (structure changed)');

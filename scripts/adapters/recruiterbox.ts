@@ -2,6 +2,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
+import { tenantAllows } from '../utils/tenant-robots';
 import { cleanText, cleanAndTruncateDescription, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 
 // Recruiterbox public job widget. One GET per board, no account needed:
@@ -63,7 +64,11 @@ export class RecruiterboxAdapter implements SourceAdapter {
       throw new Error('recruiterbox: target must be "{tenant}"');
     }
     const base = `https://${tenant}.recruiterbox.com`;
-    const html = await politeFetchText(`${base}/widget/jobs`);
+    // The vendor apex answers `Disallow: /`; the tenant's own host is the authority for its own pages.
+    if (!(await tenantAllows(`${tenant}.recruiterbox.com`, ['/widget/jobs'], 1000))) {
+      throw new Error('recruiterbox: the tenant robots.txt disallows /widget/jobs');
+    }
+    const html = await politeFetchText(`${base}/widget/jobs`, { skipRobotsCheck: true });
     if (!html.includes('recruiterbox_all_jobs_job_item')) {
       throw new Error('recruiterbox: page does not carry the job widget markup (structure changed)');
     }

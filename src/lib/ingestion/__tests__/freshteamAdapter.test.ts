@@ -10,16 +10,23 @@ const fixtureHtml = readFileSync(
 vi.mock('../../../../scripts/utils/polite-fetch', () => ({
   politeFetchText: vi.fn(),
 }));
+vi.mock('../../../../scripts/utils/tenant-robots', () => ({
+  tenantAllows: vi.fn(),
+}));
 
 import { politeFetchText } from '../../../../scripts/utils/polite-fetch';
+import { tenantAllows } from '../../../../scripts/utils/tenant-robots';
 import { FreshteamAdapter, parseFreshteamCards } from '../../../../scripts/adapters/freshteam';
 
 const mocked = politeFetchText as unknown as ReturnType<typeof vi.fn>;
+const robots = tenantAllows as unknown as ReturnType<typeof vi.fn>;
 const source = { id: 'freshteam-10times', name: '10times (freshteam)', type: 'freshteam' as const, target: '10times', enabled: true };
 
 describe('freshteam adapter', () => {
   beforeEach(() => {
     mocked.mockReset();
+    robots.mockReset();
+    robots.mockResolvedValue(true);
   });
 
   it('parses the recorded live list page into cards', () => {
@@ -79,5 +86,19 @@ describe('freshteam adapter', () => {
 
   it('rejects a target that is not a tenant slug', async () => {
     await expect(new FreshteamAdapter().fetchJobs({ ...source, target: 'a/b' } as any)).rejects.toThrow(/tenant/);
+  });
+  it('asks the tenant robots.txt and skips the shared check on its own fetch', async () => {
+    mocked.mockResolvedValue(fixtureHtml);
+    await new FreshteamAdapter().fetchJobs(source as any);
+    expect(robots).toHaveBeenCalledWith('10times.freshteam.com', ['/jobs'], 1000);
+    const [url, options] = mocked.mock.calls[0];
+    expect(String(url)).toContain('/jobs');
+    expect(options).toEqual({ skipRobotsCheck: true });
+  });
+
+  it('fails the board when the tenant robots.txt disallows the path', async () => {
+    robots.mockResolvedValue(false);
+    await expect(new FreshteamAdapter().fetchJobs(source as any)).rejects.toThrow(/robots/);
+    expect(mocked).not.toHaveBeenCalled();
   });
 });
