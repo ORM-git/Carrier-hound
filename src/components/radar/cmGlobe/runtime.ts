@@ -425,7 +425,6 @@ const renderJobs = async (skeleton) => {
   ul.replaceChildren(...(list.length ? list.map((j, k) => {
     const li = mk('li', 'job');
     li.style.setProperty('--i', String(k));
-    li.tabIndex = 0;
     const logo = mk('span', 'logo');
     logo.style.background = j.lg[0];
     logo.style.color = j.lg[1];
@@ -452,6 +451,14 @@ const renderJobs = async (skeleton) => {
     const body = mk('div');
     body.append(say(mk('h3'), j.title), say(mk('p'), j.area ? `${j.co}, ${j.area}` : j.co), tags);
     li.append(logo, body);
+    // The whole card opens the job. /job-detail?id=<id> is the route the dashboard already links to, so a
+    // reader lands on that role rather than on a generic feed. Only the opaque id goes in the URL: a card
+    // showing "Verified Employer" must not carry the employer's name anywhere, including its link.
+    const link = document.createElement('a');
+    link.className = 'joblink';
+    link.href = `/job-detail?id=${encodeURIComponent(j.id)}`;
+    link.setAttribute('aria-label', `${j.title} at ${j.co}`);
+    li.append(link);
     return li;
   }) : [say(mk('li', 'empty'), 'No open roles in this city right now.')]));
   $('#shShowing').textContent = `${list.length} roles shown`;
@@ -604,10 +611,6 @@ $('#shShare').addEventListener('click', onShshareClick);
 const onDocumentqueryselClick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', String(x === b))); renderJobs(false); };
 const tabsEl = document.querySelector('.tabs');
 if (tabsEl) tabsEl.addEventListener('click', onDocumentqueryselClick);
-const onJobsClick = e => { if (e.target.closest('.job')) toast('In the app, this opens the full role'); };
-$('#jobs').addEventListener('click', onJobsClick);
-const onJobsKeydown = e => { if (e.key === 'Enter' && e.target.closest('.job')) toast('In the app, this opens the full role'); };
-$('#jobs').addEventListener('keydown', onJobsKeydown);
 let y0 = null, dy = 0; const head = $('#shHead');
   const onHeadPointerdown = e => { if (desk || e.target.closest('button')) return; y0 = e.clientY; dy = 0; sheet.style.transition = 'none'; try { head.setPointerCapture(e.pointerId); } catch {} };
 head.addEventListener('pointerdown', onHeadPointerdown);
@@ -854,8 +857,6 @@ frameRaf = requestAnimationFrame(frame);
     $('#shClose')?.removeEventListener('click', closeSheet);
     $('#shShare')?.removeEventListener('click', onShshareClick);
     tabsEl?.removeEventListener('click', onDocumentqueryselClick);
-    $('#jobs')?.removeEventListener('click', onJobsClick);
-    $('#jobs')?.removeEventListener('keydown', onJobsKeydown);
     head?.removeEventListener('pointerdown', onHeadPointerdown);
     head?.removeEventListener('pointermove', onHeadPointermove);
     head?.removeEventListener('pointerup', up);

@@ -331,6 +331,11 @@ describe("the ported globe builds and draws real cities", () => {
     // 4. the logo comes from the shared chain
     const img = container.querySelector("#jobs li.job .logo img") as HTMLImageElement | null;
     expect(img?.getAttribute("src")).toContain("unavatar.io/amazon.com");
+    // 5. the whole card opens the role at the route the dashboard already links to, and the link carries
+    //    only the opaque id - never the employer, which the mask may be hiding
+    const link = container.querySelector("#jobs li.job a.joblink") as HTMLAnchorElement | null;
+    expect(link?.getAttribute("href")).toBe("/job-detail?id=job-0");
+    expect(link?.getAttribute("href")).not.toContain("amazon");
   }, 30000);
 
   it("draws every city the board returns, not only the design's original list", async () => {
