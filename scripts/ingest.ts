@@ -1494,11 +1494,20 @@ export function shouldFailShard(summary: Pick<IngestionRunSummary, 'totalFailed'
 
 const UPDATE_RETRY_DELAY_MS = 500;
 
-/** The heartbeat is the one write that runs for almost every row on every run, so its retry is bounded twice:
- *  per call (this ladder) and per run (HEARTBEAT_MAX_RETRIES_PER_RUN). One failed chunk costs `chunkSize` rows of
- *  the source's write-error budget, and that budget is max(1, floor(rows * 0.01)), so a single 50-id chunk failure
- *  exceeds it for any source under 5,000 rows in the run and is tolerated at exactly 5,000 only because 50 > 50
- *  is false. A transient statement timeout here must not fail a shard; a genuine lookup failure still must. */
+/**
+ * The heartbeat is the one write that runs for almost every row on every run, so its retry is bounded twice:
+ * per call (this ladder) and per run (HEARTBEAT_MAX_RETRIES_PER_RUN).
+ *
+ * Where the tolerance stops, stated on the arithmetic rather than on the source's size. One failed chunk costs
+ * `chunkSize` rows of the source's write-error budget, and the budget is max(1, floor(rows * 0.01)) over
+ * rowsInSourceForBudget - which counts the unchanged rows AND the failed rows. So a source with n unchanged
+ * rows and one dead 50-id chunk is judged on n + 50 rows: at n = 4,950 that is 5,000 rows, a budget of 50 and
+ * 50 > 50 is false, so it is tolerated; at n = 4,949 it is 4,999 rows, a budget of 49 and 50 > 49, so the
+ * shard fails. The boundary is 4,950 unchanged rows, not 5,000 rows in the source, and the difference is the
+ * 50 rows the dead chunk itself contributes. scripts/test-ingest-change-detection.ts pins both sides.
+ *
+ * A transient statement timeout here must not fail a shard; a genuine lookup failure still must.
+ */
 const HEARTBEAT_MAX_ATTEMPTS = 3;
 const HEARTBEAT_MAX_RETRIES_PER_RUN = 20;
 
