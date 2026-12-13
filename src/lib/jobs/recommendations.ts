@@ -884,11 +884,23 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     }
   }
 
-  // Category match bonus if role didn't hit max 40
+  // Category match bonus if role didn't hit max 40.
+  //
+  // Compared by FIELD, not by string (13 Dec). The saved categories come from the onboarding list ("Software",
+  // "Data Analytics") while jobs carry the ingest vocabulary ("engineering", "ai"), so a literal comparison awarded
+  // this 15 points to fixtures and to almost no live row: measured on the golden corpus, a "Head of Engineering" job
+  // scored 72 with category "software" and 57 with "engineering", and the whole difference was this component.
+  //
+  // "engineering" has no CATEGORY_FIELD entry because the relevance gate refuses to trust it alone - it is the ingest
+  // default for many non-tech roles. Here the gate has already passed, so the category is a hint rather than proof and
+  // may name its own field.
   if (roleScore < 40 && userCategories.length > 0 && category) {
-    if (userCategories.some((c) => c === category || category.includes(c))) {
+    const jobField = fieldForCategory(category) ?? (category === "engineering" ? "engineering" : null);
+    const profileFields = new Set(userCategories.map((c) => fieldForCategory(c)).filter(Boolean) as string[]);
+    const matches = jobField ? profileFields.has(jobField) : userCategories.some((c) => c === category || category.includes(c));
+    if (matches) {
       roleScore = Math.min(40, roleScore + 15);
-      reasons.push(`Category match: ${category}`);
+      reasons.push(jobField ? `Category field match: ${jobField}` : `Category match: ${category}`);
     }
   }
 
