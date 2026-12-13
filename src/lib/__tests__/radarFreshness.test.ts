@@ -54,6 +54,17 @@ describe("radar payload against the newest completed ingest", () => {
     expect(r.status).toBe("insufficient");
   });
 
+  it("does not call a payload unjudgeable over a sub-second ordering skew", () => {
+    // The two timestamps come from different writers, so a few hundred milliseconds of ordering between them is not
+    // evidence of anything. This is the shape that flapped in CI: fixtures derived from `now` landed a millisecond
+    // apart, and the check read "ahead" on a cold runner and "ok" on a warm laptop.
+    const r = evaluateRadarFreshness(
+      { payloadDataAsOf: "2026-12-12T14:37:37.500Z", newestIngestFinishedAt: "2026-12-12T14:37:37.000Z", now: "2026-12-12T18:00:00Z", maxLagHours: 6 },
+    );
+    expect(r.status).toBe("ok");
+    expect(r.lagHours).toBe(0);
+  });
+
   it("treats a payload ahead of the newest ingest as unjudgeable, not as fresh", () => {
     const r = evaluateRadarFreshness(
       { payloadDataAsOf: "2026-12-12T20:00:00Z", newestIngestFinishedAt: "2026-12-12T14:37:37Z", now: "2026-12-12T20:05:00Z", maxLagHours: 6 },

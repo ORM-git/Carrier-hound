@@ -54,6 +54,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-salary-parser.ts", command: "npx tsx scripts/test-salary-parser.ts", classification: "offline" },
   { name: "scripts/test-ingestion-safety.ts", command: "npx tsx scripts/test-ingestion-safety.ts", classification: "offline" },
   { name: "scripts/test-ingest-regressions.ts", command: "npx tsx scripts/test-ingest-regressions.ts", classification: "offline" },
+  { name: "scripts/test-backfill-drain.ts", command: "npx tsx scripts/test-backfill-drain.ts", classification: "offline" },
   { name: "scripts/test-ingest-heartbeat-wiring.ts", command: "npx tsx scripts/test-ingest-heartbeat-wiring.ts", classification: "offline" },
   { name: "scripts/verify-careerops-port.ts", command: "npx tsx scripts/verify-careerops-port.ts", classification: "offline" },
   { name: "scripts/test-scrape.mjs", command: "node scripts/test-scrape.mjs", classification: "offline" },
@@ -182,6 +183,24 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-python-identity-contract.ts", command: "npx tsx scripts/test-python-identity-contract.ts", classification: "offline" },
   { name: "scripts/test-canonical-dedupe-hash.ts", command: "npx tsx scripts/test-canonical-dedupe-hash.ts", classification: "offline" },
   { name: "scripts/test-16a-repair-aware.ts", command: "npx tsx scripts/test-16a-repair-aware.ts", classification: "offline", timeout: 600000 },
+  // Adapter and robots tests that back data already shipped: registered here because a test that only
+  // runs when someone types it by hand is not a test. All 16 are offline (mock fetches, no network, no DB).
+  { name: "scripts/test-careerplug-adapter.ts", command: "npx tsx scripts/test-careerplug-adapter.ts", classification: "offline" },
+  { name: "scripts/test-comeet-paylocity-adapters.ts", command: "npx tsx scripts/test-comeet-paylocity-adapters.ts", classification: "offline" },
+  { name: "scripts/test-embeddedjson-adapter.ts", command: "npx tsx scripts/test-embeddedjson-adapter.ts", classification: "offline" },
+  { name: "scripts/test-htmllist-adapter.ts", command: "npx tsx scripts/test-htmllist-adapter.ts", classification: "offline" },
+  { name: "scripts/test-icims-adapter.ts", command: "npx tsx scripts/test-icims-adapter.ts", classification: "offline" },
+  { name: "scripts/test-jsonapi-adapter.ts", command: "npx tsx scripts/test-jsonapi-adapter.ts", classification: "offline" },
+  { name: "scripts/test-jsonld-adapter.ts", command: "npx tsx scripts/test-jsonld-adapter.ts", classification: "offline" },
+  { name: "scripts/test-kula-adapter.ts", command: "npx tsx scripts/test-kula-adapter.ts", classification: "offline" },
+  { name: "scripts/test-lock-scraper-metadata.ts", command: "npx tsx scripts/test-lock-scraper-metadata.ts", classification: "offline" },
+  { name: "scripts/test-manatal-adapter.ts", command: "npx tsx scripts/test-manatal-adapter.ts", classification: "offline" },
+  { name: "scripts/test-polite-fetch-robots-host.ts", command: "npx tsx scripts/test-polite-fetch-robots-host.ts", classification: "offline" },
+  { name: "scripts/test-robots-own-hosts.ts", command: "npx tsx scripts/test-robots-own-hosts.ts", classification: "offline" },
+  { name: "scripts/test-sitemap-robots.ts", command: "npx tsx scripts/test-sitemap-robots.ts", classification: "offline" },
+  { name: "scripts/test-softgarden-adapter.ts", command: "npx tsx scripts/test-softgarden-adapter.ts", classification: "offline" },
+  { name: "scripts/test-successfactors-adapter.ts", command: "npx tsx scripts/test-successfactors-adapter.ts", classification: "offline" },
+  { name: "scripts/test-wpjobs-adapter.ts", command: "npx tsx scripts/test-wpjobs-adapter.ts", classification: "offline" },
 
   // DB-capable suites: read operations (BLOCKED by default unless authorized on test project)
   { name: "scripts/test-enhanced-scoring.ts", command: "npx tsx scripts/test-enhanced-scoring.ts", classification: "db-read", requiresSupabase: true },
