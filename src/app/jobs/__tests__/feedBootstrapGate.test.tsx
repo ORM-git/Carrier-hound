@@ -38,8 +38,10 @@ afterEach(() => {
 });
 
 describe("the first page-1 request under a slow initial context", () => {
-  it("is issued on the deadline even while the preferences read never settles", async () => {
-    vi.useFakeTimers();
+  // Owner, 13 Dec: "Feed 3 4 second jaldi lelo". The request no longer waits for the account context behind a
+  // deadline: it is issued as soon as the session is known, and the one-request latch keeps a late arrival from
+  // firing a second one on the same load.
+  it("is issued as soon as the session is known, while the preferences read is still open", async () => {
     h.user = USER;
     h.isPro = true;
     // A preferences read that never settles: a stalled Supabase round trip on a cold start.
@@ -48,14 +50,29 @@ describe("the first page-1 request under a slow initial context", () => {
 
     render(<JobsPage />);
     await flush();
-    // The context has not settled, so the request has not been issued yet: the deadline is what changes that.
-    expect(h.calls.length).toBe(0);
 
-    await act(async () => {
-      vi.advanceTimersByTime(FEED_BOOTSTRAP_GATE_MS + 50);
-    });
-    await flush();
-
+    // No timer to advance: the session alone is enough now.
     expect(h.calls.length).toBeGreaterThan(0);
+  });
+
+  it("a preferences read that lands after the request does not fire a second one on the same load", async () => {
+    h.user = USER;
+    h.isPro = true;
+    let settlePrefs: (v: any) => void = () => {};
+    h.prefs = new Promise((res) => { settlePrefs = res; }) as any;
+    h.transport = async () => page([fixtureJob(1)], false, 1);
+
+    render(<JobsPage />);
+    await flush();
+    const issued = h.calls.length;
+    expect(issued).toBeGreaterThan(0);
+
+    // The saved row arrives late (country + job type would change the request if it were re-keyed).
+    await act(async () => {
+      settlePrefs({ countryCode: "IN", employmentTypes: ["full-time"], roles: ["designer"] });
+      await flush();
+    });
+
+    expect(h.calls.length).toBe(issued);
   });
 });

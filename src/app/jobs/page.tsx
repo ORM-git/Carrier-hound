@@ -275,6 +275,15 @@ function readScrollAnchor(): { id: string; top: number } | null {
 
 // Parent, 10 Dec (#1528): upper bound on the /jobs mount context. Env override is for tests, like the recommended
 // route's query budget; prod never sets it.
+/** The query fields that only a late saved-input arrival changes: a load must not re-issue page 1 because of them. */
+const SAVED_INPUT_QUERY_KEYS = [
+  "candidateUpdated", "preferencesUpdated", "requestCountry", "requestJobTypes", "requestWorkModel",
+  "savedFeedScope", "salaryCurrency",
+  // The resolved identity also carries the saved fallback; the explicit choices travel separately (explicit*) so a
+  // chip change still re-issues while a late saved row does not.
+  "countryCode", "jobType", "workModel",
+] as const;
+
 const CONTEXT_BOOTSTRAP_CAP_MS = Math.max(200, parseInt(process.env.JOBS_CONTEXT_CAP_MS || "6000", 10) || 6000);
 
 function JobsPageInner() {
@@ -541,6 +550,8 @@ function JobsPageInner() {
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
   const [detailStatus, setDetailStatus] = useState<"not-found" | "expired" | null>(null);
   const lastQueryKeyRef = useRef<string>("");
+  // Fields a late saved-input arrival changes on its own (see the one-request latch in the feed effect).
+  const issuedQueryFieldsRef = useRef<Record<string, unknown> | null>(null);
   // The query the reader can see, without the version markers that re-key the feed when preferences or the
   // candidate profile land late. It decides whether a re-attempt may take the rows off screen.
   const lastVisibleKeyRef = useRef<string>("");
@@ -1158,14 +1169,15 @@ function JobsPageInner() {
   // never settles must not keep the page-1 request from being issued at all (cold deploy, 11 Dec).
   useEffect(() => {
     if (feedGateOpen) return;
-    if (accessContextReady) {
-      setFeedGateOpen(true);
-      return;
-    }
-    if (!sessionResolved) return;
-    const timer = setTimeout(() => setFeedGateOpen(true), FEED_BOOTSTRAP_GATE_MS);
-    return () => clearTimeout(timer);
-  }, [accessContextReady, sessionResolved, feedGateOpen]);
+    // Owner, 13 Dec: "Feed 3 4 second jaldi lelo". The first request no longer waits for the whole account context:
+    // it is issued once the session AND the entitlement answer are known, and the preferences, resume profile and
+    // tracker reads stay off the critical path. The entitlement answer stays because the request's own shape depends
+    // on it (a paying reader must not be issued a free-shaped page 1); the rest only decorates or ranks. Whatever
+    // saved inputs have landed by then travel with it; anything later is used by the next request, never by a second
+    // request on this load (see the one-request latch below). The trade is first-paint personalisation for speed.
+    if (!sessionResolved || !isProDefinitive) return;
+    setFeedGateOpen(true);
+  }, [sessionResolved, isProDefinitive, feedGateOpen]);
 
   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
   useEffect(() => {
@@ -1260,6 +1272,11 @@ function JobsPageInner() {
       sortBy: effectiveSortBy,
       candidateUpdated: effectiveCandidate?.updatedAt || null,
       preferencesUpdated: effectivePreferences?.updatedAt || null,
+      // The explicit choices on their own, so the one-request latch can tell "the saved row arrived" apart from
+      // "the reader changed a chip" when the resolved values above move.
+      explicitCountryCode: queryCountryCode,
+      explicitJobType: queryJobType,
+      explicitWorkModel: queryWorkModel,
       // What the request will actually ask for once the explicit choice and the saved row are resolved, from
       // the same helper the pool uses. A saved row without an updatedAt used to leave this key unchanged, so
       // the feed kept the global answer while the bar displayed the saved country.
@@ -1285,7 +1302,25 @@ function JobsPageInner() {
     if (queryKey === lastQueryKeyRef.current) {
       return;
     }
+    // One page-1 request per load. With the gate opening at the session, the saved inputs (preferences, resume
+    // profile, and the country/job-type/work-model they resolve to) can land while that request is in flight, and
+    // re-keying on them would fire a second request for the same load - the duplicate #2146 coalesced away. A late
+    // arrival is used by the next request (page 2, a filter change, a reload), not by a second one here.
+    const issued = issuedQueryFieldsRef.current;
+    if (issued) {
+      const strip = (v: Record<string, unknown>) => {
+        const copy = { ...v };
+        for (const k of SAVED_INPUT_QUERY_KEYS) delete copy[k];
+        return JSON.stringify(copy);
+      };
+      if (strip(queryFields as Record<string, unknown>) === strip(issued)) {
+        lastQueryKeyRef.current = queryKey;
+        return;
+      }
+      issuedQueryFieldsRef.current = null; // a real change of question: the next issue is a new load
+    }
     lastQueryKeyRef.current = queryKey;
+    issuedQueryFieldsRef.current = queryFields as unknown as Record<string, unknown>;
 
     // Row 69: Back from a card tap returns to the saved list and scroll offset instead of reloading page 1.
     const restored = readFeedSnapshot(queryKey);
