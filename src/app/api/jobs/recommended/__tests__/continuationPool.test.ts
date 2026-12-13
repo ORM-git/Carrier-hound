@@ -142,8 +142,11 @@ describe("flag on", () => {
   });
 
   it("continuation rows obey the per-company cap (3 in the first 30): a flood from one company is deferred behind the rest", async () => {
+    // Five DISTINCT postings from one company. Distinct titles on purpose: since 13 Dec the feed folds rows that are
+    // the same company AND the same normalised title into one card, so five identical titles would be one posting and
+    // there would be no flood left to cap. The cap is about company volume, which is what this case is about.
     const big = [1, 2, 3, 4, 5].map((n) => job(`big-${n}`, {
-      title: "Account Executive", category: "sales", company_id: "co_big", company: "Big Co", location: "Mumbai, India", country_code: "IN", country: "IN",
+      title: `Account Executive ${n}`, category: "sales", company_id: "co_big", company: "Big Co", location: "Mumbai, India", country_code: "IN", country: "IN",
       posted_at: new Date(base + 2 * DAY + n * 1000).toISOString(),
     }));
     const jobs = [KNOWN, UNKNOWN, OCC, ...big];

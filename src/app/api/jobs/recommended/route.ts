@@ -59,6 +59,7 @@ import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContin
 import { planRungs, rungLabels, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { collapseIdenticalPostings } from "@/lib/jobs/identicalPostings";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
@@ -1599,6 +1600,18 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         }
       }
     }
+    // One posting, one card (owner, 13 Dec): the same "Video Editor Intern" arrived three times on one phone screen
+    // under three different ids, so nothing keyed on id could fold it. Applied ONCE, on the composed list a page is
+    // sliced from, after eligibility and every composition step - so two readers with different countries fold
+    // different sets, the count is reported once rather than per stage, and the survivor (freshest posted_at, ties on
+    // the lowest id) is the same on page 1 and page 4. A DB-paged window is the page itself, not a slice of this pool,
+    // so it is folded where it is served and the survivor can only come from inside that window.
+    let collapsedIdentical = 0;
+    const foldIdenticalPostings = (rows: any[]): any[] => {
+      const folded = collapseIdenticalPostings(rows);
+      collapsedIdentical += folded.collapsed;
+      return folded.rows;
+    };
     totalCount = dbPaging ? Math.max(dbCount ?? 0, from + dbPageRows.length + (dbHasNext ? 1 : 0)) : cachedIds ? cachedIds.length : composedLength; // Honestly reports the bounded pool total after exclusions
     // Option A: the list never ends at the last match. After every ranked row, the same hard-filtered pool
     // (role relevance gate relaxed, ranked by the same scorer) follows, minus rows already ranked. totalCount stays the matched count.
@@ -1680,7 +1693,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Same per-company cap (3 in the first 30) over the whole composed list: continuation rows never flood a company.
       // Order first, then the per-company cap: the cap's promise is "3 in the first 30 of the served order", and
       // re-sorting after it would break that promise.
-      const ordered = capJobsPerCompany(displayOrdered([...cappedJobs, ...continuationRows]), 3, 30);
+      const ordered = capJobsPerCompany(displayOrdered(foldIdenticalPostings([...cappedJobs, ...continuationRows])), 3, 30);
       moreAfterMatches = to + 1 < ordered.length;
       paginatedJobs = ordered.slice(from, to + 1);
     } else {
@@ -1688,12 +1701,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       paginatedJobs = tailPageByCursor
         ? []
         : dbPaging
-          ? dbPageRows
+          ? foldIdenticalPostings(dbPageRows)
           : cachedIds
-            ? cappedJobs
+            ? foldIdenticalPostings(cappedJobs)
             : poolWindowServed
-              ? displayOrdered(cappedJobs).slice(0, pageSize)
-              : displayOrdered(cappedJobs).slice(from, to + 1);
+              ? displayOrdered(foldIdenticalPostings(cappedJobs)).slice(0, pageSize)
+              : displayOrdered(foldIdenticalPostings(cappedJobs)).slice(from, to + 1);
       if (tailActive) {
         // Owner, 11 Dec review: tail rows already came from a query that selected their columns. Hydrating them
         // stripped them to the narrow detail set ("Untitled Position" over "Verified Employer"), and the refill could
@@ -2021,6 +2034,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // The card-vs-detail contract compares score, scoreRevision AND referenceInstant, and until this field existed no
       // surface served it, so surfaceConsistency() returned unknown/incomplete on pairs that were in fact consistent.
       referenceInstant: new Date(scoredAt).toISOString(),
+      // How many rows this request folded as the same posting (same company, same normalised title). Present only
+      // when it folded something, so a feed with no repeats gains no new field.
+      ...(collapsedIdentical > 0 ? { collapsedIdentical } : {}),
       ...(degradedReason ? { degraded: degradedReason } : {}),
       ...(fallbackWindowDays ? { windowed: true, windowDays: fallbackWindowDays } : {}),
     }, { headers: {
