@@ -319,6 +319,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       }
     }
 
+    // Owner, 13 Dec 15:04, asked whether the View Jobs path should stay open to guests: "login jaroori he".
+    // The page redirect is not the gate - this route is. A request with no valid session gets a named 401 and no
+    // rows, so a hand-made call cannot read the feed a signed-out visitor is not shown.
+    if (!isSignedIn) {
+      return respond({ error: "Unauthorized: sign in to load your feed", code: "AUTH_REQUIRED", jobs: [], totalCount: null }, { status: 401 });
+    }
+
     // Allow query params to supply or override onboarding answers (useful for guest preview and tests)
     const queryRoles = searchParams.get("roles") || searchParams.get("role") || "";
     // A multi-level Level filter (e.g. "entry,senior") is a feed filter only; it never replaces the
