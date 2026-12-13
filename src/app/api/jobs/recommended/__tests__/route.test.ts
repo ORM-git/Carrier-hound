@@ -2828,3 +2828,59 @@ describe("date posted window is a hard filter the response must honour", () => {
     expect(ids).toContain("date-stale");
   });
 });
+
+// Same batch, same finding: with the location clause removed, all 169 tests in this directory stayed green, so
+// the city/area text filter ("Or search specific city / area" in the filter bar) had no test that could fail.
+describe("the city / area text filter is a hard filter the response must honour", () => {
+  const row = (over: Record<string, unknown>) => ({
+    id: "city-1",
+    title: "Frontend Engineer",
+    company: "Fixture Co",
+    remote: true,
+    remote_scope: "worldwide",
+    category: "engineering",
+    job_type: "full-time",
+    verified: true,
+    status: "active",
+    is_active: true,
+    salary_min: 120000,
+    salary_max: 150000,
+    currency: "USD",
+    salary_period: "year",
+    apply_url: "https://example.com/apply",
+    description: "Frontend developer role",
+    skills: ["React"],
+    posted_at: new Date(Date.now() - 3600e3).toISOString(),
+    created_at: new Date().toISOString(),
+    first_seen_at: new Date().toISOString(),
+    ...over,
+  });
+
+  it("location=Bengaluru keeps the Bengaluru row and drops the Pune one", async () => {
+    const blr = row({ id: "city-blr", location: "Bengaluru, Karnataka, India" });
+    const pune = row({ id: "city-pune", location: "Pune, Maharashtra, India" });
+    state.tables.jobs = [blr, pune];
+    state.tables.jobs_public = [blr, pune];
+
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?pageSize=50&location=Bengaluru", "tok-user-no-answers")
+    );
+    expect(res.status).toBe(200);
+    const ids = (await res.json()).jobs.map((j: any) => j.id);
+    expect(ids).toContain("city-blr");
+    expect(ids).not.toContain("city-pune");
+  });
+
+  it("without the parameter both rows are eligible, so the test above is about the filter", async () => {
+    const blr = row({ id: "city-blr", location: "Bengaluru, Karnataka, India" });
+    const pune = row({ id: "city-pune", location: "Pune, Maharashtra, India" });
+    state.tables.jobs = [blr, pune];
+    state.tables.jobs_public = [blr, pune];
+
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=50", "tok-user-no-answers"));
+    expect(res.status).toBe(200);
+    const ids = (await res.json()).jobs.map((j: any) => j.id);
+    expect(ids).toContain("city-blr");
+    expect(ids).toContain("city-pune");
+  });
+});
