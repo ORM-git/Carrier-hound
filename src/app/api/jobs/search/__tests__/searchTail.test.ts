@@ -140,6 +140,26 @@ describe("the list does not end at the last rung", () => {
     }
   });
 
+  it("a reader whose only filter is a category still gets told why the row is there", async () => {
+    // The chip on the card comes from the relaxation list, and the category is not a rung any more - so without this
+    // a Design reader's tail row would arrive with an empty list, print no chip, and look like a matching row with
+    // no number on it. Owner's rule: a row outside the filters may appear, but it must say so.
+    const design = mk("00000000-0000-4000-8000-000000000009", { category: "design", title: "Product Designer" });
+    // Older than the strict row: the tail continues past the oldest row served, so a newer row is not its business.
+    const oldSales = mk("00000000-0000-4000-8000-000000000010", {
+      category: "sales", title: "Account Executive", posted_at: new Date(NOW - 5 * 86_400_000).toISOString(),
+      created_at: new Date(NOW - 5 * 86_400_000).toISOString(),
+    });
+    const rows = [design, oldSales, SALES];
+    state.tables.jobs = rows; state.tables.jobs_public = rows;
+    const body = await (await get("category=design&page=1&pageSize=5&sortBy=newest")).json();
+    const tailRow = body.jobs.find((j: any) => j.id === oldSales.id) as any;
+    expect(tailRow, "the off-category row must be served by the tail").toBeTruthy();
+    expect(tailRow.matchScore).toBeNull();
+    expect(tailRow.tierProvenance.tier).toBeGreaterThan(0);
+    expect(tailRow.tierProvenance.relaxations).toContain("role");
+  });
+
   it("eligibility is not something the tail relaxes", async () => {
     const body = await (await get(`${QS}&eligibility=on`)).json();
     expect(ids(body)).not.toContain(US_SALES.id);

@@ -1388,7 +1388,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         ...strictFilterBar, date: "", workModel: "", remoteOnly: false, jobType: "", level: "", experience: "",
         location: "", category: "",
       };
-      const tailTier = ladderRungs.length + 1;
+      // What the tail row stands on: every rung this request stepped, plus the category when the reader set one -
+      // the category is not a rung any more, so a reader whose only filter is a category would otherwise reach the
+      // tail with an empty relaxation list and the card would say nothing about why an off-category row is here.
+      const tailRelaxations: Relaxation[] = Array.from(new Set<Relaxation>([
+        ...ladderRungs.map((r) => RUNG_RELAXATION[r]),
+        ...(category && category !== "all" ? (["role"] as Relaxation[]) : []),
+      ]));
+      const tailTier = tailRelaxations.length > 0 ? ladderRungs.length + 1 : 0;
       const previousFilterBar = filterBar;
       filterBar = tailFilters;
       try {
@@ -1415,7 +1422,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
               rows.push(r);
               servedIds.add(String(r.id));
               // The terminal state says so: every rung, so the card can say why it is here and print no number.
-              baseProvenance.set(String(r.id), { tier: tailTier, relaxations: ladderRungs });
+              baseProvenance.set(String(r.id), { tier: tailTier, relaxations: tailRelaxations });
               ladderTailAdded++;
             }
             tierProvenance = baseProvenance;
