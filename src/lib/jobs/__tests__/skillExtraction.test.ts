@@ -102,6 +102,7 @@ describe("skill extraction: real listings and boundaries", () => {
       titleAbbrevRejected: 0,
       neighbourRejected: 0,
       bodyIgnoredNoSignal: 0,
+      genericRejected: 0,
       boilerplateDropped: 0,
       fundingDropped: 0,
       companyPraiseDropped: 0,

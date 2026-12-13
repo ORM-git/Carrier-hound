@@ -213,6 +213,18 @@ export function isNeighbourMention(text: string, index: number): boolean {
   return !CLAUSE_BREAK_RE.test(gap);
 }
 
+/**
+ * Function words that are a skill only when the TITLE says the role is that function (13 Dec 2026).
+ *
+ * Measured on 100 fresh rows: every remaining wrong skill that was not the employer's own name was one of these
+ * appearing in body text about something else - `Recruiting` on a Founding Operator ad, `Auditing` on a restaurant
+ * manager ad, `Payroll` on a behaviour technician ad, `Business Development` on a legal-services leadership role,
+ * `Valuation` on a demand-generation ad. A title that names the function is evidence; body text mentioning it is not.
+ */
+const GENERIC_FUNCTION_TERMS: ReadonlySet<string> = new Set(
+  ["payroll", "recruiting", "auditing", "business development", "valuation", "talent acquisition"],
+);
+
 const TITLE_STOPWORDS = new Set([
   "the", "and", "for", "with", "senior", "junior", "lead", "staff", "principal", "head", "manager", "director",
   "engineer", "developer", "specialist", "scientist", "consultant", "analyst", "associate", "intern", "remote",
@@ -346,6 +358,8 @@ export interface SkillExtractionResult {
   titleAbbrevRejected: number;
   /** Matches rejected because a collaboration cue introduced them as a neighbouring function. */
   neighbourRejected: number;
+  /** Function words rejected because the title did not name that function. */
+  genericRejected: number;
   /** Characters of body text not read because the caller asked for title-only. */
   bodyIgnoredNoSignal: number;
   /** Sentences dropped as recruiter/agency boilerplate, funding news and company praise. */
@@ -378,7 +392,7 @@ export function extractJobSkills(
     return {
       skills: [], fromTitle: false, contextRejected: 0, descriptionChars: 0,
       sources: [], hedgeDropped: 0, eligibilityDropped: 0, excludedSectionChars: 0, negated: 0, selfNamed: 0,
-      bodyIgnoredNoSignal, titleAbbrevRejected: 0, neighbourRejected: 0,
+      bodyIgnoredNoSignal, titleAbbrevRejected: 0, neighbourRejected: 0, genericRejected: 0,
       boilerplateDropped: 0, fundingDropped: 0, companyPraiseDropped: 0,
     };
   }
@@ -432,7 +446,7 @@ export function extractJobSkills(
     return {
       skills: [], fromTitle: false, contextRejected: 0, descriptionChars: description.length,
       sources: [], hedgeDropped, eligibilityDropped, excludedSectionChars: excludedSectionChars + bodyIgnoredNoSignal, negated: 0, selfNamed: 0,
-      bodyIgnoredNoSignal, titleAbbrevRejected: 0, neighbourRejected: 0,
+      bodyIgnoredNoSignal, titleAbbrevRejected: 0, neighbourRejected: 0, genericRejected: 0,
     };
   }
 
@@ -446,6 +460,7 @@ export function extractJobSkills(
   let selfNamed = 0;
   let titleAbbrevRejected = 0;
   let neighbourRejected = 0;
+  let genericRejected = 0;
 
   const companyTokens = new Set(
     String(input.company || "").toLowerCase().split(/[^a-z0-9.+#]+/).filter((t) => t.length > 2),
@@ -465,6 +480,8 @@ export function extractJobSkills(
       const m = skill.pattern.exec(group.text);
       if (m && isNegatedAt(group.text, m.index)) { negated++; return; }
       if (m && isNeighbourMention(group.text, m.index)) { neighbourRejected++; return; }
+      // A function word is evidence only where the title names the function.
+      if (source !== "title" && GENERIC_FUNCTION_TERMS.has(skill.name.toLowerCase())) { genericRejected++; return; }
     }
     hits.push({ name: skill.name, source, priority: PRIORITY[source], order });
   });
@@ -485,6 +502,7 @@ export function extractJobSkills(
     selfNamed,
     titleAbbrevRejected,
     neighbourRejected,
+    genericRejected,
     bodyIgnoredNoSignal,
     boilerplateDropped,
     fundingDropped,
