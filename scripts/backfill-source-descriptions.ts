@@ -1,0 +1,253 @@
+/**
+ * scripts/backfill-source-descriptions.ts
+ *
+ * Fills posting bodies for sources whose adapters can do better than the list payload:
+ *
+ *   workable, breezy        one request per BOARD (the adapter asks for details/verbose), 0 per posting
+ *   bamboohr, oracle,       one request per POSTING (the body only exists on a detail endpoint)
+ *   paylocity
+ *
+ * Why a separate run instead of the hourly shard: the shard fetches ~1,620 sources inside a per-source
+ * timeout and is paced at one request per second per registrable domain, so 106k detail requests inside
+ * it would starve list fetches and write nothing. This runs as a background job, one request at a time
+ * per domain, and stops dead on the first 429 or block instead of retrying through it.
+ *
+ * It writes only rows whose stored body is missing or a stub (see scripts/adapters/descriptionFetch.ts),
+ * so it is safe to re-run and safe to interrupt: every batch is committed before the next one starts.
+ *
+ * Usage:
+ *   npx tsx scripts/backfill-source-descriptions.ts --source=workable,breezy --dry
+ *   npx tsx scripts/backfill-source-descriptions.ts --source=bamboohr --per-board=400 --limit=5000
+ *   npx tsx scripts/backfill-source-descriptions.ts --source=all
+ *
+ * Env: NEXT_PUBLIC_SUPABASE_URL (or SUPABASE_URL) and SUPABASE_SERVICE_ROLE_KEY.
+ */
+import * as dotenv from 'dotenv';
+import * as fs from 'fs';
+import * as path from 'path';
+import { fileURLToPath } from 'url';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { getAdapter } from './adapters';
+import { isStubDescription } from './adapters/descriptionFetch';
+import { SourceConfig } from './types';
+import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
+
+dotenv.config();
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const args = process.argv.slice(2);
+const isDryRun = args.includes('--dry');
+const valueOf = (name: string): string | null => {
+  const withEq = args.find((a) => a.startsWith(`--${name}=`));
+  if (withEq) return withEq.slice(name.length + 3);
+  const idx = args.indexOf(`--${name}`);
+  return idx !== -1 && args[idx + 1] ? args[idx + 1] : null;
+};
+
+const LIST_MODE = new Set(['workable', 'breezy']);
+const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity']);
+const ALL_SOURCES = [...LIST_MODE, ...DETAIL_MODE];
+
+const requested = (valueOf('source') || 'all')
+  .split(',')
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
+const sourcesToRun = requested.includes('all') ? ALL_SOURCES : requested;
+for (const s of sourcesToRun) {
+  if (!ALL_SOURCES.includes(s)) {
+    console.error(`Unknown source "${s}". Known: ${ALL_SOURCES.join(', ')}`);
+    process.exit(2);
+  }
+}
+
+/** Detail requests per board per run. The hourly path caps at 50; a backfill run can afford more. */
+const PER_BOARD = Number(valueOf('per-board') || (DETAIL_MODE.has(sourcesToRun[0]) ? 400 : 50));
+/** Rows written per source per run, 0 = no cap. */
+const LIMIT = Number(valueOf('limit') || 0);
+/** Boards visited per source per run, 0 = no cap. */
+const MAX_BOARDS = Number(valueOf('boards') || 0);
+/** Per-source fetch budget handed to the adapter; details are paced by the domain floor regardless. */
+const BOARD_BUDGET_MS = Number(valueOf('budget-ms') || 20 * 60_000);
+const WRITE_BATCH = 100;
+
+function client(): SupabaseClient {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+  if (!url || !key) {
+    console.error('Missing NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY');
+    process.exit(1);
+  }
+  return createClient(url, key, { auth: { persistSession: false } });
+}
+
+/**
+ * A 429 or a block stops the whole run. The adapters catch their own fetch failures so one bad posting
+ * never fails a board, which would hide a block; this wrapper records it and the loop below aborts.
+ */
+let blocked: string | null = null;
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input: any, init?: any) => {
+  const res = await realFetch(input, init);
+  if (res.status === 429 || res.status === 403 || res.status === 503) {
+    blocked = `HTTP ${res.status} from ${String(typeof input === 'string' ? input : input?.url).slice(0, 120)}`;
+  }
+  return res;
+};
+
+function loadSources(type: string): SourceConfig[] {
+  const file = path.resolve(__dirname, 'config/companies-scheduled.json');
+  const all = JSON.parse(fs.readFileSync(file, 'utf-8')) as SourceConfig[];
+  return all.filter((s) => (s.type as string) === type && s.enabled !== false);
+}
+
+function buildSourceId(type: string, target: string): string {
+  return `${type.trim().toLowerCase()}:${target.trim().toLowerCase()}`;
+}
+
+interface StoredRow {
+  id: string;
+  source_job_id: string | null;
+  description: string | null;
+  title: string;
+}
+
+/** Stored rows for one board, with the body read from job_descriptions (jobs.description is not written). */
+async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promise<Map<string, StoredRow>> {
+  const out = new Map<string, StoredRow>();
+  let from = 0;
+  const pageSize = 1000;
+  while (true) {
+    const { data, error } = await supabase
+      .from('jobs')
+      .select('id, source_job_id, title')
+      .eq('source_id', sourceId)
+      .eq('is_active', true)
+      .range(from, from + pageSize - 1);
+    if (error) throw new Error(`jobs read failed for ${sourceId}: ${error.message}`);
+    const rows = (data || []) as Array<{ id: string; source_job_id: string | null; title: string }>;
+    for (const r of rows) if (r.source_job_id) out.set(r.source_job_id, { ...r, description: null });
+    if (rows.length < pageSize) break;
+    from += pageSize;
+  }
+  const ids = [...out.values()].map((r) => r.id);
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await supabase
+      .from('job_descriptions')
+      .select('job_id, description_text')
+      .in('job_id', ids.slice(i, i + 200));
+    if (error) throw new Error(`job_descriptions read failed: ${error.message}`);
+    for (const d of (data || []) as Array<{ job_id: string; description_text: string | null }>) {
+      for (const row of out.values()) if (row.id === d.job_id) row.description = d.description_text;
+    }
+  }
+  return out;
+}
+
+async function writeDescriptions(
+  supabase: SupabaseClient,
+  updates: Array<{ id: string; title: string; description: string }>
+): Promise<number> {
+  let written = 0;
+  for (let i = 0; i < updates.length; i += WRITE_BATCH) {
+    const batch = updates.slice(i, i + WRITE_BATCH);
+    if (isDryRun) {
+      written += batch.length;
+      continue;
+    }
+    const now = new Date().toISOString();
+    const { error: descErr } = await supabase
+      .from('job_descriptions')
+      .upsert(batch.map((u) => ({ job_id: u.id, description_text: u.description, updated_at: now })), { onConflict: 'job_id' });
+    if (descErr) {
+      console.error(`   ✗ job_descriptions upsert failed: ${descErr.message}`);
+      continue;
+    }
+    // Skills are derived from the body at write time in the ingest; keep the same rule here.
+    for (const u of batch) {
+      const skills = rowSkillsForIngest({ title: u.title, description: u.description });
+      const { error: skillErr } = await supabase.from('jobs').update({ skills }).eq('id', u.id);
+      if (skillErr) console.error(`   ✗ skills update failed for ${u.id}: ${skillErr.message}`);
+    }
+    written += batch.length;
+  }
+  return written;
+}
+
+async function main() {
+  const supabase = client();
+  const summary: Record<string, { boards: number; fetched: number; written: number; skipped: number }> = {};
+
+  for (const type of sourcesToRun) {
+    const boards = loadSources(type);
+    const stats = (summary[type] = { boards: 0, fetched: 0, written: 0, skipped: 0 });
+    console.log(`\n=== ${type}: ${boards.length} boards${LIST_MODE.has(type) ? ' (list mode: 1 request per board)' : ' (detail mode: 1 request per posting)'}`);
+
+    for (const source of boards) {
+      if (blocked) break;
+      if (MAX_BOARDS && stats.boards >= MAX_BOARDS) break;
+      if (LIMIT && stats.written >= LIMIT) break;
+
+      const adapter = getAdapter(type as any);
+      if (!adapter) {
+        console.error(`   no adapter for ${type}`);
+        break;
+      }
+      // A backfill run may take more per board than the hourly shard.
+      (adapter as any).maxDetailFetchesPerBoard = PER_BOARD;
+
+      const sourceId = buildSourceId(type, source.target);
+      let stored: Map<string, StoredRow>;
+      try {
+        stored = await loadStoredRows(supabase, sourceId);
+      } catch (err) {
+        console.error(`   ${source.id}: ${(err as Error).message}`);
+        continue;
+      }
+      const missing = [...stored.values()].filter((r) => isStubDescription(r.description)).length;
+      if (missing === 0) continue; // nothing to do on this board, so do not even fetch it
+
+      stats.boards++;
+      let jobs;
+      try {
+        jobs = await adapter.fetchJobs(source, { timeoutMs: BOARD_BUDGET_MS });
+      } catch (err) {
+        console.error(`   ${source.id}: fetch failed: ${(err as Error).message}`);
+        continue;
+      }
+      stats.fetched += jobs.length;
+
+      const updates: Array<{ id: string; title: string; description: string }> = [];
+      for (const job of jobs) {
+        if (!job.description || isStubDescription(job.description)) continue;
+        const row = stored.get(job.source_job_id);
+        if (!row) continue; // not stored (new posting): the hourly ingest will insert it
+        if (!isStubDescription(row.description)) continue; // already has a real body
+        updates.push({ id: row.id, title: row.title, description: job.description });
+      }
+      stats.skipped += missing - updates.length;
+      if (updates.length) {
+        const written = await writeDescriptions(supabase, updates);
+        stats.written += written;
+        console.log(`   ${source.id}: ${updates.length} bodies ${isDryRun ? 'would be' : ''} written (${missing} missing before)`);
+      }
+      if (blocked) break;
+    }
+
+    console.log(
+      `--- ${type}: ${stats.boards} boards visited, ${stats.fetched} postings fetched, ` +
+        `${stats.written} bodies ${isDryRun ? 'would be written' : 'written'}, ${stats.skipped} still missing`
+    );
+    if (blocked) break;
+  }
+
+  if (blocked) {
+    console.error(`\nSTOPPED on ${blocked}. Nothing else was attempted; re-run to continue where this left off.`);
+    process.exit(3);
+  }
+  console.log('\nDone.', JSON.stringify(summary));
+}
+
+main().catch((err) => {
+  console.error('backfill failed:', err);
+  process.exit(1);
+});
