@@ -1,9 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { collectArbeitnowPages } from "../../../../scripts/adapters/arbeitnow";
 import page1 from "../../../../scripts/adapters/fixtures/arbeitnow-page1-20.json";
 import page2 from "../../../../scripts/adapters/fixtures/arbeitnow-page2-20.json";
 
 const page1Url = "https://www.arbeitnow.com/api/job-board-api";
+
+const mockFetch = vi.hoisted(() => ({ pages: {} as Record<string, unknown> }));
+vi.mock("../../../../scripts/utils/polite-fetch", () => ({
+  politeFetchJson: async (url: string) => mockFetch.pages[url],
+}));
 
 describe("collectArbeitnowPages", () => {
   it("follows links.next and keeps every page's rows", async () => {
@@ -47,5 +52,39 @@ describe("collectArbeitnowPages", () => {
     }, page1Url, 3);
     expect(calls).toBe(3);
     expect(rows).toHaveLength(page1.data.length * 3);
+  });
+  it("throws when the first page fails, so a broken board is recorded as a failure", async () => {
+    await expect(
+      collectArbeitnowPages(async () => {
+        throw new Error("page 1 timeout");
+      }, page1Url)
+    ).rejects.toThrow("page 1 timeout");
+  });
+
+  it("returns an empty list only when the feed itself answers with nothing", async () => {
+    const rows = await collectArbeitnowPages(async () => ({ data: [], links: { next: null } }) as never, page1Url);
+    expect(rows).toHaveLength(0);
+  });
+});
+
+describe("ArbeitnowAdapter.fetchJobs", () => {
+  it("keeps one row per slug when the pages overlap as the feed rotates", async () => {
+    const job = (slug: string) => ({
+      slug,
+      company_name: "Acme Ltd",
+      title: `Role ${slug}`,
+      description: "Body",
+      remote: true,
+      url: `https://example.test/${slug}`,
+    });
+    const page2Url = "https://www.arbeitnow.com/api/job-board-api?page=2";
+    mockFetch.pages = {
+      [page1Url]: { data: [job("a"), job("b"), job("c")], links: { next: page2Url } },
+      [page2Url]: { data: [job("c"), job("d")], links: { next: null } },
+    };
+    const { ArbeitnowAdapter } = await import("../../../../scripts/adapters/arbeitnow");
+    const adapter = new ArbeitnowAdapter();
+    const rows = await adapter.fetchJobs({ type: "arbeitnow" } as never);
+    expect(rows).toHaveLength(4);
   });
 });

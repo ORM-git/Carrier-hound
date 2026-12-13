@@ -46,6 +46,7 @@ export async function collectArbeitnowPages(
 ): Promise<ArbeitnowJob[]> {
   const seenPages = new Set<string>();
   const rows: ArbeitnowJob[] = [];
+  let pageError: unknown = null;
   let url: string | null = firstUrl;
   for (let page = 0; page < maxPages && url; page++) {
     if (seenPages.has(url)) break;
@@ -53,7 +54,8 @@ export async function collectArbeitnowPages(
     let data: ArbeitnowResponse | null = null;
     try {
       data = await fetchJson(url);
-    } catch {
+    } catch (err) {
+      pageError = err;
       break; // a failed page is not proof the board ended; keep what we already collected
     }
     if (!data || !Array.isArray(data.data)) break;
@@ -61,6 +63,11 @@ export async function collectArbeitnowPages(
     rows.push(...data.data);
     url = data.links?.next ?? null;
   }
+  // A first-page failure is not an empty board. Rethrowing it lets ingest record the source as failed
+  // (recordSourceFailure, board health, retryWithBackoff, self-heal) instead of writing ok:true/fetched:0,
+  // which reads as a healthy feed whose every posting has quietly expired. Only a feed that genuinely
+  // answered with nothing returns an empty list.
+  if (rows.length === 0 && pageError) throw pageError;
   return rows;
 }
 
