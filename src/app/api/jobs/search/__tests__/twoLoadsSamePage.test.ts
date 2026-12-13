@@ -17,7 +17,7 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>,
   orders: [] as string[][],
   timeouts: 0,
-  timeoutVerifiedOrder: false,
+  failVerifiedTimes: 0,
 }));
 
 /** Sort the way PostgREST would for the orders the route actually asked for, so the two paths can differ. */
@@ -40,7 +40,10 @@ vi.mock("@supabase/supabase-js", () => {
     let recorded = false;
     const run = () => {
       if (table.startsWith("jobs") && !recorded) { recorded = true; state.orders.push([...q.orders]); }
-      if (table.startsWith("jobs") && state.timeoutVerifiedOrder && q.orders.includes("verified")) {
+      // A transient timeout: the first verified-order query of this load fails, the retry succeeds. A persistent
+      // timeout is a different case (the ladder ends in a windowed page or a 503) and is covered elsewhere.
+      if (table.startsWith("jobs") && state.failVerifiedTimes > 0 && q.orders.includes("verified")) {
+        state.failVerifiedTimes--;
         state.timeouts++;
         return { data: null, count: null, error: { code: "57014", message: "canceling statement due to statement timeout" } };
       }
@@ -99,7 +102,7 @@ beforeAll(async () => {
 beforeEach(() => {
   state.orders = [];
   state.timeouts = 0;
-  state.timeoutVerifiedOrder = false;
+  state.failVerifiedTimes = 0;
   // Thirty unverified jobs, newest first, plus one verified job older than all of them: on the verified-first
   // order it leads the page, on the plain date order it is not on page 1 at all.
   const jobs = Array.from({ length: 30 }, (_, i) => mk(i + 1, false, i + 1));
@@ -114,9 +117,9 @@ const load = async () => {
 };
 
 describe("two loads of the same search URL", () => {
-  it("return the same first page, whether or not one of them hit the statement timeout", async () => {
+  it("return the same first page when the second load hits the statement timeout", async () => {
     const first = await load();
-    state.timeoutVerifiedOrder = true; // the second load's verified-first query times out
+    state.failVerifiedTimes = 1; // the second load's verified-first query times out once, then its retry succeeds
     const second = await load();
 
     expect(first.status).toBe(200);
@@ -127,5 +130,30 @@ describe("two loads of the same search URL", () => {
     // The property: the same ids in the same order. The diff names the difference, because "the first page
     // differs" and "the verified job leads one page and is absent from the other" are different evidence.
     expect(second.ids).toEqual(first.ids);
+  });
+
+  it("return the same first page when the FIRST load hits the timeout", async () => {
+    // The other direction: a fix that makes the fallback match the primary only when the fallback runs second is
+    // a fix that happens to work. Whichever load times out, the two pages must agree.
+    state.failVerifiedTimes = 1;
+    const first = await load();
+    const second = await load();
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(state.timeouts).toBeGreaterThan(0);
+    expect(first.ids).toEqual(second.ids);
+  });
+
+  it("and both of those pages are the primary's page, not a different population", async () => {
+    // Guards the shape of the fix rather than only its consistency: the page both loads return has to be the one
+    // the verified-first order produces, with the older verified job on it. If the fallback were made to match the
+    // primary by dropping the verified job from both, the two tests above would pass and the feed would be wrong.
+    const clean = await load();
+    state.failVerifiedTimes = 1;
+    const afterTimeout = await load();
+
+    expect(afterTimeout.ids).toEqual(clean.ids);
+    expect(clean.ids[0]).toBe("00000000-0000-4000-8000-000000000099"); // the older verified job leads
   });
 });

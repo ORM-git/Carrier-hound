@@ -118,22 +118,29 @@ describe("guest list: statement-timeout fallback", () => {
     expect((await res.json()).jobs.length).toBeGreaterThan(0);
     expect(state.queries[0].orders).toEqual(["verified", "posted_at", "id"]);
   });
-  it("57014 on the verified-first query: retries once in posted_at order and returns 200 with verified rows first in the window", async () => {
-    state.failVerifiedOrder = true;
+  it("57014 on the verified-first query: the retry carries the same order, so the page is the page the same URL returns without a timeout", async () => {
+    // This test used to pin the opposite: the retry re-issued in plain date order and app code lifted verified rows
+    // to the front of that window. That reads a different population - a verified job older than the newest page is
+    // on the page for one load and absent for the other - so the same URL answered two different first pages
+    // depending on whether the database timed out. twoLoadsSamePage.test.ts is the property; this pins the query
+    // the retry issues.
+    const clean = await (await get("pageSize=4")).json();
+    state.queries = [];
+    // Two timeouts: the first attempt and the estimated-count retry, so the third query is the verified-first
+    // retry this test is about, not the count fallback.
+    state.failTimes = 2;
     const res = await get("pageSize=4");
     expect(res.status).toBe(200);
-    expect(state.queries).toHaveLength(2);
-    expect(state.queries[0].orders).toEqual(["verified", "posted_at", "id"]);
-    expect(state.queries[1].orders).toEqual(["posted_at", "id"]);
-    expect(state.queries[1].limit).toBe(5); // pageSize + 1
+    expect(state.queries).toHaveLength(3);
+    for (const q of state.queries) expect(q.orders).toEqual(["verified", "posted_at", "id"]);
+    expect(state.queries[2].limit).toBe(5); // pageSize + 1
     const body = await res.json();
-    // window by date: Role 1..4 (Role 5 is the extra row); re-sorted verified first, date order inside each group
-    expect(body.jobs.map((j: any) => j.title)).toEqual(["Role 2", "Role 4", "Role 1", "Role 3"]);
+    expect(body.jobs.map((j: any) => j.title)).toEqual(clean.jobs.map((j: any) => j.title));
     expect(body.hasNextPage).toBe(true);
-    // cursor comes from the date-last row of the window, without a verified key, so the next page continues by date
+    // The cursor carries the verified key, like the primary's, so the next page continues the same order.
     const cur: any = decodeCursor(String(body.nextCursor));
     expect(String(cur.id)).toContain("0004");
-    expect(cur.verified).toBeUndefined();
+    expect(cur.verified).toBe(true);
   });
   it("a persistent timeout ends in the degraded 503 after a bounded three queries (no loop)", async () => {
     state.failAlways = true;

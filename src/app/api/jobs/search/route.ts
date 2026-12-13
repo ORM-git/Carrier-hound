@@ -1113,11 +1113,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         queryResult = await fetchPageRows("estimated");
       }
 
-      // Statement timeout on the verified-first path (measured ~15s on broad guest filters): retry ONCE in plain date order
-      // (measured 2.4s) and put verified rows first inside the returned window in app code. Timeout-only; a normal search never gets here.
+      // Statement timeout on the verified-first path (measured ~15s on broad guest filters): retry ONCE. The retry
+      // carries the SAME order as the attempt that timed out. It used to re-issue in plain date order and lift
+      // verified rows to the front of that window in app code, which reads a different population: a verified job
+      // older than the newest page led the page on a load that did not time out and was absent from one that did,
+      // so the same URL answered two different first pages depending on the database's mood - and every page after
+      // it walked an order that changed shape underneath the cursor. Timeout-only; a normal search never gets here.
       if (queryResult.error && !isMultiWord && sortByParam === "match" && !excludedSkillKeys.length && !industryActive && isStatementTimeout(queryResult.error)) {
-        log.warn("verified-first query timed out (57014); retrying once in posted_at order");
-        verifiedOrderDropped = true;
+        log.warn("verified-first query timed out (57014); retrying once in the same order");
         queryResult = await fetchPageRows("estimated");
         usedCountMode = "estimated";
       }
