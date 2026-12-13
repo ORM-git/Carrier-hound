@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import {
   HIDDEN_PROBE_TTL_MS,
+  __setHiddenFilterForTests,
   applyHiddenFilter,
   excludeHidden,
   hiddenFilterEnabled,
@@ -60,6 +61,7 @@ const queryString = (q: any): string => {
 };
 
 afterEach(() => {
+  __setHiddenFilterForTests(null);
   resetHiddenColumnProbe();
   vi.useRealTimers();
 });
@@ -70,7 +72,11 @@ describe("probeHiddenColumn", () => {
     const probe = await probeHiddenColumn(admin);
     expect(probe.exists).toBe(true);
     expect(probe.reason).toBeNull();
+    // "probe" makes hiddenFilterEnabled run this probe instead of the test-only short-circuit, which is the same path
+    // production takes.
+    __setHiddenFilterForTests("probe");
     expect(await hiddenFilterEnabled(admin)).toBe(true);
+    __setHiddenFilterForTests(null);
   });
 
   it("answers unavailable when the column is missing, and names the migration", async () => {
@@ -134,6 +140,7 @@ describe("excludeHidden", () => {
   });
 
   it("adds exactly one hidden=false filter once the column exists", async () => {
+    __setHiddenFilterForTests("probe");
     const { admin } = fakeAdmin();
     const query = recordingQuery();
     const out = await excludeHidden(admin, query);
@@ -142,6 +149,7 @@ describe("excludeHidden", () => {
   });
 
   it("appends hidden=false to the real builder's URL and changes nothing else", async () => {
+    __setHiddenFilterForTests("probe");
     const { admin } = fakeAdmin();
     const enabled = await hiddenFilterEnabled(admin);
     const before = queryString(realQuery());

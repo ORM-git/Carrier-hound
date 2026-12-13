@@ -1,3 +1,4 @@
+import { hiddenFilterEnabled } from "@/lib/jobs/visibility";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { NextResponse } from "next/server";
 import { wireJobType } from "@/lib/jobs/formatJobType";
@@ -201,6 +202,10 @@ export async function POST(req: Request) {
       .eq("is_active", true)
       .eq("status", "active");
 
+    // A hidden job must not appear in a recommendation list: it can only remove rows an admin hid, and with no
+    // jobs.hidden column it returns the query untouched.
+    if (await hiddenFilterEnabled(supabaseAdmin)) query = query.eq("hidden", false);
+
     if (relevanceTerms.length > 0) {
       const orClauses = relevanceTerms.map((t) => `title.ilike.%${t}%`).join(",");
       query = query.or(orClauses);
@@ -226,15 +231,16 @@ export async function POST(req: Request) {
 
     // Fallback: If candidate terms returned fewer than 20 results, widen pool with active verified jobs
     if (jobsToScore.length < 20) {
-      const { data: fallbackPool } = await supabaseAdmin
+      let fallbackQuery = supabaseAdmin
         .from("jobs")
         .select(
           "id, title, company, location, salary_text, salary_min, salary_max, currency, salary_period, description, skills, apply_url, remote, remote_scope, remote_eligibility, job_type, category, country, country_code, posted_at, first_seen_at"
         ).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active")
-        .order("posted_at", { ascending: false, nullsFirst: false })
-        .limit(50);
+        .order("posted_at", { ascending: false, nullsFirst: false });
+      if (await hiddenFilterEnabled(supabaseAdmin)) fallbackQuery = fallbackQuery.eq("hidden", false);
+      const { data: fallbackPool } = await fallbackQuery.limit(50);
 
       const existingIds = new Set(jobsToScore.map((j) => j.id));
       for (const f of fallbackPool || []) {

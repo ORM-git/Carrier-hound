@@ -33,9 +33,9 @@ let cachedProbe: HiddenColumnProbe | null = null;
  * route. Under test the answer is therefore "off" unless a test asks for it explicitly, and the tests that do ask prove
  * the wiring end to end. Production never takes this path: NODE_ENV is not "test" there.
  */
-let testOverride: boolean | null = null;
+let testOverride: boolean | "probe" | null = null;
 
-export function __setHiddenFilterForTests(enabled: boolean | null): void {
+export function __setHiddenFilterForTests(enabled: boolean | "probe" | null): void {
   testOverride = enabled;
 }
 
@@ -88,8 +88,10 @@ export async function probeHiddenColumn(
 
 /** True when reads against `jobs` must exclude hidden rows right now. */
 export async function hiddenFilterEnabled(admin: any): Promise<boolean> {
-  if (testOverride !== null) return testOverride;
-  if (process.env.NODE_ENV === "test") return false;
+  if (testOverride === true || testOverride === false) return testOverride;
+  // "probe" is the escape hatch the search route test uses: it runs the real probe and the real filter application,
+  // so the production path is exercised rather than simulated by a boolean.
+  if (testOverride !== "probe" && process.env.NODE_ENV === "test") return false;
   return (await probeHiddenColumn(admin)).exists;
 }
 
