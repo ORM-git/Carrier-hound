@@ -144206,5 +144206,13 @@
   {"id": "lever-getmaple", "name": "Maple", "type": "lever", "target": "getmaple", "enabled": true},
   {"id": "lever-caslservice", "name": "Chinese American Service League", "type": "lever", "target": "caslservice", "enabled": true},
   {"id": "lever-enable", "name": "Enable", "type": "lever", "target": "enable", "enabled": true},
-  {"id": "lever-brooksrunning", "name": "Brooks Running", "type": "lever", "target": "brooksrunning", "enabled": true}
+  {"id": "lever-brooksrunning", "name": "Brooks Running", "type": "lever", "target": "brooksrunning", "enabled": true},
+  {"id": "lever-corebts", "name": "NRI North America", "type": "lever", "target": "corebts", "enabled": true},
+  {"id": "lever-fabertechnologies", "name": "Faber Work", "type": "lever", "target": "fabertechnologies", "enabled": true},
+  {"id": "lever-fullspectrumsoftware", "name": "Full Spectrum", "type": "lever", "target": "fullspectrumsoftware", "enabled": true},
+  {"id": "lever-imo-online", "name": "IMO Health", "type": "lever", "target": "imo-online", "enabled": true},
+  {"id": "lever-appsamurai", "name": "AppSamurai", "type": "lever", "target": "appsamurai", "enabled": true},
+  {"id": "lever-bogaardgroup", "name": "Bogaard Group International", "type": "lever", "target": "bogaardgroup", "enabled": true},
+  {"id": "lever-crgo", "name": "Enigma Aerospace", "type": "lever", "target": "crgo", "enabled": true},
+  {"id": "lever-fp", "name": "Future Processing", "type": "lever", "target": "fp", "enabled": true}
 ]
