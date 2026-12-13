@@ -92,9 +92,51 @@ export const ATS_HOST_KEYWORDS = [
   "successfactors.com",
   "ultipro.com",
   "recruiting.paylocity.com",
+  "paylocity.com", // the family, not just the recruiting subdomain: careers.paylocity.com is the same vendor
   // Lever's client-logo S3 bucket (observed host in the 2026-11-26 dry run). Exact bucket host only:
   // matching the bare "lever-client-logos." prefix would also block unrelated lookalike hosts.
   "lever-client-logos.s3.us-west-2.amazonaws.com",
+  // Employer ATS platforms whose own host appeared as an employer "domain" on the live feed (13 Dec 2026).
+  // Fifty of seventy-five cards on page 1 of /jobs rendered the Comeet platform favicon as the employer's
+  // logo, because the job's apply URL was on comeet.com and the render-time fallback derived a domain from it.
+  // The pilot that found these had rejected board hosts in its own rule; the product had no such list, which is
+  // how the two disagreed and the product won. Every host below is a platform one employer posts through, never
+  // an employer's own site, so a card for it gets a letter tile.
+  "comeet.com",
+  "oraclecloud.com", // Oracle Recruiting Cloud: <tenant>.fa.<region>.oraclecloud.com
+  "careerplug.com",
+  "keka.com",
+  "greythr.com",
+  "freshteam.com",
+  "zohorecruit.com",
+  "zohorecruit.eu",
+  "zohorecruit.in",
+  "zohopublic.com",
+  "kula.ai",
+  "gem.com",
+  "eightfold.ai",
+  "manatal.com",
+  // Manatal hosts its boards on careers-page.com, which the vendor list did not cover: 400 companies and 27,205
+  // active jobs reached it, and every one of them would have offered the platform's own mark as the employer's logo.
+  // Found by deriving the host set from observed apply URLs (scripts/report-observed-apply-hosts.ts) rather than by
+  // remembering it, which is the only way this class gets caught before a screenshot does.
+  "careers-page.com",
+  "softgarden.io",
+  "recruiterbox.com",
+  "darwinbox.in",
+  "turbohire.co",
+  "zwayam.com",
+  "peoplehum.com",
+  "jobscore.com",
+  "catsone.com",
+  "hireology.com",
+  "brassring.com",
+  "avature.net",
+  "phenompeople.com",
+  // careerpuck.com is a real, live vendor ("Puck", talent acquisition software) and belongs here. It is NOT a typo:
+  // the earlier reading that called it one was wrong, and the evidence is that it serves a live product page.
+  // careerplug.com was simply missing until the line above, which is the actual gap this list had.
+  "careerpuck.com",
 ];
 
 

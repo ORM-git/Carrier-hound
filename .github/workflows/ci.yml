@@ -206,7 +206,7 @@ jobs:
         run: npm run check:budget
 
   script-suites:
-    name: Script Test Suites (shard ${{ matrix.shard }}/6)
+    name: Script Test Suites (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     # The build job uploads the static export two registered suites read. Without this the shard starts before the
@@ -215,10 +215,10 @@ jobs:
 
     strategy:
       # Report every shard's result even when one fails: a red shard should not
-      # hide whether the other five were green.
+      # hide whether the other two were green.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3]
 
     steps:
       - name: Checkout Code
@@ -253,21 +253,21 @@ jobs:
         # Every registered suite still runs exactly once per run; the shard only
         # decides which job runs it. scripts/test-suite-shards.ts proves the
         # split covers the list with no gap and no duplicate.
-        run: npm run test:suite -- --shard ${{ matrix.shard }}/6
+        run: npm run test:suite -- --shard ${{ matrix.shard }}/3
 
   unit-tests:
-    name: Unit Tests (vitest, shard ${{ matrix.shard }}/3)
+    name: Unit Tests (vitest, shard ${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # vitest splits the collected test files across the shards, so every test
     # still runs once per pull request: same files, same setup file, same
     # config, nothing skipped and nothing excluded.
     strategy:
-      # A red shard must not cancel the other two: the coverage job needs all
-      # three reports, and a cancelled shard would hide whether its tests pass.
+      # A red shard must not cancel the other one: the coverage job needs both
+      # reports, and a cancelled shard would hide whether its tests pass.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
 
     steps:
       - name: Checkout Code
@@ -282,7 +282,7 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Run Unit Tests (test:unit, shard ${{ matrix.shard }}/3)
+      - name: Run Unit Tests (test:unit, shard ${{ matrix.shard }}/2)
         # vitest.shard.config.ts is vitest.config.ts with the whole-suite
         # thresholds switched off and the json reporter on: a third of the suite
         # cannot meet the whole-suite numbers on its own, and the merged report
@@ -290,7 +290,7 @@ jobs:
         run: >-
           npm run test:unit --
           --config vitest.shard.config.ts
-          --shard ${{ matrix.shard }}/3
+          --shard ${{ matrix.shard }}/2
           --coverage
           --coverage.reportsDirectory=coverage-shard-${{ matrix.shard }}
 
@@ -303,7 +303,7 @@ jobs:
           retention-days: 1
 
   coverage-gate:
-    name: Coverage Gate (merged from 3 shards)
+    name: Coverage Gate (merged from 2 shards)
     # Needs the shards' reports. A failed shard leaves this job skipped, which
     # fails the gate below instead of checking two thirds of the suite quietly.
     needs: unit-tests

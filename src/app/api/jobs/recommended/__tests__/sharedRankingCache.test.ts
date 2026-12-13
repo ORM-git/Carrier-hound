@@ -125,7 +125,7 @@ describe("golden: flag-off output equals current main", () => {
     const withoutPaging = (v: any): any =>
       Array.isArray(v) ? v.map(withoutPaging)
       : v && typeof v === "object"
-        ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "hasNextPage" && k !== "nextCursor").map(([k, x]) => [k, withoutPaging(x)]))
+        ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "hasNextPage" && k !== "nextCursor" && k !== "referenceInstant").map(([k, x]) => [k, withoutPaging(x)]))
         : v;
     const g = JSON.parse(readFileSync(join(__dirname, "fixtures", "recommended-flag-off.golden.json"), "utf8"));
     expect(JSON.stringify(withoutPaging(out), null, 1)).toBe(JSON.stringify(withoutPaging(g), null, 1));

@@ -2,8 +2,10 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
+import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 import {
   cleanText,
+  cleanAndTruncateDescription,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -19,7 +21,25 @@ import {
 // employment type. IMPORTANT: one job appears as one item PER LOCATION with the same id, so rows are merged by id
 // (totalItems counts rows, not distinct jobs).
 // The older v1 endpoint (api.rippling.com/platform/api/ats/v1/board/{slug}/jobs, bare array keyed by `uuid`) also answers
-// but has less data (no workplaceType); this adapter uses v2 only.
+// but has less data (no workplaceType); this adapter uses v2 only for the list.
+//
+// The body is a SECOND REQUEST PER POSTING. Verified 13 Dec 2026 on expo (14 jobs), caddy and govly-inc:
+//   GET https://api.rippling.com/platform/api/ats/v1/board/{slug}/jobs/{uuid}
+//   -> { description: { company: '<html>', role: '<html>' }, employmentType:{label,id}, createdOn, payRangeDetails, ... }
+// `description.role` is the posting body (1,779-5,996 chars of text measured) and `description.company` is a separate
+// blurb (677-20,914 chars), sometimes carrying the whole posting when role is empty. Neither list endpoint carries
+// either field, so there is no list-only fix here. robots.txt on api.rippling.com is 404 (no restrictions); the
+// marketing site's rippling.com/robots.txt `Disallow: /api` governs rippling.com, not this host - which is why
+// api.rippling.com is in ROBOTS_OWN_HOSTS.
+//
+// The same detail carries `createdOn`, which is the only posting date this source publishes: the list has none, so
+// every rippling row used to be stored with posted_at = null and sorted to the tail of every newest-first feed
+// (the feed orders `posted_at DESC NULLS LAST`, and the keyset cursors treat null-posted rows as a separate terminal
+// segment). Storing createdOn puts these rows back in date order.
+//
+// A SHORT FILL IS EXPECTED HERE, NOT A BUG. On expo only 8 of 14 postings (57%) carried any body at all, so the
+// honest target for rippling's ~6,105 stored rows without one is roughly 3,500-4,000, not 6,105. A posting whose
+// detail comes back empty is left without a body on purpose: there is nothing to write.
 const PAGE_SIZE = 100;
 const MAX_PAGES = 50; // 5,000 rows ceiling per board; hitting it is reported as an error page
 
@@ -48,10 +68,32 @@ interface RipplingPage {
   totalPages?: number;
 }
 
+/** `createdOn` from a v1 detail payload as an ISO timestamp. Null when absent or unparseable. */
+export function parseRipplingPostedAt(data: any): string | null {
+  const raw = data?.createdOn;
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const d = new Date(raw.trim());
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/** The posting body out of a v1 detail payload: role first, then the company blurb. Null when neither is present. */
+export function parseRipplingDetail(data: any): string | null {
+  const d = data?.description;
+  if (!d) return null;
+  if (typeof d === 'string') return d.trim() || null;
+  const parts = [d.role, d.company].filter((x: any) => typeof x === 'string' && x.trim());
+  return parts.length ? parts.join('\n\n') : null;
+}
+
 export class RipplingAdapter implements SourceAdapter {
   readonly type = 'rippling';
+  /** Detail fetches are one request per posting, so reuse whatever the pipeline already stored. */
+  readonly preloadsKnownJobs = true;
+  /** Bounded per board; rippling.com is paced at 1s, and boards are small (1-100 jobs seen). */
+  maxDetailFetchesPerBoard = 50;
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
+    const startedAt = (ctx?.now ?? Date.now)();
     const slug = source.target.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9_-]*$/.test(slug)) throw new Error('rippling: bad slug');
     const rows: RipplingItem[] = [];
@@ -83,6 +125,38 @@ export class RipplingAdapter implements SourceAdapter {
       else byId.set(r.id, { item: r, locs: [...(r.locations || [])] });
     }
 
+    // One GET per posting for the body. Only postings the pipeline has never seen are fetched here;
+    // a stored row without a body is backlog for the backfill, never retried inside the hourly shard.
+    const budget = detailBudget(ctx, startedAt);
+    const stats = emptyDetailStats();
+    const descriptionById = new Map<string, string>();
+    const postedAtById = new Map<string, string>();
+    for (const { item } of byId.values()) {
+      const known = ctx?.knownJobs?.get(`${slug}-${item.id}`);
+      if (known) {
+        if (isStubDescription(known.description)) stats.backlog++;
+        else stats.reused++;
+        continue;
+      }
+      if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
+        stats.deferred++;
+        continue;
+      }
+      stats.fetched++;
+      try {
+        const detail = await politeFetchJson<any>(
+          `https://api.rippling.com/platform/api/ats/v1/board/${encodeURIComponent(slug)}/jobs/${encodeURIComponent(item.id)}`
+        );
+        const desc = cleanAndTruncateDescription(parseRipplingDetail(detail), 4000);
+        if (desc) descriptionById.set(item.id, desc);
+        const postedAt = parseRipplingPostedAt(detail);
+        if (postedAt) postedAtById.set(item.id, postedAt);
+      } catch {
+        // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
+      }
+    }
+    logDetailPass(source.name, stats);
+
     const companyName = source.name.replace(/\s*\(Rippling\)$/i, '').trim();
     const nowIso = new Date().toISOString();
     const out: NormalizedJob[] = [];
@@ -110,14 +184,14 @@ export class RipplingAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, undefined), // no employment type in the list
         seniority: detectSeniority(title),
-        description: null,
+        description: descriptionById.get(item.id) ?? null,
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,
         salary_min: null,
         salary_max: null,
         category: source.category || detectCategory(title, [item.department?.displayName || item.department?.name || '']),
-        posted_at: null,
+        posted_at: postedAtById.get(item.id) ?? null,
         discovered_at: nowIso,
         last_seen_at: nowIso,
         verified: true,

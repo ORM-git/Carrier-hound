@@ -520,12 +520,15 @@ describe("reset and isolation", () => {
     await mount();
     expect(h.calls[0]?.sortBy).toBe("match");
     expect(screen.getAllByRole("button", { name: "For You" }).length).toBeGreaterThan(0);
-    const sortButtons = screen.getAllByRole("button", { name: /Sort by Recommended:/ });
+    const sortButtons = screen.getAllByRole("button", { name: /Sort by: Recommended/ });
     fireEvent.click(sortButtons[0]);
     fireEvent.click(screen.getByRole("button", { name: "Most recent" }));
     await flush();
     const newest = h.calls.filter((c) => c.sortBy === "newest");
     expect(newest.map((c) => c.page)).toEqual([1, 2]);
+    // The trigger names the sort that is on (audit, 13 Dec: it kept reading "Recommended" after Most recent).
+    expect(screen.getAllByRole("button", { name: /Sort by: Most recent/ }).length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("button", { name: /Sort by: Recommended/ })).toHaveLength(0);
   });
 
   it("desktop warms and refills the same way", async () => {
@@ -564,5 +567,44 @@ describe("visible first-page end and idle continuation recovery", () => {
     expect(stats.max).toBe(1);
     expect(uniqueTitles()).toHaveLength(100);
     expect(screen.getByTestId("jobs-list-end")).toBeTruthy();
+  });
+});
+
+// A degraded answer that carries rows is a real list (the owner's rule: never blank rows we have), but until now it
+// carried no anchor either, so the page had nothing to continue from and the feed stopped. The end-of-list line is
+// gated on a known total, and a degraded answer has none - so the stop was silent: no line, no load-more, nothing.
+// That silence is why it survived every screenshot check. The pair below is the point: absence of the line alone
+// cannot tell "quietly stopped" from "working".
+describe("a degraded answer is not the end of the list", () => {
+  const degraded = (withAnchor: boolean): GetJobsResult => ({
+    jobs: jobs(range(1, 25)),
+    totalCount: null,
+    hasNextPage: withAnchor,
+    nextCursor: withAnchor ? "anchor-after-degraded-page" : null,
+    isDegraded: false,
+    widerSet: true,
+  } as GetJobsResult);
+
+  it("keeps the tail alive and prints no end-of-list line when the answer carries rows and an anchor", async () => {
+    h.transport = async ({ page: p }: any) => (p === 1 ? degraded(true) : page(jobs(range(26, 50)), true));
+    await mount();
+    // The anchor is the whole difference: with it the page reads past a degraded first page, exactly as it does past
+    // a healthy one. Without it (the test below) it never asks for page 2 at all.
+    expect(pagesRequested()).toContain(2);
+    expect(uniqueTitles().length).toBeGreaterThan(25);
+    expect(uniqueTitles()).toContain("Fixture Analyst 26");
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+  });
+
+  it("shows the production shape before the fix: rows, no line, and no way to continue", async () => {
+    h.transport = async () => degraded(false);
+    await mount();
+    expect(uniqueTitles()).toEqual(names(range(1, 25)));
+    // No sentence - which is why nobody could see the stop in a screenshot.
+    expect(screen.queryByTestId("jobs-list-end")).toBeNull();
+    await tail(false);
+    await flush();
+    // And nothing to continue with: the feed ends here without saying so.
+    expect(pagesRequested()).toEqual([1]);
   });
 });

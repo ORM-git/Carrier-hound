@@ -4,7 +4,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, failJobsQueryNo: 0, hangJobsQueryNo: 0 }));
+const state = vi.hoisted(() => ({
+  tables: {} as Record<string, any[]>, jobQueries: 0, failJobsQueryNo: 0, hangJobsQueryNo: 0,
+  // A jobs read that answers late, so the route's own "is the strict pool slow" arithmetic can be exercised.
+  slowJobsQueryNo: 0, slowMs: 0,
+}));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
@@ -33,7 +37,14 @@ vi.mock("@supabase/supabase-js", () => {
     };
     const b: any = new Proxy({}, {
       get(_t, prop) {
-        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "then") {
+          return (res: any, rej: any) => {
+            const out = run();
+            const delay = state.slowJobsQueryNo === state.jobQueries ? state.slowMs : 0;
+            const settled = delay > 0 ? new Promise((r) => setTimeout(() => r(out), delay)) : Promise.resolve(out);
+            return settled.then(res, rej);
+          };
+        }
         if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
@@ -47,7 +58,13 @@ vi.mock("@supabase/supabase-js", () => {
     return b;
   }
   const client = {
-    auth: { getUser: async (t: string) => (t === "tok-free" ? { data: { user: { id: "u1", email: "u1@example.com", user_metadata: {} } }, error: null } : { data: { user: null }, error: { message: "invalid" } }) },
+    auth: { getUser: async (t: string) => {
+      // tok-user-no-answers is the reader with no onboarding answers and no resume, which the guest-shaped cases need
+      // now that a guest is refused before the feed is built (owner, 13 Dec: "login jaroori he").
+      if (t === "tok-free") return { data: { user: { id: "u1", email: "u1@example.com", user_metadata: {} } }, error: null };
+      if (t === "tok-user-no-answers") return { data: { user: { id: "u_no_answers", email: "no-answers@example.com", user_metadata: {} } }, error: null };
+      return { data: { user: null }, error: { message: "invalid" } };
+    } },
     from,
   };
   return { createClient: () => client };
@@ -88,6 +105,9 @@ beforeEach(() => {
   state.jobQueries = 0;
   state.failJobsQueryNo = 0;
   state.hangJobsQueryNo = 0;
+  state.slowJobsQueryNo = 0;
+  state.slowMs = 0;
+  delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
   const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
   state.tables = {
     jobs, jobs_public: jobs, subscriptions: [],
@@ -108,7 +128,8 @@ describe("ladder off: an explicit false only", () => {
       expect(state.jobQueries).toBe(1);
       // The paging contract (QA live, 11 Dec): hasNextPage is present and boolean on every path, so the feed page can
       // read it as evidence instead of getting undefined. Nothing else is added when the flag is off.
-      expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "page", "pageSize"]);
+      // referenceInstant joined the payload with #2126 (row 43 card-vs-detail); it is a per-response clock, not a paging field.
+      expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "page", "pageSize", "referenceInstant"]);
       expect(typeof body.hasNextPage).toBe("boolean");
       for (const j of body.jobs) expect(j).not.toHaveProperty("tierProvenance");
     }
@@ -125,6 +146,36 @@ describe("ladder on without an env var", () => {
       expect(body.jobs.find((j: any) => j.id === "t2-in-sales")?.tierProvenance).toEqual({ tier: 1, relaxations: ["role"] });
       expect(body.relaxed?.rungs).toEqual(["role"]);
     }
+  });
+});
+
+// Owner, 13 Dec: he photographed three cards under a saved Full-time filter on the match sort, signed in with a
+// resume. The cache was ruled out, the flag was measured ON for guests, and what was left was this guard: the ladder
+// was skipped outright when the strict pool took longer than STRICT_SLOW_MS. A slow pool that came back short is the
+// case that most needs the ladder, so latency now buys a smaller tier budget instead of no tiers.
+describe("a slow strict pool still continues", () => {
+  beforeEach(() => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    // Budget 4000 -> reserve 1333 -> tier budget 2667 -> the slow threshold is 1333ms. The strict pool sleeps 1500ms,
+    // so it is slow by the route's own arithmetic and still leaves ~1167ms for rungs.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "4000";
+    state.slowJobsQueryNo = 1;
+    state.slowMs = 1500;
+  });
+  afterEach(() => { delete process.env.RECOMMENDED_QUERY_BUDGET_MS; });
+
+  it("continues from a short, slow strict pool instead of ending the page", async () => {
+    const { status, body } = await call();
+    expect(status).toBe(200);
+    // The strict rows are kept, not discarded to save time...
+    expect(ids(body)).toEqual(expect.arrayContaining(["t0-known", "t0-unknown"]));
+    // ...and the ladder still runs, so the page is not left at the two strict rows.
+    expect(ids(body).length).toBeGreaterThan(2);
+    expect(body.relaxed?.rungs?.length).toBeGreaterThan(0);
+    expect(state.jobQueries).toBeGreaterThan(1);
+    // Which path produced the short page: the strict pool hit its own cap, so the answer says so. The point is that
+    // "degraded" and "still filling the page" are not opposites - it is degraded AND continued.
+    expect(body.degraded).toBe("pool-timeout");
   });
 });
 
@@ -210,6 +261,27 @@ describe("owner 13 Dec: the category holds until everything softer has opened", 
       ["o2-sales", ["role"]],
     ]);
     expect(body.relaxed).toEqual({ rungs: ["job_type", "role"], labels: ["Job type", "Category"] });
+  });
+
+  it("a guest with only a category chip continues past the strict pool: no profile, no resume, still widened", async () => {
+    // Owner, 13 Dec: "bas engineering category nahi, sab category ki baat bol raha hoon" - every category, and by
+    // intent every reader. This reader has no onboarding answers and no resume, so `personal` is false; the category
+    // rung used to require it, which left this feed with no rung at all and an end-of-list after the strict rows.
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const strict = job("g0-eng", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
+    const offCategory = job("g1-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN" });
+    state.tables.jobs = [strict, offCategory];
+    state.tables.jobs_public = state.tables.jobs;
+    // A guest can no longer reach this route (owner, 13 Dec: "login jaroori he"); the reader this case is about has no
+    // onboarding answers and no resume, which is what tok-user-no-answers is, so the subject survives the conversion.
+    const { status, body } = await call("&category=engineering", "tok-user-no-answers");
+    expect(status).toBe(200);
+    expect(ids(body)).toEqual(["g0-eng", "g1-sales"]);
+    expect(body.jobs.map((j: any) => j.tierProvenance)).toEqual([
+      { tier: 0, relaxations: [] },
+      { tier: 1, relaxations: ["role"] },
+    ]);
+    expect(body.relaxed).toEqual({ rungs: ["role"], labels: ["Category"] });
   });
 
   it("ladder off: the same request is the strict page only, and no row claims a relaxation", async () => {

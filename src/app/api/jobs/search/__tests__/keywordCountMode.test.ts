@@ -6,6 +6,8 @@ import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 
 const seen = vi.hoisted(() => ({ countModes: [] as Array<string | undefined> }));
 
+const AUTH = { Authorization: "Bearer tok-in" };
+
 vi.mock("@supabase/supabase-js", () => {
   function from(_table: string) {
     const b: any = new Proxy({}, {
@@ -19,7 +21,7 @@ vi.mock("@supabase/supabase-js", () => {
     return b;
   }
   const client = {
-    auth: { getUser: async () => ({ data: { user: null }, error: { message: "invalid" } }) },
+    auth: { getUser: async (token: string) => (token ? { data: { user: { id: "u-in" } }, error: null } : { data: { user: null }, error: { message: "invalid" } }) },
     from,
     rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
   };
@@ -46,12 +48,12 @@ describe("search count mode (FEED_NO_COUNT pinned off)", () => {
   beforeEach(() => __setFeedNoCountForTests(false));
   afterEach(() => __setFeedNoCountForTests(null));
   it("keyword search requests an estimated count, never exact", async () => {
-    await search(new Request("https://x.test/api/jobs/search?q=engineer"));
+    await search(new Request("https://x.test/api/jobs/search?q=engineer", { headers: AUTH }));
     expect(seen.countModes).toContain("estimated");
     expect(seen.countModes).not.toContain("exact");
   });
   it("a filter without a keyword still requests an exact count", async () => {
-    await search(new Request("https://x.test/api/jobs/search?category=engineering"));
+    await search(new Request("https://x.test/api/jobs/search?category=engineering", { headers: AUTH }));
     expect(seen.countModes).toContain("exact");
   });
 });
@@ -61,8 +63,8 @@ describe("no-count mode (the default)", () => {
   afterEach(() => __setFeedNoCountForTests(null));
 
   it("neither a keyword search nor a plain filter requests any count", async () => {
-    const keyword = await (await search(new Request("https://x.test/api/jobs/search?q=engineer"))).json();
-    const filter = await (await search(new Request("https://x.test/api/jobs/search?category=engineering"))).json();
+    const keyword = await (await search(new Request("https://x.test/api/jobs/search?q=engineer", { headers: AUTH }))).json();
+    const filter = await (await search(new Request("https://x.test/api/jobs/search?category=engineering", { headers: AUTH }))).json();
     expect(seen.countModes.length).toBeGreaterThan(0);
     expect(seen.countModes.every((m) => m === undefined)).toBe(true);
     expect(keyword.totalCount).toBeNull();

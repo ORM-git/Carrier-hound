@@ -107,7 +107,14 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
     expect(search).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt),");
     expect(search).toContain("matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),");
     expect(pro).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt),");
-    expect(pro).toContain("matchScore: sharedDisplayScore(row, displayAnswers, true, scoredAt),");
+    // #2175 moved the Pro detail off sharedDisplayScore and onto the same raw scorer plus the same remap, with an
+    // explicit null for a non-positive raw instead of the 50 that remapMatchScore(0) used to print. The property this
+    // guards is unchanged - one number from the same inputs at one instant - so the assertion follows the call site
+    // rather than being dropped: the detail still scores through sharedRawScore and still remaps with the list's own
+    // function, and only a rejected row differs, by design. Brittleness worth naming: this is a source-text check, so
+    // the next call-site move breaks it again; the behavioural proof of the same property is jobDetailMatchScore.
+    expect(pro).toContain("sharedRawScore(row, answers, true, scoredAt)");
+    expect(pro).toContain("raw != null && raw > 0 ? remapMatchScore(raw) : null");
   });
 });
 

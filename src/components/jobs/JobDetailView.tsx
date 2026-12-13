@@ -16,7 +16,8 @@ import Link from "next/link";
 import { LiveJob, isEarlyApplicant } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
 import { CandidateProfile } from "@/lib/resume/types";
-import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, toFitInput } from "@/lib/matcher/scoring";
+import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, isMatchScoreSuppressed, toFitInput } from "@/lib/matcher/scoring";
+import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
 import { barsHaveEvidence } from "@/lib/matcher/prefPartsEvidence";
 import { companySourceLabel } from "@/lib/company-profile/industryTags";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
@@ -363,14 +364,16 @@ export default function JobDetailView({
     }
   };
 
+  const scoreSuppressed = isMatchScoreSuppressed(job);
+  const broaderReason = (job.tierProvenance?.tier ?? 0) > 0 ? relaxedReason(job.tierProvenance?.relaxations) : null;
   const diagnostics: FitDiagnosticsResult | null = useMemo(() => {
-    if (!hasConfirmedResume || !candidate) return null;
+    if (scoreSuppressed || !hasConfirmedResume || !candidate) return null;
     try {
       return computeFitDiagnostics(candidate, toFitInput(job));
     } catch {
       return null;
     }
-  }, [hasConfirmedResume, candidate, job]);
+  }, [hasConfirmedResume, candidate, job, scoreSuppressed]);
 
   // Locked viewers (guest, Free, or a Pro row that failed to unlock) get only the server's Free-tier number (revision ".f.", non-paid
   // inputs); never the browser fit fallback or a stale Pro score. Breakdown tiles stay masked. Owner 28 Nov.
@@ -1058,7 +1061,7 @@ export default function JobDetailView({
           </div>
 
           {/* Right: Match card on the right with total % and sub-scores (Desktop) */}
-          <div className="hidden lg:block w-[280px] shrink-0">
+          {!scoreSuppressed && <div className="hidden lg:block w-[280px] shrink-0">
             {scoreState === "ready" && matchScore !== null ? (
               <div data-testid="desktop-match-score" className="p-1.5 rounded-[18px] bg-gradient-to-b from-[#DBEAFE] to-[#EFF6FF] ring-1 ring-[#BFDBFE]">
                 <div className="flex items-end justify-between gap-3 px-3.5 pt-3 pb-3">
@@ -1114,12 +1117,13 @@ export default function JobDetailView({
             ) : (
               <MatchScorePrompt state={scoreState === "ready" ? "unavailable" : scoreState} testId="desktop-match-state" className="p-4 rounded-[18px] bg-gradient-to-b from-[#EFF6FF] to-white ring-1 ring-[#BFDBFE]" />
             )}
-          </div>
+          </div>}
         </div>
+        {broaderReason && <p data-testid="detail-broader-match" title={broaderReason} className="text-xs text-[#475569]">{RELAXED_PILL}</p>}
 
         {/* Match score below desktop (phones + tablets): heading, four tiles in one row (overall highlighted with its
             match label, then Experience Level, Skill and Role Match). Numbers only with real diagnostics. */}
-        {scoreState === "ready" ? (
+        {!scoreSuppressed && (scoreState === "ready" ? (
           <>
           {prefParts && prefPartsHaveEvidence ? (
             <PrefMatchScore
@@ -1153,7 +1157,7 @@ export default function JobDetailView({
             testId="mobile-match-resume-prompt"
             className="lg:hidden mt-4 sm:mt-3 pt-3 border-t border-[#E2E8F0]"
           />
-        )}
+        ))}
       </div>
 
       {/* (3) CONTENT ORDER & (4) RIGHT RAIL */}

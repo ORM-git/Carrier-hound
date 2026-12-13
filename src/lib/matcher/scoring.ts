@@ -1,6 +1,7 @@
 import { CandidateProfile, WorkExperienceItem } from "../resume/types";
 import { SKILLS_TAXONOMY } from "../resume/parser";
 import { recencyPoints } from "../jobs/recommendations";
+import { extractJobExperience } from "../jobs/jobExperience";
 
 export interface FitDiagnosticsResult {
   score: number; // 0 to 100
@@ -555,10 +556,22 @@ export function computeFitDiagnostics(
     }
   }
 
-  // 3. Experience & Seniority Alignment (Weight: 15% - based on actual years, not position count)
+  // 3. Years of experience (Weight: 15%). This is the YEARS part, not relevant experience: the job's stated
+  // requirement is a number of years and belongs to the tile that says years.
+  //
+  // Until 13 Dec 2026 this part read the candidate's years alone, so "7+ years" and "new grad" scored identically for
+  // the same candidate. When the ad states a figure, the candidate's years are compared against it: inside or above
+  // the band scores full, one year short scores 12, two or more short scores 8. Being over the band is deliberately
+  // not penalised here - the seniority rule owns over-qualification, and penalising one mismatch twice would stop the
+  // composition being explainable. A row that states no figure keeps the old candidate-side ladder, because absent
+  // data must not become a penalty.
+  const jobYears = extractJobExperience({ title: normalizedJob.title, description: normalizedJob.description });
   let experienceScore = 0;
 
-  if (yearsOfExperience >= 5) experienceScore = 15;
+  if (jobYears.requiredYearsMin !== null) {
+    const shortfall = jobYears.requiredYearsMin - yearsOfExperience;
+    experienceScore = shortfall <= 0 ? 15 : shortfall <= 1 ? 12 : 8;
+  } else if (yearsOfExperience >= 5) experienceScore = 15;
   else if (yearsOfExperience >= 2) experienceScore = 12;
   else if (yearsOfExperience >= 0.5) experienceScore = 8;
   else if (yearsOfExperience > 0) experienceScore = 4;
@@ -757,7 +770,14 @@ export function scoreInputRevision(row: Record<string, unknown>, includePaidInpu
  * The one displayed score for card, detail and Match Insights: the job's shared (server) score, else the fit
  * fallback computed from the same job object, one clamp. Same job object + candidate => same number everywhere.
  */
-export function displayMatchScore(job: { matchScore?: number | null }, fallback: { score: number } | null): number | null {
+type MatchScoreEvidence = { matchScoreSuppressed?: boolean; tierProvenance?: { tier: number } };
+
+export function isMatchScoreSuppressed(job: MatchScoreEvidence): boolean {
+  return job.matchScoreSuppressed === true || (job.tierProvenance?.tier ?? 0) > 0;
+}
+
+export function displayMatchScore(job: MatchScoreEvidence & { matchScore?: number | null }, fallback: { score: number } | null): number | null {
+  if (isMatchScoreSuppressed(job)) return null;
   if (typeof job.matchScore === "number" && !Number.isNaN(job.matchScore)) return clampMatchScore(job.matchScore);
   return fallback && typeof fallback.score === "number" && !Number.isNaN(fallback.score) ? clampMatchScore(remapMatchScore(fallback.score)) : null;
 }
@@ -908,6 +928,8 @@ export interface RecommendedRankingJobInput {
   postedAt?: string | null;
   /** Shared recommendation score from the server (src/lib/jobs/recommendations.ts), when the feed provides one. */
   matchScore?: number | null;
+  /** Which tier admitted the row (0 = the strict pool, >0 = admitted by a relaxation). Absent means strict. */
+  tierProvenance?: { tier?: number | null; relaxations?: string[] } | null;
 }
 
 export interface RecommendedRankingPreferences {
@@ -1140,6 +1162,15 @@ export function shouldApplyRecommendedRanking(activeTab: string, sortBy: string)
  * (take it once before calling Array#sort, not inside this comparator) so every
  * comparison is evaluated against the same instant.
  */
+/**
+ * The tier a row was admitted in: 0 is the strict pool, above 0 means a relaxation let it in. A row with no
+ * provenance is a strict row, because every path that widens a row marks it.
+ */
+export function recommendedRowTier(job: RecommendedRankingJobInput): number {
+  const tier = job.tierProvenance?.tier;
+  return typeof tier === "number" && Number.isFinite(tier) ? tier : 0;
+}
+
 export function compareByRecommendedRanking(
   a: RecommendedRankingJobInput,
   b: RecommendedRankingJobInput,
@@ -1147,6 +1178,15 @@ export function compareByRecommendedRanking(
   preferences?: RecommendedRankingPreferences | null,
   now: number = Date.now()
 ): number {
+  // Tier before score (owner, 13 Dec): a row admitted by relaxing a filter is a broader match, and no score can
+  // make it an exact one. The server already sends the page tier-then-score (recommended/route.ts); the browser
+  // re-sorts the merged list to order it by the score it prints, and that pass used to lift a relaxed row above
+  // an exact one whenever the relaxed row printed a bigger number (audit: an engineering row at 82 above five
+  // design rows at 50). Comparing the tier first keeps the server's boundary and the browser's order the same.
+  const tierA = recommendedRowTier(a);
+  const tierB = recommendedRowTier(b);
+  if (tierA !== tierB) return tierA - tierB;
+
   // The feed already ranked these with the shared recommendation score: keep that order (one scoring path).
   // The weighted local score below only orders lists that carry no shared score.
   //

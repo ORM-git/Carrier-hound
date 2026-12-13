@@ -12,11 +12,10 @@ import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceEx
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
-import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { loadDisplayScoreAnswers, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
-import type { ProAccessStatus } from "@/lib/billing/types";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
 import {
@@ -29,7 +28,7 @@ import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
-import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
+import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
@@ -38,8 +37,6 @@ import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
-import { withRecommendedGuestCache } from "@/lib/cache/recommendedGuestSharedCache";
-import { createGuestRankedListStore, guestRankedListKey } from "@/lib/jobs/guestRankedListCache";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, normalizeUserCountries, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
@@ -53,7 +50,7 @@ import { combineLevelClause, levelExceptionClause, levelExceptionTerms } from "@
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
-import { planRungs, rungLabels } from "@/lib/jobs/relaxationLadder";
+import { planRungs, rungLabels, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
@@ -322,6 +319,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       }
     }
 
+    // Owner, 13 Dec 15:04: "login jaroori he" is enforced on the /jobs page (middleware PROTECTED_ROUTES). This route
+    // keeps its guest-capable preview branch, so the paid-gating matrix and the privacy identity matrix keep the
+    // coverage they were written for; a 401 here would make every guest branch below unreachable.
+
     // Allow query params to supply or override onboarding answers (useful for guest preview and tests)
     const queryRoles = searchParams.get("roles") || searchParams.get("role") || "";
     // A multi-level Level filter (e.g. "entry,senior") is a feed filter only; it never replaces the
@@ -485,6 +486,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       level: levelParam, experience: experienceParam, workModel: workModelParam,
       date: dateParam, salaryMin: salaryMinParam,
     };
+    // The salary floor is hard (owner, 13 Dec): it is not a rung, and no widened query drops it. The only way past it
+    // is the reader asking, `belowFloor=1`, and the rows that answer that ask are marked like any other widened row.
+    const salaryFloorActive = Boolean(salaryMinParam && parseInt(salaryMinParam, 10) > 0);
+    const belowFloor = salaryFloorActive && belowFloorRequested(searchParams.get(BELOW_FLOOR_PARAM));
+    if (belowFloor) strictFilters.salaryMin = "";
 
     // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
     // copies plus a `filters` set with exactly one entry cleared (its own tier's filter). worldwideOnly is the T7
@@ -796,6 +802,71 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       );
     };
 
+    // Owner, 13 Dec: exact matches first, broader matches after - and a card never prints a number that did not
+    // decide its position. Those two rules together, not either one alone.
+    //
+    // Before this the page was ordered by the relaxed ranker's raw score (recommendations.ts sets matchScore =
+    // s.score) and printed with a second, stricter score over the display answers (sharedDisplayScore ->
+    // remapMatchScore(scoreJobRecommendation(row, displayAnswers))). Two functions over two different inputs, so a
+    // row could sort high and print 50: measured on the route harness as 50, 81.21, 50, 50, 81.21, and live on a
+    // clean category=engineering answer as a 50 above a 96.08.
+    //
+    // The shape:
+    // - Tier 0 (the strict pool) sorts by the score it prints, so order and number agree, and a row the display
+    //   scorer puts at raw 0 is dropped: remapMatchScore(0) is 50, so keeping it prints a number that says nothing
+    //   and outranks a row that prints 81. A row admitted deliberately (a saved role the Level facet excludes) is
+    //   never dropped: no display score overrules a designed admission.
+    // - Relaxed tiers keep his ordering rule (they come after the strict rows) and sort by score within the tier,
+    //   but print no number: a row admitted by a different rule is not on the same scale as the exact rows above
+    //   it, and printing 74 under a 68 is the contradiction this fixes.
+    // - A degraded answer was never scored for admission, so it keeps its rows and prints nothing.
+    const displayOrdered = (rows: any[]): any[] => {
+      const answersForDisplay = displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null);
+      if (!answersForDisplay || rows.length === 0 || relaxedFallbackPool) return rows;
+      const exceptionTerms = levelExceptionTerms(strictFilters.level, answers.roles || []).map((t) => t.toLowerCase());
+      const admittedByException = (row: any) => {
+        if (exceptionTerms.length === 0) return false;
+        const title = String(row.title ?? "").toLowerCase();
+        return exceptionTerms.some((t) => title.includes(t));
+      };
+      const raw = new Map<string, number | null>();
+      // Provenance when the ladder ran; otherwise a row outside the strict pool was admitted deliberately (a
+      // continuation refill, a tail page) and is treated as relaxed: kept, and printed without a number.
+      const tierOf = (row: any) => tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1);
+      // Bounded: only the rows that can reach this page are scored, plus one page of slack for the zeros dropped out
+      // of them. Scoring every composed row would be a second full scoring pass on the request's hot path.
+      const needed = to + 1 + pageSize;
+      let keptSoFar = 0;
+      for (let i = 0; i < rows.length; i++) {
+        if (keptSoFar >= needed) break;
+        const r = sharedRawScore(rows[i], answersForDisplay, isPro, scoredAt);
+        raw.set(rows[i].id, r);
+        const keep = r === null || r > 0 || tierOf(rows[i]) > 0 || admittedByException(rows[i]) || Boolean(explicitCategory);
+        if (keep) keptSoFar++;
+      }
+      const kept = rows.filter((row) => {
+        if (!raw.has(row.id)) return true; // beyond the scored window: cannot reach this page, order preserved
+        // `?? null` because Map.get is typed number | null | undefined: the `raw.has` guard above already returned
+        // for a row outside the scored window, so undefined cannot reach here, and null keeps the row.
+        const r = raw.get(row.id) ?? null;
+        return r === null || r > 0 || tierOf(row) > 0 || admittedByException(row) || Boolean(explicitCategory);
+      });
+      // His rule first (exact before broader), then the printed score inside each tier.
+      const byTierThenScore = (a: any, b: any) => {
+        const ta = tierOf(a);
+        const tb = tierOf(b);
+        if (ta !== tb) return ta - tb;
+        const sa = raw.get(a.id) ?? -1;
+        const sb = raw.get(b.id) ?? -1;
+        if (sa !== sb) return sb - sa;
+        const ap = a.posted_at ?? "";
+        const bp = b.posted_at ?? "";
+        if (ap !== bp) return ap < bp ? 1 : -1;
+        return String(b.id).localeCompare(String(a.id));
+      };
+      return kept.slice().sort(byTierThenScore);
+    };
+
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
 
@@ -846,30 +917,6 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Tier/continuation pools compose beyond the ranked list, so those flags bypass this cache.
     // Test runs keep the historical per-request path unless a test opts the cache in explicitly
     // (same pattern as __CAREERMONKE_LEGACY_JOBS_SERVICE in jobs/service.ts).
-    const guestCacheOn = !(process.env.NODE_ENV === "test" && !process.env.__CAREERMONKE_GUEST_FEED_CACHE);
-    // Tier continuation + guest cache (owner, 6 Dec, option b): continuation composes extra pools
-    // only for a personal requester (isPersonalized || hasResume); for anyone else declaredOrder is
-    // empty and the block below is a pass-through over the strict pool. So non-personal guests use
-    // the cache with the flag ON, keyed by the flag state (a flip never serves the other mode's
-    // list); personal requesters keep bypassing it, since their per-request tier composition is real.
-    let guestCacheOutcome: "hit" | "miss" | "off" = "off";
-    let guestCacheKey: string | null = null;
-    if (guestCacheOn && !dbPaging && !dbTail && !cachedIds && !signedInUserId && excludedSkillKeys.length === 0 && !industryActive
-      && (!tierContinuationOn || !(isPersonalized || hasResume))
-      && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
-      const paramsSignature = Array.from(searchParams.entries())
-        .filter(([k]) => k !== "page" && k !== "pageSize")
-        .sort(([ka, va], [kb, vb]) => (ka + "\u0000" + va < kb + "\u0000" + vb ? -1 : 1))
-        .map(([k, v]) => `${k}=${v}`)
-        .join("&");
-      guestCacheKey = guestRankedListKey({ targetTable, paramsSignature, answersHash: fnv1aHex(JSON.stringify(answers)), poolMode: tierContinuationOn ? "tc" : "base" });
-      const guestStore = createGuestRankedListStore({
-        redis: getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }),
-      });
-      cachedIds = await guestStore.get(guestCacheKey);
-      guestCacheOutcome = cachedIds ? "hit" : "miss";
-    }
-
     // Hit: fetch only this page's rows by id, under the same visibility/active filters, in the cached order.
     const fetchCachedPage = async (ids: string[]) => {
       if (ids.length === 0) return { data: [] as any[], error: null };
@@ -1146,25 +1193,26 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // request, so it reported time that was not scoring and read 0 on the cache-hit path.
     const scoreStart = Date.now();
     let cappedJobs = dbPaging ? dbPageRows : cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
+    // The rows the strict pool produced, before any deliberate admission is appended (a continuation refill, a tail
+    // page, a relaxed tier). Only these can be dropped for scoring zero; anything admitted on purpose is kept.
+    const strictPoolIds = new Set<string>(cappedJobs.map((j: any) => j.id));
+    // Kept measured around the call it names: main's copy still reported `Date.now() - scoredAt`, the reference
+    // instant taken near the top of the request, which counts work that is not scoring and reads 0 on a cache hit.
     serverTiming.push(`score;dur=${Date.now() - scoreStart}`);
-
-    // Guest cache miss above: freeze this request's composed order for follow-up pages.
-    // Never a degraded answer: a slow request that served one cheap row used to be frozen here for the whole TTL, so
-    // the next request read that single row back and the slug appeared to answer differently seconds apart (QA, 12 Dec:
-    // ai answered 1 row and then 25). Length is deliberately not part of the test. A narrow filter really does have
-    // three matches, and refusing to cache it meant every repeat went back to a pool query for the same three rows.
-    const cacheableList = !degradedReason;
-    if (guestCacheKey && !cachedIds && cacheableList) {
-      await createGuestRankedListStore({
-        redis: getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) }),
-      }).set(guestCacheKey, cappedJobs.map((j: any) => j.id));
-    }
 
     // Row 71 tier continuation (owner decisions 1 Dec: row 49 widen and show, no end message; row 50 unknown
     // requirements pass unchanged; 9 Dec reading B: each tier relaxes only its own filter). Default off. Widened
     // tiers rank with relaxed inputs; displayed scores below still use the user's real answers, so a job's score
     // never depends on the tier it came from.
     let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = null;
+    if (belowFloor) {
+      const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), searchParams.get("salaryMinCurrency"));
+      const marked = new Map<string, { tier: number; relaxations: Relaxation[] }>();
+      for (const j of cappedJobs as any[]) {
+        if (salaryBelowFloor(j, floorUsdYearly)) marked.set(String(j.id), { tier: 0, relaxations: [SALARY_FLOOR_RELAXATION] });
+      }
+      if (marked.size > 0) tierProvenance = marked;
+    }
     // The rungs this request could step down, and the terminal rows this page continued with (both empty when the
     // ladder is off or the composed pools still cover the page).
     let ladderRungs: Relaxation[] = [];
@@ -1172,12 +1220,35 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let ladderTailHasNext = false;
     // Every row the composed ladder can return, strict pool included, so a terminal row is hydrated like any other.
     let rowsByIdForLadder: Map<string, any> = new Map();
-    // Skip widening when the strict pool was slow, or already covers rows beyond this page (QA, owner
-    // P0: a literal ">= pageSize" would break the pinned paging-across-tiers contract, row 49).
-    const skipTierContinuation = dbPaging || poolDegraded || strictMs > STRICT_SLOW_MS || cappedJobs.length > to + 1;
-    if (strictMs > STRICT_SLOW_MS) {
-      log.warn("Strict pool slow; skipping tier continuation", { strictMs, thresholdMs: STRICT_SLOW_MS });
+    // Skip widening only when there is nothing to widen (db paging, a degraded pool, or a pool that already covers
+    // rows beyond this page - QA, owner P0: a literal ">= pageSize" would break the pinned paging-across-tiers contract,
+    // row 49), or when the tier budget is genuinely spent.
+    //
+    // Owner, 13 Dec: a SLOW strict pool is not one of those reasons. It used to be (`strictMs > STRICT_SLOW_MS` skipped
+    // the ladder entirely), which meant the case that most needs the ladder - a strict pool that came back short and
+    // slow - was the one case that refused to continue, and a slow query turned into a feed that looked empty: he
+    // photographed exactly that, three cards under a saved Full-time filter on the match sort. Latency buys a smaller
+    // tier budget, not no tiers.
+    const strictSlow = strictMs > STRICT_SLOW_MS;
+    // A degraded pool is the strongest case for the ladder, not a reason to skip it: the plain-pool fallback is what a
+    // strict pool that ran out of its cap degrades to, and it is a SHORT page - the exact shape the owner photographed
+    // (three cards, signed in, match sort, saved Full-time filter). It used to be listed below as a skip reason, which
+    // meant a slow query both lost its personalised pool and stopped filling. The rows it did return are kept.
+    // What is actually left of this request's tier budget, not a slice computed from scratch: the deadline above already
+    // accounts for the total budget and any clamp the request picked up.
+    const tierBudgetLeftMs = Math.max(0, tierDeadline - Date.now());
+    const skipTierContinuation = dbPaging || cappedJobs.length > to + 1 || tierBudgetLeftMs <= 0;
+    if (strictSlow && !skipTierContinuation) {
+      log.warn("Strict pool slow; continuing with the rest of the tier budget", {
+        strictMs, thresholdMs: STRICT_SLOW_MS, tierBudgetLeftMs,
+      });
+    } else if (strictSlow) {
+      log.warn("Strict pool slow and the tier budget is spent; serving the strict rows", {
+        strictMs, thresholdMs: STRICT_SLOW_MS, tierBudgetLeftMs,
+      });
     }
+    // The ladder runs against what is left of this request's budget rather than a fixed slice of it, so a slow strict
+    // pool shortens the rungs instead of cancelling them (tierDeadline above is that deadline).
     const tierStart = Date.now();
     if (tierContinuationOn && !skipTierContinuation) {
       // Owner 9 Dec (reading B): each tier relaxes ONLY its own filter on top of the strict list; every other
@@ -1187,7 +1258,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Owner 13 Dec: the ORDER is now src/lib/jobs/relaxationLadder.ts, and the category is second to last. It used
       // to be the first rung, so an Engineering filter answered with Finance, Other and Sales rows from row seven
       // with nothing on the card saying why.
-      const relaxTier: Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean }> = {
+      // Salary is deliberately absent: a floor never relaxes itself (owner, 13 Dec). The only widening past it is the
+      // reader's own `belowFloor=1`, applied to the strict filters above, not a tier.
+      const relaxTier: Partial<Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean }>> = {
         role: {
           filters: { category: "" },
           answers: (a) => ({
@@ -1195,7 +1268,6 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             resumeProfile: a.resumeProfile ? { ...a.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] } : a.resumeProfile,
           }),
         },
-        salary: { filters: { salaryMin: "" } },
         // Level + Experience together are one seniority filter. This tier drops the level on purpose, and the
         // saved-role exceptions are still built from the STRICT level: that is deliberate and harmless, because a
         // tier that ignores the level has nothing for an exception to override. It would matter only if the tier
@@ -1212,17 +1284,19 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const personal = isPersonalized || hasResume;
       const hasLevelFilter = Boolean(levelParam && levelParam.trim().toLowerCase() !== "all");
       const hasExperienceFilter = Boolean(experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()));
-      const salaryMinValue = parseInt(salaryMinParam || "", 10);
       // The rungs this request can step down, in ladder order (softest first, category second to last, country
       // last). Only filters the reader actually set appear, so a rung never relaxes something that was not asked for.
       const declaredOrder: Relaxation[] = planRungs({
-        salary: Boolean(salaryMinParam && !isNaN(salaryMinValue) && salaryMinValue > 0),
         date: Boolean(dateParam && datePostedCutoff(dateParam)),
         work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
         job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
         seniority: hasLevelFilter || hasExperienceFilter,
         place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"), // saved country-level places open at T7
-        category: personal && Boolean(buildRelevancePrefilter(answers) || (categoryParam && categoryParam !== "all")),
+        // A category the reader picked is their own statement of intent, profile or not (owner, 13 Dec: "bas
+        // engineering category nahi, sab category ki baat bol raha hoon"). The `personal` gate was inherited from when
+        // this rung also carried the saved-role relevance filter, and it stranded a guest's category feed at the
+        // strict pool: no rung, so nothing to widen with. The relevance half still needs a profile.
+        category: Boolean((personal && buildRelevancePrefilter(answers)) || (categoryParam && categoryParam !== "all")),
         other_countries: Boolean((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
           || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))),
       }).map((rung) => (rung === "category" ? "role" : rung) as Relaxation);
@@ -1231,7 +1305,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
       const tierAnswersFor = (relaxation: string) => {
         const spec = relaxTier[relaxation as Relaxation];
-        return spec.answers ? spec.answers(answers) : answers;
+        return spec?.answers ? spec.answers(answers) : answers;
       };
       // Owner, 10 Dec: the cascade runs at most TIER_QUERY_CONCURRENCY queries at a time instead of one after
       // another. Each tier is an independent query composed afterwards in declared order, so the composed list is
@@ -1240,16 +1314,21 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const tierFanout = await runTierFanout<any>({
         order: declaredOrder,
         concurrency: TIER_QUERY_CONCURRENCY,
-        covered: () => pools.reduce((n, p) => n + p.jobs.length, 0) > to + 1,
+        // A page is covered either by rows or by the clock: once the budget is spent, stop starting rungs.
+        covered: () => Date.now() >= tierDeadline || pools.reduce((n, p) => n + p.jobs.length, 0) > to + 1,
         query: async (relaxation) => {
-          const spec = relaxTier[relaxation as Relaxation];
+          const spec = relaxTier[relaxation as Relaxation]!;
           const tierAnswers = tierAnswersFor(relaxation);
+          // What is left decides the cap: a full cap for a fast pool, a shorter one after a slow strict query, and no
+          // query at all once the budget is gone.
+          const remainingMs = tierDeadline - Date.now();
+          if (remainingMs <= 0) return { kind: "timeout" as const };
           // Owner, 13 Dec: one rung is capped, so a rung that never settles cannot spend the whole tier budget and
           // leave the page to answer at its deadline. The strict rows are already in hand; the ladder must never be
           // able to cost them.
           const tierOutcome = await withQueryBudget(
             buildPoolQuery(tierAnswers, false, false, undefined, { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly)),
-            TIER_QUERY_CAP_MS,
+            Math.max(400, Math.min(TIER_QUERY_CAP_MS, remainingMs)),
           );
           if (tierOutcome.kind === "timeout") return { kind: "timeout" as const };
           const { data: tierRows, error: tierError } = tierOutcome.result;
@@ -1257,7 +1336,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           return { kind: "ok" as const, rows: tierRows || [] };
         },
         apply: (relaxation, index, tierRows) => {
-          const spec = relaxTier[relaxation as Relaxation];
+          const spec = relaxTier[relaxation as Relaxation]!;
           const rankedAll = rankPool(tierRows, tierAnswersFor(relaxation));
           // T7 hard guarantee: never a restricted-region or on-site row from the other-countries tier.
           const ranked = spec.worldwideOnly
@@ -1290,7 +1369,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         log.error("Tier continuation plan rejected; serving the strict pool", { reason: continued.reason });
       } else {
         cappedJobs = continued.jobs.map((j) => rowsById.get(j.canonicalJobId));
-        tierProvenance = new Map(continued.jobs.map((j) => [j.canonicalJobId, { tier: j.tier, relaxations: j.relaxations }]));
+        const composed = new Map<string, { tier: number; relaxations: Relaxation[] }>(
+          continued.jobs.map((j) => [j.canonicalJobId, { tier: j.tier, relaxations: j.relaxations }]),
+        );
+        for (const [id, provenance] of tierProvenance ?? []) composed.set(id, provenance);
+        tierProvenance = composed;
       }
       if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
       ladderRungs = declaredOrder;
@@ -1302,11 +1385,16 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // newest-first from the oldest composed row. Offset math uses the COMPOSED length, which is deterministic per
     // request, so page 2 continues where page 1 stopped instead of re-reading the same rows.
     const composedLength = cappedJobs.length;
-    if (tierContinuationOn && ladderRungs.length > 0 && !dbPaging && !cachedIds && !poolDegraded && to + 1 > composedLength) {
+    // No rung count guard and no degraded guard (owner, 13 Dec: "list rukna nhi chyiye"): with no rung the terminal state
+    // is the unfiltered feed itself, and a degraded pool that came back short needs the continuation most. A feed that
+    // ends is the defect this exists to fix.
+    if (tierContinuationOn && !dbPaging && !cachedIds && to + 1 > composedLength) {
+      // Every filter gives way here EXCEPT the salary floor: a terminal page is still the reader's feed, and a stated
+      // floor is not something the feed gets to overrule. Only `belowFloor=1` (which has already cleared it above) can.
       const terminalFilters = {
         ...strictFilters,
         category: "", remoteOnly: false, countryCode: "", location: "", jobType: "", level: "", experience: "",
-        workModel: "", date: "", salaryMin: "",
+        workModel: "", date: "",
       };
       const oldest = cappedJobs.reduce((acc: any, j: any) => {
         if (!acc) return j;
@@ -1342,7 +1430,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           }
           for (const row of ladderTailRows) {
             rowsByIdForLadder.set(row.id, row);
-            tierProvenance?.set(row.id, { tier: ladderRungs.length + 1, relaxations: ladderRungs });
+            // With rungs, these rows are the terminal relaxed state and say so. With none, they are simply more of the
+            // same unfiltered feed: tier 0, no relaxation claimed.
+            tierProvenance?.set(row.id, ladderRungs.length > 0
+              ? { tier: ladderRungs.length + 1, relaxations: ladderRungs }
+              : { tier: 0, relaxations: [] as Relaxation[] });
           }
           cappedJobs = [...cappedJobs, ...ladderTailRows];
         } else {
@@ -1429,12 +1521,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         }
       }
       // Same per-company cap (3 in the first 30) over the whole composed list: continuation rows never flood a company.
-      const composed = capJobsPerCompany([...cappedJobs, ...continuationRows], 3, 30);
-      moreAfterMatches = to + 1 < composed.length;
-      paginatedJobs = composed.slice(from, to + 1);
+      // Order first, then the per-company cap: the cap's promise is "3 in the first 30 of the served order", and
+      // re-sorting after it would break that promise.
+      const ordered = capJobsPerCompany(displayOrdered([...cappedJobs, ...continuationRows]), 3, 30);
+      moreAfterMatches = to + 1 < ordered.length;
+      paginatedJobs = ordered.slice(from, to + 1);
     } else {
       // A cursor page is tail rows only: from/to describe a page number this request does not have.
-      paginatedJobs = tailPageByCursor ? [] : dbPaging ? dbPageRows : cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
+      paginatedJobs = tailPageByCursor ? [] : dbPaging ? dbPageRows : cachedIds ? cappedJobs : displayOrdered(cappedJobs).slice(from, to + 1);
       if (tailActive) {
         // Owner, 11 Dec review: tail rows already came from a query that selected their columns. Hydrating them
         // stripped them to the narrow detail set ("Untitled Position" over "Verified Employer"), and the refill could
@@ -1448,6 +1542,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
 
     // Row 73 miss: store the ranked id order (fail-open; the no-op adapter stores nothing).
+    // A degraded answer is never frozen: a slow request that served one cheap row used to be stored for the whole TTL,
+    // so the next request read that single row back and the slug appeared to answer differently seconds apart (QA, 12
+    // Dec: ai answered 1 row and then 25). Length is deliberately not part of the test - a narrow filter really does
+    // have three matches, and refusing to store it meant every repeat went back to a pool query for the same rows.
+    const cacheableList = !degradedReason;
     // A list filled by the underfill rule is not stored: the ranked-list cache holds matched ids only, so a repeat
     // request would lose the filled rows and differ from the first response.
     if (cacheKeyInput && !cachedIds && !underfillFilled && cacheableList) {
@@ -1590,7 +1689,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           companyLogoUrl: row.companies?.logo_url || null,
           logoUrl: row.logo_url || row.companies?.logo_url || null,
           logo_url: row.logo_url || row.companies?.logo_url || null,
-          matchScore: sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
+          // A relaxed-tier row prints no number: it was admitted by a different rule, so its score is not on the
+          // same scale as the exact rows above it (owner, 13 Dec: a card never prints a number the sort did not use).
+          matchScore: (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) > 0
+            ? null
+            : sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
           scoreRevision: scoreInputRevision(row, true, scoredAt),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
         }, lockOn, true);
@@ -1624,7 +1727,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         logo_url: null,
         // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
         // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
-        matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt) : null,
+        matchScore: (isPro || isSignedIn) && (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) === 0
+          ? sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt)
+          : null,
         scoreRevision: scoreInputRevision(row, false, scoredAt),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
       }, lockOn, false);
@@ -1675,7 +1780,17 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
                 ? { nextCursor: encodeFeedTailCursor({ at: oldest.posted_at, id: String(oldest.id) }) }
                 : { nextCursor: encodeFeedTailCursor({ at: null, id: String(oldest.id) }) };
             })()
-          : {}),
+          : (() => {
+              // Any answer that carries a full page can be continued, degraded or not: the rows in hand anchor the
+              // next request and the client needs nothing else. Emitting the anchor only on the happy path is why
+              // every degraded reason reintroduced the same false end-of-list - first deadline-fallback, then
+              // pool-timeout (measured 13 Dec: 25 rows, hasNextPage true, no cursor), and the next reason would
+              // have done it again. The gate matches the hasNextPage rule below for this same branch.
+              const last = paginatedJobs[paginatedJobs.length - 1];
+              return last && formattedJobs.length >= pageSize
+                ? { nextCursor: encodeFeedTailCursor(last.posted_at ? { at: last.posted_at, id: String(last.id) } : { at: null, id: String(last.id) }) }
+                : {};
+            })()),
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       // Always present, always a boolean, on every path (QA live, 11 Dec). It used to be omitted unless one of three
       // branches set it, and the feed page reads it as `Boolean(res.hasNextPage)` (page.tsx:1357): an omitted field is
@@ -1694,6 +1809,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Which filters gave way to fill this page. Absent when every row is a strict match, so a filtered feed that
       // needed no widening answers exactly as it did before.
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
+      // A floor is applied and this page came up short: rows below it may be the rest of the feed. The client offers
+      // "show jobs below my floor", and only that control ever sends belowFloor=1.
+      ...(salaryFloorActive && !belowFloor && formattedJobs.length < pageSize ? { belowFloorAvailable: true } : {}),
       personalized: isPersonalized || hasResume,
       isPro,
       // Unknown entitlement is its own state, not a Free verdict (owner, 12 Dec): both reads failed, so the rows are
@@ -1702,10 +1820,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       page,
       pageSize,
       // Same windowed signal the search route emits (#1571): windowed + windowDays, one vocabulary for both routes.
+      // One reference instant per response, from the scoredAt every score and revision above was computed at (row 43).
+      // The card-vs-detail contract compares score, scoreRevision AND referenceInstant, and until this field existed no
+      // surface served it, so surfaceConsistency() returned unknown/incomplete on pairs that were in fact consistent.
+      referenceInstant: new Date(scoredAt).toISOString(),
       ...(degradedReason ? { degraded: degradedReason } : {}),
       ...(fallbackWindowDays ? { windowed: true, windowDays: fallbackWindowDays } : {}),
     }, { headers: {
-      "X-CM-Guest-Cache": guestCacheOutcome,
       // Always set, `none` when nothing relaxed: absence used to mean both "nothing gave way" and "the shared
       // cache served this and dropped the header", so a reader of the header could not tell the two apart.
       "x-cm-relaxed": servedRelaxations.length > 0 ? servedRelaxations.join(",") : "none",
@@ -1746,6 +1867,9 @@ async function cheapDegradedResponse(
       status,
       headers: {
         "x-cm-degraded": reason,
+        // Same convention as the healthy path: always present, `none` when nothing relaxed. A degraded page has
+        // relaxed nothing, and an absent header used to mean both that and "the header was dropped".
+        "x-cm-relaxed": "none",
         ...(status >= 500 ? { "Retry-After": "2" } : {}),
         "Server-Timing": `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"`,
       },
@@ -1815,7 +1939,16 @@ async function cheapDegradedResponse(
       logo_url: null,
       matchScore: null,
     }));
-    return answer({ jobs, totalCount: null, degraded: reason, isPro: false, personalized: false, page: 1, pageSize }, 200, reason);
+    // A page that carries rows must not look like the end of the list. This answer has no total (unknown, never a
+    // false zero) and used to carry neither a cursor nor hasNextPage, so the reader's page had nothing to continue
+    // from and simply stopped - the exact end-of-list the owner keeps reporting, just without the sentence. The rows
+    // in hand anchor the next request: it either finds more below them or finds none, and finding none honestly is a
+    // different thing from claiming the list ended here.
+    const lastServed = jobs.length ? rows[Math.min(rows.length, jobs.length) - 1] : null;
+    const anchor = lastServed
+      ? { nextCursor: encodeFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }) }
+      : {};
+    return answer({ jobs, totalCount: null, degraded: reason, hasNextPage: Boolean(anchor.nextCursor), isPro: false, personalized: false, page: 1, pageSize, ...anchor }, 200, reason);
   } catch (err: any) {
     baseLog.error("Deadline fallback failed", { error: err?.message || err });
     return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
@@ -1829,14 +1962,11 @@ export async function GET(req: Request) {
   if (await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")) return platformPausedResponse("PLATFORM_JOBS_API_PAUSED");
   return withRouteSpan("/api/jobs/recommended", req, () => {
     let cfEnv: Record<string, any> | undefined;
-    let waitUntil: ((p: Promise<unknown>) => void) | undefined;
     try {
       const ctx: any = getRequestContext();
       if (ctx?.env) cfEnv = ctx.env as Record<string, any>;
-      if (ctx?.ctx?.waitUntil) waitUntil = ctx.ctx.waitUntil.bind(ctx.ctx);
     } catch {}
-    return withRecommendedGuestCache(req, (n) => getRuntimeEnv(n, cfEnv), () =>
-      measureRouteBudget("/api/jobs/recommended", () => {
+    return measureRouteBudget("/api/jobs/recommended", () => {
         // One deadline for the whole handler, not one timeout per await: the auth, entitlement, preferences and
         // rate-limit reads above the pool watchdog can each wait forever, and a request that never settles leaves
         // the feed on skeletons. On expiry the answer is a cheap page of real jobs, never an empty list.
@@ -1851,6 +1981,6 @@ export async function GET(req: Request) {
         ).then((outcome) => outcome.kind === "handler"
           ? outcome.res
           : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv));
-      }), { waitUntil });
+    });
   });
 }

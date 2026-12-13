@@ -130,6 +130,10 @@ beforeAll(async () => {
 }, 60000);
 
 beforeEach(() => {
+  // The level facet returns exactly the levels asked for; the ladder's seniority rung widens past it on a short page.
+  // Off here, and this pin is a real gap: seniority is one of the four rungs with no route-level ladder-on assertion.
+  // Tracked in issue #2020 with salary, work_model and place.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   state.users = {
     "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} },
     "tok-pro": { id: "u_pro", email: "pro@example.com", user_metadata: {} },

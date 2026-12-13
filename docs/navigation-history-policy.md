@@ -22,7 +22,7 @@ This document establishes the canonical browser history policy (`push` vs `repla
 
 Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (all audited sites in non-open-PR files conform to the policy; five `router.push("/")` sign-out/account-deletion sites reside in files owned by open PRs and are documented as deferred follow-ups).
 
-### 2A. `router.replace(` Sites (23 sites across 17 files)
+### 2A. `router.replace(` Sites (25 sites across 18 files)
 
 | File | Line | Trigger / Context | Current Method | Policy Method | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -100,6 +100,8 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | `src/app/jobs/detail/page.tsx` | 8 | Legacy `/jobs/detail` route redirect shim -> `/jobs` | ``window.location.replace(`/jobs${...}`)`` | Compliant (`replace`) |
 | `src/components/JobRadarGlobe.tsx` | 498 | 401 session check inside drawer Pro unlock -> `/login` | `window.location.assign(...)` | Compliant (`assign` / auth boundary) |
 | `src/components/billing/ProUpgradeScreen.tsx` | 33 | Sign out on Pro upgrade wall -> `/` | `window.location.href = "/"` | Full reload to reset session state |
+| `src/components/profile/MobileProfileSources.tsx` | 76 | LinkedIn save with no session redirects to `/login?returnTo=/profile` | `router.replace("/login?returnTo=/profile")` | `replace` | Compliant |
+| `src/components/profile/MobileProfileSources.tsx` | 86 | Same redirect from the mobile sources sheet | `router.replace("/login?returnTo=/profile")` | `replace` | Compliant |
 | `src/components/jobs/JobAiToolsPanel.tsx` | 99 | User clicks Tailor without resume -> `/resume` | `window.location.href = decision.destination \|\| "/resume"` | View transition |
 
 ---

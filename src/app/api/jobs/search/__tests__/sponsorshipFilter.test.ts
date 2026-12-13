@@ -6,6 +6,8 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vite
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, ors: [] as string[] }));
 
+const AUTH = { Authorization: "Bearer tok-in" };
+
 vi.mock("@supabase/supabase-js", () => {
   const STATUS_PATH = "work_authorization_requirements->sponsorship->>status";
   const status = (r: any) => r.work_authorization_requirements?.sponsorship?.status ?? null;
@@ -42,7 +44,7 @@ vi.mock("@supabase/supabase-js", () => {
     return b;
   }
   const client = {
-    auth: { getUser: async () => ({ data: { user: null }, error: { message: "invalid" } }) },
+    auth: { getUser: async (token: string) => (token ? { data: { user: { id: "u-in" } }, error: null } : { data: { user: null }, error: { message: "invalid" } }) },
     from,
     rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
   };
@@ -69,8 +71,8 @@ const NEVER_EXTRACTED = job(5, undefined); // column NULL
 
 let search: (r: Request) => Promise<Response>;
 const FLAG = "SEARCH_SPONSORSHIP_FILTER_ENABLED";
-const ids = async (q: string) => ((await (await search(new Request(`http://localhost/api/jobs/search${q}`))).json()).jobs as any[]).map((j) => j.id).sort();
-const text = async (q: string) => (await search(new Request(`http://localhost/api/jobs/search${q}`))).text();
+const ids = async (q: string) => ((await (await search(new Request(`http://localhost/api/jobs/search${q}`, { headers: AUTH }))).json()).jobs as any[]).map((j) => j.id).sort();
+const text = async (q: string) => (await search(new Request(`http://localhost/api/jobs/search${q}`, { headers: AUTH }))).text();
 
 beforeAll(async () => {
   Object.assign(process.env, {
