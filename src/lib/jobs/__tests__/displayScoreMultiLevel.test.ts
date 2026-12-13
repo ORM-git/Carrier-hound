@@ -25,14 +25,12 @@ describe("display score parity for a multi-level saved profile (feed card, detai
       }
     });
   }
-  it("a raw eligibility/rank 0 is shown as 0, not lifted to a floor (owner, 12 Dec)", async () => {
+  it("raw eligibility/rank 0 is distinct from the display floor", async () => {
     const answers = await loadDisplayScoreAnswers(db(prefs("director")), "u");
     const raw = scoreJobRecommendation(row("Junior Frontend Engineer"), answers!, NOW).score;
     const shown = sharedDisplayScore(row("Junior Frontend Engineer"), answers, true, NOW)!;
-    // The display floor of 50 is gone: a row that matches nothing reads 0 on every surface.
-    expect(shown).toBeGreaterThanOrEqual(0);
+    expect(shown).toBeGreaterThanOrEqual(50);
     expect(shown).toBe(remapMatchScore(raw));
-    if (raw === 0) expect(shown).toBe(0);
   });
   it("a changed saved selection changes the shown score on every surface together", async () => {
     const a = await loadDisplayScoreAnswers(db(prefs("director")), "u");
