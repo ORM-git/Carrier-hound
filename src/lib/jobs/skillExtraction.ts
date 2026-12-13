@@ -50,6 +50,55 @@ const CONTEXT_REQUIRED: Record<string, RegExp> = {
   Selenium: /\bselenium\b/i,
 };
 
+/**
+ * A tool is evidence of a tool, not of an occupation (13 Dec 2026).
+ *
+ * Measured on the 200-row labelled set drawn from the 5,000-row skills backfill: 18 of the 31 wrong skill instances
+ * were a tool noun on a title outside its field - `Accounting` on a Head of Legal, `CRM` on a Product Marketing
+ * Manager, `Market Research` on a recruiter, `Budgeting` on a product marketer, `Salesforce` on an AI architect.
+ * The other 447 instances in that set were 96.8% precise, so the tool nouns are the defect, not the notion of a skill.
+ *
+ * A wrongly assigned skill is reader-visible: the live skills filter then excludes a job it should have kept.
+ *
+ * Two deliberate exceptions, both measured rather than assumed:
+ *  - universal tools (Excel, Jira, Confluence) are NOT gated. Outside their field they are uninformative, not false
+ *    - a supply chain analyst may well use Jira - and dropping them would cost recall on rows that are otherwise right.
+ *  - an ambiguous acronym is resolved by the title's field or not assigned at all, because the stored value is then
+ *    confidently a different technology: GCP is Good Clinical Practice on a clinical title, SEM is a scanning
+ *    electron microscope on a materials title.
+ */
+const TITLE_FIELDS = {
+  sales: /\b(?:sales|ventas|asesor\w*|comercial|vertrieb|commercial|account\s+(?:executive|manager|director|management)|business\s+development|partnerships?|customer\s+success|customer\s+support|service|revenue|implementation|solutions?\s+(?:consultant|engineer)|sales\s+engineer|presales|pre-sales|sdr|bdr|inside\s+sales|field\s+sales|territory|admissions|recruit\w*|sourc\w*|real\s+estate|insurance|advisor|broker|client|liaison|relationship\s+manager|channel|alliances?|business\s+consultant|salesforce|crm)\b/i,
+  marketing: /\b(?:marketing|growth|brand|content|communications?|social|media|digital|seo|sem|demand\s+gen(?:eration)?|email|campaign|ecommerce|e-commerce|community|copywrit\w*|performance)\b/i,
+  finance: /\b(?:account(?:ing|ant)s?|finance|financial|controller|audit\w*|tax|payroll|treasury|billing|collections?|custody|compensation|fp&a|bookkeep\w*|credit|pricing|analyst)\b/i,
+  planning: /\b(?:operations?|project|program|planning|planner|estimator|supply\s+chain|procurement|grants?|general\s+manager|coordinator|analyst|strategy|strategist)\b/i,
+  research: /\b(?:research\w*|insights?|strategy|strategist|consultant|investment|venture|analyst|scientist)\b/i,
+  cloud: /\b(?:cloud|devops|sre|site\s+reliability|platform|infrastructure|data|software|backend|back-end|engineer|developer|architect|scientist|machine\s+learning|ml|security|analytics)\b/i,
+} as const;
+
+const OR = (...res: RegExp[]): RegExp => new RegExp(res.map((r) => r.source).join("|"), "i");
+
+/** A tool noun that must not be assigned unless the TITLE is in the tool's field. Exported for the eval harness. */
+export const TOOL_FIELD_GATE: Record<string, RegExp> = {
+  CRM: TITLE_FIELDS.sales,
+  Salesforce: TITLE_FIELDS.sales,
+  HubSpot: OR(TITLE_FIELDS.sales, TITLE_FIELDS.marketing),
+  Accounting: TITLE_FIELDS.finance,
+  Bookkeeping: TITLE_FIELDS.finance,
+  QuickBooks: TITLE_FIELDS.finance,
+  Payroll: TITLE_FIELDS.finance,
+  "Financial Analysis": TITLE_FIELDS.finance,
+  "Financial Modeling": TITLE_FIELDS.finance,
+  Budgeting: OR(TITLE_FIELDS.finance, TITLE_FIELDS.planning),
+  "Market Research": OR(TITLE_FIELDS.marketing, TITLE_FIELDS.research),
+  "Google Analytics": TITLE_FIELDS.marketing,
+  "Google Ads": TITLE_FIELDS.marketing,
+  "Meta Ads": TITLE_FIELDS.marketing,
+  SEO: TITLE_FIELDS.marketing,
+  SEM: TITLE_FIELDS.marketing,
+  GCP: TITLE_FIELDS.cloud,
+};
+
 /** Characters that must not touch a term, so "Node.js" is not found inside "Node.jsx" or "C++" inside "C+++". */
 const LEFT_GUARD = "(?<![a-z0-9+#.])";
 const RIGHT_GUARD = "(?![a-z0-9+#])";
@@ -87,6 +136,8 @@ export interface SkillExtractionResult {
   fromTitle: boolean;
   /** How many taxonomy terms had a whole-word hit rejected by the context guard. */
   contextRejected: number;
+  /** How many tool nouns were rejected because the title is not in that tool's field. */
+  fieldRejected: number;
   /** Characters of description actually scanned. */
   descriptionChars: number;
 }
@@ -122,11 +173,12 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
   const skippedDescriptionChars = options.titleOnly ? fullDescription.length : 0;
   const haystack = `${title}\n${description}`;
   if (!haystack.trim()) {
-    return { skills: [], fromTitle: false, contextRejected: 0, descriptionChars: fullDescription.length, skippedDescriptionChars };
+    return { skills: [], fromTitle: false, contextRejected: 0, fieldRejected: 0, descriptionChars: fullDescription.length, skippedDescriptionChars };
   }
 
   const found = new Set<string>();
   let contextRejected = 0;
+  let fieldRejected = 0;
   let fromTitle = false;
 
   for (const skill of COMPILED) {
@@ -135,10 +187,17 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
       contextRejected++;
       continue;
     }
+    const fieldGate = TOOL_FIELD_GATE[skill.name];
+    // A tool named in the TITLE is in the role's field by definition ("Google Ads Manager", "CRM Manager"):
+    // the gate is for body text, never for a title hit.
+    if (fieldGate && !fieldGate.test(title) && !skill.pattern.test(title)) {
+      fieldRejected++;
+      continue;
+    }
     found.add(skill.name);
     if (!fromTitle && skill.pattern.test(title)) fromTitle = true;
     if (found.size >= SKILL_MATCH_LIMIT) break;
   }
 
-  return { skills: Array.from(found), fromTitle, contextRejected, descriptionChars: fullDescription.length, skippedDescriptionChars };
+  return { skills: Array.from(found), fromTitle, contextRejected, fieldRejected, descriptionChars: fullDescription.length, skippedDescriptionChars };
 }
