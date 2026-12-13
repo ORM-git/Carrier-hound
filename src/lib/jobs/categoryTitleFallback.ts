@@ -71,7 +71,7 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   // planner walks the newest-first index discarding most of the rows it reads. Whole phrases, same shape as above.
   // 12 Dec: the last slugs still matching on a raw substring. operations matched "DevOps" on %ops%, which is why a
   // Healthcare reader saw 7 healthcare rows and 18 others while the catalog said 1. Whole words and whole phrases
-  // only, and the catalog counts with this same list (countCategories below), so the chip and the page agree.
+  // only, and the catalog counts the same stored value in the database, so the chip and the page agree.
   operations: ["operations", "operation", "operational", "ops", "business operations", "revenue operations", "process improvement"],
   "customer-support": ["customer support", "customer service", "customer success", "customer experience", "technical support", "support engineer", "support specialist", "support analyst", "support agent", "support representative", "support", "help desk", "call center", "contact center", "client support"],
   legal: ["legal", "compliance", "regulatory", "paralegal", "counsel", "attorney", "lawyer", "contracts manager", "contract manager"],
@@ -125,7 +125,7 @@ export function applyCategoryFallback(query: any, slug: string, enabled: boolean
  * `category = slug OR title matches a term list`, so the chip said Healthcare 1 and the page returned 25 rows. The
  * catalog's own comment claimed the list and the results agreed "by construction" - true before the title fallbacks
  * existed, false after. Two implementations that agree today are the defect; this is the single spec both sides are
- * meant to read, and the catalog side of that is the follow-up patch named on countCategories below.
+ * meant to read. The catalog side is job_category_counts, one group-by in the database over the same values.
  */
 export type CategoryFilterSpec = { categories: string[]; terms: string[] };
 
@@ -202,66 +202,13 @@ export function matchesCategorySpec(row: { category?: string | null; title?: str
   return spec.terms.some((t) => termRegex(t).test(title));
 }
 
-/**
- * Counts rows per category using the same specs the feed queries with. One pass, with the terms indexed by their
- * first word, so a caller can afford to count titles as well as category values.
- *
- * NOT YET WIRED: /api/jobs/categories still counts by the stored category value alone. Calling this from that route
- * is a follow-up patch, because the route is being changed by another branch; until it lands, the chip numbers and
- * the page can still disagree, and this function has no production caller.
- *
- * Rows can belong to more than one category (a "Health Data Analyst" is healthcare by title and data by value), and
- * they are counted under each: that is what the reader sees when they pick either chip.
- */
-export function countCategories(
-  rows: ReadonlyArray<{ category?: string | null; title?: string | null }>,
-  slugs: ReadonlyArray<string>,
-  enabled: boolean = CATEGORY_TITLE_FALLBACK_ENABLED,
-): Record<string, number> {
-  const specs = slugs.map((slug) => ({ slug, spec: categoryFilterSpec(slug, enabled) })).filter((e) => e.spec);
-  const byCategory = new Map<string, number[]>();
-  const byWord = new Map<string, number[]>();
-  const byPhraseStart = new Map<string, Array<{ index: number; phrase: string }>>();
-  specs.forEach((entry, index) => {
-    const spec = entry.spec!;
-    for (const value of spec.categories) {
-      const list = byCategory.get(value) ?? [];
-      list.push(index);
-      byCategory.set(value, list);
-    }
-    for (const term of spec.terms) {
-      const lower = term.toLowerCase();
-      if (/^[a-z0-9+#&]+$/.test(lower)) {
-        const list = byWord.get(lower) ?? [];
-        list.push(index);
-        byWord.set(lower, list);
-      } else {
-        const first = lower.split(/[^a-z0-9+#&]+/).filter(Boolean)[0] || lower;
-        const list = byPhraseStart.get(first) ?? [];
-        list.push({ index, phrase: lower });
-        byPhraseStart.set(first, list);
-      }
-    }
-  });
-
-  const counts: Record<string, number> = {};
-  for (const entry of specs) counts[entry.slug] = 0;
-
-  for (const row of rows) {
-    const hits = new Set<number>();
-    const category = (row.category || "").trim().toLowerCase();
-    for (const index of byCategory.get(category) ?? []) hits.add(index);
-    const title = (row.title || "").toLowerCase();
-    if (title) {
-      for (const word of title.split(/[^a-z0-9+#&]+/)) {
-        if (!word) continue;
-        for (const index of byWord.get(word) ?? []) hits.add(index);
-        for (const entry of byPhraseStart.get(word) ?? []) {
-          if (title.includes(entry.phrase)) hits.add(entry.index);
-        }
-      }
-    }
-    for (const index of hits) counts[specs[index].slug] += 1;
-  }
-  return counts;
-}
+// countCategories lived here: a JS twin that counted chips by reading rows into the app. It was written to replace a
+// 60,000-row paged scan whose numbers were a floor because PostgREST caps a response at 1,000 rows - the bug that made
+// a chip read 1 beside a page of 25. The route counts with job_category_counts, one group-by in the database, and
+// since the filter selects the stored category exactly, that number and the page agree by construction.
+//
+// Deleted on 12 Dec rather than wired, for that reason. Do not add it back: an audit that finds a counter missing and
+// wires one in will recreate the floor silently, because the cap is a response size, not an error - the count just
+// comes back short and nothing says so. If a second implementation is ever wanted - to cross-check the group-by - it
+// belongs in a test fixture, never on a request path: this route runs on every cold load, and the scan it would
+// reintroduce is what made the numbers wrong in the first place.

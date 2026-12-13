@@ -3,7 +3,6 @@ import {
   CATEGORY_TITLE_FALLBACK_TERMS,
   categoryFilterOrClause,
   categoryFilterSpec,
-  countCategories,
   matchesCategorySpec,
 } from "@/lib/jobs/categoryTitleFallback";
 
@@ -82,28 +81,23 @@ describe("the count is the feed's own predicate", () => {
   ];
   const slugs = ["healthcare", "data", "operations", "customer-support", "legal", "sales", "logistics", "ai"];
 
-  it("counts exactly the rows the spec matches, for every slug", () => {
-    const counts = countCategories(corpus, slugs, true);
+  // countCategories was deleted on 12 Dec: the catalog counts with job_category_counts, one group-by in the
+  // database, and a JS twin that reads rows into the app is the 60,000-row paged scan that made chip counts floors
+  // in the first place. What replaces these tests is the property that makes the database count trustworthy: the
+  // spec is the stored value and nothing else, so a group-by over that value is exactly the page's predicate.
+  it("the chip's count and its page are one predicate: the stored value, no title terms", () => {
     for (const slug of slugs) {
-      const spec = categoryFilterSpec(slug, true)!;
-      const naive = corpus.filter((row) => matchesCategorySpec(row, spec)).length;
-      expect(counts[slug], slug).toBe(naive);
+      const spec = categoryFilterSpec(slug)!;
+      expect(spec.terms, slug).toEqual([]);
+      // A title that reads like the chip does not join it, so counting the stored value cannot undercount the page.
+      expect(matchesCategorySpec({ category: "unrelated", title: `Senior ${slug} Lead` }, spec), slug).toBe(false);
     }
   });
 
-  it("a row that belongs to two chips is counted under both - this is the behaviour a future 'fix' will break", () => {
-    const counts = countCategories(corpus, slugs, true);
-    expect(counts.healthcare).toBe(2); // the clinical row by value, the health data analyst by title
-    expect(counts.data).toBe(1);       // the health data analyst, by its stored value
+  it("a row belongs to exactly the chips its stored value names", () => {
     const healthData = { category: "data", title: "Health Data Analyst" };
-    expect(matchesCategorySpec(healthData, categoryFilterSpec("healthcare", true)!)).toBe(true);
-    expect(matchesCategorySpec(healthData, categoryFilterSpec("data", true)!)).toBe(true);
-  });
-
-  it("counts a row once per chip even when two of its terms match", () => {
-    const counts = countCategories([{ category: "other", title: "Health and Clinical Operations Manager" }], ["healthcare", "operations"], true);
-    expect(counts.healthcare).toBe(1);
-    expect(counts.operations).toBe(1);
+    expect(matchesCategorySpec(healthData, categoryFilterSpec("data")!)).toBe(true);
+    expect(matchesCategorySpec(healthData, categoryFilterSpec("healthcare")!)).toBe(false);
   });
 });
 
