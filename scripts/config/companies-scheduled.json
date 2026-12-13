@@ -144156,5 +144156,103 @@
     "type": "pinpoint",
     "target": "wldd",
     "enabled": true
+  },
+  {
+    "id": "pinpoint-moengage",
+    "name": "MoEngage",
+    "type": "pinpoint",
+    "target": "moengage",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-innovaccer",
+    "name": "Innovaccer",
+    "type": "pinpoint",
+    "target": "innovaccer",
+    "enabled": true
+  },
+  {
+    "id": "rippling-adiabatic",
+    "name": "Adiabatic",
+    "type": "rippling",
+    "target": "adiabatic",
+    "enabled": true
+  },
+  {
+    "id": "keka-artiumacademy",
+    "name": "Artium Academy",
+    "type": "keka",
+    "target": "artiumacademy",
+    "enabled": true
+  },
+  {
+    "id": "manatal-upgrad",
+    "name": "upGrad",
+    "type": "manatal",
+    "target": "upgrad",
+    "enabled": true
+  },
+  {
+    "id": "keka-aerem",
+    "name": "Aerem",
+    "type": "keka",
+    "target": "aerem",
+    "enabled": true
+  },
+  {
+    "id": "keka-devx",
+    "name": "DevX",
+    "type": "keka",
+    "target": "devx",
+    "enabled": true
+  },
+  {
+    "id": "keka-nephroplus",
+    "name": "Nephroplus",
+    "type": "keka",
+    "target": "nephroplus",
+    "enabled": true
+  },
+  {
+    "id": "keka-electraev",
+    "name": "ElectraEV",
+    "type": "keka",
+    "target": "electraev",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-fynmobility",
+    "name": "Fyn",
+    "type": "pinpoint",
+    "target": "fynmobility",
+    "enabled": true
+  },
+  {
+    "id": "manatal-multplyr",
+    "name": "Multplyr",
+    "type": "manatal",
+    "target": "multplyr",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-elecbits",
+    "name": "Elecbits",
+    "type": "pinpoint",
+    "target": "elecbits",
+    "enabled": true
+  },
+  {
+    "id": "keka-flamapp",
+    "name": "Flam",
+    "type": "keka",
+    "target": "flamapp",
+    "enabled": true
+  },
+  {
+    "id": "keka-stockgro",
+    "name": "StockGro",
+    "type": "keka",
+    "target": "stockgro",
+    "enabled": true
   }
 ]
