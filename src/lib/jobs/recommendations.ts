@@ -487,6 +487,59 @@ function extractRoleTokens(roles: string[]): string[] {
   return Array.from(tokens);
 }
 
+/**
+ * Graded role credit (owner, 13 Dec). A title used to earn 40 points for a saved-role match, 32 for two tokens, 20
+ * for one and 0 for none - which is why a feed read as two answers, one low cluster and one high, with nothing
+ * between. The title's share of the saved role now pays in proportion, and a third of the part rides on how much of
+ * the job's skill list the reader actually has, so two "Software Engineer" rows asking for different stacks no longer
+ * score the same.
+ */
+export const ROLE_TITLE_WEIGHT = 0.7;
+export const ROLE_SKILL_WEIGHT = 0.3;
+export const ROLE_MAX_POINTS = 40;
+
+/**
+ * How much of the profile exists to judge a row against (owner, 13 Dec). A reader who supplied roles, level and
+ * location - no skills, no resume - saw the same 90s as a reader who supplied everything, because the parts they
+ * could not match were worth nothing and the parts they could were worth everything. A score is a claim about fit;
+ * with half the profile missing the honest claim is weaker. This scales what a row can earn by how much of the
+ * profile exists, and it is not a penalty for having no resume - it is what we actually know.
+ */
+export const PROFILE_DEPTH_MIN = 0.55;
+
+function present(v: unknown): boolean {
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === "string") return v.trim().length > 0;
+  return Boolean(v);
+}
+
+export function profileDepthFactor(a: {
+  roles?: unknown; experienceLevel?: unknown; locations?: unknown; country?: unknown;
+  remotePreference?: unknown; employmentTypes?: unknown; skills?: unknown; resumeProfile?: unknown;
+}): number {
+  // Deliberately does NOT read resumeProfile: the ranked path scores a row against a base variant that drops the
+  // resume so it cannot qualify a row on its own, and if the depth factor counted it the same reader would score
+  // differently depending on which variant scored them. A reader's depth must be a property of the reader.
+  const signals = [
+    present(a.roles), present(a.experienceLevel), present(a.locations) || present(a.country),
+    present(a.remotePreference), present(a.employmentTypes), present(a.skills),
+  ];
+  const supplied = signals.filter(Boolean).length;
+  return PROFILE_DEPTH_MIN + (1 - PROFILE_DEPTH_MIN) * (supplied / signals.length);
+}
+
+/** 0..1: how much of the job's skill list the reader actually has. 0 when either side is empty. */
+export function skillOverlapCoverage(job: { skills?: unknown } & Record<string, unknown>, userSkills: readonly string[]): number {
+  const jobSkills = Array.isArray(job.skills)
+    ? job.skills.filter((x): x is string => typeof x === "string").map((x) => x.toLowerCase().trim()).filter(Boolean)
+    : [];
+  const user = new Set(userSkills.map((x) => x.toLowerCase().trim()).filter(Boolean));
+  if (jobSkills.length === 0 || user.size === 0) return 0;
+  // Share of the JOB'S stack the reader has. Dividing by the smaller side would let a reader with one matching
+  // skill earn full coverage against a five-skill job.
+  return Math.min(1, jobSkills.filter((x) => user.has(x)).length / jobSkills.length);
+}
+
 export type JobScoringCandidate = {
   title?: string | null;
   category?: string | null;
@@ -511,6 +564,23 @@ export type JobScoringCandidate = {
  * Scores a single job against onboarding answers.
  * Returns score (0 - 100) and breakdown.
  */
+/**
+ * Display-only looseness (owner, 11 Dec: "Experience level skill and industry experience ke hisab se thoda loose karke
+ * marking me"). The seniority rejections below are eligibility decisions: they take a row out of the ranking
+ * entirely, which is right for ordering. They are the wrong thing to print, because a row that fits on role, location
+ * and skills still reads as a flat floor next to a row that fits on nothing. With `loosenSeniority` set the same row
+ * keeps its fit score and takes a penalty instead. Ranking never sets it; only the display path does.
+ */
+export interface ScoreOptions {
+  /** Display path only: replace the four seniority rejections with a penalty. Country, salary and relevance stay hard. */
+  loosenSeniority?: boolean;
+}
+
+/** How hard a seniority mismatch pushes a row down when it is shown rather than dropped. */
+export const SENIORITY_MISMATCH_PENALTY = 0.35;
+/** The mid-level executive factor (0 = exclude) becomes this when the row is shown rather than dropped. */
+export const SENIORITY_STRETCH_FACTOR = 0.55;
+
 /** 0 = exclude (executive), 0.5 = strong down-weight (Staff/Principal), 1 = no change. Title is lowercased. */
 export function seniorityFactorForMid(title: string): number {
   if (/\b(vp|svp|evp|vice president|director|head|chief)\b/.test(title)) return 0;
@@ -625,25 +695,29 @@ export function recencyPoints(
 export function scoreJobRecommendation(
   job: JobScoringCandidate,
   answers: OnboardingAnswers,
-  now: number = Date.now()
+  now: number = Date.now(),
+  options: ScoreOptions = {}
 ): ScoredJobResult {
-  return scorePrepared(job, prepareAnswers(answers), now);
+  return scorePrepared(job, prepareAnswers(answers), now, options);
 }
 
-function scorePrepared(job: JobScoringCandidate, p: PreparedAnswers, now: number): ScoredJobResult {
-  if (p.userExpLevels.length < 2) return scorePreparedForLevel(job, p, now);
+function scorePrepared(job: JobScoringCandidate, p: PreparedAnswers, now: number, options: ScoreOptions = {}): ScoredJobResult {
+  if (p.userExpLevels.length < 2) return scorePreparedForLevel(job, p, now, options);
   // Several selected levels: any match counts. The job gets the result of its best-fitting level
   // (first level wins a tie, in canonical order), so card, detail and unlock scores stay equal.
   let best: ScoredJobResult | null = null;
   for (const level of p.userExpLevels) {
-    const r = scorePreparedForLevel(job, { ...p, userExp: level, userExpLevels: [] }, now);
+    const r = scorePreparedForLevel(job, { ...p, userExp: level, userExpLevels: [] }, now, options);
     if (!best || r.score > best.score) best = r;
   }
   return best as ScoredJobResult;
 }
 
-function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now: number): ScoredJobResult {
+function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now: number, options: ScoreOptions = {}): ScoredJobResult {
   const { answers, userRemote, userExp, userLocations } = p;
+  const loosen = options.loosenSeniority === true;
+  // 1 normally; the mismatch penalty when a seniority rejection is shown instead of dropped.
+  let seniorityPenalty = 1;
   const reasons: string[] = [];
   const title = (job.title || "").toLowerCase();
   const category = (job.category || "").toLowerCase();
@@ -666,7 +740,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   const isSenior = /\b(senior|sr\.?)\b/i.test(title);
   const isJuniorOrEntry = isEarlyCareerJob(job.title, job.job_type);
 
-  if ((userExp === "entry" || userExp === "intern") && (isSenior || isLeadOrPrincipal)) {
+  if ((userExp === "entry" || userExp === "intern") && (isSenior || isLeadOrPrincipal) && !loosen) {
     return {
       job,
       score: 0,
@@ -681,7 +755,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     };
   }
 
-  if ((userExp === "senior" || userExp === "lead") && isJuniorOrEntry) {
+  if ((userExp === "senior" || userExp === "lead") && isJuniorOrEntry && !loosen) {
     return {
       job,
       score: 0,
@@ -696,7 +770,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     };
   }
 
-  if (userExp === "director" && isJuniorOrEntry && !isDirectorTitle(job.title)) {
+  if (userExp === "director" && isJuniorOrEntry && !isDirectorTitle(job.title) && !loosen) {
     return {
       job,
       score: 0,
@@ -709,6 +783,15 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
       },
       reasons: ["Seniority mismatch: Entry/Junior/Intern role for director/executive seeker"],
     };
+  }
+
+  if (loosen && (
+    ((userExp === "entry" || userExp === "intern") && (isSenior || isLeadOrPrincipal))
+    || ((userExp === "senior" || userExp === "lead") && isJuniorOrEntry)
+    || (userExp === "director" && isJuniorOrEntry && !isDirectorTitle(job.title))
+  )) {
+    seniorityPenalty = SENIORITY_MISMATCH_PENALTY;
+    reasons.push("Seniority mismatch: shown with a penalty instead of hidden");
   }
 
   // 3. Country / Geographic Hard Filter:
@@ -860,22 +943,23 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
       }
     }
 
-    if (exactPhraseMatch) {
-      roleScore = 40;
-    } else {
-      let matchedTokens = 0;
-      for (const t of p.roleTokens) {
-        if (title.includes(t)) {
-          matchedTokens++;
-        }
-      }
-      if (matchedTokens >= 2) {
-        roleScore = 32;
-        reasons.push("Strong title keyword match");
-      } else if (matchedTokens === 1) {
-        roleScore = 20;
-        reasons.push("Title keyword match");
-      }
+    // Graded, not all-or-nothing: the title's share of the saved role, plus how much of the job's stack the reader
+    // has. A row that matches on both earns the full 40; a row that matches on the name alone earns the title share.
+    let matchedTokens = 0;
+    for (const t of p.roleTokens) {
+      if (title.includes(t)) matchedTokens++;
+    }
+    const titleCoverage = exactPhraseMatch ? 1 : p.roleTokens.length > 0 ? Math.min(1, matchedTokens / p.roleTokens.length) : 0;
+    const answersSkills = (answers as { skills?: unknown }).skills;
+    const userSkillsForRole = [
+      ...(Array.isArray(answersSkills) ? (answersSkills as string[]) : []),
+      ...((answers.resumeProfile?.skills as string[] | undefined) ?? []),
+    ];
+    const skillCoverage = skillOverlapCoverage(job as any, userSkillsForRole);
+    roleScore = Math.round(ROLE_MAX_POINTS * (ROLE_TITLE_WEIGHT * titleCoverage + ROLE_SKILL_WEIGHT * skillCoverage));
+    if (!exactPhraseMatch) {
+      if (titleCoverage >= 0.66) reasons.push("Strong title keyword match");
+      else if (titleCoverage > 0) reasons.push("Title keyword match");
     }
   }
 
@@ -1025,13 +1109,16 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
 
   // Seniority factor: the 100 cap swallows the small experience penalty, so titles far above a mid
   // seeker are scaled after the cap (entry seekers are already hard-filtered above).
-  const seniorityFactor = userExp === "mid" ? seniorityFactorForMid(title) : 1;
-  if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
+  const rawSeniorityFactor = userExp === "mid" ? seniorityFactorForMid(title) : 1;
+  const seniorityFactor = rawSeniorityFactor === 0 && loosen ? SENIORITY_STRETCH_FACTOR : rawSeniorityFactor;
+  if (seniorityFactor < 1) reasons.push(rawSeniorityFactor === 0 && loosen ? "Seniority well above preferred level: shown with a penalty instead of hidden" : "Seniority well above preferred level");
   // The five parts below are 40/30/20/10/5 points, so this sum runs on a 105-point scale before the cap. The UI
   // shows each part as a percentage of its own maximum and the ring as remapMatchScore(totalScore), which is why
   // a zero part and a high ring coexist. See the note on remapMatchScore.
-  const totalScore =
-    Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) * seniorityFactor;
+  const rawTotal =
+    Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) * seniorityFactor * seniorityPenalty;
+  // What we know about the reader decides how strong a claim we can make about the fit.
+  const totalScore = rawTotal * profileDepthFactor(answers);
 
   return {
     job,

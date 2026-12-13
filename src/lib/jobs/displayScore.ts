@@ -76,7 +76,9 @@ export async function loadDisplayScoreAnswers(
 export function sharedRawScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
   if (!answers) return null;
   const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-  return scoreJobRecommendation(input, answers, now).score;
+  // Display only: a seniority mismatch is a penalty here, not a rejection, so a row that fits on role, location and
+  // skills does not print the same floor as a row that fits on nothing. Ranking keeps every gate (see ScoreOptions).
+  return scoreJobRecommendation(input, answers, now, { loosenSeniority: true }).score;
 }
 
 export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
@@ -95,7 +97,7 @@ const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency:
 export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): MatchBreakdown | null {
   if (!answers) return null;
   const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-  const b = scoreJobRecommendation(input, answers, now).breakdown;
+  const b = scoreJobRecommendation(input, answers, now, { loosenSeniority: true }).breakdown;
   const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
   return {
     role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct(b.locationScore, BREAKDOWN_MAX.location), level: pct(b.experienceScore, BREAKDOWN_MAX.level),
