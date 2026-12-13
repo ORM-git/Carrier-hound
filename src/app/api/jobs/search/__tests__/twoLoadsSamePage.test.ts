@@ -68,7 +68,7 @@ vi.mock("@supabase/supabase-js", () => {
     return b;
   }
   const client = {
-    auth: { getUser: async () => ({ data: { user: null }, error: { message: "no session" } }) },
+    auth: { getUser: async (t: string) => ({ data: { user: t === "tok-in" ? { id: "u_in", email: "in@example.com" } : null }, error: null }) },
     from,
     rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
   };
@@ -110,8 +110,10 @@ beforeEach(() => {
   state.tables = { jobs, jobs_public: jobs, subscriptions: [], user_preferences: [] };
 });
 
+// The route requires a session now (owner, 13 Dec), so both loads are made by one signed-in reader with eligibility
+// off: the subject is that two loads of the same URL agree, not who is reading.
 const load = async () => {
-  const r = await search(new Request(URL_));
+  const r = await search(new Request(`${URL_}&eligibility=off`, { headers: { Authorization: "Bearer tok-in" } }));
   const body = await r.json();
   return { status: r.status, ids: (body.jobs || []).map((j: any) => j.id) as string[], body };
 };

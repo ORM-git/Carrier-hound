@@ -301,6 +301,10 @@ export function dashboardSettled(): boolean {
   return (
     hasAiBtn ||
     location.pathname === "/jobs" ||
+    // /jobs requires a session now (owner, 13 Dec 15:04), so the retired-dashboard redirect ends on /login for a
+    // reader whose session the server does not hold - which is every reader in this suite, since the mocks here are
+    // browser-side. That is the settled state, not a flake: the dashboard is gone and the guard did its job.
+    location.pathname === "/login" ||
     text.includes("Coming soon") ||
     text.includes("Redirecting to Jobs")
   );
@@ -310,7 +314,7 @@ export async function waitForDashboardSettled(page: any, timeoutMs = 20_000): Pr
   await expectCondition(
     page,
     dashboardSettled,
-    "dashboard settled: AI entry points present, redirected to /jobs, or the retired notice is shown",
+    "dashboard settled: AI entry points present, redirected to /jobs or /login, or the retired notice is shown",
     timeoutMs
   );
 }

@@ -801,16 +801,19 @@ async function runTests() {
   console.log("  [PASS] Client service returns empty results on 403 without direct DB query fallback");
 
   // ---------------------------------------------------------------------------
-  // TEST 7b: Guest request to /jobs is not redirected
+  // TEST 7b: Guest request to /jobs is redirected to login (owner, 13 Dec 15:04: "login jaroori he")
   // ---------------------------------------------------------------------------
-  console.log("\n[TEST 7b] Verifying guest requests to /jobs are not redirected server-side...");
+  console.log("\n[TEST 7b] Verifying guest requests to /jobs are redirected server-side...");
   const { middleware: appMiddleware } = await import("../src/middleware");
   const { NextRequest: AppNextRequest } = await import("next/server");
   const guestJobsReq = new AppNextRequest("http://localhost:3000/jobs");
   const guestJobsRes = await appMiddleware(guestJobsReq);
-  assert.strictEqual(guestJobsRes.status, 200, "Guest request to /jobs must return 200");
-  assert.strictEqual(guestJobsRes.headers.get("location"), null, "Guest request to /jobs must not redirect");
-  console.log("  [PASS] Guest request to /jobs returns 200 without redirect (blurred view preserved)");
+  assert.strictEqual(guestJobsRes.status, 307, "Guest request to /jobs must redirect to login");
+  assert.ok(
+    (guestJobsRes.headers.get("location") || "").includes("/login"),
+    "Guest request to /jobs must redirect to /login"
+  );
+  console.log("  [PASS] Guest request to /jobs redirects to /login with /jobs as the return path");
 
   // ---------------------------------------------------------------------------
   // TEST 8: Automated Negative Control Execution

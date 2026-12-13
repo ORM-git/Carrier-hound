@@ -58,7 +58,13 @@ vi.mock("@supabase/supabase-js", () => {
     return b;
   }
   const client = {
-    auth: { getUser: async (t: string) => (t === "tok-free" ? { data: { user: { id: "u1", email: "u1@example.com", user_metadata: {} } }, error: null } : { data: { user: null }, error: { message: "invalid" } }) },
+    auth: { getUser: async (t: string) => {
+      // tok-user-no-answers is the reader with no onboarding answers and no resume, which the guest-shaped cases need
+      // now that a guest is refused before the feed is built (owner, 13 Dec: "login jaroori he").
+      if (t === "tok-free") return { data: { user: { id: "u1", email: "u1@example.com", user_metadata: {} } }, error: null };
+      if (t === "tok-user-no-answers") return { data: { user: { id: "u_no_answers", email: "no-answers@example.com", user_metadata: {} } }, error: null };
+      return { data: { user: null }, error: { message: "invalid" } };
+    } },
     from,
   };
   return { createClient: () => client };
@@ -266,7 +272,9 @@ describe("owner 13 Dec: the category holds until everything softer has opened", 
     const offCategory = job("g1-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN" });
     state.tables.jobs = [strict, offCategory];
     state.tables.jobs_public = state.tables.jobs;
-    const { status, body } = await call("&category=engineering", null);
+    // A guest can no longer reach this route (owner, 13 Dec: "login jaroori he"); the reader this case is about has no
+    // onboarding answers and no resume, which is what tok-user-no-answers is, so the subject survives the conversion.
+    const { status, body } = await call("&category=engineering", "tok-user-no-answers");
     expect(status).toBe(200);
     expect(ids(body)).toEqual(["g0-eng", "g1-sales"]);
     expect(body.jobs.map((j: any) => j.tierProvenance)).toEqual([
