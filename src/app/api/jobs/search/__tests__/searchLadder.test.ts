@@ -8,7 +8,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { decodeCursor, encodeCursor } from "@/lib/pagination/cursor";
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, users: {} as Record<string, any>, queries: 0 }));
+const state = vi.hoisted(() => ({
+  tables: {} as Record<string, any[]>, users: {} as Record<string, any>, queries: 0,
+  // The order columns of every jobs read, so a test can tell the existence probe (no order) from a page query (ordered).
+  orderLog: [] as string[][],
+  // Makes the unordered existence probe answer with an error, so the fail-safe path can be exercised.
+  probeError: null as null | { message: string; code?: string },
+}));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
@@ -16,7 +22,7 @@ vi.mock("@supabase/supabase-js", () => {
     const orders: Array<{ col: string; asc: boolean }> = [];
     let range: [number, number] | null = null;
     const run = () => {
-      if (table.startsWith("jobs")) state.queries += 1;
+      if (table.startsWith("jobs")) { state.queries += 1; state.orderLog.push(orders.map((o) => o.col)); }
       let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
       data.sort((a, b) => {
         for (const o of orders) {
@@ -28,6 +34,10 @@ vi.mock("@supabase/supabase-js", () => {
         return 0;
       });
       if (range) data = data.slice(range[0], range[1] + 1);
+      // The probe is the only unordered jobs read; a state flag turns it into the failure the route must survive.
+      if (state.probeError && table.startsWith("jobs") && orders.length === 0) {
+        return { data: null, count: null, error: state.probeError };
+      }
       return { data, count: data.length, error: null };
     };
     const b: any = new Proxy({}, {
@@ -95,6 +105,8 @@ beforeAll(async () => {
 beforeEach(() => {
   process.env.TIER_CONTINUATION_ENABLED = "true";
   state.queries = 0;
+  state.orderLog = [];
+  state.probeError = null;
   state.users = { "tok-in": { id: "u_in", email: "in@example.com", user_metadata: {} } };
   state.tables = {
     user_preferences: [{ user_id: "u_in", locations: [], eligibility_filter: false, salary_currency: null }],
@@ -142,6 +154,45 @@ describe("the date window is the first rung (salary is not one)", () => {
     expect(body.jobs[1].tierProvenance).toEqual({ tier: 1, relaxations: ["date"] });
     expect(body.relaxed).toEqual({ rungs: ["date"], labels: ["Date posted"] });
     expect(res.headers.get("x-cm-relaxed")).toBe("date");
+  });
+});
+
+describe("a salary filter that matches nothing answers instead of timing out (#1674)", () => {
+  it("the probe answers first, and the ordered page query is never issued", async () => {
+    // One row with a stated 123,456 a year and a floor above it: the filter matches nothing. No other filter is set, so
+    // no rung can run and the only possible reads are the probe and the page query. Before the probe this walked the
+    // posted_at order to the statement timeout.
+    const below = mk("00000000-0000-4000-8000-000000000021", {
+      salary_min: 123456, salary_max: 150000, currency: "USD", salary_period: "yearly", title: "Data Engineer",
+    });
+    state.tables.jobs = [below];
+    state.tables.jobs_public = [below];
+    const body = await (await getGuest("salaryMin=900000&page=1&pageSize=10&sortBy=newest")).json();
+    expect(ids(body)).toEqual([]);
+    expect(state.queries).toBe(1);
+    expect(state.orderLog).toEqual([[]]); // one read, and it carried no order
+    // Nothing else could have widened, so the floor is what is left, and the page offers the control that lifts it.
+    expect(body.belowFloorAvailable).toBe(true);
+  });
+
+  it("a probe that errors skips the slow query too: the ladder fills, never the 48s path", async () => {
+    // The one case where the probe fails is the case that hurts, so a failed probe must not hand the request to the
+    // ordered page query the probe exists to avoid.
+    state.probeError = { message: "canceling statement due to statement timeout", code: "57014" };
+    const body = await (await getGuest("salaryMin=100000&page=1&pageSize=10&sortBy=newest")).json();
+    expect(state.queries).toBe(1); // the probe, and nothing after it
+    expect(state.orderLog).toEqual([[]]); // no ordered read was issued
+    expect(ids(body)).toEqual([]);
+    expect(body.belowFloorAvailable).toBe(true);
+  });
+
+  it("a floor that does match still runs the ordered page query, unchanged", async () => {
+    // STRICT carries no salary at all: unknown is not below the floor, so the probe finds a row and the page query runs.
+    const body = await (await getGuest("salaryMin=100000&page=1&pageSize=10&sortBy=newest")).json();
+    expect(ids(body)).toContain(STRICT.id);
+    expect(state.queries).toBe(2); // probe, then the ordered page query
+    expect(state.orderLog[0]).toEqual([]); // the probe
+    expect(state.orderLog[1].length).toBeGreaterThan(0); // the page query, ordered as it always was
   });
 });
 

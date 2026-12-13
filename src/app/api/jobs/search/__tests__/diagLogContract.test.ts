@@ -58,9 +58,12 @@ describe("/api/jobs/search diag line", () => {
     const labels = Array.from(SRC.matchAll(/queryShape = "([a-z0-9-]+)"/g))
       .map((m) => m[1])
       .filter((l) => l !== "unset");
+    // "salary-probe" is the fifth shape (#1674): a request whose salary filter matched nothing, where the existence
+    // probe answered and the ordered page query was never issued. It is reported because it is what the diag line has
+    // to say for that request - "unset" would claim no query ran at all.
     expect(new Set(labels)).toEqual(
-      new Set(["multi-word-limit-200", "keyset-cursor", "offset-range", "page-1-keyset"])
+      new Set(["multi-word-limit-200", "keyset-cursor", "offset-range", "page-1-keyset", "salary-probe"])
     );
-    expect(labels.length).toBe(4);
+    expect(labels.length).toBe(5);
   });
 });
