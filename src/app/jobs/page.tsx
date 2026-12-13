@@ -1125,6 +1125,10 @@ function JobsPageInner() {
   // stopped instead of re-reading the newest rows. Cleared with the cursor whenever the query changes.
   const tailCursorRef = useRef<string | null>(null);
   const hasNextPageRef = useRef(false);
+  // Owner bar, 13 Dec: the list may only stop when the server says there is nothing more. A continuation that comes
+  // back with rows already shown is not the end, so it retries with a backoff instead of pausing the loader for good.
+  const noGrowStreakRef = useRef(0);
+  const noGrowRetryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const autoLoadArmedRef = useRef(true);
   // Bounded look-ahead (see refillTarget): the rendered page the reader has read into, the
@@ -1448,7 +1452,10 @@ function JobsPageInner() {
           setAppliedEligibility(res.appliedEligibility || null);
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
-          if (isRecommended && res.hasNextPage && !res.isDegraded && !res.error) {
+          // Owner, 13 Dec: the list must never end. A degraded answer is exactly when the reader needs the next pages
+          // ready - a degraded page 2 is no worse than a degraded page 1, and the wider-set line already tells them the
+          // set is wider. Gating the warm-up on !isDegraded left a degraded feed with no lookahead at all.
+          if (isRecommended && res.hasNextPage && !res.error) {
             refillTargetRef.current = PREFETCH_PAGES;
             void loadAhead();
           }
@@ -1629,8 +1636,11 @@ function JobsPageInner() {
             signal,
           }),
         (res) => {
-          // Degraded/forbidden pages are failures: nothing is applied and the cursor stays put.
-          if (res.isDegraded || res.error) throw new Error(res.error || "degraded");
+          // Forbidden pages are failures: nothing is applied and the cursor stays put. A DEGRADED page is not a
+          // failure any more (owner, 13 Dec: the list must never end). Treating it as one threw away every continuation
+          // of a degraded feed, which is the state his account was in, and the loader showed Retry instead of the next
+          // rows. Its rows are real rows; the wider-set line is what tells the reader what they are.
+          if (res.error) throw new Error(res.error);
           // Server order kept; ids already shown or repeated within this page are skipped.
           const prevRows = liveJobsRef.current;
           const nextRows = appendPage(prevRows, res.jobs);
@@ -1674,11 +1684,33 @@ function JobsPageInner() {
       setLoadMoreError(true);
       return;
     }
-    const paused = stalled || (requested > 0 && !grew && hasNextPageRef.current);
-    setAutoLoadPaused(paused);
-    if (paused) {
+    // A real end of list is the only thing that stops the loader: the server said there is no next page, or the
+    // cursor repeated itself. A response that added nothing new is NOT an end - it used to pause auto-load
+    // permanently, which is the feed that would not scroll.
+    const endOfList = stalled || !hasNextPageRef.current;
+    if (endOfList) {
+      noGrowStreakRef.current = 0;
+      setAutoLoadPaused(true);
       pendingRefillRef.current = false;
-    } else if (pendingRefillRef.current) {
+      return;
+    }
+    if (requested > 0 && !grew) {
+      // Nothing new arrived but the server still says there is more. Retry, backing off so a slow or repeating
+      // server is not hammered: 400ms, 800, 1600, 3200, then every 6.4s until it grows or the list really ends.
+      const streak = (noGrowStreakRef.current += 1);
+      const delay = Math.min(6400, 400 * 2 ** Math.min(streak - 1, 4));
+      setAutoLoadPaused(false);
+      pendingRefillRef.current = false;
+      if (noGrowRetryRef.current) clearTimeout(noGrowRetryRef.current);
+      noGrowRetryRef.current = setTimeout(() => {
+        noGrowRetryRef.current = null;
+        reachPage(reachedPageRef.current);
+      }, delay);
+      return;
+    }
+    noGrowStreakRef.current = 0;
+    setAutoLoadPaused(false);
+    if (pendingRefillRef.current) {
       pendingRefillRef.current = false;
       reachPage(reachedPageRef.current);
     }
