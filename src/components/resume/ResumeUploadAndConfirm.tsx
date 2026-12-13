@@ -66,13 +66,18 @@ export default function ResumeUploadAndConfirm({
     if (typeof isPro === "boolean") {
       setIsProUser(isPro);
     } else {
-      getProAccessStatus().then((res) => setIsProUser(res.isPro)).catch(() => setIsProUser(null));
+      getProAccessStatus()
+        .then((res) => setIsProUser(res.isDefinitive === false ? null : res.isPro))
+        .catch(() => setIsProUser(null));
     }
   }, [isPro]);
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [isLoadingProfile, setIsLoadingProfile] = useState(true);
   const [isParsing, setIsParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
+  // Owner report 11 Dec: a failed save only reached console.warn, so a user whose row did not save saw an empty
+  // resume page with no error anywhere. The failure is now shown in the same flow, next to the button that failed.
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaved, setIsSaved] = useState(false);
   const [showExports, setShowExports] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -372,6 +377,7 @@ export default function ResumeUploadAndConfirm({
   const handleSaveConfirmedProfile = async () => {
     if (!profile) return;
     setIsSaving(true);
+    setSaveError(null);
     try {
       const confirmedProfile: CandidateProfile = {
         ...profile,
@@ -387,13 +393,22 @@ export default function ResumeUploadAndConfirm({
       }
       setIsSaved(true);
       setTimeout(() => setIsSaved(false), 4000);
-    } catch (err) {
+    } catch (err: any) {
       console.warn("Error saving profile", err);
+      setSaveError(
+        typeof err?.message === "string" && err.message.trim()
+          ? err.message
+          : "We could not save your resume. Nothing was lost - try again, and if it keeps failing your details are still on this page."
+      );
     } finally {
       setIsSaving(false);
     }
   };
 
+  // Two different problems, so two different instructions (owner 9 Dec): a position flagged here is
+  // usually a line that also named a degree, kept as a position rather than dropped, while an education
+  // entry is flagged for its dates or institution. One sentence for both pointed the user at the wrong
+  // thing on a correct "MSc Physics Faculty" row.
   const countNeedsReview = () => {
     if (!profile) return 0;
     const expUnclear = profile.experience.filter((e) => e.needsReview).length;
@@ -401,6 +416,8 @@ export default function ResumeUploadAndConfirm({
     return expUnclear + eduUnclear;
   };
 
+  const needsReviewPositions = profile ? profile.experience.filter((e) => e.needsReview).length : 0;
+  const needsReviewEducation = profile ? profile.education.filter((e) => e.needsReview).length : 0;
   const needsReviewTotal = countNeedsReview();
   const isDirty = Boolean(
     profile &&
@@ -639,7 +656,18 @@ export default function ResumeUploadAndConfirm({
               <strong className="font-bold">
                 {needsReviewTotal} item{needsReviewTotal > 1 ? "s" : ""} need{needsReviewTotal === 1 ? "s" : ""} review:
               </strong>{" "}
-              Check flagged dates and company names.
+              {needsReviewPositions > 0 && (
+                <>
+                  Check the job title, dates and company name on{" "}
+                  {needsReviewPositions === 1 ? "the flagged position" : "the flagged positions"}. If this is actually a
+                  degree, delete it.
+                </>
+              )}{" "}
+              {needsReviewEducation > 0 && (
+                <>
+                  Check the dates and institution on {needsReviewEducation === 1 ? "the flagged education entry" : "the flagged education entries"}.
+                </>
+              )}
             </div>
           </div>
         )}
@@ -826,6 +854,11 @@ export default function ResumeUploadAndConfirm({
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
+
+                  {/* Owner, 12 Dec: a guessed company/role order must say so, not look confident. */}
+                  {exp.needsReview && exp.reviewNote && (
+                    <p className="mb-3 -mt-1 text-[11px] font-semibold text-amber-800">{exp.reviewNote}</p>
+                  )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-3">
                     <div>
@@ -1041,6 +1074,16 @@ export default function ResumeUploadAndConfirm({
 
           {/* Confirm & Save Actions (Sticky on Mobile) */}
           <div className={`pt-4 border-t border-slate-200 bg-white/95 py-3 ${manualEntry || reviewOnly ? "" : "sticky bottom-0 backdrop-blur-xs -mx-6 sm:mx-0 px-6 sm:px-0"}`}>
+            {saveError && (
+              <div
+                data-testid="resume-save-failed"
+                role="alert"
+                className="mb-3 p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 text-xs flex items-start gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                <span>{saveError}</span>
+              </div>
+            )}
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="text-xs text-slate-500 text-center sm:text-left">
                 {isSaved ? (

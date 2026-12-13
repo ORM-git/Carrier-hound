@@ -60,7 +60,7 @@ vi.mock("@/lib/billing/serverEntitlement", () => ({
 vi.mock("@/lib/admin/auth", () => ({
   verifyUserNotBanned: (...args: unknown[]) => state.banCheck(...args),
 }));
-vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({
+vi.mock("@/lib/monitoring/sentryServerReporter", () => ({
   reportRequestErrorToSentry: vi.fn(),
 }));
 vi.mock("@/lib/observability/logger", () => ({

@@ -99,6 +99,33 @@ def plan_boards(
     return eligible[:cap], deferred
 
 
+def record_progress(
+    boards: dict[str, dict[str, Any]], sid: str, *, next_offset: int, complete: bool, total: int | None
+) -> None:
+    """Remember how far a board was read, so the next run resumes instead of starting at the top.
+
+    Only called after the pages behind `next_offset` were CONFIRMED persisted: a 429 or a write failure must
+    leave the offset where the last written page ended, or a resume silently skips the postings in between -
+    the one failure mode here that loses jobs with no error at all.
+    """
+    entry = boards.setdefault(sid, {"consecutive_failures": 0, "last_success_at": None})
+    entry["offset"] = max(0, int(next_offset))
+    if total is not None:
+        entry["total"] = int(total)
+    entry["complete"] = bool(complete)
+
+
+def board_offset(boards: dict[str, dict[str, Any]], sid: str) -> int:
+    """Where to resume this board. A completed board starts over; anything else resumes at its offset."""
+    entry = boards.get(sid) or {}
+    if entry.get("complete"):
+        return 0
+    try:
+        return max(0, int(entry.get("offset") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def record_attempt(
     boards: dict[str, dict[str, Any]], sid: str, now: datetime, lim: dict[str, int], *,
     ok: bool, reason: str | None = None, retry_after: float | None = None,

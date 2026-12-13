@@ -15,11 +15,16 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
+from scripts.scraper import engine as engine_module
 from scripts.scraper.engine import (
     SupabaseSetDiffWriter,
+    changed_columns_only,
     compute_content_fingerprint,
+    fingerprint_instant,
+    ingestion_has_errors,
     load_company_seeds,
     partition_set_diff,
+    values_equal,
 )
 from scripts.scraper.enrichment import (
     assign_company_category,
@@ -668,6 +673,85 @@ class HighVolumeIngestionEngineTests(unittest.TestCase):
         self.assertEqual(patches["row-preserve"]["posted_at"], preserved_date)
         self.assertEqual(patches["row-correct"]["posted_at"], corrected_date)
 
+    def _diff_base(self) -> dict[str, Any]:
+        return {
+            "source_type": "greenhouse", "source_id": "greenhouse:stripe", "source_priority": 1,
+            "company": "Stripe", "company_slug": "stripe", "title": "Engineer", "location": "Remote US",
+            "country": "United States", "country_code": "US", "remote": True, "is_remote": True,
+            "remote_scope": "remote", "remote_eligibility": "country_restricted", "job_type": "full-time",
+            "category": "engineering", "role_category": "SDE", "status": "active", "is_active": True,
+            "verified": False, "salary_text": None, "salary_min": None, "salary_max": None,
+            "salary_period": None, "currency": None, "source": "greenhouse", "dedupe_hash": "hash",
+            "source_url": "https://example.test/job", "logo_url": None, "canonical_domain": "stripe.com",
+            "top_keywords": [], "skills": [], "posted_at": "2026-10-01T00:00:00+00:00",
+            "last_seen_at": "2026-12-10T15:00:00+00:00",
+        }
+
+    def _run_diff_sync(self, incoming: list[dict[str, Any]], existing_rows: list[dict[str, Any]], bodies: list[dict[str, Any]]) -> dict[str, Any]:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "GET" and "/jobs" in request.url.path:
+                return httpx.Response(200, json=existing_rows)
+            if request.method == "PATCH" and "/jobs" in request.url.path:
+                bodies.append(json.loads(request.content))
+                return httpx.Response(200, json=[{"id": existing_rows[0]["id"]}])
+            raise AssertionError(f"Unexpected request: {request.method} {request.url}")
+
+        async def run():
+            writer = SupabaseSetDiffWriter("https://unit-test-project.supabase.co", "fake-key")
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await writer.sync_jobs_set_diff(client, incoming, {})
+        return asyncio.run(run())
+
+    def test_diff_writes_off_by_default_sends_every_column(self) -> None:
+        base = self._diff_base()
+        incoming = [{**base, "source_job_id": "s-1", "description": "New description", "apply_url": "https://example.test/s1"}]
+        existing_rows = [{**incoming[0], "id": "row-1", "description": "Old description"}]
+        bodies: list[dict[str, Any]] = []
+
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("INGEST_DIFF_WRITES", None)
+            result = self._run_diff_sync(incoming, existing_rows, bodies)
+
+        self.assertFalse(result["persistence_failed"])
+        self.assertEqual(result["updated"], 1)
+        self.assertEqual(len(bodies), 1)
+        self.assertIn("title", bodies[0])
+        self.assertIn("status", bodies[0])
+        self.assertIn("description", bodies[0])
+
+    def test_diff_writes_sends_only_the_columns_that_changed(self) -> None:
+        base = self._diff_base()
+        incoming = [{**base, "source_job_id": "s-1", "description": "New description", "apply_url": "https://example.test/s1"}]
+        existing_rows = [{**incoming[0], "id": "row-1", "description": "Old description"}]
+        bodies: list[dict[str, Any]] = []
+
+        with patch.dict(os.environ, {"INGEST_DIFF_WRITES": "1"}):
+            result = self._run_diff_sync(incoming, existing_rows, bodies)
+
+        self.assertFalse(result["persistence_failed"])
+        self.assertEqual(result["updated"], 1)
+        self.assertEqual(bodies[0]["description"], "New description")
+        for unchanged in ("title", "location", "status", "is_active", "verified", "category", "role_category"):
+            self.assertNotIn(unchanged, bodies[0], unchanged)
+        self.assertIn("last_seen_at", bodies[0])
+        self.assertGreater(result["diff_columns_dropped"], 10)
+
+    def test_changed_columns_only_keeps_last_seen_at_and_unknown_columns(self) -> None:
+        payload = {"title": "Engineer", "salary_min": 100.0, "skills": ["python"], "last_seen_at": "2026-12-10T15:00:00+00:00", "seniority": "mid"}
+        existing = {"title": "Engineer", "salary_min": 100, "skills": ["python"]}
+        self.assertEqual(
+            changed_columns_only(payload, existing),
+            {"last_seen_at": "2026-12-10T15:00:00+00:00", "seniority": "mid"},
+        )
+
+    def test_values_equal_normalises_json_numbers_and_lists(self) -> None:
+        self.assertTrue(values_equal(100, 100.0))
+        self.assertTrue(values_equal(["a", "b"], ("a", "b")))
+        self.assertTrue(values_equal(None, None))
+        self.assertFalse(values_equal("100", 100))
+        self.assertFalse(values_equal(None, False))
+        self.assertFalse(values_equal("Remote US", "remote us"))
+
     def test_company_patch_failure_stops_before_next_company_insert(self) -> None:
         calls: list[tuple[str, str]] = []
 
@@ -1085,3 +1169,270 @@ class HighVolumeIngestionEngineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WriteErrorBudgetTests(unittest.TestCase):
+    """A single failed row write must not cost a whole source its ingest.
+
+    The budget is per source: 1% of that source's rows in the run, floor of one row.
+    Crossing it still sets persistence_failed, which vetoes expiry.
+    """
+
+    SOURCE = "greenhouse:stripe"
+
+    def setUp(self) -> None:
+        self._delays = engine_module.STATEMENT_TIMEOUT_RETRY_DELAYS
+        engine_module.STATEMENT_TIMEOUT_RETRY_DELAYS = (0.0, 0.0)
+
+    def tearDown(self) -> None:
+        engine_module.STATEMENT_TIMEOUT_RETRY_DELAYS = self._delays
+
+    def _jobs(self, count: int, source_id: str | None = None) -> list[dict]:
+        sid = source_id or self.SOURCE
+        return [
+            {
+                "source_type": "greenhouse",
+                "source_id": sid,
+                "source_job_id": f"stripe-{index}",
+                "source_priority": 1,
+                "company": "Stripe",
+                "company_slug": "stripe",
+                "title": f"New title {index}",
+            }
+            for index in range(count)
+        ]
+
+    def _run(self, jobs: list[dict], fail_ids: set[str]) -> dict:
+        existing = [
+            {
+                "id": f"id-{job['source_job_id']}",
+                "source_job_id": job["source_job_id"],
+                "source_id": job["source_id"],
+                "title": "Old title",  # differs from the payload, so every row plans as an update
+            }
+            for job in jobs
+        ]
+        patched: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if "salary_annual_min" in url:
+                return httpx.Response(400, json={})  # salary-normalization column probe: columns absent
+            if request.method == "GET":
+                return httpx.Response(200, json=existing)
+            if request.method == "PATCH":
+                target = url.split("id=eq.", 1)[-1]
+                patched.append(target)
+                if target in fail_ids:
+                    return httpx.Response(
+                        500,
+                        json={"code": "57014", "message": "canceling statement due to statement timeout"},
+                    )
+                return httpx.Response(200, json=[{"id": target}])
+            return httpx.Response(201, json=[])
+
+        async def run():
+            writer = SupabaseSetDiffWriter("https://unit-test-project.supabase.co", "fake-key")
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await writer.sync_jobs_set_diff(client, jobs, {})
+
+        result = asyncio.run(run())
+        result["_patched"] = patched
+        return result
+
+    def test_budget_arithmetic_is_one_percent_with_a_floor_of_one_row(self) -> None:
+        budget = SupabaseSetDiffWriter.source_write_error_budget
+        self.assertEqual(budget(1), 1)      # floor: a one-row source survives its single bad write
+        self.assertEqual(budget(3), 1)      # 0.03 rounds down to the floor
+        self.assertEqual(budget(50), 1)     # 0.5 rounds down to the floor
+        self.assertEqual(budget(200), 2)    # 1% of 200
+        self.assertEqual(budget(1000), 10)  # 1% of 1000
+
+    def test_one_failed_update_keeps_writing_the_rest_of_the_source(self) -> None:
+        jobs = self._jobs(3)
+        result = self._run(jobs, fail_ids={"id-stripe-0"})
+        self.assertFalse(result["persistence_failed"])
+        self.assertEqual(result["write_errors"], [])
+        self.assertEqual(result["updated"], 2)  # the other two rows were still written
+        self.assertEqual(len(result["tolerated_write_errors"]), 1)
+        self.assertIn("Job update error on id-stripe-0", result["tolerated_write_errors"][0])
+        self.assertIn("id-stripe-1", result["_patched"])
+        self.assertIn("id-stripe-2", result["_patched"])
+
+    def test_budget_crossing_stops_the_source_and_vetoes_expiry(self) -> None:
+        jobs = self._jobs(3)  # budget for three rows is one row
+        result = self._run(jobs, fail_ids={"id-stripe-0", "id-stripe-1"})
+        self.assertTrue(result["persistence_failed"])
+        self.assertTrue(any("Write error budget exceeded" in error for error in result["write_errors"]))
+        self.assertEqual(result["write_errors_by_source"][self.SOURCE], 2)
+        self.assertEqual(result["write_error_budget_by_source"][self.SOURCE], 1)
+        # Crossing stops the remaining writes rather than spending the rest of the source on timeouts.
+        self.assertEqual(result["updated"], 0)
+
+    def test_engine_report_tolerated_failure_does_not_veto_expiry_but_a_crossed_budget_does(self) -> None:
+        """What the ENGINE report says, not the run gate: a tolerated row leaves ingestion_has_errors false,
+        so the engine does not veto expiry; a crossed budget sets it true. The run-level expiry gate is
+        pinned separately by isFullRunForExpiry in scripts/test-ingest-regressions.ts."""
+        tolerated = self._run(self._jobs(3), fail_ids={"id-stripe-0"})
+        self.assertFalse(tolerated["persistence_failed"])
+        self.assertFalse(ingestion_has_errors({"db": tolerated}), "one tolerated failure must not veto expiry")
+
+        crossed = self._run(self._jobs(3), fail_ids={"id-stripe-0", "id-stripe-1"})
+        self.assertTrue(crossed["persistence_failed"])
+        self.assertTrue(ingestion_has_errors({"db": crossed}), "a crossed budget still vetoes expiry")
+
+    def test_a_budget_stop_does_not_stop_another_sources_writes(self) -> None:
+        """The blast-radius rule. A source that crosses its budget keeps its own remaining rows
+        unwritten; every other source in the cohort still writes. Before this, one source's second
+        failed write stopped the whole cohort (python run 48637859403: figma crossed by one row and
+        1,912 rows across 17 sources were never written)."""
+        stripe = self._jobs(3, source_id="greenhouse:stripe")
+        other = self._jobs(3, source_id="greenhouse:other")
+        for job in other:
+            job["source_job_id"] = "other-" + job["source_job_id"]
+            job["company_slug"] = "other"
+        result = self._run(stripe + other, fail_ids={"id-stripe-0", "id-stripe-1"})
+        self.assertTrue(result["persistence_failed"], "the run still fails on a crossed budget")
+        self.assertEqual(result["stopped_sources"], ["greenhouse:stripe"])
+        # The over-budget source keeps its remaining row unwritten...
+        self.assertNotIn("id-stripe-2", result["_patched"])
+        # ...and the other source writes all three of its rows.
+        for index in range(3):
+            self.assertIn(f"id-other-stripe-{index}", result["_patched"])
+        self.assertEqual(result["updated"], 3)
+
+    def test_budget_is_per_source_so_one_bad_source_does_not_fail_another(self) -> None:
+        stripe = self._jobs(3, source_id="greenhouse:stripe")
+        other = self._jobs(3, source_id="greenhouse:other")
+        for job in other:
+            job["source_job_id"] = "other-" + job["source_job_id"]
+            job["company_slug"] = "other"
+        result = self._run(stripe + other, fail_ids={"id-stripe-0"})
+        self.assertFalse(result["persistence_failed"])
+        self.assertEqual(result["updated"], 5)
+        self.assertEqual(result["write_errors_by_source"][self.SOURCE], 1)
+        self.assertTrue(result["tolerated_write_errors"][0].startswith(self.SOURCE + ":"))
+
+
+class FingerprintInstantTests(unittest.TestCase):
+    """A timestamp compares as an instant, not as a string.
+
+    The source states its own offset ("2026-10-25T22:42:49-04:00") and Postgres stores the same moment in UTC
+    ("2026-10-26T02:42:49+00:00"). Compared as strings those never matched, so every row the pipeline re-read
+    counted as changed: 6,372 full-row updates for 6,618 rows and zero unchanged on the 2026-12-11 non-workday
+    cohort. The fix changes only the comparison; what gets written is untouched.
+    """
+
+    def _row(self, **over: object) -> dict:
+        row = {
+            "company": "Stripe",
+            "title": "Software Engineer",
+            "source_id": "greenhouse:stripe",
+            "source_job_id": "stripe-8318509",
+            "source_priority": 1,
+            "location": "Remote",
+            "description": "x",
+            "apply_url": "https://stripe.com/jobs/1",
+            "posted_at": "2026-10-25T22:42:49-04:00",
+        }
+        row.update(over)
+        return row
+
+    def test_the_same_instant_in_two_offsets_is_the_same_row(self) -> None:
+        stored = self._row(posted_at="2026-10-26T02:42:49+00:00")
+        incoming = self._row(posted_at="2026-10-25T22:42:49-04:00")
+        self.assertEqual(compute_content_fingerprint(stored), compute_content_fingerprint(incoming))
+        to_insert, to_update, unchanged = partition_set_diff([incoming], [dict(stored, id="job-1")])
+        self.assertEqual(len(to_insert), 0)
+        self.assertEqual(len(to_update), 0, "an unchanged row must not be rewritten")
+        self.assertEqual(unchanged, ["job-1"])
+
+    def test_a_real_change_is_still_a_change(self) -> None:
+        stored = self._row(posted_at="2026-10-26T02:42:49+00:00")
+        changed = self._row(posted_at="2026-10-25T22:42:49-04:00", title="Staff Software Engineer")
+        self.assertNotEqual(compute_content_fingerprint(stored), compute_content_fingerprint(changed))
+
+    def test_z_suffix_and_microseconds_compare_as_instants(self) -> None:
+        self.assertEqual(fingerprint_instant("2026-10-26T02:42:49Z"), fingerprint_instant("2026-10-25T22:42:49-04:00"))
+        self.assertEqual(fingerprint_instant("2026-10-26T02:42:49.000000+00:00"), fingerprint_instant("2026-10-26T02:42:49+00:00"))
+        self.assertNotEqual(fingerprint_instant("2026-10-26T02:42:49+00:00"), fingerprint_instant("2026-10-26T02:42:50+00:00"))
+
+    def test_an_unparseable_timestamp_still_compares_as_before(self) -> None:
+        self.assertEqual(fingerprint_instant("not a date"), "not a date")
+
+
+class StatementTimeoutRetryTests(unittest.TestCase):
+    """A 57014 is the database cancelling our statement, not a bad row: it gets a retry before it is counted."""
+
+    SOURCE = "greenhouse:stripe"
+
+    def setUp(self) -> None:
+        self._delays = engine_module.STATEMENT_TIMEOUT_RETRY_DELAYS
+        engine_module.STATEMENT_TIMEOUT_RETRY_DELAYS = (0.0, 0.0)
+
+    def tearDown(self) -> None:
+        engine_module.STATEMENT_TIMEOUT_RETRY_DELAYS = self._delays
+
+    def _jobs(self, count: int) -> list[dict]:
+        return [
+            {
+                "source_type": "greenhouse",
+                "source_id": self.SOURCE,
+                "source_job_id": f"stripe-{index}",
+                "source_priority": 1,
+                "company": "Stripe",
+                "company_slug": "stripe",
+                "title": f"New title {index}",
+            }
+            for index in range(count)
+        ]
+
+    def _run(self, jobs: list[dict], first_response: httpx.Response) -> tuple[dict, list[str]]:
+        existing = [
+            {
+                "id": f"id-{job['source_job_id']}",
+                "source_job_id": job["source_job_id"],
+                "source_id": job["source_id"],
+                "title": "Old title",
+            }
+            for job in jobs
+        ]
+        attempts: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if "salary_annual_min" in url:
+                return httpx.Response(400, json={})
+            if request.method == "GET":
+                return httpx.Response(200, json=existing)
+            if request.method == "PATCH":
+                target = url.split("id=eq.", 1)[-1]
+                attempts.append(target)
+                if attempts.count(target) == 1:
+                    return first_response
+                return httpx.Response(200, json=[{"id": target}])
+            return httpx.Response(201, json=[])
+
+        async def run() -> dict:
+            writer = SupabaseSetDiffWriter("https://unit-test-project.supabase.co", "fake-key")
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await writer.sync_jobs_set_diff(client, jobs, {})
+
+        return asyncio.run(run()), attempts
+
+    def test_a_statement_timeout_is_retried_before_it_counts_as_a_failed_write(self) -> None:
+        timeout = httpx.Response(500, json={"code": "57014", "message": "canceling statement due to statement timeout"})
+        result, attempts = self._run(self._jobs(2), timeout)
+        self.assertEqual(result["updated"], 2)
+        self.assertEqual(result["write_errors"], [])
+        self.assertEqual(result["tolerated_write_errors"], [], "a retried timeout is not a failed write")
+        self.assertEqual(result["statement_timeout_retries"], 2)
+        self.assertEqual(attempts.count("id-stripe-0"), 2, "one retry after the timeout")
+        self.assertFalse(result["persistence_failed"])
+
+    def test_another_server_error_is_not_retried(self) -> None:
+        other = httpx.Response(500, json={"code": "XX000", "message": "internal error"})
+        result, attempts = self._run(self._jobs(1), other)
+        self.assertEqual(attempts.count("id-stripe-0"), 1, "only 57014 is retried")
+        self.assertEqual(len(result["tolerated_write_errors"]), 1)
+        self.assertEqual(result["statement_timeout_retries"], 0)

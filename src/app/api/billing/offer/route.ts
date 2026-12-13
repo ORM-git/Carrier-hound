@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getIssuedOrExistingOffer, readOffer } from "@/lib/billing/offerRoute";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { createLogger } from "@/lib/observability/logger";
 
 // Pricing-page offer state. GET reads the caller's offer; POST issues it once (idempotent, one per user ever).

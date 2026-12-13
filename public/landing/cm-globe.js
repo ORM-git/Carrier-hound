@@ -6,13 +6,21 @@ const I={tech:'<path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 
  marketing:'<path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
  hr:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
  analysis:'<path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>'};
-/* sample cities, spread out so pins don't overlap */
-const M=[['sf','tech','San Francisco',[37.77,-122.42]],['ber','tech','Berlin',[52.52,13.4]],['blr','tech','Bengaluru',[12.97,77.59]],
- ['nyc','marketing','New York',[40.71,-74.01]],['dxb','marketing','Dubai',[25.2,55.27]],['sin','marketing','Singapore',[1.35,103.82]],
- ['mex','hr','Mexico City',[19.43,-99.13]],['los','hr','Lagos',[6.52,3.38]],['syd','hr','Sydney',[-33.87,151.21]],
- ['sao','analysis','São Paulo',[-23.55,-46.63]],['nbo','analysis','Nairobi',[-1.29,36.82]],['tyo','analysis','Tokyo',[35.68,139.65]]];
+/* The twelve hubs, each one a TRUSTED_CITIES id from src/lib/geo/cities.ts so the number under it comes from the
+   same mapping /api/radar aggregates with. A pin whose id is not in that list shows no number rather than a made-up one. */
+const M=[['sf-bay','tech','San Francisco',[37.7749,-122.4194]],['blr','tech','Bengaluru',[12.9716,77.5946]],['berlin','tech','Berlin',[52.52,13.405]],
+ ['nyc','marketing','New York',[40.7128,-74.006]],['london','marketing','London',[51.5074,-0.1278]],['singapore','marketing','Singapore',[1.3521,103.8198]],
+ ['toronto','hr','Toronto',[43.6532,-79.3832]],['sydney','hr','Sydney',[-33.8688,151.2093]],['mumbai','hr','Mumbai',[19.076,72.8777]],
+ ['sao-paulo','analysis','São Paulo',[-23.5505,-46.6333]],['paris','analysis','Paris',[48.8566,2.3522]],['tokyo','analysis','Tokyo',[35.6895,139.6917]]];
 box.innerHTML=M.map(([id,c,city])=>`<div class="gp" data-c="${c}"><span class="gp-ic"><svg viewBox="0 0 24 24" fill="none" stroke="url(#cmg-${c})" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${I[c]}</svg></span><i></i><b>${city}</b></div>`).join('');
 const pins=[...box.children],reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+/* Live counts. /api/radar already aggregates public.jobs through resolveLocation/TRUSTED_CITIES and is cached at the
+   edge, so the globe reuses it rather than adding a second query path. One request, after the pins and the globe are
+   already on screen. If it is slow, blocked or fails, the pins keep their names and simply carry no number - a zero
+   from a failed request would be a worse lie than no number. */
+const counts=new Map();
+function paintCounts(){pins.forEach((p,i)=>{const n=counts.get(M[i][0]);if(typeof n!=='number'||!(n>0))return;const b=p.querySelector('b');if(b)b.textContent=M[i][2]+' · '+n.toLocaleString('en-US')})}
+try{fetch('/api/radar',{headers:{accept:'application/json'}}).then(r=>r.ok?r.json():null).then(d=>{if(!d||!Array.isArray(d.cities))return;for(const c of d.cities){if(c&&typeof c.totalCount==='number')counts.set(c.id,c.totalCount)}paintCounts()}).catch(()=>{})}catch(e){}
 let ro=null,io=null,globe=null,phi=-.6,theta=.25,drag=null,dPhi=0,dTheta=0,anchors=null,live=false,raf=0;
 const clampT=v=>Math.max(-.6,Math.min(.8,v));
 function tick(){

@@ -4,11 +4,13 @@ import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { cleanText, cleanAndTruncateDescription, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 
-// DRAFT, owner-gated, flag OFF. GET https://{slug}.zohorecruit.com/jobs/Careers (.eu/.in: put the full host in
+// Live since before 2026-12-10: 58 configured boards, 53 answering, 832 postings in the 10 Dec health file. The earlier
+// "DRAFT, owner-gated, flag OFF" header was stale (corrected 2026-12-12). GET https://{slug}.zohorecruit.com/jobs/Careers (.eu/.in: put the full host in
 // SourceConfig.target, e.g. "acme.zohorecruit.eu"; a bare slug means .com). The roles are entity-encoded JSON in a hidden
 // <input id="jobs" value="...">. Fragile by nature: a missing/invalid input throws rather than returning [] so the
 // board is recorded as failed, not empty. Field names from https://github.com/ever-jobs/ever-jobs/blob/6eedb2ed/docs/ATS_INTEGRATIONS.md
-// (Posting_Title/Job_Opening_Name, City/State/Country, Date_Opened, Remote_Job, Job_Type, Publish, Is_Locked): confirm on a real tenant.
+// (Posting_Title/Job_Opening_Name, City/State/Country, Date_Opened, Remote_Job, Job_Type, Publish, Is_Locked). Confirmed on
+// live tenants: 53 boards answering in the 10 Dec health file, and the adapter suite runs captured live payloads.
 const decode = (s: string) =>
   s.replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&amp;/g, '&');
@@ -27,6 +29,18 @@ export function extractZohoRows(html: string): any[] | null {
   }
 }
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+/**
+ * A Date_Opened more than a day ahead of the fetch is a placeholder or a scheduled opening, not a posting
+ * time: newest-sort would pin the row to the top of the guest feed until that date arrives. Keep the fetch
+ * time (the row's first seen) instead. A date in the past, midnight or not, is returned unchanged.
+ */
+export function clampFutureDate(iso: string | null, firstSeenIso: string): string | null {
+  if (!iso) return iso;
+  const posted = Date.parse(iso);
+  if (Number.isNaN(posted)) return iso;
+  return posted > Date.parse(firstSeenIso) + 24 * 60 * 60 * 1000 ? firstSeenIso : iso;
+}
 
 export class ZohoRecruitAdapter implements SourceAdapter {
   readonly type = 'zoho_recruit';
@@ -75,7 +89,7 @@ export class ZohoRecruitAdapter implements SourceAdapter {
         currency: null as any,
         salary_period: null as any,
         category: source.category || detectCategory(title, []), // Industry (e.g. Automotive) is not a department; not used
-        posted_at: normalizeDate(j.Date_Opened),
+        posted_at: clampFutureDate(normalizeDate(j.Date_Opened), nowIso),
         discovered_at: nowIso,
         last_seen_at: nowIso,
         verified: true,

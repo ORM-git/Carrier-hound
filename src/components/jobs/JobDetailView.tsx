@@ -14,15 +14,15 @@ import { copyTextToClipboard } from "@/lib/clipboard";
 import React, { useMemo, useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { LiveJob, isEarlyApplicant } from "@/lib/jobs/service";
-import { formatJobType } from "@/lib/jobs/formatJobType";
+import { jobFacts } from "@/lib/jobs/jobFacts";
 import { CandidateProfile } from "@/lib/resume/types";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, toFitInput } from "@/lib/matcher/scoring";
+import { barsHaveEvidence } from "@/lib/matcher/prefPartsEvidence";
 import { companySourceLabel } from "@/lib/company-profile/industryTags";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { jobDescriptionText } from "@/lib/jobs/descriptionText";
 import { getSiteUrl } from "@/lib/siteUrl";
 import CompanyLogo from "@/components/CompanyLogo";
-import { workModelDetailLabel, isDuplicateWorkModelLocation } from "@/lib/jobs/workModel";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import { useCookieNoticeHeight } from "@/components/CookieNotice";
 import type { CompanyFactKey } from "@/lib/company-profile/types";
@@ -38,10 +38,7 @@ import {
   Lock,
   MapPin,
   Sparkles,
-  ArrowRight,
-  Check,
   CheckCircle2,
-  XCircle,
   AlertCircle,
   Clock,
   Briefcase,
@@ -53,14 +50,15 @@ import {
   Laptop,
   TrendingUp,
   Calendar,
-  Building2,
   Globe,
   ChevronRight,
 } from "lucide-react";
 
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import type { RequirementCheck } from "@/lib/matcher/requirementChecklist";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
+import { companyTypeFit } from "@/lib/matcher/companyTypeFit";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
 
@@ -89,15 +87,6 @@ export function formatRelativeTime(dateStr?: string | null): string {
   return postedAgeLabel(dateStr);
 }
 
-function inferJobLevel(title: string): string {
-  const t = (title || "").toLowerCase();
-  if (t.includes("staff") || t.includes("principal") || t.includes("lead")) return "Staff / Lead";
-  if (t.includes("senior") || t.includes("sr.")) return "Senior Level";
-  if (t.includes("junior") || t.includes("entry") || t.includes("associate")) return "Entry Level";
-  if (t.includes("intern")) return "Internship";
-  return "Mid-Senior Level";
-}
-
 interface JobDetailViewProps {
   job: LiveJob;
   candidate: CandidateProfile | null;
@@ -123,6 +112,10 @@ interface JobDetailViewProps {
   onLoadCompanyProfile?: () => Promise<void> | void;
   /** Where the viewer's resume stands. Omitted: derived from `candidate` (confirmed / unconfirmed / none). */
   resumeState?: ResumeState;
+  /** One tick/cross/neutral state per requirement, computed where the candidate profile lives. Null: judge nothing. */
+  requirementChecks?: RequirementCheck[] | null;
+  /** The company types the reader targets (the same ids the industry gate stores). Drives the Company type part. */
+  preferredCompanyTypes?: string[];
 }
 
 export type ResumeState = "loading" | "none" | "unconfirmed" | "confirmed";
@@ -209,23 +202,25 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
 /** Honest non-score states. Never shows a percentage. */
 /** One desktop sub-score row: label, masked-or-real % and a bar of the same value. The bar never renders a
  *  width for a locked or unavailable score (empty track), so the mask cannot leak through styling. */
-function SubScoreBar({ label, value, isUnlocked }: { label: string; value: number | null; isUnlocked: boolean }) {
+function SubScoreBar({ label, value, isUnlocked, unknownLabel = "—" }: { label: string; value: number | null; isUnlocked: boolean; unknownLabel?: string }) {
   const shown = isUnlocked && value !== null;
   return (
     <div className="text-[#334155]">
       <div className="flex items-center justify-between">
         <span>{label}</span>
         <span className="text-[15px] font-semibold text-[#0F172A] tabular-nums">
-          {isUnlocked ? (value !== null ? `${value}%` : "—") : "••%"}
+          {isUnlocked ? (value !== null ? `${value}%` : unknownLabel) : "••%"}
         </span>
       </div>
+      {/* An unknown part has no value: omit aria-valuenow rather than announcing 0, and say so in words, so a screen
+          reader hears "Unknown" instead of "0 percent" for a part nobody recorded. */}
       <div
         className="mt-1 h-1.5 rounded-full bg-[#E2E8F0] overflow-hidden"
         role="progressbar"
         aria-label={`${label} sub-score`}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={shown ? (value as number) : 0}
+        {...(shown ? { "aria-valuenow": value as number } : { "aria-valuetext": isUnlocked ? unknownLabel : "Masked" })}
       >
         <div className="h-full rounded-full bg-[#d8ff49]" style={{ width: `${shown ? value : 0}%` }} />
       </div>
@@ -282,6 +277,8 @@ export default function JobDetailView({
   isExpired = false,
   onLoadCompanyProfile,
   resumeState: resumeStateProp,
+  requirementChecks = null,
+  preferredCompanyTypes,
 }: JobDetailViewProps) {
   const isUnlocked = isPro && !job.proUnlockError;
   // Location and salary show to everyone, but only Pro sees the real value; non-Pro gets a blurred
@@ -294,13 +291,16 @@ export default function JobDetailView({
   // Location is visible to every signed-in user (Free or Pro); only guests see the lock.
   // Salary is visible to every signed-in user (Free or Pro); only guests see the mask. (owner, 24 Nov)
   const resumeState: ResumeState = resumeStateProp ?? (candidate?.confirmedAt ? "confirmed" : candidate ? "unconfirmed" : "none");
-  const hasConfirmedResume = resumeState === "confirmed" && Boolean(candidate && candidate.confirmedAt);
+  // Two different questions that used to be one. `resumeFeedsScore` is "a resume is ranking this score", which the
+  // onboarding store answers with no candidate row at all. `hasConfirmedResume` is "we hold the rich fields the
+  // browser breakdown needs", which only a confirmed candidate profile gives.
+  const resumeFeedsScore = resumeState === "confirmed";
+  const hasConfirmedResume = resumeFeedsScore && Boolean(candidate && candidate.confirmedAt);
   const cookieNoticeHeight = useCookieNoticeHeight();
 
   const [activeTab, setActiveTab] = useState<"overview" | "company">("overview");
   const [isScrolled, setIsScrolled] = useState(false);
   const [shareStatus, setShareStatus] = useState<"idle" | "success" | "error">("idle");
-  const [shareErrorMsg, setShareErrorMsg] = useState<string>("");
   const [companyProfileLoading, setCompanyProfileLoading] = useState(false);
   const [companyScrollVersion, setCompanyScrollVersion] = useState(0);
 
@@ -355,13 +355,11 @@ export default function JobDetailView({
         throw new Error("Could not copy link in this browser context");
       }
       setShareStatus("success");
-      setShareErrorMsg("");
       setTimeout(() => {
         setShareStatus((cur) => (cur === "success" ? "idle" : cur));
       }, 2500);
-    } catch (err: any) {
+    } catch {
       setShareStatus("error");
-      setShareErrorMsg(err?.message || "Failed to copy link to clipboard");
     }
   };
 
@@ -398,8 +396,14 @@ export default function JobDetailView({
   const roleSubScore = diagnostics ? subScore(diagnostics.breakdown.titleScore, 25) : null;
 
   // Preference-based parts of the same server score (role, location, level, job type, recency), each as % of its own maximum.
-  // Shown to resume-less viewers (Free or Pro); a viewer with a confirmed resume keeps the three resume sub-scores (masked while Free).
-  const prefParts = (!hasConfirmedResume || !diagnostics) && job.matchBreakdown
+  //
+  // Owner 10 Dec: the total and the bars beside it must come from ONE scorer. When the row carries the server score, the
+  // number at the top IS that score (displayMatchScore returns it as-is), so its bars must be that score's own parts, even
+  // for a viewer with a confirmed resume. The resume fit sub-scores below come from a different formula (skill/50, title/25,
+  // experience/15) and only belong on screen when the total itself came from them, which happens only when the row carries
+  // no server score and displayMatchScore fell back to the fit diagnostics. Locked viewers keep the masked tile row.
+  const serverScore = typeof job.matchScore === "number" && !Number.isNaN(job.matchScore);
+  const prefParts = job.matchBreakdown && ((isUnlocked && serverScore) || !hasConfirmedResume || !diagnostics)
     ? [
         { label: "Role", value: job.matchBreakdown.role },
         { label: "Location", value: job.matchBreakdown.location },
@@ -408,7 +412,14 @@ export default function JobDetailView({
         { label: "Recency", value: job.matchBreakdown.recency },
       ]
     : null;
-  const showResumeNudge = scoreState === "ready" && !hasConfirmedResume;
+  // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
+  // bars rather than rendering nothing: matchBreakdown only lands with the unlocked row (service.ts:1615), so
+  // a Pro viewer with a confirmed resume would otherwise lose the panel until the unlock arrives.
+  // A fit that found nothing must not draw five zero bars under the floored total (owner report, 10 Dec), for Pro and
+  // Free alike: the zeros are the same measurement whoever is reading. The total keeps its 9 Dec floor, and the masked
+  // tile row is untouched, because its values are null rather than zero and Free is meant to see the placeholders.
+  const prefPartsHaveEvidence = prefParts ? barsHaveEvidence(prefParts.map((p) => p.value)) : true;
+  const showResumeNudge = scoreState === "ready" && !resumeFeedsScore;
 
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
   // and "STRONG MATCH" on the card).
@@ -429,6 +440,10 @@ export default function JobDetailView({
     return derived;
   }, [job]);
   const requirementsList = sections.requirements;
+  // Requirement tick-cross list (owner, 13 Dec). The verdicts are computed where the candidate profile already lives
+  // and arrive as states: this view renders a public posting and must not read the candidate's skills array at all
+  // (scripts/test-jobs-list-detail.ts enforces that, and it is right - the Report Issue path has no business holding
+  // private candidate data). A null or missing list means nothing is judged, which is what Free sees.
   const preferredList = sections.preferred;
   const responsibilitiesList = sections.responsibilities;
   const benefitsList = sections.benefits;
@@ -437,12 +452,10 @@ export default function JobDetailView({
   const educationList = isUnlocked ? sections.education : [];
   const languagesList = isUnlocked ? sections.languages : [];
 
-  const detailWorkModel = workModelDetailLabel(job);
-  const showLocation = !canSeeLocation || !isDuplicateWorkModelLocation(job.location, detailWorkModel);
-  const jobLevel = inferJobLevel(job.title);
-  // "5-8 years of product design" must not render as the cut-off "5-8 years of": "of" only counts when "experience" follows.
-  const expMatch = job.description?.match(/(\d+\+?\s*(?:-\s*\d+\+?)?\s*years?(?:\s*of\s*experience|\s*experience|\s*exp\b)?)/i);
-  const expText = (job as any).experience || (expMatch ? (/exp/i.test(expMatch[0]) ? expMatch[0] : `${expMatch[0].trim()} exp`) : null);
+  // All six facts come from src/lib/jobs/jobFacts.ts, the same call the card makes, so the two surfaces cannot
+  // drift apart on level, experience, salary or the location/work-model dedup again.
+  const facts = jobFacts(job);
+  const showLocation = !canSeeLocation || !facts.locationRepeatsWorkModel;
 
   const companyProfile = job.companyProfile;
   const companyFacts = companyProfile?.facts || {};
@@ -673,7 +686,7 @@ export default function JobDetailView({
           </div>
 
           {onHide ? (
-            <JobCardMenu className="-my-1" job={job} locked={!isUnlocked} onRemoveFromList={() => onHide()} onAlreadyApplied={() => onToggleApplied?.()} />
+            <JobCardMenu className="-my-1" job={job} locked={!isUnlocked} onRemoveFromList={() => onHide()} onAlreadyApplied={() => onToggleApplied?.()} isApplied={isApplied} />
           ) : (
             <button
               type="button"
@@ -913,40 +926,40 @@ export default function JobDetailView({
               {showLocation && <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                 <MapPin className="w-4 h-4 text-[#64748B] shrink-0" />
                 {canSeeLocation ? (
-                  <span className="truncate">{job.location?.trim() || "Location unlisted"}</span>
+                  <span className="truncate">{facts.location}</span>
                 ) : (
                   <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
                 )}
               </li>}
-              {formatJobType(job.type) && (
+              {facts.jobType && (
                 <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                   <Briefcase className="w-4 h-4 text-[#64748B] shrink-0" />
-                  <span className="truncate">{formatJobType(job.type)}</span>
+                  <span className="truncate">{facts.jobType}</span>
                 </li>
               )}
               <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                 <Laptop className="w-4 h-4 text-[#64748B] shrink-0" />
                 <span className="truncate">
-                  {detailWorkModel}
+                  {facts.workModel}
                 </span>
               </li>
-              {jobLevel && (
+              {facts.level && (
                 <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                   <TrendingUp className="w-4 h-4 text-[#64748B] shrink-0" />
-                  <span className="truncate">{jobLevel}</span>
+                  <span className="truncate">{facts.level}</span>
                 </li>
               )}
-              {expText && (
+              {facts.experience && (
                 <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                   <Calendar className="w-4 h-4 text-[#64748B] shrink-0" />
-                  <span className="truncate">{expText}</span>
+                  <span className="truncate">{facts.experience}</span>
                 </li>
               )}
               <li data-testid="mobile-job-salary" className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                 <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
                 {canSeeSalary ? (
                   <span className="whitespace-normal break-words min-w-0">
-                    {Boolean(job.salary && String(job.salary).trim()) ? job.salary : "Not disclosed"}
+                    {facts.salary}
                   </span>
                 ) : (
                   <span className="filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
@@ -955,10 +968,10 @@ export default function JobDetailView({
             </ul>
 
             <div data-testid="overview-chips" className="max-md:hidden lg:hidden flex flex-wrap items-center gap-2 pt-1 pb-1">
-              {jobLevel && (
+              {facts.level && (
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F1F5F9] text-[#334155] text-xs font-semibold">
                   <TrendingUp className="w-3.5 h-3.5 text-[#64748B]" />
-                  <span>{jobLevel}</span>
+                  <span>{facts.level}</span>
                 </div>
               )}
               {job.category && (
@@ -967,10 +980,10 @@ export default function JobDetailView({
                   <span>{job.category}</span>
                 </div>
               )}
-              {formatJobType(job.type) && (
+              {facts.jobType && (
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F1F5F9] text-[#334155] text-xs font-semibold">
                   <Clock className="w-3.5 h-3.5 text-[#64748B]" />
-                  <span>{formatJobType(job.type)}</span>
+                  <span>{facts.jobType}</span>
                 </div>
               )}
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F1F5F9] text-[#334155] text-xs font-semibold">
@@ -986,41 +999,41 @@ export default function JobDetailView({
                 {showLocation && <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
                   <MapPin className="w-4 h-4 text-[#0F172A] shrink-0" />
                   {canSeeLocation ? (
-                    <span className="min-w-0 break-words">{job.location?.trim() || "Location unlisted"}</span>
+                    <span className="min-w-0 break-words">{facts.location}</span>
                   ) : (
                     <span className="min-w-0 break-words filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
                   )}
                 </div>}
 
-                {formatJobType(job.type) && (
+                {facts.jobType && (
                   <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
                     <Briefcase className="w-4 h-4 text-[#0F172A] shrink-0" />
-                    <span className="min-w-0 break-words">{formatJobType(job.type)}</span>
+                    <span className="min-w-0 break-words">{facts.jobType}</span>
                   </div>
                 )}
 
                 <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
                   <Laptop className="w-4 h-4 text-[#0F172A] shrink-0" />
-                  <span className="min-w-0 break-words">{detailWorkModel}</span>
+                  <span className="min-w-0 break-words">{facts.workModel}</span>
                 </div>
               </div>
 
               {/* Col 2: level, experience */}
               <div className="space-y-2">
-                {jobLevel && (
+                {facts.level && (
                   <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
                     <TrendingUp className="w-4 h-4 text-[#0F172A] shrink-0" />
-                    <span className="min-w-0 break-words">{jobLevel}</span>
+                    <span className="min-w-0 break-words">{facts.level}</span>
                   </div>
                 )}
 
-                {canSeeSalary && Boolean(job.salary && String(job.salary).trim()) && (
+                {canSeeSalary && (
                   <div
                     className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]"
                     title={job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
                   >
                     <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
-                    <span className="min-w-0 break-words">{job.salary}</span>
+                    <span className="min-w-0 break-words">{facts.salary}</span>
                     {job.salary_original && job.salary_original !== job.salary && (
                       <span className="text-xs text-[#64748B] break-words">({job.salary_original})</span>
                     )}
@@ -1034,10 +1047,10 @@ export default function JobDetailView({
                   </div>
                 )}
 
-                {expText && (
+                {facts.experience && (
                   <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
                     <Calendar className="w-4 h-4 text-[#0F172A] shrink-0" />
-                    <span className="min-w-0 break-words">{expText}</span>
+                    <span className="min-w-0 break-words">{facts.experience}</span>
                   </div>
                 )}
               </div>
@@ -1059,13 +1072,24 @@ export default function JobDetailView({
                     sub-scores as the numbers; locked users keep the masked value and an empty track,
                     so no score leaks through a width. */}
                 {prefParts ? (
+                  prefPartsHaveEvidence ? (
                   <div data-testid="desktop-pref-subscores" className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked />)}
                   </div>
+                  ) : null
                 ) : (
                   <div className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     <SubScoreBar label="Experience Level" value={expSubScore} isUnlocked={isUnlocked} />
                     <SubScoreBar label="Skill" value={skillSubScore} isUnlocked={isUnlocked} />
+                    {/* Third named part (owner, 13 Dec). It reads Company type, not the industry wording: the data
+                        is the employer's four-bucket type, and calling it by the other name would put a real number under a name
+                        that describes something else. Unknown - not 0 - when the row carries no company category. */}
+                    <SubScoreBar
+                      label="Company type"
+                      value={companyTypeFit(job.company_category, preferredCompanyTypes).score}
+                      isUnlocked={isUnlocked}
+                      unknownLabel="Unknown"
+                    />
                     <SubScoreBar label="Role Match" value={roleSubScore} isUnlocked={isUnlocked} />
                   </div>
                 )}
@@ -1097,7 +1121,7 @@ export default function JobDetailView({
             match label, then Experience Level, Skill and Role Match). Numbers only with real diagnostics. */}
         {scoreState === "ready" ? (
           <>
-          {prefParts ? (
+          {prefParts && prefPartsHaveEvidence ? (
             <PrefMatchScore
               testId="mobile-pref-score"
               className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"
@@ -1148,7 +1172,7 @@ export default function JobDetailView({
                   <Lock className="w-4 h-4" />
                 </div>
                 <div className="text-sm font-semibold text-[#0F172A]">
-                  Details are locked. Retry
+                  {onRetryUnlock ? "Details are locked. Retry" : "Details are locked."}
                 </div>
               </div>
 
@@ -1232,12 +1256,25 @@ export default function JobDetailView({
                     </div>
                   )}
                   <ul className="space-y-2 max-w-[720px] text-[15px] leading-[24px] text-[#0F172A]">
-                    {requirementsList.map((req, idx) => (
-                      <li key={idx} className="flex items-start gap-2.5">
-                        <span className="text-[#2563EB] font-bold select-none">•</span>
-                        <span className="flex-1 break-words">{req}</span>
-                      </li>
-                    ))}
+                    {requirementsList.map((req, idx) => {
+                      const check = requirementChecks?.[idx];
+                      const mark = check?.verdict === "match" ? "✓" : check?.verdict === "gap" ? "✗" : "•";
+                      const tone =
+                        check?.verdict === "match" ? "text-[#166534]"
+                          : check?.verdict === "gap" ? "text-[#B91C1C]"
+                            : "text-[#2563EB]";
+                      return (
+                        <li key={idx} className="flex items-start gap-2.5" data-testid="job-requirement" data-verdict={check?.verdict ?? "unknown"}>
+                          <span
+                            className={`${tone} font-bold select-none`}
+                            title={check?.verdict === "gap" && check.missing.length ? `Not on your resume: ${check.missing.join(", ")}` : undefined}
+                          >
+                            {mark}
+                          </span>
+                          <span className="flex-1 break-words">{req}</span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}
@@ -1294,7 +1331,7 @@ export default function JobDetailView({
 
           {/* 5. Company facts and related listings use the existing card style. */}
           {/* The global floating back-to-top button would sit over Company content on phones. */}
-          {activeTab === "company" && <style>{`@media (max-width: 767px) { button[aria-label="Back to top"] { display: none; } }`}</style>}
+          {activeTab === "company" && <style>{`@media (max-width: 767px) { button[data-floating-back-to-top] { display: none; } }`}</style>}
           <div
             id="company-section"
             className="scroll-mt-44 md:scroll-mt-36 bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-5 sm:p-4 shadow-none space-y-4 sm:space-y-3"

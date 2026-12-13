@@ -19,6 +19,8 @@ interface LoggedInAppShellProps {
   isPro?: boolean;
   mainClassName?: string;
   hideFooter?: boolean;
+  /** The page renders its own <h1>; the bar's label then stops being a heading. */
+  hasOwnPageHeading?: boolean;
   children: React.ReactNode;
 }
 
@@ -32,6 +34,7 @@ export default function LoggedInAppShell({
   isPro,
   mainClassName,
   hideFooter = false,
+  hasOwnPageHeading = false,
   children,
 }: LoggedInAppShellProps) {
   const { isExpanded } = useSidebarMode();
@@ -70,6 +73,7 @@ export default function LoggedInAppShell({
           searchPlaceholder={searchPlaceholder}
           user={user}
           isPro={isPro}
+          hasOwnPageHeading={hasOwnPageHeading}
         />
         <main id="main-content" className={mainClassName || "flex-1 min-w-0"}>
           {children}

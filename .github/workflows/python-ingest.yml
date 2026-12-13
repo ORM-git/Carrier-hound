@@ -1,11 +1,12 @@
-name: Python Job Ingestion (every 4 hours)
+name: Python Job Ingestion (every 6 hours)
 
 # Runs the Python master ingestion (scripts/scraper/run_ingestion.py) as two independent cohorts:
 # non-workday (every other source) and workday. Each cohort is its own run with its own report and its own
 # failed-source write guard, so a throttled Workday tenant no longer blocks healthy non-Workday writes, and
 # a failed non-Workday board never blocks Workday. The run is green only when every cohort is green.
 #
-# The TypeScript pipeline (ingest.yml, :17 every 4h) is a separate ingester; this one is offset by 2.5h and
+# The TypeScript pipeline (ingest.yml, :17 light fires and a 20:00 UTC full run) is a separate ingester; this one sits
+# at :20 on the 6-hour marks so it does not collide with it, and
 # has its own concurrency group (python-ingest-pipeline), so it never blocks the hourly ingest.yml. The cohorts run
 # one after the other (max-parallel: 1) and a failure in one never cancels the other (fail-fast: false).
 #
@@ -18,8 +19,12 @@ name: Python Job Ingestion (every 4 hours)
 # every board was deferred (nothing written) exits 3, so the job is not green and does not count as fresh.
 on:
   schedule:
-    # 02:47, 06:47, 10:47, 14:47, 18:47, 22:47 UTC: both cohorts, write + production + expire (unchanged authority)
-    - cron: '47 2-23/4 * * *'
+    # 00:20, 06:20, 12:20, 18:20 UTC: both cohorts, write + production + expire (unchanged authority).
+    # Owner 11 Dec 2026: was every 4 hours at :47 (02:47, 06:47, 10:47, 14:47, 18:47, 22:47 UTC). Cut to every 6 hours
+    # and moved off the :47 slot so it stops landing near the TypeScript ingest's :17 light fires, because the box that
+    # serves the app was at 2.69 GB committed memory (SEVERE) with high system CPU and iowait and the two ingesters
+    # share its database. Authority, cohorts and guards are unchanged: only when it runs.
+    - cron: '20 0-23/6 * * *'
   workflow_dispatch:
     inputs:
       cohort:
@@ -187,15 +192,30 @@ jobs:
         env:
           COHORT: ${{ matrix.cohort }}
           MODE: ${{ needs.plan.outputs.mode }}
+          # Owner order 11 Dec: the python writer sends only the columns whose stored value changed, so an
+          # update that touches no indexed column is a HOT update. Read from a repository variable, not
+          # hardcoded, so turning it off is a variable change and needs no deploy.
+          INGEST_DIFF_WRITES: ${{ vars.INGEST_DIFF_WRITES }}
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
           # Missing/corrupt state is treated conservatively by the runner (cold start: one board only).
           WORKDAY_STATE_PATH: .ingest-state/workday-sources.json
-          # Owner-approved Workday scale-up (5 Dec): more tenants per run and up to 5 pages (100 jobs) per tenant.
-          # Per-board cooldown, 60s tenant spacing and the run budget are unchanged.
-          WORKDAY_MAX_BOARDS_PER_RUN: '10'
-          WORKDAY_MAX_PAGES_PER_BOARD: '5'
-          WORKDAY_RUN_BUDGET_SECONDS: '3000'
+          # Workday answered 429 to 59 of 68 requests on 10 Dec, and 9 of 10 boards spent their whole page
+          # budget on it. A 429 is the service asking for a lower rate, so the run asks for less: three boards,
+          # two pages each, the widest tenant spacing the runner allows. This is a load decision, not a way past
+          # a block: a real per-IP bot block answers 403, and no amount of spacing gets through one. The cohort
+          # still exits 1 when it fails and still raises the cron alert.
+          # The page cap is a coverage cut, not a rate-limit note, and it is not free. WORKDAY_PAGE_SIZE is 20,
+          # so two pages cap a board at 40 postings where five pages reached 100. fetch_workday_cxs returns those
+          # 40 with pagination_complete false and does not raise, so the board still counts as completed, writes
+          # its 40 jobs, and is not revisited until its rotation comes round again: postings 41 and beyond
+          # silently stop being ingested. Raising max_pages is the only thing that brings them back.
+          # Cost, stated plainly: 74 Workday boards at 3 per run is 25 runs, and the cron fires 6 times a day
+          # ('47 2-23/4'), so a full rotation takes about 4 days instead of 1.
+          WORKDAY_MAX_BOARDS_PER_RUN: '3'
+          WORKDAY_MAX_PAGES_PER_BOARD: '2'
+          WORKDAY_TENANT_SPACING_SECONDS: '120'
+          WORKDAY_RUN_BUDGET_SECONDS: '2400'
         run: |
           mkdir -p reports
           case "$COHORT" in non-workday|workday) ;; *) echo "::error::invalid cohort"; exit 2 ;; esac
@@ -220,6 +240,34 @@ jobs:
           # stderr carries only the runner's own (redacted) messages / tracebacks
           tail -n 40 "reports/python-ingest-$COHORT-stderr.log"
           exit $code
+
+      - name: Workday rate-limit report (reporting only)
+        # Classifies the run report and writes it to the step summary. It never changes the cohort's exit code,
+        # and no later step reads a status from it: a run that failed stays failed and still raises the cron
+        # alert, which is the mechanism that tells us the pipeline is broken.
+        if: always() && matrix.cohort == 'workday'
+        continue-on-error: true
+        run: |
+          report="reports/python-ingest-workday.json"
+          if [ ! -f "$report" ]; then
+            echo "No report written; nothing to classify."
+            exit 0
+          fi
+          set +e
+          reason=$(python -m scripts.scraper.rate_limit_only "$report" 2>&1)
+          only_rate_limited=$?
+          set -e
+          echo "rate-limit report: ${reason}"
+          if [ "$only_rate_limited" -eq 0 ]; then
+            echo "::warning title=Workday rate limited::${reason}. Reported, not excused: the cohort keeps its own exit code."
+          fi
+          {
+            echo "### Workday rate-limit report"
+            echo ""
+            echo "${reason}"
+            echo ""
+            echo "_Reporting only. This line does not change the cohort's exit code, and no later step reads it._"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save Workday cooldown state
         if: always() && matrix.cohort == 'workday' && needs.plan.outputs.mode == 'write-production-expire'

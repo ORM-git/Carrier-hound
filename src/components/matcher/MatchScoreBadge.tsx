@@ -4,17 +4,25 @@ import React, { useState, useMemo } from "react";
 import Link from "next/link";
 import { Sparkles, Target, Zap } from "lucide-react";
 import dynamic from "next/dynamic";
-import { computeFitDiagnostics, FitDiagnosticsResult, StandardJobScoringInput } from "@/lib/matcher/scoring";
+import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, StandardJobScoringInput } from "@/lib/matcher/scoring";
 import { CandidateProfile } from "@/lib/resume/types";
 import { useSharedCandidateProfile } from "@/lib/resume/useCandidateProfile";
 
 const FitDiagnosticsModal = dynamic(() => import("./FitDiagnosticsModal"), { ssr: false });
 
 interface MatchScoreBadgeProps {
-  job: StandardJobScoringInput;
+  /** matchScore is the row's server display score; when present it wins over the local fit fallback. */
+  job: StandardJobScoringInput & { matchScore?: number | null };
   candidateProfile?: CandidateProfile | null;
   size?: "xs" | "sm" | "md";
   showLabel?: boolean;
+  /**
+   * A score the calling surface already resolved under its own gates (the tracker badge mirrors getJobMatchScore).
+   * When set it is printed as-is, and a confirmed resume is not required to print it, because some surfaces show the
+   * server score to a user who has none. Without a confirmed resume there are no diagnostics, so the chip renders
+   * without a click target instead of inviting a breakdown that does not exist.
+   */
+  resolvedScore?: number | null;
 }
 
 export default function MatchScoreBadge({
@@ -22,6 +30,7 @@ export default function MatchScoreBadge({
   candidateProfile,
   size = "sm",
   showLabel = true,
+  resolvedScore,
 }: MatchScoreBadgeProps) {
   // Read from shared memoized store or parent-passed candidateProfile
   const candidate = useSharedCandidateProfile(candidateProfile);
@@ -46,7 +55,17 @@ export default function MatchScoreBadge({
 
   const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState(false);
 
-  if (!candidate || !candidate.confirmedAt || !diagnostics) {
+  // A score the calling surface already resolved wins, and it is printed on its own: those surfaces own the gates and
+  // the number, and a modal that recomputed a different score one click in would contradict the badge. So the resolved
+  // path gets the plain chip, with no breakdown behind it to disagree with.
+  const isResolved = typeof resolvedScore === "number" && !Number.isNaN(resolvedScore);
+  const hasBreakdown = !isResolved && Boolean(candidate && candidate.confirmedAt && diagnostics);
+  const breakdownScore = hasBreakdown
+    ? displayMatchScore(job, diagnostics as FitDiagnosticsResult) ?? (diagnostics as FitDiagnosticsResult).score
+    : null;
+  const score = isResolved ? (resolvedScore as number) : breakdownScore;
+
+  if (score === null) {
     return (
       <Link
         href="/resume"
@@ -60,8 +79,9 @@ export default function MatchScoreBadge({
     );
   }
 
-  const { score, scoreGrade } = diagnostics;
-
+  // The one displayed score (scoring.ts displayMatchScore): the job's server score when the row carries one,
+  // else the remapped fit fallback. Same job object and candidate print the same number as the feed card and
+  // the detail header, instead of this component's own raw fit score.
   let colorClasses = "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100";
   let ringClasses = "focus:ring-blue-400";
   let dotColor = "bg-blue-500";
@@ -87,6 +107,19 @@ export default function MatchScoreBadge({
       ? "text-xs px-3 py-1.5 gap-1.5"
       : "text-xs px-2.5 py-1 gap-1.5"; // sm
 
+  if (!hasBreakdown) {
+    return (
+      <span
+        className={`inline-flex items-center font-bold rounded-lg border shadow-2xs ${colorClasses} ${sizeClasses}`}
+        title={`Fit Score: ${score}% match.`}
+      >
+        <span className={`w-1.5 h-1.5 rounded-full ${dotColor} shrink-0`} />
+        <span>{score}%</span>
+        {showLabel && <span className="font-medium text-[11px] opacity-90">Match</span>}
+      </span>
+    );
+  }
+
   return (
     <>
       <button
@@ -104,7 +137,7 @@ export default function MatchScoreBadge({
       </button>
 
       {/* Diagnostics Modal */}
-      {isDiagnosticsOpen && (
+      {isDiagnosticsOpen && diagnostics && candidate && (
         <FitDiagnosticsModal
           open={isDiagnosticsOpen}
           onOpenChange={setIsDiagnosticsOpen}

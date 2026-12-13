@@ -1,6 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
+import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   cleanText,
@@ -38,12 +39,47 @@ export interface OracleReq {
   ContractType?: string | null;
   ShortDescriptionStr?: string | null;
   secondaryLocations?: { Name?: string }[];
+  /** Returned only when `expand` asks for it. Carries the city when PrimaryLocation is country-only. */
+  workLocation?: { TownOrCity?: string | null; Region1?: string | null; Country?: string | null }[];
+}
+
+export interface OracleRequisitionDetail {
+  Id?: string | number;
+  ExternalDescriptionStr?: string | null;
+  ExternalQualificationsStr?: string | null;
+  ExternalResponsibilitiesStr?: string | null;
+}
+
+/**
+ * Locations for one requisition. PrimaryLocation is the source of truth when it names a city
+ * ("Bengaluru, Karnataka, India"). Some tenants publish only the country there and put the city in
+ * workLocation[].TownOrCity instead - verified live 2026-12-13 on Nokia's tenant
+ * (fa-evmr-saasfaprod1, site CX_1): PrimaryLocation "India", workLocation[0].TownOrCity "Bangalore".
+ * That city is only returned when `expand` asks for requisitionList.workLocation, so the fetch does.
+ * A country-only primary keeps the country in the string ("Bangalore, India") rather than dropping it.
+ */
+export function oracleLocations(
+  r: Pick<OracleReq, 'PrimaryLocation' | 'secondaryLocations' | 'workLocation'>
+): string[] {
+  const primary = cleanText(r.PrimaryLocation || '');
+  const towns = Array.from(new Set((r.workLocation || []).map((w) => cleanText(w.TownOrCity || '')).filter(Boolean)));
+  const secondary = (r.secondaryLocations || []).map((s) => s.Name).filter((x): x is string => !!x);
+  const countryOnly = !!primary && !primary.includes(',');
+  const locs = countryOnly && towns.length
+    ? [...towns.map((t) => `${t}, ${primary}`), ...secondary]
+    : [primary, ...secondary];
+  return locs.filter((x): x is string => !!x);
 }
 
 export class OracleCloudAdapter implements SourceAdapter {
   readonly type = 'oracle';
+  /** Detail fetches are one request per posting, so reuse whatever the pipeline already stored. */
+  readonly preloadsKnownJobs = true;
+  /** Bounded per board so a large board still finishes inside its budget and writes what it has. */
+  maxDetailFetchesPerBoard = 50;
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
+    const startedAt = (ctx?.now ?? Date.now)();
     const [hostRaw, siteRaw] = source.target.split(':');
     const host = (hostRaw || '').trim().toLowerCase();
     const site = (siteRaw || '').trim();
@@ -55,7 +91,7 @@ export class OracleCloudAdapter implements SourceAdapter {
     for (let page = 0; page < MAX_PAGES; page++) {
       const url =
         `https://${host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true` +
-        `&expand=requisitionList.secondaryLocations&finder=findReqs;siteNumber=${site},limit=${LIMIT},offset=${page * LIMIT}`;
+        `&expand=requisitionList.secondaryLocations,requisitionList.workLocation&finder=findReqs;siteNumber=${site},limit=${LIMIT},offset=${page * LIMIT}`;
       const data = await politeFetchJson<{ items?: { TotalJobsCount?: number; requisitionList?: OracleReq[] }[] }>(url);
       const it = data?.items?.[0];
       if (!it || !Array.isArray(it.requisitionList)) {
@@ -74,6 +110,43 @@ export class OracleCloudAdapter implements SourceAdapter {
     const companyName = source.name.replace(/\s*\(Oracle\)$/i, '').trim();
     const slug = `${host.split('.')[0]}-${site.toLowerCase()}`;
     const nowIso = new Date().toISOString();
+
+    // The requisition list carries only ShortDescriptionStr, a ~129-char snippet. The full posting is
+    // one request per requisition at recruitingCEJobRequisitionDetails/{Id} (verified 13 Dec 2026:
+    // ExternalDescriptionStr 3,401 chars plus Qualifications and Responsibilities). Only requisitions
+    // the pipeline has never seen are fetched here; stored rows without a real body are backlog for
+    // the backfill, so the hourly shard never turns 39k stubs into 39k requests.
+    const budget = detailBudget(ctx, startedAt);
+    const stats = emptyDetailStats();
+    const fullDescriptionById = new Map<string, string>();
+    for (const r of all) {
+      if (!r || r.Id == null || !r.Title) continue;
+      const id = String(r.Id);
+      const known = ctx?.knownJobs?.get(`${slug}-${id}`);
+      if (known) {
+        if (isStubDescription(known.description)) stats.backlog++;
+        else stats.reused++;
+        continue;
+      }
+      if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
+        stats.deferred++;
+        continue;
+      }
+      stats.fetched++;
+      try {
+        const detail = await politeFetchJson<OracleRequisitionDetail>(
+          `https://${host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails/${encodeURIComponent(id)}?onlyData=true`
+        );
+        const body = [detail?.ExternalDescriptionStr, detail?.ExternalQualificationsStr, detail?.ExternalResponsibilitiesStr]
+          .filter((x): x is string => !!x && !!x.trim())
+          .join('\n\n');
+        const desc = cleanAndTruncateDescription(body, 4000);
+        if (desc) fullDescriptionById.set(id, desc);
+      } catch {
+        // A failed detail leaves the row with its list snippet; the backfill picks it up later.
+      }
+    }
+    logDetailPass(source.name, stats);
     const seen = new Set<string>();
     const out: NormalizedJob[] = [];
     for (const r of all) {
@@ -82,7 +155,7 @@ export class OracleCloudAdapter implements SourceAdapter {
       if (seen.has(id)) continue;
       seen.add(id);
       const title = cleanText(r.Title);
-      const locs = [r.PrimaryLocation, ...(r.secondaryLocations || []).map((s) => s.Name)].filter((x): x is string => !!x);
+      const locs = oracleLocations(r);
       const location = cleanText(Array.from(new Set(locs)).join('; ') || 'Unspecified');
       const wt = (r.WorkplaceTypeCode || r.WorkplaceType || '').toUpperCase();
       const remote = wt === 'REMOTE' || detectRemote(title, location);
@@ -102,7 +175,8 @@ export class OracleCloudAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, r.ContractType || undefined),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(r.ShortDescriptionStr || undefined, 1500), // list gives a short snippet only
+        description:
+          fullDescriptionById.get(id) || cleanAndTruncateDescription(r.ShortDescriptionStr || undefined, 1500), // full body when fetched; the list snippet is only a fallback and is treated as missing on the next run
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,

@@ -27,6 +27,7 @@ import { RemoteOKAdapter } from './remoteok';
 import { WeWorkRemotelyAdapter } from './weworkremotely';
 import { JsonLdAdapter } from './jsonld';
 import { HtmlListAdapter } from './htmllist';
+import { CareersPageAdapter } from './careerspage';
 import { KulaAdapter } from './kula';
 import { ComeetAdapter } from './comeet';
 import { PaylocityAdapter } from './paylocity';
@@ -61,6 +62,7 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   successfactors: new SuccessFactorsAdapter(),
   jsonld: new JsonLdAdapter(),
   htmllist: new HtmlListAdapter(),
+  careerspage: new CareersPageAdapter(),
   kula: new KulaAdapter(),
   comeet: new ComeetAdapter(),
   paylocity: new PaylocityAdapter(),
@@ -83,6 +85,7 @@ export function getAdapter(type: SourceType): SourceAdapter | null {
 export {
   JsonLdAdapter,
   HtmlListAdapter,
+  CareersPageAdapter,
   KulaAdapter,
   ComeetAdapter,
   PaylocityAdapter,

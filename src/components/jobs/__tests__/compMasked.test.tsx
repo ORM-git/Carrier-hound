@@ -16,7 +16,7 @@ vi.mock('@/components/jobs/JobAiToolsPanel',()=>({default:()=>null}));
 const base={id:'cm1',title:'Engineer',company:'Fixture',location:'',remote:true,remoteScope:'remote',salary:'',category:'engineering',country:'US',type:'Full-time',description:'',skills:[],applyUrl:'https://example.test',date:'',directSource:true} as LiveJob;
 const sheet = { id: 'u1', email: 'a@b.test' } as any;
 afterEach(cleanup);
-function card(job: LiveJob, isPro: boolean) { return render(<JobCardContent job={job} index={0} isPro={isPro} isSaved={false} matchScore={null} cardZeroSkills={false} isRecent={false} postedRelative={null} companyPills={[]} locInfo={{ primary: job.location, extraCount: 0, all: [job.location] }} jobLevel='' formattedJobType='Full-time' getTagColorClass={() => ''} formatRelativeTime={() => ''} handleHideJob={() => {}} handleToggleApplied={() => {}} handleSaveJob={() => {}} handleSelectJob={() => {}} handleLockedAction={() => {}} />); }
+function card(job: LiveJob, isPro: boolean) { return render(<JobCardContent job={job} index={0} isPro={isPro} isSaved={false} matchScore={null} cardZeroSkills={false} isRecent={false} postedRelative={null} companyPills={[]} getTagColorClass={() => ''} formatRelativeTime={() => ''} handleHideJob={() => {}} handleToggleApplied={() => {}} handleSaveJob={() => {}} handleSelectJob={() => {}} handleLockedAction={() => {}} />); }
 function detail(job: LiveJob, isPro: boolean) { return render(<JobDetailView job={job} candidate={null} user={sheet} isPro={isPro} isSaved={false} onSave={() => {}} onApply={() => {}} onBack={() => {}} />); }
 
 it('card: a server-masked row blurs even when the client plan says Pro', () => {

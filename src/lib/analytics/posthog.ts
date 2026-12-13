@@ -25,7 +25,7 @@ const PRE_INIT_QUEUE_LIMIT = 20;
 type QueuedEvent = { event: string; properties?: Record<string, unknown> };
 let preInitQueue: QueuedEvent[] = [];
 // Latest identify before init; applied on init so queued and later events land on the person.
-let pendingIdentify: string | null = null;
+let pendingIdentify: { userId: string; properties?: Record<string, unknown> } | null = null;
 
 /**
  * Single switch for session replay (owner, 2 Dec). false = recording fully off at init.
@@ -125,9 +125,9 @@ export async function initPostHog(): Promise<PostHog | null> {
       if (ph) {
         client = ph;
         if (pendingIdentify) {
-          const id = pendingIdentify;
+          const pending = pendingIdentify;
           pendingIdentify = null;
-          phIdentify(id);
+          phIdentify(pending.userId, pending.properties);
         }
         const queued = preInitQueue;
         preInitQueue = [];
@@ -173,17 +173,83 @@ export function phCapture(event: string, properties?: Record<string, unknown>): 
   }
 }
 
-/** Identify the signed-in user by Supabase user id only (no email/PII). */
-export function phIdentify(userId: string): void {
+/**
+ * Identify the signed-in user by Supabase user id only (no email/PII). `properties` are person properties
+ * decided in the browser (see internalTrafficProperties); they are never the address itself.
+ */
+export function phIdentify(userId: string, properties?: Record<string, unknown>): void {
   try {
     if (!userId || !readCookieConsent()) return;
     if (!canCapture()) {
-      if (initPromise) pendingIdentify = userId;
+      if (initPromise) pendingIdentify = { userId, properties };
       return;
     }
-    client!.identify(userId);
+    if (properties && Object.keys(properties).length > 0) client!.identify(userId, properties);
+    else client!.identify(userId);
   } catch {
     // fail-open
+  }
+}
+
+/**
+ * PostHog's own internal-traffic marker, set as a person property at identify for accounts that are ours
+ * rather than customers.
+ *
+ * Internal traffic is excluded on the PostHog side through a cohort, but this app identifies by Supabase user id
+ * only, so no person carries an email and a cohort cannot match one. The decision therefore has to happen at
+ * identify, in the browser. The address itself never leaves the app: only the boolean does.
+ *
+ * The domain list is readable on purpose: a domain is public, and an address on it is judged by its domain.
+ * Addresses that are ours but not on that domain are compared by SHA-256 digest of the trimmed, lowercased
+ * address, so this client module never carries one in plaintext: reading the bundle shows only that some
+ * address hashes to a value, not which address. WebCrypto's digest is async, so this check is async too. On a
+ * page without `crypto.subtle` (this app is served over https, where it always exists) nothing is marked
+ * internal: an unavailable digest never turns into an internal classification.
+ */
+const INTERNAL_EMAIL_DOMAINS = ["careermonke.com"];
+const INTERNAL_EMAIL_SHA256 = ["257b7dd7d2470238848cf32921d94331a57bd6400daa4e14cbf13613b701f78a"];
+
+async function sha256Hex(value: string): Promise<string | null> {
+  try {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return null;
+    const digest = await subtle.digest("SHA-256", new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  } catch {
+    return null;
+  }
+}
+
+export async function internalTrafficProperties(
+  email: string | null | undefined,
+): Promise<Record<string, boolean>> {
+  const value = (email || "").trim().toLowerCase();
+  const at = value.lastIndexOf("@");
+  if (at <= 0 || at === value.length - 1) return {};
+  const domain = value.slice(at + 1);
+  if (INTERNAL_EMAIL_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) {
+    return { $internal_or_test_user: true };
+  }
+  const digest = await sha256Hex(value);
+  return digest && INTERNAL_EMAIL_SHA256.includes(digest) ? { $internal_or_test_user: true } : {};
+}
+
+/**
+ * Ask the server whether this session is one of ours, for the addresses the browser cannot know: the rest of the
+ * list is server-side only, so it never enters the bundle. Consent-gated like everything else here, and fail-open:
+ * without consent nothing is sent, and any failure is "not internal" rather than a broken sign-in.
+ */
+export async function internalSessionIsInternal(): Promise<boolean> {
+  try {
+    if (!readCookieConsent()) return false;
+    const res = await fetch("/api/analytics/internal-user", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) return false;
+    const body = await res.json();
+    return body?.internal === true;
+  } catch {
+    return false;
   }
 }
 

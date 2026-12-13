@@ -1,0 +1,9 @@
+{
+  "//": "The root tsconfig excludes scripts/, so `tsc --noEmit` never looks at the ingest and scraper code. This config type-checks it with the same compiler options. Run it with `npm run typecheck:scripts`, which sets the heap: the whole tree needs about 6 GB and the default heap fails with a scavenge OOM that reads like success.",
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "incremental": false
+  },
+  "include": ["next-env.d.ts", "scripts/**/*.ts", "scripts/**/*.mts", "scripts/**/*.cts"],
+  "exclude": ["node_modules", "ambient-design", "Bhagvatgita-Duolingo-App", "sadhna-apology"]
+}

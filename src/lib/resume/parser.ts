@@ -293,6 +293,19 @@ const ROLE_WORDS = /\b(?:tutor|teacher|assistant|analyst|engineer|manager|coordi
  * A segment that looks like an organisation: "Acme Corp", "Aakash Institute", "Apollo Hospital".
  * Used to tell a degree line from a line that only mentions a degree.
  */
+/**
+ * A company or a role reads as a name, not a sentence. A PDF that ends a position line with an opening
+ * bracket ("Zephyr Analytics (") leaves the line above the dates, and the line below it is a bullet - so
+ * the neighbour read can hand back prose. A terminal period with no role or organisation word, or a length
+ * no position line plausibly reaches, is prose; an empty field that the review screen flags is honest, a
+ * sentence in the company field looks like data and is not.
+ */
+function looksLikeProseName(line: string): boolean {
+  if (line.split(/\s+/).filter(Boolean).length > 8) return true;
+  if (/[.!?]$/.test(line) && !hasRoleWord(line) && !ORGANISATION_RE.test(line)) return true;
+  return false;
+}
+
 const ORGANISATION_RE = /\b(?:ltd|limited|pvt|private|inc|llc|llp|corp|corporation|company|group|institute|university|college|school|academy|hospital|labs?|laborator(?:y|ies)|services|technologies|solutions|systems|industries|bank|clinic|cent(?:re|er)|consulting|consultancy|foundation|trust|society|council|board|authority|enterprises|associates|press|media|studio|works|motors|pharma|infotech|software)\b/i;
 
 function hasOrganisationSegment(line: string): boolean {
@@ -383,6 +396,124 @@ export function splitEducationLine(line: string): { degree: string; institution:
   return { degree: segments[0], institution: "", year };
 }
 
+/**
+ * A position line ends where its date range starts, and the range is usually inside brackets, so the text before it
+ * arrives with the opening bracket attached: "Acme Payments - Senior Backend Engineer (". Cutting the range off and
+ * keeping the "(" put a truncated value in a field the user reads (owner report 12 Dec, live upload). Strip the
+ * bracket and any trailing separator, so a field is never left with half a bracket on it.
+ */
+export function stripTrailingOpeners(value: string): string {
+  return value
+    .replace(/[\s\-–—|,@]*[(\[]\s*$/, "")
+    .replace(/[\s\-–—|,@]+$/, "")
+    .trim();
+}
+
+export interface PositionFields {
+  role: string;
+  company: string;
+  /** False when nothing in the line says which side is the employer and which is the title. */
+  confident: boolean;
+}
+
+const AT_SPLIT = /\s+(?:at|@)\s+/i;
+/** A separator between the two facts: spaced dash, pipe, bullet, middle dot, or a comma. */
+const FIELD_SEPARATOR = /\s+[\u2013\u2014-]\s+|\s*[|\u2022\u00b7]\s*|,\s*/;
+
+/**
+ * Which of the two facts in a position line is the company and which is the role.
+ *
+ * Owner report 12 Dec: "Acme Payments - Senior Backend Engineer (2021 - present)" was read as role "Acme Payments",
+ * company "Senior Backend Engineer (" - swapped and truncated. The old code took the first segment as the role and the
+ * second as the company, which is only right for one of the shapes people actually write.
+ *
+ * The evidence decides, in this order: a role word (engineer, analyst, manager...) names the role; an organisation
+ * word (ltd, inc, labs, university...) names the company; "Title at Company" fixes the order outright. When neither
+ * side carries evidence the first segment is kept as the role, the second as the company, and `confident` is false so
+ * the review screen can say it guessed instead of presenting a confident swap.
+ */
+export function splitPositionLine(raw: string): PositionFields {
+  const cleaned = stripTrailingOpeners(raw);
+  if (!cleaned) return { role: "", company: "", confident: false };
+
+  const at = cleaned.match(AT_SPLIT);
+  if (at && at.index !== undefined) {
+    const left = stripTrailingOpeners(cleaned.slice(0, at.index));
+    const right = stripTrailingOpeners(cleaned.slice(at.index + at[0].length));
+    if (left && right) {
+      const leftRole = hasRoleWord(left);
+      const rightRole = hasRoleWord(right);
+      // "Title at Company" is the usual order; if only the right side carries a role word it is written the other way.
+      if (!leftRole && rightRole) return { role: right, company: left, confident: true };
+      return { role: left, company: right, confident: leftRole || ORGANISATION_RE.test(right) };
+    }
+  }
+
+  const segments = cleaned.split(FIELD_SEPARATOR).map(stripTrailingOpeners).filter(Boolean);
+  if (segments.length === 0) return { role: "", company: "", confident: false };
+  if (segments.length === 1) return { role: segments[0], company: "", confident: false };
+
+  const roleIndexes = segments.map((segment, index) => (hasRoleWord(segment) ? index : -1)).filter((index) => index >= 0);
+  const orgIndexes = segments.map((segment, index) => (ORGANISATION_RE.test(segment) ? index : -1)).filter((index) => index >= 0);
+
+  // One side names a role and the other does not: that settles it in either written order.
+  if (roleIndexes.length === 1) {
+    const roleIndex = roleIndexes[0];
+    const companyIndex = segments.findIndex((_, index) => index !== roleIndex);
+    return { role: segments[roleIndex], company: segments[companyIndex], confident: true };
+  }
+  // Neither (or both) name a role, but one side names an organisation.
+  if (roleIndexes.length === 0 && orgIndexes.length === 1) {
+    const companyIndex = orgIndexes[0];
+    const roleIndex = segments.findIndex((_, index) => index !== companyIndex);
+    return { role: segments[roleIndex], company: segments[companyIndex], confident: true };
+  }
+  return { role: segments[0], company: segments[1], confident: false };
+}
+
+/**
+ * Trims what a PDF line leaves behind on a segment: the trailing separator, the opening bracket that lost
+ * its partner, the leading comma. "Zephyr Analytics (" becomes "Zephyr Analytics"; ", - ." becomes "".
+ */
+function cleanSegment(seg: string): string {
+  return seg
+    .replace(/[\s,;|\u2022\u00b7\u2013\u2014-]+$/g, "")
+    .replace(/^[\s,;|\u2022\u00b7\u2013\u2014-]+/g, "")
+    .replace(/[\s(\[{]+$/g, "")
+    .replace(/^[\s)\]}]+/g, "")
+    .replace(/[\s,;|]+[)\]}]+$/g, "")
+    .trim();
+}
+
+/**
+ * Phone shapes, most specific first. The old pattern only knew the North-American 3-3-4 grouping, so an
+ * Indian resume ("+91 98765 43210") produced no phone at all and the contact block showed nothing.
+ */
+const PHONE_PATTERNS: RegExp[] = [
+  // Country code + Indian 5+5: "+91 98765 43210". No trailing optional group: an optional group after the
+  // subscriber number swallowed the next field ("+91 98765 43210 2020" became the whole string as a phone).
+  /(?<!\d)\+\d{1,3}[\s.-]?\d{5}[\s.-]?\d{5}(?!\d)/,
+  // Country code + North-American 3-3-4: "+1 555 123 4567".
+  /(?<!\d)\+\d{1,3}[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)/,
+  // Country code + other groupings: "+91 80 2345 6789".
+  /(?<!\d)\+\d{1,3}[\s.-]?\d{2,4}[\s.-]?\d{3,4}[\s.-]?\d{3,4}(?!\d)/,
+  // 5+5 grouping with a separator. Without a country code the first digit must be 6-9: an Indian mobile
+  // does, an order number ("12345 67890") does not.
+  /(?<!\d)[6-9]\d{4}[\s.-]\d{5}(?!\d)/,
+  // A bare ten-digit Indian mobile, same 6-9 rule, never inside a longer digit run.
+  /(?<!\d)[6-9]\d{9}(?!\d)/,
+  // North-American 3-3-4 grouping.
+  /(?<!\d)\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)/,
+];
+
+export function extractPhone(text: string): string {
+  for (const pattern of PHONE_PATTERNS) {
+    const match = text.match(pattern);
+    if (match) return match[0].trim();
+  }
+  return "";
+}
+
 export function parseResumeText(inputRawText: string): ParsedResumeResult {
   const rawText = stripHtmlAndExecutableMarkup(inputRawText || "");
   if (!rawText || rawText.trim().length < 15) {
@@ -432,8 +563,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
     });
   }
 
-  const phoneMatch = rawText.match(/(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/);
-  const phone = phoneMatch ? phoneMatch[0] : "";
+  const phone = extractPhone(rawText);
   if (phone) {
     facts.push({
       id: "fact-phone",
@@ -453,13 +583,19 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       location = locMatch[1].trim();
       break;
     }
-    const geoMatch = line.match(/\b([A-Z][a-zA-Z\s.-]+,\s*(?:[A-Z]{2}|[A-Z][a-zA-Z\s]+))\b/);
-    if (geoMatch && !line.includes("@") && !line.includes("http") && line.length < 60) {
-      location = geoMatch[0].trim();
+    // A contact line usually carries the email and the phone next to the city ("ravi@x.com | +91 ... | Pune,
+    // Maharashtra"), so the address is stripped out of the line rather than the whole line being skipped.
+    const addressable = line
+      .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, " ")
+      .replace(/https?:\/\/\S+/gi, " ")
+      .replace(/\+?\d[\d\s().-]{6,}/g, " ");
+    const geoMatch = addressable.match(/\b([A-Z][a-zA-Z\s.-]+,\s*(?:[A-Z]{2}|[A-Z][a-zA-Z\s]+))\b/);
+    if (geoMatch && addressable.length < 60) {
+      location = cleanSegment(geoMatch[0]);
       break;
     }
-    if (/\b(remote|worldwide)\b/i.test(line) && line.length < 40 && !line.includes("@")) {
-      location = line.trim();
+    if (/\b(remote|worldwide)\b/i.test(addressable) && addressable.trim().length < 40) {
+      location = addressable.trim();
       break;
     }
   }
@@ -483,7 +619,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       name = line.replace(/^(name\s*:\s*|resume\s*of\s*)/i, "").trim();
       continue;
     }
-    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http")) {
+    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http") && !headingSection(line)) {
       headline = line;
       break;
     }
@@ -557,23 +693,54 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       const startDate = match[1];
       const endDate = match[2];
 
-      let roleCandidate = "";
-      let companyCandidate = "";
+      // Owner report 12 Dec: the two facts were taken as "first segment is the role, second is the company", which
+      // swapped them on the common "Company - Title (dates)" shape and left the opening bracket of the date range on
+      // the company. splitPositionLine decides from the words themselves and strips the bracket.
+      const beforeDate = stripTrailingOpeners(line.substring(0, match.index));
+      const split = splitPositionLine(beforeDate);
+      let roleCandidate = split.role;
+      let companyCandidate = split.company;
+      let splitConfident = beforeDate.length > 3 ? split.confident : false;
 
-      const beforeDate = line.substring(0, match.index).trim();
-      if (beforeDate.length > 3) {
-        const parts = beforeDate.split(/[-–|@,]/).map((p) => p.trim());
-        if (parts.length >= 2) {
-          roleCandidate = parts[0];
-          companyCandidate = parts[1];
-        } else {
-          roleCandidate = parts[0];
+      // One of the two may be on a neighbouring line: company above the title, or the title above the company, with
+      // the dates on either. Read the neighbour and let the role word decide which half it is.
+      const neighbour = (index: number): string => {
+        const candidate = lines[index];
+        if (!candidate) return "";
+        const trimmed = stripTrailingOpeners(candidate);
+        if (!trimmed || trimmed.length > 70) return "";
+        if (headingSection(trimmed) || isDegreeLine(trimmed) || dateRangeRegex.test(trimmed)) return "";
+        if (/^[•\-*]/.test(trimmed)) return "";
+        if (looksLikeProseName(trimmed)) return "";
+        return trimmed;
+      };
+      for (const index of [i - 1, i + 1]) {
+        if (roleCandidate && companyCandidate) break;
+        const text = neighbour(index);
+        if (!text) continue;
+        if (!roleCandidate) {
+          // A name-like neighbour with no role word is the employer, not the title. Putting a company in the
+          // role field is the same mistake as putting a sentence in the company field, and leaving the role
+          // empty keeps the row flagged instead of presenting a swap that looks correct.
+          if (!hasRoleWord(text)) {
+            companyCandidate = text;
+            splitConfident = false;
+            continue;
+          }
+          roleCandidate = text;
+          splitConfident = true;
+          continue;
         }
-      }
-
-      if (!companyCandidate && i > 0 && lines[i - 1].length < 70 && !headingSection(lines[i - 1]) && !isDegreeLine(lines[i - 1])) {
-        companyCandidate = lines[i - 1];
-      }
+        if (!companyCandidate) {
+          if (hasRoleWord(text)) {
+            // The neighbour is a title, so what we hold is the employer.
+            companyCandidate = roleCandidate;
+            roleCandidate = text;
+          } else {
+            companyCandidate = text;
+          }
+          splitConfident = true;
+        }      }
 
       const bullets: string[] = [];
       let j = i + 1;
@@ -598,8 +765,12 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
         startDate,
         endDate,
         bullets: bullets, // ZERO FABRICATION: do not invent fake achievements
-        needsReview: isUnclear || degreeAmbiguous,
-      };
+        // A guessed company/role order is reviewable, not confident: the review screen names it rather than showing a
+        // swap that looks correct (owner, 12 Dec).
+        needsReview: isUnclear || degreeAmbiguous || !splitConfident,
+        ...(!isUnclear && !degreeAmbiguous && !splitConfident
+          ? { reviewNote: "Company and role were read from one line without a clear marker - check which is which." }
+          : {}),      };
 
       experience.push(expItem);
       const confidence = isUnclear || degreeAmbiguous ? "needs_review" : "high";

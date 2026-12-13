@@ -7,7 +7,7 @@ vi.mock("@/lib/admin/auth", () => ({
 }));
 vi.mock("@/lib/admin/auditLog", () => ({ logAdminAction: (a: unknown) => m.audit(a) }));
 vi.mock("@/lib/admin/userDetail", async (orig) => ({ ...(await orig<typeof import("@/lib/admin/userDetail")>()), getUserDetail: (...a: unknown[]) => m.detail(...a) }));
-vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
+vi.mock("@/lib/monitoring/sentryServerReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
 
 import { GET } from "../route";
 const U = "079b959c-b049-4a50-bd5d-8451e1c94621";

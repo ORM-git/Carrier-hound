@@ -9,20 +9,47 @@ const FOCUS_REFRESH_MS = 60_000;
 export const YEARS_CAPABILITY_FETCH_DEADLINE_MS = 5_000;
 
 /**
+ * The other flags the same answer carries, for the controls that are only offered when the server would honour
+ * them. Read from the one request so two components cannot hold two answers.
+ */
+export interface JobCapabilityFlags {
+  industryFilter: boolean;
+  titleExclusions: boolean;
+  excludedSkillsFilter: boolean;
+  preferredSkillsRanking: boolean;
+}
+
+/**
  * Shared, bounded-freshness readiness of the numeric required-years filter. true only when the server says it can
  * apply it (GET /api/jobs/capabilities: owner gate + service key + live column probe) AND this bundle's own public
  * gate is on (the request is only sent under that gate, so a server-only true would be silently dropped).
  * null = not yet known, false = unavailable or the check failed. refresh() always asks the server and fails closed.
+ *
+ * `capabilities` is the same answer's other flags. It is emptied on a fresh check - a new open, a new identity -
+ * so no control is offered on the previous session's answer, and it is kept on screen while a background recheck
+ * (the TTL, focus, visibility) runs inside the same open: a recheck is not a new session, and blanking the
+ * controls for a request nobody asked for is a flicker, not honesty. A failed or superseded answer still empties it.
  */
-export function useRequiredYearsCapability(): { ready: boolean | null; checking: boolean; refresh: () => Promise<boolean> } {
+export function useRequiredYearsCapability(): {
+  ready: boolean | null;
+  checking: boolean;
+  capabilities: JobCapabilityFlags | null;
+  /** `fresh` = a new session (drawer opened, identity changed): the previous answer is dropped before asking. */
+  refresh: (opts?: { fresh?: boolean }) => Promise<boolean>;
+} {
   const [ready, setReady] = useState<boolean | null>(null);
+  const [capabilities, setCapabilities] = useState<JobCapabilityFlags | null>(null);
   const [checking, setChecking] = useState(false);
   const token = useRef(0);
   const lastAt = useRef(0);
-  const refresh = useCallback(async (): Promise<boolean> => {
+  const refresh = useCallback(async (opts?: { fresh?: boolean }): Promise<boolean> => {
     const mine = ++token.current;
     setChecking(true);
+    // Emptied on open, kept during refresh: a stale yes must not survive a new session, but a background recheck
+    // within the same session is not a new one, so the last answer stays on screen while it runs.
+    if (opts?.fresh) setCapabilities(null);
     let ok = false;
+    let payload: any = null;
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
     const ctl = typeof AbortController === "function" ? new AbortController() : null;
     const timer = setTimeout(() => ctl?.abort(), YEARS_CAPABILITY_FETCH_DEADLINE_MS);
@@ -36,6 +63,7 @@ export function useRequiredYearsCapability(): { ready: boolean | null; checking:
         })();
         read.catch(() => {});
         const j = await Promise.race([read, deadline]);
+        payload = j ?? null;
         ok = j?.requiredYearsFilter === true && savedFeedConstraintsEnforced();
       }
     } catch {
@@ -47,6 +75,13 @@ export function useRequiredYearsCapability(): { ready: boolean | null; checking:
     if (mine === token.current) {
       lastAt.current = Date.now();
       setReady(ok);
+      // Booleans only, and only when there was an answer: a failed or aborted check leaves nothing to offer.
+      setCapabilities(payload ? {
+        industryFilter: payload.industryFilter === true,
+        titleExclusions: payload.titleExclusions === true,
+        excludedSkillsFilter: payload.excludedSkillsFilter === true,
+        preferredSkillsRanking: payload.preferredSkillsRanking === true,
+      } : null);
       setChecking(false);
     }
     // An answer that a newer check has superseded (or an unmounted hook) must not authorise anything.
@@ -67,5 +102,5 @@ export function useRequiredYearsCapability(): { ready: boolean | null; checking:
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refresh]);
-  return { ready, checking, refresh };
+  return { ready, checking, capabilities, refresh };
 }

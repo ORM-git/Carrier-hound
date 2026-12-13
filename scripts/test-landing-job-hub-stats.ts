@@ -31,7 +31,7 @@ async function runTests() {
   for (const marker of [
     'data-to="3" data-suf="x"',
     'data-to="94" data-suf="%"',
-    'data-to="100" data-suf="k+"',
+    'data-to="500" data-suf="k+"',
     "higher callback rate",
     "ATS keyword alignment",
     "Fresh roles active daily",

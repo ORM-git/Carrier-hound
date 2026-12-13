@@ -68,7 +68,7 @@ async function runTests() {
   assert(seedBoards.every((b) => b.token && b.ats), 'All seed boards have valid token and ats type');
 
   const registryBoards = loadTargetBoards('registry');
-  assert(registryBoards.length === 277, `Full registry loads 277 enabled employers (actual: ${registryBoards.length})`);
+  assert(registryBoards.length === 278, `Full registry loads 278 enabled employers (actual: ${registryBoards.length})`);
   assert(
     registryBoards.some((b) => b.ats === 'greenhouse'),
     'Full registry includes Greenhouse employers'

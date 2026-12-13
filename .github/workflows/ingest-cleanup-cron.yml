@@ -1,0 +1,78 @@
+name: Corpus Cleanup (daily)
+
+# Corpus cleanup is its own daily job, not a passenger on an ingest fire.
+#
+# It used to run only after a "full" ingest profile. There is no full profile any more - a fire is one shard -
+# and a cleanup that depends on a fire also stops exactly when it is needed most: on a day when ingest fails, or
+# while ingest is disabled, nothing marks a job expired and nothing is purged, so the write pressure climbs with
+# nothing to relieve it. So this runs on its own schedule, with no dependency on any ingest job, and its own
+# failure is visible as a failed run rather than as a fire that looked fine.
+#
+# --cleanup-only returns before any source selection (scripts/ingest.ts:1279), so there is nothing here that
+# depends on a shard having run first.
+
+on:
+  schedule:
+    # 21:41 UTC: the 20:17 fire is allowed 120 minutes so it can still be running at 19:45, and the next fire is
+    # 22:17. This slot sits between them with an hour of clearance, which is the point - cleanup must never share
+    # the database with an ingest pass.
+    - cron: '41 21 * * *' # daily at 03:11 IST
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run in dry-run mode (counts only, no deletes)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ingest-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Run Corpus Cleanup
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Global Job Cleanup
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          set -euo pipefail
+          CYCLE_ID="cleanup-${{ github.run_id }}-${{ github.run_attempt }}"
+          ARGS="--cleanup-only --cycle-id $CYCLE_ID --scheduled --total-shards 12"
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry"
+          fi
+          HAS_URL=0
+          HAS_KEY=0
+          if [ -n "${NEXT_PUBLIC_SUPABASE_URL:-}" ] || [ -n "${SUPABASE_URL:-}" ]; then HAS_URL=1; fi
+          if [ -n "${SUPABASE_SERVICE_ROLE_KEY:-}" ] || [ -n "${SUPABASE_SERVICE_KEY:-}" ]; then HAS_KEY=1; fi
+          if [ "$HAS_URL" -eq 0 ] || [ "$HAS_KEY" -eq 0 ]; then
+            if [[ "$ARGS" == *"--dry"* ]]; then
+              echo "::warning title=No Supabase secrets::Cleanup ran in offline dry-run mode; nothing was deleted."
+            else
+              echo "::error title=Missing GitHub Repository Secrets::Live cleanup requires Supabase credentials; nothing was purged."
+              exit 1
+            fi
+          fi
+          npx tsx scripts/ingest.ts $ARGS

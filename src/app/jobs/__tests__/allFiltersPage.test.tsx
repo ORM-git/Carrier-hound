@@ -50,6 +50,10 @@ async function chooseWorkModel(labels: string[]) {
 beforeAll(installBrowserStandIns);
 beforeEach(() => {
   resetHarness();
+  // Paid account: the Company box is paid-only (COMPANY_FILTER_REQUIRES_PRO), and this test is about draft vs.
+  // request, not about the paywall. The Free side of the gate has its own case below.
+  h.isPro = true;
+  h.proDefinitive = true;
   h.desktop = true;
   localStorage.clear();
   sessionStorage.clear();
@@ -58,6 +62,39 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   window.history.replaceState(null, "", "/jobs");
+});
+
+describe("the All Filters drawer and the saved country", () => {
+  // Owner report, 12 Dec: the drawer opened with no country selected while the feed was narrowed by the saved
+  // country, and Confirm wrote that emptiness back - so applying a search filter silently cleared a saved
+  // preference. The drawer's own suite pins the seed; this one pins the PAGE passing it, which nothing did:
+  // deleting the savedFallback line from page.tsx left every drawer test green.
+  const savedIndia = {
+    roles: [],
+    categories: [],
+    employmentTypes: [],
+    locations: [],
+    remotePreference: "any",
+    country: "India",
+    countryCode: "IN",
+    dailyDigestOptIn: false,
+    onboardingCompleted: true,
+    updatedAt: "2026-12-12T00:00:00.000Z",
+  };
+
+  it("opens on the saved country and Confirm keeps it instead of writing an empty one back", async () => {
+    h.user = { id: "u-1", email: "reader@example.com" };
+    h.prefs = savedIndia;
+    await mount("/jobs");
+    fireEvent.click(screen.getByRole("button", { name: "Open all filters drawer" }));
+    const dialog = screen.getByRole("dialog", { name: "All Filters" });
+    // Asserts the RENDERED control: the chip exists only when the drawer's draft holds the country.
+    expect(within(dialog).getByText("Country: IN")).toBeTruthy();
+    fireEvent.click(within(dialog).getByText("Confirm"));
+    await flush();
+    const replaced = h.router.replace.mock.calls.map((c: any[]) => String(c[0])).join(" ");
+    expect(replaced).toContain("country=IN");
+  });
 });
 
 describe("independent AllFilters page integration", () => {
@@ -85,5 +122,21 @@ describe("independent AllFilters page integration", () => {
     fireEvent.click(within(dialog).getByRole("button",{name:"Confirm"}));
     await flush();
     expect(last().company).toBe("");
+  });
+
+  it("free: the Company box is a lock, not a dead control, and Confirm sends no company", async () => {
+    // Owner, 6 Dec: company filtering is paid-only, so the server drops the param for a Free account. A box that
+    // accepts text the server ignores is the dead control this work removes: Free gets the lock and sends nothing.
+    h.isPro = false;
+    h.proDefinitive = true;
+    await mount("/jobs");
+    fireEvent.click(screen.getByRole("button", {name:"Open all filters drawer"}));
+    const dialog = screen.getByRole("dialog", {name:"All Filters"});
+    const company = within(dialog).getByRole("region", {name:"Company Insights"});
+    expect(within(company).queryByLabelText("Company")).toBeNull();
+    expect(within(company).getByText("Pro feature")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button",{name:"Confirm"}));
+    await flush();
+    expect(last().company ?? "").toBe("");
   });
 });

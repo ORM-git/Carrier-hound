@@ -253,6 +253,17 @@
     "enabled": true
   },
   {
+    "id": "ashby-curium-ai",
+    "name": "Curium",
+    "company": "Curium",
+    "ats": "ashby",
+    "type": "ashby",
+    "token": "curium ai",
+    "target": "curium ai",
+    "country_hint": "US",
+    "enabled": true
+  },
+  {
     "id": "ashby-cursor",
     "name": "Cursor",
     "company": "Cursor",

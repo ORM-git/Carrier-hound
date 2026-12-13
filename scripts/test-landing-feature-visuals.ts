@@ -34,7 +34,7 @@ async function runTests() {
   console.log("Test 1: three working demos under #features...");
   for (const marker of [
     'id="features"',
-    "The whole hunt, in one place",
+    "Features worth going bananas for",
     'id="demos"',
     "Verified jobs only",
     "Personalized AI job matches",

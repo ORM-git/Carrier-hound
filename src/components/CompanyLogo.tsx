@@ -1,8 +1,9 @@
 "use client";
 
+import { logoProjectOrigin } from "@/lib/companies/logoEligibility";
 import { staticLogoFor, withStaticCandidate } from "@/lib/companies/staticLogoFallback";
 import React, { useCallback, useEffect, useState } from "react";
-import { isAtsImageUrl } from "../lib/companies/atsImageHosts";
+import { isAtsHost, isAtsImageUrl } from "../lib/companies/atsImageHosts";
 
 export interface CompanyLogoProps {
   company: string;
@@ -46,34 +47,37 @@ export function maskedTileIndex(seed: string | number | null | undefined, count 
   return h % count;
 }
 
-const ATS_HOSTS = [
-  "greenhouse.io",
-  "ashbyhq.com",
-  "lever.co",
-  "workable.com",
-  "smartrecruiters.com",
-  "recruitee.com",
-  "jobvite.com",
-  "bamboohr.com",
-  "rippling.com",
-  "icims.com",
-  "myworkdayjobs.com",
-  "workday.com",
-  "taleo.net",
-  "successfactors.com",
-  "breezy.hr",
-  "applytojob.com",
-  "pinpointhq.com",
-  // Aggregator platforms: an apply/source URL on one of these is never the employer's site,
-  // so it must never become the fallback logo domain (would render the platform's own brand mark).
-  "linkedin.com",
-  "indeed.com",
-  "naukri.com",
-  "careermonke.com",
-  "netlify.app",
-  "netlify.com",
-  "localhost",
-];
+/** A logo smaller than this, rendered at 62px inside the card's 72px tile, is an upscale of ~2x or worse and reads
+ * as a smudge rather than a mark. A 15x15 favicon (Nebius, observed live) was a 4.1x upscale. Below the threshold
+ * the image is treated as failed, so the tile falls through to the next candidate and then to the company initial.
+ * 32px is kept: that is a 1.94x upscale and still legible. */
+export const MIN_LOGO_EDGE_PX = 32;
+
+/** Both edges, not just the width: a 200x8 wordmark strip clears a width-only floor and renders as a thin band in a
+ * square tile, which is the same defect as the favicon - the rule has to check the dimension it is measuring. */
+const isTooSmall = (width: number, height: number) => width < MIN_LOGO_EDGE_PX || height < MIN_LOGO_EDGE_PX;
+
+/** The path every logo we host lives under, and the same-origin mirror directory. Kept in step with
+ * `logoEligibility.PUBLIC_PATH`: a URL under either is a file we created, not one we merely linked to. */
+const HOSTED_LOGO_PATH = "/storage/v1/object/public/company-logos/";
+const MIRROR_LOGO_PATH = "/company-logos-static/";
+const MIRROR_LOGO_ORIGIN = "https://careermonke.com";
+
+/** True for a logo whose size the resolver already settled when it created the file. `logoResolver` refuses
+ * anything under 32px on either edge and anything outside a 0.6-1.6 aspect before hosting it, so the floor is a
+ * fact known before the browser paints - there is nothing for the client to measure. Re-measuring it in the
+ * browser was a second copy of that fact, and it settled it about 2.1s late: the card painted the wrong mark and
+ * then corrected it. */
+export function isKnownGoodLogoAsset(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const { origin, pathname } = new URL(url, MIRROR_LOGO_ORIGIN);
+    return (origin === logoProjectOrigin() && pathname.startsWith(HOSTED_LOGO_PATH)) ||
+      (origin === MIRROR_LOGO_ORIGIN && pathname.startsWith(MIRROR_LOGO_PATH));
+  } catch {
+    return false;
+  }
+}
 
 export function extractDomainFromUrl(urlStr?: string): string {
   if (!urlStr) return "";
@@ -82,10 +86,10 @@ export function extractDomainFromUrl(urlStr?: string): string {
     const hostname = parsed.hostname.toLowerCase().replace(/^www\./, "");
     if (!hostname || hostname.length < 3 || !hostname.includes(".")) return "";
 
-    const isAts = ATS_HOSTS.some(
-      (ats) => hostname === ats || hostname.endsWith(`.${ats}`)
-    );
-    if (isAts) return "";
+    // One host policy, shared with the image-slot rule (#795). The local list this replaces had already drifted
+    // from it: no arbeitnow, himalayas, jobicy or adzuna, which is how a job feed's own domain became the
+    // employer's "logo" on the live feed.
+    if (isAtsHost(hostname)) return "";
 
     return hostname;
   } catch {
@@ -138,16 +142,23 @@ export default function CompanyLogo({
   // before the resolver policy existed.
   // The array literal is the fallback contract (stored -> job -> domain); the #795 policy then
   // nulls the job-logo slot when it is ATS-hosted. Keep the literal intact (guard-grepped).
-  // Mirrored same-origin logo (NEXT_PUBLIC_STATIC_LOGO_FALLBACK, OFF by default): inserted after the stored/job logos
-  // and before the domain service, so a CSP-blocked third-party logo_url still falls through to it.
+  // Mirrored same-origin logo (NEXT_PUBLIC_STATIC_LOGO_FALLBACK, OFF by default): the LAST candidate, after the
+  // domain service, so it is only tried when that mark fails to load. staticLogoFor also refuses mirrored files
+  // that are wordmarks rather than marks, so a wide banner can never land in the tile.
   const candidates = withStaticCandidate(
     [companyLogoUrl, logoUrl, unavatarUrl]
       .map((u) => (u && u === logoUrl && isAtsImageUrl(u) ? null : u))
       .filter((u): u is string => Boolean(u)),
-    process.env.NEXT_PUBLIC_STATIC_LOGO_FALLBACK === "true" ? staticLogoFor(domain) : null,
-    unavatarUrl
+    process.env.NEXT_PUBLIC_STATIC_LOGO_FALLBACK === "true" ? staticLogoFor(domain) : null
   );
   const [, bumpFailures] = useState(0);
+  // The image is in the DOM before its dimensions are known, and a browser paints it as soon as it decodes: on the
+  // live feed a 15x15 feed favicon was on screen from 2879ms to 5005ms before the floor rejected it. "Before paint"
+  // is not something onLoad can give us, so the candidate stays transparent until it has reported dimensions that
+  // clear the floor, and is only then shown. A rejected candidate never becomes visible at all. Opacity rather than
+  // visibility: hidden, so the alt text stays in the accessibility tree while the image is still sizing (visibility
+  // would also remove it from the a11y tree and from every role-based query).
+  const [sizedSrc, setSizedSrc] = useState<string | null>(null);
   const src = candidates.find((u) => !hasFailed(u)) ?? null;
   // Always re-render this instance: another instance may already have recorded the same URL as failed.
   const markFailed = useCallback((u: string) => {
@@ -158,12 +169,21 @@ export default function CompanyLogo({
   // shortcut: an SVG without intrinsic size also reports naturalWidth 0; resolver stores raster only.
   const checkImage = useCallback(
     (img: HTMLImageElement | null) => {
-      if (img && img.complete && img.naturalWidth === 0 && src) markFailed(src);
+      // The same predicate as onLoad: an image that finished before React attached (SSR markup, or a cached URL on
+      // remount) never fires onLoad, so this is the fastest path to a 15x15 favicon staying on screen.
+      if (!img || !src || !img.complete) return;
+      if (img.naturalWidth === 0 || isTooSmall(img.naturalWidth, img.naturalHeight)) markFailed(src);
+      else setSizedSrc(src);
     },
     [markFailed, src]
   );
 
   const unresolved = !locked && !src;
+  // A hosted or mirrored logo is known-good by construction and paints immediately. Anything else (a job-level
+  // logo_url, unavatar) has a size nobody knows until it loads, so it stays transparent and the initial is what the
+  // reader sees until it proves itself. Neither path ever paints a mark at the wrong size and corrects it later.
+  const knownGood = isKnownGoodLogoAsset(src);
+  const showImage = knownGood || sizedSrc === src;
   useEffect(() => {
     if (unresolved) onUnresolved?.();
   }, [unresolved, onUnresolved]);
@@ -202,18 +222,34 @@ export default function CompanyLogo({
 
   return (
     <div
-      className={`rounded-xl overflow-hidden bg-white border border-slate-200/90 p-1 flex items-center justify-center shrink-0 shadow-2xs ${className}`}
+      className={`relative rounded-xl overflow-hidden bg-white border border-slate-200/90 p-1 flex items-center justify-center shrink-0 shadow-2xs ${className}`}
     >
+      {/* The initial is what paints while a candidate's size is unknown: a real mark in the final box, rather than an
+          empty white tile or an upscaled favicon that is corrected after it loads. It unmounts the moment the image
+          proves itself, so a transparent logo never shows the letter through it. */}
+      {!showImage && (
+        <span
+          aria-hidden="true"
+          className="absolute inset-0 flex items-center justify-center text-sm sm:text-xl font-bold leading-none text-slate-500 select-none"
+        >
+          {initial}
+        </span>
+      )}
       <img
         key={src}
         ref={checkImage}
         src={src}
         alt={`${cleanCompany} logo`}
         className="w-full h-full object-contain rounded-lg"
+        style={{ opacity: showImage ? 1 : 0 }}
         loading="lazy"
         onError={() => markFailed(src)}
         onLoad={(e) => {
-          if (e.currentTarget.naturalWidth === 0) markFailed(src);
+          const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+          // Zero is a broken decode; under the floor on either edge is a favicon (or a wordmark strip) that cannot
+          // serve as the mark. Both fall through to the next candidate / the letter tile.
+          if (w === 0 || isTooSmall(w, h)) markFailed(src);
+          else setSizedSrc(src);
         }}
       />
     </div>

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Search, Menu, X, LogOut, Settings, User as UserIcon, ChevronDown } from "lucide-react";
 import BrandIcon from "@/components/BrandIcon";
-import { NAV_ITEMS } from "./AppIconRail";
+import { NAV_ITEMS, NO_PREFETCH_HREFS } from "./AppIconRail";
 import { signOutUser } from "@/lib/auth/session";
 import type { User } from "@supabase/supabase-js";
 
@@ -24,6 +24,9 @@ interface AppTopBarProps {
   onSearchChange?: (val: string) => void;
   searchPlaceholder?: string;
   user?: User | null;
+  /** The account's plan. `undefined` means the plan is not known yet (or could not be read): the bar then shows
+   * no plan at all rather than claiming Free, and no upgrade CTA. Owner report 11 Dec: a billing read that had not
+   * answered, or a session read that timed out, used to paint "Free" and "Upgrade to Pro" on a paying account. */
   isPro?: boolean;
   /** Hides the desktop "Free"/"Pro" plan pill next to the avatar. Default false (shown), so
    * other pages using AppTopBar are unaffected; Jobs passes this true. */
@@ -31,6 +34,9 @@ interface AppTopBarProps {
   /** Jobs feed only: below sm, the bar becomes one compact hamburger + these tabs row (no page label,
    * search or account controls; those stay in the hamburger drawer). sm and up are unchanged. */
   mobileTabs?: TopBarTab[];
+  /** The page below already renders its own <h1>. The bar's page label then stops being a heading,
+   *  so the document keeps one h1 per page (it was serving two on /pricing, /settings and /resume). */
+  hasOwnPageHeading?: boolean;
 }
 
 export default function AppTopBar({
@@ -40,9 +46,10 @@ export default function AppTopBar({
   onSearchChange,
   searchPlaceholder = "Search by title or company",
   user,
-  isPro = false,
+  isPro,
   hidePlanPill = false,
   mobileTabs,
+  hasOwnPageHeading = false,
 }: AppTopBarProps) {
   // Elements replaced by the compact mobile tab row are hidden below sm.
   const mobileHide = mobileTabs ? "hidden sm:flex" : "flex";
@@ -173,6 +180,26 @@ export default function AppTopBar({
           </Link>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {/* Guests: the Log in / Get started pair lives here, not only in the sticky bar. On /jobs the bar
+              becomes the compact tabs row, which hides that cluster below sm and left guests with no way in. */}
+          {!user && (
+            <>
+              <Link prefetch={false}
+                href="/login"
+                data-testid="app-mobile-guest-login"
+                className="inline-flex items-center justify-center h-9 px-3 rounded-full text-[13px] font-medium text-[#0F172A] hover:bg-[#F1F5F9] transition-colors min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+              >
+                Log in
+              </Link>
+              <Link prefetch={false}
+                href="/signup"
+                data-testid="app-mobile-guest-signup"
+                className="inline-flex items-center justify-center h-9 px-3.5 rounded-full text-[13px] font-medium bg-[#2563EB] text-white hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-colors min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
+              >
+                Get started
+              </Link>
+            </>
+          )}
           {/* /profile sends a signed-out visitor to login with a return to the profile, so the same link serves guests. */}
           <Link
             href="/profile"
@@ -194,7 +221,7 @@ export default function AppTopBar({
               </span>
             )}
           </Link>
-          {user && !hidePlanPill && (
+          {user && !hidePlanPill && isPro !== undefined && (
             <span data-testid="app-mobile-plan-pill" className="px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shadow-none shrink-0">
               {isPro ? "Pro" : "Free"}
             </span>
@@ -226,9 +253,15 @@ export default function AppTopBar({
             )}
 
             {/* Page identity remains accessible; mobile shows the brand instead. */}
-            <h1 className="sr-only md:not-sr-only font-bold text-[18px] uppercase tracking-wider text-[#0F172A] shrink-0 leading-none">
-              {pageLabel}
-            </h1>
+            {hasOwnPageHeading ? (
+              <p className="sr-only md:not-sr-only font-bold text-[18px] uppercase tracking-wider text-[#0F172A] shrink-0 leading-none">
+                {pageLabel}
+              </p>
+            ) : (
+              <h1 className="sr-only md:not-sr-only font-bold text-[18px] uppercase tracking-wider text-[#0F172A] shrink-0 leading-none">
+                {pageLabel}
+              </h1>
+            )}
 
             {mobileTabs && (
               <nav aria-label="Job lists" data-testid="mobile-feed-tabs" className="sm:hidden flex flex-1 min-w-0 h-14 items-stretch">
@@ -323,8 +356,8 @@ export default function AppTopBar({
           {user ? (
             <div className={`${mobileHide} items-center gap-2.5 sm:gap-3 shrink-0`}>
               {/* Promo pill matching signed-in reference */}
-              {!isPro && (
-                <Link
+              {isPro === false && (
+                <Link prefetch={false}
                   href="/pricing"
                   aria-label="Upgrade to Pro"
                   className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 text-xs font-bold text-[#1E3A8A] hover:border-blue-300 transition-colors shadow-2xs shrink-0"
@@ -418,7 +451,7 @@ export default function AppTopBar({
               </div>
 
               {/* Plan Pill ("Free" or "Pro") with neutral outline */}
-              {!hidePlanPill && (
+              {!hidePlanPill && isPro !== undefined && (
                 <span className="max-md:hidden px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shadow-none shrink-0">
                   {isPro ? "Pro" : "Free"}
                 </span>
@@ -439,13 +472,13 @@ export default function AppTopBar({
               )}
 
               {/* Guest Action Buttons: Log in + Get started */}
-              <Link
+              <Link prefetch={false}
                 href="/login"
                 className="inline-flex items-center justify-center h-9 px-3.5 sm:px-4 rounded-full text-[13px] font-medium text-[#0F172A] hover:bg-[#F1F5F9] transition-all duration-200 min-h-[44px] sm:min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
               >
                 Log in
               </Link>
-              <Link
+              <Link prefetch={false}
                 href="/signup"
                 className="inline-flex items-center justify-center h-9 px-4 sm:px-5 rounded-full text-[13px] font-medium bg-[#2563EB] text-white hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-all duration-200 min-h-[44px] sm:min-h-[36px] shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
               >
@@ -546,6 +579,7 @@ export default function AppTopBar({
                 <Link
                   key={item.id}
                   href={item.href}
+                  prefetch={NO_PREFETCH_HREFS.has(item.href) ? false : undefined}
                   onClick={() => setDrawerOpen(false)}
                   aria-current={active ? "page" : undefined}
                   className={`flex items-center gap-3 px-3 py-2 min-h-[44px] rounded-xl text-[14px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
@@ -593,9 +627,11 @@ export default function AppTopBar({
                     {user?.email || "Signed in"}
                   </p>
                 </div>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shrink-0">
-                  {isPro ? "Pro" : "Free"}
-                </span>
+                {isPro !== undefined && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shrink-0">
+                    {isPro ? "Pro" : "Free"}
+                  </span>
+                )}
               </div>
 
               <button
@@ -609,14 +645,14 @@ export default function AppTopBar({
             </>
           ) : (
             <div className="space-y-2">
-              <Link
+              <Link prefetch={false}
                 href="/login"
                 onClick={() => setDrawerOpen(false)}
                 className="w-full min-h-[44px] rounded-full border border-[#CBD5E1] text-[#0F172A] hover:bg-[#F1F5F9] flex items-center justify-center font-medium text-[14px] transition-colors"
               >
                 Log in
               </Link>
-              <Link
+              <Link prefetch={false}
                 href="/signup"
                 onClick={() => setDrawerOpen(false)}
                 className="w-full min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white flex items-center justify-center font-medium text-[14px] shadow-sm transition-colors"

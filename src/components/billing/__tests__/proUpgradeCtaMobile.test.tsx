@@ -3,7 +3,13 @@ import React from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ auth: { signOut: async () => {} } }) }));
+// The screen asks for the session to decide whether Sign Out belongs here, so the double answers it:
+// a guest, which is the case this screen is reached from.
+vi.mock("@/lib/supabase/client", () => ({
+  createClient: () => ({
+    auth: { getSession: async () => ({ data: { session: null } }), signOut: async () => {} },
+  }),
+}));
 (globalThis as { React?: typeof React }).React = React; // the component relies on the automatic JSX runtime; vitest here uses the classic one
 import ProUpgradeScreen from "../ProUpgradeScreen";
 

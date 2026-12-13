@@ -33,7 +33,7 @@ export default function HomePage() {
   }, []);
 
   return (
-    <main className="min-h-screen cmv2">
+    <div className="min-h-screen cmv2">
       <link rel="preload" href="/fonts/sora/sora-1.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
 
 <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
@@ -63,7 +63,7 @@ export default function HomePage() {
 
 <header className="nav" id="nav">
 <div className="wrap nav-in">
-<a className="logo" href="#top" aria-label="Career Monke home"><svg viewBox="0 0 1600 342" aria-hidden="true"><use href="#cm-logo" /></svg></a>
+<a className="logo" href="/" aria-label="Career Monke home"><svg viewBox="0 0 1600 342" aria-hidden="true"><use href="#cm-logo" /></svg></a>
 <a className="nav-btn" href="/login">Sign in</a>
 </div>
 </header>
@@ -75,7 +75,7 @@ export default function HomePage() {
 <p className="kicker">Scanning 2.8 million jobs everyday</p>
 <h1 className="h1"><span className="w w1">Start</span> <span className="w w2">jobma<span className="xs">x</span><span className="xb" id="bigX">X</span>ing</span> <span className="w w3">with AI</span></h1>
 </div>
-<p className="sub">Find verified employer jobs and tailor your resume to clear their ATS in seconds.</p>
+<p className="sub">Find AI-matched jobs from verified employers, tailored to fit your actual skills</p>
 
 <div className="deck-zone">
 <div className="jobs">
@@ -94,9 +94,9 @@ export default function HomePage() {
 </div>
 <div className="stats-wrap">
 <div className="stats">
-<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="3" data-suf="x">3x</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">higher callback rate</span></div>
-<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="94" data-suf="%">94%</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">ATS keyword alignment</span></div>
-<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" data-to="100" data-suf="k+">100k+</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">Fresh roles active daily</span></div>
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" aria-hidden="true" data-to="3" data-suf="x">3x</span><span className="sr-only">3x</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">higher callback rate</span></div>
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" aria-hidden="true" data-to="94" data-suf="%">94%</span><span className="sr-only">94%</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">ATS keyword alignment</span></div>
+<div className="stat"><span className="stat-n"><svg><use href="#laurel" /></svg><span className="tnum" aria-hidden="true" data-to="500" data-suf="k+">500k+</span><span className="sr-only">500k+</span><svg style={{ transform: 'scaleX(-1)' }}><use href="#laurel" /></svg></span><span className="stat-l">Fresh roles active daily</span></div>
 </div>
 <p className="foot-note">*Based on early access user surveys</p>
 </div>
@@ -149,7 +149,7 @@ export default function HomePage() {
 </defs></svg>
 <section className="hunt" id="features">
 <div className="wrap">
-<h2 className="h2">The whole hunt, in one place</h2>
+<h2 className="h2">Features worth going bananas for</h2>
 <div className="demos" id="demos"><div className="stage"><i className="bg" /><i className="bg" /><i className="bg" />
 <article className="demo" id="matchDemo" data-in>
 <h3 className="h3">Personalized AI job matches</h3>
@@ -172,14 +172,14 @@ export default function HomePage() {
 <article className="demo demo-globe" id="globeDemo">
 <h3 className="h3">Find jobs globally &amp; locally</h3>
 <p className="d-p">Spin the globe, zoom into any city, and tap to see every live open role there.</p>
-<div className="slot"><div className="slot-in cm-gl"><div className="cm-globe" id="cmGlobe"><canvas id="cmCv" tabIndex={0} role="img" aria-label="Globe with job hubs in tech, marketing, HR and analysis. Drag or use the arrow keys to spin."></canvas><div className="cm-pins" id="cmPins" aria-hidden="true"></div></div></div></div>
+<div className="slot"><div className="slot-in cm-gl"><div className="cm-globe" id="cmGlobe"><canvas id="cmCv" tabIndex={0} role="img" aria-label="Globe with job hubs in tech, marketing, HR and analysis. Drag or use the arrow keys to spin."></canvas><div className="cm-pins" id="cmPins" aria-hidden="true"></div></div></div></div><a className="btn btn-ghost d-cta" href="/pricing">View Job Radar <span className="ar">→</span></a>
 </article>
 
 <article className="demo" id="scanDemo" data-in>
 <h3 className="h3">Verified jobs only</h3>
 <p className="d-p">Verified employers and live listings, loaded fresh so you get hired faster.</p>
 <div className="slot"><div className="slot-in"><div className="scan" id="scan">
-<div className="scan-h"><img className="scan-logo" src="/careermonke-logo-final.png" alt="" aria-hidden="true" /><span className="tnum">5 jobs checked</span></div>
+<div className="scan-h"><img className="scan-logo" src="/careermonke-logo-final.webp" alt="" aria-hidden="true" /><span className="tnum">5 jobs checked</span></div>
 <div className="beam"></div>
 <div className="srow" data-ok="1"><span className="s-tile"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></span><span className="s-main"><span className="s-role">Data Analyst</span><span className="s-meta">Microsoft, posted today</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
 <div className="srow" data-ok="0"><span className="s-tile gh">?</span><span className="s-main"><span className="s-role">Data Lead</span><span className="s-meta">Reposted 9 times</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
@@ -247,7 +247,6 @@ export default function HomePage() {
 <p>No commitment. Just window shopping for your dream job. Job maxxing starts here.</p>
 <div className="cta-btns">
 <a className="btn btn-white" href={VIEW_JOBS_AUTH_HREF}>View Jobs <span className="ar">→</span></a>
-<a className="btn btn-ghost" href="/signup">See my Ideal Match <span className="ar">→</span></a>
 </div>
 </div>
 </section>
@@ -258,22 +257,22 @@ export default function HomePage() {
 <div className="ft-top">
 <div><p className="ft-tag">Verified jobs, direct from employers</p><a className="btn btn-accent" href={VIEW_JOBS_AUTH_HREF}>View Jobs <span className="ar">→</span></a></div>
 <div className="ft-cols">
-<div><h4>Product</h4><a href="/jobs">Live Job Search</a><a href="/jobs">Companies Hiring</a><a href="/pricing">Pricing &amp; Plans</a><a href="/login">Member Sign In</a><a href="/worldwide">Worldwide Directory</a><a href="mailto:support@careermonke.com">Support</a></div>
+<div><h4>Product</h4><a href="/jobs">Live Job Search</a><a href="/pricing">Pricing &amp; Plans</a><a href="/login">Member Sign In</a><a href="/worldwide">Worldwide Directory</a><a href="mailto:support@careermonke.com">Support</a></div>
 <div><h4>Company</h4><a href="/about">About Us</a><a href="/contact">Contact Us</a><a href="/privacy-policy">Privacy Policy</a><a href="/terms-and-conditions">Terms &amp; Conditions</a><a href="/refund-policy">Refund Policy</a><a href="https://x.com/careermonke">X (Twitter)</a><a href="https://linkedin.com/company/careermonke">LinkedIn</a></div>
 </div>
 </div>
 </div>
-<div className="wrap"><img className="ft-logo" src="/careermonke-logo-final.png" alt="Career Monke" /></div>
+<div className="wrap"><img className="ft-logo" src="/careermonke-logo-final.webp" alt="Career Monke" /></div>
 <div className="wrap"><p className="ft-bot">© 2026 Olive Ridley Media Private Limited. All rights reserved.</p></div>
 </footer>
 
 
 <aside className="sb" aria-label="View jobs">
-<img src="/careermonke-logo-final.png" alt="Career Monke logo" width={56} height={12} />
+<img src="/careermonke-logo-final.webp" alt="Career Monke logo" width={56} height={12} />
 <p><b>Career Monke</b><span>Verified jobs, direct from employers</span></p>
 <a href={VIEW_JOBS_AUTH_HREF}>View Jobs <span aria-hidden="true">→</span></a>
 </aside>
 
-    </main>
+    </div>
   );
 }

@@ -1,0 +1,146 @@
+// @vitest-environment jsdom
+// Row 39: /settings must not render a plan it does not know. A paying user whose
+// subscription read failed or is still in flight used to see "Free Plan" and an
+// "Upgrade to Pro" button, which reads as a downgrade and invites a second payment.
+// The plan block may only state a plan once the read has answered, and the upgrade
+// CTA may only appear when that answer is genuinely "no subscription".
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createFakeSupabase } from "@/lib/auth/__tests__/fakeSupabase";
+
+let fakeDb = createFakeSupabase();
+let user: { id: string; email: string } | null = null;
+
+const billing = vi.hoisted(() => ({
+  readUserSubscription: vi.fn(),
+  getUserSubscription: vi.fn(),
+  cancelAutoRenewSubscription: vi.fn(),
+}));
+
+vi.mock("@/lib/billing/subscription", () => billing);
+vi.mock("@/lib/supabase/client", () => ({
+  createClient: () => ({
+    ...fakeDb.client,
+    auth: {
+      ...fakeDb.client.auth,
+      getSession: async () => ({ data: { session: user ? { access_token: user.id, user } : null }, error: null }),
+    },
+  }),
+}));
+vi.mock("@/lib/ai/serviceHandler", () => ({ getSupabaseAdminClient: () => fakeDb.client }));
+vi.mock("@/lib/auth/onboarding", () => ({
+  markAccountOnboardingCompleted: vi.fn(async () => {}),
+  checkAccountOnboardingCompleted: vi.fn(async () => true),
+}));
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => undefined }));
+vi.mock("@/lib/auth/session", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/auth/session")>("@/lib/auth/session");
+  return { ...actual, getAuthUser: async () => user };
+});
+vi.mock("@/lib/resume/storage", () => ({ getCandidateProfile: async () => null, deleteCandidateProfile: vi.fn() }));
+vi.mock("@/lib/tracker/storage", () => ({ getTrackedApplications: async () => [] }));
+const router = vi.hoisted(() => ({ replace: () => {}, push: () => {} }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  useSearchParams: () => new URLSearchParams(),
+  usePathname: () => "/settings",
+}));
+vi.mock("@/components/shell/LoggedInAppShell", () => ({ default: ({ children }: { children?: any }) => children }));
+vi.mock("@/components/shell/AppIconRail", () => ({ default: () => null }));
+vi.mock("@/components/shell/AppTopBar", () => ({ default: () => null }));
+vi.mock("@/components/GuideHeader", () => ({ default: () => null }));
+vi.mock("@/components/PaywallModal", () => ({ default: () => null }));
+const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
+vi.mock("react-toastify", () => ({ toast: toastMock }));
+vi.mock("@/config/onboarding", () => ({ isOnboardingStep2EnabledClient: () => false }));
+
+import SettingsPage from "@/app/settings/page";
+
+async function openBillingTab() {
+  render(<SettingsPage />);
+  await waitFor(() => screen.getByRole("heading", { level: 1, name: "Settings" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Billing & Plans" }));
+}
+
+beforeEach(() => {
+  fakeDb = createFakeSupabase();
+  user = { id: "u-row39", email: "payer@example.invalid" };
+  billing.readUserSubscription.mockReset();
+  billing.getUserSubscription.mockReset();
+  billing.cancelAutoRenewSubscription.mockReset();
+  // The pre-fix code path only. Keeps the old call site running so a red-before run
+  // shows the real bug instead of crashing on an undefined promise.
+  billing.getUserSubscription.mockResolvedValue(null);
+});
+afterEach(() => cleanup());
+
+describe("Settings billing tab: a plan is only stated when the read answered", () => {
+  it("a failed subscription read shows neither the Free plan nor the upgrade CTA", async () => {
+    billing.readUserSubscription.mockResolvedValue({ subscription: null, status: "error" });
+    // The old path: getUserSubscription() collapses a failure into null.
+    billing.getUserSubscription.mockResolvedValue(null);
+    await openBillingTab();
+
+    expect(screen.queryByText("Free Plan")).toBeNull();
+    expect(screen.queryByText("Upgrade to Pro")).toBeNull();
+    expect(screen.queryByText("Career Monke Free Tier")).toBeNull();
+    expect(screen.getByText("Could not load your plan")).toBeTruthy();
+    expect(screen.getByText("Plan unknown")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("a slow subscription read shows neither the Free plan nor the upgrade CTA", async () => {
+    billing.readUserSubscription.mockReturnValue(new Promise(() => {}));
+    billing.getUserSubscription.mockReturnValue(new Promise(() => {}));
+    await openBillingTab();
+
+    expect(screen.queryByText("Free Plan")).toBeNull();
+    expect(screen.queryByText("Upgrade to Pro")).toBeNull();
+    expect(screen.queryByText("Career Monke Free Tier")).toBeNull();
+    expect(screen.getByText("Checking your plan")).toBeTruthy();
+    expect(screen.getByText("Checking plan")).toBeTruthy();
+  });
+
+  it("a genuinely free account still shows the Free plan and the upgrade CTA", async () => {
+    billing.readUserSubscription.mockResolvedValue({ subscription: null, status: "ready" });
+    billing.getUserSubscription.mockResolvedValue(null);
+    await openBillingTab();
+
+    expect(await screen.findByText("Free Plan")).toBeTruthy();
+    expect(screen.getByText("Career Monke Free Tier")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Upgrade to Pro" })).toBeTruthy();
+  });
+
+  it("a paying account shows Pro Active and no upgrade CTA", async () => {
+    const proSubscription = {
+      id: "s1",
+      userId: "u-row39",
+      provider: "razorpay",
+      subscriptionId: "sub_test",
+      status: "active",
+      currentPeriodEnd: new Date(Date.now() + 15 * 24 * 3600 * 1000).toISOString(),
+      cancelAtPeriodEnd: false,
+    };
+    billing.readUserSubscription.mockResolvedValue({ subscription: proSubscription, status: "ready" });
+    billing.getUserSubscription.mockResolvedValue(proSubscription);
+    await openBillingTab();
+
+    expect(await screen.findByText("Pro Active")).toBeTruthy();
+    expect(screen.getByText("Career Monke Pro Plan")).toBeTruthy();
+    expect(screen.queryByText("Upgrade to Pro")).toBeNull();
+    expect(screen.queryByText("Free Plan")).toBeNull();
+  });
+
+  it("retrying after a failed read states the plan once the read answers", async () => {
+    billing.readUserSubscription.mockResolvedValueOnce({ subscription: null, status: "error" });
+    await openBillingTab();
+
+    expect(screen.getByText("Could not load your plan")).toBeTruthy();
+    billing.readUserSubscription.mockResolvedValueOnce({ subscription: null, status: "ready" });
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByText("Free Plan")).toBeTruthy();
+    expect(screen.queryByText("Could not load your plan")).toBeNull();
+  });
+});

@@ -1,0 +1,174 @@
+/**
+ * /api/jobs/pro: one preference read per request, and the same body either way.
+ *
+ * The route used to read user_preferences three times for one Pro list (display answers, preferred skills,
+ * salary currency). It now reads the row once, overlapping the jobs query. These tests pin both halves:
+ *   1. exactly one user_preferences read;
+ *   2. the folded read and the fallback (three separate reads) produce a byte-identical body for the same data,
+ *      including every score, the currency and the skill list.
+ *
+ * Test-only: synthetic rows and a stub client, no network, no database.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { getUserMock, fromMock, entitlementMock, banMock, holder } = vi.hoisted(() => ({
+  getUserMock: vi.fn(),
+  fromMock: vi.fn(),
+  entitlementMock: vi.fn(),
+  banMock: vi.fn(),
+  holder: { client: null as any },
+}));
+
+const PREF_ROW = {
+  roles: ["Engineer"],
+  experience_level: "senior",
+  remote_preference: "hybrid",
+  locations: ["Bengaluru, Karnataka, India"],
+  employment_types: ["full-time"],
+  categories: ["Software"],
+  min_salary: 2000000,
+  salary_currency: "inr",
+  preferred_skills: ["typescript"],
+};
+
+const JOB = {
+  id: "job-1",
+  company_id: "co-1",
+  title: "Senior Engineer",
+  company: "Acme",
+  location: "Bengaluru, Karnataka, India",
+  salary_text: "20-30 LPA",
+  salary_min: 2000000,
+  salary_max: 3000000,
+  currency: "INR",
+  salary_period: "year",
+  description: "Build things",
+  skills: ["typescript"],
+  apply_url: "https://example.test/apply",
+  remote: false,
+  remote_scope: null,
+  remote_eligibility: null,
+  job_type: "full-time",
+  category: "engineering",
+  country: "India",
+  country_code: "IN",
+  posted_at: "2026-12-01T00:00:00.000Z",
+  first_seen_at: "2026-12-01T00:00:00.000Z",
+  status: "active",
+  is_active: true,
+  role_category: "engineering",
+  top_keywords: ["typescript"],
+  is_remote: false,
+  logo_url: null,
+  companies: { name: "Acme", logo_url: null, category: "MNC_BIGTECH", canonical_domain: "acme.test", domain: "acme.test" },
+};
+
+/** Stub PostgREST builder. `failFolded` rejects only the wide preference select, forcing the fallback path. */
+function makeClient(opts: { failFolded?: boolean } = {}) {
+  const prefSelects: string[] = [];
+  const chainFor = (table: string, cols: string) => {
+    const chain: any = {};
+    for (const m of ["eq", "or", "in", "order", "limit", "range", "neq", "is"])
+      chain[m] = () => chain;
+    const run = () => {
+      if (table === "user_preferences") {
+        prefSelects.push(cols);
+        // Fail only the folded select (roles AND preferred_skills). A real drift cannot do less: a column
+        // that exists for one select exists for the other, so the fallback's own skills read must still work.
+        if (opts.failFolded && cols.includes("roles") && cols.includes("preferred_skills")) {
+          return { data: null, error: { code: "42703", message: "column user_preferences.preferred_skills does not exist" } };
+        }
+        return { data: PREF_ROW, error: null };
+      }
+      if (table === "jobs") return { data: [JOB], error: null };
+      return { data: [], error: null };
+    };
+    chain.select = (c: string) => chainFor(table, c);
+    chain.maybeSingle = async () => {
+      const r = run();
+      return { data: r.data, error: r.error };
+    };
+    chain.then = (resolve: any, reject: any) => Promise.resolve(run()).then(resolve, reject);
+    return chain;
+  };
+  const client = {
+    from: (table: string) => {
+      fromMock(table);
+      return chainFor(table, "");
+    },
+  };
+  return { client, prefSelects };
+}
+
+vi.mock("@supabase/supabase-js", () => ({
+  createClient: () => ({ auth: { getUser: getUserMock }, from: (table: string) => { fromMock(table); return holder.client.from(table); } }),
+}));
+vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlementMock }));
+vi.mock("@/lib/admin/auth", () => ({ verifyUserNotBanned: banMock }));
+
+import { GET } from "../route";
+
+async function getWith(client: any) {
+  holder.client = client;
+  return GET(new Request("https://careermonke.test/api/jobs/pro?country_code=IN", { headers: { authorization: "Bearer t" } }));
+}
+
+describe("/api/jobs/pro preference reads", () => {
+  beforeEach(() => {
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-only-service-key";
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://unit-test.supabase.co";
+    process.env.CM_PREFERRED_SKILLS_RANKING = "1";
+    // Without this the preferred-skill list is empty on both paths, so skills would not be part of the
+    // comparison at all: the byte-identical claim would be true but weaker than it says.
+    process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS = "true";
+    getUserMock.mockReset();
+    fromMock.mockReset();
+    entitlementMock.mockReset();
+    banMock.mockReset();
+    getUserMock.mockResolvedValue({ data: { user: { id: "u1", user_metadata: {} } }, error: null });
+    banMock.mockResolvedValue({ isBlocked: false });
+    entitlementMock.mockResolvedValue({ isPro: true });
+  });
+
+  it("reads user_preferences once and returns the list", async () => {
+    const { client, prefSelects } = makeClient();
+    const res = await getWith(client);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.isPro).toBe(true);
+    expect(body.jobs).toHaveLength(1);
+    expect(prefSelects).toHaveLength(1);
+    expect(prefSelects[0]).toContain("preferred_skills");
+    expect(prefSelects[0]).toContain("salary_currency");
+  });
+
+  it("returns a byte-identical body when the single read fails and the three old reads run", async () => {
+    const folded = makeClient();
+    const foldedRes = await getWith(folded.client);
+    const foldedBody = await foldedRes.json();
+
+    const fallback = makeClient({ failFolded: true });
+    const fallbackRes = await getWith(fallback.client);
+    const fallbackBody = await fallbackRes.json();
+
+    // The fallback really did read three times: folded select, display select, skills select, currency select.
+    expect(fallback.prefSelects.length).toBeGreaterThan(1);
+    expect(JSON.stringify(fallbackBody)).toBe(JSON.stringify(foldedBody));
+    expect(foldedBody.jobs[0].salary_display).toContain("₹");
+    expect(foldedBody.jobs[0].matchScore).toBe(fallbackBody.jobs[0].matchScore);
+  });
+
+  it("the skill list is really scored, so its inclusion in the comparison means something", async () => {
+    const withSkills = makeClient();
+    const withSkillsBody = await (await getWith(withSkills.client)).json();
+
+    // Same job and same preferences, but the saved skills do not match the job.
+    PREF_ROW.preferred_skills = ["cobol"];
+    const withoutMatch = makeClient();
+    const withoutMatchBody = await (await getWith(withoutMatch.client)).json();
+    PREF_ROW.preferred_skills = ["typescript"];
+
+    expect(withSkills.prefSelects).toHaveLength(1);
+    expect(withSkillsBody.jobs[0].matchScore).not.toBe(withoutMatchBody.jobs[0].matchScore);
+  });
+});

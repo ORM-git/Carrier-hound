@@ -20,20 +20,40 @@ export async function loadPreferredSkills(db: any, userId: string | null, env?: 
   try {
     const { data, error } = await db.from("user_preferences").select("preferred_skills").eq("user_id", userId).maybeSingle();
     if (error) return [];
-    return normalizeSkillList(data?.preferred_skills);
+    return preferredSkillsFromRow(data, env);
   } catch {
     return [];
   }
 }
 
+/** The same flag gate and normalization as loadPreferredSkills, applied to a row already in hand. */
+function preferredSkillsFromRow(row: any, env?: Record<string, any>): string[] {
+  const bound = typeof env?.CM_PREFERRED_SKILLS_RANKING === "string" && env.CM_PREFERRED_SKILLS_RANKING.trim() ? env.CM_PREFERRED_SKILLS_RANKING.trim() : undefined;
+  const flag = bound ?? process.env.CM_PREFERRED_SKILLS_RANKING;
+  if (flag !== "1" || !savedFeedConstraintsEnforcedFor(env)) return [];
+  return normalizeSkillList(row?.preferred_skills);
+}
+
 /** Same saved profile for every list, single-job and unlock response. Never accepts another user's id from a request. */
-export async function loadDisplayScoreAnswers(db: any, userId: string | null, env?: Record<string, any>): Promise<OnboardingAnswers | null> {
+export async function loadDisplayScoreAnswers(
+  db: any,
+  userId: string | null,
+  env?: Record<string, any>,
+  /** A user_preferences row the caller already read. Must contain the display columns plus preferred_skills. */
+  preloaded?: { row: any },
+): Promise<OnboardingAnswers | null> {
   if (!userId) return null;
   try {
-    const { data: p, error } = await db.from("user_preferences")
-      .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency")
-      .eq("user_id", userId).maybeSingle();
-    if (error) return null;
+    let p: any;
+    if (preloaded) {
+      p = preloaded.row;
+    } else {
+      const { data, error } = await db.from("user_preferences")
+        .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency")
+        .eq("user_id", userId).maybeSingle();
+      if (error) return null;
+      p = data;
+    }
     const locations = Array.isArray(p?.locations) ? p.locations : [];
     const countries = normalizeUserCountries(locations);
     const answers: OnboardingAnswers = {
@@ -45,7 +65,7 @@ export async function loadDisplayScoreAnswers(db: any, userId: string | null, en
       country: countries.names[0] || null, countryCode: countries.codes[0] || null,
       resumeProfile: isOnboardingStep2EnabledServer(env) ? await loadResumeProfileForRanking(db, userId) : null,
     };
-    const preferredSkills = await loadPreferredSkills(db, userId, env);
+    const preferredSkills = preloaded ? preferredSkillsFromRow(p, env) : await loadPreferredSkills(db, userId, env);
     if (preferredSkills.length) answers.preferredSkills = preferredSkills;
     return hasOnboardingAnswers(answers) || hasResumeSignals(answers.resumeProfile) ? answers : null;
   } catch { return null; }

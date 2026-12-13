@@ -52,7 +52,7 @@ export interface GuideArticle {
 export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
   "flexjobs-alternative-review": {
     slug: "flexjobs-alternative-review",
-    label: "INDEPENDENT TOOL ANALYSIS",
+    label: "OUR ANALYSIS",
     title: "Why High-Intent Job Seekers Are Moving Beyond Traditional Paid Boards in 2026",
     lede: "A structural breakdown of closed subscription portals versus modern direct employer job discovery, evaluating listing freshness, application friction, and verified offer conversion rates.",
     updatedDate: "Updated September 2026",

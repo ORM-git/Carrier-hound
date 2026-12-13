@@ -49,7 +49,6 @@ describe("Actual phone Jobs filter contract", () => {
       workModel: "remote",
       level: "entry",
       datePosted: "3d",
-      salaryMin: "",
     });
   });
   it("discard close does not apply; reopening replaces draft with actual filters", () => {
@@ -93,11 +92,10 @@ describe("Actual phone Jobs filter contract", () => {
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(onClose).toHaveBeenCalledOnce();
   });
-  it("Reset is local, clears stale unsupported industry/experience and preserves sort", () => {
+  it("Reset is local, clears stale unsupported experience and preserves sort", () => {
     const { onApply } = setup({
       ...base,
       company: "Acme",
-      industry: "health",
       experience: "2-5",
       sort: "newest",
     });
@@ -110,7 +108,6 @@ describe("Actual phone Jobs filter contract", () => {
       salaryMin: "",
       sourceType: "",
       company: "",
-      industry: "",
       experience: "",
       sort: "newest",
     });
@@ -123,16 +120,6 @@ describe("Actual phone Jobs filter contract", () => {
     expect(screen.queryByLabelText(/visa|sponsorship|radius|excluded titles/i)).toBeNull();
     expect(container.querySelector(".cm-vf-unavailable")?.textContent).toContain("Not available");
   });
-  it("rejects invalid negative salary without applying", () => {
-    const { onApply } = setup();
-    fireEvent.click(screen.getByRole("button", { name: /Compensation & Sponsorship/ }));
-    fireEvent.change(screen.getByLabelText("Minimum annual salary USD"), {
-      target: { value: "-10" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Update" }));
-    expect(onApply).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent("zero or more");
-  });
 });
 
 describe("Owner-gated list filters (excludeTitle / includeCompany / excludeCompany)", () => {
@@ -142,7 +129,16 @@ describe("Owner-gated list filters (excludeTitle / includeCompany / excludeCompa
     expect(screen.queryByLabelText("Add Excluded title")).toBeNull();
     expect(screen.queryByLabelText("Add Exclude company")).toBeNull();
     expect(screen.getByText(/excluded titles \(off until enabled by the owner\)/)).toBeTruthy();
-    expect(screen.getByText(/company include \/ exclude lists \(off until enabled by the owner\)/)).toBeTruthy();
+  });
+  it("a guest is told to sign in for the saved-preference filters, not that the product cannot do it", () => {
+    setup();
+    // Owner, 12 Dec: the old copy said industry, skills, IC/manager, company stage and staffing were unavailable.
+    // They are profile settings the server applies, so the honest sentence is that they need an account.
+    expect(screen.getByText(/Sign in to set industry, skills and role type on your profile/)).toBeTruthy();
+    expect(screen.getByText(/Sign in to set company stage and staffing agencies on your profile/)).toBeTruthy();
+    expect(screen.queryByText(/Industry, skills and IC \/ manager role type/)).toBeNull();
+    expect(screen.queryByText(/Visa sponsorship, clearance and citizenship restrictions/)).toBeNull();
+    expect(screen.queryByText(/Compensation & Sponsorship/)).toBeNull();
   });
   it("flag on: list entries stay draft until Update, then apply as lists", () => {
     vi.stubEnv("NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS", "true");
@@ -164,5 +160,20 @@ describe("Owner-gated list filters (excludeTitle / includeCompany / excludeCompa
       includedCompanies: [],
       excludedCompanies: ["Initech"],
     });
+  });
+
+  it("opens every group on arrival (owner, 12 Dec) and still folds and unfolds on a tap", () => {
+    setup();
+    for (const title of ["Basic Job Criteria", "Areas of Interests", "Company Insights"]) {
+      const heading = screen.getByRole("button", { name: new RegExp(`^${title}`) });
+      expect(heading.getAttribute("aria-expanded"), `${title} starts open`).toBe("true");
+      const panel = document.getElementById(heading.getAttribute("aria-controls")!)!;
+      expect(panel.getAttribute("data-expanded"), `${title} body starts expanded`).toBe("true");
+      fireEvent.click(heading);
+      expect(heading.getAttribute("aria-expanded"), `${title} closes on tap`).toBe("false");
+      expect(panel.getAttribute("data-expanded"), `${title} body collapses`).toBe("false");
+      fireEvent.click(heading);
+      expect(heading.getAttribute("aria-expanded"), `${title} reopens on tap`).toBe("true");
+    }
   });
 });

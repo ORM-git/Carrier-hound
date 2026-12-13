@@ -25,6 +25,8 @@ const WRITE_ALLOWLIST: { [file: string]: string[] } = {
   "security-scan.yml": ["checks: write"],
   // Creates and updates deduplicated GitHub tracking issues when scheduled cron workflows fail
   "workflow-failure-alert.yml": ["issues: write"],
+  // Claude Code commits to a branch, opens and updates pull requests, and comments on them.
+  "claude.yml": ["contents: write", "pull-requests: write", "issues: write"],
 };
 
 function text(n: string) { return fs.readFileSync(DIR + "/" + n, "utf8"); }

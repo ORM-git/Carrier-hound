@@ -134,9 +134,44 @@ describe("server/client agreement", () => {
     ]);
   });
 
-  it("level selections partition the corpus (each job in exactly one tier)", () => {
+  // Owner, 12 Dec: senior roles are visible at the mid level, so the tiers no longer partition the corpus - a
+  // senior title is in both "senior" and "mid". What must still hold: every job lands in at least one tier, and
+  // only senior titles are counted twice. The old assertion (sum === corpus length) encoded the partition and was
+  // updated deliberately rather than deleted.
+  it("level selections cover the corpus, and only senior titles appear in two tiers", () => {
     const counts = CANONICAL_EXPERIENCE_LEVELS.map((l) => serverSelects(CORPUS, l).length);
-    expect(counts.reduce((a, b) => a + b, 0)).toBe(CORPUS.length);
+    expect(counts.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(CORPUS.length);
+    const union = new Set(CANONICAL_EXPERIENCE_LEVELS.flatMap((l) => serverSelects(CORPUS, l)));
+    expect(union.size, "every job must land in at least one tier").toBe(CORPUS.length);
+    const doubleCounted = counts.reduce((a, b) => a + b, 0) - union.size;
+    const seniorOnly = serverSelects(CORPUS, "senior").filter((t) => !serverSelects(CORPUS, "mid").includes(t));
+    expect(doubleCounted, "the only overlap is senior titles that mid also serves").toBe(
+      serverSelects(CORPUS, "senior").length - seniorOnly.length
+    );
+  });
+});
+
+describe("owner, 12 Dec: senior roles are visible at the mid level", () => {
+  const titles = ["Senior Backend Engineer", "Sr. Frontend Engineer", "Software Engineer", "Director of Engineering", "Staff Engineer", "Junior Developer"];
+  const rows = titles.map((title) => ({ title, job_type: "full-time" }));
+  const picked = (level: string, ts: string[]) => serverSelects(ts.map((title) => ({ title, job_type: "full-time" })), level).map((r: any) => r.title);
+  it("the server clause returns senior titles under mid", () => {
+    const got = picked("mid", titles);
+    expect(got).toContain("Senior Backend Engineer");
+    expect(got).toContain("Sr. Frontend Engineer");
+    expect(got).toContain("Software Engineer");
+  });
+  it("and still excludes director, staff/lead, and junior/entry/associate titles", () => {
+    const got = picked("mid", titles);
+    expect(got).not.toContain("Director of Engineering");
+    expect(got).not.toContain("Staff Engineer");
+    expect(got).not.toContain("Junior Developer");
+    expect(picked("mid", ["Senior Associate"])).not.toContain("Senior Associate");
+  });
+  it("the client mirror agrees with the clause on every one of those titles", () => {
+    for (const title of titles.concat(["Senior Associate"])) {
+      expect(matchesExperienceLevelFilter({ title }, "mid"), title).toBe(picked("mid", [title]).includes(title));
+    }
   });
 });
 
