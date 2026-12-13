@@ -45,6 +45,9 @@ export const EMPLOYER_ATS_SOURCE_TYPES = [
   'manatal',
   'careerplug',
   'softgarden',
+  'greythr',
+  'freshteam',
+  'recruiterbox',
 ] as const;
 
 export type EmployerAtsSourceType = (typeof EMPLOYER_ATS_SOURCE_TYPES)[number];
