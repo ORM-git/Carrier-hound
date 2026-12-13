@@ -1725,7 +1725,17 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
                 ? { nextCursor: encodeFeedTailCursor({ at: oldest.posted_at, id: String(oldest.id) }) }
                 : { nextCursor: encodeFeedTailCursor({ at: null, id: String(oldest.id) }) };
             })()
-          : {}),
+          : (() => {
+              // Any answer that carries a full page can be continued, degraded or not: the rows in hand anchor the
+              // next request and the client needs nothing else. Emitting the anchor only on the happy path is why
+              // every degraded reason reintroduced the same false end-of-list - first deadline-fallback, then
+              // pool-timeout (measured 13 Dec: 25 rows, hasNextPage true, no cursor), and the next reason would
+              // have done it again. The gate matches the hasNextPage rule below for this same branch.
+              const last = paginatedJobs[paginatedJobs.length - 1];
+              return last && formattedJobs.length >= pageSize
+                ? { nextCursor: encodeFeedTailCursor(last.posted_at ? { at: last.posted_at, id: String(last.id) } : { at: null, id: String(last.id) }) }
+                : {};
+            })()),
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       // Always present, always a boolean, on every path (QA live, 11 Dec). It used to be omitted unless one of three
       // branches set it, and the feed page reads it as `Boolean(res.hasNextPage)` (page.tsx:1357): an omitted field is
