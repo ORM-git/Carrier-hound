@@ -41,7 +41,12 @@ const fmt = n => Math.round(n).toLocaleString('en-US');
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease3 = t => 1 - (1 - t) ** 3;
 const R = seed => { let s = Math.abs(Math.floor(seed)) % 2147483646 + 1; return () => (s = s * 16807 % 2147483647) / 2147483647; };
-const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+// Every element the design draws is built as a node and every string goes in through textContent.
+// The port used to build these with template strings; the sink audit forbids that because the strings
+// in the drawer come from scraped job data.
+const mk = (tag, cls) => { const n = document.createElement(tag); if (cls) n.className = cls; return n; };
+const say = (n, text) => { n.textContent = text == null ? '' : String(text); return n; };
+const initialsOf = (name) => String(name || 'CM').split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
 // City list. live=1: count taken from the current globe recording. live=0: sample city.
 // Real cities only: the design's 23, minus the four our registry has no entry for (Dubai, Mexico
@@ -67,8 +72,23 @@ const LOGO = [['#1C41BA', '#fff'], ['#0B1437', '#D8FF49'], ['#2563EB', '#fff'], 
 const hash = s => [...s].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
 
 /* ---------- static DOM ---------- */
-$('#chips').innerHTML = F.map(f => `<button class="chip" data-f="${f[0]}" aria-pressed="${f[0] === 'all'}">${esc(f[1])}</button>`).join('');
-pinsEl.innerHTML = C.map(c => `<button class="pin" data-i="${c.i}" aria-label="${esc(c.name)}"><i class="pd"></i><span class="pb"><span class="pn"><b>0</b><em>jobs</em></span><small>${esc(c.name)}</small></span></button>`).join('');
+$('#chips').replaceChildren(...F.map(f => {
+  const b = mk('button', 'chip');
+  b.dataset.f = f[0];
+  b.setAttribute('aria-pressed', String(f[0] === 'all'));
+  return say(b, f[1]);
+}));
+pinsEl.replaceChildren(...C.map(c => {
+  const b = mk('button', 'pin');
+  b.dataset.i = String(c.i);
+  b.setAttribute('aria-label', c.name);
+  const pb = mk('span', 'pb');
+  const pn = mk('span', 'pn');
+  pn.append(say(mk('b'), '0'), say(mk('em'), 'jobs'));
+  pb.append(pn, say(mk('small'), c.name));
+  b.append(mk('i', 'pd'), pb);
+  return b;
+}));
 C.forEach((c, i) => { c.el = pinsEl.children[i]; c.num = c.el.querySelector('b'); });
 const labPool = Array.from({ length: 70 }, () => { const e = document.createElement('span'); e.className = 'lab c'; $('#labs').appendChild(e); return e; });
 const rankEl = $('#rank');
@@ -76,7 +96,18 @@ let rankOrder = [];
 const renderRank = () => {
   rankOrder = [...C].sort((a, b) => b.to - a.to);
   const mx = rankOrder[0].to;
-  rankEl.innerHTML = rankOrder.map(c => `<li><button data-i="${c.i}"><span class="nm">${esc(c.name)}</span><span class="ct">${fmt(c.shown)}</span><span class="br"><i style="width:${(c.to / mx * 100).toFixed(1)}%"></i></span></button></li>`).join('');
+  rankEl.replaceChildren(...rankOrder.map(c => {
+    const btn = mk('button');
+    btn.dataset.i = String(c.i);
+    const bar = mk('i');
+    bar.style.width = `${(c.to / mx * 100).toFixed(1)}%`;
+    const br = mk('span', 'br');
+    br.append(bar);
+    btn.append(say(mk('span', 'nm'), c.name), say(mk('span', 'ct'), fmt(c.shown)), br);
+    const li = mk('li');
+    li.append(btn);
+    return li;
+  }));
   rankOrder.forEach((c, k) => { c.rk = rankEl.children[k].querySelector('.ct'); c.rkLast = ''; });
 };
 renderRank();
@@ -302,7 +333,7 @@ const renderJobs = async (skeleton) => {
   const ul = $('#jobs'), c = C[sel]; if (!c) return;
   clearTimeout(jobsT);
   if (skeleton) {
-    ul.innerHTML = '<li class="sk"></li><li class="sk"></li><li class="sk"></li><li class="sk"></li>';
+    ul.replaceChildren(...Array.from({ length: 4 }, () => mk('li', 'sk')));
     // The prototype's skeleton was followed by the real list; without this the drawer keeps the
     // skeleton forever. Same beat as the design.
     jobsT = setTimeout(() => { renderJobs(false); }, 420);
@@ -310,13 +341,27 @@ const renderJobs = async (skeleton) => {
   }
   let list;
   try { list = await loadJobs(c); }
-  catch { ul.innerHTML = '<li class="empty">These roles could not be loaded just now. Try again.</li>'; return; }
+  catch { ul.replaceChildren(say(mk('li', 'empty'), 'These roles could not be loaded just now. Try again.')); return; }
   if (tab === 'remote') list = list.filter(j => j.mode === 'Remote');
   if (tab === 'new') list = [...list].sort((a, b) => (a.hrs ?? 9e9) - (b.hrs ?? 9e9));
   list = list.slice(0, 6);
-  ul.innerHTML = list.length ? list.map((j, k) => `<li class="job" style="--i:${k}" tabindex="0">
-    <span class="logo" style="background:${j.lg[0]};color:${j.lg[1]}">${esc((j.co || 'CM').split(' ').map(w => w[0]).join('').slice(0, 2))}</span>
-    <div><h3>${esc(j.title)}</h3><p>${esc(j.co)}${j.area ? ', ' + esc(j.area) : ''}</p><div class="tags"><span>${esc(j.mode)}</span><span>${esc(j.type)}</span>${j.pay ? `<span class="pay">${esc(j.pay)}</span>` : ''}${j.hrs != null ? `<span class="ago">${ago(j.hrs)}</span>` : ''}</div></div></li>`).join('') : '<li class="empty">No open roles in this city right now.</li>';
+  ul.replaceChildren(...(list.length ? list.map((j, k) => {
+    const li = mk('li', 'job');
+    li.style.setProperty('--i', String(k));
+    li.tabIndex = 0;
+    const logo = mk('span', 'logo');
+    logo.style.background = j.lg[0];
+    logo.style.color = j.lg[1];
+    say(logo, initialsOf(j.co));
+    const tags = mk('div', 'tags');
+    tags.append(say(mk('span'), j.mode), say(mk('span'), j.type));
+    if (j.pay) tags.append(say(mk('span', 'pay'), j.pay));
+    if (j.hrs != null) tags.append(say(mk('span', 'ago'), ago(j.hrs)));
+    const body = mk('div');
+    body.append(say(mk('h3'), j.title), say(mk('p'), j.area ? `${j.co}, ${j.area}` : j.co), tags);
+    li.append(logo, body);
+    return li;
+  }) : [say(mk('li', 'empty'), 'No open roles in this city right now.')]));
   $('#shShowing').textContent = `Showing ${list.length} of ${fmt(C[sel].to)} roles`;
 };
 const countUp = (el, to, pre = '', suf = '') => {
@@ -373,7 +418,13 @@ $('#chips').addEventListener('click', e => { const b = e.target.closest('.chip')
 
 /* ---------- tour ---------- */
 const tourBtn = $('#tour');
-const setTourIcon = () => { $('#tourIc').innerHTML = tourOn ? '<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/>' : '<path d="M8 5.5v13l10.5-6.5z"/>'; tourBtn.setAttribute('aria-pressed', String(tourOn)); tourBtn.setAttribute('aria-label', tourOn ? 'Pause city tour' : 'Play city tour'); };
+const setTourIcon = () => {
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', tourOn ? 'M7 5h3.5v14H7zM13.5 5H17v14h-3.5z' : 'M8 5.5v13l10.5-6.5z');
+  $('#tourIc').replaceChildren(path);
+  tourBtn.setAttribute('aria-pressed', String(tourOn));
+  tourBtn.setAttribute('aria-label', tourOn ? 'Pause city tour' : 'Play city tour');
+};
 const stopTour = () => { if (tourOn) { tourOn = false; setTourIcon(); } };
 tourBtn.addEventListener('click', () => { tourOn = !tourOn; setTourIcon(); if (tourOn) { tourIdx = 0; tourAt = T; } });
 
@@ -466,7 +517,17 @@ const runSearch = () => {
     sItems = sItems.slice(0, 7);
   }
   sIdx = -1;
-  sugg.innerHTML = sItems.length ? sItems.map((it, k) => `<li><button data-k="${k}" role="option"><span><b>${esc(it.k === 'c' ? it.c.name : it.co)}</b><em>${esc(it.k === 'c' ? it.c.region : 'Most roles in ' + it.c.name)}</em></span><span class="n">${it.k === 'c' ? fmt(it.c.to) : 'Company'}</span></button></li>`).join('') : '<li class="empty">No city, country code or company matches that yet.</li>';
+  sugg.replaceChildren(...(sItems.length ? sItems.map((it, k) => {
+    const btn = mk('button');
+    btn.dataset.k = String(k);
+    btn.setAttribute('role', 'option');
+    const inner = mk('span');
+    inner.append(say(mk('b'), it.k === 'c' ? it.c.name : it.co), say(mk('em'), it.k === 'c' ? it.c.region : `Most roles in ${it.c.name}`));
+    btn.append(inner, say(mk('span', 'n'), it.k === 'c' ? fmt(it.c.to) : 'Company'));
+    const li = mk('li');
+    li.append(btn);
+    return li;
+  }) : [say(mk('li', 'empty'), 'No city, country code or company matches that yet.')]));
   sugg.classList.add('on'); qEl.setAttribute('aria-expanded', 'true');
 };
 const closeSugg = () => { sugg.classList.remove('on'); qEl.setAttribute('aria-expanded', 'false'); };
