@@ -213,7 +213,9 @@ describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
     // fixture, so they are filled and not stored (see M4); u2 = 1
     expect(keys).toHaveLength(2);
     for (const k of keys)
-      expect(k).toMatch(new RegExp("^cc:v1:ranking:u-u[12]:p-[^:]+:pv-[0-9a-f]+:pool-wave-42:sr-" + MATCH_SCORE_VERSION + "\\.f:aud-free$"));
+      // Owner, 14 Dec: the key now ends with the ranking shape's version (rungs, their order, labels, pill, salary-floor
+      // wording, score revision), so a rule change misses every entry the way a data change does.
+      expect(k).toMatch(new RegExp("^cc:v1:ranking:u-u[12]:p-[^:]+:pv-[0-9a-f]+:pool-wave-42:sr-" + MATCH_SCORE_VERSION + "\\.f:aud-free:cfg-[0-9a-f]{1,8}$"));
     expect(keys.filter((k) => k.includes(":u-u2:"))).toHaveLength(1);
   });
   it("M6 tiers are unaffected by the cache: all four T1 states give identical bodies", () => {

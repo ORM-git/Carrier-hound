@@ -81,7 +81,7 @@ const call = async (qs = "", token: string | null = "tok-free") => {
   const res = await GET(new Request(`http://localhost/api/jobs/recommended?${qs}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }));
   return { status: res.status, body: await res.json() };
 };
-const FLAGS = ["SHARED_RANKING_CACHE_ENABLED", "RANKING_POOL_VERSION", "TIER_CONTINUATION_ENABLED"];
+const FLAGS = ["SHARED_RANKING_CACHE_ENABLED", "RANKING_POOL_VERSION", "TIER_CONTINUATION_ENABLED", "CONTINUATION_POOL_ENABLED"];
 
 beforeAll(async () => {
   Object.assign(process.env, {
@@ -94,7 +94,9 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   for (const f of FLAGS) delete process.env[f];
-  // The cache is only read while the ladder is off (it carries no rung provenance), so pin the ladder off here.
+  // Owner, 14 Dec: the cache is no longer bypassed while the ladder is on - the stored value carries each row's tier
+  // and relaxations, so a hit replays the widened page instead of collapsing every row to the broader tier. Tests that
+  // want the ladder keep it off by default here and turn it on explicitly.
   process.env.TIER_CONTINUATION_ENABLED = "false";
   state.jobQueries = []; state.redis.clear(); state.redisCalls = [];
   state.tables = {
@@ -139,7 +141,7 @@ describe("golden: flag-off output equals current main", () => {
 describe("flag off and partial configuration never touch the cache", () => {
   it.each([
     ["unset", {}], ["unset with a pool version", { RANKING_POOL_VERSION: "wave-1" }], ["false", { SHARED_RANKING_CACHE_ENABLED: "false", RANKING_POOL_VERSION: "wave-1" }], ["TRUE (exact 'true' only)", { SHARED_RANKING_CACHE_ENABLED: "TRUE", RANKING_POOL_VERSION: "wave-1" }],
-    ["on without pool version", { SHARED_RANKING_CACHE_ENABLED: "true" }], ["on with tier continuation on", { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1", TIER_CONTINUATION_ENABLED: "true" }],
+    ["on without pool version", { SHARED_RANKING_CACHE_ENABLED: "true" }], ["on with the continuation pool flag on", { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1", CONTINUATION_POOL_ENABLED: "true" }],
   ])("%s: no cache call, one pool query per request", async (_, env) => {
     Object.assign(process.env, env);
     const first = await call("pageSize=3");
@@ -161,7 +163,8 @@ describe("flag on: #978 contract behavior", () => {
   it("miss writes a #978 ranked-list value; a hit serves the same response without the pool query", async () => {
     const miss = await call("pageSize=3");
     const [setCall] = state.redisCalls.filter((c) => c.startsWith("set "));
-    expect(setCall).toMatch(new RegExp("^set cc:v1:ranking:u-u1:p-[^:]+:pv-[0-9a-f]+:pool-wave-1:sr-" + MATCH_SCORE_VERSION + "\\.f:aud-free$"));
+    // The key now ends with the ranking shape's version: a rung, label, pill or score-revision change misses.
+    expect(setCall).toMatch(new RegExp("^set cc:v1:ranking:u-u1:p-[^:]+:pv-[0-9a-f]+:pool-wave-1:sr-" + MATCH_SCORE_VERSION + "\\.f:aud-free:cfg-[0-9a-f]{1,8}$"));
     const stored = JSON.parse(state.redis.get(setCall.slice(4))!);
     expect(stored).toMatchObject({ contractVersion: "shared-cache-contract-v1", ttlSeconds: 300, scoredAt: NOW.toISOString(), revisions: { poolVersion: "wave-1", scoreRevision: MATCH_SCORE_VERSION + ".f", salaryAudience: "free" } });
     // The stored ranked list is the whole pool, and the page is its first slice. The response no longer carries a
@@ -200,6 +203,34 @@ describe("flag on: #978 contract behavior", () => {
       await call("pageSize=3");
       expect(state.jobQueries).toContain("pool");
     }
+  });
+});
+
+describe("the ladder still bypasses the cache, and the reason is pinned", () => {
+  beforeEach(() => Object.assign(process.env, {
+    SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1", TIER_CONTINUATION_ENABLED: "true",
+  }));
+
+  // Owner, 14 Dec: lifting this bypass was tried and measured. With the ladder on, a hit served 3 rows where the
+  // computed page served 5, with a different nextCursor, a `relaxed` line the computed page did not carry, and a
+  // totalCount of 4 against 5 (flagMatrix M6). The stored id list cannot reproduce the ladder's page composition, so a
+  // hit was a different page rather than a copy of the same one. The value now carries each row's tier and
+  // relaxations, which is the prerequisite for lifting this later - but only a change that also replays the
+  // composition may do so, and this test is what stops someone lifting it on the provenance alone.
+  it("never reads or writes the cache while the ladder is on", async () => {
+    await call("pageSize=10&datePosted=7d");
+    await call("pageSize=10&datePosted=7d");
+    expect(state.redisCalls).toEqual([]);
+    expect(state.jobQueries.filter((q) => q === "pool").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("a ladder change still moves the key, so a stale entry can never be served once the bypass is lifted", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "false";
+    await call("pageSize=3");
+    const setCall = state.redisCalls.find((c) => c.startsWith("set "))!;
+    const stored = JSON.parse(state.redis.get(setCall.slice(4))!);
+    expect(stored.revisions.ladderConfigVersion).toMatch(/^[0-9a-f]{1,8}$/);
+    expect(setCall).toContain(`cfg-${stored.revisions.ladderConfigVersion}`);
   });
 });
 

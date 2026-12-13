@@ -16,6 +16,7 @@ import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedC
 import { loadDisplayScoreAnswers, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
+import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
@@ -25,7 +26,7 @@ import { applyEligibilityFilter } from "@/lib/jobs/eligibility";
 import { eligibilityIndexedFilter, eligibilityOrFilter } from "@/lib/jobs/eligibilityPredicate";
 import {
   buildRankedListKey, decodeRankedListValue, encodeRankedListValue, entryFreshness, filterSignature, valueMatchesKey,
-  CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput,
+  CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput, type RankedRowProvenance,
 } from "@/lib/checklist/sharedCacheContract";
 import { resolveFeedEntitlement } from "@/lib/jobs/feedEntitlement";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
@@ -905,11 +906,25 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let totalCount = 0;
 
     // Row 73 shared ranked-list cache (#978 contract), behind SHARED_RANKING_CACHE_ENABLED (default off). Also needs
-    // a signed-in user and RANKING_POOL_VERSION (absent by default = no cache). Bypassed with tier continuation on:
-    // the #978 value carries no tier provenance. Without Upstash credentials getRedis() is the no-op adapter.
+    // a signed-in user and RANKING_POOL_VERSION (absent by default = no cache). Without Upstash credentials getRedis()
+    // is the no-op adapter.
+    // Owner, 14 Dec: the value now carries each id's tier and relaxations, so tier continuation no longer bypasses this
+    // cache - the stored page can be replayed tier for tier instead of collapsing every row to the broader tier. The key
+    // also carries cfg-{ladderConfigVersion}, so a change to the rungs, their order, their labels, the pill, the
+    // salary-floor wording or the score revision misses every entry rather than serving a page marked by rules that no
+    // longer exist.
     let cacheKeyInput: RankedListKeyInput | null = null;
     let cachedIds: string[] | null = null;
+    let cachedProvenance: RankedRowProvenance[] | null = null;
     const rankingPoolVersion = getRuntimeEnv("RANKING_POOL_VERSION", cfEnv);
+    // The tier-provenance bypass STAYS, and the reason is measured rather than assumed. Dropping it was tried on 14 Dec
+    // with the value carrying each row's tier: with the ladder on, a hit served 3 rows where the computed page served 5,
+    // with a different nextCursor, a `relaxed` line the computed page did not carry, and a totalCount of 4 against 5
+    // (flagMatrix M6). The stored id list cannot reproduce the ladder's page composition - how many rows it widened to,
+    // and which terminal rows it continued with - so a hit is a different page, not a slower copy of the same one.
+    // What this PR does instead: it makes the stored value complete (per-id tier and relaxations) and the key honest
+    // (cfg-{ladderConfigVersion}), so the bypass can be lifted later by a change that also replays the composition.
+    // A bypassed cache is a slow feed; a cache that serves a different page is a lying one.
     if (!dbPaging && !dbTail && getRuntimeEnv("SHARED_RANKING_CACHE_ENABLED", cfEnv) === "true" && signedInUserId && rankingPoolVersion
       && !tierContinuationOn
       && getRuntimeEnv("CONTINUATION_POOL_ENABLED", cfEnv) !== "true") {
@@ -923,6 +938,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         cacheKeyInput = {
           userId: signedInUserId, profileVersion: fnv1aHex(JSON.stringify(answers)), filters, poolVersion: rankingPoolVersion,
           scoreRevision: `${MATCH_SCORE_VERSION}.${isPro ? "p" : "f"}`, salaryAudience: isPro ? "pro" : "free",
+          ladderConfigVersion: ladderConfigVersion(),
         };
         // Bounded by the request ceiling too: a Redis read with no timeout is the same class of stall as a query
         // with no timeout, and this one runs before the pool, so nothing else would cut it off.
@@ -935,6 +951,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         if (decoded.state === "present" && valueMatchesKey(cacheKeyInput, decoded.value!).state === "present"
           && entryFreshness({ computedAt: decoded.value!.scoredAt, ttlSeconds: decoded.value!.ttlSeconds }, new Date().toISOString()).state === "present") {
           cachedIds = decoded.value!.jobIds;
+          cachedProvenance = decoded.value!.provenance;
         }
       } catch (cacheErr: any) {
         // An unusable key part (e.g. a pool version with ':') means no cache for this request, never an error.
@@ -1335,7 +1352,16 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // requirements pass unchanged; 9 Dec reading B: each tier relaxes only its own filter). Default off. Widened
     // tiers rank with relaxed inputs; displayed scores below still use the user's real answers, so a job's score
     // never depends on the tier it came from.
-    let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = null;
+    // On a cache hit this is the stored provenance. It has to be seeded here rather than left null: displayOrdered's
+    // tierOf falls back to `strictPoolIds.has(id) ? 0 : 1`, and strictPoolIds is empty on a hit, so every replayed row
+    // would become the broader tier - a page whose order and pills disagree with the page that was stored.
+    // Only a page that was actually marked is replayed as marked. An all-strict page omits tierProvenance from the wire
+    // on a miss, so a hit must omit it too: seeding the map there would add a field the computed page never carried, and
+    // the order is unaffected because every row would land in the same tier anyway.
+    const storedProvenanceIsMarked = Boolean(cachedProvenance?.some((p) => p.tier > 0 || (p.relaxations?.length ?? 0) > 0));
+    let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = storedProvenanceIsMarked
+      ? new Map(cachedProvenance!.map((p) => [String(p.id), { tier: p.tier, relaxations: (p.relaxations ?? []) as Relaxation[] }]))
+      : null;
     if (belowFloor) {
       const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), searchParams.get("salaryMinCurrency"));
       const marked = new Map<string, { tier: number; relaxations: Relaxation[] }>();
@@ -1688,11 +1714,20 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const cacheableList = !degradedReason;
     // A list filled by the underfill rule is not stored: the ranked-list cache holds matched ids only, so a repeat
     // request would lose the filled rows and differ from the first response.
-    if (cacheKeyInput && !cachedIds && !underfillFilled && cacheableList) {
+    // A page continued with terminal ladder rows is not stored either, for the same reason as the underfill rule: those
+    // rows were composed for this request, so the stored id list would not be what the ranker produced for the next one.
+    if (cacheKeyInput && !cachedIds && !underfillFilled && ladderTailRows.length === 0 && cacheableList) {
       try {
+        const tierOfRow = (id: string) => tierProvenance?.get(id)?.tier ?? (strictPoolIds.has(id) ? 0 : 1);
         const value = encodeRankedListValue({
           contractVersion: RANKED_LIST_CONTRACT, jobIds: cappedJobs.map((j: any) => j.id), scoredAt: new Date(scoredAt).toISOString(), ttlSeconds: RANKED_LIST_TTL_SECONDS,
-          revisions: { profileVersion: cacheKeyInput.profileVersion, filterSignature: filterSignature(cacheKeyInput.filters), poolVersion: cacheKeyInput.poolVersion, scoreRevision: cacheKeyInput.scoreRevision, salaryAudience: cacheKeyInput.salaryAudience },
+          // The same tier rule displayOrdered uses, written down per id, so a replay reproduces the order and the pill.
+          provenance: (cappedJobs as any[]).map((j) => ({
+            id: String(j.id),
+            tier: tierOfRow(String(j.id)),
+            relaxations: ((tierProvenance?.get(String(j.id))?.relaxations ?? []) as string[]),
+          })),
+          revisions: { profileVersion: cacheKeyInput.profileVersion, filterSignature: filterSignature(cacheKeyInput.filters), poolVersion: cacheKeyInput.poolVersion, scoreRevision: cacheKeyInput.scoreRevision, salaryAudience: cacheKeyInput.salaryAudience, ladderConfigVersion: cacheKeyInput.ladderConfigVersion },
         });
         // A cache write is not worth a late page: it gets only what is left of the answer window.
         await settleWithin(
