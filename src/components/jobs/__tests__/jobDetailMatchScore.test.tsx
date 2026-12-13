@@ -6,7 +6,7 @@
 // and since 13 Dec the third named part is Company type, from real company-category data, unknown when a row has none.
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { keepSameJobLogoIdentity, type LiveJob } from "@/lib/jobs/service";
 import { detailJobForEntitlement } from "@/lib/matcher/scoreCache";
 import type { CandidateProfile } from "@/lib/resume/types";
@@ -149,6 +149,27 @@ describe("honest states: never a percentage", () => {
     expect(screen.queryByTestId("desktop-match-score")).toBeNull();
     expect(screen.queryAllByTestId("match-tile")).toHaveLength(0);
   };
+
+  it("a total its own parts do not explain keeps the number and says what it is based on", () => {
+    // Owner, 13 Dec: the ring stays, the five empty bars go. A reader sees the number and one line naming the basis
+    // instead of five zeros that read as an invented score.
+    show({ job: { ...job, matchScore: 95, scoreRevision: "v.p.abc", matchBreakdown: { role: 0, location: 0, level: 0, jobType: 0, recency: 0, resume: null, preferredSkills: null } } });
+    expect(screen.getByTestId("desktop-match-score").textContent).toContain("95");
+    expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
+    expect(screen.getByTestId("desktop-score-basis").textContent).toContain("resume and skills");
+  });
+
+  it("a resume read that never resolves settles on the unavailable sentence instead of checking forever", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      show({ job: { ...job, matchScore: null }, candidate: null, resumeState: "loading" as ResumeState });
+      expect(screen.getByTestId("desktop-match-state").textContent).toContain("Checking your resume");
+      act(() => { vi.advanceTimersByTime(3000); });
+      expect(screen.getByTestId("desktop-match-state").getAttribute("data-state")).toBe("unavailable");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("the tiles account for the whole ring: a measured resume part gets its own tile", () => {
     // Owner report, 13 Dec: ring 95 over five tiles that summed to 80.45. The resume boost (0-15) and preferred skills

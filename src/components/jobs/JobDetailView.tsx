@@ -1,4 +1,6 @@
 "use client";
+// How long the score area waits on a resume read before it settles on the unavailable sentence.
+const SCORE_LOADING_SETTLE_MS = 2500;
 import { applyDestinationLabel, feedSourceAttribution, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
 
 /** Owner (3 Dec): the unverified label is never shown; the caution text stays either way. */
@@ -295,7 +297,16 @@ export default function JobDetailView({
   const canSeeSalary = isUnlocked && job.comp_masked !== true;
   // Location is visible to every signed-in user (Free or Pro); only guests see the lock.
   // Salary is visible to every signed-in user (Free or Pro); only guests see the mask. (owner, 24 Nov)
-  const resumeState: ResumeState = resumeStateProp ?? (candidate?.confirmedAt ? "confirmed" : candidate ? "unconfirmed" : "none");
+  const resumeStateRaw: ResumeState = resumeStateProp ?? (candidate?.confirmedAt ? "confirmed" : candidate ? "unconfirmed" : "none");
+  // Owner, 13 Dec: no element in the score area may wait forever. A resume read that does not resolve inside this window
+  // settles on the unavailable sentence, which is a true, final answer; a permanent "checking" reads as broken.
+  const [loadingSettled, setLoadingSettled] = useState(false);
+  useEffect(() => {
+    if (resumeStateRaw !== "loading") { setLoadingSettled(false); return; }
+    const timer = setTimeout(() => setLoadingSettled(true), SCORE_LOADING_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [resumeStateRaw]);
+  const resumeState: ResumeState = resumeStateRaw;
   // Two different questions that used to be one. `resumeFeedsScore` is "a resume is ranking this score", which the
   // onboarding store answers with no candidate row at all. `hasConfirmedResume` is "we hold the rich fields the
   // browser breakdown needs", which only a confirmed candidate profile gives.
@@ -389,7 +400,8 @@ export default function JobDetailView({
     !isUnlocked && matchScore !== null ? "ready"
     // Owner 9 Dec: a viewer with no confirmed resume still sees the real (server, preference-based) percentage; the upload prompt is a secondary nudge below it.
     : matchScore !== null && !hasConfirmedResume ? "ready"
-    : resumeState === "loading" ? "loading"
+    // A read that has overstayed the window settles on the unavailable sentence rather than checking forever.
+    : resumeState === "loading" ? (loadingSettled ? "unavailable" : "loading")
     : resumeState === "unconfirmed" ? "unconfirmed"
     : !hasConfirmedResume ? "none"
     : diagnostics && matchScore !== null ? "ready"
@@ -1092,7 +1104,15 @@ export default function JobDetailView({
                   <div data-testid="desktop-pref-subscores" className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} />)}
                   </div>
-                  ) : null
+                  ) : (
+                    // Owner, 13 Dec: the number stays, the contradiction goes. Five empty bars under a total read as an
+                    // invented number, so instead of the bars the panel says what the score is actually based on.
+                    <p data-testid="desktop-score-basis" className="rounded-[14px] bg-white px-3.5 py-3 text-[12px] text-[#475569] leading-snug">
+                      {(matchScore ?? 0) > 0
+                        ? "None of your preference parts matched this job, so this score comes from your resume and skills."
+                        : "Nothing in your preferences, resume or skills matched this job."}
+                    </p>
+                  )
                 ) : (
                   <div className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     <SubScoreBar label="Experience Level" value={expSubScore} isUnlocked={isUnlocked} />
