@@ -39,6 +39,9 @@ describe("All Filters drawer (desktop, four sections)", () => {
     fireEvent.change(screen.getByLabelText("City or specific area"), { target: { value: "Pune" } });
     fireEvent.change(screen.getByLabelText("Company"), { target: { value: "Stripe" } });
     fireEvent.click(screen.getByRole("button", { name: "Employer" }));
+    // The retired chip must not come back: with ats and direct both resolving to Employer, a second button for the
+    // same set is a control that lies about having a choice.
+    expect(screen.queryByRole("button", { name: "Direct Portals" })).toBeNull();
     expect(onApply).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("Confirm"));
     const a = applied(onApply);
