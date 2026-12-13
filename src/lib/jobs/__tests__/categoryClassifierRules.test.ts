@@ -92,6 +92,21 @@ describe("rows that come out wrong today, pinned so a fix is visible", () => {
     expect(cat("Front Desk Security")).not.toBe("devops");
   });
 
+  it("a product manager whose product is security is still a product manager", () => {
+    expect(cat("Product Manager, SIEM")).toBe("product");
+    expect(cat("Staff Product Manager, Threat Detection")).toBe("product");
+  });
+
+  it("SOC as a security operations centre is devops, SOC as System-on-Chip is not", () => {
+    expect(cat("SOC Analyst")).toBe("devops");
+    expect(cat("SOC Top Level Physical Design Engineer")).not.toBe("devops");
+  });
+
+  it("a platform build role is not 'other' just because 'platform' was its only infrastructure word", () => {
+    expect(cat("Founding Platform Eng Lead")).not.toBe("other");
+    expect(cat("Power Platforms Development Lead")).not.toBe("other");
+  });
+
   it("but cyber security still is infrastructure", () => {
     expect(cat("Security Engineer")).toBe("devops");
     expect(cat("Information Security Analyst")).toBe("devops");
