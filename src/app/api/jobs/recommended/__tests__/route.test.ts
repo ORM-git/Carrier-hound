@@ -679,6 +679,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         // satisfy the assertions below while the fallback was broken, so the absence of a third read is part of the
         // guard too.
         const [fallback, continuation, ...extraJobsReads] = state.reads.filter((r) => r.table.startsWith("jobs"));
+        // The invariant the read count was standing in for: the FIRST read to reach the table is the fallback's own
+        // query, carrying the saved role, the saved country and the relevance term. That survives any change in how
+        // many stages fit inside the budget, which a count of reads does not.
+        expect(state.reads[0], "the first read to reach the table must be the fallback's").toBe(fallback);
         expect(fallback, "the degraded fallback must issue its own jobs read").toBeTruthy();
         expect(continuation, "a short fallback page must be filled by a continuation read").toBeTruthy();
         expect(extraJobsReads, "no third jobs read: the fallback and its continuation are the whole degraded path").toEqual([]);
