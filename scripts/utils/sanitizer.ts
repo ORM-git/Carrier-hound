@@ -1334,8 +1334,26 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   ) {
     return 'devops';
   }
+  // 13 Dec: a title that names an engineering discipline AND says design is an engineering role, not a visual one.
+  // "Structural Design Engineer" (nine rows, plus "Civil Structural Design Engineer - Nuclear") was landing in
+  // `design` while "Site Civil Engineer - Steel Structures" landed in `engineering` - the same discipline, decided by
+  // whether the word "design" appears. Measured on jobs_public: 3,606 active rows in `design` carry an
+  // engineering-design title, 1,404 civil/structural/mechanical and 787 hardware/electrical. The hardware rows stay in
+  // engineering rather than opening `electrical-engineering`, which exists in the taxonomy but holds zero active rows:
+  // 787 rows is 5.9% of one category, not worth a new destination.
+  const engineeringDesignTitle =
+    /\b(?:civil|structural|mechanical|electrical|electronic|hardware|pcb|vlsi|asic|fpga|analog|analogue|semiconductor|embedded|circuit|silicon|chassis|hvac|piping|thermal|geotechnical|facade|tooling|jig|fixture)\b/i.test(
+      titleOnly
+    );
   if (
-    combined.includes('design') ||
+    engineeringDesignTitle &&
+    /\bdesign/i.test(titleOnly)
+  ) {
+    return 'engineering';
+  }
+  if (
+    !engineeringDesignTitle &&
+    (combined.includes('design') ||
     /\b(ui|ux)\b/i.test(combined) ||
     combined.includes('product design') ||
     combined.includes('graphic design') ||
@@ -1344,6 +1362,7 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     // Title-tech guard: 'Photographer Software Engineer' is engineering.
     (!hasTechnicalWord &&
       /\b(photographers?|videographers?|photo editors?|video editors?|cinematographers?|photojournalists?)\b/i.test(combined))
+    )
   ) {
     return 'design';
   }
@@ -1381,6 +1400,19 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('public relations')
   ) {
     return 'marketing';
+  }
+  // 13 Dec: "data center" is a building, not a discipline. Measured on jobs_public before this rule: 1,132 active
+  // rows in `data` are data-center technicians and facilities roles, and the phrase hits 1,769 rows across ten
+  // categories (292 engineering, 105 devops, 79 design, 77 program-management, 44 ai, 38 product).
+  // Deliberately one phrase and not a place-word list: warehouse->logistics (2,079 rows), store->retail (2,828),
+  // hotel/kitchen->hospitality (1,478) and site->engineering (824) all land correctly today, and a blacklist would
+  // eat "site reliability" (503 devops rows) and "data warehouse" (53) along with the contamination. 'data' is the
+  // only word in this taxonomy that names both a discipline and a building.
+  // It sits here, immediately before the data branch, rather than at the top of the function on purpose: a title that
+  // names a stronger discipline first keeps it. "Construction Project Safety Advisor - Data Center" is construction
+  // work at a data center, and the corpus fixture pins that it must not become a data role.
+  if (/\bdata cent(?:er|re)\b/i.test(titleOnly) && !/construction/i.test(titleOnly)) {
+    return 'operations';
   }
   if (
     combined.includes('data ') ||
