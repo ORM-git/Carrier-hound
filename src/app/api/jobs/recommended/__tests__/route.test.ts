@@ -578,20 +578,33 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 15000);
 
-    it("the degraded fallback keeps the saved-role exception: a slow request is still the user's feed", async () => {
+    it("the degraded fallback asks the user's question: the saved role, the saved country and the relevance term all survive a timeout", async () => {
       // Live, 13 Dec: level=entry with a saved "Senior Software Developer" answered `degraded: "pool-timeout"` with
       // zero senior titles on every page. The strict pool timed out, and the fallback rebuilt the pool from
       // `{} as OnboardingAnswers` - so the saved-role exceptions, the saved countries and the relevance pre-filter
       // all vanished, and the degraded feed was the exact pre-exception query. A fallback may drop what costs time;
       // it may not drop what carries meaning.
+      //
+      // This asserts the QUERY the fallback issues, not the rows it returns. The mock evaluates a nested `and(...)`
+      // carrying a quoted `not.imatch` as false for every row, so a row assertion here is green whether or not the
+      // filter is present (QA, 13 Dec: this test passed with main's route file swapped in, with the exception terms
+      // emptied and with the relevance clause nulled). The clause is the only thing the mock can answer honestly.
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const { createClient } = await import("@supabase/supabase-js");
       const db: any = (createClient as any)();
-      let jobsQueries = 0;
-      const hangFirst = (b: any): any =>
+      // Two reads make up the strict pool for this request - the level arm and the saved-role exception arm - and
+      // both hang, so neither ever reaches the database. The only jobs read that can settle is the one the fallback
+      // issues after the budget expires, which is what makes state.reads[0] the fallback by construction rather
+      // than a guess at which of several concurrent reads happened to arrive last.
+      const STRICT_READS = 2;
+      let jobsReads = 0;
+      // Postgrest chaining returns a NEW builder per call, so the proxy must wrap recursively or the
+      // hang is lost after the first .select()/.or().
+      const hang = (b: any): any =>
         new Proxy(b, {
           get(t, p) {
             if (p === "then") {
+              // A thenable that resolves 60s late: the budget race must win long before this fires.
               return (onF: any, onR: any) =>
                 new Promise((res2, rej2) =>
                   setTimeout(() => {
@@ -607,7 +620,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
             if (typeof v !== "function") return v;
             return (...args: any[]) => {
               const r = v.apply(t, args);
-              return r && typeof r.then === "function" ? hangFirst(r) : r;
+              return r && typeof r.then === "function" ? hang(r) : r;
             };
           },
         });
@@ -615,34 +628,39 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         ...db,
         from: (table: string) => {
           const builder = db.from(table);
-          if ((table === "jobs" || table === "jobs_public") && jobsQueries++ === 0) return hangFirst(builder);
+          if ((table === "jobs" || table === "jobs_public") && jobsReads++ < STRICT_READS) return hang(builder);
           return builder;
         },
       };
-      const savedId = "11111111-1111-4111-8111-111111111111";
       state.reads.length = 0;
       try {
         const res = await recommendedRoute(
           req(
-            "http://localhost/api/jobs/recommended?level=entry&roles=Senior%20Frontend%20Developer",
+            "http://localhost/api/jobs/recommended?level=entry&roles=Senior%20Software%20Developer&locations=United%20States",
             "tok-user-no-answers"
           )
         );
         expect(res.status).toBe(200);
         expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        // The strict pool's reads hung and never ran, so the first jobs read that reached the table is the
+        // fallback's. (A page-filling continuation read follows it, and it legitimately skips the relevance term.)
+        expect(jobsReads).toBeGreaterThan(STRICT_READS);
+        const fallback = state.reads[0];
+        const clauses = fallback?.clauses ?? [];
+        expect(clauses.length).toBeGreaterThan(0);
+        const issued = clauses.join(" | ");
+        // The saved role the Level facet excludes rides on the level clause, where the exception is appended.
+        const levelClause = clauses.find((c) => c.includes("job_type.neq.internship"));
+        expect(levelClause).toBeTruthy();
+        expect(levelClause).toContain("title.ilike.%senior software developer%");
+        // The saved country, as the eligible superset the strict pool narrows to.
+        expect(issued).toContain("country_code.eq.US");
+        // The relevance pre-filter. "title.ilike.%software%" is a term only the relevance clause produces - the
+        // exception term is the longer "title.ilike.%senior software developer%" - so this cannot pass on the
+        // exception's coat-tails.
+        expect(issued).toContain("title.ilike.%software%");
         const body = await res.json();
         expect(body.degraded).toBe("pool-timeout");
-        // The row assertion below is NOT a guard: QA showed it passes with the fallback reverted, because the mock
-        // answers from a fixture that satisfies whatever filter survives. Asserting the clause the fallback issued
-        // is the right shape, and state.reads now records every jobs read with its `or=` clauses for it - but the
-        // three reads (level arm, exception arm, fallback) are issued concurrently, so "the last level read" is not
-        // reliably the fallback. Nailing that down is the next step; until then this test proves the path runs, not
-        // that the intent survives it.
-        // And the row still comes back, scored: the clause is why.
-        const row = body.jobs.find((j: any) => j.id === savedId);
-        expect(row).toBeTruthy();
-        expect(typeof row.matchScore).toBe("number");
-        expect(row.matchScore).toBeGreaterThan(0);
       } finally {
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
         delete (globalThis as any).__mockSupabaseClient;
