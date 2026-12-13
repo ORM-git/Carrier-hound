@@ -50,7 +50,7 @@ export default function AdminLayout({
           const mfa = body?.mfa;
           setMfaNotice(
             mfa && mfa.enforced === false && mfa.reason !== "flag_off"
-              ? `Second factor is switched on but NOT ENFORCED: ${mfa.reason === "not_enough_codes" ? `${mfa.codesConfigured} of ${mfa.minRecoveryCodes} recovery codes configured` : "the configured recovery codes have expired"}. Admin requests are being admitted without a second factor.`
+              ? `Second factor is switched on but NOT ENFORCED: ${mfa.reason === "not_enough_codes" ? `${mfa.recoveryCodesConfigured} of ${mfa.minRecoveryCodes} recovery codes configured` : "the configured recovery codes have expired"}. Admin requests are being admitted without a second factor.`
               : ""
           );
           setIsAuthorized(true);

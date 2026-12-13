@@ -22,9 +22,20 @@ What exists in code (`src/lib/admin/mfa.ts`, called from `verifyAdminSession`):
   recovery codes are configured. With fewer, or with an expired or unset expiry, the factor is **not
   enforced** and the state is announced: an `error`-level log line with the reason and the fix, and the
   admin panel shows a banner read from `/api/admin/me` (`mfa.enforced`, `mfa.reason`,
-  `mfa.codesConfigured`). The direction is deliberate - enforcing with an unusable recovery path is one
+  `mfa.recoveryCodesConfigured`). The direction is deliberate - enforcing with an unusable recovery path is one
   lost phone away from a lockout whose only exit is editing Cloudflare Pages environment variables, and a
   security flag that quietly does nothing because it was misconfigured is worse than one that is off.
+
+  **Setting the flag is not the same as being protected.** With the flag on and an under-provisioned or
+  expired recovery path, `secondFactorSatisfied` returns `ok: true, reason: "not_enforced:<why>"` and admin
+  requests are admitted with no second factor. That is the deliberate trade against locking the only admin
+  out, and it is loud in three places (error log, `/api/admin/me`, panel banner) - but read this sentence
+  before assuming the flag on means the factor is on.
+
+  **`recoveryCodesConfigured` counts configured-and-unexpired hashes, not redeemable ones.** A code is spent
+  through the shared-store claim and the env var cannot shrink at runtime, so a deployment that has burned
+  two of its three codes still reports three. Counting what is actually left needs one claim check per hash
+  on every admin request, which is a separate design decision and is tracked as a follow-up.
 
 ## What the code does today (repo evidence)
 

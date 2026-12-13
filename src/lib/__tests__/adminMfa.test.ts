@@ -33,8 +33,9 @@ const PAST = new Date(Date.now() - 86_400_000).toISOString();
 
 let hashes: string[] = [];
 
-// The factor only enforces when the recovery path is provisioned (MIN_RECOVERY_CODES unused codes), so the
-// fixtures carry a full set. The under-provisioned case has its own tests below.
+// The factor only enforces when the recovery path is provisioned: MIN_RECOVERY_CODES configured and unexpired
+// code hashes. Usage is not counted anywhere here - the fixtures carry a full set of hashes, not a set of
+// unused ones. The under-provisioned case has its own tests below.
 const OTHER_CODES = ["MNOP-QRST-UVWX", "YZAB-CDEF-GHIJ"];
 
 beforeEach(async () => {
@@ -114,12 +115,12 @@ describe("admin second factor", () => {
     // Off is the deliberate state and the only silent one.
     expect(secondFactorReadiness({})).toMatchObject({ enforced: false, reason: "flag_off" });
     // On with a full set: enforced.
-    expect(secondFactorReadiness(env())).toMatchObject({ enforced: true, reason: "enforced", codesConfigured: MIN_RECOVERY_CODES });
+    expect(secondFactorReadiness(env())).toMatchObject({ enforced: true, reason: "enforced", recoveryCodesConfigured: MIN_RECOVERY_CODES });
     // On with too few codes: NOT enforced, and it says why rather than quietly doing nothing.
     expect(secondFactorReadiness(env({ ADMIN_MFA_RECOVERY_CODE_HASHES: hashes[0] }))).toMatchObject({
       enforced: false,
       reason: "not_enough_codes",
-      codesConfigured: 1,
+      recoveryCodesConfigured: 1,
     });
     // On with a full set that has expired: NOT enforced either.
     expect(secondFactorReadiness(env({ ADMIN_MFA_RECOVERY_EXPIRES_AT: PAST }))).toMatchObject({

@@ -28,7 +28,7 @@ export async function GET(req: Request) {
     {
       isAdmin: true,
       email: auth.user?.email ?? null,
-      mfa: { enforced: mfa.enforced, reason: mfa.reason, codesConfigured: mfa.codesConfigured, minRecoveryCodes: 3 },
+      mfa: { enforced: mfa.enforced, reason: mfa.reason, recoveryCodesConfigured: mfa.recoveryCodesConfigured, minRecoveryCodes: 3 },
     },
     { headers: NO_STORE }
   );

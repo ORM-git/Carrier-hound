@@ -90,7 +90,14 @@ export type SecondFactorReadiness = {
   /** True only when the flag is on AND the recovery path is provisioned. */
   enforced: boolean;
   reason: "flag_off" | "enforced" | "not_enough_codes" | "codes_expired";
-  codesConfigured: number;
+  /**
+   * How many recovery-code hashes are CONFIGURED AND NOT EXPIRED. It does not count how many are still
+   * redeemable: a code is spent through the shared-store claim, and an environment variable cannot shrink at
+   * runtime, so a deployment that has burned two of its three codes still reports 3 here. Usage is not
+   * measured on this path - one claim check per hash on every admin request is a design change with its own
+   * cost - so treat this as "the recovery path is provisioned", never as "codes remain".
+   */
+  recoveryCodesConfigured: number;
   expiresAt: string | null;
 };
 
@@ -98,12 +105,12 @@ const announced = new Set<string>();
 
 /** Announced once per reason per process: a security flag that quietly does nothing is the defect. */
 function announceNotEnforced(r: SecondFactorReadiness): void {
-  const key = `${r.reason}:${r.codesConfigured}:${r.expiresAt}`;
+  const key = `${r.reason}:${r.recoveryCodesConfigured}:${r.expiresAt}`;
   if (announced.has(key)) return;
   announced.add(key);
   log.error("admin second factor is switched on but NOT ENFORCED", {
     reason: r.reason,
-    codesConfigured: r.codesConfigured,
+    recoveryCodesConfigured: r.recoveryCodesConfigured,
     minRecoveryCodes: MIN_RECOVERY_CODES,
     expiresAt: r.expiresAt,
     effect: "admin requests are being admitted without a second factor",
@@ -119,10 +126,10 @@ function announceNotEnforced(r: SecondFactorReadiness): void {
  */
 export function secondFactorReadiness(env: Env = process.env, now: number = Date.now()): SecondFactorReadiness {
   const expiresAtRaw = (env[RECOVERY_EXPIRES_ENV] || "").trim() || null;
-  const codesConfigured = configuredRecoveryHashes(env).length;
-  const base = { codesConfigured, expiresAt: expiresAtRaw };
+  const recoveryCodesConfigured = configuredRecoveryHashes(env).length;
+  const base = { recoveryCodesConfigured, expiresAt: expiresAtRaw };
   if (!requiresSecondFactor(env)) return { enforced: false, reason: "flag_off", ...base };
-  if (codesConfigured < MIN_RECOVERY_CODES) {
+  if (recoveryCodesConfigured < MIN_RECOVERY_CODES) {
     const r: SecondFactorReadiness = { enforced: false, reason: "not_enough_codes", ...base };
     announceNotEnforced(r);
     return r;
