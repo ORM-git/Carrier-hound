@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { rowSkillsForIngest } from "../rowSkills";
+import { extractJobSkills } from "../../jobs/skillExtraction";
 
 /**
  * The live write path writes only what the title supports (13 Dec 2026).
@@ -35,5 +36,14 @@ describe("rowSkillsForIngest", () => {
 
   it("writes an empty array rather than a guess when nothing supports a skill", () => {
     expect(rowSkillsForIngest({ title: "Venue Manager", description: "Convene Rathbone opens in Spring 2027 in the West End." })).toEqual([]);
+  });
+
+  it("reports the body it did not read, so the coverage trade is a number", () => {
+    const text = "We process every payment through our own payroll partner and we are a caring company.";
+    const withBody = extractJobSkills({ title: "Behavior Technician", description: text });
+    const titleOnly = extractJobSkills({ title: "Behavior Technician", description: text }, { titleOnly: true });
+    expect(withBody.skippedDescriptionChars).toBe(0);
+    expect(titleOnly.skippedDescriptionChars).toBe(text.length);
+    expect(titleOnly.descriptionChars).toBe(text.length); // available, not read
   });
 });

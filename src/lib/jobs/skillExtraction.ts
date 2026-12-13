@@ -79,6 +79,8 @@ export interface SkillExtractionInput {
 }
 
 export interface SkillExtractionResult {
+  /** Characters of description the caller made available, whether or not they were read. */
+  skippedDescriptionChars?: number;
   /** Canonical taxonomy names, deduped, capped at SKILL_MATCH_LIMIT. */
   skills: string[];
   /** True when at least one skill came from the title (a title hit is stronger evidence). */
@@ -107,12 +109,21 @@ export interface SkillExtractionOptions {
   titleOnly?: boolean;
 }
 
+/** What the extractor saw and what it read. `skippedDescriptionChars` is the coverage trade, in characters. */
+export interface SkillExtractionStats {
+  descriptionChars: number;
+  skippedDescriptionChars: number;
+}
+
 export function extractJobSkills(input: SkillExtractionInput, options: SkillExtractionOptions = {}): SkillExtractionResult {
   const title = (input.title || "").trim();
   const fullDescription = (input.description || "").slice(0, DESCRIPTION_SCAN_CHARS);
   const description = options.titleOnly ? "" : fullDescription;
+  const skippedDescriptionChars = options.titleOnly ? fullDescription.length : 0;
   const haystack = `${title}\n${description}`;
-  if (!haystack.trim()) return { skills: [], fromTitle: false, contextRejected: 0, descriptionChars: description.length };
+  if (!haystack.trim()) {
+    return { skills: [], fromTitle: false, contextRejected: 0, descriptionChars: fullDescription.length, skippedDescriptionChars };
+  }
 
   const found = new Set<string>();
   let contextRejected = 0;
@@ -129,5 +140,5 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
     if (found.size >= SKILL_MATCH_LIMIT) break;
   }
 
-  return { skills: Array.from(found), fromTitle, contextRejected, descriptionChars: description.length };
+  return { skills: Array.from(found), fromTitle, contextRejected, descriptionChars: fullDescription.length, skippedDescriptionChars };
 }
