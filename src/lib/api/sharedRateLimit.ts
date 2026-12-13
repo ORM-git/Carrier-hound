@@ -302,6 +302,25 @@ export const SEARCH_RATE_LIMIT = {
   windowSeconds: 60,
 };
 
+/**
+ * The budget for the two endpoints the feed page fans out on: /api/jobs/recommended and /api/jobs/search.
+ *
+ * Why this is not SEARCH_RATE_LIMIT's 60. Measured on live, 13 Dec, from one IP: 58 of 70 rapid feed requests
+ * answered 200 and the first 429 landed at request 59, so the cap was exactly the configured 60 per minute. A
+ * reader reaches it without trying - the endless list fires one page request per scroll step, and scrolling the
+ * feed hard produced 15 page requests in 20 seconds (45/min) before the 1-3 calls a page load already makes and
+ * before the client's own single retry. At 60/min that is a reader, not a scraper, and the 429 is what turns into
+ * "the feed is slow again".
+ *
+ * 180 is 4x the measured reader rate, so a fast scroll plus retries fits with room, while a scraper is still
+ * bounded to 180 feed pages a minute per IP (about 4,500 rows). The key stays per endpoint (`search:ip:`,
+ * `recommended:ip:`), so these two do not share a bucket with each other or with the cheap suggestion routes.
+ */
+export const FEED_RATE_LIMIT = {
+  maxRequests: 180,
+  windowSeconds: 60,
+};
+
 export const TRACK_RATE_LIMIT = {
   maxRequests: 30,
   windowSeconds: 60,

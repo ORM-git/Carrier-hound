@@ -69,6 +69,24 @@ vi.mock("@supabase/supabase-js", () => {
 });
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 vi.mock("@/lib/admin/auth", () => ({ verifyUserNotBanned: async () => ({ isBlocked: false }) }));
+// The shared signed-in rows cache is stubbed at the module boundary so the composition is observable: how many times
+// the route asks it for rows, and what it would hand back if it were asked.
+const rowsCache = vi.hoisted(() => ({
+  calls: 0,
+  hit: null as any,
+  storeCalls: 0,
+  reset() { this.calls = 0; this.hit = null; this.storeCalls = 0; },
+}));
+vi.mock("@/lib/cache/sharedResponseCache", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/cache/sharedResponseCache")>();
+  return {
+    ...real,
+    signedInRowsCache: async () => {
+      rowsCache.calls++;
+      return { hit: rowsCache.hit, store: async () => { rowsCache.storeCalls++; } };
+    },
+  };
+});
 
 import { GET as searchGET } from "@/app/api/jobs/search/route";
 import { decodeCursor } from "@/lib/pagination/cursor";
@@ -314,14 +332,36 @@ describe("wire helpers", () => {
   });
 });
 
-// Composition with the shared caches (#1151/#1152 stack): a session token or a session page is never shared.
+// Composition with the shared caches (#1151/#1152 stack): a session token or a session page is never shared, and a
+// page that drops rows in memory is never served from a cache filled by a request that did not.
+//
+// This used to assert that the route file contained a particular line. That pins how the code is written, not what it
+// does, and it broke the moment the cache was skipped for a second reason (saved skill exclusions). It now drives the
+// real handler and watches the cache module: the cached rows below carry NO `skills` column, so a request that
+// consulted the cache could not apply the exclusion at all and would silently serve an excluded job.
 describe("stable session x shared caches", () => {
-  it("the route skips the signed-in rows cache for a session-served page and keeps one store call", async () => {
-    const { readFileSync } = await import("node:fs");
-    const src = readFileSync("src/app/api/jobs/search/route.ts", "utf8");
-    expect(src).toContain("const rowsCache = sessionServed !== null ?");
-    expect(src.indexOf("let sessionServed")).toBeLessThan(src.indexOf("const rowsCache = sessionServed"));
-    expect(src.indexOf("if (sessionServed !== null) {\n      // served above")).toBeLessThan(src.indexOf("} else if (rowsCache.hit) {"));
-    expect(src).toContain("if (!rowsCache.hit) await rowsCache.store(");
+  beforeEach(() => {
+    rowsCache.reset();
+    process.env.CM_EXCLUDED_SKILLS_RPC = "1";
+  });
+  afterEach(() => { delete process.env.CM_EXCLUDED_SKILLS_RPC; });
+
+  it("a page with saved skill exclusions never consults the shared rows cache, so a cached row without skills cannot ignore the exclusion", async () => {
+    // What the cache would hand back if it were asked: one row, no `skills` field, an id the reader has excluded.
+    rowsCache.hit = {
+      rows: [{ ...byN(1), id: "cached-row-without-skills" }],
+      hasNextPage: false, nextCursor: null, approximateTotalCount: 1, totalCountScope: "matched",
+    };
+    const ex = `excludedSkills=${encodeURIComponent(JSON.stringify(["java"]))}`;
+    const excluded = await call(`${NEWEST}&${ex}`);
+    expect(rowsCache.calls).toBe(0);
+    expect(excluded.status).toBe(200);
+    expect(excluded.json.jobs.map((j: any) => j.id)).not.toContain("cached-row-without-skills");
+
+    // Control: without an exclusion the same hit IS served, so the assertion above is about the exclusion path and
+    // not about a stub that was never wired in.
+    const plain = await call(NEWEST);
+    expect(rowsCache.calls).toBe(1);
+    expect(plain.json.jobs.map((j: any) => j.id)).toContain("cached-row-without-skills");
   });
 });

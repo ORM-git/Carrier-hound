@@ -2269,14 +2269,20 @@ function JobsPageInner() {
     const selectionToken = jobSelectionGateRef.current!.begin();
     setIsRetryingUnlock(true);
     try {
-      const fullJob = await getLiveJobById(jobId, isPro);
-      if (fullJob && jobSelectionGateRef.current!.isCurrent(selectionToken)) {
-        setSelectedJob((current) => keepSameJobLogoIdentity(fullJob, current));
-        if (!fullJob.proUnlockError) {
+      // The discriminated read, not the null-collapsing one: a withheld answer is a failed retry the reader has to
+      // hear about. The collapsing form returned null for it and the handler ended the spinner in silence.
+      const result = await readLiveJobById(jobId, isPro);
+      if (!jobSelectionGateRef.current!.isCurrent(selectionToken)) return;
+      if (result.status === "found") {
+        setSelectedJob((current) => keepSameJobLogoIdentity(result.job, current));
+        if (!result.job.proUnlockError) {
           toast.success("Job details unlocked!");
         } else {
           toast.error("Retry failed. Details remain locked.");
         }
+      } else {
+        // Withheld or absent: nothing unlocked. Same message the handler already used for a failed unlock.
+        toast.error("Retry failed. Details remain locked.");
       }
     } catch {
       toast.error("Retry failed. Please check connection.");
@@ -2338,13 +2344,20 @@ function JobsPageInner() {
     // Fetch full job record with description if missing, short, or has unlock error
     if (job.lean || !job.description || job.description.length < 50 || job.proUnlockError) {
       try {
-        const fullJob = await getLiveJobById(job.id, isPro);
-        if (fullJob && jobSelectionGateRef.current!.isCurrent(selectionToken)) {
+        const result = await readLiveJobById(job.id, isPro);
+        if (!jobSelectionGateRef.current!.isCurrent(selectionToken)) return;
+        if (result.status === "found") {
+          const fullJob = result.job;
           if (typeof job.matchScore === "number" && fullJob.scoreRevision && fullJob.scoreRevision === job.scoreRevision) {
             fullJob.matchScore = job.matchScore;
           }
           setSelectedJob(keepSameJobLogoIdentity({ ...fullJob, lean: false, experienceBuckets: undefined }, job));
+        } else if (result.status === "masked") {
+          // Withheld, not absent: keep the row the reader tapped and let the locked banner the detail already owns
+          // explain why the description is not here. A lean row with no explanation reads as a broken page.
+          setSelectedJob((current) => (current?.id === job.id ? { ...current, proUnlockError: current.proUnlockError ?? {} } : current));
         }
+        // missing: the row stays as the list had it; only a definitive answer may change what the reader sees.
       } catch {}
     }
   };
