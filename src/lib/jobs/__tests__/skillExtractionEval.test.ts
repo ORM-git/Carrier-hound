@@ -9,8 +9,13 @@ import evalSet from "../../../../data/skill-extraction-eval.json";
  * extractor's output and a verdict for every wrong or doubtful skill, read against the description.
  *
  * Two numbers matter and they pull against each other: precision is what the reader sees (a wrong skill makes the
- * live filter exclude a job), recall is coverage. This suite pins precision only - recall needs rows where the
- * extractor produces nothing, which is a separate measurement.
+ * live filter exclude a job), recall is coverage. The second block below (`second_sample`) carries the recall
+ * measurement and the row-level rate, because skill-level precision alone is the number that flatters: 97 percent of
+ * skills right and 9 percent of producing rows carrying only wrong skills is a corpus where those rows are hidden.
+ *
+ * Where the text comes from, because this is the mistake that is easy to repeat: 455,376 active rows carry a
+ * description in `job_descriptions`, and only 20,137 carry one in `jobs.description`. Measure against the wrong
+ * column and the corpus looks 22 times emptier than it is. Both blocks below were measured on `job_descriptions`.
  */
 const DOC = evalSet as unknown as {
   totals: { rows_with_output: number; skills: number; clearly_wrong: number; doubtful: number };
@@ -28,6 +33,16 @@ describe("skill extraction precision on the labelled set", () => {
     const wrong = DOC.rows.reduce((n, r) => n + r.wrongSkills.length, 0);
     const precision = 1 - wrong / total;
     expect(precision, `${wrong} wrong of ${total} skills`).toBeGreaterThanOrEqual(0.95);
+  });
+
+  it("keeps the row-level rate on the second sample, which is the one that hides jobs", () => {
+    const second = (evalSet as unknown as {
+      second_sample: { totals: { rows: number; rows_with_output: number; skills: number; clearly_wrong: number; rows_only_wrong: number }; rows: unknown[] };
+    }).second_sample;
+    expect(second.totals.rows).toBe(150);
+    expect(second.rows.length).toBe(second.totals.rows_only_wrong);
+    expect(1 - second.totals.clearly_wrong / second.totals.skills).toBeGreaterThanOrEqual(0.95);
+    expect(second.totals.rows_only_wrong / second.totals.rows_with_output).toBeLessThanOrEqual(0.1);
   });
 
   it("does not grow the doubtful bucket without saying so", () => {
