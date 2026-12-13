@@ -77,6 +77,8 @@ const QS = "country=IN&jobType=full-time&workModel=remote";
 describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
   beforeEach(() => {
     delete process.env.SEARCH_ID_FIRST_PAGE_ENABLED;
+    // Query-count assertions: the ladder would add its own queries to a short page, so it is off here.
+    process.env.TIER_CONTINUATION_ENABLED = "false";
     state.selects = [];
     state.inFilters = [];
     state.shuffleOnIn = false;

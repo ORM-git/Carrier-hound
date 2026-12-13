@@ -1071,6 +1071,42 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("a degraded page with rows hands back a cursor, so the list does not look finished", async () => {
+      // Measured on production: a deadline-fallback page returned 25 rows, no nextCursor and no hasNextPage, so the
+      // reader's page had nothing to continue from and the feed simply stopped - the end-of-list the owner keeps
+      // reporting, just without the sentence. Rows in hand are enough to anchor the next request.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        // One convention for the relaxed header on every path, degraded included.
+        expect(res.headers.get("x-cm-relaxed")).toBe("none");
+        const body = await res.json();
+        expect(body.jobs.length).toBe(5);
+        expect(typeof body.nextCursor).toBe("string");
+        expect(body.nextCursor.length).toBeGreaterThan(0);
+        expect(body.hasNextPage).toBe(true);
+        // Still no total: an unknown count must not become a false zero.
+        expect(body.totalCount).toBeNull();
+        restore();
+        // And the cursor has to lead somewhere: a cursor that continues into an empty page is the same lie with an
+        // extra round trip. The strict pool answers again now, so this is the continuation a reader would get.
+        const next = await recommendedRoute(
+          req(`http://localhost/api/jobs/recommended?page=1&pageSize=5&cursor=${encodeURIComponent(body.nextCursor)}`, "tok-user-no-answers")
+        );
+        const nextBody = await next.json();
+        expect(next.status).toBe(200);
+        expect((nextBody.jobs || []).length).toBeGreaterThan(0);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 25000);
+
     it("handler outlives its deadline and the cheap read hangs too: a real 503, never an empty page", async () => {
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
       const restore = await hangFirstJobsQueries(99);

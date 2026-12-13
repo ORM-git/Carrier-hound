@@ -1,9 +1,16 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from "vitest";
+import React from "react";
+import { cleanup, render, screen } from "@testing-library/react";
+import JobCardContent from "../JobCardContent";
+import { fixtureJob } from "../../../app/jobs/__tests__/jobsHarness";
 import fs from "node:fs";
 import path from "node:path";
 
 const card = fs.readFileSync(path.join(__dirname, "..", "JobCardContent.tsx"), "utf8");
 const page = fs.readFileSync(path.join(__dirname, "..", "..", "..", "app", "jobs", "page.tsx"), "utf8");
+
+afterEach(() => { cleanup(); });
 
 describe("an unknown entitlement says so instead of offering to earn a score (owner, 12 Dec)", () => {
   it("the card has an explicit unavailable state on both surfaces", () => {
@@ -13,12 +20,45 @@ describe("an unknown entitlement says so instead of offering to earn a score (ow
     expect(card).toContain("No score");
   });
 
-  it("the unavailable state is checked before the add-a-resume CTA, so a Pro reader is not asked for a resume", () => {
-    const desktop = card.indexOf(") : scoreUnavailable ? (");
-    const mobile = card.indexOf(") : scoreUnavailable ? (", desktop + 1);
-    expect(desktop).toBeGreaterThan(0);
-    expect(mobile).toBeGreaterThan(desktop);
-    expect(card.indexOf("+Score")).toBeGreaterThan(mobile);
+  // Behaviour, not source text: this used to grep for the literal branch string, so any edit to the ternary failed it
+  // whether or not the behaviour held. Rendering the card proves which branch wins.
+  const renderCard = (props: Record<string, unknown>) =>
+    render(
+      <JobCardContent
+        job={fixtureJob(1)}
+        index={0}
+        isPro
+        isSaved={false}
+        matchScore={null}
+        cardZeroSkills={false}
+        isRecent={false}
+        postedRelative={null}
+        companyPills={[]}
+        getTagColorClass={() => ""}
+        formatRelativeTime={() => "2 days ago"}
+        handleHideJob={() => {}}
+        handleToggleApplied={() => {}}
+        handleSaveJob={() => {}}
+        handleSelectJob={() => {}}
+        handleLockedAction={() => {}}
+        {...props}
+      />
+    );
+
+  it("an unknown entitlement shows the unavailable state, never the add-a-resume CTA", () => {
+    const { unmount } = renderCard({ scoreUnavailable: true });
+    expect(screen.getByTestId("card-score-unavailable")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Scored on your preferences");
+    expect(document.body.textContent).not.toContain("+Score");
+    unmount();
+  });
+
+  it("a suppressed score shows neither the unavailable tile nor the CTA", () => {
+    const { unmount } = renderCard({ scoreSuppressed: true });
+    expect(screen.queryByTestId("card-score-unavailable")).toBeNull();
+    expect(document.body.textContent).not.toContain("Scored on your preferences");
+    expect(document.body.textContent).not.toContain("+Score");
+    unmount();
   });
 
   it("it is one line, not a spinner", () => {
