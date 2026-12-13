@@ -45,6 +45,12 @@ const valueOf = (name: string): string | null => {
 };
 
 const LIST_MODE = new Set(['workable', 'breezy']);
+/**
+ * Sources whose posting date only exists on the detail endpoint, so the same pass that reads the body can also
+ * fill it. Rippling's v2 list has no date field at all, which leaves every row sorting to the tail of a
+ * `posted_at DESC NULLS LAST` feed. Fill-only: a row that already has a date is never touched.
+ */
+const POSTED_AT_FILL = new Set(['rippling']);
 const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity', 'careerplug', 'rippling', 'successfactors']);
 const ALL_SOURCES = [...LIST_MODE, ...DETAIL_MODE];
 
@@ -111,6 +117,8 @@ interface StoredRow {
   /** Whether a job_descriptions row exists at all (its text may still be empty). */
   hasDescriptionRow: boolean;
   title: string;
+  /** The row's current posting date, so a fill can be counted and guarded before it is written. */
+  posted_at: string | null;
 }
 
 /**
@@ -130,7 +138,7 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
   while (true) {
     const { data, error } = await supabase
       .from('jobs')
-      .select('id, source_job_id, title')
+      .select('id, source_job_id, title, posted_at')
       .eq('source_id', sourceId)
       .eq('is_active', true)
       // Ordered by id: PostgREST has no stable order without one, and an unordered range over a board
@@ -138,7 +146,7 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
       .order('id', { ascending: true })
       .range(from, from + pageSize - 1);
     if (error) throw new Error(`jobs read failed for ${sourceId}: ${error.message}`);
-    const rows = (data || []) as Array<{ id: string; source_job_id: string | null; title: string }>;
+    const rows = (data || []) as Array<{ id: string; source_job_id: string | null; title: string; posted_at: string | null }>;
     for (const r of rows) if (r.source_job_id) out.set(r.source_job_id, { ...r, description: null, hasDescriptionRow: false });
     if (rows.length < pageSize) break;
     from += pageSize;
@@ -155,6 +163,25 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
     }
   }
   return out;
+}
+
+/**
+ * Fill a posting date the source only publishes on its detail endpoint. Guarded twice: the caller only offers
+ * rows whose stored date is null, and the update itself carries `posted_at IS NULL`, so a row that already has a
+ * date keeps it even if the source disagrees - the existing value is the one readers have been seeing.
+ */
+async function writePostedAt(supabase: SupabaseClient, fills: Array<{ id: string; posted_at: string }>): Promise<number> {
+  let written = 0;
+  for (const f of fills) {
+    if (isDryRun) {
+      written++;
+      continue;
+    }
+    const { error } = await supabase.from('jobs').update({ posted_at: f.posted_at }).eq('id', f.id).is('posted_at', null);
+    if (error) console.error(`   posted_at fill failed for ${f.id}: ${error.message}`);
+    else written++;
+  }
+  return written;
 }
 
 async function writeDescriptions(
@@ -205,11 +232,34 @@ async function writeDescriptions(
 async function main() {
   const supabase = client();
   const emptyRuns: string[] = [];
-  const summary: Record<string, { boards: number; fetched: number; candidates: number; attempted: number; written: number; still_missing: number }> = {};
+  const summary: Record<
+    string,
+    {
+      boards: number;
+      fetched: number;
+      candidates: number;
+      attempted: number;
+      written: number;
+      still_missing: number;
+      posted_at_fillable: number;
+      posted_at_differs: number;
+      posted_at_written: number;
+    }
+  > = {};
 
   for (const type of sourcesToRun) {
     const boards = loadSources(type);
-    const stats = (summary[type] = { boards: 0, fetched: 0, candidates: 0, attempted: 0, written: 0, still_missing: 0 });
+    const stats = (summary[type] = {
+      boards: 0,
+      fetched: 0,
+      candidates: 0,
+      attempted: 0,
+      written: 0,
+      still_missing: 0,
+      posted_at_fillable: 0,
+      posted_at_differs: 0,
+      posted_at_written: 0,
+    });
     console.log(`\n=== ${type}: ${boards.length} boards${LIST_MODE.has(type) ? ' (list mode: 1 request per board)' : ' (detail mode: 1 request per posting)'}`);
 
     for (const source of boards) {
@@ -274,10 +324,37 @@ async function main() {
       }
       stats.attempted += updates.length;
       stats.still_missing += missing - updates.length;
+
+      // A source whose posting date only exists on the detail endpoint gets it in the same pass, from the
+      // same response: no extra request. Fill-only - a row that already has a date is counted, never changed.
+      const postedFills: Array<{ id: string; posted_at: string }> = [];
+      if (POSTED_AT_FILL.has(type)) {
+        for (const job of jobs) {
+          const row = stored.get(job.source_job_id);
+          if (!row || !job.posted_at) continue;
+          const incoming = String(job.posted_at);
+          if (!row.posted_at) {
+            postedFills.push({ id: row.id, posted_at: incoming });
+            continue;
+          }
+          const had = new Date(row.posted_at).getTime();
+          const next = new Date(incoming).getTime();
+          if (Number.isFinite(had) && Number.isFinite(next) && had !== next) stats.posted_at_differs++;
+        }
+        stats.posted_at_fillable += postedFills.length;
+      }
+
       if (updates.length) {
         const written = await writeDescriptions(supabase, updates);
         stats.written += written;
         console.log(`   ${source.id}: ${updates.length} bodies ${isDryRun ? 'would be' : ''} written (${missing} missing before)`);
+      }
+      if (postedFills.length) {
+        stats.posted_at_written += await writePostedAt(supabase, postedFills);
+        console.log(
+          `   ${source.id}: ${postedFills.length} posting dates ${isDryRun ? 'would be' : ''} filled ` +
+            `(${stats.posted_at_differs} rows with a different stored date left alone)`
+        );
       }
       if (blocked) break;
     }
@@ -285,7 +362,11 @@ async function main() {
     console.log(
       `--- ${type}: ${stats.boards} boards visited, ${stats.fetched} postings fetched, ` +
         `${stats.candidates} rows with no body found, ${stats.attempted} had a body to write, ` +
-        `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still missing`
+        `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still missing` +
+        (POSTED_AT_FILL.has(type)
+          ? `, ${stats.posted_at_fillable} rows had no posting date, ${stats.posted_at_written} ` +
+            `${isDryRun ? 'would be filled' : 'filled'}, ${stats.posted_at_differs} differ and were left alone`
+          : '')
     );
     if (stats.candidates > 0 && stats.written === 0) {
       emptyRuns.push(`${type} (${stats.candidates} rows needed a body, 0 written)`);
