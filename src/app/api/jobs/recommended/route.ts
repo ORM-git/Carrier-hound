@@ -38,7 +38,6 @@ import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
-import { withRecommendedGuestCache } from "@/lib/cache/recommendedGuestSharedCache";
 import { createGuestRankedListStore, guestRankedListKey } from "@/lib/jobs/guestRankedListCache";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
@@ -1866,8 +1865,7 @@ export async function GET(req: Request) {
       if (ctx?.env) cfEnv = ctx.env as Record<string, any>;
       if (ctx?.ctx?.waitUntil) waitUntil = ctx.ctx.waitUntil.bind(ctx.ctx);
     } catch {}
-    return withRecommendedGuestCache(req, (n) => getRuntimeEnv(n, cfEnv), () =>
-      measureRouteBudget("/api/jobs/recommended", () => {
+    return measureRouteBudget("/api/jobs/recommended", () => {
         // One deadline for the whole handler, not one timeout per await: the auth, entitlement, preferences and
         // rate-limit reads above the pool watchdog can each wait forever, and a request that never settles leaves
         // the feed on skeletons. On expiry the answer is a cheap page of real jobs, never an empty list.
@@ -1882,6 +1880,6 @@ export async function GET(req: Request) {
         ).then((outcome) => outcome.kind === "handler"
           ? outcome.res
           : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv));
-      }), { waitUntil });
+    });
   });
 }

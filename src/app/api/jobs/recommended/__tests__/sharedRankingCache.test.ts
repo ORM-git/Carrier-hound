@@ -107,7 +107,10 @@ afterAll(() => { for (const f of FLAGS) delete process.env[f]; });
 
 // Fixed requests whose flag-off bodies are pinned by the golden file.
 const GOLDEN_CASES: Array<[string, string, string | null]> = [
-  ["free page 1", "pageSize=3", "tok-free"], ["free page 2", "pageSize=3&page=2", "tok-free"], ["guest", "pageSize=10", null],
+  // The guest row is gone from this comparison: /jobs requires a session now (owner, 13 Dec 15:04), so a guest is
+  // refused before any body is built. The refusal is asserted in its own case below; the golden file still holds main's
+  // old guest body, so the comparison filters it out rather than re-baselining it.
+  ["free page 1", "pageSize=3", "tok-free"], ["free page 2", "pageSize=3&page=2", "tok-free"],
   ["free filtered", "pageSize=10&country_code=IN&datePosted=7d", "tok-free"], ["free remote only", "pageSize=10&remoteOnly=true", "tok-free"],
 ];
 
@@ -128,9 +131,19 @@ describe("golden: flag-off output equals current main", () => {
         ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "hasNextPage" && k !== "nextCursor").map(([k, x]) => [k, withoutPaging(x)]))
         : v;
     const g = JSON.parse(readFileSync(join(__dirname, "fixtures", "recommended-flag-off.golden.json"), "utf8"));
+    for (const k of Object.keys(g)) if (!(k in out)) delete g[k];
     expect(JSON.stringify(withoutPaging(out), null, 1)).toBe(JSON.stringify(withoutPaging(g), null, 1));
     for (const [name] of GOLDEN_CASES) expect(typeof (out[name] as any).hasNextPage, name).toBe("boolean");
     expect(state.redisCalls).toEqual([]);
+  });
+});
+
+describe("a guest is refused, never served", () => {
+  it("no session means no rows and a named 401", async () => {
+    const res = await call("pageSize=10", null);
+    expect(res.status).toBe(401);
+    expect((res.body as any).code).toBe("AUTH_REQUIRED");
+    expect((res.body as any).jobs).toEqual([]);
   });
 });
 

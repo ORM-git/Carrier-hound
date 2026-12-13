@@ -31,8 +31,6 @@ import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRat
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
-import { SEARCH_EDGE_CACHE_FLAG, applyGuestEdgeCache, searchEdgeCacheEnabled } from "@/lib/cache/guestEdgeCacheHeaders";
-import { SEARCH_CACHE_BEFORE_LIMITER_FLAG, searchCacheBeforeLimiterEnabled } from "@/lib/cache/searchCacheBeforeLimiter";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
 import { FEED_SESSION_SECRET_ENV, MAX_MEMBERS, orderSurvivors, readFeedPage } from "@/lib/pagination/feedSession";
@@ -52,7 +50,7 @@ import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
-import { sharedSearchCache, signedInRowsCache } from "@/lib/cache/sharedResponseCache";
+import { signedInRowsCache } from "@/lib/cache/sharedResponseCache";
 
 import { createLogger } from "@/lib/observability/logger";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
@@ -108,21 +106,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
       if (ctx?.ctx?.waitUntil) waitUntil = ctx.ctx.waitUntil.bind(ctx.ctx);
     } catch {}
-
-    // Latency: the guest response-cache read (one Redis round trip) starts now and runs in parallel with the
-    // rate-limit check (another round trip) instead of after it. sharedSearchCache never throws (it returns PASS on error).
-    // Stale-while-revalidate is only allowed when a waitUntil exists to run the refresh; a refresh run skips the read.
-    const sharedCachePromise = sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv), { allowStale: Boolean(waitUntil), skipRead: opts.revalidate === true, waitUntil });
-
-    // SEARCH_CACHE_BEFORE_LIMITER_ENABLED (default OFF): a fresh guest cache hit is returned before the rate limit, so it costs no
-    // database call. A miss, a stale entry, a signed-in request or any cache error falls through to the limiter unchanged.
-    if (!isLegacy && !opts.revalidate && searchCacheBeforeLimiterEnabled(getRuntimeEnv(SEARCH_CACHE_BEFORE_LIMITER_FLAG, cfEnv))) {
-      const early = await sharedCachePromise;
-      if (early.hit) {
-        log.info("search_timing", { cache: "hit-before-limiter", totalMs: Date.now() - tStart });
-        return early.hit;
-      }
-    }
 
     // A revalidation run is internal (spawned by a request that already passed the limiter): it is not counted again.
     if (!isLegacy && !opts.revalidate && !loadTestBypass(req)) {
@@ -184,20 +167,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Server-side cap: 50 rows per page, whatever the client asks. A non-numeric value falls back to 25.
     const pageSize = Number.isFinite(rawPageSize) ? Math.min(MAX_API_PAGE_SIZE, Math.max(1, rawPageSize)) : 25;
 
-    // Row 73: guest-only shared response cache, after the rate limit. OFF/signed-in/any error: normal path.
-    const sharedCache = await sharedCachePromise;
     // Owner decision 5 Dec: location and salary withheld from guests and Free (flag OFF = unchanged payloads).
     const lockOn = lockLocationSalaryEnabled(getRuntimeEnv(LOCK_LOCATION_SALARY_FLAG, cfEnv));
-    if (sharedCache.hit) return sharedCache.hit;
-    if (sharedCache.stale && waitUntil) {
-      // Serve the slightly old guest page now and rebuild it in the background (same URL, no Authorization header).
-      waitUntil(
-        getHandler(new Request(req.url, { method: "GET", headers: req.headers }), { revalidate: true })
-          .then(() => undefined, () => undefined)
-      );
-      log.info("search_timing", { cache: "stale", totalMs: Date.now() - tStart });
-      return sharedCache.stale;
-    }
     const tAfterCache = Date.now();
 
     const cleanQuery = isLegacy ? sanitizeSearchQuery(rawQuery) : sanitizeSearchQuery(rawQuery).slice(0, 100);
@@ -1489,7 +1460,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       countMode: initialCountMode,
       pageSize,
     });
-    return sharedCache.store(NextResponse.json({
+    return NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
       totalCount: approximateTotalCount,
       totalCountScope,
@@ -1510,7 +1481,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // Same header the recommended route emits for a windowed page (#1573): one signal for both routes.
         ...(windowDaysApplied !== null ? { "x-cm-windowed": String(windowDaysApplied) } : {}),
       },
-    }));
+    });
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);
@@ -1543,8 +1514,5 @@ export async function GET(req: Request) {
   const res = await withRouteSpan("/api/jobs/search", req, () =>
     measureRouteBudget("/api/jobs/search", () => getHandler(req))
   );
-  // SEARCH_EDGE_CACHE_ENABLED (default OFF): the guest-only public Cache-Control for an edge cache rule. See guestEdgeCacheHeaders.ts.
-  let cfEnv: Record<string, any> | undefined;
-  try { cfEnv = getRequestContext()?.env as Record<string, any> | undefined; } catch {}
-  return applyGuestEdgeCache(req, res, searchEdgeCacheEnabled(getRuntimeEnv(SEARCH_EDGE_CACHE_FLAG, cfEnv)));
+  return res;
 }
