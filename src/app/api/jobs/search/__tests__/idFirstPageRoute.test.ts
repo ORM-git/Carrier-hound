@@ -113,7 +113,8 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     // instant, so two requests a second apart legitimately differ there. Everything else must be deep equal.
     const strip = (body: any) => ({
       ...body,
-      jobs: (body.jobs as any[]).map(({ scoreRevision, ...rest }) => rest),
+      // Destructured out on purpose, not read: the `_` name is what the lint config's unused-vars allowlist expects.
+      jobs: (body.jobs as any[]).map(({ scoreRevision: _scoreRevision, ...rest }) => rest),
     });
     const compare = async () => {
       delete process.env.SEARCH_ID_FIRST_PAGE_ENABLED;
