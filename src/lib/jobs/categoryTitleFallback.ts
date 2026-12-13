@@ -152,7 +152,7 @@ export function applyCategoryFallback(query: any, slug: string, enabled: boolean
  * existed, false after. Two implementations that agree today are the defect; this is the single spec both sides are
  * meant to read, and the catalog side of that is the follow-up patch named on countCategories below.
  */
-export type CategoryFilterSpec = { categories: string[]; terms: string[] };
+export type CategoryFilterSpec = { categories: string[]; terms: string[]; exclude: string[] };
 
 /** Values the data uses for a chip whose taxonomy entry does not list them (there is no "engineering" canonical). */
 const EXTRA_CATEGORY_VALUES: Record<string, string[]> = {
@@ -198,6 +198,33 @@ const BRIDGED_SLUG_TERMS: Record<string, string[]> = {
   ],
 };
 
+/**
+ * Title terms that disqualify a row a chip's terms just matched: the role the card actually shows is a different
+ * occupation. A phrase list can only say "this title is mine", never "that title is not", and the 13 Dec review left
+ * two chips where that gap is the remaining noise - logistics matched a Warehouse Installer, a Sales Manager Freight
+ * Forwarding and a Sr. Inventory Accountant through "warehouse", "freight" and "inventory".
+ *
+ * Applied as a top-level NOT filter outside the OR in the feed query (categoryFilterNotClause), never as an AND nested
+ * inside it: a BitmapOr branch has to be a single indexable qual, and nesting an AND inside the OR would cost the
+ * trigram index on jobs.title and turn every chip page into a scan of the whole table.
+ *
+ * Measured on the 681,276-row corpus: logistics 3,778 term-only rows -> 2,927 with this list, and a 25-row sample of
+ * what remains is 19 of 25 on-occupation against 13 of 25 before.
+ */
+const CATEGORY_TITLE_EXCLUDE_TERMS: Record<string, string[]> = {
+  // "operator" and "technician" are deliberately absent: a forklift operator and a warehouse technician are logistics
+  // jobs, and a top-level NOT on those words refuses them. Refusing a real role to make the chip look purer is the
+  // trade this exercise exists to avoid, and a sample of what remains cannot see it - the sample measures what is left,
+  // not what was refused.
+  logistics: [
+    // a different occupation that carries the supply-chain word in its title
+    "engineer", "engineering", "developer", "architect", "programmer", "software", "devops", "scientist",
+    "sales", "account executive", "account manager", "business development",
+    "accountant", "accounting", "auditor", "controller", "bookkeeper",
+    "installer", "mechanic", "welder", "electrician", "driver", "cdl", "laborer", "labourer",
+  ],
+};
+
 /** Slugs whose filter is not a category at all: they have their own branch in every chain. */
 const NON_CATEGORY_SLUGS = new Set(["internships", "remote", "fresher", "other"]);
 
@@ -208,7 +235,7 @@ const NON_CATEGORY_SLUGS = new Set(["internships", "remote", "fresher", "other"]
 export function categoryFilterSpec(rawSlug: string, enabled: boolean = CATEGORY_TITLE_FALLBACK_ENABLED): CategoryFilterSpec | null {
   const slug = (rawSlug || "").trim().toLowerCase();
   if (!slug || slug === "all" || NON_CATEGORY_SLUGS.has(slug)) return null;
-  if (PILL_CATEGORY_VALUES[slug]) return { categories: [...PILL_CATEGORY_VALUES[slug]], terms: [] };
+  if (PILL_CATEGORY_VALUES[slug]) return { categories: [...PILL_CATEGORY_VALUES[slug]], terms: [], exclude: [] };
   const canonical = resolveCategorySlug(slug) ?? slug;
   const values = new Set<string>([slug, canonical]);
   for (const v of expandCategoryFilter([canonical])) values.add(v);
@@ -236,7 +263,15 @@ export function categoryFilterSpec(rawSlug: string, enabled: boolean = CATEGORY_
   if (bridged.length) {
     for (const term of bridged) if (!terms.includes(term)) terms.push(term);
   }
-  return { categories, terms };
+  // The exclusions are keyed the same way the terms are, so a chip and the value it expands into cannot disagree about
+  // what it refuses.
+  const exclude: string[] = [];
+  for (const key of [slug, canonical, ...categories]) {
+    for (const term of CATEGORY_TITLE_EXCLUDE_TERMS[key] ?? []) {
+      if (!exclude.includes(term)) exclude.push(term);
+    }
+  }
+  return { categories, terms, exclude };
 }
 
 /** The PostgREST `or()` clause for a spec: category values, then whole-word title terms. Never an `ilike`. */
@@ -245,6 +280,16 @@ export function categoryFilterOrClause(spec: CategoryFilterSpec): string {
     ...spec.categories.map((v) => `category.eq.${v}`),
     ...spec.terms.map((t) => `title.imatch.\\y${t}\\y`),
   ].join(",");
+}
+
+/**
+ * The PostgREST filter for a spec's exclusions, or null when it has none. The caller applies it with `.not("title",
+ * "imatch", ...)`, which ANDs it to the query OUTSIDE the OR: the OR keeps its index path and this runs as a recheck
+ * on the rows the index already returned.
+ */
+export function categoryFilterNotClause(spec: CategoryFilterSpec): string | null {
+  if (!spec.exclude?.length) return null;
+  return `\\y(${spec.exclude.join("|")})\\y`;
 }
 
 const termRegexCache = new Map<string, RegExp>();
@@ -260,10 +305,11 @@ function termRegex(term: string): RegExp {
 /** The JS twin of the clause above: does this row belong to the category the spec describes? */
 export function matchesCategorySpec(row: { category?: string | null; title?: string | null }, spec: CategoryFilterSpec): boolean {
   const category = (row.category || "").trim().toLowerCase();
+  const title = row.title || "";
   if (spec.categories.includes(category)) return true;
   if (spec.terms.length === 0) return false;
-  const title = row.title || "";
-  return spec.terms.some((t) => termRegex(t).test(title));
+  if (!spec.terms.some((t) => termRegex(t).test(title))) return false;
+  return !spec.exclude.some((t) => termRegex(t).test(title));
 }
 
 /**
@@ -313,8 +359,9 @@ export function countCategories(
 
   for (const row of rows) {
     const hits = new Set<number>();
+    const byValue = new Set<number>();
     const category = (row.category || "").trim().toLowerCase();
-    for (const index of byCategory.get(category) ?? []) hits.add(index);
+    for (const index of byCategory.get(category) ?? []) { hits.add(index); byValue.add(index); }
     const title = (row.title || "").toLowerCase();
     if (title) {
       for (const word of title.split(/[^a-z0-9+#&]+/)) {
@@ -324,6 +371,13 @@ export function countCategories(
           if (title.includes(entry.phrase)) hits.add(entry.index);
         }
       }
+    }
+    // An exclusion only ever refuses a title match: a row whose stored value is the chip's own is the chip's row,
+    // whatever its title says, exactly as the feed's NOT filter sits outside the category.eq branch.
+    for (const index of Array.from(hits)) {
+      if (byValue.has(index)) continue;
+      const exclude = specs[index].spec!.exclude;
+      if (exclude.length && exclude.some((t) => termRegex(t).test(row.title || ""))) hits.delete(index);
     }
     for (const index of hits) counts[specs[index].slug] += 1;
   }

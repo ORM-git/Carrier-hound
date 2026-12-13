@@ -6,7 +6,7 @@ import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { applyFeedConstraints, datePostedCutoff } from "@/lib/preferences/feedConstraints";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { applyRequiredYears } from "@/lib/preferences/advancedFilters";
-import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
+import { categoryFilterNotClause, categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 
 import { locationOrClause, resolveLocationFilter } from "./locationFilter";
@@ -43,9 +43,11 @@ export function applySearchFilters(query: any, ctx: SearchFilterCtx): any {
         // One definition, shared with the catalog that counts this chip (categoryTitleFallback.categoryFilterSpec):
         // the stored category values it selects, then the whole-word title terms that also belong to it. The count
         // and the page cannot drift, because neither has a list of its own.
+        const notClause = categoryFilterNotClause(categorySpec);
         query = categorySpec.terms.length
           ? query.or(categoryFilterOrClause(categorySpec))
           : query.in("category", categorySpec.categories);
+        if (notClause) query = query.not("title", "imatch", notClause);
       } else if (c === "internships") {
         query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
       } else if (c === "remote") {
