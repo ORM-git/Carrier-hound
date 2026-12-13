@@ -246,6 +246,11 @@ const CATEGORY_FIELD: Record<string, string> = {
   ai: "data", "ai-ml": "data", data: "data", "data-analytics": "data", "data-science": "data",
   design: "design", product: "product", marketing: "marketing", sales: "sales", finance: "finance",
   legal: "legal", hr: "hr", operations: "operations", "customer-support": "support", healthcare: "healthcare",
+  // Categories with no job titles in the taxonomy (owner, 13 Dec): a saved category is the only signal a reader
+  // can give for these, so each maps to itself. Without an entry the saved value reached the pool as nothing -
+  // buildRelevancePrefilter({categories:["other"]}) returned null, the gate stood open and the feed was unfiltered.
+  other: "other", education: "education", logistics: "logistics", "construction-trades": "construction-trades",
+  hospitality: "hospitality", retail: "retail",
 };
 const UNTRUSTED_JOB_CATEGORIES = new Set(["engineering"]);
 const GENERIC_ENGINEERING_TITLE = /\b(engineer|engineering|developer|programmer|technical)\b/i;

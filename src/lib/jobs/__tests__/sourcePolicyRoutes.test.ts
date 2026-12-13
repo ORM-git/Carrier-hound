@@ -131,7 +131,11 @@ describe("/api/jobs/recommended", () => {
     expect(ids(body)).toEqual([GH, NUL, ARB]);
     expect(body.totalCount).toBe(flag === false ? 3 : null);
     const reads = jobReads();
-    expect(reads.map((q) => q.table)).toEqual(["jobs", "jobs"]); // candidates + Pro hydration
+    // Three reads, and the third is intended: the page asked for 10, the filtered set held 3, so the ladder's terminal
+    // continuation runs one more pool query past the last composed row (owner, 13 Dec: the list must not end). It is
+    // not a rung - no filter was set, so planRungs is empty - and it returns nothing here, which is why the ids above
+    // are unchanged. Candidates + terminal continuation + Pro hydration.
+    expect(reads.map((q) => q.table)).toEqual(["jobs", "jobs", "jobs"]);
     expect(reads.every((q) => q.ors.includes(VISIBLE_SOURCE_FILTER))).toBe(true);
   });
 }
@@ -141,8 +145,10 @@ describe("/api/jobs/recommended", () => {
     const { GET } = await import("@/app/api/jobs/recommended/route");
     const body = await (await GET(req("/api/jobs/recommended?pageSize=10"))).json();
     expect(ids(body)).toEqual([GH, NUL, ARB]);
-    expect(jobReads().map((q) => q.table)).toEqual(["jobs_public"]);
+    // Same extra read as the signed-in branch above: the terminal continuation query, for the same reason.
+    expect(jobReads().map((q) => q.table)).toEqual(["jobs_public", "jobs_public"]);
     expect(jobReads()[0].ors).toContain(VISIBLE_SOURCE_FILTER);
+    expect(jobReads().every((q) => q.ors.includes(VISIBLE_SOURCE_FILTER))).toBe(true);
   });
 });
 

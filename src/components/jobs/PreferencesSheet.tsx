@@ -23,6 +23,7 @@ import YearsRangeControl, { describeRange } from "./YearsRangeControl";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { parseWorkAuth, toggleWorkAuth, type WorkAuthId } from "@/lib/onboarding/workAuth";
 import { normalizeTextList, MAX_LIST_ITEMS, WORK_MODELS, savedFeedConstraintsEnforced, type DatePostedWindow, type WorkModel } from "@/lib/preferences/feedConstraints";
+import { TITLELESS_CATEGORY_VALUES, jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import {
   activeCount,
   companyConflicts,
@@ -563,6 +564,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
     setDraft((d) => ({
       ...d,
       roles: [],
+      directCategories: [],
       excludedTitles: [],
       employmentTypes: [],
       workModels: [],
@@ -592,13 +594,19 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
   const sliderMax = SALARY_MAX[currency] ?? 500000;
   const sliderStep = SALARY_STEP[currency] ?? 5000;
   const roleQ = roleQuery.trim().toLowerCase();
+  // Titleless categories (owner, 13 Dec "kardo"): six categories carry no job titles, so the role list below cannot
+  // express them and the signed-in phone had no way to reach them - Other alone holds 75 feed rows. Each row writes
+  // its category id straight into the draft's saved categories. No pseudo-role: a role literally called "Other"
+  // would surface in onboarding and on every surface that reads the shared taxonomy.
+  const titlelessRows = TITLELESS_CATEGORY_VALUES.filter((id) => !roleQ || jobFunctionLabel(id).toLowerCase().includes(roleQ));
   const countryName = draft.countryCode ? getCountryName(draft.countryCode) || draft.countryCode : "";
   const committedCountry = (committed.countryCode || "").toUpperCase();
   const legacyLocations = committed.locations || [];
 
-  type PrefChip = { kind: "function" | "excluded" | "type" | "work-model" | "level" | "years" | "skill" | "posted" | "location"; text: string };
+  type PrefChip = { kind: "function" | "category" | "excluded" | "type" | "work-model" | "level" | "years" | "skill" | "posted" | "location"; text: string };
   const activeChips: PrefChip[] = [
     ...draft.roles.map((text) => ({ kind: "function" as const, text })),
+    ...draft.directCategories.map((id) => ({ kind: "category" as const, text: jobFunctionLabel(id) })),
     ...(constraintsAvailable ? draft.excludedTitles.map((t) => ({ kind: "excluded" as const, text: `Not: ${t}${notAppliedTag}` })) : []),
     ...draft.employmentTypes.map((t) => ({ kind: "type" as const, text: JOB_TYPE_OPTIONS.find((o) => o.id === t)?.label || t })),
     ...draft.workModels.map((m) => ({ kind: "work-model" as const, text: WORK_MODEL_LABELS[m] })),
@@ -681,6 +689,35 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#F1F3F7] px-4 py-3">
+        {titlelessRows.length > 0 && (
+          <div role="group" aria-label="Categories" className="mb-2 rounded-2xl bg-white px-4 pb-1 pt-2.5" data-testid="titleless-categories">
+            <p className="text-[14px] font-semibold text-[#0B1437]">Categories</p>
+            <p className="pb-1 text-[12px] text-[#8A94AE]">These have no job titles to pick from, so they are listed as categories.</p>
+            {titlelessRows.map((id) => {
+              const checked = draft.directCategories.includes(id);
+              return (
+                <label
+                  key={id}
+                  className="flex min-h-[44px] cursor-pointer items-center justify-between gap-2 border-t border-[#EEF1F6] focus-within:ring-2 focus-within:ring-[#1C41BA]"
+                >
+                  <span className={`text-[14px] ${checked ? "font-semibold text-[#1C41BA]" : "text-[#0B1437]"}`}>{jobFunctionLabel(id)}</span>
+                  <input
+                    type="checkbox"
+                    className="sr-only"
+                    checked={checked}
+                    onChange={() => set("directCategories", toggleIn(draft.directCategories, id))}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] border-[1.5px] ${checked ? "border-[#1C41BA] bg-[#1C41BA] text-white" : "border-[#C5CCDA] bg-white"}`}
+                  >
+                    {checked && <Check className="h-3.5 w-3.5" />}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        )}
         {ONBOARDING_CATEGORIES.map((cat) => {
           const subgroups = cat.subgroups
             .map((sg) => ({ ...sg, roles: roleQ ? sg.roles.filter((r) => r.toLowerCase().includes(roleQ)) : sg.roles }))
@@ -722,7 +759,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
             </div>
           );
         })}
-        {roleQ && !ONBOARDING_CATEGORIES.some((c) => c.subgroups.some((sg) => sg.roles.some((r) => r.toLowerCase().includes(roleQ)))) && (
+        {roleQ && !ONBOARDING_CATEGORIES.some((c) => c.subgroups.some((sg) => sg.roles.some((r) => r.toLowerCase().includes(roleQ)))) && titlelessRows.length === 0 && (
           <p className="py-4 text-[13px] text-[#8A94AE]">No matching roles in our list.</p>
         )}
         {roleQ && (
@@ -821,10 +858,19 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               <>
                 <div>
                   <FieldLabel help="Ranks matching roles higher. Pick from the list or add your own title.">Job function</FieldLabel>
-                  {draft.roles.length > 0 && (
+                  {(draft.roles.length > 0 || draft.directCategories.length > 0) && (
                     <div data-testid="job-function-chips" className="mb-2 flex flex-wrap gap-1.5">
                       {draft.roles.map((r) => (
                         <Pill key={r} onRemove={() => set("roles", draft.roles.filter((x) => x !== r))} removeLabel={`Remove ${r}`}>{r}</Pill>
+                      ))}
+                      {draft.directCategories.map((id) => (
+                        <Pill
+                          key={`category-${id}`}
+                          onRemove={() => set("directCategories", draft.directCategories.filter((x) => x !== id))}
+                          removeLabel={`Remove ${jobFunctionLabel(id)}`}
+                        >
+                          {jobFunctionLabel(id)}
+                        </Pill>
                       ))}
                     </div>
                   )}
@@ -832,9 +878,9 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                     ref={roleTriggerRef}
                     type="button"
                     onClick={() => setRolePickerOpen(true)}
-                    aria-label={draft.roles.length ? "Add job function" : "Choose job functions"}
+                    aria-label={draft.roles.length || draft.directCategories.length ? "Add job function" : "Choose job functions"}
                     aria-haspopup="dialog"
-                    className={`flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[10px] border bg-white px-3 text-[14px] font-medium text-[#0B1437] hover:border-[#94A3B8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA] ${draft.roles.length ? "border-[#E1E7F3]" : "border-[#F2A7B5]"}`}
+                    className={`flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[10px] border bg-white px-3 text-[14px] font-medium text-[#0B1437] hover:border-[#94A3B8] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1C41BA] ${draft.roles.length || draft.directCategories.length ? "border-[#E1E7F3]" : "border-[#F2A7B5]"}`}
                   >
                     <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                     Add
