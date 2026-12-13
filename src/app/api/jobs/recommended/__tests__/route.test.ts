@@ -5,6 +5,9 @@ import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
+/** The card experience chip reads id+description for the returned page only (owner, 13 Dec): never the candidate pool. */
+const isExperienceRead = (q: any) => q.cols === "id, description";
+
 const state = vi.hoisted(() => ({
   users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,
   tables: {} as Record<string, any[]>,
@@ -15,7 +18,8 @@ const state = vi.hoisted(() => ({
   hangWhen: null as null | ((table: string, cols: string) => boolean),
   /** Every jobs read the route issued, with the `or=` clauses it carried. The row assertion cannot see a missing
    * filter when the fixture happens to satisfy the rest; the clause can. */
-  reads: [] as Array<{ table: string; clauses: string[] }>,
+  // `inColumns` records which columns a read selected rows by, so a by-id hydrate can be told from a pool read.
+  reads: [] as Array<{ table: string; clauses: string[]; inColumns: string[] }>,
 }));
 
 /** Like PostgREST, return only the selected columns ("a, b, rel(x, y)"); "*" or aliases fall back to whole rows. */
@@ -37,6 +41,8 @@ vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const predicates: Array<(r: any) => boolean> = [];
     const clauses: string[] = [];
+    // `.in(col, ...)` columns, so a read that selects rows by id can be told apart from a pool read.
+    const inColumns: string[] = [];
     const orders: Array<{ col: string; ascending: boolean; nullsFirst?: boolean }> = [];
     let rangeBounds: [number, number] | null = null;
     let limitCount: number | null = null;
@@ -47,7 +53,7 @@ vi.mock("@supabase/supabase-js", () => {
       if (state.failWhen?.(table, selectedCols)) return { data: null, count: null, error: { message: "injected failure" } };
       const result = runQuery();
       if (table.startsWith("jobs")) {
-        state.reads.push({ table, clauses: [...clauses] });
+        state.reads.push({ table, clauses: [...clauses], inColumns: [...inColumns] });
         result.data = projectRows(result.data, selectedCols);
         state.queries.push({ table, cols: selectedCols, count: selectedCount, rows: result.data.length, bytes: new TextEncoder().encode(JSON.stringify(result.data)).length, ids: result.data.map((r: any) => r.id) });
       }
@@ -134,6 +140,7 @@ vi.mock("@supabase/supabase-js", () => {
           }
           if (prop === "in") {
             return (c: string, values: any[]) => {
+              inColumns.push(c);
               predicates.push((r) => Array.isArray(values) && values.includes(r[c]));
               return b;
             };
@@ -649,8 +656,16 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         // legitimately skips the relevance term). A future extra strict read would settle first and satisfy the
         // assertions below while the fallback was broken, so the count is part of the guard: it fails loudly on a
         // change to the pool's shape rather than passing quietly.
-        expect(state.reads.filter((r) => r.table.startsWith("jobs")).length).toBe(2); // the fallback, then the page-filling continuation
-        const fallback = state.reads[0];
+        // The guard pins the shape of the POOL reads: the fallback, then the page-filling continuation. A read
+        // that selects rows by id is not a pool read - the card's experience hydrate reads the returned page by
+        // id - so it is counted separately rather than inflating the pool count. Narrowed deliberately, not
+        // raised until the red went away: all four mutations still fail on this head.
+        const jobsReadsReached = state.reads.filter((r) => r.table.startsWith("jobs"));
+        const poolReads = jobsReadsReached.filter((r) => !r.inColumns.includes("id"));
+        const byIdReads = jobsReadsReached.filter((r) => r.inColumns.includes("id"));
+        expect(poolReads.length).toBe(2); // the fallback, then the page-filling continuation
+        expect(byIdReads.length).toBe(1); // the experience hydrate for the returned page
+        const fallback = poolReads[0];
         const clauses = fallback?.clauses ?? [];
         expect(clauses.length).toBeGreaterThan(0);
         const issued = clauses.join(" | ");
@@ -1646,7 +1661,7 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
         await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&roles=Software%20Engineer&locations=India&countryCode=IN", TOKEN))
       ).json();
 
-      const poolReads = state.queries.slice(before).filter((q) => q.table.startsWith("jobs"));
+      const poolReads = state.queries.slice(before).filter((q) => q.table.startsWith("jobs") && !isExperienceRead(q));
       expect(poolReads.length, "the superset is read as two arms, not one or()").toBe(2);
       const [countryArm, remoteArm] = poolReads.map((q) => q.ids);
       // Both arms really returned the overlapping row: this is what makes the dedupe load-bearing.
@@ -2026,9 +2041,12 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     const res = await recommendedRoute(req(url, "tok-free-with-answers"));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(state.queries).toHaveLength(1);
-    expect(state.queries[0].count).toBeUndefined();
-    expect(state.queries[0].cols).not.toMatch(WIDE);
+    const candidateQueries = state.queries.filter((q) => !isExperienceRead(q));
+    expect(candidateQueries).toHaveLength(1);
+    expect(candidateQueries[0].count).toBeUndefined();
+    expect(candidateQueries[0].cols).not.toMatch(WIDE);
+    // One page-scoped read of the job text, so the Free card prints the same years the detail does.
+    expect(state.queries.filter(isExperienceRead)).toHaveLength(1);
     expect(body.jobs).toHaveLength(25);
     for (const j of body.jobs) {
       expect(j).toMatchObject({ company: "Verified Employer", applyUrl: "", description: "", skills: [], logoUrl: null });
@@ -2048,7 +2066,7 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     try {
     const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
     const body = await res.json();
-    const candidate = state.queries.filter((q) => !isHydrate(q));
+    const candidate = state.queries.filter((q) => !isHydrate(q) && !isExperienceRead(q));
     const hydrate = state.queries.filter(isHydrate);
     expect(candidate).toHaveLength(1);
     expect(candidate[0].cols).not.toMatch(WIDE);

@@ -37,8 +37,11 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        // The card experience chip reads id+description for the returned page only (owner, 13 Dec); its own kind
+        // keeps the pool / by-id counts below meaning what they say.
+        if (prop === "select") return (cols?: string) => ((kind = cols === "id, description" ? "experience" : kind), b);
         if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
-        if (prop === "in") return (c: string, v: unknown[]) => ((kind = c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
+        if (prop === "in") return (c: string, v: unknown[]) => ((kind = kind === "experience" ? kind : c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
         if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
@@ -179,7 +182,11 @@ describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
       if (c.name.startsWith("guest")) expect(c.redis, c.name).toEqual([]);
       // Explicit-filter requests whose role-gated list is under one page are filled (underfill rule) and never stored,
       // so a repeat recomputes instead of losing the filled rows: no by-id hit expected for those two cases.
-      else if (!UNDERFILLED_FILTER_CASES.has(c.name)) expect(c.queries[1], `${c.name} second request`).toEqual(["by-id"]);
+      else if (!UNDERFILLED_FILTER_CASES.has(c.name)) {
+        // The repeat is served from the ranked list by id; the experience chip's page-scoped text read follows it.
+        expect(c.queries[1].filter((q) => q !== "experience"), `${c.name} second request`).toEqual(["by-id"]);
+        expect(c.queries[1].filter((q) => q === "experience").length, `${c.name} experience read`).toBe(1);
+      }
     });
   });
   it("M5 cache entries never cross-key: one key per user and filter set, each tagged with the pool version", () => {

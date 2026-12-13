@@ -3,17 +3,25 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, failJobsQueryNo: 0 }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, experienceQueries: 0, failJobsQueryNo: 0 }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const preds: Array<(r: any) => boolean> = [];
     const orders: Array<{ col: string; asc: boolean }> = [];
     let range: [number, number] | null = null;
+    let selectedCols: string | undefined;
+    // The card's experience chip reads id+description for the returned page only (owner, 13 Dec). Counted apart so
+    // the pool/tier assertions below still mean what they say.
+    const isExperienceRead = () => selectedCols === "id, description";
     const run = () => {
       if (table.startsWith("jobs")) {
-        state.jobQueries += 1;
-        if (state.failJobsQueryNo === state.jobQueries) return { data: null, error: { message: "injected tier failure" } };
+        if (isExperienceRead()) {
+          state.experienceQueries += 1;
+        } else {
+          state.jobQueries += 1;
+          if (state.failJobsQueryNo === state.jobQueries) return { data: null, error: { message: "injected tier failure" } };
+        }
       }
       let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
       data.sort((a, b) => {
@@ -31,6 +39,7 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "select") return (c?: string) => ((selectedCols = c), b);
         if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
@@ -82,7 +91,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   delete process.env.TIER_CONTINUATION_ENABLED;
-  state.jobQueries = 0;
+  state.jobQueries = 0; state.experienceQueries = 0;
   state.failJobsQueryNo = 0;
   const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
   state.tables = {
@@ -96,7 +105,7 @@ describe("flag off (default)", () => {
   it("unset or false: strict pool only, one pool query, no field beyond the paging contract", async () => {
     for (const v of [undefined, "false", "1", "TRUE"]) {
       if (v === undefined) delete process.env.TIER_CONTINUATION_ENABLED; else process.env.TIER_CONTINUATION_ENABLED = v;
-      state.jobQueries = 0;
+      state.jobQueries = 0; state.experienceQueries = 0;
       const { status, body } = await call();
       expect(status).toBe(200);
       expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
