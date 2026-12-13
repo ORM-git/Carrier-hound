@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useId } from "react";
 import { SUPPORTED_COUNTRIES } from "@/lib/countries";
+import { TRUSTED_CITIES } from "@/lib/geo/cities";
+import { normaliseLocationInput } from "@/lib/jobs/locationFilter";
 import type { ExplicitYears } from "@/lib/jobs/requiredYears";
 import {
   MapPin,
@@ -120,6 +122,7 @@ export default function JobFilterBar({
   // Popover state
   const [activePopover, setActivePopover] = useState<string | null>(null);
   const [draftFilters, setDraftFilters] = useState<JobFilterValues>(filters);
+  const cityInputId = useId();
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
@@ -214,6 +217,20 @@ export default function JobFilterBar({
   for (const k of savedKeys) shown[k] = savedDisplay![k] as string;
   const isSaved = (k: "countryCode" | "jobType" | "workModel") => savedKeys.includes(k);
   const savedTitle = "From your saved preferences. It ranks your results; confirm it to filter strictly.";
+
+  const cityText = normaliseLocationInput(draftFilters.location);
+  // Only new, recognizable prefixes need completion. Keep existing and unlisted free-text places valid.
+  const citySuggestions = activePopover === "location" && cityText.length >= 3 && !cityText.includes(",") &&
+    cityText !== normaliseLocationInput(filters.location) &&
+    !TRUSTED_CITIES.some((city) => [city.name, ...(city.aliases ?? [])].some((name) => normaliseLocationInput(name) === cityText))
+    ? TRUSTED_CITIES.flatMap((city) => {
+        const match = [city.name, ...(city.aliases ?? [])].find((name) => normaliseLocationInput(name).startsWith(cityText));
+        if (!match) return [];
+        const label = match === city.name ? match : match.replace(/(^|\s)\p{L}/gu, (letter) => letter.toUpperCase());
+        return [{ id: city.id, label, country: city.countryCode }];
+      }).slice(0, 5)
+    : [];
+  const incompleteCity = citySuggestions.length > 0;
 
   // Formatted labels for chips
   const levelInfo = formatMultiLabel(filters.level, "Level", EXPERIENCE_LEVEL_LABELS);
@@ -364,10 +381,11 @@ export default function JobFilterBar({
 
                   {/* City or Area Input */}
                   <div className="pt-2 border-t border-[#E2E8F0] space-y-1">
-                    <label className="text-[11px] font-semibold text-[#475569]">Or search specific city / area</label>
+                    <label htmlFor={cityInputId} className="text-[11px] font-semibold text-[#475569]">Or search specific city / area</label>
                     <div className="relative">
                       <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2" />
                       <input
+                        id={cityInputId}
                         aria-label="Search city or area"
                         type="text"
                         placeholder="e.g. San Francisco, London, Berlin"
@@ -376,6 +394,21 @@ export default function JobFilterBar({
                         className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-[#CBD5E1] text-[12px] focus:outline-none focus:ring-2 focus:ring-[#93C5FD]"
                       />
                     </div>
+                    {incompleteCity && (
+                      <div role="group" aria-label="City suggestions" className="space-y-1">
+                        <p className="text-[#475569]">Choose a suggestion or finish typing the city or area.</p>
+                        <ul className="space-y-1">
+                          {citySuggestions.map(({ id, label, country }) => (
+                            <li key={id}>
+                              <button type="button" onClick={() => setDraftFilters((prev) => ({ ...prev, location: label }))}
+                                className="w-full text-left px-2 py-1 rounded-lg hover:bg-[#EFF6FF] focus-visible:ring-2 focus-visible:ring-[#93C5FD]">
+                                {label} <span className="text-[#475569]">({country})</span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </div>
 
                   {/* Popover Footer Actions */}
@@ -389,8 +422,9 @@ export default function JobFilterBar({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleConfirm({ countryCode: draftFilters.countryCode || "", location: draftFilters.location })}
-                      className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition shadow-xs"
+                      disabled={incompleteCity}
+                      onClick={() => handleConfirm({ countryCode: draftFilters.countryCode || "", location: draftFilters.location.trim() })}
+                      className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       Confirm
                     </button>
