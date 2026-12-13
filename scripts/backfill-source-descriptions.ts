@@ -189,8 +189,17 @@ async function writeDescriptions(
   updates: Array<{ id: string; title: string; description: string; hasDescriptionRow: boolean }>
 ): Promise<number> {
   let written = 0;
-  for (let i = 0; i < updates.length; i += WRITE_BATCH) {
-    const batch = updates.slice(i, i + WRITE_BATCH);
+  // One row per job_id: a board can return the same posting twice (two locations under one requisition
+  // id), and Postgres rejects the whole batch with "ON CONFLICT DO UPDATE cannot affect row a second
+  // time" - which silently dropped every body on 14 of the first 30 workable boards.
+  const byId = new Map<string, { id: string; title: string; description: string }>();
+  for (const u of updates) {
+    const prev = byId.get(u.id);
+    if (!prev || u.description.length > prev.description.length) byId.set(u.id, u);
+  }
+  const unique = [...byId.values()];
+  for (let i = 0; i < unique.length; i += WRITE_BATCH) {
+    const batch = unique.slice(i, i + WRITE_BATCH);
     if (isDryRun) {
       written += batch.length;
       continue;
@@ -250,7 +259,9 @@ async function main() {
   > = {};
 
   for (const type of sourcesToRun) {
-    const boards = loadSources(type);
+    const only = valueOf('only');
+    const onlySet = only ? new Set(only.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) : null;
+    const boards = loadSources(type).filter((s) => !onlySet || onlySet.has(buildSourceId(type, s.target)));
     const stats = (summary[type] = {
       boards: 0,
       fetched: 0,
