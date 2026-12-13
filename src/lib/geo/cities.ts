@@ -22,6 +22,12 @@ export interface ResolvedLocation {
 }
 
 // 1. Curated Tech Hub Cities with precise coordinates
+//
+// TWO LISTS, TWO JOBS (13 Dec). This one is what the radar globe draws, so every entry needs real coordinates: a
+// plausible-looking wrong pin is worse than a missing one, because nobody reading the map can tell it is wrong.
+// A text filter needs only names and aliases, so it can be fed from a much larger gazetteer (the 14,575-city file on
+// the city-extractor branch) without coordinates. Do not add a city here to make a search work, and do not invent a
+// coordinate to add a city here - extend the resolver's place list instead.
 export const TRUSTED_CITIES: GeoLocation[] = [
   // North America
   {
