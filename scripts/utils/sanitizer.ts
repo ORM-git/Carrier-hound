@@ -1183,9 +1183,27 @@ export function detectCountryCode(
   // newcastle and london all map to GB - so "Cambridge, MA" has a city opinion of GB and a state code of US, and a
   // rule that made the two agree nulled 12 of the 40 single-place samples. The code is the statement; the city is a
   // hint. Read after the multi-place guard, so a posting that spans countries is already null by the time this runs.
-  const placeParts = loc.split(/[,;\-\/|]/).map((p) => p.trim().toLowerCase()).filter(Boolean);
+  // Parts are comma or semicolon separated: a hyphen or a slash inside a part is not a place boundary, it is a code
+  // run ("US-CA-Dublin") or noise ("Miami, FL - CD"). A trailing noise segment is cut off the last part, because
+  // "Cambridge, MA - Remote" carries one statement about where the job is and then a word about how.
+  // A code run opens with a two-letter code and continues with a dash: "US-TX-HOUSTON-...", "CA-AB-BROOKS-...",
+  // "AR-NEUQUEN-Calle Mza 65". The first code is the COUNTRY unless the second part is a US state code, in which
+  // case the run is a country+state pair and the country is the first part ("US-CA-Dublin" is California, not
+  // Ireland). Read before the comma parts, because a code run carries no comma at all.
+  const codeRun = loc.match(/^([A-Za-z]{2})-([A-Za-z]{2,})[- ]/);
+  if (codeRun) {
+    const head = codeRun[1].toUpperCase();
+    const second = codeRun[2].toUpperCase();
+    if (head === 'US') return 'US';
+    // The second part decides what the first part is: a US state code means the run is country+state, anything else
+    // means the first part is the country. "AR-NEUQUEN" is Argentina because NEUQUEN is a province, not Arkansas.
+    if (!US_STATE_CODES.has(second) && ISO_ALPHA2_CODES.has(head)) return head;
+    if (US_STATE_CODES.has(second)) return 'US';
+  }
+
+  const placeParts = loc.split(/[,;]/).map((p) => p.trim().toLowerCase()).filter(Boolean);
   if (placeParts.length >= 2) {
-    const last = placeParts[placeParts.length - 1];
+    const last = (placeParts[placeParts.length - 1].split(/\s+[\u2013\u2014-]\s+|\s*\(/)[0] ?? "").trim();
     const lastUpper = last.toUpperCase();
     // 1. A trailing US state NAME is a whole word and cannot be a country's code: "Bogota, New Jersey" is New
     // Jersey, and it outranks the city for exactly that reason.
@@ -1204,9 +1222,18 @@ export function detectCountryCode(
     if (namedCountries.size === 1) return Array.from(namedCountries)[0];
     if (namedCountries.size > 1) return null;
 
-    // 4. Any trailing US state code, including the ones that are also country codes. Reached only when the string's
-    // own city did not name another country in step 2, which is how "Denver, CO" is Colorado and "Bogota, CO" is not.
-    if (US_STATE_CODES.has(lastUpper)) return 'US';
+    // 4. A trailing US state code. Reached only when the string's own city did not name another country in step 2,
+    // which is how "Denver, CO" is Colorado and "Bogota, CO" is not.
+    if (US_STATE_CODES.has(lastUpper)) {
+      // Eight of these codes are also country codes, and a middle segment that is not a US state is what tells the
+      // two apart: "Tel Aviv-Yafo, Tel Aviv District, IL" is Israel, "Chennai, Chennai-MRV-AD, IN" is India, while
+      // "Chicago, IL" has no middle segment at all and stays Illinois.
+      const alsoCountry = ISO_ALPHA2_CODES.has(lastUpper);
+      const middle = placeParts.slice(1, -1);
+      const middleNamesUS = middle.some((p) => US_STATE_NAMES[p]);
+      if (!alsoCountry || middle.length === 0 || middleNamesUS) return 'US';
+      return lastUpper;
+    }
 
     // 5. A trailing country name, Canadian province, or ISO country code.
     if (COUNTRY_MAP[last]) return COUNTRY_MAP[last];

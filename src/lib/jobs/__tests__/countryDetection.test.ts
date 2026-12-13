@@ -134,3 +134,34 @@ describe("ranked evidence: an explicit country outranks a city mapping", () => {
     expect(detectCountryCode("Palo Alto")).toBeNull();
   });
 });
+
+describe("code runs: the first code is the country unless the second part is a US state", () => {
+  it("a code run whose second part is a US state is a country+state pair", () => {
+    expect(detectCountryCode("US-CA-Dublin")).toBe("US");
+    expect(detectCountryCode("US-TX-HOUSTON-575 N. DAIRY ASHFORD RD")).toBe("US");
+    expect(detectCountryCode("US-TX-OTHER TEXAS")).toBe("US");
+  });
+  it("a code run whose second part is not a US state is a country prefix", () => {
+    // NEUQUEN is an Argentine province, not Arkansas. KUL is Kuala Lumpur, SHANGHAI is a city.
+    expect(detectCountryCode("AR-NEUQUEN -Calle Mza 65 Parque Industrial")).toBe("AR");
+    expect(detectCountryCode("MY-KUL-KUALA LUMPUR-21ST FLOOR MENARA TAN & TAN")).toBe("MY");
+    expect(detectCountryCode("CN-SHANGHAI-1, HUA TUO RD.")).toBe("CN");
+  });
+  it("a province code keeps the country reading", () => {
+    expect(detectCountryCode("CA-AB-BROOKS-1204 2ND STREET WEST")).toBe("CA");
+    expect(detectCountryCode("GB-NEWCASTLE-UPON-TYNE-WINCOMBLEE ROAD")).toBe("GB");
+  });
+});
+
+describe("a trailing code that is both a US state and a country", () => {
+  it("a middle segment that is not a US state makes the code the country", () => {
+    expect(detectCountryCode("Tel Aviv-Yafo, Tel Aviv District, IL")).toBe("IL");
+    expect(detectCountryCode("Chennai, Chennai-MRV-AD, IN")).toBe("IN");
+    expect(detectCountryCode("Mumbai A.O, MUM-KND-AFS(AD), IN")).toBe("IN");
+  });
+  it("no middle segment keeps the state reading", () => {
+    expect(detectCountryCode("Chicago, IL")).toBe("US");
+    expect(detectCountryCode("Denver, CO")).toBe("US");
+    expect(detectCountryCode("Austin, TX, US")).toBe("US");
+  });
+});
