@@ -31,7 +31,11 @@ export async function POST(req: Request) {
   const readiness = secondFactorReadiness();
   if (readiness.reason === "not_enough_codes" || readiness.reason === "codes_expired") {
     return NextResponse.json(
-      { error: "Second factor is not enforced, so there is nothing to recover. Fix the recovery configuration first.", readiness },
+      {
+        // The error-shape contract allows only { error } (plus a literal ok: false), so the reason travels in the
+        // message rather than as an extra key: the page shows this text and needs nothing else.
+        error: `Second factor is not enforced (${readiness.reason}), so there is nothing to recover. Fix the recovery configuration first.`,
+      },
       { status: 409, headers: NO_STORE }
     );
   }
