@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LOCATION_OPTIONS } from "@/data/onboardingCategories";
-import { locationOrClause, normaliseLocationInput, resolveLocationFilter } from "@/lib/jobs/locationFilter";
+import { applyLocationPoolFilter, locationOrClause, normaliseLocationInput, resolveLocationFilter } from "@/lib/jobs/locationFilter";
 import { applySearchFilters, type SearchFilterCtx } from "@/lib/jobs/searchFilters";
 
 /**
@@ -15,6 +15,9 @@ import { applySearchFilters, type SearchFilterCtx } from "@/lib/jobs/searchFilte
 /** Records every call the query builder receives, so the clause can be read rather than guessed. */
 interface RecorderQuery {
   calls: Array<{ method: string; args: any[] }>;
+  // Declared so the pool-filter helper's generic constraint accepts the recorder; the Proxy fills them in.
+  or: (clause: string) => RecorderQuery;
+  ilike: (column: string, pattern: string) => RecorderQuery;
   [method: string]: any;
 }
 
@@ -158,5 +161,45 @@ describe("normaliseLocationInput", () => {
     expect(normaliseLocationInput("  Bengaluru,   Karnataka ")).toBe("bengaluru, karnataka");
     expect(normaliseLocationInput("Delhi NCR (Delhi, Gurugram)")).toBe("delhi ncr delhi, gurugram");
     expect(normaliseLocationInput("a%b_c\"d'e;f")).toBe("a b c d e f");
+  });
+});
+
+describe("applyLocationPoolFilter (the route pool query, not the filter)", () => {
+  // The pool query decides which rows are even read. It used to be a bare `location ilike %term%`, so a reader typing
+  // "Gurgaon" never let a "Gurugram" row into the pool and no downstream alias resolution could recover it.
+  it("expands a spelling to every alias of the city it names", () => {
+    const q = recorder();
+    applyLocationPoolFilter(q, "Gurgaon");
+    const orCall = q.calls.find((c) => c.method === "or");
+    expect(orCall, "an alias-bearing city must OR its spellings, not ilike one").toBeTruthy();
+    const clause = String(orCall!.args[0]);
+    expect(clause).toContain("location.ilike.%gurugram%");
+    expect(clause).toContain("location.ilike.%gurgaon%");
+    // Both spellings resolve to the city, not to the metro: a reader asking for Gurgaon gets Gurugram rows and is not
+    // handed all of Delhi NCR. The metro still answers a "Delhi NCR" search through its own entry.
+    expect(clause).not.toContain("location.ilike.%noida%");
+    expect(clause).not.toContain("location.ilike.%delhi%");
+  });
+
+  it("keeps the remote clause as it was", () => {
+    const q = recorder();
+    applyLocationPoolFilter(q, "Remote");
+    const orCall = q.calls.find((c) => c.method === "or");
+    expect(String(orCall!.args[0])).toBe("remote.eq.true,location.ilike.%remote%");
+  });
+
+  it("leaves the query untouched for an empty value or 'all'", () => {
+    for (const v of ["", "   ", "all", "ALL"]) {
+      const q = recorder();
+      applyLocationPoolFilter(q, v);
+      expect(q.calls).toHaveLength(0);
+    }
+  });
+
+  it("falls back to a single ilike for a place the registry does not know", () => {
+    const q = recorder();
+    applyLocationPoolFilter(q, "Atlantis");
+    expect(q.calls.some((c) => c.method === "ilike" && String(c.args[1]).includes("atlantis"))).toBe(true);
+    expect(q.calls.some((c) => c.method === "or")).toBe(false);
   });
 });

@@ -9,6 +9,7 @@ import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
+import { applyLocationPoolFilter } from "@/lib/jobs/locationFilter";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
@@ -617,12 +618,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
 
     // 4. Location hard filter
     if (filters.location && filters.location.trim() && filters.location.toLowerCase() !== "all") {
-      const loc = sanitizeSearchQuery(filters.location);
-      if (loc.toLowerCase() === "remote") {
-        query = query.or("remote.eq.true,location.ilike.%remote%");
-      } else if (loc) {
-        query = query.ilike("location", "%" + loc + "%");
-      }
+      // Pool query through the shared resolver: a bare ilike on the typed term kept the other spellings out of the
+      // pool entirely, so "Gurgaon" could not return "Gurugram" rows however the filter below resolved them.
+      query = applyLocationPoolFilter(query, filters.location);
     }
 
     // 5. Job type hard filter

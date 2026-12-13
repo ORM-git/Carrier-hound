@@ -22,6 +22,12 @@ export interface ResolvedLocation {
 }
 
 // 1. Curated Tech Hub Cities with precise coordinates
+//
+// TWO LISTS, TWO JOBS (13 Dec). This one is what the radar globe draws, so every entry needs real coordinates: a
+// plausible-looking wrong pin is worse than a missing one, because nobody reading the map can tell it is wrong.
+// A text filter needs only names and aliases, so it can be fed from a much larger gazetteer (the 14,575-city file on
+// the city-extractor branch) without coordinates. Do not add a city here to make a search work, and do not invent a
+// coordinate to add a city here - extend the resolver's place list instead.
 export const TRUSTED_CITIES: GeoLocation[] = [
   // North America
   {
@@ -250,7 +256,9 @@ export const TRUSTED_CITIES: GeoLocation[] = [
     countryCode: 'IN',
     region: 'asia_pac',
     coordinates: [73.8567, 18.5204],
-    aliases: ['pune', 'hinjewadi'],
+    // 'poona' is dead in this corpus (0 active rows against Pune's 3,098) and is here as insurance, not coverage:
+    // a reader who types the old name should reach Pune, not an empty page that looks like a working filter.
+    aliases: ['pune', 'hinjewadi', 'poona'],
   },
   {
     id: 'mumbai',
@@ -259,6 +267,18 @@ export const TRUSTED_CITIES: GeoLocation[] = [
     region: 'asia_pac',
     coordinates: [72.8777, 19.076],
     aliases: ['mumbai', 'bombay', 'navi mumbai', 'thane', 'bkc', 'powai'],
+  },
+  {
+    // Gurugram before Delhi NCR so a search for either spelling resolves to the city, not to the whole metro: the
+    // metro entry keeps its own aliases for a reader who asks for "Delhi NCR". 2,402 active rows spell it one of the
+    // two ways (1,756 Gurugram, 647 Gurgaon, some both), and before this entry a typed "Gurgaon" matched only its own
+    // spelling.
+    id: 'gurugram',
+    name: 'Gurugram',
+    countryCode: 'IN',
+    region: 'asia_pac',
+    coordinates: [77.0266, 28.4595],
+    aliases: ['gurugram', 'gurgaon', 'gurgaon rural'],
   },
   {
     id: 'delhi-ncr',
