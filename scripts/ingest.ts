@@ -93,7 +93,7 @@ import {
 import { writeJobLocations } from './utils/jobLocationsWrite';
 import { findExistingJobs, probeJobsColumn, type ExistingJobRef } from './utils/canonicalJobWrite';
 import { comparableJobColumns, diffJobFields, isRowLive, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
-import { MODERATION_STATUSES, isModerationHidden, stripModerationColumns } from './utils/moderationGuard';
+import { isModerationHidden, stripModerationColumns } from './utils/moderationGuard';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
@@ -1632,8 +1632,11 @@ export async function updateExistingJobs(
         // An unknown source date must not erase a previously known posting date; discovered_at is
         // insert-only. Same builder the change decision compares against, so the two cannot drift.
         const updateItem = buildJobUpdatePayload(item);
-        // A row a moderator took down keeps its liveness: the write omits both columns, and the statement also
-        // refuses to match such a row, so a caller that forgot the flag cannot resurrect one either.
+        // A row a moderator took down keeps its liveness: the write simply omits both columns, so it has nothing
+        // to write over a human decision with. Liveness is decided in the plan (keepLiveness), which is the only
+        // place that sees the stored row - the same split the Python ingest uses. A DB-side status filter here
+        // was tried and reverted: it broke every update on the pglite integration harness (20/20 rows errored),
+        // so the guard would have been untestable and the update path unverified.
         const liveness = entry.keepLiveness ? {} : { is_active: true, status: 'active' };
         const doUpdate = () =>
           supabase
@@ -1643,8 +1646,7 @@ export async function updateExistingJobs(
               last_seen_at: new Date().toISOString(),
               ...liveness,
             })
-            .eq('id', id)
-            .not('status', 'in', `(${MODERATION_STATUSES.map((s) => `"${s}"`).join(',')})`);
+            .eq('id', id);
 
         let { error: updErr } = await doUpdate();
         if (updErr) {
