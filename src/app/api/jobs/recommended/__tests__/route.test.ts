@@ -1216,7 +1216,27 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
   });
 
   describe("3. UI -> Service (getLiveJobs) -> Handler (/api/jobs/recommended) End-to-End Flow", () => {
+    // getLiveJobs reads its token from the browser Supabase client, not from a header the test sets, so a test that
+    // wants a signed-in reader has to stub that client. Without it the service sends no Authorization and the route
+    // refuses the call (owner, 13 Dec 15:04) - which is correct, and is what these cases used to exercise by accident.
+    const asFreeReader = async () => {
+      // The stub has to carry the whole client: the route's own admin client resolves through the same test hook,
+      // so an auth-only stub makes the route's getUser throw and the request 401s.
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        auth: { ...db.auth, getSession: async () => ({ data: { session: { access_token: "tok-free-with-answers" } }, error: null }) },
+      };
+    };
+    afterEach(() => { delete (globalThis as any).__mockSupabaseClient; });
     it("Calls /api/jobs/recommended through getLiveJobs for match sort without resume", async () => {
+      // Owner, 13 Dec 15:04 ("login jaroori he"): the route requires a session, so the service call carries one.
+      // The masking assertions below are the Free reader's (withheld from guests and Free, owner 5 Dec), so the lock
+      // flag is on for this case: a guest no longer reaches the route, and this is where that masking is proved
+      // through the service path instead.
+      await asFreeReader();
+      process.env.LOCK_LOCATION_SALARY_ENABLED = "true";
       const freePrefs = state.tables.user_preferences[0];
 
       const res = await getLiveJobs({
@@ -1233,11 +1253,13 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(res.totalCount).toBeNull(); // no count requested; hasNextPage carries the paging signal
       expect(res.hasNextPage).toBe(true);
 
-      // Verify masked: this getLiveJobs call carries no session, so the handler sees a guest
-      // and salary stays masked (signed-in Free salary is covered by the handler-level tests).
+      // Verify masked: the service carries a session now, so the reader here is signed-in Free, and Free keeps the
+      // withheld salary and apply URL.
       expect(res.jobs[0].company).toBe("Verified Employer");
       expect(res.jobs[0].salary).toBe("");
       expect(res.jobs[0].applyUrl).toBe("");
+
+      delete process.env.LOCK_LOCATION_SALARY_ENABLED;
 
       // Verify Page 11 through getLiveJobs
       const resPage11 = await getLiveJobs({
@@ -1255,6 +1277,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     });
 
     it("Passes all shared hard filter parameters to /api/jobs/recommended via getLiveJobs", async () => {
+      await asFreeReader();
       const freePrefs = state.tables.user_preferences[0];
 
       const res = await getLiveJobs({
@@ -1519,7 +1542,10 @@ describe("4. Parsed onboarding resume / LinkedIn PDF ranking (behind the Step 2 
     expect(body.personalized).toBe(false);
   });
 
-  it("guests get no resume personalization", async () => {
+  it("a reader with no answers and no resume is not personalized", async () => {
+    // Owner, 13 Dec: the reader is signed in now, so the resume lookup runs where it used to be skipped for a guest.
+    // Clear the upload the case above set, or this asserts a resume this reader does not have.
+    state.tables.onboarding_resume_uploads = [];
     process.env[STEP2_FLAG] = "true";
     const body = await (await recommendedRoute(req("http://localhost/api/jobs/recommended"))).json();
     expect(body.personalized).toBe(false);
