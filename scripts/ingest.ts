@@ -93,6 +93,7 @@ import {
 import { writeJobLocations } from './utils/jobLocationsWrite';
 import { findExistingJobs, probeJobsColumn, type ExistingJobRef } from './utils/canonicalJobWrite';
 import { comparableJobColumns, diffJobFields, isRowLive, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
+import { MODERATION_STATUSES, isModerationHidden, stripModerationColumns } from './utils/moderationGuard';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
@@ -1487,6 +1488,8 @@ export interface PlannedUpdate {
   original: NormalizedJob;
   /** Compared columns that differ, for the run log. Empty is impossible: an empty diff is unchanged. */
   changedColumns?: string[];
+  /** Set for a moderation-hidden row: the write must not touch is_active or status. */
+  keepLiveness?: boolean;
 }
 
 export interface PlannedWrites {
@@ -1531,8 +1534,24 @@ export function planExistingWrites(
     // Compare exactly what the update would write. A column the write leaves alone (posted_at on an
     // unknown source date, insert-only columns) can never justify a write, and a null value on a
     // defaulted column says nothing rather than "changed" (#1862).
-    const updatePayload = buildJobUpdatePayload(merged);
     const row = hit.row;
+    // A moderation-hidden row is not ingest's to bring back: the payload loses its liveness columns, so the
+    // write below cannot touch them, and the row is compared on content alone. A hidden row with no content
+    // change is unchanged (heartbeat only) rather than an update that would silently resurrect it.
+    const hidden = isModerationHidden(row);
+    const updatePayload = hidden ? stripModerationColumns(buildJobUpdatePayload(merged), row) : buildJobUpdatePayload(merged);
+    if (row && hidden) {
+      const columns = compareColumns.filter(
+        (col) => col in updatePayload && !isUnstatedPayloadValue(col, updatePayload[col])
+      );
+      const changed = diffJobFields(row, updatePayload, columns);
+      if (changed.length === 0) {
+        plan.unchanged.push({ id: hit.id, item: merged, original: originalJob });
+        continue;
+      }
+      plan.toUpdate.push({ id: hit.id, item: merged, original: originalJob, changedColumns: changed, keepLiveness: true });
+      continue;
+    }
     if (row && isRowLive(row)) {
       const columns = compareColumns.filter(
         (col) => col in updatePayload && !isUnstatedPayloadValue(col, updatePayload[col])
@@ -1597,7 +1616,7 @@ export async function touchUnchangedLastSeen(
  */
 export async function updateExistingJobs(
   supabase: any,
-  toUpdate: Array<{ id: string; item: any; original: NormalizedJob }>,
+  toUpdate: Array<{ id: string; item: any; original: NormalizedJob; keepLiveness?: boolean }>,
   stats: SourceStats,
   hasJobDescriptionsTable: boolean,
   retryDelayMs: number = UPDATE_RETRY_DELAY_MS,
@@ -1608,20 +1627,24 @@ export async function updateExistingJobs(
     const chunk = toUpdate.slice(i, i + chunkSize);
     const descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>> = [];
     await Promise.all(
-      chunk.map(async ({ id, item, original }) => {
+      chunk.map(async (entry) => {
+        const { id, item, original } = entry;
         // An unknown source date must not erase a previously known posting date; discovered_at is
         // insert-only. Same builder the change decision compares against, so the two cannot drift.
         const updateItem = buildJobUpdatePayload(item);
+        // A row a moderator took down keeps its liveness: the write omits both columns, and the statement also
+        // refuses to match such a row, so a caller that forgot the flag cannot resurrect one either.
+        const liveness = entry.keepLiveness ? {} : { is_active: true, status: 'active' };
         const doUpdate = () =>
           supabase
             .from('jobs')
             .update({
               ...updateItem,
               last_seen_at: new Date().toISOString(),
-              is_active: true,
-              status: 'active',
+              ...liveness,
             })
-            .eq('id', id);
+            .eq('id', id)
+            .not('status', 'in', `(${MODERATION_STATUSES.map((s) => `"${s}"`).join(',')})`);
 
         let { error: updErr } = await doUpdate();
         if (updErr) {
