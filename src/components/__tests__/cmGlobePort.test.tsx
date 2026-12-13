@@ -286,6 +286,18 @@ describe("the ported globe builds and draws real cities", () => {
     expect(left.map((l) => `${l.type}:${(l.target as any)?.id || (l.target as any)?.className || "?"}`)).toEqual([]);
   }, 30000);
 
+  it("builds nothing when the route changes before the data arrives", async () => {
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { unmount } = render(<CmGlobe />);
+    // The map and the aggregate are both still in flight here, which is the window a fast route change
+    // lands in. The scene must not build itself afterwards against nodes that are already detached.
+    unmount();
+    await new Promise((r) => setTimeout(r, 250));
+    expect(h.renderers.length).toBe(0);
+    expect(h.renders).toBe(0);
+    expect(globeListeners()).toEqual([]);
+  }, 30000);
+
   it("filters on a chip click and still tears everything down afterwards", async () => {
     const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
     const { unmount, container } = render(<CmGlobe />);

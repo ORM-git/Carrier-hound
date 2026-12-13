@@ -21,14 +21,26 @@ export function useCmGlobe(
     const root = rootRef.current;
     if (!root) return;
     let dispose = () => {};
+    // Set by the cleanup. Two awaits come before anything is drawn, so on a slow connection a route
+    // change can land mid-await; without this the scene would then build itself against detached
+    // nodes and keep asking for frames that nobody can see.
+    let cancelled = false;
     (async () => {
   // The design's 23 cities, in its own order, kept only where our registry has the city; counts and
   // coordinates are the live aggregate's. Dubai, Mexico City, Lagos and Nairobi are absent from the
   // registry, so they are not drawn rather than drawn with an invented number.
   const DESIGN_CITIES = ['San Francisco','New York','London','Bangalore','Singapore','Berlin','Delhi NCR','São Paulo','Tokyo','Sydney','Warsaw','Mumbai','Tel Aviv','Seattle','Paris','Austin','Amsterdam','Toronto','Dubai','Seoul','Mexico City','Lagos','Nairobi'];
+  // The map is the largest asset the page loads (716 KB raw, 264 KB gzipped), so it is fetched here,
+  // behind the mount, and in parallel with the aggregate instead of after it.
+  const mapPromise = fetch('/globe/cm-world-map.json').then(r => {
+    if (!r.ok) throw new Error(`Map asset unavailable (${r.status})`);
+    return r.json();
+  });
+  mapPromise.catch(() => {}); // awaited below; this only stops a fast failure being unhandled
   const aggRes = await fetch('/api/radar', { headers: { Accept: 'application/json' } });
   if (!aggRes.ok) throw new Error(`Radar data unavailable (${aggRes.status})`);
   const agg = await aggRes.json();
+  if (cancelled) return;
   const byName = new Map((agg.cities || []).map(c => [String(c.name).toLowerCase(), c]));
   const cities = DESIGN_CITIES.map(name => {
     const c = byName.get(name.toLowerCase());
@@ -132,7 +144,8 @@ let renderer, scene, camera, ocean, dotsMat, ray, ringPool = [], spikes = [], ri
 // Map data: countries from world-atlas 50m (Natural Earth, public domain); states/provinces from datamaps (MIT, Natural Earth);
 // India boundary from leaflet-india-boundary (ODbL, (c) OpenStreetMap contributors). Coordinates are delta-encoded lon/lat x100.
 const loader = $('#loader');
-const MAP = await (await fetch('/globe/cm-world-map.json')).json();
+const MAP = await mapPromise;
+if (cancelled) return;
 const fail = msg => { $('#loadTxt').textContent = msg; loader.querySelector('i').style.display = 'none'; };
 const hasThree = true;
 try {
@@ -800,12 +813,16 @@ frameRaf = requestAnimationFrame(frame);
     if (jobsT) clearTimeout(jobsT);
     if (toastT) clearTimeout(toastT);
     try { ro.disconnect(); } catch {}
+    // dispose() frees the renderer's own GPU state; forceContextLoss is what actually hands the WebGL
+    // context back, so repeated mounts cannot run the browser out of contexts.
+    try { renderer.forceContextLoss(); } catch {}
     try { renderer.dispose(); } catch {}
   };
   }
   })()
       .catch((err) => { onError(err?.message || 'The globe could not start on this device.'); });
     return () => {
+      cancelled = true;
       dispose();
     };
     // The scene is built once per mount on purpose: re-running it would replay the intro and rebuild
