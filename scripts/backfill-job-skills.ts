@@ -18,6 +18,7 @@
  *   npx tsx scripts/backfill-job-skills.ts                 # dry run: counts only, writes nothing
  *   npx tsx scripts/backfill-job-skills.ts --apply         # write
  *   npx tsx scripts/backfill-job-skills.ts --apply --limit 5000
+ *   npx tsx scripts/backfill-job-skills.ts --apply --from-id <last-finished-id> --to-id <window-end>
  *
  * Requires NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_KEY).
  */
@@ -35,6 +36,12 @@ const args = process.argv.slice(2);
 const APPLY = args.includes("--apply");
 const limitArg = args.indexOf("--limit");
 const LIMIT = limitArg >= 0 ? Number(args[limitArg + 1]) : Infinity;
+// Id-range sweep: a run that starts and ends inside a fixed window is resumable without a stored cursor. A range
+// that yields nothing is finished, not failed, and the next run starts after it.
+const fromArg = args.indexOf("--from-id");
+const toArg = args.indexOf("--to-id");
+const FROM_ID = fromArg >= 0 ? args[fromArg + 1] : null;
+const TO_ID = toArg >= 0 ? args[toArg + 1] : null;
 
 function client() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -70,6 +77,7 @@ async function main() {
   const before = await countState(supabase);
   console.log(`active rows: ${before.active}, without skills: ${before.missing}, with skills: ${before.withSkills}`);
   console.log(APPLY ? "MODE: apply" : "MODE: dry run (nothing is written; pass --apply to write)");
+  if (FROM_ID || TO_ID) console.log(`RANGE: (${FROM_ID ?? "min"}, ${TO_ID ?? "max"}]`);
 
   let scanned = 0;
   let filled = 0;
@@ -89,6 +97,8 @@ async function main() {
       .order("id", { ascending: true })
       .limit(BATCH);
     if (lastId) q = q.gt("id", lastId);
+    else if (FROM_ID) q = q.gt("id", FROM_ID);
+    if (TO_ID) q = q.lte("id", TO_ID);
 
     const { data: rows, error } = await q;
     if (error) {
@@ -158,7 +168,8 @@ async function main() {
     if (scanned >= LIMIT) break;
   }
 
-  console.log(`\nscanned ${scanned} rows: ${APPLY ? "filled" : "would fill"} ${filled}, no text ${emptyText}, text but no dictionary match ${noMatch}`);
+  console.log(`\nLAST_ID ${lastProcessedId ?? "(none)"}`);
+  console.log(`scanned ${scanned} rows: ${APPLY ? "filled" : "would fill"} ${filled}, no text ${emptyText}, text but no dictionary match ${noMatch}`);
   if (APPLY) {
     const after = await countState(supabase);
     console.log(`active rows: ${after.active}, without skills: ${after.missing}, with skills: ${after.withSkills}`);
