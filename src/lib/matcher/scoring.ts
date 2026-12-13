@@ -908,6 +908,8 @@ export interface RecommendedRankingJobInput {
   postedAt?: string | null;
   /** Shared recommendation score from the server (src/lib/jobs/recommendations.ts), when the feed provides one. */
   matchScore?: number | null;
+  /** Which tier admitted the row (0 = the strict pool, >0 = admitted by a relaxation). Absent means strict. */
+  tierProvenance?: { tier?: number | null; relaxations?: string[] } | null;
 }
 
 export interface RecommendedRankingPreferences {
@@ -1140,6 +1142,15 @@ export function shouldApplyRecommendedRanking(activeTab: string, sortBy: string)
  * (take it once before calling Array#sort, not inside this comparator) so every
  * comparison is evaluated against the same instant.
  */
+/**
+ * The tier a row was admitted in: 0 is the strict pool, above 0 means a relaxation let it in. A row with no
+ * provenance is a strict row, because every path that widens a row marks it.
+ */
+export function recommendedRowTier(job: RecommendedRankingJobInput): number {
+  const tier = job.tierProvenance?.tier;
+  return typeof tier === "number" && Number.isFinite(tier) ? tier : 0;
+}
+
 export function compareByRecommendedRanking(
   a: RecommendedRankingJobInput,
   b: RecommendedRankingJobInput,
@@ -1147,6 +1158,15 @@ export function compareByRecommendedRanking(
   preferences?: RecommendedRankingPreferences | null,
   now: number = Date.now()
 ): number {
+  // Tier before score (owner, 13 Dec): a row admitted by relaxing a filter is a broader match, and no score can
+  // make it an exact one. The server already sends the page tier-then-score (recommended/route.ts); the browser
+  // re-sorts the merged list to order it by the score it prints, and that pass used to lift a relaxed row above
+  // an exact one whenever the relaxed row printed a bigger number (audit: an engineering row at 82 above five
+  // design rows at 50). Comparing the tier first keeps the server's boundary and the browser's order the same.
+  const tierA = recommendedRowTier(a);
+  const tierB = recommendedRowTier(b);
+  if (tierA !== tierB) return tierA - tierB;
+
   // The feed already ranked these with the shared recommendation score: keep that order (one scoring path).
   // The weighted local score below only orders lists that carry no shared score.
   //
