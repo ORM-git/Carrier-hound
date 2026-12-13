@@ -1783,8 +1783,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
  * the pool watchdog produced. Now it runs the same cheap recent read and answers with real masked cards; only a
  * cheap read that finds nothing answers non-2xx, so the page offers a retry instead of an empty list.
  *
- * Everything here is the masked shape on purpose: a Pro card would need the auth/entitlement reads that may be
- * exactly what hung, and a degraded page must never be the reason a paid field leaks.
+ * The mask follows the entitlement, never the fallback. An entitlement the leash could not establish is answered
+ * masked, because a degraded page must never be the reason a paid field leaks. One the leash did establish gets the
+ * reader's own rows - company, apply destination, skills, logo - with only the score null, because the score is the
+ * one field that genuinely needs the pool that timed out.
  */
 async function cheapDegradedResponse(
   req: Request,
@@ -1817,7 +1819,10 @@ async function cheapDegradedResponse(
     const hasServiceKey = Boolean(getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv));
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
     // Only the columns a masked card reads: no description, no skills, no apply_url, no company identity.
-    const cols = "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, salary_text, salary_min, salary_max, currency, salary_period";
+    const MASKED_COLS = "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, salary_text, salary_min, salary_max, currency, salary_period";
+    // What a Pro reader's card reads on top of the masked set. Added only when the leash established the
+    // entitlement, because the mask follows the entitlement and not the fallback.
+    const PRO_COLS = `${MASKED_COLS}, company, apply_url, skills, logo_url`;
     // Who is calling, when it can still be established cheaply. The masked shape exists to avoid the reads that may
     // be what hung, so this gets a short leash and its failure is reported as UNKNOWN - never as false. A Pro reader
     // who trips the deadline used to be answered isPro: false, which is a wrong statement about their own account
@@ -1840,8 +1845,8 @@ async function cheapDegradedResponse(
     }
     const slug = (params.get("category") || "").toLowerCase().trim();
     const cats = slug && slug !== "all" ? expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c)) : [];
-    const read = async (withCategory: boolean) => {
-      let q = admin.from(targetTable).select(cols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+    const read = async (withCategory: boolean, columnSet: string) => {
+      let q = admin.from(targetTable).select(columnSet).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) q = q.eq("is_active", true);
       if (withCategory && cats.length > 0) q = q.in("category", cats);
       const query = Promise.resolve(q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize));
@@ -1858,8 +1863,18 @@ async function cheapDegradedResponse(
     };
     // One read, category applied when there is one: another category's rows under this heading would be a silent
     // lie about what the user picked, so an empty cheap read is the 503 below instead.
-    const result = await read(true);
-    const rows: any[] = result && !result.error && Array.isArray(result.data) ? result.data : [];
+    //
+    // An established Pro reader's card needs company, apply_url, skills and logo, so that read is wider. If the
+    // wider read comes back empty - a column the table does not have, or a read that stalls - the masked read is
+    // tried once more rather than answering a paid reader with a 503 over a shape problem.
+    let unmask = isPro === true && hasServiceKey;
+    let result = await read(true, unmask ? PRO_COLS : MASKED_COLS);
+    let rows: any[] = result && !result.error && Array.isArray(result.data) ? result.data : [];
+    if (unmask && rows.length === 0) {
+      unmask = false;
+      result = await read(true, MASKED_COLS);
+      rows = result && !result.error && Array.isArray(result.data) ? result.data : [];
+    }
     if (rows.length === 0) {
       return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
     }
@@ -1867,7 +1882,7 @@ async function cheapDegradedResponse(
     const jobs = rows.slice(0, pageSize).map((row: any) => ({
       id: row.id,
       title: row.title || "Untitled Position",
-      company: "Verified Employer",
+      company: unmask ? row.company || "Verified Employer" : "Verified Employer",
       companyGroupId: null,
       location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
       date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
@@ -1883,14 +1898,14 @@ async function cheapDegradedResponse(
       country: displayCountry(row.country_code, row.country),
       type: wireJobType(row.job_type),
       directSource: Boolean(row.verified ?? true),
-      applyUrl: "",
-      applyDestination: classifyApplyDestination(""),
+      applyUrl: unmask ? row.apply_url || "" : "",
+      applyDestination: classifyApplyDestination(unmask ? row.apply_url || "" : ""),
       description: "",
-      skills: [],
+      skills: unmask && Array.isArray(row.skills) ? row.skills : [],
       postedAt: row.posted_at || row.created_at,
       firstSeenAt: row.first_seen_at ?? null,
-      logoUrl: null,
-      logo_url: null,
+      logoUrl: unmask ? row.logo_url ?? null : null,
+      logo_url: unmask ? row.logo_url ?? null : null,
       matchScore: null,
     }));
     // A page that carries rows must not look like the end of the list. This answer has no total (unknown, never a

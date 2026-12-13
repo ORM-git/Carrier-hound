@@ -1069,6 +1069,31 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("a Pro reader who trips the deadline gets their own rows unmasked, with scores null", async () => {
+      // The mask is a Free-tier behaviour, not a fallback behaviour. When the leash establishes that the caller is
+      // Pro, the fallback serves their rows with company, apply destination and skills intact: the reader loses the
+      // score, which genuinely needs the pool, and not the card they paid for.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        const body = await res.json();
+        expect(body.isPro).toBe(true);
+        expect(body.jobs.length).toBe(5);
+        expect(body.jobs.every((j: any) => typeof j.company === "string" && j.company !== "Verified Employer")).toBe(true);
+        expect(body.jobs.every((j: any) => typeof j.applyUrl === "string" && j.applyUrl.length > 0)).toBe(true);
+        expect(body.jobs.some((j: any) => Array.isArray(j.skills) && j.skills.length > 0)).toBe(true);
+        expect(body.jobs.every((j: any) => j.matchScore === null)).toBe(true);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 25000);
+
     it("a degraded page with rows hands back a cursor, so the list does not look finished", async () => {
       // Measured on production: a deadline-fallback page returned 25 rows, no nextCursor and no hasNextPage, so the
       // reader's page had nothing to continue from and the feed simply stopped - the end-of-list the owner keeps
