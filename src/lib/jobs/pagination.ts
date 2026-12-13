@@ -76,6 +76,31 @@ export function refillTarget(loaded: number, reached: number): number | null {
 }
 
 /**
+ * The target the loader aims for, including the escape from the lookahead deadlock (owner, 13 Dec: "scroll niche jaa
+ * hi nhi rha"). `reached` counts RENDERED cards and `loaded` counts fetched pages, so on a degraded answer - where most
+ * fetched rows never survive the filter - the loader runs PREFETCH_PAGES ahead of what rendered and `refillTarget`
+ * returns null, which used to stop both automatic paths for good.
+ *
+ * The escape is bounded by YIELD, not by a number: one extra page per reader gesture, at most `ceiling` per gesture,
+ * and never once two consecutive pages have added nothing. A filter that is merely selective keeps pulling; one that
+ * has run dry ends.
+ */
+export function nextRefillTarget(args: {
+  loaded: number;
+  reached: number;
+  hasNextPage: boolean;
+  gesturePages: number;
+  cardlessPages: number;
+  ceiling: number;
+}): number | null {
+  if (!args.hasNextPage) return null;
+  const normal = refillTarget(args.loaded, args.reached);
+  if (normal !== null) return normal;
+  if (args.gesturePages >= args.ceiling || args.cardlessPages >= 2) return null;
+  return args.loaded + 1;
+}
+
+/**
  * True when a continuation cannot make progress: the server repeated a cursor (`sent` or one already
  * consumed), or dropped the cursor of a cursor-paged stream while still reporting more. Page-numbered
  * streams (no cursor sent, none returned) always progress.
