@@ -143960,5 +143960,201 @@
     "type": "keka",
     "target": "zypp",
     "enabled": true
+  },
+  {
+    "id": "manatal-cashcow",
+    "name": "Cashcow",
+    "type": "manatal",
+    "target": "cashcow",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-codebuddy",
+    "name": "Codebuddy",
+    "type": "pinpoint",
+    "target": "codebuddy",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-digitalf5",
+    "name": "DigitalF5",
+    "type": "pinpoint",
+    "target": "digitalf5",
+    "enabled": true
+  },
+  {
+    "id": "manatal-extraaedge",
+    "name": "ExtraaEdge",
+    "type": "manatal",
+    "target": "extraaedge",
+    "enabled": true
+  },
+  {
+    "id": "manatal-greedygame",
+    "name": "GreedyGame",
+    "type": "manatal",
+    "target": "greedygame",
+    "enabled": true
+  },
+  {
+    "id": "manatal-hornet",
+    "name": "Hornet",
+    "type": "manatal",
+    "target": "hornet",
+    "enabled": true
+  },
+  {
+    "id": "keka-idodevices",
+    "name": "iDO Devices Private Limited",
+    "type": "keka",
+    "target": "idodevices",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-jobizo",
+    "name": "Jobizo",
+    "type": "pinpoint",
+    "target": "jobizo",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-kaartech",
+    "name": "KaarTech",
+    "type": "pinpoint",
+    "target": "kaartech",
+    "enabled": true
+  },
+  {
+    "id": "manatal-medlife",
+    "name": "Medlife",
+    "type": "manatal",
+    "target": "medlife",
+    "enabled": true
+  },
+  {
+    "id": "breezy-mello",
+    "name": "Mello",
+    "type": "breezy",
+    "target": "mello",
+    "enabled": true
+  },
+  {
+    "id": "manatal-motorama",
+    "name": "Motorama",
+    "type": "manatal",
+    "target": "motorama",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-newtrace",
+    "name": "Newtrace",
+    "type": "pinpoint",
+    "target": "newtrace",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-peel-works",
+    "name": "Peel-Works",
+    "type": "pinpoint",
+    "target": "peel-works",
+    "enabled": true
+  },
+  {
+    "id": "manatal-opentap",
+    "name": "OpenTap",
+    "type": "manatal",
+    "target": "opentap",
+    "enabled": true
+  },
+  {
+    "id": "manatal-plug",
+    "name": "Plug",
+    "type": "manatal",
+    "target": "plug",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-rapido",
+    "name": "Rapido",
+    "type": "pinpoint",
+    "target": "rapido",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-sedna",
+    "name": "Sedna Horeca",
+    "type": "pinpoint",
+    "target": "sedna",
+    "enabled": true
+  },
+  {
+    "id": "breezy-shopx",
+    "name": "ShopX",
+    "type": "breezy",
+    "target": "shopx",
+    "enabled": true
+  },
+  {
+    "id": "breezy-spark",
+    "name": "Spark.Live",
+    "type": "breezy",
+    "target": "spark",
+    "enabled": true
+  },
+  {
+    "id": "manatal-supersourcing",
+    "name": "Supersourcing",
+    "type": "manatal",
+    "target": "supersourcing",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-techfino",
+    "name": "Techfino Capital",
+    "type": "pinpoint",
+    "target": "techfino",
+    "enabled": true
+  },
+  {
+    "id": "manatal-uniacco",
+    "name": "UniAcco",
+    "type": "manatal",
+    "target": "uniacco",
+    "enabled": true
+  },
+  {
+    "id": "keka-unicommerce",
+    "name": "Unicommerce",
+    "type": "keka",
+    "target": "unicommerce",
+    "enabled": true
+  },
+  {
+    "id": "breezy-vahdamteas",
+    "name": "Vahdam Teas",
+    "type": "breezy",
+    "target": "vahdamteas",
+    "enabled": true
+  },
+  {
+    "id": "manatal-vicara",
+    "name": "Vicara",
+    "type": "manatal",
+    "target": "vicara",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-voltmoney",
+    "name": "Volt Money",
+    "type": "pinpoint",
+    "target": "voltmoney",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-wldd",
+    "name": "Wubba Lubba Dub Dub",
+    "type": "pinpoint",
+    "target": "wldd",
+    "enabled": true
   }
 ]
