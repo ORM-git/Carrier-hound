@@ -173,9 +173,9 @@ describe("Task 10: per-user fields are recomputed after the read", () => {
   });
 
   it("the store refuses an entry carrying a per-user field (mutation guard)", () => {
-    expect(isRowsEntrySafe({ rows: [{ id: "x", matchScore: 80 }], hasNextPage: false, nextCursor: null, approximateTotalCount: 1, totalCountScope: "matched" })).toBe(false);
-    expect(isRowsEntrySafe({ rows: [{ id: "x", nested: { salary_display: "€1" } }], hasNextPage: false, nextCursor: null, approximateTotalCount: 1, totalCountScope: "matched" })).toBe(false);
-    expect(isRowsEntrySafe({ rows: [{ id: "x" }], hasNextPage: false, nextCursor: null, approximateTotalCount: 1, totalCountScope: "matched" })).toBe(true);
+    expect(isRowsEntrySafe({ rows: [{ id: "x", matchScore: 80 }], hasNextPage: false, nextCursor: null, approximateTotalCount: 1, totalCountScope: "matched", pageSize: 1 })).toBe(false);
+    expect(isRowsEntrySafe({ rows: [{ id: "x", nested: { salary_display: "€1" } }], hasNextPage: false, nextCursor: null, approximateTotalCount: 1, totalCountScope: "matched", pageSize: 1 })).toBe(false);
+    expect(isRowsEntrySafe({ rows: [{ id: "x" }], hasNextPage: false, nextCursor: null, approximateTotalCount: 1, totalCountScope: "matched", pageSize: 1 })).toBe(true);
   });
 });
 

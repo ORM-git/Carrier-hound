@@ -82,7 +82,7 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     state.selects = [];
     state.inFilters = [];
     state.shuffleOnIn = false;
-    state.users = { "tok-free": { id: "u_free", email: "free@example.com" } };
+    state.users = { "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} } };
     state.tables = { jobs: [mk(1), mk(2), mk(3)], jobs_public: [mk(1), mk(2), mk(3)], subscriptions: [] };
   });
 

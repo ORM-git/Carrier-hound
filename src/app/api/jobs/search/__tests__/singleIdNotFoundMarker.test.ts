@@ -68,7 +68,7 @@ beforeAll(async () => {
 }, 60000);
 
 beforeEach(() => {
-  state.users = { "tok-free": { id: "u_free", email: "free@example.com" } };
+  state.users = { "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} } };
   state.tables = { jobs: [{ ...BASE }, { ...EXPIRED }], jobs_public: [], subscriptions: [] };
 });
 

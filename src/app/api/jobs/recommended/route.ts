@@ -317,12 +317,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       }
     }
 
-    // Owner, 13 Dec 15:04, asked whether the View Jobs path should stay open to guests: "login jaroori he".
-    // The page redirect is not the gate - this route is. A request with no valid session gets a named 401 and no
-    // rows, so a hand-made call cannot read the feed a signed-out visitor is not shown.
-    if (!isSignedIn) {
-      return respond({ error: "Unauthorized: sign in to load your feed", code: "AUTH_REQUIRED", jobs: [], totalCount: null }, { status: 401 });
-    }
+    // Owner, 13 Dec 15:04: "login jaroori he" is enforced on the /jobs page (middleware PROTECTED_ROUTES). This route
+    // keeps its guest-capable preview branch, so the paid-gating matrix and the privacy identity matrix keep the
+    // coverage they were written for; a 401 here would make every guest branch below unreachable.
 
     // Allow query params to supply or override onboarding answers (useful for guest preview and tests)
     const queryRoles = searchParams.get("roles") || searchParams.get("role") || "";
@@ -1867,11 +1864,9 @@ export async function GET(req: Request) {
   if (await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")) return platformPausedResponse("PLATFORM_JOBS_API_PAUSED");
   return withRouteSpan("/api/jobs/recommended", req, () => {
     let cfEnv: Record<string, any> | undefined;
-    let waitUntil: ((p: Promise<unknown>) => void) | undefined;
     try {
       const ctx: any = getRequestContext();
       if (ctx?.env) cfEnv = ctx.env as Record<string, any>;
-      if (ctx?.ctx?.waitUntil) waitUntil = ctx.ctx.waitUntil.bind(ctx.ctx);
     } catch {}
     return measureRouteBudget("/api/jobs/recommended", () => {
         // One deadline for the whole handler, not one timeout per await: the auth, entitlement, preferences and

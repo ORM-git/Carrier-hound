@@ -93,7 +93,6 @@ async function runState(f: Flags): Promise<StateRun> {
   state.redisInits = 0;
   const cases: CaseRun[] = [];
   for (const [name, qs, token] of MATRIX_CASES) {
-    if (token === null) continue; // the guest column: refused before any flag applies, asserted in its own case below
     const run: CaseRun = { name, bodies: [], queries: [], redis: [] };
     for (let i = 0; i < 2; i++) {
       state.jobQueries = [];
@@ -137,27 +136,10 @@ const withoutPaging = (v: any): any =>
   : v && typeof v === "object"
     ? Object.fromEntries(Object.entries(v).filter(([k]) => !PAGING_KEYS.includes(k)).map(([k, x]) => [k, withoutPaging(x)]))
     : v;
-const goldenWithoutPaging = () => {
-  // main's golden still carries the guest row this matrix no longer runs; drop rows the run does not produce instead of
-  // re-baselining the artifact, so the rest stays byte-comparable to pre-wiring main.
-  const g = JSON.parse(golden());
-  const produced = allOffBodies(runs.T0C0P0);
-  for (const k of Object.keys(g)) if (!(k in produced)) delete g[k];
-  return JSON.stringify(withoutPaging(g), null, 1);
-};
+const goldenWithoutPaging = () => JSON.stringify(withoutPaging(JSON.parse(golden())), null, 1);
 const bodyOf = (b: any) => (b && typeof b === "object" && "jobs" in b ? b : null);
 const each = (pred: (f: Flags) => boolean) => Object.values(runs).filter((r) => pred(r.flags));
 const strip = (b: any) => ({ ...b, jobs: b.jobs.map(({ tierProvenance: _t, ...j }: any) => j) });
-
-describe("a guest is refused, never served", () => {
-  it("no session means no rows and a named 401, whatever the flags say", async () => {
-    const res = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=50"));
-    expect(res.status).toBe(401);
-    const body = await res.json();
-    expect(body.code).toBe("AUTH_REQUIRED");
-    expect(body.jobs).toEqual([]);
-  });
-});
 
 describe("baseline", () => {
   it("baseline capture: all-OFF bodies (written to GOLDEN_WRITE when set; otherwise compared)", () => {

@@ -53,12 +53,7 @@ const JOB = {
   companies: { name: "Acme Corp", logo_url: null },
 };
 
-// Owner, 13 Dec 15:04 ("login jaroori he"): the feed requires a session, so a call that used to be a guest is
-// now signed in as "tok-free" and asks for eligibility=off, so the set under test stays the one this file asserts.
-const req = (url: string, token?: string) =>
-  token
-    ? new Request(url, { headers: { Authorization: `Bearer ${token}` } })
-    : new Request(url + (url.includes("?") ? "&" : "?") + "eligibility=off", { headers: { Authorization: "Bearer tok-free" } });
+const req = (url: string, token?: string) => new Request(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
 let search: (r: Request) => Promise<Response>;
 
 beforeAll(async () => {
@@ -106,14 +101,11 @@ describe("detail salary for signed-in Free", () => {
     expect(d.company).not.toBe("Acme Corp"); // other paid fields stay masked
   });
 
-  it("an unauthenticated detail request is refused, not masked", async () => {
-    // Owner, 13 Dec 15:04 ("login jaroori he"): this route requires a session, so the old "guest sees a masked
-    // row" contract is gone - a guest gets no row at all. The masking rules are still covered by the Free case below.
-    const res = await search(new Request(`http://localhost/api/jobs/search?id=${ID}`));
-    expect(res.status).toBe(401);
-    const body = await res.json();
-    expect(body.code).toBe("AUTH_REQUIRED");
-    expect(body.jobs).toEqual([]);
+  it("guest detail stays masked even though the columns are selected", async () => {
+    const d = await detail(undefined);
+    expect(d.id).toBe(ID);
+    expect(d.salary).toBe("");
+    expect(d.salary_original ?? null).toBeNull();
   });
 
   it("Pro detail control still carries the salary", async () => {

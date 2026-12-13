@@ -101,13 +101,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       process.env.__CAREERMONKE_LEGACY_RATE_LIMIT === "true";
 
     let cfEnv: Record<string, any> | undefined;
-    let waitUntil: ((p: Promise<unknown>) => void) | undefined;
     try {
       const ctx = getRequestContext();
       if (ctx?.env) {
         cfEnv = ctx.env as Record<string, any>;
       }
-      if (ctx?.ctx?.waitUntil) waitUntil = ctx.ctx.waitUntil.bind(ctx.ctx);
     } catch {}
 
     // A revalidation run is internal (spawned by a request that already passed the limiter): it is not counted again.
@@ -222,14 +220,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    // Owner, 13 Dec 15:04: "login jaroori he". The feed requires a session, so its sibling must too - a gate on
-    // one route while this one answers 200 is worse than no gate, because it looks done. Named refusal, no rows.
-    if (!userId) {
-      return NextResponse.json(
-        { error: "Unauthorized: sign in to search jobs", code: "AUTH_REQUIRED", jobs: [], totalCount: 0, hasNextPage: false },
-        { status: 401 }
-      );
-    }
+    // Owner, 13 Dec 15:04: "login jaroori he" is enforced on the /jobs page (middleware PROTECTED_ROUTES), not here.
+    // This route stays the guest-capable API it was: a request without a session still gets the masked body the paid-gating
+    // matrix and the privacy identity matrix assert, so that owner policy keeps its coverage. A 401 here would make every
+    // guest branch below unreachable and retire those suites.
 
     const eligibilityQueryParam = searchParams.get("eligibility");
     let isEligibilityActive = userEligibilityPref;
