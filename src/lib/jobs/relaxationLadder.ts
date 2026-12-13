@@ -12,7 +12,13 @@
  * rung list from `planRungs` today; /api/jobs/search is the next change and will import the same function, so the two
  * routes cannot drift once both are wired:
  *
- *   date posted, work model, job type, level, location, CATEGORY, country
+ *   date posted, job type, level, location, country
+ *
+ * Two filters were removed from the ladder outright (owner, 13 Dec, second report on the same screenshot): the
+ * CATEGORY the reader picked and the WORK MODEL they ticked. A relaxed category answered a Design search with
+ * engineering jobs wearing a "Broader match" tag and a match score, and a relaxed work model answers a "Remote" chip
+ * with on-site rows. Both are statements the reader made on the screen in front of them, and widening past either is
+ * answering a question they did not ask. Fewer honest rows beats more rows that are not what was asked for.
  *
  * Salary is NOT on the ladder (owner, 13 Dec). It was the first rung, and relaxing it served jobs under a floor the
  * reader had set: a stated salary below the floor came back as if it were a match, which reads as a broken product and
@@ -40,11 +46,9 @@ import type { Relaxation } from "@/lib/checklist/tierContinuation";
 /** Softest first, the reader's own category second to last, country last. */
 export const LADDER_RUNGS = [
   "date",
-  "work_model",
   "job_type",
   "seniority",
   "place",
-  "category",
   "other_countries",
 ] as const;
 
@@ -102,6 +106,11 @@ export function rungLabels(relaxations: readonly string[] | null | undefined): s
   // Not a rung, but it is a reason a row can carry: the reader asked to see below their salary floor. The label is
   // the same word the ladder would have used, so the card reads the same either way.
   byRelaxation.set("salary", SALARY_FLOOR_LABEL);
+  // Also not a rung any more: the category stopped being one on 13 Dec, but a row can still carry `role` - a page
+  // cached before the change, or a tail row whose own category differs from the chip. The reader should read
+  // "Category", not the contract's internal key.
+  byRelaxation.set("role", RUNG_LABEL.category);
+  byRelaxation.set("work_model", RUNG_LABEL.work_model);
   return relaxations.map((r) => byRelaxation.get(r) ?? r);
 }
 
