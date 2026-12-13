@@ -194,27 +194,47 @@ export const JOBS_PER_SOURCE_MEASURED = 33.1;
 export const SLOW_DAY_HEADROOM = 1.2;
 
 /**
- * Mean postings per board, by family, measured 13 Dec 2026 by probing every net-new token in the pool
- * (lever 3,077 tokens, ashby 1,477, greenhouse 5,832, bamboohr 1,891 of 7,704, workable 186, and 313
- * SmartRecruiters tenants found through the public search index). A family's own mean is what a slice
- * containing it actually costs; the corpus average below is the right default only when no dense family
- * is in the slice.
+ * Mean postings per wired board, by family, measured 13 Dec 2026 from the run logs themselves.
  *
- * SmartRecruiters is the case that forced this: at 464 postings per board it is fourteen times the corpus
- * average, so a slice with 30 of its boards in it needs ~13,000 jobs more than sliceSize x 33.1 predicts,
- * and a cap that falls short truncates the tail - which is never fetched later, because slice order is
- * positional from a config file.
+ * Source: the `[Source Summary] <name> (<family>): fetched=N` line every source prints, across run
+ * 49070907694 job 150947049373 (shard 11 of 12, 823 sources) and run 49060785985 job 150912209551
+ * (shard 10 of 12, 1,158 sources) - 1,981 boards in total, overall mean 35.48, which is what
+ * JOBS_PER_SOURCE_MEASURED (33.1) already said for the corpus as a whole. What the corpus average
+ * cannot say is the spread inside it: workable averages 224 postings a board and bamboohr 11, so the
+ * cost of a slice depends on which families landed in it, not on the corpus average.
  *
- * Families not listed here fall back to JOBS_PER_SOURCE_MEASURED, which is deliberately the higher number:
- * an unlisted family can leave headroom unused, but it cannot truncate a slice.
+ * The first version of this map held the discovery-pool probe means (greenhouse 8.0, bamboohr 2.5),
+ * which are what an arbitrary token yields, not what a board that survived wiring yields. Every one sat
+ * below the corpus average, so the family estimate could never beat sliceSize x 33.1 and the mechanism
+ * was inert. These are the wired-board means instead, and every one above the corpus average now
+ * raises the cap.
+ *
+ * A family with fewer than 20 observed boards is absent and falls back to the corpus average: a mean
+ * from a handful of boards is noise, and the fallback is the safe direction (an unlisted family can
+ * leave headroom unused, it cannot truncate a slice). Excluded on that rule: wpjobs (n=17), recruitee
+ * (12), jsonld (7), zoho_recruit (6), successfactors (2), jazzhr (1), manatal (1), remoteok (1).
+ *
+ * The means sit far above their medians (greenhouse 49.6 against 19, workable 224 against 140) because
+ * a few very large boards carry the tail. Mean is the right statistic for a total, which is what this
+ * estimate is; SLOW_DAY_HEADROOM is the margin on top.
  */
 export const JOBS_PER_SOURCE_BY_FAMILY: Readonly<Record<string, number>> = {
-  smartrecruiters: 464,
-  lever: 15.0,
-  workable: 14.1,
-  greenhouse: 8.0,
-  ashby: 6.8,
-  bamboohr: 2.5,
+  smartrecruiters: 229, // n=24
+  workable: 224, // n=51
+  greenhouse: 50, // n=496
+  lever: 35, // n=201
+  breezy: 34, // n=108
+  comeet: 29, // n=34
+  pinpoint: 23, // n=31
+  ashby: 21, // n=265
+  teamtailor: 19, // n=27
+  personio: 18, // n=26
+  paylocity: 16, // n=220
+  rippling: 13, // n=65
+  keka: 12, // n=55
+  gem: 11, // n=39
+  htmllist: 11, // n=26
+  bamboohr: 11, // n=266
 };
 
 /** Jobs a slice is expected to fetch: the sum of each source's family mean, or the corpus average if unknown. */

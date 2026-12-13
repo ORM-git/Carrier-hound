@@ -68,7 +68,7 @@ describe("effectiveRunJobCap", () => {
  * and a cap that falls short truncates the tail, which is never fetched again.
  */
 describe("sliceJobEstimate", () => {
-  it("sums each source's own family mean, and falls back to the corpus average for an unmeasured family", () => {
+  it("sums each source's own family mean", () => {
     const sources = [
       { type: "smartrecruiters" },
       { type: "smartrecruiters" },
@@ -78,7 +78,17 @@ describe("sliceJobEstimate", () => {
     expect(sliceJobEstimate(sources)).toBe(
       2 * JOBS_PER_SOURCE_BY_FAMILY.smartrecruiters +
         JOBS_PER_SOURCE_BY_FAMILY.bamboohr +
-        JOBS_PER_SOURCE_MEASURED
+        JOBS_PER_SOURCE_BY_FAMILY.paylocity
+    );
+  });
+
+  it("falls back to the corpus average for a family too rare to have a measured mean", () => {
+    // successfactors is deliberately absent from the map: two boards is not a mean. If it is ever added
+    // with a real sample, this test is the one that says so.
+    expect(JOBS_PER_SOURCE_BY_FAMILY.successfactors).toBeUndefined();
+    expect(sliceJobEstimate([{ type: "successfactors" }])).toBe(JOBS_PER_SOURCE_MEASURED);
+    expect(sliceJobEstimate([{ type: "smartrecruiters" }, { type: "successfactors" }])).toBe(
+      JOBS_PER_SOURCE_BY_FAMILY.smartrecruiters + JOBS_PER_SOURCE_MEASURED
     );
   });
 
@@ -97,9 +107,10 @@ describe("effectiveRunJobCap with the slice's own families", () => {
       ...Array.from({ length: 100 }, () => ({ type: "paylocity" })),
     ];
     const cap = effectiveRunJobCap(WORKFLOW_DEFAULT_RUN_CAP, sources.length, { sliceFamilies: sources });
-    // 300 x 464 + 100 x 33.1 = 142,510, x 1.2 = 171,012. Compared within one job because the two orderings of the
-    // same multiplication round differently in floating point, and a cap that is one job high is not a defect.
-    const expected = (300 * JOBS_PER_SOURCE_BY_FAMILY.smartrecruiters + 100 * JOBS_PER_SOURCE_MEASURED) * SLOW_DAY_HEADROOM;
+    // 300 x 229 + 100 x 16 = 70,300, x 1.2 = 84,360, well clear of the workflow default of 15,000. Compared within
+    // one job because the two orderings of the same multiplication round differently in floating point, and a cap
+    // that is one job high is not a defect.
+    const expected = (300 * JOBS_PER_SOURCE_BY_FAMILY.smartrecruiters + 100 * JOBS_PER_SOURCE_BY_FAMILY.paylocity) * SLOW_DAY_HEADROOM;
     expect(Math.abs(cap - expected)).toBeLessThanOrEqual(1);
     // And strictly above the corpus formula, which is the bug: 400 x 33.1 x 1.2 = 15,888.
     expect(cap).toBeGreaterThan(Math.ceil(sources.length * JOBS_PER_SOURCE_MEASURED * SLOW_DAY_HEADROOM));
