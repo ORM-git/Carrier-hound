@@ -3,13 +3,12 @@
 import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
 import React from "react";
 import Link from "next/link";
-import { ArrowRight, Briefcase, Clock, Coins, DollarSign, Euro, Eye, EyeOff, Heart, IndianRupee, Laptop, Lock, MapPin, PoundSterling, Sparkles, TrendingUp } from "lucide-react";
+import { ArrowRight, Briefcase, Clock, DollarSign, Eye, EyeOff, Heart, Laptop, Lock, MapPin, Sparkles, TrendingUp } from "lucide-react";
 import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
-import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
 
 export interface JobCardContentProps {
   /** Optional landing preview slots. Default Jobs presentation/actions are unchanged. */
@@ -65,34 +64,12 @@ export function cmArrivalAt(job: { firstSeenAt?: unknown } | null | undefined, n
   return new Date(t).toISOString();
 }
 
-/**
- * The salary chip's icon must not contradict the number. It always drew a dollar sign, so a rupee salary read
- * "$ Rs40L - Rs60L" (owner, 13 Dec: seen on the Razorpay card). The symbol follows the currency the text starts
- * with; a value with no recognised symbol gets a neutral coin icon rather than a guessed currency.
- */
-function SalaryIcon({ salary, className }: { salary: string | null | undefined; className: string }) {
-  const s = (salary || "").trim();
-  // The value usually carries its own symbol ("\u20b940L - \u20b960L"); drawing one too read as "\u20b9 \u20b940L" (owner, 13 Dec).
-  if (/^[\u20b9$\u20ac\u00a3\u00a5]/.test(s)) return null;
-  if (/\b(?:inr|rs\.?)\b/i.test(s)) return <IndianRupee className={className} />;
-  if (/\b(?:usd)\b/i.test(s)) return <DollarSign className={className} />;
-  if (/\b(?:eur)\b/i.test(s)) return <Euro className={className} />;
-  if (/\b(?:gbp)\b/i.test(s)) return <PoundSterling className={className} />;
-  return <Coins className={className} />;
-}
-
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
 export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, scoreUnavailable = false, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
   const facts = jobFacts(job);
-  // Owner, 13 Dec: a row that is only here because a filter gave way says so on the card, in the same pill row the
-  // category uses. No new visual language - one more pill, same size, same colours - and the tooltip names the
-  // filters that relaxed. Rows from the strict pool carry tier 0 and print nothing.
-  const relaxedNote = job.tierProvenance && job.tierProvenance.tier > 0
-    ? relaxedReason(job.tierProvenance.relaxations)
-    : null;
   const destinationLabel = applyDestinationLabel(isPro ? job.applyUrl : "");
   // Owner (3 Dec): the unverified label is never shown; verified kinds keep their honest label.
   const showDestinationLabel = destinationLabel !== UNVERIFIED_APPLY_LABEL;
@@ -168,15 +145,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                           ))}
                                         </div>
                                       )}
-                                      {relaxedNote && (
-                                        <span
-                                          data-testid="job-card-relaxed-pill"
-                                          title={relaxedNote}
-                                          className="inline-flex items-center h-5 px-1.5 py-0.5 rounded text-[11px] font-medium border leading-none border-[#CBD5E1] bg-[#F1F5F9] text-[#475569]"
-                                        >
-                                          {RELAXED_PILL}
-                                        </span>
-                                      )}
                                     </div>
                                   </div>
                                 </div>
@@ -184,14 +152,10 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                 {/* Role, tags and metadata remain one uninterrupted group. */}
 
                                 {/* Aligned 2-row × 3-column metadata grid, 16px SVG icons, 4px gap, 13px text.
-                                    Same six facts, same labels and values as the detail (owner, 12 Dec).
-                                    Owner, 13 Dec: salary moved to row 1, column 3 ("3rd column ke 1st row me payment
-                                    rakho") and the work model took the cell salary left in row 2. Each chip is placed in
-                                    its own cell instead of flowing, so the salary stays in column 3 even when the
-                                    location chip is suppressed for repeating the work model. */}
+                                    Same six facts, same order, same labels and values as the detail (owner, 12 Dec). */}
                                 <div data-testid="card-facts-desktop" className="grid grid-cols-3 grid-rows-2 gap-x-4 gap-y-2 text-[13px] font-semibold text-[#1E293B]">
                                   {/* Row 1, Col 1: Location (blurred placeholder for non-Pro; the real value never enters their DOM) */}
-                                  {showLocation && <div className="col-start-1 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5">
+                                  {showLocation && <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
                                     <MapPin className="w-4 h-4 text-[#475569] shrink-0" />
                                     {canSeeLocation ? (
                                       <span className="truncate" title={facts.location}>{facts.location}</span>
@@ -202,18 +166,38 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
 
                                   {/* Row 1, Col 2: Job type */}
                                   {facts.jobType && (
-                                    <div className="col-start-2 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5">
+                                    <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
                                       <Briefcase className="w-4 h-4 text-[#475569] shrink-0" />
                                       <span className="truncate">{facts.jobType}</span>
                                     </div>
                                   )}
 
-                                  {/* Row 1, Col 3: Salary (blurred placeholder for non-Pro; the real value never enters their DOM) */}
+                                  {/* Row 1, Col 3: Work model */}
+                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
+                                    <Laptop className="w-4 h-4 text-[#475569] shrink-0" />
+                                    <span className="truncate">{facts.workModel}</span>
+                                  </div>
+
+                                  {/* Row 2, Col 1: Seniority level */}
+                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
+                                    <TrendingUp className="w-4 h-4 text-[#475569] shrink-0" />
+                                    <span className="truncate">{facts.level}</span>
+                                  </div>
+
+                                  {/* Row 2, Col 2: Experience. Omitted when nothing in the row states one, like the detail. */}
+                                  {facts.experience && (
+                                    <div className="flex items-center gap-1.5 min-w-0 truncate h-5" data-testid="card-experience">
+                                      <Clock className="w-4 h-4 text-[#475569] shrink-0" />
+                                      <span className="truncate">{facts.experience}</span>
+                                    </div>
+                                  )}
+
+                                  {/* Row 2, Col 3: Salary (blurred placeholder for non-Pro; the real value never enters their DOM) */}
                                   <div
-                                    className="col-start-3 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5"
+                                    className="flex items-center gap-1.5 min-w-0 truncate h-5"
                                     title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
                                   >
-                                    {(canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-4 h-4 text-[#475569] shrink-0" />}
+                                    {(canSeeSalary ? Boolean(job.salary?.trim()) : true) && <DollarSign className="w-4 h-4 text-[#475569] shrink-0" />}
                                     {canSeeSalary ? (
                                       <>
                                         <span className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}>
@@ -228,24 +212,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     ) : (
                                       <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
                                     )}
-                                  </div>
-
-                                  {/* Row 2, Col 1: Seniority level */}
-                                  <div className="col-start-1 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    <TrendingUp className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate">{facts.level}</span>
-                                  </div>
-
-                                  {/* Row 2, Col 2: Experience. "0+ years" when the row states no requirement (owner, 13 Dec). */}
-                                  <div className="col-start-2 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5" data-testid="card-experience">
-                                    <Clock className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate">{facts.experience}</span>
-                                  </div>
-
-                                  {/* Row 2, Col 3: Work model */}
-                                  <div className="col-start-3 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    <Laptop className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate">{facts.workModel}</span>
                                   </div>
                                 </div>
 
@@ -350,12 +316,13 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                       isPro={isPro}
                                     />
                                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">
-                                      {scoreDescription ? "PREVIEW SCORE" : cardZeroSkills
-                                        ? "EXPERIENCE MATCH"
-                                        : (() => {
-                                            const tier = matchTier(matchScore);
-                                            return tier ? MATCH_TIER_CARD_LABEL[tier] : "FAIR MATCH";
-                                          })()}
+                                      {/* The caption names the match, never a dimension the card has no data for.
+                                          It used to switch to "EXPERIENCE MATCH" exactly when the card carried no
+                                          skills - naming the one thing it could not see, over a floored number. */}
+                                      {scoreDescription ? "PREVIEW SCORE" : (() => {
+                                        const tier = matchTier(matchScore);
+                                        return tier ? MATCH_TIER_CARD_LABEL[tier] : "FAIR MATCH";
+                                      })()}
                                     </div>
                                   </div>
 
@@ -428,11 +395,8 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     {job.category ? (
                                       <div className="text-xs text-[#475569] truncate mt-0.5">
                                         {job.category && <span className="capitalize">{job.category}</span>}
-                                        {relaxedNote && <span data-testid="job-card-relaxed-note" className="ml-1.5 text-[#8A94AE]" title={relaxedNote}>· {RELAXED_PILL}</span>}
                                       </div>
-                                    ) : (relaxedNote ? (
-                                      <div data-testid="job-card-relaxed-note" className="text-xs text-[#8A94AE] truncate mt-0.5" title={relaxedNote}>{RELAXED_PILL}</div>
-                                    ) : null)}
+                                    ) : null}
                                   </div>
                                 </div>
 
@@ -480,24 +444,39 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
 
                               {/* Title and metadata remain one uninterrupted group. */}
 
-                              {/* Card facts as a 3-column x 2-row grid: the same six facts as the detail
+                              {/* Card facts as a 3-column x 2-row grid: the same six facts, in the detail's order
                                   (owner, 12 Dec: "isme 6 he to card me bhi 6 dikhna chyiye"). Chips ~24px high, 12px
-                                  text. Owner, 13 Dec: salary in row 1 column 3, work model takes the cell salary left in
-                                  row 2; experience always draws, "0+ years" when the job states no requirement. */}
-                              <div className="grid grid-cols-3 grid-rows-2 gap-1 pt-1" data-testid="mobile-card-facts">
-                                {showLocation && <span className="col-start-1 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                  text. A fact the row does not carry is omitted, never drawn as an empty chip. */}
+                              <div className="grid grid-cols-3 grid-rows-2 gap-1.5 pt-1" data-testid="mobile-card-facts">
+                                {showLocation && <span className="h-6 px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                  <MapPin className="w-3 h-3 text-[#475569] shrink-0" />
                                   {canSeeLocation ? (
                                     <span className="truncate">{facts.location}</span>
                                   ) : (
                                     <span className="filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••</span>
                                   )}
                                 </span>}
-                                {facts.jobType && <span className="col-start-2 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                {facts.jobType && <span className="h-6 px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                  <Briefcase className="w-3 h-3 text-[#475569] shrink-0" />
                                   <span className="truncate">{facts.jobType}</span>
                                 </span>}
-                                <span className="col-start-3 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate"
+                                <span className="h-6 px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                  <Laptop className="w-3 h-3 text-[#475569] shrink-0" />
+                                  {facts.workModel}
+                                </span>
+                                <span data-testid="mobile-card-level" className="h-6 px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                  <TrendingUp className="w-3 h-3 text-[#475569] shrink-0" />
+                                  <span className="truncate">{facts.level}</span>
+                                </span>
+                                {facts.experience && (
+                                  <span data-testid="mobile-card-experience" className="h-6 px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                    <Clock className="w-3 h-3 text-[#475569] shrink-0" />
+                                    <span className="truncate">{facts.experience}</span>
+                                  </span>
+                                )}
+                                <span className="h-6 px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate"
                                   title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}>
-                                  {(canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-3 h-3 text-[#475569] shrink-0" />}
+                                  {(canSeeSalary ? Boolean(job.salary?.trim()) : true) && <DollarSign className="w-3 h-3 text-[#475569] shrink-0" />}
                                   {canSeeSalary ? (
                                     <span className="truncate">
                                       {facts.salary}
@@ -508,15 +487,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                   ) : (
                                     <span className="filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
                                   )}
-                                </span>
-                                <span data-testid="mobile-card-level" className="col-start-1 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
-                                  <span className="truncate">{facts.level}</span>
-                                </span>
-                                <span data-testid="mobile-card-experience" className="col-start-2 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
-                                  <span className="truncate">{facts.experience}</span>
-                                </span>
-                                <span className="col-start-3 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
-                                  {facts.workModel}
                                 </span>
                               </div>
                               {isRecent && (
