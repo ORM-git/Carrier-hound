@@ -1803,7 +1803,10 @@ async function cheapDegradedResponse(
         // relaxed nothing, and an absent header used to mean both that and "the header was dropped".
         "x-cm-relaxed": "none",
         ...(status >= 500 ? { "Retry-After": "2" } : {}),
-        "Server-Timing": `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"`,
+        // total;dur is the metric every other path publishes, and this path used to publish only `deadline`. A lane that
+        // sums total;dur therefore saw nothing at all on the slowest responses and read the absence as speed. Both
+        // numbers, so the deadline path is comparable with the clean one instead of looking unmeasured.
+        "Server-Timing": `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}", total;dur=${Math.round(elapsedMs)}`,
       },
     });
     response.headers.set("X-CM-Request-ID", timing.requestId);
