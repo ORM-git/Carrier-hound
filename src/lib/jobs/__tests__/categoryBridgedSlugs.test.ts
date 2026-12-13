@@ -89,6 +89,10 @@ describe("mobile-dev is answered from the rows that exist", () => {
     ["engineering", "Mobile App Developer"],
     ["engineering", "Mobile Application Engineer"],
     ["engineering", "Mobile App Engineer"],
+    // The plural forms are here because they are the one way this term list could take reach away rather than noise
+    // away: both matched the bare "mobile app" the list no longer carries, and a whole-word match does not reach them.
+    ["engineering", "Mobile Apps Developer"],
+    ["engineering", "Mobile Applications Engineer"],
   ])("%s / %s belongs, because the role phrase is in the title", (category, title) => {
     expect(matchesCategorySpec({ category, title }, spec)).toBe(true);
   });

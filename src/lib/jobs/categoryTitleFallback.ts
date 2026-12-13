@@ -156,10 +156,14 @@ const PILL_CATEGORY_VALUES: Record<string, string[]> = {
  * (that is "Mobile, AL", "Mobile Home Sales", a Mobile Phlebotomist, a Mobile Semi-Trailer Technician and a nurse on a
  * mobile medication unit). "mobile app" on its own was still a qualifier rather than a role - it matched "Sr. Product
  * Manager, Mobile App" and "Product Designer - Mobile App" - so the mobile terms are role phrases only: mobile
- * developer / engineer / app developer / app engineer / application developer / application engineer. Measured over all 681,276 active rows with these exact terms and
- * this exact matcher: cyber-security 4,680 rows (4,151 stored devops, 529 other), mobile-dev 799 (775 engineering,
- * 24 other), and zero physical-security rows - no Security Guard, Security Officer, Armed Security Floater or
- * Security Technician.
+ * developer / engineer, app developer / engineer, application developer / engineer, plus the plural "apps" and
+ * "applications" forms - the match is whole-word, and those titles used to reach through the bare "mobile app" term.
+ * Measured over all 681,276 active rows with the older term list and this exact matcher: cyber-security 4,680 rows
+ * (4,151 stored devops, 529 other), mobile-dev 799 (775 engineering, 24 other), and zero physical-security rows - no
+ * Security Guard, Security Officer, Armed Security Floater or Security Technician.
+ *
+ * The mobile-dev count has NOT been re-measured with the terms above; 799 belongs to the list that still carried the
+ * bare "mobile app". Do not quote it as this list's number until someone runs the count again.
  *
  * This is a bridge, not a taxonomy: whether security and mobile become real selectable categories is the owner's
  * decision, and when he makes it these lists are what the ingest rules get.
@@ -172,8 +176,11 @@ const BRIDGED_SLUG_TERMS: Record<string, string[]> = {
   ],
   "mobile-dev": [
     "mobile developer", "mobile engineer", "mobile app developer", "mobile app engineer",
-    "mobile application developer", "mobile application engineer", "ios developer", "ios engineer",
-    "android developer", "android engineer", "react native", "flutter",
+    "mobile application developer", "mobile application engineer",
+    // The plural forms, because the term match is whole-word and the bare "mobile app" this list no longer carries used
+    // to reach them: without these, "Mobile Apps Developer" and "Mobile Applications Engineer" drop out of the chip.
+    "mobile apps developer", "mobile apps engineer", "mobile applications developer", "mobile applications engineer",
+    "ios developer", "ios engineer", "android developer", "android engineer", "react native", "flutter",
   ],
 };
 
