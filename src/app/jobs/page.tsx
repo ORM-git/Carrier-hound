@@ -2467,8 +2467,10 @@ function JobsPageInner() {
 
   const handleApplySavedFilter = (preset: SavedFilterPreset) => {
     // A suggested search replaces the filters instead of stacking on them: a stale category, work model, level or
-    // company from the previous state would AND with the preset and return rows that do not fit it.
-    handleResetFilters();
+    // company from the previous state would AND with the preset and return rows that do not fit it. It calls the
+    // session reset directly rather than going through handleResetFilters, which is now only an alias for it: a preset
+    // must not inherit the Clear-all button's meaning if that ever changes again.
+    resetSessionFilters();
     setSearch(preset.search ?? "");
     setSelectedCategory(preset.category ?? "");
     setRemoteOnly(preset.remoteOnly ?? false);
@@ -3187,7 +3189,7 @@ function JobsPageInner() {
                             type="button"
                             /* Each label does what it says: resetting the session's filters leaves the saved
                                preferences alone, and only "Clear saved preferences" dismisses them too. */
-                            onClick={savedNarrowingActive && !hasActiveFilters ? handleResetFilters : resetSessionFilters}
+                            onClick={savedNarrowingActive && !hasActiveFilters ? handleClearSavedPriorities : resetSessionFilters}
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
                           >
                             <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
