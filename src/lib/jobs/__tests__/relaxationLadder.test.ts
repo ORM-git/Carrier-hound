@@ -22,15 +22,16 @@ describe("rung order", () => {
   });
 
   it("plans only the filters this request actually set, in ladder order", () => {
-    expect(planRungs({ category: true, job_type: true, date: true })).toEqual(["date", "job_type"]);
-    expect(planRungs({ category: true })).toEqual([]);
+    expect(planRungs({ job_type: true, date: true } as any)).toEqual(["date", "job_type"]);
+    expect(planRungs({ category: true } as any)).toEqual([]);
     expect(planRungs({})).toEqual([]);
     // A false or missing flag is not a rung: nothing is relaxed that was not asked for.
-    expect(planRungs({ salary: true, category: true })).toEqual([]);
+    expect(planRungs({ salary: true, category: true } as any)).toEqual([]);
   });
 
-  it.skip("maps the category rung to the tier contract's key", () => {
-    expect(RUNG_RELAXATION.category).toBe("role");
+  it("no longer maps a category rung to the tier contract's key", () => {
+    expect((RUNG_RELAXATION as Record<string, string>).category).toBeUndefined();
+    expect((RUNG_RELAXATION as Record<string, string>).salary).toBeUndefined();
     expect(RUNG_RELAXATION.other_countries).toBe("other_countries");
     for (const rung of LADDER_RUNGS) expect(RUNG_RELAXATION[rung]).toBeTruthy();
   });

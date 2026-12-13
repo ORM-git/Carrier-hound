@@ -1209,16 +1209,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // The rungs this request can step down, in ladder order (softest first, category second to last, country
       // last). Only filters the reader actually set appear, so a rung never relaxes something that was not asked for.
       const declaredOrder: Relaxation[] = planRungs({
-        salary: Boolean(salaryMinParam && !isNaN(salaryMinValue) && salaryMinValue > 0),
         date: Boolean(dateParam && datePostedCutoff(dateParam)),
         work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
         job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
         seniority: hasLevelFilter || hasExperienceFilter,
         place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"), // saved country-level places open at T7
-        category: personal && Boolean(buildRelevancePrefilter(answers) || (categoryParam && categoryParam !== "all")),
         other_countries: Boolean((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
           || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))),
-      }).map((rung) => (rung === "category" ? "role" : rung) as Relaxation);
+      }) as Relaxation[];
       const rowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
       rowsByIdForLadder = rowsById;
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
