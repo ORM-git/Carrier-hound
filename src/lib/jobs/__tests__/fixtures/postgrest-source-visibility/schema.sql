@@ -28,7 +28,14 @@ CREATE TABLE public.jobs (
 
 CREATE TABLE public.user_preferences (
   user_id uuid PRIMARY KEY, roles text[], experience_level text, remote_preference text, locations text[],
-  employment_types text[], categories text[], min_salary numeric, salary_currency text
+  employment_types text[], categories text[], min_salary numeric, salary_currency text,
+  -- Added 14 Dec with the prepool consolidation: the route's own preferences read selects both of these, and without
+  -- them the re-record answers 400 "column user_preferences.eligibility_filter does not exist" - a fixture that could
+  -- not represent the request it is supposed to pin.
+  -- Types as production has them: the code compares eligibility_filter to booleans (top10 route:
+  -- "prefs.eligibility_filter !== false", onboarding: "existingDbPrefs?.eligibility_filter ?? true"), and preferred_skills
+  -- is an array the parser normalizes. A text eligibility_filter would have recorded a shape production cannot hold.
+  eligibility_filter boolean, preferred_skills text[]
 );
 
 CREATE VIEW public.jobs_public AS
