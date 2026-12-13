@@ -1321,16 +1321,39 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     return 'program-management';
   }
 
-  if (
+  // 14 Dec: 'cloud', 'platform' and 'infrastructure' only mean DevOps when the title also names a technical role or
+  // an IT object. Measured on jobs_public - 56,308 active rows in devops/data/design/product, classified by title -
+  // the three words alone were pulling in "Cloud Sales Executive" (sales), "Platform Marketing Lead" (marketing),
+  // "Director, Legal Counsel - Critical Infrastructure" (legal), "Strategic Advisor - Bridges and Transportation
+  // Infrastructure" (other) and every "St. Cloud, Minnesota" clinical role (healthcare). Requiring the second signal
+  // moves 1,805 rows out of devops: 979 into a named category and 826 into `other`, so devops goes 18,802 -> 16,997.
+  // Of the 1,805 that leave, 58 still carry a technical word and 57 of those are product-manager titles (the 58th is
+  // a construction program manager), which is where they belong. The five role words below are unchanged because
+  // each of them is the role rather than a word that can turn up in a sales or legal title.
+  // The cost is a leadership title that says nothing else technical: "Infrastructure Lead", "Director of
+  // Infrastructure" and "Infrastructure Manager" now land in `other`. That is the honest bucket for a title with no
+  // other content, and those rows are the description's job at ingest, not another keyword here.
+  const devopsStrongSignal =
     combined.includes('devops') ||
     /\bsre\b/i.test(combined) ||
-    combined.includes('infrastructure') ||
-    combined.includes('cloud') ||
-    combined.includes('platform') ||
     combined.includes('site reliability') ||
-    /\bnetwork engineer\b/i.test(combined) ||
+    /\bnetwork engineer\b/i.test(combined);
+  const devopsLooseWord = combined.includes('infrastructure') || combined.includes('cloud') || combined.includes('platform');
+  const devopsItContext =
+    /\b(engineer|engineering|developer|programmer|architect|administrator|admin|sysadmin|sre|reliability|operations|ops|technician|operational|devops|automation|specialist|analyst)\b/i.test(
+      titleOnly
+    ) ||
+    /\b(it|compute|storage|network|networking|virtualisation|virtualization|linux|kubernetes|k8s|aws|azure|gcp|oracle|database|dba|security|server|data cent(er|re)|hosting|vmware|terraform|openshift|technical|software|systems?|infra)\b/i.test(
+      titleOnly
+    );
+  // A product, program or project title stays a delivery role: "Technical Product Manager, Platform" matched on
+  // 'platform' plus the word 'technical', and it is a product role. The exclusion moves 60 more rows to `product`.
+  const devopsDeliveryTitle = /\b(product|program|programme|project) (manager|owner|lead|management)\b/i.test(titleOnly);
+  if (
+    devopsStrongSignal ||
+    (devopsLooseWord && devopsItContext && !devopsDeliveryTitle) ||
     // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
-    (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test((title || '').toLowerCase()))
+    (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test(titleOnly))
   ) {
     return 'devops';
   }

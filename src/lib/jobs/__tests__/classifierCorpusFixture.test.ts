@@ -33,13 +33,13 @@ import {
 describe("classifier corpus fixture", () => {
   it.each([
   // product
-  ['Staff Product Manager, Data Platform', 'devops'], // #2108 moves this to 'product'
+  ['Staff Product Manager, Data Platform', 'product'], // devops until 14 Dec: 'platform' alone was the match
   ['Technical Product Manager', 'product'],
   ['Product Manager', 'product'],
   ['Principal Product Manager, Technical, Amazon Key', 'product'],
   ['Growth Product Manager - Customer Acquisition (German Speaking)', 'product'],
   ['Sr. Product Manager - Tech, RL Supply Chain, Amazon Leo', 'product'],
-  ['Product Manager (Trading Core & Infrastructure)', 'devops'],
+  ['Product Manager (Trading Core & Infrastructure)', 'product'], // devops until 14 Dec: 'infrastructure' alone
   ['Product Lead - AI Stockbroking', 'ai'],
   // program-management
   ['Stage - Project Manager & Automation (F/H) - Paris', 'program-management'],
@@ -126,7 +126,6 @@ describe("classifier corpus fixture", () => {
    * rows the live board got wrong; the expectation is what the classifier should say, and it is asserted nowhere
    * until the rule lands, so they live here as data:
    *
-   *   "Staff Product Manager, Data Platform"        -> devops today, product after #2108
    *   "Senior Manager, Product Design - Security"   -> devops today, design after #2108
    *   "Bridge CAD Designer / Technician"            -> design today, engineering after #2108
    *   "Registered Nurse" stored as engineering      -> the `other` hole; healthcare is the intended answer
