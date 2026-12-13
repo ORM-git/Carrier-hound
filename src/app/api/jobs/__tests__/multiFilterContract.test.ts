@@ -775,3 +775,55 @@ describe("CITY_FILTER_PAIR: the suffixed form and the bare name return the same 
     });
   }
 });
+
+
+// Delhi NCR is the one metro in the registry whose aliases are separate cities. Selecting "Gurugram" used to expand to
+// every alias of the metro, so a reader who picked Gurugram was shown Noida rows: the chip said one place and the list
+// showed another. The registry now carries the spellings of each city inside the metro, and only a value naming the
+// metro itself expands to all of it.
+describe("METRO_CITY_SCOPE: a city inside Delhi NCR answers for itself, the metro answers for all of it", () => {
+  const metroRows = [
+    ["Gurugram, Haryana, India", "gurugram"],
+    ["Gurgaon, Haryana, India", "gurgaon"],
+    ["Noida, Uttar Pradesh, India", "noida"],
+    ["New Delhi, Delhi, India", "delhi"],
+  ].map(([location, key], i) => ({
+    ...job(i + 80, { title: `Metro Engineer ${key}`, job_type: "full-time", remote: false, location, remote_scope: "onsite" }),
+    country_code: "IN",
+    country: "India",
+  }));
+
+  const keyOf = (id: string) => metroRows.find((r) => r.id === id)?.location.split(",")[0] ?? "";
+
+  beforeEach(() => {
+    state.tables = { ...state.tables, jobs: metroRows.map((j) => ({ ...j })), jobs_public: metroRows.map((j) => ({ ...j })) };
+  });
+
+  const citiesFor = async (location: string) => {
+    const res = await nextSearch(new Request(`http://localhost/api/jobs/search?location=${encodeURIComponent(location)}&pageSize=50`));
+    const body: any = await res.json();
+    return [...new Set((body.jobs || []).map((j: any) => keyOf(j.id)))].sort();
+  };
+
+  it("Gurugram returns Gurugram and its old spelling, and no Noida row", async () => {
+    const cities = await citiesFor("Gurugram, Haryana");
+    expect(cities).toContain("Gurugram");
+    expect(cities).toContain("Gurgaon");
+    expect(cities).not.toContain("Noida");
+  });
+
+  it("Gurgaon (the old spelling) returns the same set as Gurugram", async () => {
+    expect(await citiesFor("Gurgaon")).toEqual(await citiesFor("Gurugram"));
+  });
+
+  it("Noida returns Noida and no Gurugram row", async () => {
+    const cities = await citiesFor("Noida, Uttar Pradesh");
+    expect(cities).toContain("Noida");
+    expect(cities).not.toContain("Gurugram");
+  });
+
+  it("Delhi NCR still returns the whole metro", async () => {
+    const cities = await citiesFor("Delhi NCR");
+    expect(cities).toEqual(["Gurgaon", "Gurugram", "New Delhi", "Noida"]);
+  });
+});

@@ -160,3 +160,35 @@ describe("normaliseLocationInput", () => {
     expect(normaliseLocationInput("a%b_c\"d'e;f")).toBe("a b c d e f");
   });
 });
+
+
+describe("resolveLocationFilter: a city inside a multi-city metro", () => {
+  const patterns = (input: string) => resolveLocationFilter(input).patterns;
+
+  it("expands Gurugram only to Gurugram's own spellings", () => {
+    expect(patterns("Gurugram, Haryana")).toEqual(["gurugram", "gurgaon"]);
+    expect(patterns("Gurgaon")).toEqual(["gurugram", "gurgaon"]);
+  });
+
+  it("does not mix a neighbouring NCR city into Gurugram", () => {
+    for (const name of ["noida", "faridabad", "ghaziabad", "delhi"]) {
+      expect(patterns("Gurugram, Haryana")).not.toContain(name);
+    }
+  });
+
+  it("keeps Noida's own spellings together", () => {
+    expect(patterns("Noida, Uttar Pradesh")).toEqual(["noida", "greater noida"]);
+  });
+
+  it("expands the metro itself to all of it", () => {
+    expect(patterns("Delhi NCR")).toEqual(
+      expect.arrayContaining(["delhi", "new delhi", "gurgaon", "gurugram", "noida", "faridabad", "ghaziabad"]),
+    );
+  });
+
+  it("leaves a metro whose aliases are neighbourhoods of one city alone", () => {
+    expect(patterns("Bengaluru, Karnataka")).toEqual(
+      expect.arrayContaining(["bangalore", "bengaluru", "whitefield"]),
+    );
+  });
+});

@@ -10,6 +10,8 @@ export interface GeoLocation {
   region: 'americas' | 'europe' | 'asia_pac' | 'global';
   coordinates: [number, number]; // [lng, lat]
   aliases?: string[];
+  /** For a metro made of distinct cities (Delhi NCR), the spellings of each city, keyed by its own name. */
+  subCities?: Record<string, string[]>;
 }
 
 export interface ResolvedLocation {
@@ -267,6 +269,16 @@ export const TRUSTED_CITIES: GeoLocation[] = [
     region: 'asia_pac',
     coordinates: [77.1025, 28.7041],
     aliases: ['delhi', 'new delhi', 'gurgaon', 'gurugram', 'noida', 'faridabad', 'ghaziabad'],
+    // Delhi NCR is the one metro here whose aliases are separate cities rather than neighbourhoods of one. Selecting
+    // "Gurugram" must not return Noida rows: that is a chip that says one place and lists another. Each city keeps its
+    // own spellings; the whole set is used only when the value names the metro itself.
+    subCities: {
+      delhi: ['delhi', 'new delhi'],
+      gurugram: ['gurugram', 'gurgaon'],
+      noida: ['noida', 'greater noida'],
+      faridabad: ['faridabad'],
+      ghaziabad: ['ghaziabad'],
+    },
   },
   {
     id: 'chennai',

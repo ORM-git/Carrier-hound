@@ -59,9 +59,19 @@ export function resolveLocationFilter(input: string): ResolvedLocationFilter {
     return names.includes(city) || names.some((n) => city.startsWith(`${n} `));
   });
 
-  const patterns = known
-    ? Array.from(new Set([known.name.toLowerCase(), ...(known.aliases || []).map((a) => a.toLowerCase())]))
-    : [city];
+  // A metro whose aliases are separate cities answers with the city the reader picked, not with the whole metro.
+  // "Delhi NCR" still expands to all of it; "Gurugram" expands to Gurugram's own spellings.
+  const sub = known?.subCities
+    ? Object.entries(known.subCities).find(([name, spellings]) =>
+        [name, ...spellings].map((n) => n.toLowerCase()).includes(city)
+      )
+    : undefined;
+
+  const patterns = sub
+    ? Array.from(new Set(sub[1].map((spelling) => spelling.toLowerCase())))
+    : known
+      ? Array.from(new Set([known.name.toLowerCase(), ...(known.aliases || []).map((a) => a.toLowerCase())]))
+      : [city];
 
   // A pattern carrying a comma would break the PostgREST or() list, and the registry has none: this is the assertion,
   // not a filter, so a future alias with a comma fails a test instead of silently splitting the clause.
@@ -78,4 +88,31 @@ export function locationOrClause(patterns: readonly string[]): string | null {
   if (usable.length === 0) return null;
   if (usable.length === 1) return null;
   return usable.map((p) => `location.ilike.%${p}%`).join(",");
+}
+
+/**
+ * The one place a city filter is built.
+ *
+ * Five surfaces had their own copy of this predicate and two of them - the search API and the Recommended tab - were
+ * still stripping the comma and searching for "kolkata west bengal" as a single substring, which matches nothing. The
+ * tests passed because the surfaces with tests were the ones that had been fixed. A guard against a sixth copy is not
+ * another test; it is removing the thing there is to copy.
+ *
+ * Handles the empty and "all" cases itself, so a call site cannot get the guard wrong either:
+ *
+ *     query = applyCityFilter(query, locationParam);
+ */
+export function applyCityFilter<
+  T extends { or: (expr: string) => T; ilike: (column: string, pattern: string) => T }
+>(query: T, input: string | null | undefined): T {
+  const value = String(input ?? "").trim();
+  if (!value || value.toLowerCase() === "all") return query;
+
+  const resolved = resolveLocationFilter(value);
+  if (resolved.kind === "remote") return query.or("remote.eq.true,location.ilike.%remote%");
+
+  const clause = locationOrClause(resolved.patterns);
+  if (clause) return query.or(clause);
+  if (resolved.patterns.length === 1) return query.ilike("location", "%" + resolved.patterns[0] + "%");
+  return query;
 }

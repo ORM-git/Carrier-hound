@@ -1,5 +1,5 @@
 import { trackFeedImpression } from "@/lib/analytics/userEvents";
-import { locationOrClause, resolveLocationFilter } from "@/lib/jobs/locationFilter";
+import { applyCityFilter } from "@/lib/jobs/locationFilter";
 import type { WorkAuthRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import type { SupplementalJobFieldsWire } from "@/lib/jobs/supplementalJobFieldsWire";
 import { classifyApplyDestination, type ApplyDestination } from "./applyDestination";
@@ -1217,18 +1217,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       }
     }
 
-    if (location && location.trim() && location.toLowerCase() !== "all") {
-      // Same rule as the search route: resolve to the city's spellings and OR them. This path used to strip the comma
-      // to a space without collapsing whitespace, so "Bengaluru, Karnataka" became "%bengaluru  karnataka%".
-      const resolved = resolveLocationFilter(location);
-      if (resolved.kind === "remote") {
-        query = query.or("remote.eq.true,location.ilike.%remote%");
-      } else {
-        const clause = locationOrClause(resolved.patterns);
-        if (clause) query = query.or(clause);
-        else if (resolved.patterns.length === 1) query = query.ilike("location", "%" + resolved.patterns[0] + "%");
-      }
-    }
+    query = applyCityFilter(query, location);
 
     if (jobTypeClause) query = query.or(jobTypeClause);
 
@@ -1354,19 +1343,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             }
           }
         }
-        if (location && location.trim() && location.toLowerCase() !== "all") {
-          // Same resolver as the base builder. This fallback kept the old comma-stripped single ILIKE, so a city the
-          // base query now matches came back empty here and the reader saw nothing on the path that only runs when
-          // the first pool is empty - the one case nobody would ever report as "the city filter is broken".
-          const resolved = resolveLocationFilter(location);
-          if (resolved.kind === "remote") {
-            catQuery = catQuery.or("remote.eq.true,location.ilike.%remote%");
-          } else {
-            const clause = locationOrClause(resolved.patterns);
-            if (clause) catQuery = catQuery.or(clause);
-            else if (resolved.patterns.length === 1) catQuery = catQuery.ilike("location", "%" + resolved.patterns[0] + "%");
-          }
-        }
+        catQuery = applyCityFilter(catQuery, location);
         if (jobTypeClause) catQuery = catQuery.or(jobTypeClause);
         if (workModelClause) catQuery = catQuery.or(workModelClause);
         if (effectiveLevel && effectiveLevel.trim() && effectiveLevel.toLowerCase() !== "all") {
