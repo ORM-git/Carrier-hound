@@ -572,6 +572,69 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 15000);
 
+    it("the degraded fallback keeps the saved-role exception: a slow request is still the user's feed", async () => {
+      // Live, 13 Dec: level=entry with a saved "Senior Software Developer" answered `degraded: "pool-timeout"` with
+      // zero senior titles on every page. The strict pool timed out, and the fallback rebuilt the pool from
+      // `{} as OnboardingAnswers` - so the saved-role exceptions, the saved countries and the relevance pre-filter
+      // all vanished, and the degraded feed was the exact pre-exception query. A fallback may drop what costs time;
+      // it may not drop what carries meaning.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let jobsQueries = 0;
+      const hangFirst = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try {
+                      Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                    } catch (e) {
+                      rej2(e);
+                    }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hangFirst(r) : r;
+            };
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) => {
+          const builder = db.from(table);
+          if ((table === "jobs" || table === "jobs_public") && jobsQueries++ === 0) return hangFirst(builder);
+          return builder;
+        },
+      };
+      const savedId = "11111111-1111-4111-8111-111111111111";
+      try {
+        const res = await recommendedRoute(
+          req(
+            "http://localhost/api/jobs/recommended?level=entry&roles=Senior%20Frontend%20Developer",
+            "tok-user-no-answers"
+          )
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        const body = await res.json();
+        expect(body.degraded).toBe("pool-timeout");
+        const row = body.jobs.find((j: any) => j.id === savedId);
+        expect(row).toBeTruthy(); // the exception survived the fallback
+        expect(typeof row.matchScore).toBe("number");
+        expect(row.matchScore).toBeGreaterThan(0);
+      } finally {
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+        delete (globalThis as any).__mockSupabaseClient;
+      }
+    }, 15000);
+
     it("every pool query over budget: serves the recent windowed pool with an honest flag, not an empty list", async () => {
       // Owner, 10 Dec: /api/jobs/recommended answered 200 with {"jobs":[],"degraded":"pool-timeout"} in 8.7s and 9.1s
       // on repeats of one country-filtered URL. The tiers spent the whole budget and the request ended with nothing.

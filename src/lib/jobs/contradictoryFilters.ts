@@ -109,6 +109,23 @@ export function levelExceptionTerms(
 }
 
 /**
+ * The exception terms as a PostgREST OR-list, ready for `.or()`. Split out from the clause join so a caller can
+ * read the exceptions as their own pool arm: OR'd into the level clause the term costs the level clause its index
+ * plan (measured, 13 Dec: 5,689 ms against 1,445 ms for two merged arms over the same 1,000 rows), and an arm that
+ * fails soft is worth more than a clause that is slow.
+ */
+export function levelExceptionClause(terms: readonly string[] | null | undefined): string | null {
+  const exceptions = (terms ?? []).map((t) => `title.ilike.%${t}%`);
+  return exceptions.length === 0 ? null : exceptions.join(",");
+}
+
+/** The level clause and its exception list as one OR-list: "level matches, OR the title is a saved role". */
+export function combineLevelClause(baseClause: string | null, exceptionClause: string | null): string | null {
+  if (!exceptionClause) return baseClause;
+  return baseClause ? [baseClause, exceptionClause].join(",") : exceptionClause;
+}
+
+/**
  * The level OR-clause with the saved-role exceptions appended: "level matches, OR the title is a saved role that
  * the level excludes". Appending to the same `.or()` is what keeps it AND-ed with every other filter.
  */
@@ -117,7 +134,5 @@ export function levelOrClauseWithRoleExceptions(
   roles: readonly (string | null | undefined)[] | null | undefined,
   baseClause: string | null
 ): string | null {
-  const exceptions = levelExceptionTerms(levelParam, roles).map((t) => `title.ilike.%${t}%`);
-  if (exceptions.length === 0) return baseClause;
-  return baseClause ? [baseClause, ...exceptions].join(",") : exceptions.join(",");
+  return combineLevelClause(baseClause, levelExceptionClause(levelExceptionTerms(levelParam, roles)));
 }
