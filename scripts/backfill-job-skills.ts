@@ -90,13 +90,20 @@ async function main() {
   let lastProcessedId: string | null = null;
   let inlineLastId: string | null = null;
 
+  // The select is built once, outside the query: a ternary inside .select() makes supabase's parser produce a
+  // union of ParserError types for `data`, and every field read then fails to compile. A plain string const types
+  // the rows as any, which is what this script already assumes everywhere else.
+  const SELECT_COLS: string = REQUIRE_TEXT
+    ? "id, title, description, skills, company, job_descriptions!inner(job_id)"
+    : "id, title, description, skills, company";
+
   for (;;) {
     let q = supabase
       .from("jobs")
       // --require-text: an inner join on job_descriptions drops rows with no offloaded description at the database
       // instead of reading them to discover they have nothing to read. 210,175 of the 563,308 remaining rows have no
       // text at all, and walking them was 41 percent of a sweep's scan time.
-      .select(REQUIRE_TEXT ? "id, title, description, skills, company, job_descriptions!inner(job_id)" : "id, title, description, skills, company")
+      .select(SELECT_COLS)
       .eq("is_active", true)
       .or("skills.is.null,skills.eq.{}")
       .order("id", { ascending: true })
@@ -110,10 +117,14 @@ async function main() {
       console.error("Read failed:", error.message);
       process.exit(1);
     }
-    if (!rows || rows.length === 0) break;
+    // Narrow away the error half before reading fields: supabase types `data` as T | ParserError, so a bare
+    // falsy check leaves ParserError in the type and every field read below is a compile error. Array.isArray
+    // narrows it properly, which keeps a moved field a compile error rather than a runtime undefined.
+    if (!Array.isArray(rows) || rows.length === 0) break;
+    const batch: any[] = rows;
 
     // Offloaded text lives in job_descriptions keyed by job_id; jobs.description is the inline fallback.
-    const ids = rows.map((r: any) => r.id);
+    const ids = batch.map((r: any) => r.id);
     // Chunked at 100: a 500-id `.in()` builds a query string PostgREST will not accept - it fails at the socket
     // ("fetch failed"), not with an HTTP error, so the whole run dies before writing anything. 100 is well under
     // any URL limit and costs five round trips per batch instead of one.
@@ -135,7 +146,7 @@ async function main() {
     // keeps the same per-row statement - no bulk upsert, which would need every NOT NULL column supplied - and turns
     // the wall clock into something a backfill can actually finish.
     const pending: Array<{ id: string; skills: string[] }> = [];
-    for (const row of rows) {
+    for (const row of batch) {
       lastProcessedId = String(row.id);
       scanned++;
       const text = descByJob.get(String(row.id)) || row.description || "";
@@ -196,8 +207,9 @@ async function main() {
         console.error("Inline read failed:", err2.message);
         process.exit(1);
       }
-      if (!rows2 || rows2.length === 0) break;
-      const ids2 = rows2.map((r: any) => r.id);
+      if (!Array.isArray(rows2) || rows2.length === 0) break;
+      const batch2: any[] = rows2;
+      const ids2 = batch2.map((r: any) => r.id);
       const hasOffloaded = new Set<string>();
       for (let i = 0; i < ids2.length; i += 100) {
         const { data: d2 } = await supabase
@@ -207,7 +219,7 @@ async function main() {
         for (const d of d2 || []) hasOffloaded.add(String(d.job_id));
       }
       const pending2: Array<{ id: string; skills: string[] }> = [];
-      for (const row of rows2) {
+      for (const row of batch2) {
         inlineLastId = String(row.id);
         if (hasOffloaded.has(String(row.id))) continue; // already covered by the first pass
         const text = String(row.description || "");
@@ -229,7 +241,7 @@ async function main() {
           }
         }
       }
-      if (rows2.length < BATCH) break;
+      if (batch2.length < BATCH) break;
     }
     console.log(`inline pass: scanned ${inlineScanned}, ${APPLY ? "filled" : "would fill"} ${inlineFilled}`);
   }
