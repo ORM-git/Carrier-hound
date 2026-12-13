@@ -323,6 +323,14 @@ export const LIST_FETCH_SECONDS_PER_SOURCE = 1.5;
  */
 export const NEVER_VISITED_BUDGET_SECONDS = 1_800;
 
+/**
+ * Whether this visit asked for the order and cannot apply it. A run log that cannot tell "ordered" from "order asked
+ * for and not applied" is the same silent divergence that made 446 wired boards look dead, so the branch says so.
+ */
+export function visitOrderFallback(flagOn: boolean, historyRows: number): boolean {
+  return flagOn && historyRows === 0;
+}
+
 /** Estimated seconds a never-visited source of this family costs before anything else in the slice is touched. */
 export function estimateVisitCostSeconds(source: { type: string }): number {
   if (!DETAIL_PASS_TYPES.has(source.type)) return LIST_FETCH_SECONDS_PER_SOURCE;
@@ -2038,7 +2046,7 @@ async function main() {
       );
     }
   } else {
-    if (VISIT_ORDER_ON) {
+    if (visitOrderFallback(VISIT_ORDER_ON, runHistory.length)) {
       // Asked for and not applied: without this line the log cannot tell "ordered" from "order requested, no history".
       console.warn(
         `[Visit Order] ON but not applied: no readable ingest_runs history for shard ${SHARD_INDEX}, so this visit walks its slice in config order and resumes from the cursor.`

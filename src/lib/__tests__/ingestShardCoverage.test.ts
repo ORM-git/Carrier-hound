@@ -9,6 +9,7 @@ import {
   visitOrderEnabled,
   estimateVisitCostSeconds,
   promoteNeverVisited,
+  visitOrderFallback,
   NEVER_VISITED_BUDGET_SECONDS,
   DETAIL_SECONDS_PER_BOARD_CAP,
   LIST_FETCH_SECONDS_PER_SOURCE,
@@ -286,5 +287,13 @@ describe("promoteNeverVisited", () => {
     );
     expect(promoted.length * 33).toBeLessThanOrEqual(1800);
     expect(1800).toBeLessThan(6000);
+  });
+});
+
+describe("visitOrderFallback", () => {
+  it("says so only when the order was asked for and the history read returned nothing", () => {
+    expect(visitOrderFallback(true, 0)).toBe(true);
+    expect(visitOrderFallback(true, 1)).toBe(false);
+    expect(visitOrderFallback(false, 0)).toBe(false);
   });
 });

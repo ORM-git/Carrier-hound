@@ -20,6 +20,7 @@ import {
   orderSliceByVisitAge,
   visitOrderEnabled,
   promoteNeverVisited,
+  visitOrderFallback,
   NEVER_VISITED_BUDGET_SECONDS,
   INGEST_VISIT_ORDER_FLAG,
   VISIT_HISTORY_RUNS,
@@ -31,6 +32,13 @@ const workflow = fs.readFileSync(
   path.join(here, "..", ".github", "workflows", "ingest.yml"),
   "utf8"
 );
+// The workflow file is a comment block that wraps, so a sentence can span two lines with "#" between them. Flatten it
+// before asserting on a sentence, or the assertion tests the line wrapping instead of the claim.
+const workflowFlat = workflow
+  .split("\n")
+  .map((line) => line.replace(/^\s*#\s?/, ""))
+  .join(" ")
+  .replace(/\s+/g, " ");
 
 let checks = 0;
 function check(name: string, condition: boolean) {
@@ -82,11 +90,11 @@ check(
 // The workflow comment that claimed one visit per source per day is the claim this work disproved.
 check(
   "the workflow comment no longer claims a daily visit per source",
-  !/12 fires a day, every source visited once a day/.test(workflow)
+  !/12 fires a day, every source visited once a day/.test(workflowFlat)
 );
 check(
   "the workflow comment records the measured cadence",
-  /real cadence was about two days/.test(workflow)
+  /real cadence was about two days/.test(workflowFlat)
 );
 
 // The flag defaults on: an omitted variable must not disable the fix.
@@ -150,6 +158,17 @@ check("the budget is 30 minutes of the 100-minute deadline", NEVER_VISITED_BUDGE
 check(
   "a run that could not apply the order says so",
   /\[Visit Order\] ON but not applied/.test(ingestSource)
+);
+// The decision itself, driven rather than grepped: the branch is reached exactly when the flag is on and the read
+// came back empty. The line above only proves the sentence exists.
+check(
+  "the fallback fires when the flag is on and the history is empty",
+  visitOrderFallback(true, 0) === true
+);
+check("the fallback stays quiet when history was read", visitOrderFallback(true, 36) === false);
+check(
+  "the fallback stays quiet when the order was turned off",
+  visitOrderFallback(false, 0) === false
 );
 
 const bambooBlock = Array.from({ length: 600 }, (_, i) => ({
