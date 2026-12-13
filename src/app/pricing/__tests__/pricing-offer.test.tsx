@@ -165,6 +165,50 @@ describe("pricing offer + mobile per-day design", () => {
     expect(css).toContain(".cm-sheet.show { transform: translateY(0); }");
   });
 
+  // Issue #1515: the entry choice covers the Buy button and cannot be left except by
+  // choosing one of its two buttons. Three exits, three tests, because they fail independently.
+  const openChoice = async () => {
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+  };
+
+  it("the entry choice can be dismissed with its close control", async () => {
+    await openChoice();
+    const close = container.querySelector<HTMLButtonElement>("#cmChoiceClose");
+    expect(close).not.toBeNull();
+    await act(async () => {
+      close!.click();
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(document.body.style.overflow).toBe("");
+  });
+
+  it("the entry choice can be dismissed with Escape", async () => {
+    await openChoice();
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(document.body.style.overflow).toBe("");
+  });
+
+  it("the entry choice can be dismissed by clicking the scrim, but not by clicking inside it", async () => {
+    await openChoice();
+    // A click inside the sheet must not close it.
+    await act(async () => {
+      container.querySelector("#cmChoiceTitle")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+
+    await act(async () => {
+      container.querySelector<HTMLElement>("#cmScrim")!.click();
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(document.body.style.overflow).toBe("");
+  });
+
   it("mobile tabs show per-day price and total derived from plan config", () => {
     const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
     const text = picker.textContent!;
