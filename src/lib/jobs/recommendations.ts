@@ -201,7 +201,8 @@ export const FIELD_TITLE_KEYWORDS: Record<string, string[]> = {
   product: ["product manager", "product owner", "product lead"],
   // 13 Dec: same split as the classifier and related titles. A program manager being matched to product roles by name
   // was right when they were the same category and is wrong since ffbf210.
-  "program-management": ["program manager", "project manager", "technical program", "tpm", "scrum master", "delivery manager", "pmo"],
+  "program-management": ["program manager", "project manager", "technical program", "tpm", "scrum master", "delivery manager", "pmo",
+    "project coordinator", "project lead", "program lead", "delivery lead", "project planner", "release train engineer"],
   marketing: [
     "marketing", "marketer", "growth", "seo", "sem", "content", "brand", "social media", "communications", "copywriter",
     "demand generation", "campaign", "public relations", "community manager",
