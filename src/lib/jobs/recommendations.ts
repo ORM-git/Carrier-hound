@@ -909,6 +909,8 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     // "tech" is a UI pill that expands to three fields and exists as no stored job value; without this it matches
     // nothing on either side.
     if (userCategories.some((c) => c === "tech")) { profileFields.add("engineering"); profileFields.add("devops"); profileFields.add("data"); }
+    // The fallback below is the string comparison this bonus used to be, kept only for values that map to no field.
+    // It carries the substring hazard ('retail'.includes('ai')), so anything reaching it should be mapped instead.
     const matches = jobField ? profileFields.has(jobField) : userCategories.some((c) => c === category || category.includes(c));
     if (matches) {
       roleScore = Math.min(40, roleScore + 15);
@@ -1034,6 +1036,12 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   let jobTypeScore = 0;
   const { userJobTypes } = p;
 
+  // KNOWN-BAD PATTERN, recorded 13 Dec and not fixed here: this is a substring test between two controlled
+  // vocabularies. It is safe only because every saved value today is a full slug (full-time, part-time, contract,
+  // internship); the moment a saved value is a prefix - "time", "temp", "intern" - full-time and part-time collapse
+  // into each other. The category bonus had the same shape and it was live: 'retail'.includes('ai') awarded 15 points
+  // on 11,431 retail jobs to every reader holding 'ai'. The rule for this file: substring is correct when the LEFT
+  // side is prose (a job title, a search query) and wrong when both sides are a controlled vocabulary.
   if (userJobTypes.length > 0) {
     if (userJobTypes.some((t) => jobType.includes(t) || t.includes(jobType))) {
       jobTypeScore = 10;
