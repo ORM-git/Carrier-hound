@@ -4,6 +4,10 @@ import {
   resumeIndexForSlice,
   resumeIndexFromCursor,
   pickShardCursor,
+  buildVisitIndex,
+  orderSliceByVisitAge,
+  visitOrderEnabled,
+  VISIT_HISTORY_RUNS,
   WORKFLOW_DEFAULT_RUN_CAP,
   JOBS_PER_SOURCE_MEASURED,
   SLOW_DAY_HEADROOM,
@@ -109,5 +113,100 @@ describe("pickShardCursor", () => {
     const rows = [{ finished_at: "2026-12-12T10:00:00Z", per_source_counts: { coverage: { shard_id: 5, shard_progress: { last_source_id: 42, slice_size: -1 } } } }];
     expect(pickShardCursor(rows, 5)).toEqual({ lastSourceId: null, sliceSize: null, from: "2026-12-12T10:00:00Z" });
     expect(pickShardCursor([{ finished_at: "x", per_source_counts: null }], 5)).toEqual({ lastSourceId: null, sliceSize: null, from: null });
+  });
+});
+
+/**
+ * Visit order (13 Dec 2026).
+ *
+ * 502 keka boards were appended to the config in twelve hours and 467 of them had never been attempted, because the
+ * slice walked in config order and the deadline cuts its tail. These are the numbers behind ordering a slice by when
+ * each source was last attempted instead.
+ */
+describe("visitOrderEnabled", () => {
+  it("is on unless something says off", () => {
+    expect(visitOrderEnabled(undefined)).toBe(true);
+    expect(visitOrderEnabled("")).toBe(true);
+    expect(visitOrderEnabled("on")).toBe(true);
+    expect(visitOrderEnabled("true")).toBe(true);
+    expect(visitOrderEnabled("off")).toBe(false);
+    expect(visitOrderEnabled(" OFF ")).toBe(false);
+    expect(visitOrderEnabled("false")).toBe(false);
+    expect(visitOrderEnabled("0")).toBe(false);
+  });
+});
+
+describe("buildVisitIndex", () => {
+  const row = (started_at: string, counts: Record<string, unknown>) => ({ started_at, per_source_counts: counts });
+
+  it("keeps the newest attempt per source and ignores the bookkeeping keys", () => {
+    const index = buildVisitIndex([
+      row("2026-12-13T00:38:00Z", { "keka-shreenm": 73, "lever-acme": 0, coverage: { shard_id: 8 }, ai_enrichment: { rows: 3 } }),
+      row("2026-12-12T22:01:00Z", { "keka-shreenm": 70, "ashby-beta": 4 }),
+    ]);
+    expect(index.get("keka-shreenm")).toBe("2026-12-13T00:38:00Z");
+    expect(index.get("lever-acme")).toBe("2026-12-13T00:38:00Z");
+    expect(index.get("ashby-beta")).toBe("2026-12-12T22:01:00Z");
+    expect(index.has("coverage")).toBe(false);
+    expect(index.has("ai_enrichment")).toBe(false);
+  });
+
+  it("reads a row with no counts, or no time, as nothing at all", () => {
+    const index = buildVisitIndex([
+      { started_at: "2026-12-13T00:38:00Z", per_source_counts: null },
+      { per_source_counts: { "keka-x": 1 } },
+      null,
+    ]);
+    expect(index.size).toBe(0);
+  });
+
+  it("falls back to finished_at on a row that carries no started_at", () => {
+    expect(buildVisitIndex([{ finished_at: "2026-12-12T10:00:00Z", per_source_counts: { "lever-acme": 2 } }]).get("lever-acme"))
+      .toBe("2026-12-12T10:00:00Z");
+  });
+});
+
+describe("orderSliceByVisitAge", () => {
+  const slice = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+
+  it("puts never-attempted sources first, in config order", () => {
+    const index = new Map([["b", "2026-12-13T00:00:00Z"], ["d", "2026-12-12T00:00:00Z"]]);
+    expect(orderSliceByVisitAge(slice, index).map((s) => s.id)).toEqual(["a", "c", "d", "b"]);
+  });
+
+  it("then orders the rest longest wait first", () => {
+    const index = new Map([
+      ["a", "2026-12-13T06:00:00Z"],
+      ["b", "2026-12-11T00:00:00Z"],
+      ["c", "2026-12-12T00:00:00Z"],
+      ["d", "2026-12-13T00:00:00Z"],
+    ]);
+    expect(orderSliceByVisitAge(slice, index).map((s) => s.id)).toEqual(["b", "c", "d", "a"]);
+  });
+
+  it("keeps config order between two sources visited in the same run", () => {
+    const index = new Map([
+      ["d", "2026-12-12T00:00:00Z"],
+      ["c", "2026-12-12T00:00:00Z"],
+      ["b", "2026-12-13T00:00:00Z"],
+      ["a", "2026-12-13T00:00:00Z"],
+    ]);
+    expect(orderSliceByVisitAge(slice, index).map((s) => s.id)).toEqual(["c", "d", "a", "b"]);
+  });
+
+  it("returns a permutation: nothing added, nothing lost, nothing duplicated", () => {
+    const index = new Map([["b", "2026-12-12T00:00:00Z"]]);
+    const ordered = orderSliceByVisitAge(slice, index);
+    expect(ordered).toHaveLength(slice.length);
+    expect(new Set(ordered.map((s) => s.id))).toEqual(new Set(slice.map((s) => s.id)));
+  });
+
+  it("handles an empty slice and an empty index", () => {
+    expect(orderSliceByVisitAge([], new Map())).toEqual([]);
+    expect(orderSliceByVisitAge(slice, new Map()).map((s) => s.id)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("reads the window as three visits per shard", () => {
+    expect(VISIT_HISTORY_RUNS).toBe(36);
   });
 });

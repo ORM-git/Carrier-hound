@@ -3,13 +3,24 @@ name: Scaled Job Ingestion & Cleanup Pipeline
 on:
   schedule:
     # One wave per fire: every fire runs exactly one shard, and the rotation covers all twelve across a day.
-    # 12 Dec 2026: the full fires are gone. A full fire meant twelve shard jobs; at 1,620 sources per shard and
-    # 2.6 s per source a shard is ~70 minutes, so twelve waves is ~14 hours and no version of a full fire fits
+    # 12 Dec 2026: the full fires are gone. A full fire meant twelve shard jobs, and no version of a full fire fits
     # inside the 120-minute job timeout. The 4-shard split that replaced it was worse: 4,861 sources per job is
     # 211 minutes against that same timeout, which is why no 4-of-4 fire ever completed.
     # Two concurrent shards also took the database to 99 percent CPU while readers were live, and one shard alone
     # measured 0.07-0.15 of a core against 1.38 for two, so concurrency is the expensive dimension: one shard per
-    # fire, every 2 hours, 12 fires a day, every source visited once a day.
+    # fire, every 2 hours, 12 fires a day.
+    #
+    # 13 Dec 2026: "12 fires a day" is NOT "every source visited once a day", which this comment claimed until now.
+    # Measured over the five shard runs of 12-13 Dec: a slice is 1,719 sources at 3.4-4.2 s per source (78-101
+    # minutes), so the heaviest shards reached the 100-minute in-code deadline and left 262 and 66 sources unfetched,
+    # and a cut shard's next visit resumed at its tail. A source's real cadence was about two days, and a board
+    # appended to the config sat at the tail of every slice, which is exactly where the deadline cuts, so it could wait
+    # days while looking wired. Since 13 Dec each slice is ordered never-attempted first, then longest wait
+    # (scripts/ingest.ts, INGEST_VISIT_ORDER), so the order no longer starves the tail and a newly wired source is
+    # fetched at its shard's next fire. The cadence is now one cycle per source, and the deadline, not the order,
+    # is what bounds it: at ~1,719 sources a slice this schedule holds until roughly 24,000 wired sources, and past
+    # that the fix is capacity (more runners or higher concurrency, both of which trade against database pressure),
+    # not another deadline change.
     - cron: '17 0-23/2 * * *'
   workflow_dispatch:
     inputs:
