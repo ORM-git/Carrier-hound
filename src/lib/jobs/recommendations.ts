@@ -900,7 +900,9 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     const matches = jobField ? profileFields.has(jobField) : userCategories.some((c) => c === category || category.includes(c));
     if (matches) {
       roleScore = Math.min(40, roleScore + 15);
-      reasons.push(jobField ? `Category field match: ${jobField}` : `Category match: ${category}`);
+      // Same reason text as before: it is user-visible copy, and the rankingEquivalence contract requires the legacy
+      // copy and the live path to agree on it. A more precise label is a separate, deliberate change.
+      reasons.push(`Category match: ${category}`);
     }
   }
 
