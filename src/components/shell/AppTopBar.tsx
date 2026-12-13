@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Search, Menu, X, LogOut, Settings, User as UserIcon, ChevronDown } from "lucide-react";
 import BrandIcon from "@/components/BrandIcon";
-import { NAV_ITEMS, NO_PREFETCH_HREFS } from "./AppIconRail";
+import { NAV_ITEMS, NO_PREFETCH_HREFS, prefetchFor } from "./AppIconRail";
 import { signOutUser } from "@/lib/auth/session";
 import type { User } from "@supabase/supabase-js";
 
@@ -203,6 +203,7 @@ export default function AppTopBar({
           {/* /profile sends a signed-out visitor to login with a return to the profile, so the same link serves guests. */}
           <Link
             href="/profile"
+            prefetch={prefetchFor("/profile", pathname)}
             aria-label="Open my profile"
             aria-current={pathname === "/profile" ? "page" : undefined}
             data-testid="app-mobile-profile-link"
@@ -417,6 +418,7 @@ export default function AppTopBar({
                       <div className="p-1 space-y-0.5">
                         <Link
                           href="/profile"
+                          prefetch={prefetchFor("/profile", pathname)}
                           onClick={() => setAvatarMenuOpen(false)}
                           className="flex items-center gap-2.5 px-3 py-2 text-[13px] text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#2563EB] rounded-lg transition-colors font-medium"
                         >
@@ -425,6 +427,7 @@ export default function AppTopBar({
                         </Link>
                         <Link
                           href="/settings"
+                          prefetch={prefetchFor("/settings", pathname)}
                           onClick={() => setAvatarMenuOpen(false)}
                           className="flex items-center gap-2.5 px-3 py-2 text-[13px] text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#2563EB] rounded-lg transition-colors font-medium"
                         >
@@ -579,7 +582,7 @@ export default function AppTopBar({
                 <Link
                   key={item.id}
                   href={item.href}
-                  prefetch={NO_PREFETCH_HREFS.has(item.href) ? false : undefined}
+                  prefetch={prefetchFor(item.href, pathname)}
                   onClick={() => setDrawerOpen(false)}
                   aria-current={active ? "page" : undefined}
                   className={`flex items-center gap-3 px-3 py-2 min-h-[44px] rounded-xl text-[14px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
@@ -597,6 +600,7 @@ export default function AppTopBar({
             {/* Settings Link */}
             <Link
               href="/settings"
+              prefetch={prefetchFor("/settings", pathname)}
               onClick={() => setDrawerOpen(false)}
               aria-current={pathname === "/settings" ? "page" : undefined}
               className={`flex items-center gap-3 px-3 py-2 min-h-[44px] rounded-xl text-[14px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
