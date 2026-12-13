@@ -96,7 +96,7 @@ describe('freshteam adapter', () => {
     expect(options).toEqual({ skipRobotsCheck: true });
   });
 
-  it('fails the board when the tenant robots.txt disallows the path', async () => {
+  it('fails the board when our robots check refuses the path, naming the parser as the reason', async () => {
     robots.mockResolvedValue(false);
     await expect(new FreshteamAdapter().fetchJobs(source as any)).rejects.toThrow(/robots/);
     expect(mocked).not.toHaveBeenCalled();

@@ -82,7 +82,11 @@ export class FreshteamAdapter implements SourceAdapter {
       // case (verified 2026-12-13), which is why this adapter currently fetches no board at all. An Allow-aware
       // parser is the fix; until then this is a named coverage limitation, not a working adapter.
       if (!(await tenantAllows(`${tenant}.freshteam.com`, ['/jobs'], 1000))) {
-        throw new Error('freshteam: the tenant robots.txt disallows /jobs');
+        throw new Error(
+          'freshteam: our robots check refuses /jobs for this tenant. The check ignores Allow lines, so a tenant that '
+            + 'writes "Allow: /jobs" before "Disallow: /" is refused even though the longest match permits it '
+            + '(scripts/utils/tenant-robots.ts, parseRobotsDisallows). This is our limitation, not the tenant refusing us.'
+        );
       }
       const html = await politeFetchText(page === 1 ? `${base}/jobs` : `${base}/jobs?page=${page}`, { skipRobotsCheck: true });
       // A page that no longer carries the card markup is a failed board, never an empty one.
