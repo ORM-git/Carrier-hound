@@ -1,11 +1,8 @@
 // The deadline fallback answers a Pro reader as a Free one: isPro: false, personalized: false, no salary, no
 // scores. This asserts the part that is a lie rather than a degradation - the claim about the reader's own account -
 // and leaves the parts that genuinely cannot be computed as unknown.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
-import { decodeSnapshot, UNDECIDED_POLICY, CONTRACT_VERSION as SNAPSHOT_CONTRACT } from "@/lib/checklist/rankedSnapshotLifecycle";
 import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 
 const state = vi.hoisted(() => ({
