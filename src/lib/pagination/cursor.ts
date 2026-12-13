@@ -15,6 +15,11 @@ export interface KeysetCursorPayload {
    * 2-part cursor (no verified key); `null` is a row whose verified is NULL.
    */
   verified?: boolean | null;
+  /**
+   * Relaxation ladder rung the page continues in (owner, 13 Dec). Absent or 0 means the strict query, which is what
+   * every cursor written before the ladder existed means, so an old cursor keeps working and restarts nothing.
+   */
+  rung?: number;
 }
 
 export interface KeysetPageResult<T> {
@@ -35,13 +40,17 @@ export const POSTED_AT_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9}
  * Keeps exact PostgREST posted_at string format to preserve microsecond database precision.
  * Never re-serializes via new Date().toISOString().
  */
-export function encodeCursor(postedAt: string | null | undefined, id: string, opts?: { verified: boolean | null | undefined }): string {
+export function encodeCursor(postedAt: string | null | undefined, id: string, opts?: { verified?: boolean | null; rung?: number }): string {
   let exactPostedAt: string | null = null;
   if (typeof postedAt === "string" && POSTED_AT_REGEX.test(postedAt.trim())) {
     exactPostedAt = postedAt.trim();
   }
   // Only the match ordering carries the leading verified key; other sorts keep the 2-part cursor.
-  const payload = JSON.stringify(opts ? [exactPostedAt, id, opts.verified === true ? true : opts.verified === false ? false : null] : [exactPostedAt, id]);
+  const rung = typeof opts?.rung === "number" && Number.isSafeInteger(opts.rung) && opts.rung > 0 ? opts.rung : 0;
+  const base = opts ? [exactPostedAt, id, opts.verified === true ? true : opts.verified === false ? false : null] : [exactPostedAt, id];
+  // The rung is appended only when there is one, so a strict page's cursor is byte-identical to what it was before the
+  // ladder existed, and every cursor already in a reader's browser decodes as rung 0.
+  const payload = JSON.stringify(rung > 0 ? [...base, rung] : base);
 
   if (typeof Buffer !== "undefined") {
     return Buffer.from(payload, "utf-8")
@@ -105,10 +114,14 @@ export function decodeCursor(cursorStr?: string | null): KeysetCursorPayload | n
       posted_at = postedAtRaw;
     }
 
+    // A 4th element is the ladder rung. Anything that is not a positive integer is treated as strict (rung 0) rather
+    // than rejecting the cursor: a malformed rung must not cost a reader their page.
+    const rung = parsed.length >= 4 && Number.isSafeInteger(parsed[3]) && parsed[3] > 0 ? (parsed[3] as number) : 0;
+
     if (parsed.length >= 3) {
       const v = parsed[2];
       if (v !== true && v !== false && v !== null) return null;
-      return { posted_at, id: idRaw, verified: v };
+      return { posted_at, id: idRaw, verified: v, ...(rung > 0 ? { rung } : {}) };
     }
 
     return {
