@@ -78,6 +78,9 @@ const WORLDWIDE = mk("00000000-0000-4000-8000-000000000004", {
 
 let search: (r: Request) => Promise<Response>;
 const get = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`, { headers: { Authorization: "Bearer tok-in" } }));
+// No Authorization header: a guest. The owner's requirement is every category for every reader, and a guest whose
+// category feed ends is the same bug as a signed-in reader's (owner, 13 Dec).
+const getGuest = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`));
 
 beforeAll(async () => {
   Object.assign(process.env, {
@@ -139,6 +142,18 @@ describe("the date window is the rung that opens first after salary", () => {
     expect(body.jobs[1].tierProvenance).toEqual({ tier: 1, relaxations: ["date"] });
     expect(body.relaxed).toEqual({ rungs: ["date"], labels: ["Date posted"] });
     expect(res.headers.get("x-cm-relaxed")).toBe("date");
+  });
+});
+
+describe("every reader, not only the personalised ones", () => {
+  it("a guest with only a category chip continues past the strict pool, with provenance", async () => {
+    const body = await (await getGuest("category=engineering&page=1&pageSize=10&sortBy=newest")).json();
+    // Only the category was set, so every engineering row is strict and the sales row is the one the rung admits.
+    expect(ids(body).slice().sort()).toEqual([STRICT.id, PART_TIME.id, WORLDWIDE.id, SALES.id].sort());
+    const byId = new Map(body.jobs.map((j: any) => [j.id, j.tierProvenance]));
+    expect(byId.get(STRICT.id)).toEqual({ tier: 0, relaxations: [] });
+    expect(byId.get(SALES.id)).toEqual({ tier: 1, relaxations: ["role"] });
+    expect(body.relaxed).toEqual({ rungs: ["role"], labels: ["Category"] });
   });
 });
 
