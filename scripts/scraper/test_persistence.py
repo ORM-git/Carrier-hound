@@ -165,10 +165,12 @@ class Recorder:
     def __init__(self, existing=None, post=None, patch_=None):
         self.existing, self.post, self.patch = existing or [], post, patch_
         self.calls: list[tuple[str, object]] = []
+        self.requests: list[tuple[str, str]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content) if request.content else None
         self.calls.append((request.method, body))
+        self.requests.append((request.method, str(request.url)))
         if request.method == "GET":
             return httpx.Response(200, json=self.existing)
         handler = self.post if request.method == "POST" else self.patch
@@ -221,7 +223,13 @@ class WriterTests(unittest.TestCase):
         self.assertFalse(stats["persistence_failed"])
         self.assertNotIn("SECRET", json.dumps(stats))
 
-    def test_update_failures_other_than_400_23514_stop_all_writes(self):
+    def test_update_failures_other_than_400_23514_are_recorded_per_row_until_the_budget_is_crossed(self):
+        """An ambiguous or 5xx update is a failed write for that row only, until the source's budget is crossed.
+
+        Owner decision 10 Dec 2026: the budget is 1% of that source's rows in the run with a floor of
+        one row. Two rows give a budget of one, so the first failure is tolerated and the second stops
+        the source and vetoes expiry.
+        """
         existing = [{**good_row(n), "id": f"ex-{n}", "title": "Old"} for n in (1, 2)]
 
         def timeout(req, _body):
@@ -235,12 +243,86 @@ class WriterTests(unittest.TestCase):
                 rec = Recorder(existing=existing, post=ok_insert, patch_=patch_)
                 stats, writer = run_writer(rec, [good_row(1), good_row(2)])
                 patches = [c for c in rec.calls if c[0] == "PATCH"]
-                self.assertEqual(len(patches), 1, "the first ambiguous/5xx update stops all further writes")
+                self.assertEqual(len(patches), 2, "each failed row is attempted once; the budget then stops the source")
                 self.assertTrue(stats["persistence_failed"])
-                self.assertEqual(stats["failed_writes"], 1)
+                self.assertEqual(stats["failed_writes"], 2)
                 self.assertEqual(stats["updated"], 0)
+                self.assertEqual(len(stats["tolerated_write_errors"]), 1, "the first failure stays inside the budget")
+                self.assertTrue(any("Write error budget exceeded" in error for error in stats["write_errors"]))
                 self.assertEqual(stats["rejected"], [], "only 400 + 23514 is a definitive row rejection")
                 self.assertNotIn("SECRET", json.dumps(stats))
+
+    def test_a_single_failed_row_in_a_one_row_source_does_not_fail_the_run(self):
+        """The floor of one row: a tiny source is not failed by its single bad write."""
+        existing = [{**good_row(1), "id": "ex-1", "title": "Old"}]
+        rec = Recorder(existing=existing, post=ok_insert,
+                       patch_=lambda *_: httpx.Response(500, text="upstream"))
+        stats, writer = run_writer(rec, [good_row(1)])
+        self.assertFalse(stats["persistence_failed"])
+        self.assertEqual(stats["write_errors"], [])
+        self.assertEqual(stats["failed_writes"], 1)
+        self.assertEqual(len(stats["tolerated_write_errors"]), 1)
+        self.assertEqual(stats["write_error_budget_by_source"]["greenhouse:acme"], 1)
+
+    def test_an_update_is_conditional_on_the_row_not_having_moved(self):
+        """The write carries a compare-and-swap on last_seen_at, which every update rewrites."""
+        existing = [{**good_row(1), "id": "ex-1", "title": "Old", "last_seen_at": "2026-12-11T00:00:00+00:00"}]
+        rec = Recorder(existing=existing, patch_=lambda *_: httpx.Response(200, json=[{"id": "ex-1"}]))
+        stats, _ = run_writer(rec, [good_row(1, title="New")])
+        patch_urls = [url for method, url in rec.requests if method == "PATCH"]
+        self.assertEqual(len(patch_urls), 1)
+        self.assertIn("id=eq.ex-1", patch_urls[0])
+        self.assertIn("last_seen_at=eq.", patch_urls[0], "the write must be conditional on the version it read")
+        self.assertIn("2026-12-11T00", patch_urls[0])
+        self.assertEqual(stats["updated"], 1)
+        self.assertEqual(stats["write_race_skipped_count"], 0)
+
+    def test_a_write_that_loses_the_race_is_skipped_visibly_not_merged(self):
+        """Two overlapping writers: the loser matches no row and is reported, never counted as a failure.
+
+        Without the guard both writers patch by id, the later write wins even when it carries the older
+        fetch, and changed-column writes interleave into a row no single fetch produced.
+        """
+        existing = [{**good_row(1), "id": "ex-1", "title": "Old", "last_seen_at": "2026-12-11T00:00:00+00:00"}]
+        rec = Recorder(existing=existing, patch_=lambda *_: httpx.Response(200, json=[]))
+        stats, writer = run_writer(rec, [good_row(1, title="New")])
+        self.assertEqual(stats["updated"], 0)
+        self.assertEqual(stats["write_race_skipped_count"], 1)
+        self.assertEqual(stats["write_race_skipped"][0]["stage"], "update")
+        self.assertEqual(stats["write_race_skipped"][0]["code"], "race")
+        self.assertEqual(stats["write_errors"], [], "losing a race is not a failed write")
+        self.assertEqual(stats["failed_writes"], 0)
+        self.assertFalse(stats["persistence_failed"])
+        self.assertFalse(writer.hard_stop)
+        self.assertNotIn("SECRET", json.dumps(stats))
+
+    def test_the_identity_lookup_fetches_the_version_the_guard_compares(self):
+        """The guard is only as good as the column the lookup asks for.
+
+        QA caught the first version of this PR shipping an inert guard: the select list did not include
+        last_seen_at, so every guarded update silently fell back to an unconditional write. This test reads
+        the select out of the request production actually sends, so it cannot pass on a fixture.
+        """
+        existing = [{**good_row(1), "id": "ex-1", "title": "Old", "last_seen_at": "2026-12-11T00:00:00+00:00"}]
+        rec = Recorder(existing=existing, patch_=lambda *_: httpx.Response(200, json=[{"id": "ex-1"}]))
+        run_writer(rec, [good_row(1, title="New")])
+        lookups = [url for method, url in rec.requests if method == "GET" and "source_job_id.in." in url]
+        self.assertEqual(len(lookups), 1, "one identity lookup per chunk")
+        select = lookups[0].split("select=")[1].split("&")[0]
+        self.assertIn("last_seen_at", select.split(","),
+                      "the identity lookup must fetch the version the update guard compares")
+
+    def test_an_ambiguous_update_response_is_still_a_write_error(self):
+        """The other half of the split: an unconfirmed response is a failed write, never a skipped race."""
+        existing = [{**good_row(1), "id": "ex-1", "title": "Old", "last_seen_at": "2026-12-11T00:00:00+00:00"}]
+        # A 200 that confirms some row other than ours: not an empty list, so not a lost race.
+        rec = Recorder(existing=existing, patch_=lambda *_: httpx.Response(200, json=[{"id": "somebody-else"}]))
+        stats, writer = run_writer(rec, [good_row(1, title="New")])
+        self.assertEqual(stats["write_race_skipped_count"], 0, "an ambiguous write is not a lost race")
+        self.assertEqual(stats["failed_writes"], 1)
+        self.assertTrue(any("did not confirm row" in e for e in stats["tolerated_write_errors"]),
+                        "it is a failed write, inside the one-row budget, so it is tolerated not silent")
+        self.assertFalse(writer.hard_stop)
 
     def test_23514_batch_rejection_is_isolated_row_by_row(self):
         def post(_req, body):
@@ -366,3 +448,48 @@ class RunTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class WriteOutcomeStatusTests(unittest.TestCase):
+    """The summary must say what happened to a source's rows, not just whether its fetch worked."""
+
+    def _run(self, reports, db_stats=None):
+        failed: list[dict] = []
+        all_failed: list[dict] = []
+        run_ingestion.apply_write_outcomes(reports, failed, all_failed, db_stats or {},
+                                           writes_attempted=True, dry_run=False)
+        return failed, all_failed
+
+    def test_a_source_that_wrote_nothing_is_failed_and_counted(self):
+        reports = [{"source": "greenhouse:stripe", "source_type": "greenhouse", "status": "ok",
+                    "fetched": 726, "inserted": 0, "updated": 0, "failed": 726}]
+        failed, all_failed = self._run(reports)
+        self.assertEqual(reports[0]["status"], "failed")
+        self.assertFalse(reports[0]["completed"])
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(failed[0]["source"], "greenhouse:stripe")
+        self.assertIn("726 of 726", failed[0]["error"])
+        self.assertEqual(len(all_failed), 1)
+
+    def test_a_tolerated_partial_source_says_partial_and_is_not_a_failed_source(self):
+        reports = [{"source": "greenhouse:figma", "source_type": "greenhouse", "status": "ok",
+                    "fetched": 148, "inserted": 0, "updated": 143, "failed": 5}]
+        failed, all_failed = self._run(reports, {"write_errors_by_source": {"greenhouse:figma": 5}})
+        self.assertEqual(reports[0]["status"], "partial")
+        self.assertEqual(failed, [])
+        self.assertEqual(all_failed, [])
+
+    def test_a_clean_source_stays_ok(self):
+        reports = [{"source": "ashby:linear", "source_type": "ashby", "status": "ok",
+                    "fetched": 31, "inserted": 0, "updated": 31, "failed": 0}]
+        failed, _ = self._run(reports)
+        self.assertEqual(reports[0]["status"], "ok")
+        self.assertEqual(failed, [])
+
+    def test_a_dry_run_never_relabels_a_source(self):
+        reports = [{"source": "greenhouse:stripe", "source_type": "greenhouse", "status": "ok",
+                    "fetched": 726, "inserted": 0, "updated": 0, "failed": 0}]
+        failed: list[dict] = []
+        run_ingestion.apply_write_outcomes(reports, failed, failed, {}, writes_attempted=False, dry_run=True)
+        self.assertEqual(reports[0]["status"], "ok")
+        self.assertEqual(failed, [])
+

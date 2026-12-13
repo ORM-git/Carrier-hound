@@ -133,16 +133,21 @@ class IsolationTests(Base):
         self.assertEqual(report["workday"]["completed"], 2)
         self.assertEqual(report["workday"]["failed"], 1)
 
-    def test_all_tenants_blocked_each_fail_once_and_persist_their_own_cooldown(self):
+    def test_all_tenants_blocked_each_defer_with_their_own_persisted_cooldown(self):
         self.seed_state_all_ok()
         before = datetime.now(timezone.utc)
         report, writer = self.ingest({s: (lambda r: httpx.Response(429, headers={"Retry-After": "90000"})) for s in BOARDS})
-        self.assertEqual(self.requests, BOARDS, "one request per tenant: a long Retry-After fails that tenant at once")
-        self.assertEqual([f["source"] for f in report["failed_sources"]], [f"workday:{s}" for s in BOARDS])
+        # A Retry-After longer than the ceiling is waited out only up to the ceiling, then the board is deferred:
+        # two requests per tenant, never a hard failure and never an early retry.
+        self.assertEqual(self.requests, ["a", "a", "b", "b", "c", "c"])
+        self.assertEqual([f["source"] for f in report["rate_limited_sources"]], [f"workday:{s}" for s in BOARDS])
+        self.assertEqual(report["failed_sources"], [])
         self.assertEqual(report["deferred_sources"], [])
-        writer.sync_jobs_set_diff.assert_not_called()
-        self.assertIn("write_withheld", report["guard_block_reason"])
-        self.assertTrue(engine.ingestion_has_errors(report), "429 is degraded, never successful-empty")
+        writer.assert_not_called()  # nothing was fetched, so no writer is built and no database call is made
+        self.assertIn("rate-limited board(s) deferred", report["guard_block_reason"])
+        # Nothing was written, so the run is a no-op, never green: that is what keeps a fully throttled run red.
+        self.assertEqual(report["outcome"], "noop_deferred")
+        self.assertEqual(run_ingestion.exit_code_for(report), run_ingestion.NOOP_EXIT_CODE)
         state = self.saved()
         for s in BOARDS:
             nxt = datetime.fromisoformat(state[f"workday:{s}"]["next_eligible_at"])
@@ -190,7 +195,7 @@ class IsolationTests(Base):
         self.assertIn("write_withheld: all 3", report["guard_block_reason"])
         s = ingest_report.cohort_summary(report, 1, "workday")
         self.assertEqual(s["status"], "failed")
-        self.assertIn("workday selected / attempted / completed / failed / deferred | 3 / 3 / 0 / 3 / 0", ingest_report.render_cohort(s))
+        self.assertIn("workday selected / attempted / completed / failed / truncated / deferred | 3 / 3 / 0 / 3 / 0 / 0", ingest_report.render_cohort(s))
 
     def test_ambiguous_write_never_records_last_success(self):
         self.seed_state_all_ok()
@@ -317,3 +322,63 @@ class RotationAndStateTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResumeOffsetTests(Base):
+    """A board read across several runs resumes where its last written page ended (never from the top)."""
+
+    @staticmethod
+    def big_board(total: int):
+        def handler(request):
+            off = json.loads(request.content.decode())["offset"]
+            return httpx.Response(200, json={"total": total, "jobPostings": [
+                dict(POSTING, bulletFields=[f"R{off + i}"]) for i in range(20)]})
+        return handler
+
+    def test_a_budget_stopped_board_resumes_where_it_stopped(self):
+        self.seed_state_all_ok()
+        seen: list[int] = []
+        big = self.big_board(500)
+        wrap = lambda request: (seen.append(json.loads(request.content.decode())["offset"]), big(request))[1]
+        report, _ = self.ingest({"a": wrap, "b": ok_page, "c": ok_page}, env={"WORKDAY_MAX_PAGES_PER_BOARD": "2"})
+        self.assertEqual(seen, [0, 20])
+        st = self.saved()["workday:a"]
+        self.assertEqual(st["offset"], 40, "two written pages of 20 leave the offset at 40")
+        self.assertEqual(st["total"], 500)
+        self.assertFalse(st["complete"], "a board stopped at the budget is not complete")
+        self.assertEqual(len(report["workday"]["truncated_boards"]), 1)
+        self.assertIn("page budget 2 reached at offset 40 of 500", report["workday"]["truncated_boards"][0]["reason"])
+
+        # A later process resumes at the stored offset instead of re-reading the first two pages. Move the board's
+        # cooldown into the past first: a board just read is not eligible again inside min_interval_seconds.
+        boards = json.loads(self.state.read_text(encoding="utf-8"))["sources"]
+        boards["workday:a"]["next_eligible_at"] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        self.write_state(boards)
+        seen.clear()
+        fetchers._WORKDAY_COOLDOWN_UNTIL.clear()
+        fetchers._WORKDAY_TENANT_NEXT.clear()
+        fetchers._WORKDAY_LAST_TENANT_START = 0.0
+        self.ingest({"a": wrap, "b": ok_page, "c": ok_page}, env={"WORKDAY_MAX_PAGES_PER_BOARD": "2"})
+        self.assertEqual(seen, [40, 60], "the next run resumed at the stored offset, not at the top")
+        self.assertEqual(self.saved()["workday:a"]["offset"], 80)
+
+    def test_a_429_mid_page_through_keeps_the_offset_at_the_last_written_page(self):
+        self.seed_state_all_ok(**{"workday:a": {"consecutive_failures": 0, "last_success_at": None,
+                                                "offset": 40, "total": 2000, "complete": False}})
+        seen: list[int] = []
+
+        def throttled(request):
+            off = json.loads(request.content.decode())["offset"]
+            seen.append(off)
+            if off == 40:  # the first page of the resume is served and written
+                return httpx.Response(200, json={"total": 2000, "jobPostings": [
+                    dict(POSTING, bulletFields=[f"R{40 + i}"]) for i in range(20)]})
+            return httpx.Response(429, headers={"Retry-After": "90000"})  # page 2 (offset 60) is throttled
+
+        report, writer = self.ingest({"a": throttled, "b": ok_page, "c": ok_page},
+                                     env={"WORKDAY_MAX_PAGES_PER_BOARD": "2"})
+        self.assertEqual(seen[:2], [40, 60])
+        st = self.saved()["workday:a"]
+        self.assertEqual(st["offset"], 40, "a throttled page must not advance the offset past the pages that were written")
+        self.assertEqual(st["last_reason"], "rate_limited")
+        self.assertIn("workday:a", [f["source"] for f in report["rate_limited_sources"]])

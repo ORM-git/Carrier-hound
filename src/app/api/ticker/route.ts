@@ -10,7 +10,7 @@ import {
 } from "@/lib/api/sharedRateLimit";
 import { computeWeakEtag, notModifiedResponse } from "@/lib/api/etag";
 
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { readPublicPayload, writePublicPayload } from "@/lib/cache/publicEdgeCache";
 import { officialLogoFor } from "@/lib/companies/officialLogoAssets";

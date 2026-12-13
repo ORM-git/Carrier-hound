@@ -7,10 +7,11 @@ import { ArrowLeft } from "lucide-react";
 import UserActions from "./UserActions";
 
 type Row = Record<string, unknown>;
-interface Section { status: "ok" | "unavailable"; count: number; rows: Row[]; error?: string }
+interface Section { status: "ok" | "unavailable"; count: number; rows: Row[]; error?: string; unavailableColumns?: string[] }
 interface Detail {
   user: Row | null;
   sections: Record<string, Section>;
+  resumePresence?: { state: "confirmed" | "unconfirmed" | "none"; source: "candidate_profile" | "onboarding_upload" | null };
   journey: Array<{ at: string; path: string; tab: string; kind: string; detail: string | null; confidence: string; sessionGapMinutes: number | null }>;
   jobViews: Array<{ at: string; path: string; jobId: string | null; title: string | null; company: string | null }>;
   notStored: string[];
@@ -19,7 +20,7 @@ interface Detail {
 const LABELS: Record<string, string> = {
   profile: "Profile", preferences: "Preferences / onboarding", candidateProfile: "Candidate profile (resume summary)", subscription: "Subscription",
   payments: "Payment orders", addonCredits: "Add-on credits", pageViews: "Page views (identified)", userEvents: "Tracked events (impressions, logins, filters, searches, clicks)", funnelEvents: "Funnel events", applications: "Applications (tracker)",
-  savedJobs: "Saved jobs", resumes: "Resume files (metadata)", onboardingResume: "Onboarding resume upload (metadata)", tailoredResumes: "Generated resume records (titles only)",
+  savedJobs: "Saved jobs", resumes: "Resume files (metadata)", onboardingResume: "Onboarding resume upload (metadata)", onboardingResumeParse: "Onboarding resume parse (status only)", tailoredResumes: "Generated resume records (titles only)",
   aiGenerations: "Generation records", planUsage: "Plan usage", digests: "Daily digests", consents: "Consents", errors: "Errors", blocked: "Blocked status",
 };
 
@@ -87,6 +88,17 @@ function UserDetailInner() {
             <p className="text-xs text-slate-500 font-mono">{userId}</p>
             {typeof data.user?.email === "string" && <UserActions userId={userId} email={data.user.email} />}
             {data.user && <div className="mt-3"><Table rows={[Object.fromEntries(Object.entries(data.user).filter(([k]) => k !== "id"))]} /></div>}
+            {data.resumePresence && (
+              <p className="mt-2 text-xs text-slate-700" data-testid="admin-resume-presence">
+                Resume: {data.resumePresence.state === "confirmed"
+                  ? data.resumePresence.source === "onboarding_upload"
+                    ? "uploaded at onboarding and parsed. This account has no candidate profile row, so the candidate profile section below is empty by design."
+                    : "confirmed candidate profile."
+                  : data.resumePresence.state === "unconfirmed"
+                    ? "a file is on record but was not usable. See the onboarding resume sections below."
+                    : "none on record."}
+              </p>
+            )}
             <p className="mt-2 text-xs text-slate-500">Times shown in IST. This view was written to the admin audit log.</p>
           </section>
 
@@ -107,6 +119,7 @@ function UserDetailInner() {
             <section key={key} className="bg-white border border-slate-200 rounded-lg p-4">
               <h2 className="text-base font-bold text-slate-900 mb-2">{LABELS[key] ?? key} <span className="text-xs font-normal text-slate-500">({sec.count})</span></h2>
               {sec.status === "unavailable" ? <p className="text-sm text-amber-700">Not available in this environment: {sec.error}</p> : <Table rows={sec.rows} />}
+              {sec.unavailableColumns?.length ? <p className="text-xs text-slate-500">This database has no {sec.unavailableColumns.join(", ")} column{sec.unavailableColumns.length > 1 ? "s" : ""}, so those fields are not shown.</p> : null}
             </section>
           ))}
 

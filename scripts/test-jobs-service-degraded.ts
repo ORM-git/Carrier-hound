@@ -134,7 +134,7 @@ async function main() {
     assert.strictEqual(errorResult.isDegraded, true, "Must report isDegraded: true on query error");
     assert.strictEqual(Array.isArray(errorResult.jobs), true, "jobs must be an array");
     assert.strictEqual(errorResult.jobs.length, 0, "jobs must be empty on degraded error");
-    assert.strictEqual(errorResult.totalCount, 0, "totalCount must be 0 on degraded error");
+    assert.strictEqual(errorResult.totalCount, null, "totalCount must be null (unknown) on degraded error, never 0");
     assert.strictEqual(errorResult.error, "degraded", "error field must be 'degraded'");
     console.log("  [PASS] Direct query error returned isDegraded: true and jobs: []");
 
@@ -201,7 +201,7 @@ async function main() {
       return {
         status: 503,
         ok: false,
-        json: async () => ({ degraded: true, jobs: [], totalCount: 0 }),
+        json: async () => ({ degraded: true, jobs: [], totalCount: null }),
       } as any;
     };
 
@@ -216,6 +216,7 @@ async function main() {
     assert.strictEqual(search503Result.isDegraded, true, "503 must return isDegraded: true even when fallback would succeed");
     assert.strictEqual(search503Result.jobs.length, 0, "503 must return 0 jobs");
     assert.strictEqual(search503Result.error, "degraded", "503 must set error: 'degraded'");
+    assert.strictEqual(search503Result.totalCount, null, "503 degraded must carry totalCount null (unknown), never 0");
     console.log("  [PASS] Server search 503 directly returned isDegraded: true (no fallback rescue)");
 
     // ---------------------------------------------------------------------------

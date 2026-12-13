@@ -12,7 +12,7 @@
  * 4. Queries public.early_access_approved table strictly with select calls.
  */
 
-import { isVerifiedAdminUser } from "../admin/constants";
+import { isVerifiedAdminUser } from "../admin/allowList.server";
 
 export interface ApprovalCacheEntry {
   approved: boolean;

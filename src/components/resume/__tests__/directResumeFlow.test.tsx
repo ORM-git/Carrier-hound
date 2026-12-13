@@ -41,3 +41,52 @@ describe('direct resume flow',()=>{
  it('uses the owner-final stacked left-aligned entry card',async()=>{render(<ResumePage/>);const card=await screen.findByTestId('resume-empty-state');expect(card.className).not.toContain('text-center');expect(card.querySelector('button')?.parentElement?.className).toContain('flex-col');expect(card.querySelectorAll('button')).toHaveLength(2);});
 
 });
+
+// Owner report, 12 Dec: the live upload came back with company and role swapped and the company truncated at the
+// bracket of the date range. This renders the review screen from that same resume text, with the real parser, so the
+// two positions are checked the way the user sees them.
+describe('review screen shows company and role the right way round', () => {
+ const LIVE_RESUME = `Aarav Mehta
+aarav.mehta@example.com
+Senior Backend Engineer
+
+Summary
+Backend engineer with eight years building payment and data pipelines, including ETL work.
+
+Skills
+TypeScript, Node.js, PostgreSQL, Redis, Docker, Kubernetes, AWS, GraphQL, Python, ETL
+
+Experience
+Acme Payments - Senior Backend Engineer (2021 - present)
+- Led the ledger migration to PostgreSQL and cut settlement latency by 40%.
+
+Northwind Data - Backend Engineer (2018 - 2021)
+- Built the ingestion service behind the reporting product.
+
+Education
+B.Tech, Computer Science, VIT Vellore, 2014 - 2018
+`;
+ it('positions one and two carry the employer in Company and the title in Role', async () => {
+   const real = await vi.importActual<any>('@/lib/resume/parser');
+   h.extract.mockResolvedValue(LIVE_RESUME);
+   h.parse.mockImplementation(real.parseResumeText);
+   render(<Upload selectedFile={new File(['resume'],'resume.txt',{type:'text/plain'})} reviewOnly isPro/>);
+   await screen.findByText('Review resume details');
+   const companies = screen.getAllByLabelText('Company') as HTMLInputElement[];
+   const roles = screen.getAllByLabelText('Role / Title') as HTMLInputElement[];
+   expect(companies.map((i) => i.value)).toEqual(['Acme Payments','Northwind Data']);
+   expect(roles.map((i) => i.value)).toEqual(['Senior Backend Engineer','Backend Engineer']);
+   // No half a bracket anywhere.
+   for (const value of [...companies.map((i) => i.value), ...roles.map((i) => i.value)]) expect(value).not.toMatch(/[([\]]/);
+   // A clean line is read, not guessed, so the order is not flagged for review.
+   expect(screen.queryByText(/check which is which/i)).toBeNull();
+ });
+ it('a guessed order says so on the card instead of looking confident', async () => {
+   const real = await vi.importActual<any>('@/lib/resume/parser');
+   h.extract.mockResolvedValue(`Zeta - Q4 Contract (2020 - 2021)\n- Did the work that the listing describes in detail.`);
+   h.parse.mockImplementation(real.parseResumeText);
+   render(<Upload selectedFile={new File(['resume'],'guess.txt',{type:'text/plain'})} reviewOnly isPro/>);
+   await screen.findByText('Review resume details');
+   expect(screen.getByText(/check which is which/i)).toBeTruthy();
+ });
+});

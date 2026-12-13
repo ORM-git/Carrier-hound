@@ -35,6 +35,7 @@ Runtime builder and offline tests:
 | `error, jobs, totalCount` | `/api/jobs/search` 500 with payload. |
 | `error, parameter` | `/api/jobs/pro` 400 naming the bad parameter. |
 | `ok, error, retryAfter` | `/api/early-access`, `/api/track` 429s combining both conventions. |
+| `error, code, category, jobs, totalCount, hasNextPage, hasMore, nextCursor` | `/api/jobs/search` and `/api/jobs/recommended` 400 for an unrecognised category: the code is `UNKNOWN_CATEGORY` so a client can branch on it instead of string-matching, and the empty job payload keeps the shape a client already parses. |
 
 ## Partial-content payloads (not error bodies)
 

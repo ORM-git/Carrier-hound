@@ -12,7 +12,15 @@ const ACTIVE_VALUE = (v: string | null | undefined): boolean => {
   return Boolean(t) && t !== "all" && t !== "all experience";
 };
 
-const FILTER_PARAMS = ["category", "country_code", "location", "jobType", "level", "workModel", "datePosted", "date", "experience", "exp", "salaryMin", "salary_min", "sourceType", "source_type", "company"] as const;
+const FILTER_PARAMS = [
+  "category", "country_code", "location", "jobType", "level", "workModel", "datePosted", "date", "experience", "exp",
+  "salaryMin", "salary_min", "sourceType", "source_type", "company",
+  // Saved-constraint params the client sends with the feed. Without these a request whose only filter was
+  // industry, IC/manager, staffing, clearance/citizen, required years or excluded skills counted as unfiltered,
+  // so the recommended route paged and built continuation pools as if nothing had been asked for (owner report, 12 Dec).
+  "industriesInclude", "industriesExclude", "roleTrack", "excludeStaffing", "excludeClearance", "excludeCitizenOnly",
+  "yearsMin", "yearsMax", "excludedSkills",
+] as const;
 
 export function hasExplicitFilterParams(searchParams: URLSearchParams): boolean {
   if (searchParams.get("remoteOnly") === "true") return true;

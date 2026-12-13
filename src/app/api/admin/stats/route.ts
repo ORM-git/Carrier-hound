@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { verifyAdminSession } from "@/lib/admin/auth";
 import { getAnalyticsStats } from "@/lib/admin/analytics";
 
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 
 export const runtime = "edge";
 

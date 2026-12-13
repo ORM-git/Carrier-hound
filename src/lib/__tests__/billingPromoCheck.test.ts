@@ -7,7 +7,7 @@ vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: vi.fn(() => und
 vi.mock("@/lib/api/sharedRateLimit", () => ({ checkSharedRateLimitStrict: (...a: unknown[]) => state.rl(...a) }));
 vi.mock("@/lib/billing/quota", () => ({ resolveOrderPricing: vi.fn(() => state.pricing) }));
 vi.mock("@/lib/billing/promoCodes", () => ({ validatePromoForOrder: (...a: unknown[]) => state.validate(...a) }));
-vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
+vi.mock("@/lib/monitoring/sentryServerReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
 vi.mock("@/lib/observability/logger", () => ({
   createLogger: () => { const l: any = { error: vi.fn(), warn: vi.fn(), info: vi.fn() }; l.child = () => l; return l; },
 }));

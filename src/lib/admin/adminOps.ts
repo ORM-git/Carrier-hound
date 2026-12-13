@@ -1,7 +1,7 @@
 // Server-side admin operations: audit-log viewer, billing overview, scraper health, AI usage, force logout, admin delete.
 // Pure functions over a Supabase admin client so they can be tested with a fake. Callers must already have passed verifyAdminSession.
 import { evaluateSourceHealth, type IngestRunSnapshot } from "@/lib/observability/sourceHealth";
-import { USER_ID_RE } from "@/lib/admin/userDetail";
+import { USER_ID_RE, missingColumnFrom } from "@/lib/admin/userDetail";
 import {
   ACCOUNT_DELETE_EMAIL_TABLES,
   ACCOUNT_DELETE_USER_ID_TABLES,
@@ -236,18 +236,51 @@ export async function searchJobs(admin: any, q: { q?: string | null; active?: "t
   return { rows: (data || []) as any[], limit };
 }
 
+// Columns the company list reads. Only columns production actually has: naming one it does not have fails the
+// whole request (PostgREST PGRST204), which is what `last_failure_at` did - that column exists in the repo's
+// supabase/schema.sql and in no applied migration, so production has never had it.
+export const COMPANY_LIST_COLUMNS = [
+  "id",
+  "name",
+  "slug",
+  "ats_type",
+  "careers_url",
+  "country_code",
+  "enabled",
+  "failure_count",
+  "last_success_at",
+  "last_job_count",
+];
+
+/** Repo-schema columns this list does not select because production has no such column. */
+export const COMPANY_COLUMNS_UNAVAILABLE = ["last_failure_at"];
+
 export async function listCompanies(admin: any, q: { q?: string | null; enabled?: "true" | "false" | null; limit?: number }) {
   const limit = Math.min(Math.max(q.limit ?? 50, 1), 100);
-  let query = admin
-    .from("companies")
-    .select("id, name, slug, ats_type, careers_url, country_code, enabled, failure_count, last_success_at, last_failure_at, last_job_count")
-    .order("failure_count", { ascending: false })
-    .limit(limit);
-  const term = safeSearchTerm(q.q);
-  if (term) query = query.or(`name.ilike.%${term}%,slug.ilike.%${term}%`);
-  if (q.enabled === "true") query = query.eq("enabled", true);
-  if (q.enabled === "false") query = query.eq("enabled", false);
-  const { data, error } = await query;
-  if (error) throw new Error(error.message);
-  return { rows: (data || []) as any[], limit };
+  let cols = [...COMPANY_LIST_COLUMNS];
+  const build = () => {
+    let query = admin
+      .from("companies")
+      .select(cols.join(","))
+      .order("failure_count", { ascending: false })
+      .limit(limit);
+    const term = safeSearchTerm(q.q);
+    if (term) query = query.or(`name.ilike.%${term}%,slug.ilike.%${term}%`);
+    if (q.enabled === "true") query = query.eq("enabled", true);
+    if (q.enabled === "false") query = query.eq("enabled", false);
+    return query;
+  };
+  let res: any = await build();
+  // A column the repo schema has and this database does not must cost that column, never the page. Same
+  // drop-and-retry as the user record sections, so schema drift cannot turn this list into a 500.
+  const dropped: string[] = [];
+  for (let i = 0; i < 8 && res?.error; i++) {
+    const missing = missingColumnFrom(String(res.error.message || ""), cols);
+    if (!missing || cols.length <= 1) break;
+    dropped.push(missing);
+    cols = cols.filter((c) => c !== missing);
+    res = await build();
+  }
+  if (res?.error) throw new Error(res.error.message);
+  return { rows: (res?.data || []) as any[], limit, unavailableColumns: [...COMPANY_COLUMNS_UNAVAILABLE, ...dropped] };
 }

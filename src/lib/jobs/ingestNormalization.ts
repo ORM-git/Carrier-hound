@@ -33,16 +33,20 @@ export interface IngestNormalizationColumns {
 
 export function ingestNormalizationColumns(job: IngestNormalizationInput): IngestNormalizationColumns {
   const hasSalary = job.salary_min != null || job.salary_max != null;
-  // An unproven period is never annualized: the stored salary_period may be an adapter default.
   const stated = job.salary_period_stated === true;
   const ordered = orderSalaryRange({ min: job.salary_min, max: job.salary_max });
+  // An unstated period is never annualized: the stored salary_period may be an adapter default, and a default is not
+  // evidence. What changes here is provenance: when a period is present but the source never stated it, the row says
+  // so, and an audit can tell a published period from a defaulted one.
   const n = normalizeSalary({ min: ordered.min, max: ordered.max, currency: job.currency, period: stated ? job.salary_period : null });
+  const assumedPeriod = hasSalary && !stated && job.salary_period != null;
+  const conversionAssumed = assumedPeriod ? true : (n.annualMin !== null || n.annualMax !== null ? n.conversionAssumed : null);
   const skill_requirements = extractSkillRequirements({ description: job.description, skills: job.skills });
   return {
     salary_annual_min: n.annualMin,
     salary_annual_max: n.annualMax,
     salary_period_inferred: hasSalary ? !stated : null,
-    salary_conversion_assumed: n.annualMin !== null || n.annualMax !== null ? n.conversionAssumed : null,
+    salary_conversion_assumed: conversionAssumed,
     skill_requirements,
     skill_requirements_version: skill_requirements.extractorVersion,
   };

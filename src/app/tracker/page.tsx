@@ -36,12 +36,20 @@ import {
   addApplicationToTracker,
 } from "@/lib/tracker/storage";
 import { toast } from "react-toastify";
-import MatchScoreBadge from "@/components/matcher/MatchScoreBadge";
+import TrackerMatchBadge from "@/components/matcher/TrackerMatchBadge";
 import ProLockScreen from "@/components/billing/ProLockScreen";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { getAuthUser } from "@/lib/auth/session";
+import { getLiveJobById, type LiveJob } from "@/lib/jobs/service";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import type { User } from "@supabase/supabase-js";
+
+/**
+ * How many tracked rows get a badge. Every badge row costs one getLiveJobById call, so this caps that fan-out per
+ * tracker load at 60 instead of one request per tracked job. Rows past the cap simply show no badge; that is a
+ * deliberate ceiling, not a bug, and raising it raises the request count one for one.
+ */
+const TRACKER_BADGE_JOB_LIMIT = 60;
 
 export default function TrackerPage() {
   const router = useRouter();
@@ -49,6 +57,7 @@ export default function TrackerPage() {
   const [applications, setApplications] = useState<TrackedApplication[]>([]);
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
+  const [jobRows, setJobRows] = useState<Record<string, LiveJob>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"kanban" | "list">("kanban");
@@ -110,6 +119,35 @@ export default function TrackerPage() {
     window.addEventListener("careermonke_tracker_updated", handleUpdate);
     return () => window.removeEventListener("careermonke_tracker_updated", handleUpdate);
   }, [router]);
+
+  // Scores for the tracked rows, from the same resolver the /jobs applied tab uses, so both surfaces print one number.
+  useEffect(() => {
+    const ids = applications.map((a) => a.jobId).filter((id): id is string => Boolean(id)).slice(0, TRACKER_BADGE_JOB_LIMIT);
+    if (ids.length === 0) return;
+    let cancelled = false;
+    Promise.allSettled(ids.map(async (id) => ({ id, job: await getLiveJobById(id, isPro) }))).then((results) => {
+      if (cancelled) return;
+      const updates: Record<string, LiveJob> = {};
+      for (const res of results) {
+        // Every live row, not only the scored ones: the card prints the company and title from it too.
+        if (res.status === "fulfilled" && res.value.job) {
+          updates[res.value.id] = res.value.job;
+        }
+      }
+      if (Object.keys(updates).length > 0) setJobRows((prev) => ({ ...prev, ...updates }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [applications, isPro]);
+
+  // Company and title come from the live row when the tracker has one for that job id: a saved copy keeps
+  // the name it had at save time, so a masked or renamed employer would stay wrong for ever. The stored
+  // copy is the fallback for rows the live read has not answered for (or jobs that no longer exist).
+  const liveCompany = (app: TrackedApplication): string =>
+    (app.jobId ? jobRows[app.jobId]?.company : "") || app.company;
+  const liveTitle = (app: TrackedApplication): string =>
+    (app.jobId ? jobRows[app.jobId]?.title : "") || app.title;
 
   // Drag and drop handlers
   const handleDragStart = (e: React.DragEvent, id: string) => {
@@ -262,7 +300,7 @@ export default function TrackerPage() {
 
   if (isLoading || (!isPro && !isProDefinitive)) {
     return (
-      <LoggedInAppShell pageLabel="TRACKER" user={user} isPro={isPro}>
+      <LoggedInAppShell pageLabel="TRACKER" user={user} isPro={isProDefinitive ? isPro : undefined}>
         <div className="max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
           <div className="h-8 w-64 bg-[#E2E8F0] animate-pulse rounded-full" />
           <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -442,7 +480,7 @@ export default function TrackerPage() {
                               {/* Header: 32px company logo, bold 14px title, 13px #475569 company */}
                               <div className="flex items-start gap-2.5">
                                 <CompanyLogo
-                                  company={app.company}
+                                  company={liveCompany(app)}
                                   applyUrl={app.applyUrl}
                                   className="w-8 h-8 rounded-lg shrink-0 object-contain p-0.5 border border-[#E2E8F0] bg-white"
                                 />
@@ -450,7 +488,7 @@ export default function TrackerPage() {
                                 <div className="min-w-0 flex-1 space-y-0.5">
                                   <div className="flex items-start justify-between gap-1.5">
                                     <h4 className="text-[14px] font-bold text-[#0F172A] leading-snug line-clamp-2">
-                                      {app.title}
+                                      {liveTitle(app)}
                                     </h4>
                                     <button
                                       type="button"
@@ -463,24 +501,14 @@ export default function TrackerPage() {
                                   </div>
 
                                   <div className="text-[13px] text-[#475569] truncate">
-                                    {app.company}
+                                    {liveCompany(app)}
                                   </div>
                                 </div>
                               </div>
 
                               {/* Match Score Badge & Location/Salary Chips */}
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <MatchScoreBadge
-                                  job={{
-                                    id: app.id,
-                                    title: app.title,
-                                    company: app.company,
-                                    location: app.location,
-                                    salary_text: app.salaryText,
-                                    apply_url: app.applyUrl,
-                                  }}
-                                  size="xs"
-                                />
+                                <TrackerMatchBadge app={app} row={app.jobId ? jobRows[app.jobId] : undefined} isPro={isPro} signedIn={Boolean(user)} />
                                 {app.location && (
                                   <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#F1F5F9] text-[#475569] truncate max-w-[140px]">
                                     {app.location}
@@ -588,22 +616,12 @@ export default function TrackerPage() {
                         <tr key={app.id} className="hover:bg-[#F8FAFC] transition-colors">
                           <td className="py-3.5 px-4">
                             <div className="flex items-center gap-2">
-                              <span className="font-bold text-[#0F172A]">{app.title}</span>
-                              <MatchScoreBadge
-                                job={{
-                                  id: app.id,
-                                  title: app.title,
-                                  company: app.company,
-                                  location: app.location,
-                                  salary_text: app.salaryText,
-                                  apply_url: app.applyUrl,
-                                }}
-                                size="xs"
-                              />
+                              <span className="font-bold text-[#0F172A]">{liveTitle(app)}</span>
+                              <TrackerMatchBadge app={app} row={app.jobId ? jobRows[app.jobId] : undefined} isPro={isPro} signedIn={Boolean(user)} />
                             </div>
                             <div className="text-xs text-[#475569] flex items-center gap-1 mt-0.5">
                               <Building className="w-3 h-3 text-[#64748B]" />
-                              <span>{app.company}</span>
+                              <span>{liveCompany(app)}</span>
                             </div>
                           </td>
                           <td className="py-3.5 px-4">

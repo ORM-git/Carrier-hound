@@ -42,7 +42,10 @@ async function runTests() {
     "jobma",
     "ing",
     "with AI",
-    "Find verified employer jobs and tailor your resume to clear their ATS in seconds.",
+    // The founder's own exact hero text (her message at 18:15), approved by the owner at
+    // 22:20 ("Arrey han"), PR #1779. It replaces the owner HTML v2 string
+    // "Find verified employer jobs and tailor your resume to clear their ATS in seconds.",
+    "Find AI-matched jobs from verified employers, tailored to fit your actual skills",
     'id="bigX"',
     'id="nav"',
   ]) {

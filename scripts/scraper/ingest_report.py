@@ -133,8 +133,22 @@ FAILED_HEADINGS = {
                          "completed boards may have saved; Workday never expires jobs"),
     "persistence_failed": "Failed sources (these saved nothing; writes stopped on a persistence failure, expiry vetoed)",
     "dry_run": "Failed sources (dry run: nothing was written or expired)",
+    "workday_truncated": ("Workday coverage cut (page cap): these boards saved what they fetched; the postings "
+                          "beyond the cap were not read this run"),
 }
 NOOP_BANNER = "**No-op: every selected Workday board was deferred; nothing was written. Not a successful run.**"
+
+
+def _truncated_summary(boards: list[dict[str, Any]]) -> str:
+    """The boards a page cap stopped, each with the total the board itself stated (unknown when it stated none)."""
+    if not boards:
+        return "0"
+    parts = []
+    for b in boards:
+        total = b.get("source_total")
+        got = b.get("fetched")
+        parts.append(f"{b.get('source')} {got} of {total if total is not None else 'unknown'}")
+    return f"{len(boards)} board(s): " + ", ".join(parts)
 
 
 def render_cohort(s: dict[str, Any]) -> str:
@@ -153,8 +167,12 @@ def render_cohort(s: dict[str, Any]) -> str:
     ]
     wd = s.get("workday")
     if isinstance(wd, dict):
-        rows.append(("workday selected / attempted / completed / failed / deferred",
-                     f"{wd.get('selected')} / {wd.get('attempted')} / {wd.get('completed')} / {wd.get('failed')} / {wd.get('deferred')}"))
+        rows.append(("workday selected / attempted / completed / failed / truncated / deferred",
+                     f"{wd.get('selected')} / {wd.get('attempted')} / {wd.get('completed')} / {wd.get('failed')} / "
+                     f"{wd.get('truncated', 0)} / {wd.get('deferred')}"))
+        # Its own line, with the board's own total, so a truncated board is never read as a finished one.
+        rows.append(("workday truncated (page cap; postings beyond it were not read)",
+                     _truncated_summary(wd.get("truncated_boards") or [])))
         rows.append(("workday cooldown state", f"{wd.get('state_status')} (request cap {wd.get('request_cap')})"))
         t = s.get("workday_totals")
         rows.append(("workday requests observed / network errors (boards measured)",

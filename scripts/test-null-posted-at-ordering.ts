@@ -17,7 +17,7 @@
  * Includes negative control protocol (--negative-control) proving non-zero exit on invalid assertions / violations.
  */
 
-import { verifyDateGuard, testDateGuardContract } from "./lib/date-guard-contract";
+import { verifyDateGuard, retryWindowViolations, testDateGuardContract } from "./lib/date-guard-contract";
 import * as fs from 'fs';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
@@ -101,6 +101,10 @@ async function run() {
   testDateGuardContract();
   const hasRouteDateGuard = verifyDateGuard(routeContent, "dateParam");
   assert(hasRouteDateGuard, 'route.ts only applies .gte("posted_at") when datePostedCutoff(dateParam) returns a valid window');
+  // A second posted_at floor is allowed only as the statement-timeout retry: an optional parameter that the 57014
+  // ladder sets. The normal-path assertion above is untouched - this adds the ladder, it does not relax anything.
+  const routeRetryViolations = retryWindowViolations(routeContent);
+  assert(routeRetryViolations.length === 0, 'route.ts has no posted_at window outside the 57014 retry ladder', routeRetryViolations.join(", "));
 
   // ---------------------------------------------------------------------------
   // 2. Static Validation: src/lib/jobs/service.ts

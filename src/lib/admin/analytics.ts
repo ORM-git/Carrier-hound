@@ -1,4 +1,5 @@
 import { getSupabaseAdmin, ADMIN_EMAIL } from "./auth";
+import { isEmailInAdminList } from "./allowList.server";
 
 import { createLogger } from "@/lib/observability/logger";
 
@@ -57,6 +58,8 @@ export interface UserManagementItem {
   lastSignInAt?: string;
   isPro: boolean;
   isBlocked: boolean;
+  /** Server-side verdict, so the client can mark an admin row without holding the allow-list. */
+  isAdmin: boolean;
   totalViews: number;
   blockedAt?: string;
   blockedReason?: string;
@@ -530,6 +533,7 @@ export async function getUsersManagementList(
         lastSignInAt: u.last_sign_in_at,
         isPro,
         isBlocked,
+        isAdmin: isEmailInAdminList(u.email),
         totalViews: userViewsCount.get(u.id) || 0,
         blockedAt: blockedRecord?.blockedAt || u.user_metadata?.blocked_at,
         blockedReason: blockedRecord?.reason || u.user_metadata?.blocked_reason,

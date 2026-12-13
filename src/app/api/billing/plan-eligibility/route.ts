@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { eligibilityMap, getOwnedPlan } from "@/lib/billing/planEligibility";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { createLogger } from "@/lib/observability/logger";
 
 // The signed-in user's current active plan and which plans they may buy now (same rule the order route enforces):

@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import crypto from "crypto";
 import { getRazorpayKeyMode } from "../../src/lib/billing/mode";
 import { checkOfferOrderStillPayable } from "../../src/lib/billing/offers";
+import { capturePaymentEvent, paymentPersonProperties } from "../../src/lib/analytics/posthogServer";
 import { recordFailedEvent } from "../../src/lib/events/failedEvents";
 import { buildCorsHeaders, handleCorsPreflight } from "./_cors";
 import { safeLog } from "./_logger";
@@ -454,6 +455,18 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
       // Require captured status
       if (rzpPayment.status !== "captured") {
         safeLog.warn("[Netlify /billing-razorpay-verify] Payment rejected: status is not captured", { paymentId, status: rzpPayment.status });
+        // Billing fact, server-side (same capture as the Cloudflare route twin). Constant reason code only.
+        await capturePaymentEvent({
+          distinctId: user.id,
+          event: "payment_failed",
+          plan: orderRow.addon_code || orderRow.plan_code || null,
+          kind: orderRow.addon_code ? "addon" : "plan",
+          mode: serverMode,
+          amountPaise: orderRow.amount_paise,
+          currency: orderRow.currency,
+          transactionKey: paymentId,
+          reason: "not_captured",
+        });
         return {
           statusCode: 400,
           headers,
@@ -567,6 +580,24 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
             code: fulfilRes?.code || "FULFILLMENT_FAILED",
           }),
         };
+      }
+
+      // Billing fact, server-side: the provider confirmed this order and this call flipped it to paid. Every
+      // other route into a paid order returns through already_paid / ORDER_INVALID_STATE above, so
+      // payment_completed lands exactly once per order.
+      if (!(fulfilRes as any).already_paid) {
+        const paidPlan = orderRow.addon_code || orderRow.plan_code || null;
+        await capturePaymentEvent({
+          distinctId: user.id,
+          event: "payment_completed",
+          plan: paidPlan,
+          kind: orderRow.addon_code ? "addon" : "plan",
+          mode: serverMode,
+          amountPaise: orderRow.amount_paise,
+          currency: orderRow.currency,
+          transactionKey: orderRow.provider_order_id || orderId,
+          personProperties: paymentPersonProperties(paidPlan, new Date()),
+        });
       }
 
       if (serverMode === "test") {

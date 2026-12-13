@@ -90,7 +90,7 @@ function OnboardingPageInner() {
           setAuthToken(session.access_token);
         }
 
-        const isCompleted = await checkAccountOnboardingCompleted(supabase, user.id);
+        const isCompleted = await checkAccountOnboardingCompleted(supabase, user.id, { readTombstones: false });
         if (!isOnboardingActive() || (isCompleted && !isEditMode)) {
           router.replace(next);
           return;

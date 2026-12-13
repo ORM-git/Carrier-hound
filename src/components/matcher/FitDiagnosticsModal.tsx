@@ -48,13 +48,17 @@ export default function FitDiagnosticsModal({
   job,
   isPro,
 }: FitDiagnosticsModalProps) {
-  const [isProUser, setIsProUser] = useState<boolean>(Boolean(isPro));
+  // null means the answer is not known yet: a read that has not landed, or one that failed. Only a
+  // definitive answer may show the Pro analysis or the paywall.
+  const [isProUser, setIsProUser] = useState<boolean | null>(typeof isPro === "boolean" ? isPro : null);
 
   React.useEffect(() => {
     if (typeof isPro === "boolean") {
       setIsProUser(isPro);
     } else {
-      getProAccessStatus().then((res) => setIsProUser(res.isPro)).catch(() => setIsProUser(false));
+      getProAccessStatus()
+        .then((res) => setIsProUser(res.isDefinitive === false ? null : res.isPro))
+        .catch(() => setIsProUser(null));
     }
   }, [isPro]);
   const [isSavedToTracker, setIsSavedToTracker] = useState(false);
@@ -126,7 +130,17 @@ export default function FitDiagnosticsModal({
 
         {/* Scrollable Body */}
         <div className="p-5 sm:p-5 space-y-6 sm:space-y-4 overflow-y-auto flex-1">
-          {!isProUser ? (
+          {isProUser === null ? (
+            <div
+              role="status"
+              className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center space-y-2"
+            >
+              <p className="text-sm font-bold text-slate-900">Checking your access</p>
+              <p className="text-xs text-slate-600">
+                We could not confirm your plan yet, so this analysis is not shown. Your access is unchanged.
+              </p>
+            </div>
+          ) : !isProUser ? (
             <LockedPreview
               title="Unlock Detailed Fit Analysis & Skill Gaps"
               subtitle="Unlock to see your match score and fit analysis across keywords, experience, and role criteria."

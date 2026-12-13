@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SECTION_SPECS, USER_ID_RE, buildJourney, missingColumnFrom, getUserDetail, redact, resolveJobViews, tabOf } from "../userDetail";
+import { SECTION_SPECS, USER_ID_RE, buildJourney, missingColumnFrom, getUserDetail, redact, resolveJobViews, resolveResumePresence, tabOf } from "../userDetail";
 
 const U = "079b959c-b049-4a50-bd5d-8451e1c94621";
 const J1 = "11111111-1111-4111-8111-111111111111";
@@ -24,6 +24,40 @@ function fakeAdmin(tables: Record<string, any[]>, opts: { failOrderOn?: string }
     },
   };
 }
+
+describe("admin resume presence (both doors)", () => {
+  const ok = (rows: any[]) => ({ status: "ok" as const, count: rows.length, rows });
+  const empty = { status: "unavailable" as const, count: 0, rows: [] as any[] };
+
+  it("an account whose only resume came from onboarding is not shown as having no resume", () => {
+    const presence = resolveResumePresence({
+      candidateProfile: ok([]),
+      onboardingResumeParse: ok([{ parse_status: "parsed", parse_source: "rules" }]),
+      onboardingResume: ok([{ file_name: "cv.pdf" }]),
+    });
+    expect(presence).toEqual({ state: "confirmed", source: "onboarding_upload" });
+  });
+
+  it("a confirmed candidate profile wins, and an unreadable onboarding file is unconfirmed rather than none", () => {
+    expect(
+      resolveResumePresence({
+        candidateProfile: ok([{ confirmed_at: "2026-11-20" }]),
+        onboardingResumeParse: empty,
+        onboardingResume: empty,
+      })
+    ).toEqual({ state: "confirmed", source: "candidate_profile" });
+    expect(
+      resolveResumePresence({
+        candidateProfile: ok([]),
+        onboardingResumeParse: ok([{ parse_status: "failed" }]),
+        onboardingResume: ok([{ file_name: "scan.pdf" }]),
+      })
+    ).toEqual({ state: "unconfirmed", source: "onboarding_upload" });
+    expect(
+      resolveResumePresence({ candidateProfile: empty, onboardingResumeParse: empty, onboardingResume: empty })
+    ).toEqual({ state: "none", source: null });
+  });
+});
 
 describe("userDetail helpers", () => {
   it("validates uuids and derives tabs", () => {

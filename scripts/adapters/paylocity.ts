@@ -1,7 +1,8 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { cleanText, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { cleanText, cleanAndTruncateDescription, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 
 // Paylocity career pages (https://recruiting.paylocity.com/recruiting/jobs/All/{guid}) embed the board as
 // `window.pageData = {..., "Jobs": [...]}` in the server-rendered HTML. target = the tenant GUID. One GET per run. robots.txt is read from
@@ -55,16 +56,70 @@ export function parsePaylocityJobs(html: string): PaylocityJob[] | null {
   return null;
 }
 
+/**
+ * The posting body is server-rendered into the detail page: a `Description` section header followed by
+ * one div holding the HTML. Verified 13 Dec 2026 on JobId 4223041 (Freeman Boatworks): the list's own
+ * `Description` field is an empty string, so the detail page is the only place the body exists.
+ * Returns the raw HTML slice; the caller cleans and truncates it. Null when the page has no section.
+ */
+export function parsePaylocityDetail(html: string): string | null {
+  const marker = 'job-listing-header">Description</div>';
+  const at = html.indexOf(marker);
+  if (at < 0) return null;
+  const from = at + marker.length;
+  // The section ends at the next section header or at the bottom apply block.
+  const ends = ['<div class="job-listing-header"', 'preview-bottom-apply-btn', 'job-listing-footer']
+    .map((t) => html.indexOf(t, from))
+    .filter((i) => i > 0);
+  const end = ends.length > 0 ? Math.min(...ends) : Math.min(html.length, from + 120_000);
+  const body = html.slice(from, end).trim();
+  return body || null;
+}
+
 export class PaylocityAdapter implements SourceAdapter {
   readonly type = 'paylocity';
+  /** Detail fetches are one request per posting, so reuse whatever the pipeline already stored. */
+  readonly preloadsKnownJobs = true;
+  /** Bounded per board; recruiting.paylocity.com is paced at 2s, so the deadline usually binds first. */
+  maxDetailFetchesPerBoard = 50;
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
+    const startedAt = (ctx?.now ?? Date.now)();
     const guid = source.target.trim().toLowerCase();
     if (!PAYLOCITY_GUID_RE.test(guid)) throw new Error('paylocity: target must be the tenant GUID');
     const html = await politeFetchText(`https://recruiting.paylocity.com/recruiting/jobs/All/${guid}`);
     const jobs = parsePaylocityJobs(html || '');
     if (jobs === null) throw new Error('paylocity: page data block not found');
     if (ctx?.report) ctx.report.pages.push({ index: 0, status: 'ok', httpStatus: 200, jobsReturned: jobs.length });
+
+    // One GET per posting for the body. Only postings the pipeline has never seen are fetched here;
+    // a stored row without a body is backlog for the backfill, never retried inside the hourly shard.
+    const budget = detailBudget(ctx, startedAt);
+    const stats = emptyDetailStats();
+    const descriptionById = new Map<number, string>();
+    for (const j of jobs) {
+      const jobId = Number(j.JobId);
+      if (!jobId) continue;
+      const known = ctx?.knownJobs?.get(`${guid}-${jobId}`);
+      if (known) {
+        if (isStubDescription(known.description)) stats.backlog++;
+        else stats.reused++;
+        continue;
+      }
+      if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
+        stats.deferred++;
+        continue;
+      }
+      stats.fetched++;
+      try {
+        const page = await politeFetchText(`https://recruiting.paylocity.com/recruiting/jobs/Details/${jobId}`);
+        const desc = cleanAndTruncateDescription(parsePaylocityDetail(page || ''), 4000);
+        if (desc) descriptionById.set(jobId, desc);
+      } catch {
+        // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
+      }
+    }
+    logDetailPass(source.name, stats);
 
     const companyName = source.name.trim();
     const nowIso = new Date().toISOString();
@@ -88,7 +143,7 @@ export class PaylocityAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: detectJobType(title, ''),
         seniority: detectSeniority(title),
-        description: '',
+        description: descriptionById.get(Number(j.JobId)) || '',
         apply_url: url,
         source_url: url,
         salary_text: null,

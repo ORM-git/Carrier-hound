@@ -84,10 +84,17 @@ class TestColumns(unittest.TestCase):
         self.assertEqual(salary_normalization_columns({"salary_min": 50, "salary_period": "hourly", "salary_period_stated": True}),
                          {"salary_annual_min": 104000, "salary_annual_max": None, "salary_period_inferred": False, "salary_conversion_assumed": True})
 
+    def test_unstated_period_records_the_assumption_without_annualizing(self) -> None:
+        # The guard stands: a stored period alone is not evidence, so no annual figure is invented. The row records
+        # that its period was assumed rather than published.
+        out = salary_normalization_columns({"salary_min": 120000, "salary_period": "yearly"})
+        self.assertEqual(out, {"salary_annual_min": None, "salary_annual_max": None,
+                               "salary_period_inferred": True, "salary_conversion_assumed": True})
+
     def test_unstated_or_invalid_never_annualize(self) -> None:
         none = {"salary_annual_min": None, "salary_annual_max": None, "salary_conversion_assumed": None}
         for job, inferred in [
-            ({"salary_min": 120000, "salary_period": "yearly"}, True),                                   # stored period, unstated
+            ({"salary_min": 120000, "salary_period": None}, True),                                       # no period at all
             ({"salary_min": 300, "salary_period": "daily", "salary_period_stated": True}, False),        # not storable here
             ({"salary_min": 9, "salary_max": 5, "salary_period": "yearly", "salary_period_stated": True}, False),  # min > max
             ({"salary_min": float("nan"), "salary_period": "yearly", "salary_period_stated": True}, False),

@@ -20,10 +20,21 @@ import { readFileSync } from "node:fs";
 
 const middleware = readFileSync("src/middleware.ts", "utf8");
 const reporter = readFileSync("src/lib/monitoring/sentryErrorReporter.ts", "utf8");
+// The browser SDK is loaded lazily, so the scope tagging lives in sentryClient.ts
+// and the request-scoped helper in sentryServerReporter.ts. Behaviour is pinned by
+// src/lib/monitoring/__tests__/sentryDeferredRequestId.test.ts; these greps keep the
+// wiring from drifting back to an eager import.
+const lazyClient = readFileSync("src/lib/monitoring/sentryClient.ts", "utf8");
+const serverReporter = readFileSync("src/lib/monitoring/sentryServerReporter.ts", "utf8");
 const stats = readFileSync("src/app/api/stats/route.ts", "utf8");
 
 let passed = 0;
 let failed = 0;
+/** The request-scoped reporter moved to sentryServerReporter.ts; accept both spellings. */
+function importsRequestScopedReporter(src: string): boolean {
+  return /reportRequestErrorToSentry\s*\}\s*from\s*["']@\/lib\/monitoring\/sentry(Server)?Reporter["']/.test(src);
+}
+
 function t(label: string, ok: boolean) {
   if (ok) { passed++; console.log(`PASS ${label}`); }
   else { failed++; console.log(`FAIL ${label}`); }
@@ -39,12 +50,12 @@ t("id echoed on the response", middleware.includes('response.headers.set(REQUEST
 // 2. Reporter tagging.
 t("reporter accepts an optional requestId", reporter.includes("ReportErrorOptions"));
 t("reporter validates the id with the same pattern", reporter.includes("REQUEST_ID_PATTERN"));
-t("reporter tags the Sentry scope as request_id", reporter.includes('setTag("request_id"'));
-t("tagging goes through Sentry.withScope", reporter.includes("Sentry.withScope"));
+t("reporter tags the Sentry scope as request_id", lazyClient.includes('setTag("request_id"'));
+t("tagging goes through withScope", lazyClient.includes("withScope("));
 t("reporter stays fail-open (catch swallows dispatch failures)", /catch\s*\{\s*\/\/ Safe no-op/.test(reporter));
 
 // 3. Request-scoped helper.
-t("reportRequestErrorToSentry reads the x-request-id header", reporter.includes('request.headers.get("x-request-id")'));
+t("reportRequestErrorToSentry reads the x-request-id header", serverReporter.includes('request.headers.get("x-request-id")'));
 
 // 4. Reference wiring.
 t("/api/stats imports the request-scoped reporter", stats.includes("reportRequestErrorToSentry"));
@@ -64,7 +75,7 @@ const adopters: Array<[string, string, string[]]> = [
 ];
 for (const [file, call, extras] of adopters) {
   const src = readFileSync(file, "utf8");
-  t(`${file} imports the request-scoped reporter`, src.includes('reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter"') || src.includes("reportRequestErrorToSentry } from '@/lib/monitoring/sentryErrorReporter'"));
+  t(`${file} imports the request-scoped reporter`, importsRequestScopedReporter(src));
   t(`${file} reports its unexpected-error path with the request`, src.includes(call));
   for (const extra of extras) t(`${file} ${extra}`, src.includes(extra));
 }
@@ -77,7 +88,7 @@ const billingAdopters: Array<[string, number]> = [
 ];
 for (const [file, calls] of billingAdopters) {
   const src = readFileSync(file, "utf8");
-  t(`${file} imports the request-scoped reporter`, src.includes('reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter"'));
+  t(`${file} imports the request-scoped reporter`, importsRequestScopedReporter(src));
   const found = (src.match(/reportRequestErrorToSentry\(req, err\)/g) || []).length;
   t(`${file} wires ${calls} handler(s)`, found === calls);
 }
@@ -95,7 +106,7 @@ const adminAdopters: Array<[string, number]> = [
 ];
 for (const [file, calls] of adminAdopters) {
   const src = readFileSync(file, "utf8");
-  t(`${file} imports the request-scoped reporter`, src.includes('reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter"'));
+  t(`${file} imports the request-scoped reporter`, importsRequestScopedReporter(src));
   const found = (src.match(/reportRequestErrorToSentry\(req, err\)/g) || []).length;
   t(`${file} wires ${calls} handler(s)`, found === calls);
 }

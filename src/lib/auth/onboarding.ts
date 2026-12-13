@@ -17,9 +17,14 @@
  * 3. public.user_preferences:
  *    - STRICT: onboarding_completed === true -> completed.
  *    - A partial answer (roles saved with onboardingCompleted=false) must NOT count as completed.
- * 4. Brand new accounts (no profile, no resume, no preferences) -> false (shows onboarding).
+ * 4. public.onboarding_resume_uploads / onboarding_resume_profiles:
+ *    - A resume file on record from onboarding Step 2 -> completed, whichever store the file is recorded in.
+ *      Someone who uploaded and closed the tab before Finish has done the work; sending them back to the
+ *      start of onboarding is the bug this closes.
  *
- * 5. Soft-deleted candidate_profiles / user_preferences rows never count, and the check never writes.
+ * 5. Brand new accounts (no profile, no resume, no preferences) -> false (shows onboarding).
+ *
+ * 6. Soft-deleted candidate_profiles / user_preferences rows never count, and the check never writes.
  *
  * Error Handling:
  * - Supabase errors in markAccountOnboardingCompleted are handled and surfaced (thrown)
@@ -29,8 +34,21 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createLogger } from "@/lib/observability/logger";
 import { getValidReturnUrl } from "./returnTo";
+import { presenceFromRows } from "@/lib/resume/presenceRules";
 
 const log = createLogger({ context: { module: "auth/onboarding" } });
+
+/**
+ * Set once a client proves it cannot read the tombstone table, so one page load asks at most once.
+ *
+ * Module-level state, so it is shared by every caller in the process. That is only safe because every server caller
+ * passes a client that can read the table: the middleware and /api/account/status both use the admin client, and those
+ * are the paths that decide a user's access. If a server caller ever passed a user-scoped client instead, its 42501
+ * would set this flag and every later check in that process would skip the probe, so a real tombstone would read as
+ * absent and a deleted account would look live. That failure is silent: no warning, no error, just the wrong answer.
+ * A new server caller must pass the admin client, or pass readTombstones: false if it does not need the check.
+ */
+let tombstoneProbeDenied = false;
 
 /**
  * Missing `deleted_at` (pre-20261106h schema) is the only error that falls back to an unfiltered read.
@@ -70,7 +88,8 @@ async function selectLiveRow(supabase: any, table: string, columns: string, user
  */
 export async function checkAccountOnboardingCompleted(
   supabase: SupabaseClient | any,
-  userId: string
+  userId: string,
+  options: { readTombstones?: boolean } = {}
 ): Promise<boolean> {
   if (!supabase || !userId || typeof userId !== "string") {
     return false;
@@ -78,28 +97,35 @@ export async function checkAccountOnboardingCompleted(
 
   // A deletion attempt is a durable recovery marker. Keep the surviving identity out of the
   // ordinary completed-account flow until its owner resolves the interrupted deletion.
-  try {
-    const { data: tombstone, error } = await supabase
-      .from("deleted_account_tombstones")
-      .select("user_id")
-      .eq("user_id", userId)
-      .is("purged_at", null)
-      .maybeSingle();
-    if (error) {
-      if (error.code === "42501") {
-        // Unprivileged client lacks direct SELECT grant (REVOKE ALL in migration 20261106h).
-        // Proceed to profile check; server status endpoint & middleware enforce tombstones under server authority.
-        log.warn("Client lacks direct SELECT grant on tombstones (42501); proceeding to profile check");
-      } else if (!isMissingTombstoneTable(error)) {
-        log.warn("Unable to verify account deletion state", { code: error.code });
+  //
+  // Only a privileged client can read public.deleted_account_tombstones: migration 20261106h revokes it from anon
+  // and authenticated, because each row names a real user whose account is being deleted. A user-scoped client is
+  // asked at most once per page load, never once per call, and never warns: after the first 42501 this context stops
+  // asking and relies on server authority (the middleware and /api/account/status, both on the admin client).
+  // Callers that know they hold a user client pass readTombstones: false and skip the round trip entirely.
+  if (options.readTombstones !== false && !tombstoneProbeDenied) {
+    try {
+      const { data: tombstone, error } = await supabase
+        .from("deleted_account_tombstones")
+        .select("user_id")
+        .eq("user_id", userId)
+        .is("purged_at", null)
+        .maybeSingle();
+      if (error) {
+        if (error.code === "42501") {
+          tombstoneProbeDenied = true;
+          log.debug("Tombstone probe unavailable to this client (42501); relying on server authority");
+        } else if (!isMissingTombstoneTable(error)) {
+          log.warn("Unable to verify account deletion state", { code: error.code });
+          return false;
+        }
+      } else if (tombstone) {
         return false;
       }
-    } else if (tombstone) {
+    } catch (err) {
+      log.warn("Unable to verify account deletion state", { error: err });
       return false;
     }
-  } catch (err) {
-    log.warn("Unable to verify account deletion state", { error: err });
-    return false;
   }
 
   // 1. public.profiles (no deleted_at column)
@@ -157,6 +183,27 @@ export async function checkAccountOnboardingCompleted(
     }
   } catch (err) {
     log.warn("Error querying user_preferences for onboarding check", { error: err });
+  }
+
+  // 4. Onboarding Step 2 resume (upload pointer or parsed profile). Read last, so it only decides the case
+  // where nothing above answered: a resume uploaded at Step 2 counts as onboarding work on its own.
+  try {
+    const [uploadRes, profileRes] = await Promise.all([
+      supabase.from("onboarding_resume_uploads").select("storage_path").eq("user_id", userId).maybeSingle(),
+      supabase
+        .from("onboarding_resume_profiles")
+        .select("parse_status, source_storage_path")
+        .eq("user_id", userId)
+        .maybeSingle(),
+    ]);
+    const presence = presenceFromRows(
+      uploadRes?.error ? null : uploadRes?.data,
+      !uploadRes?.error,
+      profileRes?.error ? null : profileRes?.data
+    );
+    if (presence.hasUpload) return true;
+  } catch (err) {
+    log.warn("Error querying the onboarding resume for onboarding check", { error: err });
   }
 
   return false;

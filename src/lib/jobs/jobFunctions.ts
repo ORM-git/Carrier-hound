@@ -102,6 +102,7 @@ export const JOB_FUNCTION_VALUE_LABELS: Record<string, string> = {
   hospitality: "Hospitality",
   retail: "Retail",
   other: "Other",
+  "program-management": "Program & Project Management",
 };
 
 /**
@@ -112,6 +113,8 @@ export const JOB_FUNCTION_VALUE_LABELS: Record<string, string> = {
  * JOB_FUNCTION_FILTER_V2 on, and category.eq + title word-boundaries (applyCategoryFallback) with it off.
  */
 export const EXTRA_CATEGORY_VALUES: string[] = [
+  // Owner, 12 Dec: program and project management is a category readers search for by name.
+  "program-management",
   "education",
   "logistics",
   "construction-trades",

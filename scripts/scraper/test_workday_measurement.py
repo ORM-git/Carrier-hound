@@ -32,6 +32,15 @@ def by_source(report):
 
 
 class RunnerMeasureTests(Base):
+    def setUp(self):
+        super().setUp()
+        # Equal jitter makes the fallback delay random; pin it to the top of its range so the attempt counts and
+        # the message text below are deterministic. The delay still moves between attempts, which is what the
+        # page budget is spent against.
+        patcher = patch.object(fetchers.random, "uniform", lambda _a, b: b)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_recovered_429_is_a_completed_healthy_board_with_both_statuses(self):
         self.seed_state_all_ok()
         report, _ = self.ingest({"a": scripted(httpx.Response(429, headers={"Retry-After": "1"})), "b": ok_page, "c": ok_page})
@@ -62,14 +71,16 @@ class RunnerMeasureTests(Base):
         report, _ = self.ingest({s: (lambda r: httpx.Response(503, headers={"Retry-After": "90000"})) for s in BOARDS})
         a = by_source(report)["workday:a"]
         self.assertEqual((a["trigger_status"], a["error_class"]), (503, "server_5xx"))
-        self.assertEqual(a["retry_after_seconds_seen"], [90000.0])
-        self.assertEqual(a["http_requests"], 1, "long Retry-After ends the board")
+        self.assertEqual(a["retry_after_seconds_seen"], [90000.0, 90000.0])
+        self.assertEqual(a["http_requests"], 2,
+                         "a Retry-After above the ceiling is waited out to the ceiling and retried once, then deferred")
 
     def test_long_429_records_value_and_later_deferred_boards_get_null_measures(self):
         self.seed_state_all_ok()
         report, _ = self.ingest({s: (lambda r: httpx.Response(429, headers={"Retry-After": "90000"})) for s in BOARDS})
         a = by_source(report)["workday:a"]
-        self.assertEqual((a["trigger_status"], a["error_class"], a["retry_after_seconds_seen"]), (429, "rate_limited_429", [90000.0]))
+        self.assertEqual((a["trigger_status"], a["error_class"], a["retry_after_seconds_seen"]),
+                         (429, "rate_limited_429", [90000.0, 90000.0]))
         self.assertIsNone(a["jobs_persisted"], "writes were not attempted")
         self.assertEqual(report["deferred_sources"], [], "every tenant is attempted; none is paused by another's 429")
         fetchers._WORKDAY_COOLDOWN_UNTIL.clear()  # next run is a new process
@@ -95,12 +106,15 @@ class RunnerMeasureTests(Base):
         self.assertIsNone(a["retry_after_seconds_seen"])
         self.assertIn("fallback backoff 32s", a["error"])
         self.assertNotIn("Retry-After 32s", a["error"])
-        self.assertEqual(a["status_counts"], {"429": 5})
+        # Sleeps are stubbed in this harness so the clock does not advance; the page budget is never spent and the
+        # retry cap is what ends the board: one attempt plus WORKDAY_MAX_RETRIES retries.
+        self.assertEqual(a["status_counts"], {"429": fetchers.WORKDAY_MAX_RETRIES + 1})
 
     def test_persisted_deferral_is_not_presented_as_this_run_evidence(self):
         self.seed_state_all_ok()
         report, _ = self.ingest({s: (lambda r: httpx.Response(429, headers={"Retry-After": "90000"})) for s in BOARDS})
-        self.assertEqual(self.requests, ["a", "b", "c"])
+        self.assertEqual(self.requests, ["a", "a", "b", "b", "c", "c"],
+                         "each board spends its ceiling wait and one retry before it is deferred")
         self.assertEqual(report["deferred_sources"], [])
         # Loading a durable deferral in a later run must not present the old event as this-run evidence.
         fetchers._WORKDAY_COOLDOWN_UNTIL.clear()
@@ -159,13 +173,14 @@ class RunnerMeasureTests(Base):
                                  "b": lambda r: httpx.Response(503, headers={"Retry-After": "90000"}), "c": ok_page})
         s = ingest_report.cohort_summary(report, 1, "workday")
         t = s["workday_totals"]
-        self.assertEqual((t["boards_measured"], t["http_requests"]), (3, 4), "b's long 503 no longer pauses c")
-        self.assertEqual(t["status_counts"], {"200": 2, "429": 1, "503": 1})
+        self.assertEqual((t["boards_measured"], t["http_requests"]), (3, 5),
+                         "b's long 503 costs one ceiling wait and one retry; it no longer pauses c")
+        self.assertEqual(t["status_counts"], {"200": 2, "429": 1, "503": 2})
         self.assertEqual(t["boards_by_error_class"], {"server_5xx": 1})
         self.assertEqual([b["source"] for b in s["workday_boards"]], ["workday:a", "workday:b", "workday:c"])
         text = ingest_report.render_cohort(s)
         self.assertIn("Workday request measures", text)
-        self.assertIn('| workday HTTP status counts | {"200": 2, "429": 1, "503": 1} |', text)
+        self.assertIn('| workday HTTP status counts | {"200": 2, "429": 1, "503": 2} |', text)
         self.assertIn("| workday:c | tc.wd5.myworkdayjobs.com | 1 |", text)
 
         # A report from before this change has no measures: unknown, not zero.
@@ -181,7 +196,9 @@ class FetcherMeasureTests(Base):
             async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
                 return await fetchers.fetch_workday_cxs(client, rate_limiter.PerHostRateLimiter(1000.0, 1000.0), SEED,
                                                         max_pages=1, polite_delay=0.0, metrics=metrics)
-        with patch.dict(os.environ, env):
+        # Sleeps are patched out: a board that is waited out and retried must record that, not spend the wait
+        # inside a test. Wall-clock behaviour is asserted through the recorded delays, never by sitting through them.
+        with patch.dict(os.environ, env), patch.object(fetchers.asyncio, "sleep", AsyncMock()):
             return asyncio.run(run())
 
     def test_pre_request_cooldown_and_page_budget_have_no_trigger_status(self):
@@ -222,7 +239,10 @@ class FetcherMeasureTests(Base):
         with self.assertRaises(fetchers.WorkdayRateLimited) as err:
             self.go(lambda r: httpx.Response(429, headers={"Retry-After": "90000"}), m)
         self.assertIn("Retry-After 90000s", str(err.exception))
-        self.assertEqual(m["retry_after_seconds_seen"], [90000.0])
+        # A Retry-After past the ceiling is waited out to the ceiling and retried once before the board is
+        # deferred, so the header is recorded on each attempt: two requests, not one.
+        self.assertEqual(m["retry_after_seconds_seen"], [90000.0, 90000.0])
+        self.assertEqual(m["http_requests"], 2)
 
     def test_malformed_page_is_classified(self):
         m = fetchers.new_workday_metrics()
@@ -246,7 +266,8 @@ class FetcherMeasureTests(Base):
                 sleeps.append(s)
                 clock[0] += s
 
-            with patch.object(fetchers.time, "monotonic", lambda: clock[0]), patch.object(fetchers.asyncio, "sleep", fake_sleep):
+            with patch.object(fetchers.time, "monotonic", lambda: clock[0]), patch.object(fetchers.asyncio, "sleep", fake_sleep), \
+                    patch.object(fetchers.random, "uniform", lambda _a, b: b):
                 try:
                     result = ("ok", [j["source_job_id"] for j in self.go(scripted(*responses), metrics, **(env or {}))])
                 except Exception as exc:
@@ -256,7 +277,8 @@ class FetcherMeasureTests(Base):
         n = fetchers.WORKDAY_MAX_RETRIES + 1
         cases = {  # every raise path in _workday_post / fetch_workday_cxs, plus recoveries
             "recovered 429 then 503": ([httpx.Response(429, headers={"Retry-After": "3"}), httpx.Response(503)], {}),
-            "terminal long Retry-After 503": ([httpx.Response(503, headers={"Retry-After": "90000"})], {}),
+            # A Retry-After above the ceiling is waited to the ceiling and retried, so one long 503 recovers.
+            "recovered long Retry-After 503": ([httpx.Response(503, headers={"Retry-After": "90000"})], {}),
             "terminal 429 retries exhausted": ([httpx.Response(429)] * n, {}),
             "recovered network error": ([httpx.ConnectError("x"), httpx.Response(429)], {}),
             "terminal network": ([httpx.ConnectError("x")] * n, {}),

@@ -1024,6 +1024,9 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // seeker are scaled after the cap (entry seekers are already hard-filtered above).
   const seniorityFactor = userExp === "mid" ? seniorityFactorForMid(title) : 1;
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
+  // The five parts below are 40/30/20/10/5 points, so this sum runs on a 105-point scale before the cap. The UI
+  // shows each part as a percentage of its own maximum and the ring as remapMatchScore(totalScore), which is why
+  // a zero part and a high ring coexist. See the note on remapMatchScore.
   const totalScore =
     Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) * seniorityFactor;
 
@@ -1050,7 +1053,18 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
 export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScoringCandidate>(
   jobs: T[],
   answers?: OnboardingAnswers | null,
-  now: number = Date.now()
+  now: number = Date.now(),
+  /**
+   * Saved-role exceptions: titles the user saved that the Level filter would exclude ("Senior Software Engineer"
+   * saved with Level = Entry). The SQL pool admits them as an exception inside the level clause; the ranker has to
+   * agree or the exception dies here. A row whose title matches one of these is scored against the saved role -
+   * the level requirement is dropped from its score, so it earns a real score from the role/field/skills match
+   * instead of being zeroed by a seniority rule the user's own saved title contradicts.
+   *
+   * It is scored, not exempted: an exempted row would carry a matchScore that means nothing and the card would
+   * describe a match that was never computed.
+   */
+  options?: { roleExceptions?: string[] }
 ): (T & { _matchScore?: number; matchScore?: number })[] {
   if (!Array.isArray(jobs) || jobs.length === 0) {
     return [];
@@ -1100,17 +1114,30 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
 
   // Determine eligibility solely from base onboarding answers (resume is a soft score boost only)
   const base = prepareAnswers({ ...answers!, resumeProfile: undefined, preferredSkills: undefined });
+  // The same answers with the level requirement removed, for rows a saved role admits past the Level filter.
+  const exceptionTerms = (options?.roleExceptions ?? []).map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2);
+  const baseForException = exceptionTerms.length > 0
+    ? prepareAnswers({ ...answers!, resumeProfile: undefined, preferredSkills: undefined, experienceLevel: undefined })
+    : null;
+  const fullForException = baseForException && hasResumeSignals(answers!.resumeProfile)
+    ? prepareAnswers({ ...answers!, experienceLevel: undefined })
+    : null;
   // Without resume signals the full answers score exactly like the base answers, so the base result is reused.
   const full = hasResumeSignals(answers!.resumeProfile) || (answers!.preferredSkills?.length ?? 0) > 0 ? prepareAnswers(answers!) : null;
 
   const qualifyingScored: ScoredJobResult[] = [];
   for (const job of jobs) {
+    // A row a saved role admits past the Level filter is scored against that role, not against the level.
+    const title = String((job as { title?: string }).title ?? "").toLowerCase();
+    const isRoleException = baseForException !== null && exceptionTerms.some((t) => title.includes(t));
+    const baseHere = isRoleException ? baseForException! : base;
+    const fullHere = isRoleException ? (fullForException ?? baseHere) : full;
     // Must have positive score from base onboarding answers (resume never qualifies on its own).
     // A positive base score already passed the seniority and country hard filters (scorePrepared returns 0 on them).
-    const baseScored = scorePrepared(job, base, now);
+    const baseScored = scorePrepared(job, baseHere, now);
     if (baseScored.score <= 0) continue;
     // The relevance gate also counts resume titles/skills, so it is checked on the full answers
-    const fullScored = full ? scorePrepared(job, full, now) : baseScored;
+    const fullScored = fullHere ? scorePrepared(job, fullHere, now) : baseScored;
     if (fullScored.score <= 0) continue;
     // Work model: "remote" is additive (see scoreJobRecommendation); only "onsite" (not open to remote) excludes.
     if (base.userRemote === "onsite" && isRemoteJob(job)) continue;
@@ -1145,11 +1172,19 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
  * Continuation rows (shown after the ranked matches): the same hard filters as the ranked list (seniority,
  * country eligibility, minimum salary, work model) with only the role/field relevance gate relaxed, so the
  * list keeps going instead of ending at the last role match. Never widens a job a hard filter excludes.
+ *
+ * The score gate is load-bearing and is not the reason the feed ended: under the relaxed answers a row that
+ * only misses the role gate still scores positive, while a row excluded on seniority, country, location or
+ * salary scores zero and must stay out. /api/jobs/recommended calls this for its continuation pool and its
+ * tail path, and there the gate is the user's own filter.
  */
 export function rankContinuation<T extends JobScoringCandidate = JobScoringCandidate>(
   jobs: T[],
   answers: OnboardingAnswers | null | undefined,
-  now: number = Date.now()
+  now: number = Date.now(),
+  /** Same saved-role exceptions rankJobsByRecommendation takes; forwarded so a relaxed tier does not zero a row a
+   * saved role admitted past the Level filter. */
+  options?: { roleExceptions?: string[] }
 ): (T & { _matchScore?: number; matchScore?: number })[] {
   if (!answers || jobs.length === 0) return jobs.length ? [...jobs] : [];
   const relaxed: OnboardingAnswers = {
@@ -1161,7 +1196,7 @@ export function rankContinuation<T extends JobScoringCandidate = JobScoringCandi
       ? { ...answers.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] }
       : answers.resumeProfile,
   };
-  const ranked = rankJobsByRecommendation(jobs, relaxed, now);
+  const ranked = rankJobsByRecommendation(jobs, relaxed, now, options);
   return hasOnboardingAnswers(relaxed)
     ? ranked.filter((job) => (job.matchScore ?? job._matchScore ?? 0) > 0)
     : ranked;

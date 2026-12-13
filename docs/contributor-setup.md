@@ -36,11 +36,24 @@ A pre-commit hook runs `lint-staged` (`.husky/pre-commit`).
 
 ## 3. What CI runs
 
-The gate is the job "Build, Lint & Test Suite" in `.github/workflows/ci.yml`. In order it runs several policy checks
-(error budget, log retention doc, account deletion, tail latency, sourcemaps, sub-processor inventory, API
-versioning, release versioning, config drift, suite-runner integrity), the type check, lint, `npm run build`, the
-performance and bundle budgets, `npm run test:all`, and coverage thresholds. Read the workflow file for the exact
-order and for which steps need a network or browser.
+The gate is the job "Build, Lint & Test Suite" in `.github/workflows/ci.yml`. It runs no checks itself: it passes
+only when every job it needs passed, so the check branch protection knows stays one check while the work runs in
+parallel:
+
+| Job | What it runs |
+| --- | --- |
+| Static, Type & Policy Checks | type check, lint, and the policy checks (error budget, account deletion, sub-processor inventory, API versioning, release versioning, schema dump freshness, config drift, suite-runner integrity, shard assignment integrity) |
+| Python Scraper Suites | `python -m pytest -q scripts/scraper/ scripts/analysis/` |
+| Build & Budgets | `npm run build`, the performance budget, the tail latency gate, the public sourcemap guard, the bundle size budget |
+| Script Test Suites (shard N/6) | `npm run test:suite -- --shard N/6`, six shards in parallel |
+| Unit Tests (vitest, shard N/3) | `npm run test:unit -- --config vitest.shard.config.ts --shard N/3 --coverage --coverage.reportsDirectory=coverage-shard-N`, three shards in parallel |
+| Coverage Gate | `npx tsx scripts/merge-coverage.ts`, merges the three shard reports and applies the thresholds in `coverage-thresholds.json` |
+
+Every suite still runs on every pull request and every push to main; the shards only decide which job runs which
+suite. `scripts/test-suite-shards.ts` fails if the split stops covering the registered list exactly once, and
+`npx tsx scripts/suite-runner.ts --shard N/6` runs one shard locally. The unit tests are sharded by test file the
+same way; `vitest.shard.config.ts` only switches the whole-suite coverage thresholds off for a shard, and the merged
+report is what has to meet them. Read the workflow file for the exact steps.
 
 ## 4. Adding a test
 

@@ -45,8 +45,11 @@ class TenantIsolationTests(Base):
     def test_one_tenant_blocked_others_still_fetch_and_write(self):
         self.seed_state_all_ok()
         report, writer = self.ingest({"a": LONG_429, "b": ok_page, "c": ok_page})
-        self.assertEqual(self.requests, ["a", "b", "c"], "a's 429 pauses only a")
-        self.assertEqual([f["source"] for f in report["failed_sources"]], ["workday:a"])
+        # a is asked twice: a Retry-After past the ceiling is waited out to the ceiling and retried once before
+        # the board is deferred. The second "a" is that retry, not a bug - do not "fix" it back to one request.
+        self.assertEqual(self.requests, ["a", "a", "b", "c"], "a's 429 pauses only a")
+        self.assertEqual([f["source"] for f in report["rate_limited_sources"]], ["workday:a"])
+        self.assertEqual(report["failed_sources"], [], "a throttle is deferred, not a failure")
         self.assertEqual(report["deferred_sources"], [])
         a = by_source(report)["workday:a"]
         self.assertEqual((a["status"], a["error_class"], a["pagination_complete"]), ("failed", "rate_limited_429", False))
@@ -61,9 +64,11 @@ class TenantIsolationTests(Base):
     def test_two_blocked_tenants_do_not_stop_a_healthy_third(self):
         self.seed_state_all_ok()
         report, writer = self.ingest({"a": LONG_429, "b": LONG_429, "c": ok_page})
-        self.assertEqual(self.requests, ["a", "b", "c"])
+        # Two requests each for a and b: the ceiling wait and its single retry, before the board is deferred.
+        self.assertEqual(self.requests, ["a", "a", "b", "b", "c"])
         self.assertEqual(report["deferred_sources"], [])
-        self.assertEqual([f["source"] for f in report["failed_sources"]], ["workday:a", "workday:b"])
+        self.assertEqual([f["source"] for f in report["rate_limited_sources"]], ["workday:a", "workday:b"])
+        self.assertEqual(report["failed_sources"], [])
         self.assertEqual(by_source(report)["workday:c"]["status"], "ok")
         sent = writer.sync_jobs_set_diff.await_args.args[1]
         self.assertEqual({j["source_id"] for j in sent}, {"workday:tc:Ext"})

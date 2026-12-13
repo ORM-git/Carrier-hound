@@ -21,7 +21,7 @@ const __dirname = path.dirname(__filename);
 import { WorkableAdapter } from './adapters/workable';
 import { SmartRecruitersAdapter } from './adapters/smartrecruiters';
 import { RecruiteeAdapter } from './adapters/recruitee';
-import { BreezyAdapter } from './adapters/breezy';
+import { BreezyAdapter, breezySalaryColumns } from './adapters/breezy';
 import { TeamtailorAdapter } from './adapters/teamtailor';
 import { PersonioAdapter } from './adapters/personio';
 import {
@@ -40,12 +40,13 @@ import { isAuthorizedAtsUrl } from './board-ingest';
 import { SourceConfig } from './types';
 import { GemAdapter } from './adapters/gem';
 import { KekaAdapter } from './adapters/keka';
-import { ZohoRecruitAdapter } from './adapters/zohorecruit';
+import { ZohoRecruitAdapter, clampFutureDate } from './adapters/zohorecruit';
 import { JazzHRAdapter } from './adapters/jazzhr';
 import { BambooHRAdapter } from './adapters/bamboohr';
 import { RipplingAdapter } from './adapters/rippling';
 import { EightfoldAdapter } from './adapters/eightfold';
 import { OracleCloudAdapter } from './adapters/oracle';
+import { PaylocityAdapter, parsePaylocityDetail } from './adapters/paylocity';
 import { PinpointAdapter } from './adapters/pinpoint';
 
 const isNegativeControl = process.argv.includes('--negative-control');
@@ -67,6 +68,10 @@ function assert(condition: boolean, message: string, detail?: any) {
 // Network Mocking (Zero External Calls)
 // ---------------------------------------------------------------------------
 const originalFetch = globalThis.fetch;
+// Request log for the adapters whose body depends on a query param (Workable details=true, Breezy
+// verbose=true). The assertions below check both the request and the parsed row.
+const workableRequests: string[] = [];
+const breezyRequests: string[] = [];
 
 const WORKABLE_FIXTURE = {
   jobs: [
@@ -135,6 +140,7 @@ const BREEZY_FIXTURE = [
       is_remote: true,
     },
     department: 'DevOps',
+    salary: '$90,000 – $135,000 / year',
     published_at: '2026-01-15T10:00:00Z',
     description: '<p>DevOps Lead description</p>',
   },
@@ -190,7 +196,13 @@ function setupMockFetch() {
     }
 
     if (urlStr.includes('apply.workable.com/api/v1/widget/accounts/')) {
-      return new Response(JSON.stringify(WORKABLE_FIXTURE), {
+      workableRequests.push(urlStr);
+      // The live endpoint returns the body only with details=true; this mock behaves the same way so
+      // dropping the param fails the description assertion instead of silently passing on a fixture.
+      const body = urlStr.includes('details=true')
+        ? WORKABLE_FIXTURE
+        : { jobs: WORKABLE_FIXTURE.jobs.map(({ description, ...rest }: any) => rest) };
+      return new Response(JSON.stringify(body), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -210,8 +222,13 @@ function setupMockFetch() {
       });
     }
 
-    if (urlStr.endsWith('.breezy.hr/json')) {
-      return new Response(JSON.stringify(BREEZY_FIXTURE), {
+    if (urlStr.includes('.breezy.hr/json')) {
+      breezyRequests.push(urlStr);
+      // Plain /json carries no description key; only verbose=true does. Same behaviour as live.
+      const body = urlStr.includes('verbose=true')
+        ? BREEZY_FIXTURE
+        : BREEZY_FIXTURE.map(({ description, ...rest }: any) => rest);
+      return new Response(JSON.stringify(body), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
@@ -294,6 +311,23 @@ async function runTests() {
   assert(workableJobs[0].country_code === 'DE', 'Workable country code parsed');
   assert(workableJobs[0].remote === true, 'Workable telecommuting mapped to remote');
   assert(workableJobs[0].apply_url.includes('apply.workable.com'), 'Workable apply_url well-formed');
+  // The widget endpoint omits the body unless details=true is asked for, and every Workable row in
+  // production had no body because of it (13 Dec 2026: 45,278 active rows). Both halves are asserted:
+  // the request carries the param, and the body lands on the row.
+  assert(workableRequests.every((u) => u.includes('details=true')), 'Workable asks the widget endpoint for details', workableRequests);
+  assert(workableJobs[0].description === 'Frontend role details', 'Workable stores the body when the endpoint sends it', workableJobs[0].description);
+  // The live widget endpoint sends published_on / created_at in snake_case. Without reading them every Workable row
+  // stored posted_at null, so it sorted to the bottom of the feed and never reached a reader (found 11 Dec 2026 on 64
+  // live boards: 885 postings, 0 dated). This asserts the snake_case shape, so dropping that mapping fails here.
+  {
+    const saved = WORKABLE_FIXTURE;
+    WORKABLE_FIXTURE.jobs = [{ ...(saved.jobs as any)[0], publishedOn: undefined, published: undefined, published_on: '2026-11-25', created_at: '2026-11-25' }];
+    const snakeJobs = await new WorkableAdapter().fetchJobs(workableSource);
+    assert(snakeJobs.length === 1, 'Workable snake_case fixture returns 1 job');
+    assert(Boolean(snakeJobs[0].posted_at), 'Workable maps published_on/created_at to posted_at');
+    assert(String(snakeJobs[0].posted_at).startsWith('2026-11-25'), 'Workable posted_at is the published_on date');
+    WORKABLE_FIXTURE.jobs = saved.jobs;
+  }
 
   // ---------------------------------------------------------------------------
   // 2. SmartRecruiters Adapter Test
@@ -354,6 +388,31 @@ async function runTests() {
   assert(breezyJobs[0].country_code === 'CA', 'Breezy country code parsed');
   assert(breezyJobs[0].remote === true, 'Breezy location.is_remote mapped to remote');
   assert(breezyJobs[0].apply_url === 'https://acme.breezy.hr/p/bz-101', 'Breezy apply_url well-formed');
+  // /json omits the body; /json?verbose=true includes it (verified on six live boards, 13 Dec 2026).
+  // 29,828 active Breezy rows had no body because the flag was never sent.
+  assert(breezyRequests.every((u) => u.includes('verbose=true')), 'Breezy asks the feed for verbose rows', breezyRequests);
+  assert(breezyJobs[0].description === 'DevOps Lead description', 'Breezy stores the body when the feed sends it', breezyJobs[0].description);
+  // Row 22: Breezy publishes pay as a formatted string and the adapter used to drop it.
+  assert(breezyJobs[0].salary_min === 90000, 'Breezy published salary min parsed');
+  assert(breezyJobs[0].salary_max === 135000, 'Breezy published salary max parsed');
+  assert(breezyJobs[0].salary_period === 'yearly', 'Breezy published period parsed as stated yearly');
+  assert(breezyJobs[0].salary_period_stated === true, 'Breezy published period is marked stated');
+  const breezyNoPay = breezySalaryColumns(undefined, 'DevOps Lead', 'Toronto');
+  assert(breezyNoPay.salary_min === null && breezyNoPay.salary_max === null, 'Breezy with no published pay stays empty');
+  assert(breezyNoPay.salary_period === undefined, 'Breezy with no published pay does not assert a period');
+  // The live feed sends published_date, not published_at: on 11 Dec 2026 one real board returned 2,760 jobs and every
+  // one stored posted_at null, so they sorted to the bottom of the feed. This fails if that mapping is removed.
+  {
+    const saved = BREEZY_FIXTURE[0] as any;
+    const { published_at, ...withoutAt } = saved;
+    BREEZY_FIXTURE[0] = { ...withoutAt, published_date: '2026-12-06T10:48:12.128Z' } as any;
+    const dated = await new BreezyAdapter().fetchJobs(breezySource);
+    assert(Boolean(dated[0].posted_at), 'Breezy maps published_date to posted_at');
+    assert(String(dated[0].posted_at).startsWith('2026-12-06'), 'Breezy posted_at is the published_date');
+    BREEZY_FIXTURE[0] = saved;
+  }
+  const breezyWordsOnly = breezySalaryColumns('Competitive', 'DevOps Lead', 'Toronto');
+  assert(breezyWordsOnly.salary_min === null, 'Breezy pay word with no amount is not a salary');
 
   // ---------------------------------------------------------------------------
   // 5. Teamtailor Adapter Test
@@ -655,6 +714,10 @@ async function runTests() {
     const zoho = await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'Acme (Zoho Recruit)'));
     assert(zoho.length === 2 && zoho[0].source_job_id === 'acme-789504000037419717', 'zoho_recruit: unpublished rows skipped', zoho);
     assert(zoho[0].apply_url === 'https://acme.zohorecruit.com/jobs/Careers/789504000037419717/director-of-global-customer-experience-talent-pool' && zoho[0].location === 'Hanoi, Ha Noi, Vietnam' && zoho[0].posted_at !== null, 'zoho_recruit: URL and location built');
+    // A date-only field ahead of the clock is a placeholder, not a posting time (row 848a1c7a, 2026-12-30).
+    const nowIso = new Date().toISOString();
+    assert(clampFutureDate('2026-12-30T00:00:00.000Z', nowIso) === nowIso, 'zoho_recruit: a future Date_Opened is replaced by first seen');
+    assert(clampFutureDate('2026-11-27T00:00:00.000Z', nowIso) === '2026-11-27T00:00:00.000Z', 'zoho_recruit: a past midnight date is untouched');
     zohoMode = 'missing';
     let zohoFail = false; try { await new ZohoRecruitAdapter().fetchJobs(cfg('zoho_recruit', 'acme', 'A')); } catch { zohoFail = true; }
     assert(zohoFail, 'zoho_recruit: missing jobs input fails the run instead of returning an empty board');
@@ -730,10 +793,21 @@ async function runTests() {
     ],
   };
   const prevFetch13 = globalThis.fetch;
+  const bambooDetailCalls: string[] = [];
+  const BAMBOO_BODY = '<p>' + 'The installer measures, cuts and fits cabinetry on site, working from drawings and coordinating with the build team. '.repeat(4) + '</p>';
   globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
     if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
     if (u === 'https://acme.bamboohr.com/careers/list') return new Response(JSON.stringify(BAMBOOHR_FIXTURE), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    // The detail endpoint is the only place a BambooHR body exists (verified live 13 Dec 2026:
+    // result.jobOpening.description, HTML). Job 27 carries one; 32 and 38 answer without a body.
+    if (u.startsWith('https://acme.bamboohr.com/careers/') && u.endsWith('/detail')) {
+      bambooDetailCalls.push(u);
+      const id = u.split('/careers/')[1].split('/')[0];
+      const jobOpening: any = { id };
+      if (id === '27') jobOpening.description = BAMBOO_BODY;
+      return new Response(JSON.stringify({ meta: {}, result: { jobOpening } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
     return new Response('not mocked', { status: 404 });
   };
   try {
@@ -743,12 +817,92 @@ async function runTests() {
     assert(bj[0].location === 'Nashville, Tennessee', 'bamboohr: display location used when atsLocation is empty', bj[0].location);
     assert(bj[1].location === 'Huntsville, Alabama, United States', 'bamboohr: atsLocation used when location is empty', bj[1].location);
     assert(bj[2].remote === true && bj[0].remote === false, 'bamboohr: remote from isRemote (null is not remote)');
-    assert(bj[0].job_type === 'full-time' && bj[2].job_type === 'part-time', 'bamboohr: job_type from employmentStatusLabel', [bj[0].job_type, bj[2].job_type]);
+    // Row 3 states Part-Time but its title says "Intern, Marketing", and a title that says Intern outranks a stated
+    // employment type: internship is a specialization sources routinely contradict, not a peer of the other types.
+    // That is the owner's decision (12 Dec 2026, the backfill that moved 1,242 intern-titled rows to internship), so
+    // this row is internship by that rule, not a regression in the employmentStatusLabel mapping - row 1 still maps
+    // Full-Time to full-time through the same field.
+    assert(bj[0].job_type === 'full-time' && bj[2].job_type === 'internship', 'bamboohr: job_type from employmentStatusLabel, title wins for an intern title', [bj[0].job_type, bj[2].job_type]);
     assert(bj[0].apply_url === 'https://acme.bamboohr.com/careers/27' && bj[0].source_job_id === 'acme-27', 'bamboohr: apply_url and id built from slug + id');
-    assert(!bj[0].description && !bj[0].posted_at, 'bamboohr: list feed has no description/date, none invented', [bj[0].description, bj[0].posted_at]);
+    // The list has no description; the body comes from one detail request per new posting.
+    assert(bambooDetailCalls.length === 3, 'bamboohr: one detail request per new posting', bambooDetailCalls);
+    assert(Boolean(bj[0].description) && bj[0].description!.startsWith('The installer measures'), 'bamboohr: body from /careers/{id}/detail', bj[0].description?.slice(0, 40));
+    assert(!bj[1].description && !bj[2].description, 'bamboohr: a detail without a body leaves the row empty, nothing invented');
+    assert(!bj[0].posted_at, 'bamboohr: list feed has no date, none invented');
     assert(report.reportedTotal === 3 && report.pages.length === 1 && report.pages[0].jobsReturned === 3, 'bamboohr: fetch report carries provider totalCount', report);
+
+    // Reuse and backlog: a stored body is never refetched, and a stored row WITHOUT a usable body is
+    // backlog for the backfill, not a detail request inside the hourly shard. Dropping either rule
+    // puts 38k requests into one day's fires.
+    bambooDetailCalls.length = 0;
+    const known = new Map<string, any>([
+      ['acme-27', { description: BAMBOO_BODY }],
+      ['acme-32', { description: 'Short list snippet only.' }],
+      ['acme-38', { description: null }],
+    ]);
+    const reused = await new BambooHRAdapter().fetchJobs(
+      { id: 'acme', name: 'Acme (BambooHR)', type: 'bamboohr', target: 'acme', enabled: false },
+      { report: { pages: [], reportedTotal: null }, knownJobs: known }
+    );
+    assert(bambooDetailCalls.length === 0, 'bamboohr: stored rows never trigger a detail request (reuse + backlog)', bambooDetailCalls);
+    assert(reused.every((j) => !j.description), 'bamboohr: a reused row does not rewrite its stored body');
+    // A board larger than the per-board cap fetches up to the cap and defers the rest instead of dying.
+    bambooDetailCalls.length = 0;
+    const capped = new BambooHRAdapter();
+    capped.maxDetailFetchesPerBoard = 2;
+    const cappedJobs = await capped.fetchJobs(
+      { id: 'acme', name: 'Acme (BambooHR)', type: 'bamboohr', target: 'acme', enabled: false },
+      { report: { pages: [], reportedTotal: null } }
+    );
+    assert(bambooDetailCalls.length === 2 && cappedJobs.length === 3, 'bamboohr: per-board detail cap bounds the requests', bambooDetailCalls.length);
   } finally {
     globalThis.fetch = prevFetch13;
+  }
+
+
+  // ---------------------------------------------------------------------------
+  // 13b. Paylocity: the list page carries an EMPTY Description field; the body is server-rendered
+  //      into /recruiting/jobs/Details/{JobId} (verified live 13 Dec 2026 on JobId 4223041).
+  // ---------------------------------------------------------------------------
+  console.log('\n13b. Testing Paylocity detail fetch (offline)...');
+  const PAYLOCITY_LIST = `<script>window.pageData = ${JSON.stringify({
+    Jobs: [
+      { JobId: 4223041, JobTitle: 'Mold Maintenance Technician', LocationName: 'Freeman Boatworks', PublishedDate: '2026-12-10T03:22:21-06:00', Description: '', IsInternal: false, IsRemote: false },
+      { JobId: 4223042, JobTitle: 'Internal Only', LocationName: 'Freeman Boatworks', IsInternal: true, Description: '' },
+    ],
+  })};</script>`;
+  const PAYLOCITY_DETAIL = `<div class="job-preview-details">
+      <div class="job-listing-header">Description</div>
+      <div><p>${'Repair molds, laminate fiberglass and finish tooling gel surfaces to spec. '.repeat(6)}</p></div>
+                </div>
+    <div class="preview-bottom-apply-btn"><a href="/Recruiting/jobs/Apply/4223041">Apply</a></div>`;
+  const prevFetch13b = globalThis.fetch;
+  const paylocityDetailCalls: string[] = [];
+  globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+    const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+    if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+    if (u.startsWith('https://recruiting.paylocity.com/recruiting/jobs/All/')) return new Response(PAYLOCITY_LIST, { status: 200, headers: { 'Content-Type': 'text/html' } });
+    if (u.startsWith('https://recruiting.paylocity.com/recruiting/jobs/Details/')) {
+      paylocityDetailCalls.push(u);
+      return new Response(PAYLOCITY_DETAIL, { status: 200, headers: { 'Content-Type': 'text/html' } });
+    }
+    return new Response('not mocked', { status: 404 });
+  };
+  try {
+    const pj = await new PaylocityAdapter().fetchJobs({ id: 'pl', name: 'Freeman Boatworks', type: 'paylocity' as any, target: '4eea2d71-4ff9-4661-9109-3a55473ca9f0', enabled: false });
+    assert(pj.length === 1, 'paylocity: internal postings are dropped', pj.length);
+    assert(paylocityDetailCalls.length === 1, 'paylocity: one detail request per new posting', paylocityDetailCalls);
+    assert((pj[0].description || '').startsWith('Repair molds, laminate fiberglass'), 'paylocity: body parsed from the detail page', pj[0].description?.slice(0, 40));
+    paylocityDetailCalls.length = 0;
+    const pKnown = new Map<string, any>([['4eea2d71-4ff9-4661-9109-3a55473ca9f0-4223041', { description: pj[0].description }]]);
+    const pReused = await new PaylocityAdapter().fetchJobs(
+      { id: 'pl', name: 'Freeman Boatworks', type: 'paylocity' as any, target: '4eea2d71-4ff9-4661-9109-3a55473ca9f0', enabled: false },
+      { knownJobs: pKnown }
+    );
+    assert(paylocityDetailCalls.length === 0 && pReused.length === 1, 'paylocity: a stored body skips the detail request', paylocityDetailCalls);
+    assert(parsePaylocityDetail('<html>no section</html>') === null, 'paylocity: a page without the section is null, not empty text');
+  } finally {
+    globalThis.fetch = prevFetch13b;
   }
 
 
@@ -808,6 +962,7 @@ async function runTests() {
   const OR_ROWS = [{"Id": "210630654", "Title": "Asset Management - Java Developer, Operations Technology - Associate/Vice President", "PostedDate": "2026-12-01", "PostingEndDate": null, "Language": "US", "PrimaryLocationCountry": "CN", "GeographyId": 300000020278183, "HotJobFlag": false, "WorkplaceTypeCode": null, "JobFamily": "Software Engineering", "JobFunction": "Technology", "WorkerType": null, "ContractType": null, "ManagerLevel": null, "JobSchedule": null, "JobShift": null, "JobType": null, "StudyLevel": null, "DomesticTravelRequired": null, "InternationalTravelRequired": null, "WorkDurationYears": null, "WorkDurationMonths": null, "WorkHours": null, "WorkDays": null, "LegalEmployer": null, "BusinessUnit": null, "Department": null, "Organization": null, "BusinessUnitId": 300000086610172, "LegalEmployerId": 300004412748477, "OrganizationId": 300000522236866, "MediaThumbURL": null, "ShortDescriptionStr": "Seeking a Developer with extensive experience and understanding of the asset man", "PrimaryLocation": "Shanghai, China", "Distance": 1796083200000.0, "TrendingFlag": false, "BeFirstToApplyFlag": false, "Relevancy": 9, "WorkplaceType": "", "ExternalQualificationsStr": null, "ExternalResponsibilitiesStr": null, "secondaryLocations": []}, {"Id": "210738307", "Title": "Cyber Engineering, Blockchain Software Engineer III", "PostedDate": "2026-12-01", "PostingEndDate": null, "Language": "US", "PrimaryLocationCountry": "SG", "GeographyId": 300000020333146, "HotJobFlag": false, "WorkplaceTypeCode": null, "JobFamily": "Software Engineering", "JobFunction": "Technology", "WorkerType": null, "ContractType": null, "ManagerLevel": null, "JobSchedule": null, "JobShift": null, "JobType": null, "StudyLevel": null, "DomesticTravelRequired": null, "InternationalTravelRequired": null, "WorkDurationYears": null, "WorkDurationMonths": null, "WorkHours": null, "WorkDays": null, "LegalEmployer": null, "BusinessUnit": null, "Department": null, "Organization": null, "BusinessUnitId": 300000086610244, "LegalEmployerId": 300000086599541, "OrganizationId": 300000164858808, "MediaThumbURL": null, "ShortDescriptionStr": "Design and deliver market-leading technology products in a secure and scalable w", "PrimaryLocation": "Singapore, Singapore", "Distance": 1796083200000.0, "TrendingFlag": false, "BeFirstToApplyFlag": false, "Relevancy": 9, "WorkplaceType": "", "ExternalQualificationsStr": null, "ExternalResponsibilitiesStr": null, "secondaryLocations": []}];
   const prevFetch16 = globalThis.fetch;
   const efStarts: string[] = [];
+  const oracleDetailCalls: string[] = [];
   let oracleExpand = true;
   globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
     const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
@@ -819,6 +974,16 @@ async function runTests() {
       return json({ status: 200, error: { message: '', body: '' }, data: { positions: EF_ROWS.slice(start, start + 2), count: EF_ROWS.length } });
     }
     if (u.startsWith('https://nope.eightfold.ai/')) return new Response('<html>login</html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    if (u.startsWith('https://jpmc.fa.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails/')) {
+      oracleDetailCalls.push(u);
+      const id = u.split('recruitingCEJobRequisitionDetails/')[1].split('?')[0];
+      return json({
+        Id: id,
+        ExternalDescriptionStr: '<p>' + 'Own and deliver the platform work end to end across the trading stack. '.repeat(6) + '</p>',
+        ExternalQualificationsStr: '<p>Five years of experience with distributed systems.</p>',
+        ExternalResponsibilitiesStr: null,
+      });
+    }
     if (u.startsWith('https://jpmc.fa.oraclecloud.com/hcmRestApi/')) {
       return json({ items: [{ TotalJobsCount: OR_ROWS.length, requisitionList: oracleExpand ? OR_ROWS : [] }], hasMore: false });
     }
@@ -841,6 +1006,22 @@ async function runTests() {
     assert(orj.length === 2 && orRep.reportedTotal === 2, 'oracle: requisitions mapped, report has TotalJobsCount', [orj.length, orRep]);
     assert(orj[0].apply_url === 'https://jpmc.fa.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001/job/210630654' && orj[0].country_code === 'CN', 'oracle: apply_url and ISO country from feed', [orj[0].apply_url, orj[0].country_code]);
     assert(orj[0].posted_at === '2026-12-01T00:00:00.000Z' && orj[0].location === 'Shanghai, China', 'oracle: PostedDate and PrimaryLocation mapped');
+    // The requisition list carries only a ~129-char ShortDescriptionStr. The body is one request per
+    // requisition; a stored row whose body is a snippet is backlog for the backfill, never refetched here.
+    assert(oracleDetailCalls.length === 2, 'oracle: one detail request per new requisition', oracleDetailCalls);
+    assert((orj[0].description || '').length > 400 && (orj[0].description || '').startsWith('Own and deliver the platform'), 'oracle: body comes from the detail endpoint, not the list snippet', orj[0].description?.slice(0, 40));
+    assert((orj[0].description || '').includes('Five years of experience'), 'oracle: qualifications are kept with the body');
+    oracleDetailCalls.length = 0;
+    const orKnown = new Map<string, any>([
+      ['jpmc-cx_1001-210630654', { description: (orj[0].description as string) }],
+      ['jpmc-cx_1001-210738307', { description: OR_ROWS[1].ShortDescriptionStr }],
+    ]);
+    const orReused = await new OracleCloudAdapter().fetchJobs(
+      { id: 'jp', name: 'JPMC (Oracle)', type: 'oracle' as any, target: 'jpmc.fa.oraclecloud.com:CX_1001', enabled: false },
+      { report: { pages: [], reportedTotal: null }, knownJobs: orKnown }
+    );
+    assert(oracleDetailCalls.length === 0, 'oracle: stored body and stored snippet both skip the detail request', oracleDetailCalls);
+    assert(orReused.length === 2, 'oracle: reuse path still returns every requisition');
     oracleExpand = false;
     let orEmpty = false; try { await new OracleCloudAdapter().fetchJobs({ id: 'jp', name: 'J', type: 'oracle' as any, target: 'jpmc.fa.oraclecloud.com:CX_1001', enabled: false }); } catch { orEmpty = true; }
     assert(orEmpty, 'oracle: empty requisitionList with TotalJobsCount > 0 fails the run (missing expand must not look like 0 jobs)');

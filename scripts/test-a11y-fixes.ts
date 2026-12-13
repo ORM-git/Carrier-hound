@@ -68,14 +68,18 @@ function runAudit() {
   let landingContent = fs.readFileSync(landingPath, 'utf8');
 
   if (isNegativeControl) {
-    landingContent = landingContent.replace(/<main className="min-h-screen/g, '<div className="min-h-screen');
+    landingContent = landingContent.replace(/<main[\s>]/, '<div ');
   }
 
-  const landingHasMain = landingContent.includes('<main className="min-h-screen') && landingContent.includes('</main>');
+  // The landing page carries its own <header> and <main> inside an outer wrapper. Audit group 5 made that outer
+  // wrapper a <div> so the page has exactly one <main>; what this contract protects is that the page has a
+  // semantic main at all, and only one.
+  const landingMains = (landingContent.match(/<main[\s>]/g) || []).length;
+  const landingHasMain = landingMains === 1 && landingContent.includes('</main>');
   if (!landingHasMain) {
-    failures.push('FIX 4 FAIL: src/app/page.tsx missing semantic <main> outer wrapper.');
+    failures.push('FIX 4 FAIL: src/app/page.tsx must carry exactly one semantic <main>.');
   } else {
-    console.log('  [PASS] FIX 4: src/app/page.tsx outer wrapper is semantic <main>');
+    console.log('  [PASS] FIX 4: src/app/page.tsx carries exactly one semantic <main>');
   }
 
   // Final Verdict

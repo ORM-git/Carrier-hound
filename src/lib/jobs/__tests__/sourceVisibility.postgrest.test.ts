@@ -79,6 +79,11 @@ const env = {
 const saved: Record<string, string | undefined> = {};
 
 beforeAll(() => {
+  // These recordings are the STRICT query exchanges (recorded against a real local PostgREST). The relaxation
+  // ladder's rung queries have no recorded evidence, so the ladder is pinned off here: its own behaviour is pinned in
+  // searchLadder.test.ts and recommended/__tests__/tierContinuation.test.ts. With it on, each rung waited out its cap
+  // and the request finished at 3.8s instead of 1s - a slower fixture proving the same thing.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-25T00:00:00Z"));
   for (const k of [...Object.keys(env), "SUPABASE_SERVICE_ROLE_KEY"]) saved[k] = process.env[k];
@@ -99,6 +104,11 @@ const JOBSPY = [201, 202, 203, 204, 205].map(ID);
 const sorted = (ids: string[]) => [...ids].sort();
 const idsOf = (body: any): string[] => (body.jobs || []).map((j: any) => j.id);
 const call = async (route: string, url: string, token?: string) => {
+  // The recordings are of the COUNTED list requests. FEED_NO_COUNT now defaults on and changes that request shape, so
+  // this suite pins it off until the fixtures are re-recorded with it on (issue #1629). Until then the no-count
+  // request sequence has no recorded-exchange coverage here; feedNoCount.test.ts covers its rows. Set on the same
+  // module instance the route loads, because modules are reset after each test.
+  (await import("@/lib/jobs/feedNoCount")).__setFeedNoCountForTests(false);
   const { GET } = await import(route);
   const res: Response = await GET(new Request(`http://localhost${url}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }));
   return { status: res.status, body: await res.json() };

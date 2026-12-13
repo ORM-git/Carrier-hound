@@ -50,7 +50,7 @@ function LandingFooter() {
                   </Link>
                 </li>
                 <li>
-                  <Link href="/login" className={landingFooterLinkClass}>
+                  <Link prefetch={false} href="/login" className={landingFooterLinkClass}>
                     Member Sign In
                   </Link>
                 </li>
@@ -143,7 +143,7 @@ function LandingFooter() {
             <Link href="/about" className={landingBottomLinkClass}>
               About Us
             </Link>
-            <Link href="/privacy-policy" className={landingBottomLinkClass}>
+            <Link prefetch={false} href="/privacy-policy" className={landingBottomLinkClass}>
               Privacy
             </Link>
             <Link href="/terms-and-conditions" className={landingBottomLinkClass}>
@@ -192,11 +192,8 @@ export default function Footer({ isGuide = false }: FooterProps) {
                   Worldwide Remote
                 </Link>
               </li>
-              <li>
-                <Link href="/radar" prefetch={false} className={publicFooterLinkClass}>
-                  3D Job Radar
-                </Link>
-              </li>
+              {/* The public footer is signed-out territory and /radar is a protected route, so it is not
+                  offered here; signed-in readers reach it from the app rail. */}
               <li>
                 <Link href="/remote" prefetch={false} className={publicFooterLinkClass}>
                   Remote Guides
@@ -211,11 +208,8 @@ export default function Footer({ isGuide = false }: FooterProps) {
               Platform
             </h3>
             <ul className="space-y-0">
-              <li>
-                <Link href="/tracker" prefetch={false} className={publicFooterLinkClass}>
-                  Applications Tracker
-                </Link>
-              </li>
+              {/* Same rule as /radar above: /tracker is a protected route, so a signed-out reader sent there
+                  bounces to login. Signed-in readers reach the tracker from the app rail. */}
               <li>
                 <Link href="/pricing" prefetch={false} className={publicFooterLinkClass}>
                   Pricing & Plans
@@ -231,12 +225,12 @@ export default function Footer({ isGuide = false }: FooterProps) {
             </h3>
             <ul className="space-y-0">
               <li>
-                <Link href="/login" className={publicFooterLinkClass}>
+                <Link prefetch={false} href="/login" className={publicFooterLinkClass}>
                   Log In
                 </Link>
               </li>
               <li>
-                <Link href="/signup" className={publicFooterLinkClass}>
+                <Link prefetch={false} href="/signup" className={publicFooterLinkClass}>
                   Get Started
                 </Link>
               </li>
@@ -297,7 +291,7 @@ export default function Footer({ isGuide = false }: FooterProps) {
               Terms
             </Link>
             <span aria-hidden="true" className="text-slate-300">·</span>
-            <Link href="/privacy-policy" className="hover:text-[#2563EB] transition-colors">
+            <Link prefetch={false} href="/privacy-policy" className="hover:text-[#2563EB] transition-colors">
               Privacy
             </Link>
             <span aria-hidden="true" className="text-slate-300">·</span>

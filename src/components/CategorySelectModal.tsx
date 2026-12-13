@@ -39,7 +39,7 @@ export default function CategorySelectModal({ open, onOpenChange }: CategorySele
             <option value="">Select Job Category</option>
             {CATEGORIES.map((cat) => (
               <option key={cat.id} value={cat.slug}>
-                {cat.name} ({cat.count.toLocaleString()} jobs)
+                {cat.name}
               </option>
             ))}
           </select>

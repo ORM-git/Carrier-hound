@@ -110,7 +110,7 @@ vi.mock("@/lib/ai/serviceHandler", async (importActual) => ({
   checkRateLimit: async () => ({ allowed: true }),
 }));
 
-vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({
+vi.mock("@/lib/monitoring/sentryServerReporter", () => ({
   reportRequestErrorToSentry: () => {},
 }));
 

@@ -48,6 +48,17 @@ export function evalPostgrestNode(node: string, row: Record<string, any>): Tri {
   else if (v === null || v === undefined) r = null;
   else if (op === "ilike") r = ilike(String(v), value);
   else if (op === "imatch") r = new RegExp(value.replace(/\\y/g, "\\b"), "i").test(String(v));
+  else if (op === "in") {
+    // PostgREST writes an in-list as `col.in.(A,B)`. Without this the operator fell through to the
+    // unsupported-operator branch and matched nothing, which is why a country clause of
+    // country_code.in.(IN,XX) returned zero rows for rows that carry IN.
+    const list = value
+      .replace(/^\(/, "")
+      .replace(/\)$/, "")
+      .split(",")
+      .map((t) => t.trim().replace(/^"|"$/g, ""));
+    r = list.includes(String(v));
+  }
   else if (op === "eq") r = String(v) === value;
   else if (op === "neq") r = String(v) !== value;
   else if (op === "gt" || op === "gte" || op === "lt" || op === "lte") {

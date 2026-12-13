@@ -1,0 +1,45 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import MatchScoreBadge from "../MatchScoreBadge";
+import { computeFitDiagnostics, displayMatchScore } from "@/lib/matcher/scoring";
+
+vi.mock("next/link", () => ({ default: ({ children, ...props }: any) => <a {...props}>{children}</a> }));
+vi.mock("next/dynamic", () => ({ default: () => () => null }));
+
+afterEach(cleanup);
+
+const candidate = {
+  confirmedAt: "2026-01-01T00:00:00.000Z",
+  skills: ["react", "typescript"],
+  titles: ["Frontend Engineer"],
+} as never;
+
+const job = {
+  id: "job-1",
+  title: "Frontend Engineer",
+  company: "Acme",
+  location: "Remote",
+  remote: true,
+  category: "engineering",
+  skills: [],
+  description: "React and TypeScript. React and TypeScript. React and TypeScript.",
+};
+
+describe("MatchScoreBadge display contract", () => {
+  it("prints the row's server score, not the local fit score", () => {
+    // The local fit score for this job is not 50, so printing anything else fails here.
+    const local = computeFitDiagnostics(candidate, job as never);
+    expect(local.score).not.toBe(50);
+    render(<MatchScoreBadge job={{ ...job, matchScore: 50 }} candidateProfile={candidate} />);
+    expect(screen.getByText("50%")).toBeTruthy();
+  });
+
+  it("falls back to the one remapped display score when the row carries none", () => {
+    const local = computeFitDiagnostics(candidate, job as never);
+    const expected = displayMatchScore(job as never, local);
+    render(<MatchScoreBadge job={job} candidateProfile={candidate} />);
+    expect(screen.getByText(`${expected}%`)).toBeTruthy();
+  });
+});

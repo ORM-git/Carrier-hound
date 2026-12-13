@@ -295,16 +295,17 @@ class TestWatchdogGate(unittest.TestCase):
             ],
         }
 
-        # Case A: Workday attempted 10m ago (< 45m attempt cooldown) -> attempt cooldown blocks rapid loop
+        # Case A: Workday failed 10m ago after a success, so its freshness clock is reset and it runs. The
+        # attempt cooldown now only holds back a second consecutive failure, so one failed run cannot turn
+        # into a hole the length of the 285m success threshold.
         skip, reason, cohorts = evaluate_watchdog_admission(
             is_watchdog=True,
             runs=runs,
             jobs_by_run_id=jobs_by_run_id,
             current_time=now,
         )
-        self.assertTrue(skip)
-        self.assertIn("Attempt cooldown active", reason)
-        self.assertIn("workday", reason)
+        self.assertFalse(skip, reason)
+        self.assertEqual(cohorts, ["workday"])
 
         # Case B: Now is 50m after the failure (outside 45m attempt cooldown)
         now_later = now + timedelta(minutes=45)
@@ -319,7 +320,7 @@ class TestWatchdogGate(unittest.TestCase):
         self.assertEqual(cohorts_later, ["workday"])
         self.assertIn("Admission granted for cohort(s) ['workday']", reason_later)
 
-    def test_stale_success_plus_recent_attempt_skips(self):
+    def test_stale_success_plus_one_failed_attempt_runs_the_cohort(self):
         now = datetime(2026, 11, 24, 6, 0, 0, tzinfo=timezone.utc)
         runs = [
             {
@@ -347,15 +348,16 @@ class TestWatchdogGate(unittest.TestCase):
                 {"name": "Python ingestion [workday] (write-production-expire)", "conclusion": "success"},
             ],
         }
+        # A single failure after a success resets freshness: the cohort runs at the next fire. The 45m
+        # attempt cooldown still holds back a second consecutive failure.
         skip, reason, cohorts = evaluate_watchdog_admission(
             is_watchdog=True,
             runs=runs,
             jobs_by_run_id=jobs_by_run_id,
             current_time=now,
         )
-        self.assertTrue(skip)
-        self.assertIn("Attempt cooldown active", reason)
-        self.assertEqual(cohorts, [])
+        self.assertFalse(skip, reason)
+        self.assertEqual(cohorts, ["non-workday", "workday"])
 
     def test_queued_duplicate_serialization_mock(self):
         t0 = datetime(2026, 11, 24, 2, 0, 0, tzinfo=timezone.utc)
@@ -536,3 +538,104 @@ class TestWatchdogGate(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestFailureResetsFreshness(unittest.TestCase):
+    """A failed attempt resets the freshness clock.
+
+    Freshness measured only from the last success turns one failed run into a hole the length of the
+    threshold, and the green run that follows it looks healthy while having done nothing. On 2026-12-11 the
+    non-workday cohort failed at 10:25Z and the 10:47Z fire skipped as redundant because the gate counted the
+    07:47Z success, 181 minutes earlier.
+    """
+
+    NOW = datetime(2026, 11, 24, 6, 0, 0, tzinfo=timezone.utc)
+
+    def _iso(self, minutes_ago: int) -> str:
+        return (self.NOW - timedelta(minutes=minutes_ago)).isoformat().replace("+00:00", "Z")
+
+    def _job(self, cohort: str, conclusion: str, ingest_step: str = "success") -> dict:
+        return {
+            "name": f"Python ingestion [{cohort}] (write-production-expire)",
+            "conclusion": conclusion,
+            "steps": [
+                {"name": "Run ingestion", "conclusion": ingest_step},
+                {"name": "Cohort summary", "conclusion": "success"},
+            ],
+        }
+
+    def _admit(self, runs, jobs):
+        return evaluate_watchdog_admission(
+            is_watchdog=True,
+            runs=runs,
+            jobs_by_run_id=jobs,
+            target_cohort="non-workday",
+            current_time=self.NOW,
+            success_cooldown_seconds=285 * 60,
+            attempt_cooldown_seconds=45 * 60,
+        )
+
+    def test_a_failure_eighty_two_minutes_after_a_success_makes_the_next_fire_run(self):
+        # success at T (102m ago), failure at T+82 (20m ago), fire now: must run, not skip.
+        runs = [
+            {"id": 1, "head_branch": "main", "status": "completed", "conclusion": "success", "updated_at": self._iso(102)},
+            {"id": 2, "head_branch": "main", "status": "completed", "conclusion": "failure", "updated_at": self._iso(20)},
+        ]
+        jobs = {
+            1: [self._job("non-workday", "success")],
+            2: [self._job("non-workday", "failure", ingest_step="failure")],
+        }
+        skip, reason, cohorts = self._admit(runs, jobs)
+        self.assertFalse(skip, reason)
+        self.assertEqual(cohorts, ["non-workday"])
+
+    def test_a_success_alone_still_skips(self):
+        runs = [
+            {"id": 1, "head_branch": "main", "status": "completed", "conclusion": "success", "updated_at": self._iso(102)},
+        ]
+        skip, _, cohorts = self._admit(runs, {1: [self._job("non-workday", "success")]})
+        self.assertTrue(skip, "the skip exists to stop redundant dispatches and must survive this change")
+        self.assertEqual(cohorts, [])
+
+    def test_two_failures_in_a_row_still_honour_the_attempt_cooldown(self):
+        runs = [
+            {"id": 1, "head_branch": "main", "status": "completed", "conclusion": "success", "updated_at": self._iso(200)},
+            {"id": 2, "head_branch": "main", "status": "completed", "conclusion": "failure", "updated_at": self._iso(30)},
+            {"id": 3, "head_branch": "main", "status": "completed", "conclusion": "failure", "updated_at": self._iso(20)},
+        ]
+        jobs = {
+            1: [self._job("non-workday", "success")],
+            2: [self._job("non-workday", "failure", ingest_step="failure")],
+            3: [self._job("non-workday", "failure", ingest_step="failure")],
+        }
+        skip, reason, cohorts = self._admit(runs, jobs)
+        self.assertTrue(skip, "a rapid retry loop is still held back")
+        self.assertIn("Attempt cooldown", reason)
+        self.assertEqual(cohorts, [])
+
+    def test_a_later_step_failing_does_not_reset_freshness(self):
+        # The ingest step succeeded, so the data is fresh; a report or upload step failing must not re-fetch.
+        runs = [
+            {"id": 1, "head_branch": "main", "status": "completed", "conclusion": "success", "updated_at": self._iso(102)},
+            {"id": 2, "head_branch": "main", "status": "completed", "conclusion": "failure", "updated_at": self._iso(20)},
+        ]
+        jobs = {
+            1: [self._job("non-workday", "success")],
+            2: [self._job("non-workday", "failure", ingest_step="success")],
+        }
+        skip, reason, cohorts = self._admit(runs, jobs)
+        self.assertTrue(skip, reason)
+        self.assertEqual(cohorts, [])
+
+    def test_a_cancelled_ingest_counts_as_a_failed_attempt(self):
+        runs = [
+            {"id": 1, "head_branch": "main", "status": "completed", "conclusion": "success", "updated_at": self._iso(102)},
+            {"id": 2, "head_branch": "main", "status": "completed", "conclusion": "cancelled", "updated_at": self._iso(20)},
+        ]
+        jobs = {
+            1: [self._job("non-workday", "success")],
+            2: [self._job("non-workday", "cancelled", ingest_step="cancelled")],
+        }
+        skip, reason, cohorts = self._admit(runs, jobs)
+        self.assertFalse(skip, reason)
+        self.assertEqual(cohorts, ["non-workday"])
