@@ -275,15 +275,6 @@ function readScrollAnchor(): { id: string; top: number } | null {
 
 // Parent, 10 Dec (#1528): upper bound on the /jobs mount context. Env override is for tests, like the recommended
 // route's query budget; prod never sets it.
-/** The query fields that only a late saved-input arrival changes: a load must not re-issue page 1 because of them. */
-const SAVED_INPUT_QUERY_KEYS = [
-  "candidateUpdated", "preferencesUpdated", "requestCountry", "requestJobTypes", "requestWorkModel",
-  "savedFeedScope", "salaryCurrency",
-  // The resolved identity also carries the saved fallback; the explicit choices travel separately (explicit*) so a
-  // chip change still re-issues while a late saved row does not.
-  "countryCode", "jobType", "workModel",
-] as const;
-
 const CONTEXT_BOOTSTRAP_CAP_MS = Math.max(200, parseInt(process.env.JOBS_CONTEXT_CAP_MS || "6000", 10) || 6000);
 
 function JobsPageInner() {
@@ -550,8 +541,6 @@ function JobsPageInner() {
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
   const [detailStatus, setDetailStatus] = useState<"not-found" | "expired" | null>(null);
   const lastQueryKeyRef = useRef<string>("");
-  // Fields a late saved-input arrival changes on its own (see the one-request latch in the feed effect).
-  const issuedQueryFieldsRef = useRef<Record<string, unknown> | null>(null);
   // The query the reader can see, without the version markers that re-key the feed when preferences or the
   // candidate profile land late. It decides whether a re-attempt may take the rows off screen.
   const lastVisibleKeyRef = useRef<string>("");
@@ -1306,25 +1295,12 @@ function JobsPageInner() {
     if (queryKey === lastQueryKeyRef.current) {
       return;
     }
-    // One page-1 request per load. With the gate opening at the session, the saved inputs (preferences, resume
-    // profile, and the country/job-type/work-model they resolve to) can land while that request is in flight, and
-    // re-keying on them would fire a second request for the same load - the duplicate #2146 coalesced away. A late
-    // arrival is used by the next request (page 2, a filter change, a reload), not by a second one here.
-    const issued = issuedQueryFieldsRef.current;
-    if (issued) {
-      const strip = (v: Record<string, unknown>) => {
-        const copy = { ...v };
-        for (const k of SAVED_INPUT_QUERY_KEYS) delete copy[k];
-        return JSON.stringify(copy);
-      };
-      if (strip(queryFields as Record<string, unknown>) === strip(issued)) {
-        lastQueryKeyRef.current = queryKey;
-        return;
-      }
-      issuedQueryFieldsRef.current = null; // a real change of question: the next issue is a new load
-    }
+    // Owner decision, 13 Dec: a saved row that lands after the first request RE-ISSUES it. Suppressing that second
+    // request was tried for speed and reverted, because it leaves the reader's saved country and job type applied in
+    // the sidebar but not in the data, with nothing on screen saying so - a page that corrects itself is a flash, a
+    // page that silently ignores the saved filters is a lie. Two requests on a signed-in load is the accepted cost;
+    // the follow-up that removes the flash is to send the last known saved inputs on the first request.
     lastQueryKeyRef.current = queryKey;
-    issuedQueryFieldsRef.current = queryFields as unknown as Record<string, unknown>;
 
     // Row 69: Back from a card tap returns to the saved list and scroll offset instead of reloading page 1.
     const restored = readFeedSnapshot(queryKey);
