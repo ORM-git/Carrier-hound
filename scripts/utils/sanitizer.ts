@@ -829,6 +829,7 @@ const UNAMBIGUOUS_NON_US_CITIES: Record<string, string> = {
   cali: 'CO',
   chisinau: 'MD',
   tirana: 'AL',
+  amsterdam: 'NL',
   'vatican city': 'VA',
   'buenos aires': 'AR',
 };

@@ -75,6 +75,24 @@ describe("the ambiguity classes stay null", () => {
   });
 });
 
+describe("the deliberate trades in the curated city list", () => {
+  // A city in the curated list outranks a trailing code, because the code is ambiguous and the city is not. These
+  // two are the trades that decision makes, pinned so neither reads as a bug later:
+  it("Amsterdam, NH is the Netherlands, not New Hampshire", () => {
+    // The class: a globally unique city whose country uses a province abbreviation that collides with a US state
+    // code. NH is North Holland and New Hampshire. Changing this means removing amsterdam from
+    // UNAMBIGUOUS_NON_US_CITIES, and then every Netherlands row filed "City, NH" goes to the United States.
+    expect(detectCountryCode("Amsterdam, NH")).toBe("NL");
+    expect(detectCountryCode("Amsterdam, Netherlands")).toBe("NL");
+  });
+  it("Bogota, NJ reads as Colombia, and that is the accepted cost", () => {
+    // CO is Colombia's ISO code and Colorado's state code, and "Bogota, CO" is far more common than Bogota, New
+    // Jersey. Reversing the order to fix the borough would file every Bogota row under Colorado.
+    expect(detectCountryCode("Bogota, CO")).toBe("CO");
+    expect(detectCountryCode("Bogota, NJ")).toBe("CO");
+  });
+});
+
 describe("ranked evidence: an explicit country outranks a city mapping", () => {
   // The defect: "Melbourne, Victoria, Australia" returned null because Victoria is also a city in Canada and
   // Newcastle is also in the UK - a city mapping collided with the country the string states outright.
