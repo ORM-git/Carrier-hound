@@ -1387,7 +1387,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
       !/\((?:open|ongoing|active)\s+recruit/i.test(titleOnly)) ||
     combined.includes('talent') ||
     combined.includes('human resources') ||
-    combined.includes('hr ')
+    // "hr" as a word, not as an hourly rate: "Plastic Fabricator | $24-$27/hr DOE" and "Caregiver ($12-$15/hr)"
+    // were HR roles because "hr " matched inside the pay. A digit or a slash before it means a rate, not a function.
+    /(?<![/\d])hr\b/i.test(titleOnly)
   ) {
     return 'hr';
   }
