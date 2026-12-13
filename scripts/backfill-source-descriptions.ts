@@ -50,7 +50,7 @@ const LIST_MODE = new Set(['workable', 'breezy']);
  * fill it. Rippling's v2 list has no date field at all, which leaves every row sorting to the tail of a
  * `posted_at DESC NULLS LAST` feed. Fill-only: a row that already has a date is never touched.
  */
-const POSTED_AT_FILL = new Set(['rippling', 'bamboohr', 'careerplug']);
+const POSTED_AT_FILL = new Set(['rippling', 'bamboohr', 'careerplug', 'workable', 'breezy']);
 const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity', 'careerplug', 'rippling', 'successfactors']);
 const ALL_SOURCES = [...LIST_MODE, ...DETAIL_MODE];
 
@@ -284,8 +284,13 @@ async function main() {
         continue;
       }
       const missing = [...stored.values()].filter((r) => hasNoBodyAtAll(r.description)).length;
+      // A board can also be worth visiting only for dates: workable and breezy carry the date in the list payload,
+      // but rows stored before that field was read (11 Dec 2026) are still null and an unchanged row is never
+      // rewritten, so those boards have no bodyless rows left and would otherwise be skipped forever.
+      const undated = POSTED_AT_FILL.has(type) ? [...stored.values()].filter((r) => !r.posted_at).length : 0;
       stats.candidates += missing;
-      if (missing === 0) continue; // nothing to do on this board, so do not even fetch it
+      stats.posted_at_fillable += undated;
+      if (missing === 0 && undated === 0) continue; // nothing to do on this board, so do not even fetch it
 
       stats.boards++;
       // The adapter skips a posting it already has a real body for, and treats a stored row without one
@@ -341,7 +346,6 @@ async function main() {
           const next = new Date(incoming).getTime();
           if (Number.isFinite(had) && Number.isFinite(next) && had !== next) stats.posted_at_differs++;
         }
-        stats.posted_at_fillable += postedFills.length;
       }
 
       if (updates.length) {
@@ -370,6 +374,9 @@ async function main() {
     );
     if (stats.candidates > 0 && stats.written === 0) {
       emptyRuns.push(`${type} (${stats.candidates} rows needed a body, 0 written)`);
+    } else if (stats.posted_at_fillable > 0 && stats.posted_at_written === 0) {
+      // Same rule as the body: a pass that found rows needing a date and filled none is a failure, not a clean run.
+      emptyRuns.push(`${type} (${stats.posted_at_fillable} rows needed a posting date, 0 filled)`);
     }
     if (blocked) break;
   }
