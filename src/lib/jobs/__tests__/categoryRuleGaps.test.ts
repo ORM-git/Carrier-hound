@@ -107,9 +107,11 @@ describe("branches that already answered keep their answer", () => {
     ["Teacher", "education"],
     ["Chef de Partie", "hospitality"],
     ["Security Officer", "other"],
-    // CISO answering 'other' is the security-guard exclusion reaching a title that is not a guard - a separate
-    // defect from these seven rules, left exactly as it was so this PR changes only what it says it changes.
-    ["Chief Information Security Officer (CISO)", "other"],
+    // CISO used to answer 'other': the security-guard exclusion was reaching a title that is not a guard. The 13 Dec
+    // classifier fix inverted that rule - a security title is devops only when it carries a cyber or information-
+    // security signal - so an information-security executive now lands in the security family. Promoted from the
+    // "known defect, left alone" note it carried before.
+    ["Chief Information Security Officer (CISO)", "devops"],
     ["Registered Behavior Technician (RBT)", "healthcare"],
     ["Personal Trainer", "other"],
     ["Manager", "other"],

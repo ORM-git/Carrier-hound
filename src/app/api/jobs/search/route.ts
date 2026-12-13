@@ -59,7 +59,7 @@ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/sponsorshipFilter";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
-import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
+import { categoryFilterNotClause, categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
@@ -628,9 +628,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         if (categorySpec) {
           // One definition, shared with the catalog that counts this chip (categoryTitleFallback.categoryFilterSpec):
           // the stored category values it selects, then the whole-word title terms that also belong to it.
+          const notClause = categoryFilterNotClause(categorySpec);
           query = categorySpec.terms.length
             ? query.or(categoryFilterOrClause(categorySpec))
             : query.in("category", categorySpec.categories);
+          if (notClause) query = query.not("title", "imatch", notClause);
         } else if (c === "internships") {
           query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
         } else if (c === "remote") {

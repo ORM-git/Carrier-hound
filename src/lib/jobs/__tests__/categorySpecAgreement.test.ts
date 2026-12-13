@@ -71,11 +71,11 @@ describe("the substring false positives are gone", () => {
 describe("the count is the feed's own predicate", () => {
   const corpus = [
     { category: "healthcare", title: "Clinical Data Manager" },
-    { category: "data", title: "Health Data Analyst" },        // healthcare by title, data by value: both chips
+    { category: "data", title: "Clinical Data Analyst" },       // healthcare by title term, data by value: both chips
     { category: "engineering", title: "DevOps Engineer" },      // not operations
     { category: "engineering", title: "Ops Manager" },          // operations by title
     { category: "customer-support", title: "Support Specialist" },
-    { category: "engineering", title: "Support Engineer" },     // customer-support by title
+    { category: "engineering", title: "Customer Support Engineer" }, // customer-support by title
     { category: "legal", title: "Compliance Officer" },
     { category: "sales", title: "Account Executive" },
     { category: "other", title: "Warehouse Associate" },
@@ -93,9 +93,9 @@ describe("the count is the feed's own predicate", () => {
 
   it("a row that belongs to two chips is counted under both - this is the behaviour a future 'fix' will break", () => {
     const counts = countCategories(corpus, slugs, true);
-    expect(counts.healthcare).toBe(2); // the clinical row by value, the health data analyst by title
-    expect(counts.data).toBe(1);       // the health data analyst, by its stored value
-    const healthData = { category: "data", title: "Health Data Analyst" };
+    expect(counts.healthcare).toBe(2); // the clinical row by value, the clinical data analyst by title
+    expect(counts.data).toBe(1);       // the clinical data analyst, by its stored value
+    const healthData = { category: "data", title: "Clinical Data Analyst" };
     expect(matchesCategorySpec(healthData, categoryFilterSpec("healthcare", true)!)).toBe(true);
     expect(matchesCategorySpec(healthData, categoryFilterSpec("data", true)!)).toBe(true);
   });

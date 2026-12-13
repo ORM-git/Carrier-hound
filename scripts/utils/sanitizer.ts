@@ -1251,6 +1251,15 @@ export function normalizeDate(input: string | number | Date | null | undefined):
 /**
  * Classifies job role into category tags compatible with CareerMonke frontend pills.
  */
+// The role words that make an infrastructure qualifier count, and the cyber words that make "security" mean
+// information security rather than a guard post. Both are used by the devops rule above.
+const INFRA_ROLE_WORD_RE = /engineer|\beng\b|developer|development|architect|devops|\bsre\b|reliability|infrastructure|cloud|administrator|\bops\b|operations|analyst|scientist|technical staff|\blead\b/i;
+// A design occupation, and the engineering disciplines that outrank the word "design" in a title.
+const DESIGN_OCCUPATION_RE = /designer|design lead|design system|graphic design|visual design|interaction design|product design|illustrator|animator|art director|\bux\b|\bui\b/i;
+const ENGINEERING_DISCIPLINE_RE = /engineer|technician|\brtl\b|\basic\b|\bfpga\b|\bpcb\b|circuit|\bcivil\b|mechanical|electrical|plumbing|verification|physical design|semiconductor|silicon/i;
+
+const CYBER_SECURITY_RE = /cyber|infosec|information security|application security|appsec|network security|cloud security|siem|penetration|vulnerabilit|threat|security engineer|security architect|security analyst|security research|security operations cent|it-security|it security|security risk|security governance|\biam\b|identity|access management/i;
+
 export function detectCategory(title: string = '', tags: string[] = []): string {
   const combined = `${title} ${tags.join(' ')}`.toLowerCase();
   const titleOnly = (title || '').toLowerCase();
@@ -1273,8 +1282,13 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   // project manager is construction, not delivery.
   if (
     !/construction/i.test((title || '').toLowerCase()) &&
+    // 13 Dec: the British spellings were missing, so "Reference Design Technical Programme Manager" was a design
+    // row (its title says design) rather than a program role. The chip lists carry both spellings; the classifier
+    // carried one.
     (combined.includes('program manager') ||
+      combined.includes('programme manager') ||
       combined.includes('program management') ||
+      combined.includes('programme management') ||
       combined.includes('project manager') ||
       combined.includes('project management') ||
       /\btpm\b/i.test(combined) ||
@@ -1293,19 +1307,56 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     /\bsre\b/i.test(combined) ||
     combined.includes('infrastructure') ||
     combined.includes('cloud') ||
-    combined.includes('platform') ||
+    // 'platform' is a qualifier, not an occupation: "Product Manager, Platform" and "Senior Product Designer,
+    // Platform" are a product manager and a designer whose team is called platform, and the bare word used to claim
+    // both for devops. It counts here only when the title also names an infrastructure role.
+    (combined.includes('platform') && INFRA_ROLE_WORD_RE.test(titleOnly) &&
+      // a product lead whose team is called platform is a product role
+      !/product (manager|owner|management|lead|director|analyst)|head of product/i.test(titleOnly)) ||
     combined.includes('site reliability') ||
     /\bnetwork engineer\b/i.test(combined) ||
-    // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
-    (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test((title || '').toLowerCase()))
+    // 'security' alone is not infrastructure: "Armed Security Floater" and "Front Desk Security" are physical-security
+    // occupations, and enumerating guard phrasings could never keep up with how employers word them. The word counts
+    // here only when the title also carries a cyber or information-security signal.
+    (CYBER_SECURITY_RE.test(titleOnly) ||
+      // Uppercase SOC is a security operations centre, but it is also how a chip title writes System-on-Chip. The
+      // silicon words below are what tells them apart: "SOC Top Level Physical Design Engineer" is hardware.
+      (/\bSOC\b/.test(title || '') && !/silicon|\bASIC\b|\bRTL\b|physical design|verification|analog/i.test(title || ''))) &&
+    // A product manager for a security product is a product role: "Product Manager, SIEM" and "Staff Product
+    // Manager, Threat Detection" are product managers whose product happens to be security.
+    !/product manager|product management|product owner/i.test(titleOnly)
   ) {
     return 'devops';
   }
+  // A platform title that names a build role and no product or design word is engineering, not 'other'. This closes
+  // the collateral of the devops rule above: "Founding Platform Eng Lead" and "Power Platforms Development Lead" are
+  // engineering roles whose only infrastructure word is "platform". The product and design words are excluded
+  // deliberately - a platform product manager stays product, and the measurement for that is in the commit.
   if (
-    combined.includes('design') ||
-    /\b(ui|ux)\b/i.test(combined) ||
-    combined.includes('product design') ||
-    combined.includes('graphic design') ||
+    combined.includes('platform') &&
+    /engineer|\beng\b|developer|development|architect|technical|programmer|devops|infrastructure/i.test(titleOnly) &&
+    !/product manager|product management|product owner|product design|designer|\bdesign\b/i.test(titleOnly)
+  ) {
+    return 'engineering';
+  }
+
+  // A discipline designer is an engineering role: "Mechanical Designer", "Plumbing Designer", "PCB Layout Designer",
+  // "Civil Designer". They were design rows because of the word, and without this rule they fall through to 'other',
+  // which is the bucket nobody can filter.
+  if (
+    (DESIGN_OCCUPATION_RE.test(combined) || combined.includes('design')) &&
+    ENGINEERING_DISCIPLINE_RE.test(titleOnly)
+  ) {
+    return 'engineering';
+  }
+
+  if (
+    // 'design' alone is not an occupation: "Senior Electrical Engineer, RF & Wireless Hardware (Chip-Down Design)",
+    // "Civil Design Engineer" and "Reference Design Technical Programme Manager" were design rows because their
+    // titles contain the word. A design row needs a design occupation, and a title that names an engineering
+    // discipline is an engineering role whatever else it says.
+    ((DESIGN_OCCUPATION_RE.test(combined) || combined.includes('design')) &&
+      !ENGINEERING_DISCIPLINE_RE.test(titleOnly)) ||
     // Visual-storytelling roles are design (owner example: Hearst news
     // photographers were falling into the old engineering fallback).
     // Title-tech guard: 'Photographer Software Engineer' is engineering.
@@ -1321,6 +1372,10 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     // rule; the product owner stayed behind with no rule to claim it.
     combined.includes('product owner') ||
     combined.includes('product management') ||
+    // 13 Dec: the chip's term list has "product lead" and the classifier did not, so "Product Lead, Platform" was
+    // 'other' while the Product chip would have shown it. A phrase one list has and the other does not is how a row
+    // becomes unexplainable.
+    combined.includes('product lead') ||
     combined.includes('head of product')
   ) {
     return 'product';
@@ -1387,7 +1442,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
       !/\((?:open|ongoing|active)\s+recruit/i.test(titleOnly)) ||
     combined.includes('talent') ||
     combined.includes('human resources') ||
-    combined.includes('hr ')
+    // "hr" as a word, not as an hourly rate: "Plastic Fabricator | $24-$27/hr DOE" and "Caregiver ($12-$15/hr)"
+    // were HR roles because "hr " matched inside the pay. A digit or a slash before it means a rate, not a function.
+    /(?<![/\d])hr\b/i.test(titleOnly)
   ) {
     return 'hr';
   }
