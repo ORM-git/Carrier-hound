@@ -313,6 +313,150 @@ export const ONBOARDING_CATEGORIES: OnboardingCategory[] = [
       },
     ],
   },
+  // 13 Dec, owner: every category in the sheet must offer role titles, not only a category checkbox. These five were
+  // titleless, so the sheet could offer the whole category and nothing inside it. Every role below is a title the
+  // corpus actually carries, and the row count behind each one is recorded in
+  // src/lib/jobs/__tests__/rolePillCorpusEvidence.test.ts - a pill with no rows behind it fails that test, which is
+  // what stops this becoming a list of plausible-sounding job titles.
+  {
+    id: "retail",
+    name: "Retail",
+    subgroups: [
+      {
+        name: "Store & Sales Floor",
+        roles: [
+          "Team Member",
+          "Store Manager",
+          "Assistant Store Manager",
+          "Deli Clerk",
+          "Cashier",
+          "Merchandiser",
+          "Stocker",
+          "Shopper",
+          "Shift Leader",
+          "Shift Supervisor",
+          "Produce Clerk",
+          "Meat Cutter",
+          "Bakery Clerk",
+          "Crew Member",
+          "Retail Associate",
+        ],
+      },
+    ],
+  },
+  {
+    id: "hospitality",
+    name: "Hospitality",
+    subgroups: [
+      {
+        name: "Food, Beverage & Guest Services",
+        roles: [
+          "Cook",
+          "Line Cook",
+          "Prep Cook",
+          "Server",
+          "Waiter",
+          "Bartender",
+          "Barista",
+          "Host",
+          "Front Desk Associate",
+          "Housekeeping",
+          "Housekeeper",
+          "Concierge",
+          "Sous Chef",
+          "Chef de Partie",
+          "Restaurant Manager",
+          "Travel Consultant",
+          "Event Coordinator",
+          "Banquet",
+        ],
+      },
+    ],
+  },
+  {
+    id: "logistics",
+    name: "Logistics",
+    subgroups: [
+      {
+        name: "Transportation & Warehouse",
+        roles: [
+          "Driver",
+          "Truck Driver",
+          "Delivery Driver",
+          "Dispatcher",
+          "Freight Dispatcher",
+          "Warehouse Associate",
+          "Warehouse Worker",
+          "Warehouse Manager",
+          "Forklift Operator",
+          "Shipping",
+          "Logistics Coordinator",
+          "Owner-Operator",
+          "Courier",
+          "Inventory",
+          "Supply Chain",
+        ],
+      },
+    ],
+  },
+  {
+    id: "construction-trades",
+    name: "Construction & Skilled Trades",
+    subgroups: [
+      {
+        name: "Skilled Trades & Maintenance",
+        roles: [
+          "Maintenance Technician",
+          "Service Technician",
+          "Field Service Technician",
+          "Superintendent",
+          "Electrician",
+          "HVAC Technician",
+          "Estimator",
+          "Laborer",
+          "Welder",
+          "Heavy Equipment Operator",
+          "Construction Project Manager",
+          "Carpenter",
+          "Construction Manager",
+          "Maintenance Supervisor",
+          "Plumber",
+          "Painter",
+          "Custodian",
+          "Millwright",
+          "Roofer",
+          "Mason",
+        ],
+      },
+    ],
+  },
+  {
+    id: "education",
+    name: "Education",
+    subgroups: [
+      {
+        name: "Teaching & Instruction",
+        roles: [
+          "Teacher",
+          "Instructor",
+          "Tutor",
+          "Professor",
+          "Preschool",
+          "Substitute Teacher",
+          "Assistant Teacher",
+          "Special Education Teacher",
+          "Lead Teacher",
+          "Teaching Assistant",
+          "Coach",
+          "Curriculum",
+          "Lecturer",
+          "School Counselor",
+          "Principal",
+          "Paraprofessional",
+        ],
+      },
+    ],
+  },
 ];
 
 export const ALL_ROLES: string[] = ONBOARDING_CATEGORIES.flatMap((c) =>
@@ -342,4 +486,5 @@ export const JOB_TYPE_OPTIONS = [
   { id: "contract", label: "Contract" },
   { id: "part-time", label: "Part-time" },
   { id: "internship", label: "Internship" },
+
 ];

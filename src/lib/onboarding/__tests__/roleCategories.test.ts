@@ -8,9 +8,13 @@ describe("custom role categories (whole words, no engineering default)", () => {
   it("Growth / Performance Marketer is marketing", () => {
     expect(deriveCategoriesFromRoles(["Growth Marketer", "Performance Marketer"])).toEqual(["marketing"]);
   });
-  it("Retail Associate gets no category", () => {
-    expect(deriveCategoriesFromRoles(["Retail Associate"])).toEqual([]);
-    expect(categoryForCustomRole("Retail Associate")).toBeNull();
+  // 13 Dec: this used Retail Associate as its example of a custom role that maps to nothing. Retail gained role
+  // titles that day, so Retail Associate is taxonomy now and maps to retail - the assertion is rewritten rather than
+  // deleted, and a role that really is custom keeps proving the original point.
+  it("a custom role still gets no category, and a role that joined the taxonomy maps to its own", () => {
+    expect(deriveCategoriesFromRoles(["Chief Vibes Officer"])).toEqual([]);
+    expect(categoryForCustomRole("Chief Vibes Officer")).toBeNull();
+    expect(deriveCategoriesFromRoles(["Retail Associate"])).toEqual(["retail"]);
   });
   it("Email Marketing Manager is marketing, not ai", () => {
     expect(deriveCategoriesFromRoles(["Email Marketing Manager"])).toEqual(["marketing"]);
@@ -33,6 +37,6 @@ describe("custom role categories (whole words, no engineering default)", () => {
     expect(categoryForCustomRole("Paid Ads Manager")).toBe("marketing");
   });
   it("de-duplicates and keeps first-seen order", () => {
-    expect(deriveCategoriesFromRoles(["SEO Specialist", "Paid Ads Manager", "Retail Associate"])).toEqual(["marketing"]);
+    expect(deriveCategoriesFromRoles(["SEO Specialist", "Paid Ads Manager", "Chief Vibes Officer"])).toEqual(["marketing"]);
   });
 });

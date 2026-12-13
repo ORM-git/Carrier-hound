@@ -336,8 +336,10 @@ describe("POST /api/onboarding", () => {
     );
     expect(res.status).toBe(200);
     const json = await res.json();
-    expect(json.preferences.categories).toEqual(["marketing"]);
-    expect(mockDb.user_preferences.get("user-old-456").categories).toEqual(["marketing"]);
+    // 13 Dec: Retail Associate joined the taxonomy, so a third role now maps to a real category. The property this
+    // test exists to prove is unchanged - engineering and ai were stored and are still dropped as stale.
+    expect(json.preferences.categories).toEqual(["marketing", "retail"]);
+    expect(mockDb.user_preferences.get("user-old-456").categories).toEqual(["marketing", "retail"]);
   });
 
   it("applies an explicit remotePreference from the client", async () => {

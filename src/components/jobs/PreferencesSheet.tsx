@@ -23,7 +23,7 @@ import YearsRangeControl, { describeRange } from "./YearsRangeControl";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { parseWorkAuth, toggleWorkAuth, type WorkAuthId } from "@/lib/onboarding/workAuth";
 import { normalizeTextList, MAX_LIST_ITEMS, WORK_MODELS, savedFeedConstraintsEnforced, type DatePostedWindow, type WorkModel } from "@/lib/preferences/feedConstraints";
-import { TITLELESS_CATEGORY_VALUES, jobFunctionLabel } from "@/lib/jobs/jobFunctions";
+import { SHEET_TITLELESS_CATEGORY_VALUES, jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import {
   activeCount,
   companyConflicts,
@@ -598,7 +598,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
   // express them and the signed-in phone had no way to reach them - Other alone holds 75 feed rows. Each row writes
   // its category id straight into the draft's saved categories. No pseudo-role: a role literally called "Other"
   // would surface in onboarding and on every surface that reads the shared taxonomy.
-  const titlelessRows = TITLELESS_CATEGORY_VALUES.filter((id) => !roleQ || jobFunctionLabel(id).toLowerCase().includes(roleQ));
+  const titlelessRows = SHEET_TITLELESS_CATEGORY_VALUES.filter((id) => !roleQ || jobFunctionLabel(id).toLowerCase().includes(roleQ));
   const countryName = draft.countryCode ? getCountryName(draft.countryCode) || draft.countryCode : "";
   const committedCountry = (committed.countryCode || "").toUpperCase();
   const legacyLocations = committed.locations || [];
