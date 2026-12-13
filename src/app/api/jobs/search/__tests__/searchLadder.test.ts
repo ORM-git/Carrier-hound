@@ -4,7 +4,7 @@
 // The contract this file protects: the ladder is an ADDITION AFTER the page. The strict query, its ordering, its
 // cursor and its count are untouched; only a page that came up short is filled from the rungs, in the order
 // src/lib/jobs/relaxationLadder.ts declares, with every widened row saying which filter gave way.
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { decodeCursor, encodeCursor } from "@/lib/pagination/cursor";
 
@@ -126,7 +126,7 @@ describe("the category holds until everything softer has opened", () => {
   });
 });
 
-describe("the date window is the rung that opens first after salary", () => {
+describe("the date window is the first rung (salary is not one)", () => {
   it("a 4-day-old job appears on a 3-day page only through the date rung, and says so", async () => {
     // The case feedConstraintRoutes pins from the other side (owner, 13 Dec): with the ladder on, an out-of-window job
     // on a short page is correct behaviour - and it must arrive labelled as the date rung, not silently.
@@ -142,6 +142,63 @@ describe("the date window is the rung that opens first after salary", () => {
     expect(body.jobs[1].tierProvenance).toEqual({ tier: 1, relaxations: ["date"] });
     expect(body.relaxed).toEqual({ rungs: ["date"], labels: ["Date posted"] });
     expect(res.headers.get("x-cm-relaxed")).toBe("date");
+  });
+});
+
+describe("the occupation fields ride on the response, with jobs still first", () => {
+  // Replaces the source-shape grep in occupationClassifier.test.ts, which matched the response object's exact
+  // formatting and so reported the ladder's refactor as a regression. Same invariant, asserted on the route.
+  afterEach(() => { delete process.env.OCCUPATION_CLASSIFIER_ENABLED; });
+
+  it("flag ON: every row gains occupation, the page gains facets, and jobs stays the first key", async () => {
+    process.env.OCCUPATION_CLASSIFIER_ENABLED = "true";
+    const body = await (await getGuest("category=engineering&page=1&pageSize=10&sortBy=newest")).json();
+    expect(Object.keys(body)[0]).toBe("jobs");
+    expect(body.occupationFacets).toBeTruthy();
+    expect(body.jobs[0].occupation).toMatchObject({ code: expect.anything() });
+  });
+
+  it("flag OFF: no facets, no occupation on a row - the payload is what it always was", async () => {
+    const body = await (await getGuest("category=engineering&page=1&pageSize=10&sortBy=newest")).json();
+    expect(Object.keys(body)[0]).toBe("jobs");
+    expect(body.occupationFacets).toBeUndefined();
+    expect(body.jobs.every((j: any) => j.occupation === undefined)).toBe(true);
+  });
+});
+
+describe("the salary floor never relaxes itself (owner, 13 Dec)", () => {
+  // The privacy matrix's own row: a stated 123,456 USD a year. A floor above it must hide it on every rung, and the
+  // only way it appears is the reader asking for it.
+  const BELOW = mk("00000000-0000-4000-8000-000000000020", {
+    salary_min: 123456, salary_max: 150000, currency: "USD", salary_period: "yearly", title: "Data Engineer",
+  });
+  beforeEach(() => {
+    state.tables.jobs = [BELOW];
+    state.tables.jobs_public = [BELOW];
+  });
+
+  it("a floor keeps a stated-below-floor row out, and the page says the floor is what is left", async () => {
+    const body = await (await getGuest("salaryMin=500000&category=engineering&page=1&pageSize=10&sortBy=newest")).json();
+    expect(ids(body)).toEqual([]);
+    // Nothing else could have widened: the floor is the one filter still applied, so the client can offer the control.
+    expect(body.belowFloorAvailable).toBe(true);
+    expect(body.relaxed).toBeUndefined();
+  });
+
+  it("belowFloor=1 is the reader's own ask: the row appears, and the card says why", async () => {
+    const res = await getGuest("salaryMin=500000&belowFloor=1&category=engineering&page=1&pageSize=10&sortBy=newest");
+    const body = await res.json();
+    expect(ids(body)).toEqual([BELOW.id]);
+    expect(body.jobs[0].tierProvenance).toEqual({ tier: 0, relaxations: ["salary"] });
+    expect(body.relaxed).toEqual({ rungs: ["salary"], labels: ["Salary"] });
+    expect(res.headers.get("x-cm-relaxed")).toBe("salary");
+    // The control is what was just used; it is not offered again.
+    expect(body.belowFloorAvailable).toBeUndefined();
+  });
+
+  it("belowFloor=1 without a floor changes nothing: there is nothing to lift", async () => {
+    const body = await (await getGuest("belowFloor=1&category=engineering&page=1&pageSize=10&sortBy=newest")).json();
+    expect(body.jobs.every((j: any) => j.tierProvenance?.relaxations?.includes("salary") !== true)).toBe(true);
   });
 });
 

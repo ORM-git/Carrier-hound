@@ -175,6 +175,8 @@ export interface GetJobsOptions {
   countryCode?: string;
   experience?: string;
   salaryMin?: number | string | null;
+  /** The reader asked to see jobs below their salary floor. Only a reader's own control ever sets this. */
+  belowFloor?: boolean;
   /** Currency the salary minimum is expressed in (the user's Preferences target currency), so it is not read as USD. */
   salaryCurrency?: string | null;
   sourceType?: string | null;
@@ -230,6 +232,8 @@ export interface GetJobsResult {
   /** Set with error "forbidden": which existing surface the rejection belongs on. */
   forbiddenSurface?: ForbiddenSurface;
   appliedEligibility?: { countries: string[]; filteredOut: number } | null;
+  /** A floor is applied and this page came up short: the page offers "show jobs below my floor". */
+  belowFloorAvailable?: boolean;
   /** The server's own entitlement answer for this request (recommended feed). Used while the client's
    *  billing read is still unknown, so the page never has to gate the feed on it. */
   isPro?: boolean;
@@ -767,6 +771,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         appendPreferenceExclusionParams(recParams, prefExclusions);
         if (experience && experience !== "all" && experience.toLowerCase() !== "all experience") recParams.set("experience", experience);
         if (salaryMin) recParams.set("salaryMin", String(salaryMin));
+        if (salaryMin && options.belowFloor) recParams.set("belowFloor", "1");
         if (sourceType && sourceType !== "all") recParams.set("sourceType", sourceType);
         if (company && company.trim() && company.toLowerCase() !== "all") recParams.set("company", company.trim());
         if (search && search.trim()) recParams.set("search", search.trim());
@@ -871,6 +876,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               // The server's entitlement answer for this request, so the page never has to gate the feed on
               // the client's own billing read.
               ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
+              ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
             },
           };
         };
@@ -906,6 +912,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       appendPreferenceExclusionParams(params, prefExclusions);
       if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
       if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
+      if (salaryMin && options.belowFloor) params.set("belowFloor", "1");
       if (salaryMin) {
         params.set("salaryMin", String(salaryMin));
         if (salaryCurrency && String(salaryCurrency).trim()) {
@@ -998,6 +1005,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // Same rule on the search parse path: rows in hand are the answer, and the block is for zero rows.
           isDegraded: Boolean(json.degraded) && (json.jobs || []).length === 0,
           appliedEligibility: json.appliedEligibility || null,
+          ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
           ...(json.degraded ? { error: "degraded" } : {}),
         };
       } else if (res.ok) {
