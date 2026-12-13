@@ -42,6 +42,24 @@ export function parseSfDate(raw: string): string | null {
   return new Date(Date.UTC(year, mon, day)).toISOString();
 }
 
+/**
+ * SuccessFactors carries the internal grade in the title field: "P2 Associate Manager - Partnership - SMB Lending".
+ * 41 of the 43 grade-prefixed rows in the corpus are successfactors (13 Dec 2026), so the strip lives here rather
+ * than in shared title cleaning, where it would reach titles it was never measured against.
+ *
+ * The refusal that matters: "P6 EPPM Developer" is Primavera P6, a product name. Stripping the prefix leaves
+ * "EPPM Developer", a title that reads as our mistake instead of the employer's. An all-caps acronym after the
+ * prefix is therefore a reason not to strip. A bare grade with no title after it ("P2") is left alone for the same
+ * reason: there is nothing left to read.
+ */
+export function stripGradePrefix(title: string): string {
+  const m = /^P\d{1,2}\s+(\S.*)$/.exec(String(title || "").trim());
+  if (!m) return title;
+  const rest = m[1].trim();
+  if (!rest || /^[A-Z]{2,}\b/.test(rest)) return title;
+  return rest;
+}
+
 // Obvious source-side placeholder postings ("EWS Dummy Position-Testing"). Deliberately narrow: only title phrases that name a dummy/test position.
 export const SF_DUMMY_TITLE = /\bdummy\s+(?:position|job|requisition|req)\b|\btest(?:ing)?[\s-]+(?:position|job|requisition)\b|\b(?:position|job)[\s-]+testing\b/i;
 
@@ -139,7 +157,7 @@ export class SuccessFactorsAdapter implements SourceAdapter {
         source: 'successfactors',
         source_type: 'ats',
         source_job_id: `${slug}-${j.id}`,
-        title: cleanText(j.title),
+        title: cleanText(stripGradePrefix(j.title)),
         company: companyName,
         company_slug: slug,
         location,

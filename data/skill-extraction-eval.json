@@ -1,0 +1,667 @@
+{
+  "measured_at": "2026-12-13",
+  "method": "100 fresh active rows in two unsampled id ranges (53..5d, 5d..68), current extractor run on each, every produced skill read against the description. Labels are the current extractor's own output, not stored values: the stored column contains rows written before the current rules landed, which is what produced an earlier and wrong 1-in-4 rate.",
+  "totals": {
+    "rows_with_output": 45,
+    "skills": 114,
+    "clearly_wrong": 1,
+    "doubtful": 9
+  },
+  "rows": [
+    {
+      "id": "5cf67c56-7e94-4b84-9458-744ae8b340e5",
+      "title": "(Perm) Backend Developer",
+      "company": "DeftDev Tech",
+      "skills": [
+        "Python",
+        "Django",
+        "Software Architecture"
+      ],
+      "excerpt": "Working Hours: Monday to Friday, 08:30-17:30 Work Location: 100% on-site at 5th floor, Promphan 1 Building (close to MRT Phaholyothin and BTS Ha Yaek Lad Prao) Requirements: Proficiency in Python Django (to develop and d",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "550cd26e-e310-410a-9f20-65bd06a5ee55",
+      "title": "MFG Test Development Software Engineer",
+      "company": "Pure Storage",
+      "skills": [
+        "Python",
+        "Prototyping"
+      ],
+      "excerpt": "<div class=\"content-intro\"><p>Everpure (NYSE: P) has evolved from storage pioneer to data platform, closing fiscal 2026 with $3.7 billion in revenue, its first billion-dollar quarter, and accelerating growth into FY27. O",
+      "wrongSkills": [],
+      "doubtfulSkills": [
+        "Prototyping"
+      ]
+    },
+    {
+      "id": "5515ed41-bda0-415d-a039-8dfcb8d9df4c",
+      "title": "UI Developer",
+      "company": "Sparksoft",
+      "skills": [
+        "JavaScript",
+        "C#",
+        "SQL",
+        "CSS",
+        "React",
+        "Tailwind CSS",
+        "Azure",
+        "CI/CD",
+        "Git",
+        "GitHub",
+        "Performance Optimization"
+      ],
+      "excerpt": "<div class=\"content-intro\"><p><span style=\"font-size: 12pt;\">Join us at Sparksoft, where we're not just another tech company\u2014we're a catalyst for change. Our mission isn't just to offer IT solutions; it's to revolutioniz",
+      "wrongSkills": [],
+      "doubtfulSkills": [
+        "Performance Optimization"
+      ]
+    },
+    {
+      "id": "58ad4615-41a7-49ab-ae90-6abf90608b5c",
+      "title": "Director, Payroll, AP & Cap Software",
+      "company": "OpenLoop Health",
+      "skills": [
+        "Payroll",
+        "Accounting"
+      ],
+      "excerpt": "ABOUT OPENLOOP OpenLoop was co-founded by CEO, Dr. Jon Lensing, and COO, Christian Williams, with the vision to bring care anywhere. Our telehealth support solutions are thoughtfully designed to streamline and simplify g",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5470e1cb-0b2d-4432-abdd-8536d95d4872",
+      "title": "Solutions Engineer",
+      "company": "monday.com",
+      "skills": [
+        "GraphQL"
+      ],
+      "excerpt": "monday.com http://monday.com is the AI work platform powering the most ambitious teams. 250,000+ customers across departments use us to bring people, workflows, and AI agents together on one flexible platform where AI do",
+      "wrongSkills": [],
+      "doubtfulSkills": [
+        "GraphQL"
+      ]
+    },
+    {
+      "id": "58959b3e-de96-434d-8570-2a9af0f41985",
+      "title": "Technical Lead, Software Engineering",
+      "company": "IXL Learning",
+      "skills": [
+        "Java"
+      ],
+      "excerpt": "<p>IXL Learning, developer of personalized learning products used by millions of people globally, is seeking a Technical Lead to manage a team of talented engineers and provide hands-on technical and project leadership.&",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5646e861-de3f-4e00-af87-25625a7d0527",
+      "title": "Online Travel Support Agent",
+      "company": "Live the Dash Travel",
+      "skills": [
+        "CRM"
+      ],
+      "excerpt": "We are currently seeking a friendly and dependable Online Travel Support Agent to join our fully remote team. In this role, you\u2019ll assist clients with their travel questions, troubleshoot issues, and help manage reservat",
+      "wrongSkills": [],
+      "doubtfulSkills": [
+        "CRM"
+      ]
+    },
+    {
+      "id": "568cae8c-d150-47f2-853a-650fd75a9fbb",
+      "title": "Senior DevOps Engineer (F/H) \u2013 Cr\u00e9ation d\u2019agence Niort",
+      "company": "SFEIR",
+      "skills": [
+        "AWS",
+        "Google Cloud",
+        "Docker",
+        "Kubernetes",
+        "Terraform",
+        "CI/CD",
+        "Ansible",
+        "LLM"
+      ],
+      "excerpt": "\ud83d\ude80 Senior DevOps Engineer \u2013 Cr\u00e9ation d\u2019agence SFEIR Niort \u2601\ufe0f Pour toi, le DevOps, ce n\u2019est pas juste faire tourner des pipelines CI/CD ? Tu aimes autant automatiser, industrialiser et s\u00e9curiser que concevoir des platefor",
+      "wrongSkills": [],
+      "doubtfulSkills": [
+        "LLM"
+      ]
+    },
+    {
+      "id": "53571e90-efe2-4bec-9463-915038ee380d",
+      "title": "SEO Strategy Manager (with focus on AI)",
+      "company": "scandiweb",
+      "skills": [
+        "SEO"
+      ],
+      "excerpt": "We are looking for an SEO Strategy Manager who ships client outcomes through agents and automation, not through headcount and manual hours. You own KPI progress across traditional search and AI-driven search experiences.",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5668de54-3d1f-4806-9bcf-0d0c5d4bf915",
+      "title": "Finance Director",
+      "company": "CapsLock",
+      "skills": [
+        "Accounting",
+        "Budgeting"
+      ],
+      "excerpt": "CapsLock is a company that specializes in providing digital marketing services to businesses that are facing sales growth challenges. Our comprehensive services include sales consulting, data analytics, and recruitment s",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5b15dbb4-1523-4685-8ee1-65f4474ccc9f",
+      "title": "Area Collections Manager",
+      "company": "Turno",
+      "skills": [
+        "Excel",
+        "CRM"
+      ],
+      "excerpt": "Area Collection Manager About Company Turno (Brand of Blubble Pvt Ltd) is an Electric Vehicle company that helps operators of commercial vehicles to switch to EVs. Turno does this by providing a wide selection of vehicle",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "53ab22a3-45f1-4605-addf-f7b784b47f67",
+      "title": "AOUSC - SOC Manager",
+      "company": "cFocus Software Incorporated",
+      "skills": [
+        "Linux",
+        "Jira",
+        "Security"
+      ],
+      "excerpt": "cFocus Software seeks a SOC Manager to join our program supporting the Administrative Office of the United States Courts (AOUSC). This position is Hybrid with the onsite location being in Washington, DC. This position re",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5a8b6698-87ed-4739-ac9d-d69198ba6ed6",
+      "title": "Director, Strategic Finance",
+      "company": "Flex",
+      "skills": [
+        "SQL",
+        "Data Analysis",
+        "Financial Modeling",
+        "Accounting",
+        "Excel"
+      ],
+      "excerpt": "<div class=\"content-intro\"><p>Flex is a growth-stage, NYC headquartered FinTech company that is building the payment layer for life's financial obligations, giving households one place to see, split, and pay their bills ",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5afedac1-573b-4c19-8c0b-f8d380f43832",
+      "title": "HSE Technical Assistant",
+      "company": "EP Engineering Sdn bhd",
+      "skills": [
+        "Power BI",
+        "Budgeting"
+      ],
+      "excerpt": "Qualification Degree in Engineering or Science from recognized higher learning institute. Minimum 2 years' relevant experience in upstream oil and gas activities. Relevant Experience Familiar with HSE upstream oil and ga",
+      "wrongSkills": [],
+      "doubtfulSkills": [
+        "Power BI"
+      ]
+    },
+    {
+      "id": "5cc11604-bd82-4359-97cc-f62f1ccf8135",
+      "title": "Senior Manager, Demand Generation",
+      "company": "Assort Health",
+      "skills": [
+        "SEO",
+        "Email Marketing"
+      ],
+      "excerpt": "BUILDING HEALTHCARE THAT REMEMBERS Every time you call a doctor's office, the system forgets you the moment you hang up. You wait on hold, explain everything from scratch, get bounced between lines, and hope someone foll",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "57814d20-b7f1-40fc-bee5-362b65548865",
+      "title": "Finance & Business Operations",
+      "company": "Base Power Company",
+      "skills": [
+        "SQL"
+      ],
+      "excerpt": "ABOUT BASE Base is America\u2019s next-generation power company. We\u2019re rebuilding the foundation of modern civilization\u2013electricity\u2013by deploying a vast network of distributed batteries that is transforming today\u2019s fragile, ce",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5973759b-c3cb-4fda-9593-4a22ab78e7f7",
+      "title": "Acoustic Integration Engineer",
+      "company": "Hark",
+      "skills": [
+        "Python",
+        "Data Analysis"
+      ],
+      "excerpt": "<p><strong>About Hark</strong></p> <p>Hark is an artificial intelligence company building advanced, personalized intelligence. One that is proactive, multimodal, and capable of interacting with the world through speech, ",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5c46313f-64b5-49c7-a5d8-295198e0650a",
+      "title": "Payments Analyst",
+      "company": "Stripe",
+      "skills": [
+        "SQL",
+        "Accounting"
+      ],
+      "excerpt": "Who we are About Stripe Stripe is a financial infrastructure platform for businesses. Millions of companies from the world's largest enterprises to the most ambitious startups use Stripe to accept payments, grow their re",
+      "wrongSkills": [],
+      "doubtfulSkills": [
+        "Accounting"
+      ]
+    },
+    {
+      "id": "584f744f-b79c-467b-bbbd-4782242bf498",
+      "title": "Senior Manager \u2013 CRM, Field Experience Engineering Lead",
+      "company": "Bristol Myers Squibb",
+      "skills": [
+        "CRM"
+      ],
+      "excerpt": "",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5a16dd47-b9b9-49c2-bfea-278ceb67910e",
+      "title": "NW Deployment Planner I, GND - Network Deployment Planning - Scaling",
+      "company": "Amazon",
+      "skills": [
+        "AWS"
+      ],
+      "excerpt": "AWS Infrastructure Services owns the design, planning, delivery, and operation of all AWS global infrastructure. In other words, we\u2019re the people who keep the cloud running. We support all AWS data centers - 1+ years of ",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "53112ebd-734d-409f-84eb-06c599c8f857",
+      "title": "Local SEO Account Manager (Google Business Profile)",
+      "company": "Pavago",
+      "skills": [
+        "SEO"
+      ],
+      "excerpt": "",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "56e9c876-b014-4edd-a472-98a67396b032",
+      "title": "Graphic Designer",
+      "company": "BJAK",
+      "skills": [
+        "Photoshop",
+        "Illustrator"
+      ],
+      "excerpt": "ABOUT BJAK The original mission of BJAK is we believe people deserve smarter ways to plan, save and grow their money. This is the origin of our name. Started in 2019, we built the first mobile-first, insurance platform, ",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5893ab9c-d40b-484b-8d78-005d84b115ba",
+      "title": "Customer Onboarding Manager",
+      "company": "Adyen",
+      "skills": [
+        "Onboarding"
+      ],
+      "excerpt": "<p><strong>This is Adyen</strong></p> <p><span style=\"font-weight: 400;\">Adyen provides payments, data, and financial products in a single solution for customers like Meta, Uber, H&amp;M, and Microsoft - making us the fi",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5629e6f3-c04e-495d-9c86-0bd6ed4f2313",
+      "title": "Agent Partner Amarthalink - Denpasar, Bali",
+      "company": "Amartha",
+      "skills": [
+        "Excel"
+      ],
+      "excerpt": "Sebagai Agent Partner Anda bertanggung jawab untuk mencari, menarik, dan mengakuisisi pelanggan baru sesuai target yang diberikan. Selain itu, Anda akan membangun hubungan jangka panjang dengan pelanggan dan memastikan p",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "53ec5819-5ffd-42da-a378-04c8470eedd6",
+      "title": "Senior Staff Engineer, Design Verification",
+      "company": "Samsung Semiconductor",
+      "skills": [
+        "Python",
+        "C++"
+      ],
+      "excerpt": "<div class=\"content-intro\"><p><span style=\"font-size: 12pt;\"><strong>Please Note:</strong></span></p> <p>To provide the best candidate experience amidst our high application volumes, each candidate is limited to 10 appli",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "562fcf1f-9670-4581-b715-a68436bb4a81",
+      "title": "Partner, Tax",
+      "company": "Current",
+      "skills": [
+        "Accounting"
+      ],
+      "excerpt": "ABOUT THE COMPANY At Current, everything starts with people. We partner with leading accounting firms across the United States, bringing them together through a shared platform that supports their growth while preserving",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5695365d-64ad-4873-adf5-b3d044f73f13",
+      "title": "SAP Training - Paid Program",
+      "company": "Sapsol Technologies",
+      "skills": [
+        "SAP"
+      ],
+      "excerpt": "SAP training teaches you how to use, configure, implement, or develop SAP business software. SAP itself provides Learning Journeys , self-paced courses, hands-on practice, instructor-led training, and certification prepa",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5a1b695b-4906-4938-a0a9-3c04b9782366",
+      "title": "People Operations Advisor",
+      "company": "Magic Eden",
+      "skills": [
+        "HRIS"
+      ],
+      "excerpt": "OUR STORY Magic Eden became one of the fastest companies in history to reach unicorn status, just 9 months after launch. Built on a foundation of crypto-native expertise and in-house engineering, we moved fast and proved",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5a5fd779-4d63-4c8d-9630-1c82be4c1bfd",
+      "title": "Operational Technology Architect",
+      "company": "GradeMatch",
+      "skills": [
+        "Azure",
+        "Power BI",
+        "Security"
+      ],
+      "excerpt": "De uitdaging Onze klant produceert grootschalige staalconstructies voor de energietransitie en bouwt aan een Smart Factory-omgeving waarin productie, data en security naadloos samenkomen. Jij ontwerpt de OT-architectuur ",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "655d43f4-b098-4798-ba37-f23573dcd92c",
+      "title": "Account Executive",
+      "company": "Kosmos",
+      "skills": [
+        "CRM"
+      ],
+      "excerpt": "Growing manufacturing firm in the San Jose area has a need for an Account Executive. This position can be done remotely and you can live anywhere in the US, but does require travel nationally. Minimum of 2 years relevant",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5d0db3fc-ff08-40ad-96d2-6c39d0bd6c8e",
+      "title": "Senior/Staff Platform Engineer",
+      "company": "Addi",
+      "skills": [
+        "Java",
+        "LLM"
+      ],
+      "excerpt": "ABOUT ADDI We are a leading financial platform, building the future of payments, shopping, and banking\u2014a world where consumers and merchants can transact effortlessly and grow together. Today, we serve over 3.6 million c",
+      "wrongSkills": [],
+      "doubtfulSkills": [
+        "LLM"
+      ]
+    },
+    {
+      "id": "5d83711f-5194-46c5-8541-3adf42220491",
+      "title": "DevOps Engineer | Mid-Senior | Saily",
+      "company": "Nord Security",
+      "skills": [
+        "PostgreSQL",
+        "MySQL",
+        "Redis",
+        "AWS",
+        "GCP",
+        "Azure",
+        "Docker",
+        "Kubernetes",
+        "Terraform",
+        "CI/CD",
+        "Linux",
+        "Ansible",
+        "Helm",
+        "Kafka",
+        "OpenAI",
+        "GitLab"
+      ],
+      "excerpt": "AT SAILY, WE'RE REMOVING THE HASSLE OF STAYING CONNECTED WHILE TRAVELLING \u2014 NO ROAMING FEES, NO PLASTIC SIM CARDS, JUST FAST, SECURE MOBILE DATA IN 200+ DESTINATIONS. SAILY HAS MILLIONS OF PAYING CUSTOMERS, WITH HUNDREDS",
+      "wrongSkills": [
+        "OpenAI"
+      ],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "65a01d10-a0db-4e1d-be59-31cb6b1de345",
+      "title": "Senior Procurement Manager (m/w/d)",
+      "company": "Cylib",
+      "skills": [
+        "Power BI",
+        "SAP"
+      ],
+      "excerpt": "In dieser Rolle \u00fcbernimmst du die Verantwortung f\u00fcr Procurement Excellence und schl\u00e4gst die Br\u00fccke zwischen Einkauf und Finance. Du berichtest direkt an unseren Head of Procurement und gestaltest gemeinsam mit ihm unsere",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "659cf2b3-a56f-468a-a960-118618d33a91",
+      "title": "Senior Product Designer",
+      "company": "Sotheby's",
+      "skills": [
+        "Responsive Design",
+        "UI Design",
+        "Figma"
+      ],
+      "excerpt": "<div class=\"content-intro\"><p><strong>ABOUT SOTHEBY'S</strong></p> <p>Established in 1744, Sotheby\u2019s promotes access and ownership of exceptional art and luxury objects through auctions, private sales and retail. Our dee",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "65a21d61-76ab-48a6-bd54-f4abd8019c76",
+      "title": "Executive Principal Cyber Security Consultant",
+      "company": "NCC Group",
+      "skills": [
+        "Security"
+      ],
+      "excerpt": "We are hiring 5 brand new positions in our Consulting & Implementation team at Fox-IT! Due to client requirements, we require that all candidates hold professional working level of Dutch speaking and writing. The Princip",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "646ce8e7-ed62-4495-9205-ad84504e4398",
+      "title": "Revenue Accounting Manager",
+      "company": "Palantir",
+      "skills": [
+        "Accounting"
+      ],
+      "excerpt": "A World-Changing Company Palantir builds the world\u2019s leading software for data-driven decisions and operations. By bringing the right data to the people who need it, our platforms empower our partners to develop lifesavi",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5e3bf39c-cce1-469a-8e9f-425c5571eb5d",
+      "title": "Construction Manager",
+      "company": "Northwest Playground",
+      "skills": [
+        "Budgeting"
+      ],
+      "excerpt": "About Northwest Playground Equipment, Inc. Northwest Playground Equipment is a fast-paced, collaborative, and customer-centric small business that provides turn-key solutions for designing, procuring, and constructing ou",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "6405eb3a-3674-4cdf-9eed-1039cce161cb",
+      "title": "Sales Development Representative",
+      "company": "Birdie",
+      "skills": [
+        "HubSpot",
+        "CRM"
+      ],
+      "excerpt": "\ud83d\udc26 About Birdie At Birdie, we\u2019re reimagining care for older adults. We\u2019re building the technology that powers the future of home healthcare, empowering care teams with tools to deliver better, more dignified care, and en",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "5ed1bd00-7ad2-4ff0-89ba-732a5de5316b",
+      "title": "Backend Engineer (Java) - KYC Tech",
+      "company": "Binance",
+      "skills": [
+        "Java",
+        "SQL",
+        "System Design",
+        "MySQL"
+      ],
+      "excerpt": "<div class=\"content-intro\"><p>Binance is a leading global blockchain ecosystem behind the world\u2019s largest cryptocurrency exchange by trading volume and registered users. We are trusted by 300+ million people in 100+ coun",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "62c29dfa-10b4-4355-bae2-83579aeddeea",
+      "title": "AI Security Engineer",
+      "company": "DigiCert",
+      "skills": [
+        "Security",
+        "AWS",
+        "GCP",
+        "Azure",
+        "Kubernetes",
+        "LLM"
+      ],
+      "excerpt": "<div class=\"content-intro\"><p style=\"line-height: 1.4;\"><span style=\"color: rgb(0, 0, 0); font-family: arial, helvetica, sans-serif; font-size: 12pt;\"><strong>Who we are</strong></span></p> <p style=\"line-height: 1.4;\"><",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "61799b30-460b-4739-8e8c-fa253cf5b887",
+      "title": "Software Engineer (All Levels)",
+      "company": "Fieldguide",
+      "skills": [
+        "TypeScript",
+        "Python",
+        "React",
+        "GraphQL",
+        "Node.js"
+      ],
+      "excerpt": "ABOUT FIELDGUIDE Fieldguide is redefining trust in global commerce by modernizing how cybersecurity, privacy, and financial audits are done. We build software that empowers the practitioners who enable trust between busi",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "64090719-de53-4179-94a2-f4c979dab566",
+      "title": "Associate Asset Manager",
+      "company": "Apex Clean Energy",
+      "skills": [
+        "Accounting"
+      ],
+      "excerpt": "Apex Clean Energy was founded with a singular focus: to accelerate the shift to clean energy. Through origination, construction, and operation of utility-scale wind, solar, and storage facilities, distributed energy reso",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "61091a34-ffd2-4097-90cf-811c6962e751",
+      "title": "AWS GTM & Partnerships Manager",
+      "company": "Automat-it",
+      "skills": [
+        "AWS"
+      ],
+      "excerpt": "Automat-it is an all-in AWS Premier Partner and Managed Services Provider specializing in the startup ecosystem. With over 1000 customers and 600+ AWS certifications, Automat-it brings hands-on expertise in AI, DevOps, a",
+      "wrongSkills": [],
+      "doubtfulSkills": [
+        "AWS"
+      ]
+    },
+    {
+      "id": "67fcc31d-c013-4284-b7e1-cb41c81bffb7",
+      "title": "Business Development Manager (Online bidding) 3-5 years",
+      "company": "Innofied",
+      "skills": [
+        "Business Development"
+      ],
+      "excerpt": "Job Description: Innofied is looking for Business Development Managers with strong experience in various marketplaces. This is a techno-commercial role and the desired candidate should have the ability to communicate wit",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    },
+    {
+      "id": "675aa896-ad9c-45d9-b2b6-d494d6fe6cdf",
+      "title": "iOS-Savvy CNO Developer",
+      "company": "GRVTY",
+      "skills": [
+        "Security"
+      ],
+      "excerpt": "<p><strong>What You'll be Owning</strong></p> <p>GRVTY is seeking an iOS-Savvy CNO Developer with a TS/SCI + Poly clearance (applicable to this customer) to join one of our top projects in Fort Meade, MD.</p> <p><strong>",
+      "wrongSkills": [],
+      "doubtfulSkills": []
+    }
+  ],
+  "second_sample": {
+    "measured_at": "2026-12-13",
+    "source": "job_descriptions. 455,376 active rows carry description text there; only 20,137 carry it in jobs.description, so any coverage number read off jobs.description is 22 times too small. The backfill and any future measurement read job_descriptions.",
+    "method": "150 fresh active rows from an id range this set had not used (uuid 70..74), each with 300 or more characters of text, current extractor run in memory after the section-classifier fix d849faf76. Output counts are post-fix; the wrong skills below were identified in the same read and are unchanged by that fix. 53 of 150 rows produce output, 126 skills, six clearly wrong (95.2 percent precise). Five of the 53 producing rows carry only wrong skills, which is the row-level rate and the one that matters: a wrong skill excludes a job from a reader's filter, so a row with only wrong skills is a hidden job, not a noisy tag.",
+    "totals": {
+      "rows": 150,
+      "rows_with_output": 53,
+      "skills": 126,
+      "clearly_wrong": 6,
+      "rows_only_wrong": 5
+    },
+    "rows": [
+      {
+        "id": "70032859-40f6-4970-b244-c9e9ac86525a",
+        "title": "Special Education Teacher, 5th Grade",
+        "company": "Southwest Leadership Academy",
+        "skills": [
+          "Data Analysis"
+        ],
+        "wrongSkills": [
+          "Data Analysis"
+        ]
+      },
+      {
+        "id": "70092e34-5964-4dfd-b316-ad4eb28377f0",
+        "title": "Engineer",
+        "company": "Wood Rodgers",
+        "skills": [
+          "Employee Relations"
+        ],
+        "wrongSkills": [
+          "Employee Relations"
+        ]
+      },
+      {
+        "id": "7011a6ad-3b50-4471-894f-cfc7e3bca1ff",
+        "title": "Senior Product Designer, Missions and Data",
+        "company": "ICEYE",
+        "skills": [
+          "Product Management"
+        ],
+        "wrongSkills": [
+          "Product Management"
+        ]
+      },
+      {
+        "id": "70127eae-5551-4094-8531-fdb0a03b4093",
+        "title": "Advisory Solutions Architect, MSP (New Product Intro)",
+        "company": "Rubrik Job Board",
+        "skills": [
+          "Content Strategy",
+          "Product Management"
+        ],
+        "wrongSkills": [
+          "Content Strategy",
+          "Product Management"
+        ]
+      },
+      {
+        "id": "7012a147-de7a-40e6-86ec-a4b08cd62faa",
+        "title": "Export Logistics Lead / Finished Goods Logistics Lead (Global Distribution)",
+        "company": "Ajax",
+        "skills": [
+          "Git"
+        ],
+        "wrongSkills": [
+          "Git"
+        ]
+      }
+    ]
+  }
+}

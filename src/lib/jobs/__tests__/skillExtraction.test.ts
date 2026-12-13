@@ -99,8 +99,21 @@ describe("skill extraction: real listings and boundaries", () => {
     expect(extractJobSkills({ title: null, description: null })).toEqual({
       skills: [],
       fromTitle: false,
+      titleAbbrevRejected: 0,
+      neighbourRejected: 0,
+      bodyIgnoredNoSignal: 0,
+      genericRejected: 0,
+      boilerplateDropped: 0,
+      fundingDropped: 0,
+      companyPraiseDropped: 0,
       contextRejected: 0,
       descriptionChars: 0,
+      sources: [],
+      hedgeDropped: 0,
+      eligibilityDropped: 0,
+      excludedSectionChars: 0,
+      negated: 0,
+      selfNamed: 0,
     });
     expect(extractJobSkills({ title: "Analyst", description: "Python" }).descriptionChars).toBe(6);
   });
