@@ -143960,5 +143960,12 @@
     "type": "keka",
     "target": "zypp",
     "enabled": true
+  },
+  {
+    "id": "htmllist-ixana-ai",
+    "name": "Ixana",
+    "type": "htmllist",
+    "target": "ixana.ai/company/careers",
+    "enabled": true
   }
 ]
