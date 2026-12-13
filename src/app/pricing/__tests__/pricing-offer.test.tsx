@@ -38,6 +38,7 @@ describe("pricing offer + mobile per-day design", () => {
     mockOpenSubscription.mockReset();
     mockAuth.session = { user: { id: "fixture-user" } }; // no access_token: guest offer flow
     localStorage.clear();
+    sessionStorage.clear();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });
     window.matchMedia = vi.fn().mockImplementation(() => reducedMotion) as any;
     (Element.prototype as any).scrollIntoView = vi.fn();
@@ -111,6 +112,28 @@ describe("pricing offer + mobile per-day design", () => {
     expect(document.body.style.overflow).toBe("");
   });
 
+  it("the choice auto-opens at most once per session", async () => {
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    act(() => root?.unmount());
+    container.remove();
+    document.body.style.overflow = "";
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(createElement(PricingPage));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(document.body.style.overflow).toBe("");
+  });
+
   it("the offer sheets centre on the pricing column, not the viewport, and keep the slide-up", async () => {
     // jsdom has no layout, so stand in the real desktop geometry: a 1440 viewport with the
     // column laid out inside the shell's rail offset (left 244, width 1024 => centre 756).
@@ -140,6 +163,50 @@ describe("pricing offer + mobile per-day design", () => {
     expect(css).toContain("translate: var(--cm-sheet-shift, 0px) 0;");
     expect(css).toContain("transform: translateY(105%);");
     expect(css).toContain(".cm-sheet.show { transform: translateY(0); }");
+  });
+
+  // Issue #1515: the entry choice covers the Buy button and cannot be left except by
+  // choosing one of its two buttons. Three exits, three tests, because they fail independently.
+  const openChoice = async () => {
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+  };
+
+  it("the entry choice can be dismissed with its close control", async () => {
+    await openChoice();
+    const close = container.querySelector<HTMLButtonElement>("#cmChoiceClose");
+    expect(close).not.toBeNull();
+    await act(async () => {
+      close!.click();
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(document.body.style.overflow).toBe("");
+  });
+
+  it("the entry choice can be dismissed with Escape", async () => {
+    await openChoice();
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(document.body.style.overflow).toBe("");
+  });
+
+  it("the entry choice can be dismissed by clicking the scrim, but not by clicking inside it", async () => {
+    await openChoice();
+    // A click inside the sheet must not close it.
+    await act(async () => {
+      container.querySelector("#cmChoiceTitle")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+
+    await act(async () => {
+      container.querySelector<HTMLElement>("#cmScrim")!.click();
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(document.body.style.overflow).toBe("");
   });
 
   it("mobile tabs show per-day price and total derived from plan config", () => {
@@ -311,6 +378,7 @@ describe("signed-in offer (server API)", () => {
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "false";
     mockAuth.session = { user: { id: "fixture-user" }, access_token: "tok-1" };
     localStorage.clear();
+    sessionStorage.clear();
     mockFetch.mockReset();
     vi.stubGlobal("fetch", mockFetch);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });

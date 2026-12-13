@@ -83,6 +83,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   delete process.env.CONTINUATION_POOL_ENABLED;
+  // This file pins the continuation POOL. The ladder is off here so the two mechanisms cannot fill the same page.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   state.jobQueries = 0;
   state.failJobsQueryNo = 0;
   const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
