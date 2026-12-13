@@ -4,7 +4,7 @@ import {render,screen,cleanup} from '@testing-library/react';
 import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest';
 const h=vi.hoisted(()=>({extract:vi.fn(),parse:vi.fn(),save:vi.fn()}));
 vi.mock('next/navigation',()=>{const router={push:vi.fn(),replace:vi.fn()};return {useRouter:()=>router};});
-vi.mock('next/link',()=>({default:({href,children,prefetch,...p}:any)=><a href={href} {...p}>{children}</a>}));
+vi.mock('next/link',()=>({default:({href,children,prefetch:_prefetch,...p}:any)=><a href={href} {...p}>{children}</a>}));
 vi.mock('@/lib/ai/groq',()=>({getGroqApiKey:()=>null,extractResumeFactsWithGroq:vi.fn()}));
 vi.mock('@/lib/resume/parser',async()=>({...await vi.importActual<any>('@/lib/resume/parser'),extractTextFromFile:h.extract,parseResumeText:h.parse}));
 vi.mock('@/lib/resume/storage',()=>({getCandidateProfile:async()=>null,deleteCandidateProfile:vi.fn(),saveCandidateProfileLocally:vi.fn(),saveCandidateProfileToSupabase:h.save}));
