@@ -29,10 +29,23 @@ describe("the clause and the JS twin come from the same definition", () => {
     // The clause is built from the same term list the twin reads, so a term can never be in one and not the other.
     for (const term of spec.terms) {
       expect(clause).toContain(`title.imatch.\\y${term}\\y`);
-      expect(matchesCategorySpec({ category: "unrelated", title: `Senior ${term} Lead` }, spec), `${slug}/${term}`).toBe(true);
+      // A chip can carry a term it also refuses. "driver" reaches logistics through a bridged key, and the 13 Dec
+      // exclusion list refuses it so that a CDL driver role is not read as a logistics coordinator job: the OR keeps
+      // the term and the top-level NOT removes the rows. The twin must agree with the NOT, not with the term.
+      const refused = spec.exclude.some((e) => wholeWord(`Senior ${term} Lead`, e));
+      expect(matchesCategorySpec({ category: "unrelated", title: `Senior ${term} Lead` }, spec), `${slug}/${term}`).toBe(!refused);
       // Whole words only: a term cannot match as the middle of a longer word.
       expect(matchesCategorySpec({ category: "unrelated", title: `Pre${term.replace(/\s+/g, "")}ish` }, spec), `${slug}/${term}`).toBe(false);
     }
+  });
+
+  it("a term its own chip refuses stays in the clause, is refused by the twin, and loses to a stored value", () => {
+    const logistics = categoryFilterSpec("logistics", true)!;
+    expect(logistics.terms).toContain("driver");
+    expect(categoryFilterOrClause(logistics)).toContain("title.imatch.\\ydriver\\y");
+    expect(matchesCategorySpec({ category: "unrelated", title: "Truck Driver" }, logistics)).toBe(false);
+    // The stored value still wins: the exclusion is a title-match rule, not a category rule.
+    expect(matchesCategorySpec({ category: "logistics", title: "Truck Driver" }, logistics)).toBe(true);
   });
 
   it("a row belongs to its stored category without any title match", () => {

@@ -127,7 +127,7 @@ export function applyCategoryFallback(query: any, slug: string, enabled: boolean
  * existed, false after. Two implementations that agree today are the defect; this is the single spec both sides are
  * meant to read, and the catalog side of that is the follow-up patch named on countCategories below.
  */
-export type CategoryFilterSpec = { categories: string[]; terms: string[] };
+export type CategoryFilterSpec = { categories: string[]; terms: string[]; exclude: string[] };
 
 /** Values the data uses for a chip whose taxonomy entry does not list them (there is no "engineering" canonical). */
 const EXTRA_CATEGORY_VALUES: Record<string, string[]> = {
@@ -173,6 +173,39 @@ const BRIDGED_SLUG_TERMS: Record<string, string[]> = {
   ],
 };
 
+/**
+ * Title terms that disqualify a row a chip's terms just matched: the occupation on the card is a different one. A
+ * phrase list can only say "this title is mine", never "that title is not", and the 13 Dec term review left logistics
+ * matching other occupations' titles through "warehouse", "freight" and "inventory":
+ * Warehouse Installer, Sales Manager Freight Forwarding, Sr. Inventory Accountant.
+ *
+ * Applied inside the title branch of the feed query's OR, as `and(title.imatch.<term>, title.not.imatch.<refusal>)`,
+ * so it can only refuse a row a term just matched: a stored-category row keeps its place, which is what the JS twin
+ * does too. A top-level `.not()` was the first shape and it was wrong - it ANDs to the whole OR, so it also removed
+ * rows whose stored value is the chip's own, and the count then disagreed with the page.
+ *
+ * What this list moved is measured in the commit that added it, not here: a count in a comment cannot be dated or
+ * re-run, and one that disagrees with its own commit is worse than no count at all.
+ */
+const CATEGORY_TITLE_EXCLUDE_TERMS: Record<string, string[]> = {
+  // "operator" and "technician" are deliberately absent: a forklift operator and a warehouse technician are logistics
+  // jobs, and a top-level NOT on those words refuses them. Refusing a real role to make the chip look purer is the
+  // trade this exercise exists to avoid, and a sample of what remains cannot see it - the sample measures what is
+  // left, not what was refused.
+  //
+  // "controller" and "cdl" are absent for the same reason, measured the same way: an inventory controller is a
+  // stock-control role and "Dockworker Part-Time No CDL" is a warehouse job that the word "cdl" refused through its
+  // own negation. Nine more words that removed 0 or 1 rows came out too - a list carrying words that never fire is a
+  // list the next person cannot reason about.
+  logistics: [
+    // A different occupation that carries the supply-chain word in its title. Every word here passed the per-word
+    // gate - the rows it removes were read, and at least eleven of twelve were a different occupation.
+    "engineer", "engineering", "developer", "architect", "software", "scientist",
+    "sales", "account executive", "account manager", "business development",
+    "accountant", "accounting", "auditor", "driver",
+  ],
+};
+
 /** Slugs whose filter is not a category at all: they have their own branch in every chain. */
 const NON_CATEGORY_SLUGS = new Set(["internships", "remote", "fresher", "other"]);
 
@@ -183,7 +216,7 @@ const NON_CATEGORY_SLUGS = new Set(["internships", "remote", "fresher", "other"]
 export function categoryFilterSpec(rawSlug: string, enabled: boolean = CATEGORY_TITLE_FALLBACK_ENABLED): CategoryFilterSpec | null {
   const slug = (rawSlug || "").trim().toLowerCase();
   if (!slug || slug === "all" || NON_CATEGORY_SLUGS.has(slug)) return null;
-  if (PILL_CATEGORY_VALUES[slug]) return { categories: [...PILL_CATEGORY_VALUES[slug]], terms: [] };
+  if (PILL_CATEGORY_VALUES[slug]) return { categories: [...PILL_CATEGORY_VALUES[slug]], terms: [], exclude: [] };
   const canonical = resolveCategorySlug(slug) ?? slug;
   const values = new Set<string>([slug, canonical]);
   for (const v of expandCategoryFilter([canonical])) values.add(v);
@@ -211,15 +244,42 @@ export function categoryFilterSpec(rawSlug: string, enabled: boolean = CATEGORY_
   if (bridged.length) {
     for (const term of bridged) if (!terms.includes(term)) terms.push(term);
   }
-  return { categories, terms };
+  // The exclusions are keyed the same way the terms are, so a chip and the value it expands into cannot disagree
+  // about what it refuses.
+  const exclude: string[] = [];
+  for (const key of [slug, canonical, ...categories]) {
+    for (const term of CATEGORY_TITLE_EXCLUDE_TERMS[key] ?? []) {
+      if (!exclude.includes(term)) exclude.push(term);
+    }
+  }
+  return { categories, terms, exclude };
 }
 
 /** The PostgREST `or()` clause for a spec: category values, then whole-word title terms. Never an `ilike`. */
 export function categoryFilterOrClause(spec: CategoryFilterSpec): string {
+  const refuse = categoryFilterNotClause(spec);
   return [
     ...spec.categories.map((v) => `category.eq.${v}`),
-    ...spec.terms.map((t) => `title.imatch.\\y${t}\\y`),
+    // The refusal sits INSIDE the title branch, not as a NOT on the whole query. Outside it, `.not("title", "imatch")`
+    // ANDs to everything the OR returned, so a row stored as logistics whose title reads "Truck Driver" disappeared
+    // from the page while the JS twin kept it - a count that disagrees with the page. Inside the branch, the refusal
+    // only touches rows that matched a title term, which is the asymmetry the design intends and the twin already has.
+    ...spec.terms.map((t) =>
+      refuse
+        ? `and(title.imatch.\\y${t}\\y,title.not.imatch.${refuse})`
+        : `title.imatch.\\y${t}\\y`,
+    ),
   ].join(",");
+}
+
+/**
+ * The PostgREST pattern for a spec's exclusions, or null when it has none. categoryFilterOrClause nests it inside each
+ * title branch so it can only refuse a row a term just matched: applied as a top-level NOT it would also remove rows
+ * whose stored category is the chip's own, which the JS twin keeps.
+ */
+export function categoryFilterNotClause(spec: CategoryFilterSpec): string | null {
+  if (!spec.exclude?.length) return null;
+  return `\\y(${spec.exclude.join("|")})\\y`;
 }
 
 const termRegexCache = new Map<string, RegExp>();
@@ -235,10 +295,11 @@ function termRegex(term: string): RegExp {
 /** The JS twin of the clause above: does this row belong to the category the spec describes? */
 export function matchesCategorySpec(row: { category?: string | null; title?: string | null }, spec: CategoryFilterSpec): boolean {
   const category = (row.category || "").trim().toLowerCase();
+  const title = row.title || "";
   if (spec.categories.includes(category)) return true;
   if (spec.terms.length === 0) return false;
-  const title = row.title || "";
-  return spec.terms.some((t) => termRegex(t).test(title));
+  if (!spec.terms.some((t) => termRegex(t).test(title))) return false;
+  return !spec.exclude.some((t) => termRegex(t).test(title));
 }
 
 /**
@@ -288,8 +349,9 @@ export function countCategories(
 
   for (const row of rows) {
     const hits = new Set<number>();
+    const byValue = new Set<number>();
     const category = (row.category || "").trim().toLowerCase();
-    for (const index of byCategory.get(category) ?? []) hits.add(index);
+    for (const index of byCategory.get(category) ?? []) { hits.add(index); byValue.add(index); }
     const title = (row.title || "").toLowerCase();
     if (title) {
       for (const word of title.split(/[^a-z0-9+#&]+/)) {
@@ -299,6 +361,13 @@ export function countCategories(
           if (title.includes(entry.phrase)) hits.add(entry.index);
         }
       }
+    }
+    // An exclusion only ever refuses a title match: a row whose stored value is the chip's own is the chip's row,
+    // whatever its title says, exactly as the feed's NOT filter sits outside the category.eq branch.
+    for (const index of Array.from(hits)) {
+      if (byValue.has(index)) continue;
+      const exclude = specs[index].spec!.exclude;
+      if (exclude.length && exclude.some((t) => termRegex(t).test(row.title || ""))) hits.delete(index);
     }
     for (const index of hits) counts[specs[index].slug] += 1;
   }
