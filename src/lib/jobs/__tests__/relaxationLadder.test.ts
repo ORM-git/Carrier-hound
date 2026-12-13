@@ -75,3 +75,19 @@ describe("the switch ships on", () => {
     }
   });
 });
+
+describe("a relaxed tier never admits a row outside the reader's category", () => {
+  it("drops the engineering row from a design search instead of scoring it", async () => {
+    const { rankContinuation } = await import("../recommendations");
+    const now = Date.parse("2026-12-13T00:00:00Z");
+    const answers: any = { roles: ["Product Designer"], categories: ["design"], experienceLevel: "mid", locations: ["India"], country: "India", countryCode: "IN" };
+    const rows = [
+      { id: "d", title: "Product Designer", category: "design", location: "Bengaluru, India", job_type: "full-time", posted_at: new Date(now - 3600e3).toISOString() },
+      { id: "e", title: "Engineering Productivity Engineer", category: "engineering", location: "Bengaluru, India", job_type: "full-time", posted_at: new Date(now - 3600e3).toISOString() },
+    ];
+    const without = rankContinuation(rows as any, answers, now);
+    expect(without.map((j: any) => j.id).sort()).toEqual(["d", "e"]); // the mechanism: both survive today
+    const withKeep = rankContinuation(rows as any, answers, now, { keepCategories: ["design"] });
+    expect(withKeep.map((j: any) => j.id)).toEqual(["d"]);
+  });
+});

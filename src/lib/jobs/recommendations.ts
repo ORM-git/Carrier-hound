@@ -1067,7 +1067,7 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
    * It is scored, not exempted: an exempted row would carry a matchScore that means nothing and the card would
    * describe a match that was never computed.
    */
-  options?: { roleExceptions?: string[] }
+  options?: { roleExceptions?: string[]; keepCategories?: readonly string[] }
 ): (T & { _matchScore?: number; matchScore?: number })[] {
   if (!Array.isArray(jobs) || jobs.length === 0) {
     return [];
@@ -1187,7 +1187,7 @@ export function rankContinuation<T extends JobScoringCandidate = JobScoringCandi
   now: number = Date.now(),
   /** Same saved-role exceptions rankJobsByRecommendation takes; forwarded so a relaxed tier does not zero a row a
    * saved role admitted past the Level filter. */
-  options?: { roleExceptions?: string[] }
+  options?: { roleExceptions?: string[]; keepCategories?: readonly string[] }
 ): (T & { _matchScore?: number; matchScore?: number })[] {
   if (!answers || jobs.length === 0) return jobs.length ? [...jobs] : [];
   const relaxed: OnboardingAnswers = {
@@ -1200,7 +1200,14 @@ export function rankContinuation<T extends JobScoringCandidate = JobScoringCandi
       : answers.resumeProfile,
   };
   const ranked = rankJobsByRecommendation(jobs, relaxed, now, options);
-  return hasOnboardingAnswers(relaxed)
+  const kept = hasOnboardingAnswers(relaxed)
     ? ranked.filter((job) => (job.matchScore ?? job._matchScore ?? 0) > 0)
     : ranked;
+  // Owner, 13 Dec, on a Design & UX search returning engineering jobs at 79 percent: a row outside the category the
+  // reader picked is not admitted at all - not scored, not shown, not blanked. Scoring against `roles: []` and
+  // `categories: []` is what let those rows through: the number was a percentage of a question the reader never asked.
+  const keep = options?.keepCategories;
+  if (!keep || keep.length === 0) return kept;
+  const allowed = new Set(keep.map((c) => String(c).toLowerCase().trim()));
+  return kept.filter((job: any) => allowed.has(String(job?.category ?? "").toLowerCase().trim()));
 }
