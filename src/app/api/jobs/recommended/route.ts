@@ -871,6 +871,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const to = from + pageSize - 1;
 
     let paginatedJobs: any[] = [];
+    // Set when a degraded fallback fetched the requested window itself (`range(from, to + 1)`), so the page
+    // assembly below takes that window as-is instead of slicing `from..to + 1` out of it a second time.
+    let poolWindowServed = false;
     let totalCount = 0;
 
     // Row 73 shared ranked-list cache (#978 contract), behind SHARED_RANKING_CACHE_ENABLED (default off). Also needs
@@ -988,7 +991,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       let query = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) query = query.eq("is_active", true);
       if (withCategory && cheapCategoryValues.length > 0) query = query.in("category", cheapCategoryValues);
-      return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize);
+      // The window the reader asked for, plus one probe row. This used to be `.limit(pageSize)` from the start of
+      // the table, and the page assembly then sliced `from..to + 1` out of those rows: every degraded request past
+      // the first page sliced an empty range and answered 200 with no jobs and `hasNextPage: false` while the
+      // corpus sat behind it (issue #2148, measured live 13 Dec).
+      return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
     };
     let fallbackWindowDays: number | null = null;
     const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
@@ -1109,6 +1116,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         if (cheap.length > 0 && cheapOutcome.kind === "ok") {
           poolOutcome = cheapOutcome;
           degradedReason = "pool-timeout-fallback";
+          poolWindowServed = true;
           log.warn("Served the cheap recent read after the pool budget expired", { reason: degradedReason, rows: cheap.length });
         } else {
           // The cheap read found nothing, so this is a real failure: a non-2xx answer, so the page shows a retry
@@ -1528,7 +1536,15 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       paginatedJobs = ordered.slice(from, to + 1);
     } else {
       // A cursor page is tail rows only: from/to describe a page number this request does not have.
-      paginatedJobs = tailPageByCursor ? [] : dbPaging ? dbPageRows : cachedIds ? cappedJobs : displayOrdered(cappedJobs).slice(from, to + 1);
+      paginatedJobs = tailPageByCursor
+        ? []
+        : dbPaging
+          ? dbPageRows
+          : cachedIds
+            ? cappedJobs
+            : poolWindowServed
+              ? displayOrdered(cappedJobs).slice(0, pageSize)
+              : displayOrdered(cappedJobs).slice(from, to + 1);
       if (tailActive) {
         // Owner, 11 Dec review: tail rows already came from a query that selected their columns. Hydrating them
         // stripped them to the narrow detail set ("Untitled Position" over "Verified Employer"), and the refill could
@@ -1799,13 +1815,19 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // is not - rather than from a flag being set. One extra empty request on a full last page is the price; an
       // absent field is not. Independent of the cursor above: the cursor is which rows the next tail request returns,
       // this is whether the client is told a tail exists, and a page can honestly have one without the other.
-      hasNextPage: dbPaging
-        ? dbHasNext
-        : tailActive
-          ? tailHasNext || (to + 1 < cappedJobs.length)
-          : cachedIds
-            ? page * pageSize < cachedIds.length
-            : ladderTailHasNext || formattedJobs.length >= pageSize,
+      // A page with no rows cannot claim another page exists. Whatever a branch thinks it has behind it, an empty page
+      // that says `hasNextPage: true` invites the client to keep asking - measured live 13 Dec on the deployed build:
+      // `page=500` answered 200, zero rows, `hasNextPage: true`, not degraded. A client that trusts the flag keeps
+      // paging and an anonymous caller can do it forever, so the empty page decides this one on its own.
+      hasNextPage: formattedJobs.length === 0
+        ? false
+        : dbPaging
+          ? dbHasNext
+          : tailActive
+            ? tailHasNext || (to + 1 < cappedJobs.length)
+            : cachedIds
+              ? page * pageSize < cachedIds.length
+              : ladderTailHasNext || formattedJobs.length >= pageSize,
       // Which filters gave way to fill this page. Absent when every row is a strict match, so a filtered feed that
       // needed no widening answers exactly as it did before.
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
