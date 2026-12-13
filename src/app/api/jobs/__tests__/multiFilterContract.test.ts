@@ -4,6 +4,7 @@
 // Expected sets come from plain predicates written here, not from the shared helper under test.
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
+import { TRUSTED_CITIES } from "@/lib/geo/cities";
 import { matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { __setFeedNoCountForTests, feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 afterEach(() => __setFeedNoCountForTests(null));
@@ -777,26 +778,47 @@ describe("CITY_FILTER_PAIR: the suffixed form and the bare name return the same 
 });
 
 
-// Delhi NCR is the one metro in the registry whose aliases are separate cities. Selecting "Gurugram" used to expand to
-// every alias of the metro, so a reader who picked Gurugram was shown Noida rows: the chip said one place and the list
-// showed another. The registry now carries the spellings of each city inside the metro, and only a value naming the
-// metro itself expands to all of it.
-describe("METRO_CITY_SCOPE: a city inside Delhi NCR answers for itself, the metro answers for all of it", () => {
-  const metroRows = [
-    ["Gurugram, Haryana, India", "gurugram"],
-    ["Gurgaon, Haryana, India", "gurgaon"],
-    ["Noida, Uttar Pradesh, India", "noida"],
-    ["New Delhi, Delhi, India", "delhi"],
-  ].map(([location, key], i) => ({
-    ...job(i + 80, { title: `Metro Engineer ${key}`, job_type: "full-time", remote: false, location, remote_scope: "onsite" }),
-    country_code: "IN",
-    country: "India",
-  }));
+// Delhi NCR is the one metro in the registry whose aliases are separate cities, so it carries a subCities table: each
+// city answers for its own spellings and only the region name expands to all of it. Selecting "Gurugram" used to
+// expand to every alias of the metro and return Noida rows - the chip said one place and the list showed another.
+//
+// The region itself is the NCR Planning Board's constituent list (ncrpb.nic.in/ncrconstituent.html, as on April 2018),
+// because a filter called Delhi NCR that carries part of the region lies by omission in the same way.
+describe("METRO_CITY_SCOPE: a city inside Delhi NCR answers for itself, the region answers for all of it", () => {
+  const ncr = TRUSTED_CITIES.find((c) => c.id === "delhi-ncr")!;
+  const subCities = ncr.subCities || {};
+  const titleCase = (s: string) => s.split(" ").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
 
-  const keyOf = (id: string) => metroRows.find((r) => r.id === id)?.location.split(",")[0] ?? "";
+  // One row per spelling of every city in the region, so a city added to the registry is covered here without anyone
+  // remembering to add a case for it.
+  const metroRows: Array<{ key: string; row: any }> = [];
+  Object.entries(subCities).forEach(([name, spellings], cityIndex) => {
+    spellings.forEach((spelling, spellingIndex) => {
+      metroRows.push({
+        key: name,
+        row: {
+          ...job(cityIndex * 10 + spellingIndex + 80, {
+            title: `${titleCase(name)} Engineer`,
+            job_type: "full-time",
+            remote: false,
+            location: `${titleCase(spelling)}, India`,
+            remote_scope: "onsite",
+          }),
+          country_code: "IN",
+          country: "India",
+        },
+      });
+    });
+  });
+
+  const keyOf = (id: string) => metroRows.find((r) => r.row.id === id)?.key ?? "";
 
   beforeEach(() => {
-    state.tables = { ...state.tables, jobs: metroRows.map((j) => ({ ...j })), jobs_public: metroRows.map((j) => ({ ...j })) };
+    state.tables = {
+      ...state.tables,
+      jobs: metroRows.map((r) => ({ ...r.row })),
+      jobs_public: metroRows.map((r) => ({ ...r.row })),
+    };
   });
 
   const citiesFor = async (location: string) => {
@@ -805,25 +827,33 @@ describe("METRO_CITY_SCOPE: a city inside Delhi NCR answers for itself, the metr
     return [...new Set((body.jobs || []).map((j: any) => keyOf(j.id)))].sort();
   };
 
+  it("every city in the region returns its own rows and no neighbour's", async () => {
+    const names = Object.keys(subCities);
+    expect(names.length, "the registry must carry the region's cities").toBeGreaterThan(20);
+    for (const name of names) {
+      const returned = await citiesFor(name);
+      expect(returned, `${name} must return its own rows`).toContain(name);
+      expect(returned.filter((other) => other !== name), `${name} must not return a neighbour's rows`).toEqual([]);
+    }
+  });
+
+  it("both spellings of a city land on the same rows", async () => {
+    for (const [name, spellings] of Object.entries(subCities)) {
+      if (spellings.length < 2) continue;
+      const first = await citiesFor(spellings[0]);
+      for (const spelling of spellings.slice(1)) {
+        expect(await citiesFor(spelling), `${name}: ${spelling} must equal ${spellings[0]}`).toEqual(first);
+      }
+    }
+  });
+
   it("Gurugram returns Gurugram and its old spelling, and no Noida row", async () => {
     const cities = await citiesFor("Gurugram, Haryana");
-    expect(cities).toContain("Gurugram");
-    expect(cities).toContain("Gurgaon");
-    expect(cities).not.toContain("Noida");
+    expect(cities).toContain("gurugram");
+    expect(cities).not.toContain("noida");
   });
 
-  it("Gurgaon (the old spelling) returns the same set as Gurugram", async () => {
-    expect(await citiesFor("Gurgaon")).toEqual(await citiesFor("Gurugram"));
-  });
-
-  it("Noida returns Noida and no Gurugram row", async () => {
-    const cities = await citiesFor("Noida, Uttar Pradesh");
-    expect(cities).toContain("Noida");
-    expect(cities).not.toContain("Gurugram");
-  });
-
-  it("Delhi NCR still returns the whole metro", async () => {
-    const cities = await citiesFor("Delhi NCR");
-    expect(cities).toEqual(["Gurgaon", "Gurugram", "New Delhi", "Noida"]);
+  it("the region name still returns the whole region", async () => {
+    expect(await citiesFor("Delhi NCR")).toEqual(Object.keys(subCities).sort());
   });
 });

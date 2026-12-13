@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LOCATION_OPTIONS } from "@/data/onboardingCategories";
+import { TRUSTED_CITIES } from "@/lib/geo/cities";
 import { locationOrClause, normaliseLocationInput, resolveLocationFilter } from "@/lib/jobs/locationFilter";
 import { applySearchFilters, type SearchFilterCtx } from "@/lib/jobs/searchFilters";
 
@@ -190,5 +191,30 @@ describe("resolveLocationFilter: a city inside a multi-city metro", () => {
     expect(patterns("Bengaluru, Karnataka")).toEqual(
       expect.arrayContaining(["bangalore", "bengaluru", "whitefield"]),
     );
+  });
+});
+
+describe("resolveLocationFilter: every city in a multi-city metro answers for itself", () => {
+  // Data-driven off the registry: a city added to the metro's subCities table is covered without a new case here, which
+  // is the property that stops a future addition from quietly expanding to the whole region.
+  const ncr = TRUSTED_CITIES.find((c) => c.id === "delhi-ncr")!;
+
+  it("expands each city only to its own spellings", () => {
+    for (const spellings of Object.values(ncr.subCities || {})) {
+      for (const spelling of spellings) {
+        const patterns = resolveLocationFilter(spelling).patterns;
+        expect(patterns.length, `${spelling} must resolve to something`).toBeGreaterThan(0);
+        for (const pattern of patterns) {
+          expect(spellings, `${spelling} must not expand to ${pattern}`).toContain(pattern);
+        }
+      }
+    }
+  });
+
+  it("expands the region name to every city in the region", () => {
+    const patterns = resolveLocationFilter("Delhi NCR").patterns;
+    for (const spellings of Object.values(ncr.subCities || {})) {
+      for (const spelling of spellings) expect(patterns).toContain(spelling);
+    }
   });
 });
