@@ -26,6 +26,10 @@ const WORLD_MAP = JSON.parse(
 const h = vi.hoisted(() => ({
   extraCity: null as any,
   failWebGL: false,
+  agg503: 0,
+  aggDelay: 0,
+  mapDelay: 0,
+  jobsDelay: 0,
   renderers: [] as any[],
   renders: 0,
   disposed: 0,
@@ -110,6 +114,10 @@ function stub2dContext() {
 beforeEach(() => {
   h.extraCity = null;
   h.failWebGL = false;
+  h.agg503 = 0;
+  h.aggDelay = 0;
+  h.mapDelay = 0;
+  h.jobsDelay = 0;
   h.disposed = 0;
   h.added = [];
   h.removed = [];
@@ -124,9 +132,23 @@ beforeEach(() => {
     h.removed.push({ target: this, type, fn });
     return origRemove.call(this, type, fn, opts);
   };
+  const winAdd = window.addEventListener;
+  const winRemove = window.removeEventListener;
+  const own = (fn: any, bucket: any[]) => ({
+    configurable: true,
+    writable: true,
+    value: function (this: any, type: string, cb: any, opts?: any) {
+      bucket.push({ target: window, type, fn: cb });
+      return fn.call(window, type, cb, opts);
+    },
+  });
+  Object.defineProperty(window, "addEventListener", own(winAdd, h.added));
+  Object.defineProperty(window, "removeEventListener", own(winRemove, h.removed));
   (globalThis as any).__restoreListeners = () => {
     proto.addEventListener = origAdd;
     proto.removeEventListener = origRemove;
+    Object.defineProperty(window, "addEventListener", { configurable: true, writable: true, value: winAdd });
+    Object.defineProperty(window, "removeEventListener", { configurable: true, writable: true, value: winRemove });
   };
   h.renderers.length = 0;
   h.renders = 0;
@@ -137,9 +159,16 @@ beforeEach(() => {
       const u = String(url);
       h.fetched.push(u);
       if (u.startsWith("/api/radar/jobs")) {
+        if (h.jobsDelay) await new Promise((r) => setTimeout(r, h.jobsDelay));
         return { ok: true, json: async () => ({ jobs: h.drawerJobs, hasNextPage: false, page: 1 }) } as any;
       }
       if (u.startsWith("/api/radar")) {
+        if (h.aggDelay) await new Promise((r) => setTimeout(r, h.aggDelay));
+        // The cold-aggregate answer: the server is building it for the first time.
+        if (h.agg503 > 0) {
+          h.agg503 -= 1;
+          return { ok: false, status: 503, json: async () => ({ error: "warming" }) } as any;
+        }
         return {
           ok: true,
           json: async () => ({
@@ -151,6 +180,7 @@ beforeEach(() => {
         } as any;
       }
       if (u.includes("cm-world-map.json")) {
+        if (h.mapDelay) await new Promise((r) => setTimeout(r, h.mapDelay));
         return { ok: true, json: async () => WORLD_MAP } as any;
       }
       return { ok: false, status: 404, json: async () => ({}) } as any;
@@ -270,6 +300,9 @@ describe("the ported globe builds and draws real cities", () => {
 
     const owed = globeListeners();
     expect(owed.length).toBeGreaterThan(0);
+    // The harness has to see window listeners, not just document and element ones: in jsdom window's
+    // addEventListener is an own property, so a prototype patch alone would miss every one of them.
+    expect(owed.filter((l) => l.target === window).map((l) => l.type).sort()).toEqual(["hashchange", "keydown"]);
 
     unmount();
 
@@ -284,6 +317,57 @@ describe("the ported globe builds and draws real cities", () => {
       (a) => !h.removed.some((r) => r.target === a.target && r.type === a.type && r.fn === a.fn)
     );
     expect(left.map((l) => `${l.type}:${(l.target as any)?.id || (l.target as any)?.className || "?"}`)).toEqual([]);
+  }, 30000);
+
+  it("asks again while the aggregate is still warming instead of calling the device broken", async () => {
+    h.agg503 = 1; // the first request after a deploy: the server is building the aggregate
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { container } = render(<CmGlobe />);
+    await waitFor(() => expect(h.renderers.length).toBeGreaterThan(0), { timeout: 12000 });
+    expect(h.fetched.filter((u) => u.startsWith("/api/radar") && !u.includes("/jobs")).length).toBeGreaterThan(1);
+    expect(container.querySelector(".cm-globe-fallback")).toBeNull();
+    expect(container.textContent).not.toContain("Radar data unavailable");
+  }, 30000);
+
+  it("does not render the drawer into detached nodes when the route changes mid-fetch", async () => {
+    h.jobsDelay = 300;
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { container, unmount } = render(<CmGlobe />);
+    await waitFor(() => expect(container.querySelectorAll(".pin").length).toBe(CITIES.length), { timeout: 4000 });
+    container.querySelectorAll<HTMLButtonElement>(".pin")[0].click();
+    await waitFor(() => expect(h.fetched.some((u) => u.includes("/api/radar/jobs"))).toBe(true), { timeout: 4000 });
+    // Hold the drawer's own nodes: after unmount they are detached, so the only way to see a late write
+    // is to keep the reference the component had.
+    const showing = container.querySelector("#shShowing") as HTMLElement;
+    const list = container.querySelector("#jobs") as HTMLElement;
+    const showingAtUnmount = showing.textContent;
+    const rowsAtUnmount = list.children.length;
+    unmount();
+    await new Promise((r) => setTimeout(r, 600));
+    // The jobs arrived after the component was gone. Without the guard the drawer rewrites the list and
+    // the "Showing N of M" line on nodes that no longer belong to any page.
+    expect(showing.textContent).toBe(showingAtUnmount);
+    expect(list.children.length).toBe(rowsAtUnmount);
+  }, 30000);
+
+  it("builds nothing when the route changes while the aggregate is in flight", async () => {
+    h.aggDelay = 300;
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { unmount } = render(<CmGlobe />);
+    unmount();
+    await new Promise((r) => setTimeout(r, 600));
+    expect(h.renderers.length).toBe(0);
+    expect(h.renders).toBe(0);
+  }, 30000);
+
+  it("builds nothing when the route changes while the map is in flight", async () => {
+    h.mapDelay = 300;
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { unmount } = render(<CmGlobe />);
+    unmount();
+    await new Promise((r) => setTimeout(r, 600));
+    expect(h.renderers.length).toBe(0);
+    expect(h.renders).toBe(0);
   }, 30000);
 
   it("builds nothing when the route changes before the data arrives", async () => {
