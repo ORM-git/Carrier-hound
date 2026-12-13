@@ -1072,6 +1072,20 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
 
   // Fallback when a user has no answers: return all jobs, optionally boosted by resume
   if (!hasOnboardingAnswers(answers)) {
+    // A saved role the Level filter excludes is admitted by the pool as an exception. Without answers there is
+    // nothing to score against, so this path used to return the rows UNSCORED - and an unscored row then reached the
+    // display clamp, where the old 50-point floor manufactured a number for it. Owner, 13 Dec: a saved job must
+    // never show 0%, and where a path genuinely cannot score a row the honest display is no number at all.
+    // Scoring against the exception roles is what makes the number real: the row matches on its role, and the level
+    // it does not match is simply not part of the answers it is scored against.
+    const exceptionRoles = (options?.roleExceptions || []).map((r) => String(r || "").trim()).filter(Boolean);
+    if (exceptionRoles.length > 0) {
+      const exceptionAnswers: OnboardingAnswers = { roles: exceptionRoles } as OnboardingAnswers;
+      const scored = jobs.map((job) => scoreJobRecommendation(job, exceptionAnswers, now));
+      return scored
+        .map((s) => ({ ...(s.job as T), _matchScore: s.score, matchScore: s.score }))
+        .sort((a, b) => ((b as any)._matchScore ?? 0) - ((a as any)._matchScore ?? 0));
+    }
     const hasResume = hasResumeSignals(answers?.resumeProfile);
     if (!hasResume) {
       return [...jobs].sort((a, b) => {

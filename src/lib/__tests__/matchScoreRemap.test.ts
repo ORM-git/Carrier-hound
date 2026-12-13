@@ -21,12 +21,14 @@ describe("score remap (owner 9 Dec: 0 -> 50, 78 -> 95, 100 -> 99, floor 50)", ()
   it("keeps raw order for different raw scores 0.5 apart in the low range", () => {
     expect(remapMatchScore(20.5)).toBeGreaterThan(remapMatchScore(20));
   });
-  it("clampMatchScore is idempotent on a remapped score and floors at 50", () => {
+  it("clampMatchScore is idempotent on a remapped score and has no floor", () => {
     for (const raw of [0, 12, 30, 55, 78, 90, 100]) {
       const once = clampMatchScore(remapMatchScore(raw));
       expect(clampMatchScore(once)).toBe(once);
     }
-    expect(clampMatchScore(3)).toBe(50);
+    // Owner, 13 Dec: the floor is gone. It never prevented a zero - it manufactured a number over one, which is why
+    // an unscored row read 50%. A row nobody scored must show no number, which is the caller's job, not a floor's.
+    expect(clampMatchScore(3)).toBe(3);
   });
   it("a server score is only clamped (no second remap); the browser fit fallback is remapped", () => {
     expect(displayMatchScore({ matchScore: remapMatchScore(30) }, null)).toBe(Math.round(remapMatchScore(30)));
