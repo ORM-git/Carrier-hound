@@ -118,9 +118,17 @@ export interface AdvancedCapabilities {
    * owner gate + service key + PREFERENCE_EXCLUSIONS_ENABLED=true. Same for Free and Pro.
    */
   /**
-   * Title-based exclusions (IC/manager via the title rule, staffing agencies via the curated company list) are
-   * applied: owner gate + service key. Measured live on 12 Dec - roleTrack=manager returns only manager-titled
-   * rows, roleTrack=ic returns none - so this one is true when its gate is.
+   * Title-based exclusions (typed title exclusions, staffing agencies via the curated company list) are applied:
+   * owner gate + service key.
+   *
+   * IC/manager is NOT covered here. `roleTrack` reaches the query only through the preference-exclusions path, which
+   * needs PREFERENCE_EXCLUSIONS_ENABLED=true (see `workAuthExclusions` below and recommended/route.ts). Measured on
+   * production 13 Dec 2026 with `roleTrack=manager` and `roleTrack=ic` on the same feed: identical 25 rows in the same
+   * order, SDR/IC titles under both, and GET /api/jobs/capabilities reporting `workAuthExclusions: false`. The earlier
+   * note here said "measured live on 12 Dec - roleTrack=manager returns only manager-titled rows, roleTrack=ic returns
+   * none"; that was not production as it stands today, and "ic returns none" was never a pass - a role filter that
+   * returns nothing for the IC value is a filter with a wrong predicate, not a working one. Re-measure with the flag on
+   * before quoting either half of it.
    */
   titleExclusions: boolean;
   /**
