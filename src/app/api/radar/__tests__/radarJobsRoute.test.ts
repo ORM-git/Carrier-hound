@@ -114,6 +114,17 @@ describe("the per-IP limiter on this route", () => {
     // a different caller is unaffected
     expect((await one("198.51.100.4")).status).not.toBe(429);
   }, 60000);
+
+  // A store outage must not become an error page. The shared store reports it as allowed:false with
+  // source "unavailable" - not as a throw - so the route has to read that as "nothing was counted".
+  it("serves the page when the store reports itself unavailable", async () => {
+    g[KEY] = async () => ({ allowed: false, retryAfter: 30, source: "unavailable" });
+    const res = await GET(new Request("http://localhost/api/radar/jobs?city=Tel%20Aviv&pageSize=12", {
+      headers: { "cf-connecting-ip": "203.0.113.9" },
+    }));
+    expect(res.status).not.toBe(429);
+    expect(res.status).toBe(200);
+  });
 });
 
 beforeEach(() => {

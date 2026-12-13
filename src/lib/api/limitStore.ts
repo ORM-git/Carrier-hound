@@ -15,6 +15,12 @@ import { checkSharedRateLimit } from "./sharedRateLimit";
 export interface LimitVerdict {
   allowed: boolean;
   retryAfter: number;
+  /**
+   * Where the verdict came from. The shared store reports an outage as a verdict rather than an exception:
+   * it catches the failure, records it, and answers `allowed: false` with `source: "unavailable"`. Nothing
+   * was counted in that case, so a caller must not read it as "over the limit".
+   */
+  source?: "shared" | "memory" | "unavailable";
 }
 
 export type LimitFn = (key: string, maxRequests: number, windowSeconds: number) => Promise<LimitVerdict>;
@@ -25,7 +31,10 @@ export function resolveLimitStore(): LimitFn | null {
   const injected = (globalThis as unknown as Record<string, unknown>)[INJECTED];
   if (typeof injected === "function") return injected as LimitFn;
   if (process.env.NODE_ENV === "test" || process.env.VITEST) return null;
-  return (key, maxRequests, windowSeconds) => checkSharedRateLimit(key, maxRequests, windowSeconds);
+  return async (key, maxRequests, windowSeconds) => {
+    const res = await checkSharedRateLimit(key, maxRequests, windowSeconds);
+    return { allowed: res.allowed, retryAfter: res.retryAfter, source: res.source };
+  };
 }
 
 /** One endpoint's per-IP budget. Fails open when there is no store or the store throws. */
@@ -39,6 +48,8 @@ export async function checkEndpointLimit(
   if (!store) return { allowed: true, retryAfter: 0 };
   try {
     const res = await store(`${endpoint}:ip:${ip}`, maxRequests, windowSeconds);
+    // An outage is a verdict, not an exception: nothing was counted, so it must not refuse the request.
+    if (res?.source === "unavailable") return { allowed: true, retryAfter: 0 };
     return { allowed: res?.allowed !== false, retryAfter: res?.retryAfter || 0 };
   } catch {
     // Availability beats the throttle: a store outage must not turn the feed into an error page.

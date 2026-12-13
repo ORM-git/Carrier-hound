@@ -33,6 +33,9 @@ export async function checkDataCeiling(req: Request): Promise<CeilingVerdict> {
   const ip = getClientIpFromRequest(req);
   try {
     const res = await store(`data:ip:${ip}`, DATA_CEILING.maxRequests, DATA_CEILING.windowSeconds);
+    // The shared store answers an outage as `allowed: false, source: "unavailable"` rather than throwing.
+    // Nothing was counted in that case, so it must not become a 429: availability beats the ceiling.
+    if (res?.source === "unavailable") return { allowed: true, retryAfter: 0 };
     return { allowed: res?.allowed !== false, retryAfter: res?.retryAfter || 0 };
   } catch {
     // Availability beats the ceiling: a store outage must not turn the feed into an error page.

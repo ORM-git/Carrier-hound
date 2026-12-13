@@ -51,6 +51,13 @@ describe("endpoint limit", () => {
   it("allows when no store is available at all", async () => {
     expect(await checkEndpointLimit("203.0.113.9", "radarjobs", 60, 60)).toEqual({ allowed: true, retryAfter: 0 });
   });
+
+  // The real store does not throw when it is down: it catches, records, and answers allowed:false with
+  // source "unavailable". A throwing fake covers only the shape that never happens in production.
+  it("allows when the store reports itself unavailable, rather than reading it as a refusal", async () => {
+    g[KEY] = async () => ({ allowed: false, retryAfter: 30, source: "unavailable" });
+    expect(await checkEndpointLimit("203.0.113.9", "radarjobs", 60, 60)).toEqual({ allowed: true, retryAfter: 0 });
+  });
 });
 
 describe("shared data ceiling", () => {
@@ -74,5 +81,15 @@ describe("shared data ceiling", () => {
   it("fails open when the store throws", async () => {
     g[KEY] = async () => { throw new Error("store down"); };
     expect(await checkDataCeiling(req("203.0.113.9"))).toEqual({ allowed: true, retryAfter: 0 });
+  });
+
+  it("allows when the store reports itself unavailable, rather than reading it as a refusal", async () => {
+    g[KEY] = async () => ({ allowed: false, retryAfter: 30, source: "unavailable" });
+    expect(await checkDataCeiling(req("203.0.113.9"))).toEqual({ allowed: true, retryAfter: 0 });
+  });
+
+  it("still refuses a real refusal from the same store", async () => {
+    g[KEY] = async () => ({ allowed: false, retryAfter: 30, source: "shared" });
+    expect((await checkDataCeiling(req("203.0.113.9"))).allowed).toBe(false);
   });
 });
