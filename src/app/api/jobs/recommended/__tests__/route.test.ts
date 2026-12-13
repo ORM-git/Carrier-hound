@@ -389,6 +389,10 @@ beforeAll(async () => {
 
 beforeEach(() => {
   process.env.COMPANY_GROUP_ID_SECRET = "test-hmac-secret-012345678901234567890";
+  // The relaxation ladder ships on (owner 13 Dec). This file pins the STRICT contract - "these filters return only
+  // rows that satisfy them" - so the ladder is explicitly off here; the ladder's own behaviour is pinned in
+  // tierContinuation.test.ts and relaxationLadder.test.ts.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   const corpus = generateTestCorpus(320);
 
   state.users = {
@@ -2522,7 +2526,7 @@ describe("guest ranked-list cache (continuation-page speed fix)", () => {
 describe("guest cache with tier continuation ON (owner, 6 Dec, option b)", () => {
   afterEach(() => {
     delete process.env.__CAREERMONKE_GUEST_FEED_CACHE;
-    delete process.env.TIER_CONTINUATION_ENABLED;
+    process.env.TIER_CONTINUATION_ENABLED = "false";
   });
 
   it("guests still use the cache with TIER_CONTINUATION_ENABLED=true, keyed by the flag state", async () => {
@@ -2555,7 +2559,7 @@ describe("guest cache with tier continuation ON (owner, 6 Dec, option b)", () =>
 
     // Flag-state keying: a list cached under flag-on is not served when the flag flips off.
     process.env.__CAREERMONKE_GUEST_FEED_CACHE = "true";
-    delete process.env.TIER_CONTINUATION_ENABLED;
+    process.env.TIER_CONTINUATION_ENABLED = "false";
     state.queries = [];
     const r3 = await recommendedRoute(req(U(2)));
     expect(r3.headers.get("X-CM-Guest-Cache")).toBe("miss");

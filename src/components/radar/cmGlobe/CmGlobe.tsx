@@ -41,7 +41,7 @@ export default function CmGlobe() {
 
   return (
     <div className="cm-globe-root h-[calc(100vh-56px)] min-h-[540px]" ref={rootRef}>
-      <div ref={markupRef} />
+      <div className="cm-globe-host" ref={markupRef} />
       {failed ? (
         <div className="cm-globe-fallback" role="alert">
           <p>The globe could not start on this device.</p>

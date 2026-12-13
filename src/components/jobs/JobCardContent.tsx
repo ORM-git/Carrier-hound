@@ -9,6 +9,7 @@ import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
 
 export interface JobCardContentProps {
   /** Optional landing preview slots. Default Jobs presentation/actions are unchanged. */
@@ -86,6 +87,12 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
   const facts = jobFacts(job);
+  // Owner, 13 Dec: a row that is only here because a filter gave way says so on the card, in the same pill row the
+  // category uses. No new visual language - one more pill, same size, same colours - and the tooltip names the
+  // filters that relaxed. Rows from the strict pool carry tier 0 and print nothing.
+  const relaxedNote = job.tierProvenance && job.tierProvenance.tier > 0
+    ? relaxedReason(job.tierProvenance.relaxations)
+    : null;
   const destinationLabel = applyDestinationLabel(isPro ? job.applyUrl : "");
   // Owner (3 Dec): the unverified label is never shown; verified kinds keep their honest label.
   const showDestinationLabel = destinationLabel !== UNVERIFIED_APPLY_LABEL;
@@ -160,6 +167,15 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                             </span>
                                           ))}
                                         </div>
+                                      )}
+                                      {relaxedNote && (
+                                        <span
+                                          data-testid="job-card-relaxed-pill"
+                                          title={relaxedNote}
+                                          className="inline-flex items-center h-5 px-1.5 py-0.5 rounded text-[11px] font-medium border leading-none border-[#CBD5E1] bg-[#F1F5F9] text-[#475569]"
+                                        >
+                                          {RELAXED_PILL}
+                                        </span>
                                       )}
                                     </div>
                                   </div>
@@ -412,8 +428,11 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     {job.category ? (
                                       <div className="text-xs text-[#475569] truncate mt-0.5">
                                         {job.category && <span className="capitalize">{job.category}</span>}
+                                        {relaxedNote && <span data-testid="job-card-relaxed-note" className="ml-1.5 text-[#8A94AE]" title={relaxedNote}>· {RELAXED_PILL}</span>}
                                       </div>
-                                    ) : null}
+                                    ) : (relaxedNote ? (
+                                      <div data-testid="job-card-relaxed-note" className="text-xs text-[#8A94AE] truncate mt-0.5" title={relaxedNote}>{RELAXED_PILL}</div>
+                                    ) : null)}
                                   </div>
                                 </div>
 

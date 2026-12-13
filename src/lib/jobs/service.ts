@@ -87,6 +87,9 @@ export interface LiveJob {
   /** Lean rows: extractSkillsFromJob of the FULL row, derived server-side (card fit diagnostics / ranking input). Replaces the raw skills on lean rows. */
   evidencedSkills?: string[];
   skills?: string[];
+  /** The relaxation ladder's provenance for this row: tier 0 is a strict match, tier > 0 lists the filters that gave
+   *  way so the card can say why the row is here (owner, 13 Dec). Absent when the ladder is off. */
+  tierProvenance?: { tier: number; relaxations: string[] };
   postedAt?: string;
   /** CM arrival: jobs.first_seen_at (DB default now() on insert, never written by ingestion). Not the employer date. */
   firstSeenAt?: string | null;

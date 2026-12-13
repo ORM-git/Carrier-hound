@@ -150,6 +150,12 @@ beforeAll(async () => {
     COMPANY_GROUP_ID_SECRET: "group-secret-for-tests-0123456789",
     __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
   });
+  // This file pins the STRICT contract: these filters return exactly the rows that satisfy them, and the count equals
+  // that set. The relaxation ladder (owner, 13 Dec) fills a short page with rows that relaxed one filter, which is the
+  // opposite claim, so it is off here. The ladder's own row behaviour is pinned with the flag on in
+  // recommended/__tests__/tierContinuation.test.ts ("continues past the exhausted strict pool into the declared
+  // tiers"), and its rung order and flag parsing in src/lib/jobs/__tests__/relaxationLadder.test.ts.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   nextSearch = (await import("@/app/api/jobs/search/route")).GET;
   nextRecommended = (await import("@/app/api/jobs/recommended/route")).GET;
   netlifySearch = (await import("../../../../../netlify/functions/jobs-search")).handler as any;

@@ -56,6 +56,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-ingest-regressions.ts", command: "npx tsx scripts/test-ingest-regressions.ts", classification: "offline" },
   { name: "scripts/test-backfill-drain.ts", command: "npx tsx scripts/test-backfill-drain.ts", classification: "offline" },
   { name: "scripts/test-ingest-heartbeat-wiring.ts", command: "npx tsx scripts/test-ingest-heartbeat-wiring.ts", classification: "offline" },
+  { name: "scripts/test-ingest-visit-order-wiring.ts", command: "npx tsx scripts/test-ingest-visit-order-wiring.ts", classification: "offline" },
   { name: "scripts/verify-careerops-port.ts", command: "npx tsx scripts/verify-careerops-port.ts", classification: "offline" },
   { name: "scripts/test-scrape.mjs", command: "node scripts/test-scrape.mjs", classification: "offline" },
   { name: "scripts/test-admin-analytics-reads.ts", command: "npx tsx scripts/test-admin-analytics-reads.ts", classification: "offline" },
@@ -201,6 +202,10 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-softgarden-adapter.ts", command: "npx tsx scripts/test-softgarden-adapter.ts", classification: "offline" },
   { name: "scripts/test-successfactors-adapter.ts", command: "npx tsx scripts/test-successfactors-adapter.ts", classification: "offline" },
   { name: "scripts/test-wpjobs-adapter.ts", command: "npx tsx scripts/test-wpjobs-adapter.ts", classification: "offline" },
+  { name: "scripts/test-source-health-freshness.ts", command: "npx tsx scripts/test-source-health-freshness.ts", classification: "offline" },
+  { name: "scripts/test-polite-fetch-host-interval.ts", command: "npx tsx scripts/test-polite-fetch-host-interval.ts", classification: "offline" },
+  { name: "scripts/test-polite-fetch-retries.ts", command: "npx tsx scripts/test-polite-fetch-retries.ts", classification: "offline" },
+  { name: "scripts/test-public-sourcemaps.mjs", command: "node scripts/test-public-sourcemaps.mjs", classification: "offline" },
 
   // DB-capable suites: read operations (BLOCKED by default unless authorized on test project)
   { name: "scripts/test-enhanced-scoring.ts", command: "npx tsx scripts/test-enhanced-scoring.ts", classification: "db-read", requiresSupabase: true },
@@ -349,6 +354,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-pricing-addon-checkout.ts", command: "npx tsx scripts/test-pricing-addon-checkout.ts", classification: "offline" },
   { name: "scripts/test-pricing-plan-checkout.ts", command: "npx tsx scripts/test-pricing-plan-checkout.ts", classification: "offline" },
   { name: "scripts/test-suite-shards.ts", command: "npx tsx scripts/test-suite-shards.ts", classification: "offline" },
+  { name: "scripts/test-careerspage-adapter.ts", command: "npx tsx scripts/test-careerspage-adapter.ts", classification: "offline" },
 ];
 
 export interface RunSummary {
