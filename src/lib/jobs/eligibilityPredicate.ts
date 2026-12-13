@@ -14,6 +14,8 @@
  * 4. everything else is ineligible - including a row with no country at all that is not remote, because unknown is
  *    not the same as eligible.
  */
+import { getCountryCodeClause } from "@/lib/countries";
+
 const WORLDWIDE_WORDS = ["worldwide", "work from anywhere", "anywhere in the world", "all timezones"];
 
 export function eligibilityOrFilter(countryCodes: readonly string[], countryNames: readonly string[] = []): string {
@@ -24,7 +26,8 @@ export function eligibilityOrFilter(countryCodes: readonly string[], countryName
   ];
   for (const code of countryCodes) {
     if (!code) continue;
-    clauses.push(`country_code.eq.${code.toUpperCase()}`);
+    const codeClause = getCountryCodeClause(code);
+    if (codeClause) clauses.push(codeClause);
   }
   for (const name of countryNames) {
     if (!name) continue;

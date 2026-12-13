@@ -386,6 +386,20 @@ export function countryFilter(countryCode: string, equalityOnly: boolean): Count
   return orExpr ? { kind: "or", expr: orExpr } : { kind: "eq", code: normalized };
 }
 
+/**
+ * The code-only arm of the country rule: `country_code.eq.<CODE>` and nothing else.
+ *
+ * getCountryFilterClause is the pool filter - it also narrows on location text so "India" cannot mean Indiana.
+ * The eligibility predicate expresses a different rule and must not inherit that narrowing: a row whose
+ * country_code says IN is eligible for an India reader whether or not its location text repeats the name. This
+ * variant exists so that rule still lives here, in the one module allowed to spell a country clause, instead of
+ * being written by hand in eligibilityPredicate.ts (countryClauseScan.test.ts enforces that).
+ */
+export function getCountryCodeClause(countryCode: string): string | null {
+  const code = (countryCode || "").trim().toUpperCase();
+  return code ? `country_code.eq.${code}` : null;
+}
+
 export function getCountryFilterClause(countryCode: string): string | null {
   const code = countryCode.trim().toUpperCase();
   const countryName = COUNTRY_CODE_TO_NAME[code];
