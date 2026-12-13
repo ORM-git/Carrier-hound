@@ -3163,7 +3163,10 @@ function JobsPageInner() {
                         const isSaved = savedJobIds.includes(job.id);
                         const staggerDelay = Math.min(index * 0.03, 0.3);
                         const diagnostics = cardDiagnosticsMap.get(job.id) ?? getJobDiagnostics(job, candidate);
-                        const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
+                        // A wider-than-filters (degraded) answer was ranked with no profile at all, so a row's number is the
+                        // display floor over a zero-relevance score, not a number this list was sorted by. Owner decision, 12
+                        // Dec: a card never prints a number the sort did not use. The feed's own wider-set line explains why.
+                        const matchScore = feedWiderSet ? null : getJobMatchScore(job, candidate, isPro, Boolean(user));
                         const cardZeroSkills = Boolean(diagnostics && diagnostics.matchedSkills && diagnostics.matchedSkills.length === 0);
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
@@ -3203,6 +3206,7 @@ function JobsPageInner() {
                               isSaved={isSaved}
                               matchScore={matchScore}
                               scoreUnavailable={entitlementUnknown}
+                              scoreSuppressed={feedWiderSet}
                               cardZeroSkills={cardZeroSkills}
                               isRecent={isRecent}
                               postedRelative={postedRelative}
