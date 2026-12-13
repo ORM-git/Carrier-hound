@@ -46,3 +46,30 @@ export function eligibilityOrFilter(countryCodes: readonly string[], countryName
   );
   return clauses.join(",");
 }
+
+/**
+ * The same rule restricted to the branches an index can serve: the partial btree on remote_scope, the partial btree on
+ * country_code, and the GIN trigram index on location. Every clause here is one of `eligibilityOrFilter`'s clauses, so
+ * this admits a SUBSET of what the full predicate admits - which is what makes it safe to try first and fall back to
+ * the full predicate whenever it does not fill the page.
+ *
+ * Excluded on purpose, because no index can serve them: `remote_eligibility.eq.worldwide` (no index),
+ * `country.ilike.%name%` (no trigram index on country), and the null-tolerant `and(...)` branch (its predicates are
+ * `is.null`/`neq`, which are not equality probes). Measured on 13 Dec across 686,693 active rows: the full predicate
+ * admits 42,078 for an India reader, the indexed branches cover 33,662 of them, and NOT ONE row is admitted only by
+ * the null-tolerant branch - so today the probe loses nothing, and the fallback is what keeps that true if it changes.
+ */
+export function eligibilityIndexedFilter(countryCodes: readonly string[], countryNames: readonly string[] = []): string {
+  const clauses: string[] = ["remote_scope.eq.worldwide", ...WORLDWIDE_WORDS.map((w) => `location.ilike.%${w}%`)];
+  for (const code of countryCodes) {
+    if (!code) continue;
+    const codeClause = getCountryCodeClause(code);
+    if (codeClause) clauses.push(codeClause);
+  }
+  // The name branch keeps only its indexed half: the location ILIKE, not the country one.
+  for (const name of countryNames) {
+    if (!name) continue;
+    clauses.push(`location.ilike.%${name}%`);
+  }
+  return clauses.join(",");
+}

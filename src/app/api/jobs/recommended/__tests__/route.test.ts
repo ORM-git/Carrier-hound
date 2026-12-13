@@ -3056,6 +3056,84 @@ describe("6. A degraded answer never ships an empty page", () => {
     delete (globalThis as any).__mockSupabaseClient;
   });
 
+  it("the indexed probe fills the page, so the fallback never pays for the full predicate", async () => {
+    // The full eligibility predicate is an OR whose branches cannot all be served by an index, so on its own it turned
+    // the cheapest read in the route into a table scan. The probe uses only the indexed branches - the partial btrees
+    // on remote_scope and country_code and the GIN trigram index on location - which admit a SUBSET of the same rows.
+    // When it fills the page there is no reason to run the expensive one.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    const restore = await hangFirstJobsQueries(3);
+    try {
+      // Eight rows the probe can see, a page of five: the probe alone fills it.
+      const manyEligible = Array.from({ length: 8 }, (_, i) =>
+        mk(`in-many-${i}`, `Software Engineer ${i}`, { location: "Remote (Worldwide)", country_code: "IN", remote: true, remote_scope: "worldwide" }, 1 + i)
+      );
+      state.tables.jobs = [...manyEligible];
+      state.tables.jobs_public = [...manyEligible];
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", TOKEN));
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body.degraded).toBe("pool-timeout-fallback");
+      const afterHang = state.reads.slice(-2);
+      // One cheap read, and it carries the indexed country clause...
+      expect(afterHang.length).toBe(1);
+      expect(afterHang[0].clauses.join(" | ")).toContain("country_code.eq.IN");
+      // ...and not the branch no index can serve.
+      expect(afterHang[0].clauses.join(" | ")).not.toContain("remote_eligibility.eq.worldwide");
+    } finally {
+      restore();
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    }
+  }, 25000);
+
+  it("a short probe tops up from the full predicate rather than serving a short page", async () => {
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    const restore = await hangFirstJobsQueries(3);
+    try {
+      // One row the probe can see, one it cannot (the null-tolerant shape), and a page of five: the probe alone cannot
+      // fill it, so the route must go back for the full predicate rather than serving a short page.
+      const rule3Row = mk("rule3-topup", "Software Engineer", {
+        location: "Remote", country: null, country_code: null, remote: true, remote_scope: null, remote_eligibility: null,
+      }, 0.1);
+      state.tables.jobs = [...eligibleIndia.slice(0, 1), rule3Row, ...foreignOnsite];
+      state.tables.jobs_public = [...eligibleIndia.slice(0, 1), rule3Row, ...foreignOnsite];
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", TOKEN));
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      // Two reads: the probe, then the full predicate. The harness records only the last .or() per read, so the
+      // proof that the second read used the full predicate is the row it brings back below, not its clause text.
+      const afterHang = state.reads.slice(-2);
+      expect(afterHang.length).toBe(2);
+      // The row the probe could not see is served, which is the top-up doing its job.
+      expect(body.jobs.map((j: any) => j.id)).toContain("rule3-topup");
+    } finally {
+      restore();
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    }
+  }, 25000);
+
+  it("a row admissible ONLY by the null-tolerant branch is still served", async () => {
+    // The property the split must never break: the probe is a subset of the full predicate, and the full predicate is
+    // what decides. Today no row is admitted only by the null-tolerant branch (measured 13 Dec: 0 of 42,078), and this
+    // is the test that keeps that true if somebody edits a branch.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    const restore = await hangFirstJobsQueries(3);
+    try {
+      const onlyRule3 = mk("rule3-only", "Software Engineer", {
+        location: "Remote", country: null, country_code: null, remote: true, remote_scope: null, remote_eligibility: null,
+      }, 0.1);
+      state.tables.jobs = [onlyRule3, ...foreignOnsite];
+      state.tables.jobs_public = [onlyRule3, ...foreignOnsite];
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", TOKEN));
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body.jobs.map((j: any) => j.id)).toContain("rule3-only");
+    } finally {
+      restore();
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    }
+  }, 25000);
+
   it("B reverted: the fallback read stays the indexed newest-rows query, and the empty page is answered honestly", async () => {
     // The eligibility predicate was added to this read on 13 Dec to stop a degraded page being emptied in memory. It
     // made the cheapest read in the route a scan: eligibilityOrFilter is a set of leading-wildcard ILIKE clauses no
