@@ -12,7 +12,7 @@ import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceEx
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
-import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { loadDisplayScoreAnswers, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
@@ -793,6 +793,69 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       );
     };
 
+    // Owner, 13 Dec: exact matches first, broader matches after - and a card never prints a number that did not
+    // decide its position. Those two rules together, not either one alone.
+    //
+    // Before this the page was ordered by the relaxed ranker's raw score (recommendations.ts sets matchScore =
+    // s.score) and printed with a second, stricter score over the display answers (sharedDisplayScore ->
+    // remapMatchScore(scoreJobRecommendation(row, displayAnswers))). Two functions over two different inputs, so a
+    // row could sort high and print 50: measured on the route harness as 50, 81.21, 50, 50, 81.21, and live on a
+    // clean category=engineering answer as a 50 above a 96.08.
+    //
+    // The shape:
+    // - Tier 0 (the strict pool) sorts by the score it prints, so order and number agree, and a row the display
+    //   scorer puts at raw 0 is dropped: remapMatchScore(0) is 50, so keeping it prints a number that says nothing
+    //   and outranks a row that prints 81. A row admitted deliberately (a saved role the Level facet excludes) is
+    //   never dropped: no display score overrules a designed admission.
+    // - Relaxed tiers keep his ordering rule (they come after the strict rows) and sort by score within the tier,
+    //   but print no number: a row admitted by a different rule is not on the same scale as the exact rows above
+    //   it, and printing 74 under a 68 is the contradiction this fixes.
+    // - A degraded answer was never scored for admission, so it keeps its rows and prints nothing.
+    const displayOrdered = (rows: any[]): any[] => {
+      const answersForDisplay = displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null);
+      if (!answersForDisplay || rows.length === 0 || relaxedFallbackPool) return rows;
+      const exceptionTerms = levelExceptionTerms(strictFilters.level, answers.roles || []).map((t) => t.toLowerCase());
+      const admittedByException = (row: any) => {
+        if (exceptionTerms.length === 0) return false;
+        const title = String(row.title ?? "").toLowerCase();
+        return exceptionTerms.some((t) => title.includes(t));
+      };
+      const raw = new Map<string, number | null>();
+      // Provenance when the ladder ran; otherwise a row outside the strict pool was admitted deliberately (a
+      // continuation refill, a tail page) and is treated as relaxed: kept, and printed without a number.
+      const tierOf = (row: any) => tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1);
+      // Bounded: only the rows that can reach this page are scored, plus one page of slack for the zeros dropped out
+      // of them. Scoring every composed row would be a second full scoring pass on the request's hot path.
+      const needed = to + 1 + pageSize;
+      let keptSoFar = 0;
+      for (let i = 0; i < rows.length; i++) {
+        if (keptSoFar >= needed) break;
+        const r = sharedRawScore(rows[i], answersForDisplay, isPro, scoredAt);
+        raw.set(rows[i].id, r);
+        const keep = r === null || r > 0 || tierOf(rows[i]) > 0 || admittedByException(rows[i]) || Boolean(explicitCategory);
+        if (keep) keptSoFar++;
+      }
+      const kept = rows.filter((row) => {
+        if (!raw.has(row.id)) return true; // beyond the scored window: cannot reach this page, order preserved
+        const r = raw.get(row.id);
+        return r === null || r > 0 || tierOf(row) > 0 || admittedByException(row) || Boolean(explicitCategory);
+      });
+      // His rule first (exact before broader), then the printed score inside each tier.
+      const byTierThenScore = (a: any, b: any) => {
+        const ta = tierOf(a);
+        const tb = tierOf(b);
+        if (ta !== tb) return ta - tb;
+        const sa = raw.get(a.id) ?? -1;
+        const sb = raw.get(b.id) ?? -1;
+        if (sa !== sb) return sb - sa;
+        const ap = a.posted_at ?? "";
+        const bp = b.posted_at ?? "";
+        if (ap !== bp) return ap < bp ? 1 : -1;
+        return String(b.id).localeCompare(String(a.id));
+      };
+      return kept.slice().sort(byTierThenScore);
+    };
+
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
 
@@ -1138,6 +1201,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const dbHasNext = dbPaging ? (rawJobs || []).length > pageSize : false;
     const dbCount = dbPaging && typeof poolOutcome.result?.count === "number" ? poolOutcome.result.count : null;
     let cappedJobs = dbPaging ? dbPageRows : cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
+    // The rows the strict pool produced, before any deliberate admission is appended (a continuation refill, a tail
+    // page, a relaxed tier). Only these can be dropped for scoring zero; anything admitted on purpose is kept.
+    const strictPoolIds = new Set<string>(cappedJobs.map((j: any) => j.id));
     // Scoring as its own phase: if a slow answer got a bigger pool, this is where it shows.
     serverTiming.push(`score;dur=${Date.now() - scoredAt}`);
 
@@ -1422,12 +1488,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         }
       }
       // Same per-company cap (3 in the first 30) over the whole composed list: continuation rows never flood a company.
-      const composed = capJobsPerCompany([...cappedJobs, ...continuationRows], 3, 30);
-      moreAfterMatches = to + 1 < composed.length;
-      paginatedJobs = composed.slice(from, to + 1);
+      // Order first, then the per-company cap: the cap's promise is "3 in the first 30 of the served order", and
+      // re-sorting after it would break that promise.
+      const ordered = capJobsPerCompany(displayOrdered([...cappedJobs, ...continuationRows]), 3, 30);
+      moreAfterMatches = to + 1 < ordered.length;
+      paginatedJobs = ordered.slice(from, to + 1);
     } else {
       // A cursor page is tail rows only: from/to describe a page number this request does not have.
-      paginatedJobs = tailPageByCursor ? [] : dbPaging ? dbPageRows : cachedIds ? cappedJobs : cappedJobs.slice(from, to + 1);
+      paginatedJobs = tailPageByCursor ? [] : dbPaging ? dbPageRows : cachedIds ? cappedJobs : displayOrdered(cappedJobs).slice(from, to + 1);
       if (tailActive) {
         // Owner, 11 Dec review: tail rows already came from a query that selected their columns. Hydrating them
         // stripped them to the narrow detail set ("Untitled Position" over "Verified Employer"), and the refill could
@@ -1583,7 +1651,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           companyLogoUrl: row.companies?.logo_url || null,
           logoUrl: row.logo_url || row.companies?.logo_url || null,
           logo_url: row.logo_url || row.companies?.logo_url || null,
-          matchScore: sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
+          // A relaxed-tier row prints no number: it was admitted by a different rule, so its score is not on the
+          // same scale as the exact rows above it (owner, 13 Dec: a card never prints a number the sort did not use).
+          matchScore: (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) > 0
+            ? null
+            : sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
           scoreRevision: scoreInputRevision(row, true, scoredAt),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
         }, lockOn, true);
@@ -1617,7 +1689,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         logo_url: null,
         // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
         // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
-        matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt) : null,
+        matchScore: (isPro || isSignedIn) && (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) === 0
+          ? sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt)
+          : null,
         scoreRevision: scoreInputRevision(row, false, scoredAt),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
       }, lockOn, false);
