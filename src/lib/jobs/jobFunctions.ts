@@ -123,6 +123,26 @@ export const EXTRA_CATEGORY_VALUES: string[] = [
   "other",
 ];
 
+/**
+ * Categories the onboarding taxonomy carries no job titles for, so a role picker cannot express them (owner,
+ * 13 Dec "kardo"). Other is the one readers notice: the feed holds rows in it while the signed-in phone surface
+ * had no way to reach them. Every value here is also in EXTRA_CATEGORY_VALUES, so the search route resolves it in
+ * both paths; the set is shared rather than repeated per surface.
+ */
+export const TITLELESS_CATEGORY_VALUES: readonly string[] = [
+  "other",
+  "education",
+  "logistics",
+  "construction-trades",
+  "hospitality",
+  "retail",
+];
+
+/** True when the value is one of the titleless categories above. */
+export function isTitlelessCategoryValue(value: string): boolean {
+  return TITLELESS_CATEGORY_VALUES.includes(value);
+}
+
 /** Canonical label for a category value; falls back to the raw value when unknown. */
 export function jobFunctionLabel(value: string): string {
   // A lookup key is data, never a promise that it is a plain string. Two shapes used to come back from this map and

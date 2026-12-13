@@ -14,6 +14,7 @@ import { normalizeSkillList, skillKey } from "@/lib/jobs/skillKey";
 import { normalizeIndustryList } from "@/lib/preferences/advancedFilters";
 import { isRequiredYearsRangeActive, normalizeRequiredYearsRange } from "@/lib/jobs/requiredYears";
 import { categoriesForRoles } from "@/lib/onboarding/roleCategories";
+import { isTitlelessCategoryValue } from "@/lib/jobs/jobFunctions";
 import {
   legacyRemotePreference,
   normalizeTextList,
@@ -26,6 +27,12 @@ import {
 
 export interface PreferencesDraft {
   roles: string[];
+  /**
+   * Categories picked as a category rather than through a role (owner, 13 Dec). A category whose taxonomy carries
+   * no job titles has no role that could express it, so these are written to `categories` directly; only the
+   * titleless values are ever held here, and every other category still comes from the roles.
+   */
+  directCategories: string[];
   excludedTitles: string[];
   employmentTypes: string[];
   workModels: WorkModel[];
@@ -57,6 +64,7 @@ export type PreferenceGroup = "basic" | "compensation" | "interests" | "company"
 export function draftFromPreferences(p: UserPreferences): PreferencesDraft {
   return {
     roles: [...(p.roles || [])],
+    directCategories: (p.categories || []).filter(isTitlelessCategoryValue),
     excludedTitles: [...(p.excludedTitles || [])],
     employmentTypes: [...(p.employmentTypes || [])],
     workModels: p.workModels ? normalizeWorkModels(p.workModels) : workModelsFromLegacy(p.remotePreference),
@@ -92,11 +100,14 @@ export function preferencesFromDraft(committed: UserPreferences, d: PreferencesD
   const years = normalizeRequiredYearsRange({ min: d.requiredYearsMin, max: d.requiredYearsMax });
   const countryChanged = d.countryCode !== (committed.countryCode || "").toUpperCase();
   const roles = normalizeTextList(d.roles);
+  // Taxonomy roles map to job categories; custom roles keep their text and add none. A category the reader picked
+  // directly (a titleless one, which no role can produce) is added as itself - never as an invented role.
+  const roleCategories = categoriesForRoles(roles);
+  const directCategories = d.directCategories.filter(isTitlelessCategoryValue);
   return {
     ...committed,
     roles,
-    // Taxonomy roles map to job categories; custom roles keep their text and add none.
-    categories: categoriesForRoles(roles),
+    categories: [...roleCategories, ...directCategories.filter((id) => !roleCategories.includes(id))],
     employmentTypes: [...d.employmentTypes],
     workModels: normalizeWorkModels(d.workModels),
     remotePreference: legacyRemotePreference(normalizeWorkModels(d.workModels)),
@@ -191,7 +202,7 @@ export function groupCounts(d: PreferencesDraft, constraintsApplied: boolean, ad
   const place = normalizeTextList([d.countryCode ? getCountryName(d.countryCode) || d.countryCode : "", ...d.locations]).length;
   return {
     basic:
-      d.roles.length + (c ? d.excludedTitles.length : 0) + d.employmentTypes.length + d.workModels.length +
+      d.roles.length + d.directCategories.length + (c ? d.excludedTitles.length : 0) + d.employmentTypes.length + d.workModels.length +
       place + (isExperienceLevelFilterActive(d.experienceLevel) ? parseExperienceLevels(d.experienceLevel).length : 0) + (c ? one(d.datePosted) : 0) +
       (c && advancedAvailable && isRequiredYearsRangeActive({ min: d.requiredYearsMin, max: d.requiredYearsMax }) ? 1 : 0),
     compensation: one(d.minSalary && d.salaryCurrency),
