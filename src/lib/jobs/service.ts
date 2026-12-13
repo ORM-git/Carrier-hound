@@ -800,8 +800,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // is the same lie as one that still filters. If they removed it, it stops being used.
         if (preferences?.remotePreference && !isExplicitClear(workModel)) recParams.set("remotePreference", preferences.remotePreference);
         if (preferences?.locations?.length) recParams.set("locations", preferences.locations.join(","));
-        // jobType === "all" is the reader clearing a saved Job type chip: the saved list must not ride along.
-        if (preferences?.employmentTypes?.length && !isExplicitClear(jobType)) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
+        // One job-type value per request. jobType === "all" is the reader clearing a saved Job type chip: the
+        // saved list must not ride along. An explicit choice ("internship" on the bar) must not ride along either:
+        // the route reads employmentTypes BEFORE jobType (recommended/route.ts), so sending both answered the
+        // saved full-time value and silently discarded the choice the reader had just made (audit, 13 Dec).
+        const explicitJobType = Boolean(jobType) && !isExplicitClear(jobType);
+        if (preferences?.employmentTypes?.length && !explicitJobType && !isExplicitClear(jobType)) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
         const prefMinSalary = preferences?.minSalary ?? (preferences as any)?.min_salary ?? salaryMin;
         if (prefMinSalary) recParams.set("minSalary", String(prefMinSalary));
         const prefCountry = (preferences as any)?.country ?? (preferences as any)?.countryCode ?? countryCode;
