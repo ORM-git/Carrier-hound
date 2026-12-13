@@ -82,6 +82,55 @@ async function countByCategory(supabase: any): Promise<Record<string, number>> {
   return out;
 }
 
+
+/**
+ * The database record of this rewrite (migration 20261213a). A category count is only as trustworthy as the events
+ * that move it: without this row a pass is invisible, and a 28,600-row relabel cannot be told apart from a bad
+ * measurement. Best-effort on purpose - a missing table must not stop a backfill - but it says so when it fails,
+ * because silence is the failure this exists to prevent.
+ */
+async function recordRunStart(
+  supabase: any,
+  mode: "dry" | "apply",
+  before: Record<string, number>
+): Promise<string | null> {
+  try {
+    const { data, error } = await supabase
+      .from("category_rewrite_runs")
+      .insert({
+        actor: "scripts/backfill-job-category.ts",
+        commit_sha: process.env.GITHUB_SHA || null,
+        mode,
+        start_after: START_AFTER,
+        row_limit: Number.isFinite(LIMIT) ? LIMIT : null,
+        before_counts: before,
+      })
+      .select("id")
+      .single();
+    if (error) {
+      console.warn(`category_rewrite_runs: this run is NOT recorded (${error.message}); apply 20261213a to record it.`);
+      return null;
+    }
+    return (data && data.id) || null;
+  } catch (err) {
+    console.warn(`category_rewrite_runs: this run is NOT recorded (${err instanceof Error ? err.message : String(err)})`);
+    return null;
+  }
+}
+
+async function recordRunEnd(supabase: any, runId: string | null, patch: Record<string, unknown>): Promise<void> {
+  if (!runId) return;
+  try {
+    const { error } = await supabase
+      .from("category_rewrite_runs")
+      .update({ finished_at: new Date().toISOString(), ...patch })
+      .eq("id", runId);
+    if (error) console.warn(`category_rewrite_runs: end of run not recorded (${error.message})`);
+  } catch (err) {
+    console.warn(`category_rewrite_runs: end of run not recorded (${err instanceof Error ? err.message : String(err)})`);
+  }
+}
+
 const pct = (n: number, d: number) => (d ? ((100 * n) / d).toFixed(2) : "0.00") + "%";
 
 async function main() {
@@ -108,6 +157,11 @@ async function main() {
     fs.writeFileSync(CSV, "id,old_category,new_category,rule,title\n");
     console.log(`audit CSV: ${CSV}`);
   }
+
+  // Recorded only once the run is certain to start: an --apply with no CSV exits above, and an orphan 'running' row
+  // would be worse than none.
+  const runId = await recordRunStart(supabase, APPLY ? "apply" : "dry", before);
+  if (runId) console.log(`category_rewrite_runs: ${runId}`);
 
   for (;;) {
     if (scanned >= LIMIT) break;
@@ -182,9 +236,22 @@ async function main() {
     const otherAfter = after.other || 0;
     console.log(`\nafter: category=other ${otherAfter} (${pct(otherAfter, after.__total)}), was ${otherBefore} (${pct(otherBefore, before.__total)})`);
     console.log(`other moved by ${otherBefore - otherAfter} rows`);
+    await recordRunEnd(supabase, runId, {
+      status: "completed",
+      rows_considered: scanned,
+      rows_changed: moved,
+      after_counts: after,
+      destination_counts: destination,
+    });
   } else {
     const projected = otherBefore - Math.round((moved / Math.max(scanned, 1)) * otherBefore);
     console.log(`\nprojected if applied to all of it: category=other ~${projected} (${pct(projected, before.__total)})`);
+    await recordRunEnd(supabase, runId, {
+      status: "completed",
+      rows_considered: scanned,
+      rows_changed: moved,
+      destination_counts: destination,
+    });
   }
 }
 
