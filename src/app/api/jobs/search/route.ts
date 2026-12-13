@@ -11,6 +11,7 @@ import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceEx
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
+import { planRungs, type LadderRung } from "@/lib/jobs/relaxationLadder";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { experienceFact } from "@/lib/jobs/jobFacts";
 import { NextResponse } from "next/server";
@@ -598,6 +599,28 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // feed anomaly can be pinned from one load instead of from guesswork.
     let queryShape = "unset";
 
+    // Filter-relaxation ladder (owner, twice in his own words: "list rukna nhi chyiye"). The order and the labels
+    // live in src/lib/jobs/relaxationLadder.ts, the same module /api/jobs/recommended builds its rungs from, so the
+    // two routes cannot drift. A rung is only ever a filter the reader actually set.
+    const relaxedRungs = new Set<LadderRung>();
+    const active = (v: string | null | undefined, extra: string[] = []) => {
+      const t = (v || "").trim().toLowerCase();
+      return Boolean(t) && !["all", ...extra].includes(t);
+    };
+    const ladderRungs: LadderRung[] = planRungs({
+      salary: Boolean(salaryMinParam && parseInt(salaryMinParam, 10) > 0),
+      date: Boolean(dateParam && datePostedCutoff(dateParam)),
+      work_model: Boolean(remoteOnly || active(searchParams.get("workModel"))),
+      job_type: active(searchParams.get("jobType")),
+      seniority: active(levelParam) || active(experienceParam, ["all experience"]),
+      place: active(locationParam),
+      // A category chip page means that category: it is the reader's own statement and the one thing the page
+      // promises, so the search ladder never relaxes it (the feed ladder relaxes it second to last, which is a
+      // different surface). Everything softer still gives way.
+      category: false,
+      other_countries: active(countryCodeParam),
+    });
+
     const buildSearchQuery = (
       countMode: "exact" | "estimated" | null,
       activeCursor?: { posted_at: string | null; id: string | number } | null,
@@ -620,9 +643,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (yearsBandsExpr) query = query.or(yearsBandsExpr);
 
       // Category filter matching getLiveJobs logic
-      if (jobFunctionExpr) {
+      if (jobFunctionExpr && !relaxedRungs.has("category")) {
         query = query.or(jobFunctionExpr);
-      } else if (category && category !== "all") {
+      } else if (!relaxedRungs.has("category") && category && category !== "all") {
         const c = resolveCategoryParam(sanitizeSearchQuery(category)).key;
         const categorySpec = categoryFilterSpec(c);
         if (categorySpec) {
@@ -652,11 +675,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    if (remoteOnly) {
+    if (remoteOnly && !relaxedRungs.has("work_model")) {
       query = query.eq("remote", true);
     }
 
-    if (countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") {
+    if (!relaxedRungs.has("other_countries") && countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") {
       const code = sanitizeSearchQuery(countryCodeParam).toUpperCase().trim();
       if (code) {
         // Owner flag CM_COUNTRY_EQUALITY_ONLY (strict "true"): the picked country code plus XX in one
@@ -672,7 +695,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    if (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") {
+    if (!relaxedRungs.has("place") && locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") {
       const loc = sanitizeSearchQuery(locationParam);
       if (loc.toLowerCase() === "remote") {
         query = query.or("remote.eq.true,location.ilike.%remote%");
@@ -682,13 +705,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     }
 
     const jobTypeClause = jobTypeOrClause(jobTypeParam);
-    if (jobTypeClause) query = query.or(jobTypeClause);
+    if (jobTypeClause && !relaxedRungs.has("job_type")) query = query.or(jobTypeClause);
 
-    if (levelParam && levelParam.trim() && levelParam.toLowerCase() !== "all") {
+    if (!relaxedRungs.has("seniority") && levelParam && levelParam.trim() && levelParam.toLowerCase() !== "all") {
       query = applyExperienceLevelQuery(query, levelParam);
     }
 
-    if (experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience") {
+    if (!relaxedRungs.has("seniority") && experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience") {
       const exp = experienceParam.trim().toLowerCase();
       if (exp.includes("8") || exp.includes("lead") || exp.includes("staff") || exp.includes("principal")) {
         query = query.or("title.ilike.%staff%,title.ilike.%principal%,title.ilike.%lead%");
@@ -721,7 +744,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const postedCutoff = datePostedCutoff(dateParam);
     // Statement-timeout retry window (see the ladder below). Only ever set on a retry after a 57014.
 
-    if (postedCutoff) query = query.gte("posted_at", postedCutoff);
+    if (postedCutoff && !relaxedRungs.has("date")) query = query.gte("posted_at", postedCutoff);
     // Retry-only window floor: set by the statement-timeout ladder, never on a normal search.
     if (postedAfter) query = query.gte("posted_at", postedAfter);
 
@@ -1357,6 +1380,34 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
           { status: 503 }
         );
+      }
+    }
+
+    // Filter-relaxation ladder (owner, twice: "list rukna nhi chyiye"). It runs here, after both query branches have
+    // settled `rows`, so a first page that came up short is topped up whichever branch produced it. Strict rows are
+    // never removed or reordered; a widened row is marked with the rung that admitted it. Later pages keep the strict
+    // window behaviour - this changes the first page only, which is the page the owner photographs.
+    if (page === 1 && !searchParams.get("cursor") && rows.length < pageSize && ladderRungs.length > 0) {
+      const seenIds = new Set(rows.map((r: any) => String(r.id)));
+      const ladderDeadline = Date.now() + 2500; // the ladder never turns a short page into a slow one
+      for (const rung of ladderRungs) {
+        if (rows.length >= pageSize) break;
+        if (Date.now() > ladderDeadline) break;
+        relaxedRungs.add(rung);
+        const need = pageSize - rows.length;
+        const rungRes: any = await Promise.race([
+          Promise.resolve(buildSearchQuery(null, null, 0, Math.min(200, Math.max(need * 3, 30))) as any),
+          new Promise((resolve) => setTimeout(() => resolve({ error: { message: "ladder budget" }, data: null }), 2600)),
+        ]);
+        if (rungRes.error || !Array.isArray(rungRes.data)) continue;
+        for (const item of rungRes.data as any[]) {
+          if (rows.length >= pageSize) break;
+          if (seenIds.has(String(item.id))) continue;
+          if (!isJobEligible(item, normalizedUserCountries.codes, { filterEnabled: true })) continue;
+          seenIds.add(String(item.id));
+          rows.push({ ...item, relaxedBy: rung });
+        }
+        log.info("search ladder rung", { rung, filled: rows.length, pageSize });
       }
     }
 
