@@ -631,12 +631,18 @@ const CLIENT_MATCH_POOL = 1000;
 const FEED_READ_WINDOW = 200;
 
 /**
- * Cards the feed may serve past the matched pool before it stops for real. At the default page size of 25
- * that is 8 pages. The tail is the visible corpus newest-first, not matches, so it is bounded: deep enough
- * that a resume matching a handful of jobs never hits a wall, shallow enough that the feed does not turn
- * into an unfiltered browser of every active job.
+ * How far one session may walk past the composed pool, in cards. This is not the reader's end: the tail ends
+ * when the corpus does - an empty window, or nothing left below the cursor. This is the ceiling that stops one
+ * session draining the corpus.
+ *
+ * Owner, 12 Dec: "han thk he but mereko unlimited jobs chyiye" - the feed must not stop while rows are left.
+ * The 200 that stood here stopped it 8 pages past the pool at the default page size, which is a wall a reader
+ * reaches. 20,000 cards is 400 tail requests at the maximum page size of 50: nobody scrolling with intent gets
+ * there, and one scraper session is capped at 20,000 rows rather than a whole category (engineering in India
+ * alone is 86,215 active rows today). Cost per request does not grow with depth - the tail is a keyset read of
+ * at most one page - so this constant buys abuse protection, not latency.
  */
-export const CONTINUATION_CARD_BUDGET = 200;
+export const TAIL_SESSION_CARD_BOUND = 20000;
 
 /** Where the feed tail stopped: the (posted_at, id) of the last tail card served. */
 export interface FeedTailCursor {
@@ -1452,10 +1458,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const composedPool = capJobsPerCompany([...cappedPool, ...continuation], 3, 30);
         const matchedSlice = composedPool.slice(from, to + 1);
         const need = Math.max(0, pageSize - matchedSlice.length);
-        // The budget bounds the cards served past the composed pool, so the pool's own length is exactly what
-        // it was before the tail existed: a longer corpus extends the feed, it does not shorten the pool.
+        // The session bound caps the cards served past the composed pool, so the pool's own length is exactly
+        // what it was before the tail existed: a longer corpus extends the feed, it does not shorten the pool.
         const tailServed = Math.max(0, from - composedPool.length);
-        const tailRemaining = Math.max(0, CONTINUATION_CARD_BUDGET - tailServed);
+        const tailRemaining = Math.max(0, TAIL_SESSION_CARD_BOUND - tailServed);
         const prevTail = parseFeedTailCursor(tailCursor);
         let tailRows: any[] = [];
         let tailExhausted = false;
@@ -1545,10 +1551,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // Never report no next page while the budget is unspent and the corpus still returned rows below the
         // anchor: a window of duplicates that ran into the attempt cap is not the end of the corpus.
         // Exhaustion is not the same as finished: a page that read past what it could show still has rows
-        // waiting below its cursor. Only a spent budget, an empty window or the end of the corpus ends the list.
+        // waiting below its cursor. Only a spent session bound, an empty window or the end of the corpus ends it.
         const tailHasMore = tailUnserved > 0 || (!tailExhausted && lastBatchRows > 0);
         const corpusHasMore = need > 0 && tailRows.length === 0 && !tailExhausted && lastBatchRows > 0;
-        moreAfterMatches = composedHasMore || (tailServedAfter < CONTINUATION_CARD_BUDGET && tailHasMore) || corpusHasMore;
+        moreAfterMatches = composedHasMore || (tailServedAfter < TAIL_SESSION_CARD_BOUND && tailHasMore) || corpusHasMore;
       }
     } else if (isMatchSort && (!candidate || relevanceTerms.length === 0)) {
       if (hasOnboardingAnswers(preferences)) {
