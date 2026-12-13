@@ -147,6 +147,10 @@ check(
     /unvisited_deferred: unvisitedDeferred/.test(ingestSource)
 );
 check("the budget is 30 minutes of the 100-minute deadline", NEVER_VISITED_BUDGET_SECONDS === 1800);
+check(
+  "a run that could not apply the order says so",
+  /\[Visit Order\] ON but not applied/.test(ingestSource)
+);
 
 const bambooBlock = Array.from({ length: 600 }, (_, i) => ({
   id: `bamboo-${i}`,

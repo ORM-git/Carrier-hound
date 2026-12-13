@@ -2038,6 +2038,12 @@ async function main() {
       );
     }
   } else {
+    if (VISIT_ORDER_ON) {
+      // Asked for and not applied: without this line the log cannot tell "ordered" from "order requested, no history".
+      console.warn(
+        `[Visit Order] ON but not applied: no readable ingest_runs history for shard ${SHARD_INDEX}, so this visit walks its slice in config order and resumes from the cursor.`
+      );
+    }
     const shardCursor = pickShardCursor(runHistory, SHARD_INDEX);
     resumeAt = resumeIndexFromCursor(sliceIds, shardCursor.lastSourceId);
     if (resumeAt > 0) {
