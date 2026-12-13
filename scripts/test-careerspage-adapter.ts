@@ -84,6 +84,13 @@ assert(kept(withTitle('Graphic Designer', 'Graphic Designer 2'), 'Graphic Design
 assert(kept(withTitle('UX/UI Designer', 'Senior UX/UI Designer'), 'Senior UX/UI Designer'),
   'a leading qualifier still keeps the role');
 
+// The two titles the NO-GO named, asserted as themselves rather than only through a neighbour: a level numeral
+// after a bare role noun, and a work-model parenthetical after one.
+assert(kept(withTitle('Junior CMS Developer', 'Engineer II'), 'Engineer II'),
+  '"Engineer II" belongs: the numeral is a level, not the occupation');
+assert(kept(withTitle('Junior CMS Developer', 'Developer (Remote)'), 'Developer (Remote)'),
+  '"Developer (Remote)" belongs: the parenthetical is a work model, not the occupation');
+
 // The reverse: these must still be dropped, or the gate has stopped doing its job.
 assert(!kept(withTitle('Junior CMS Developer', 'Executive Lead Generation'), 'Executive Lead Generation'),
   'a heading that does not end in a role noun is still dropped');
