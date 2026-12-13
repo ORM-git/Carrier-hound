@@ -122,7 +122,8 @@ describe("ladder off: an explicit false only", () => {
       expect(state.jobQueries).toBe(1);
       // The paging contract (QA live, 11 Dec): hasNextPage is present and boolean on every path, so the feed page can
       // read it as evidence instead of getting undefined. Nothing else is added when the flag is off.
-      expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "page", "pageSize"]);
+      // referenceInstant joined the payload with #2126 (row 43 card-vs-detail); it is a per-response clock, not a paging field.
+      expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "page", "pageSize", "referenceInstant"]);
       expect(typeof body.hasNextPage).toBe("boolean");
       for (const j of body.jobs) expect(j).not.toHaveProperty("tierProvenance");
     }

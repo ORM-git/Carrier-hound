@@ -153,7 +153,12 @@ describe("/api/jobs/pro preference reads", () => {
 
     // The fallback really did read three times: folded select, display select, skills select, currency select.
     expect(fallback.prefSelects.length).toBeGreaterThan(1);
-    expect(JSON.stringify(fallbackBody)).toBe(JSON.stringify(foldedBody));
+    // referenceInstant is a wall clock taken per response, so it differs between two requests by design; every other
+    // field must still be byte-identical, and both instants must be real times.
+    const stripInstant = (b: any) => { const { referenceInstant: _referenceInstant, ...rest } = b; return rest; };
+    expect(JSON.stringify(stripInstant(fallbackBody))).toBe(JSON.stringify(stripInstant(foldedBody)));
+    expect(Date.parse(foldedBody.referenceInstant)).toBeGreaterThan(0);
+    expect(Date.parse(fallbackBody.referenceInstant)).toBeGreaterThan(0);
     expect(foldedBody.jobs[0].salary_display).toContain("₹");
     expect(foldedBody.jobs[0].matchScore).toBe(fallbackBody.jobs[0].matchScore);
   });
