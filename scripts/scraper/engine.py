@@ -174,6 +174,38 @@ YEARS_FIELDS = ("min_experience_years", "max_experience_years", "experience_year
 # in the content fingerprint, so all 40 heidelberg rows re-fetched minutes after a write came back to_update and
 # none unchanged while every persisted column matched. "Unchanged 0" was structural, not a change count.
 UNSTATED_FIELDS = ("remote_eligibility",)
+
+# Columns that decide whether a job is LIVE. Ingest owns their value only for rows it is allowed to change:
+# a row a moderator took down is not a row ingest may bring back, and a scheduled run must not be able to
+# undo a human decision by writing over it. This is the moderation bypass that existed until now - the row
+# builder sets is_active True and status "active" unconditionally, the update path wrote both columns, and a
+# hidden job came back on the next cycle, silently.
+#
+# The statuses are the ones this schema uses for "an admin took this down": the job_posting_status enum has
+# active, expired, deleted, draft, pending_review, and only the last two mean a human is holding the row.
+# "expired" is deliberately NOT here: expiry is ingest's own verdict and ingest is allowed to revive it.
+MODERATION_STATUSES = frozenset({"deleted", "pending_review"})
+LIVENESS_COLUMNS = ("is_active", "status")
+
+
+def is_moderation_hidden(existing: dict[str, Any]) -> bool:
+    """True when a human took this row down (see MODERATION_STATUSES)."""
+    return str(existing.get("status") or "").strip().lower() in MODERATION_STATUSES
+
+
+def strip_moderation_columns(job: dict[str, Any], existing: dict[str, Any]) -> None:
+    """Drop the liveness columns from a payload aimed at a moderation-hidden row.
+
+    Called before the content fingerprint is computed, so a payload that differs from the stored row only in
+    its liveness columns reads as unchanged rather than as an update that would resurrect the row. The content
+    columns are left alone: a hidden row still gets its title, description and salary refreshed, because the
+    fetch did learn something - it just does not get a say in whether the row is visible.
+    """
+    if not is_moderation_hidden(existing):
+        return
+    for column in LIVENESS_COLUMNS:
+        job.pop(column, None)
+
 YEARS_SELECT = ",min_experience_years,max_experience_years,experience_years_source"
 
 
@@ -420,7 +452,16 @@ def partition_set_diff(
             if job.get(field) is None and existing.get(field) is not None:
                 job[field] = existing[field]
 
-        if compute_content_fingerprint(job) == compute_content_fingerprint(existing):
+        # A row a moderator took down keeps its liveness whatever the fetch says. Done before the comparison
+        # so that a payload differing only in those columns is not an update at all.
+        hidden = is_moderation_hidden(existing)
+        strip_moderation_columns(job, existing)
+
+        # For a hidden row the comparison drops the liveness columns on both sides: the payload no longer has
+        # them, so leaving them on the stored side would read as a difference every cycle and rewrite the row
+        # for nothing. Content is compared on its own, which is what decides whether there is anything to write.
+        compare_existing = {k: v for k, v in existing.items() if k not in LIVENESS_COLUMNS} if hidden else existing
+        if compute_content_fingerprint(job) == compute_content_fingerprint(compare_existing):
             unchanged_ids.append(ex_id)
         else:
             to_update.append((ex_id, job))
