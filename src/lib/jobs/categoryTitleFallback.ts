@@ -196,7 +196,9 @@ export function categoryFilterSpec(rawSlug: string, enabled: boolean = CATEGORY_
   // route; these specs are the same predicates in one place, and the clause builder below derives from them too.
   if (slug === "other") return { categories: ["other"], terms: [] };
   if (slug === "remote") return { categories: [], terms: [], remote: true };
-  if (slug === "internships") return { categories: [], terms: ["internship", "internships", "intern"], jobTypes: ["internship"] };
+  // The hand-written clause this replaced also matched "%co-op%" and "%coop%": merging two definitions means taking
+  // the UNION of what both did, and the hand-written one was carrying the extra coverage.
+  if (slug === "internships") return { categories: [], terms: ["internship", "internships", "intern", "co-op", "coop"], jobTypes: ["internship"] };
   if (slug === "fresher") return { categories: [], terms: ["junior", "entry", "associate", "internship", "intern"], jobTypes: ["internship"] };
   if (PILL_CATEGORY_VALUES[slug]) return { categories: [...PILL_CATEGORY_VALUES[slug]], terms: [] };
   const canonical = resolveCategorySlug(slug) ?? slug;

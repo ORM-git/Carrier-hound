@@ -186,3 +186,15 @@ describe("the four chips that are not stored categories have specs too", () => {
     expect(matchesCategorySpec({ title: "Junior Developer" }, fresher)).toBe(true);
   });
 });
+
+describe("the internships chip keeps the coverage the hand-written clause had", () => {
+  // When two implementations are merged into one, the merged version has to be the union of what both did. The
+  // hand-written clause matched %co-op% and %coop%; the first version of this spec did not, and co-op roles silently
+  // left the chip.
+  it("admits a co-op title that is not job_type internship", () => {
+    const spec = categoryFilterSpec("internships")!;
+    expect(matchesCategorySpec({ category: "engineering", title: "Co-op Software Engineer", job_type: "full-time" }, spec)).toBe(true);
+    expect(matchesCategorySpec({ category: "engineering", title: "Coop Software Engineer", job_type: "full-time" }, spec)).toBe(true);
+    expect(matchesCategorySpec({ category: "engineering", title: "Senior Backend Engineer", job_type: "full-time" }, spec)).toBe(false);
+  });
+});
