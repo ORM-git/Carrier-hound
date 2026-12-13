@@ -327,10 +327,23 @@ export async function waitForDashboardSettled(page: any, timeoutMs = 20_000): Pr
  * wait until the pathname stops changing, and branch on the destination that is really on screen: a redirect gets
  * its own assertions instead of being absorbed as "settled" and then ignored.
  */
-export async function waitForStablePath(page: any, stableForMs = 400, timeoutMs = 8_000): Promise<string> {
+export interface StablePath {
+  /** The last pathname seen, or "" if the page never answered. */
+  path: string;
+  /** True only when the pathname held still for `stableForMs` before the deadline. */
+  stable: boolean;
+  /** How many times the page moved under the probe: path changes plus destroyed contexts. */
+  navigations: number;
+  /** The distinct paths in the order they were seen, for the failure message. */
+  seen: string[];
+}
+
+export async function waitForStablePath(page: any, stableForMs = 400, timeoutMs = 8_000): Promise<StablePath> {
   const deadline = Date.now() + timeoutMs;
+  const seen: string[] = [];
   let last = "";
   let stableSince = Date.now();
+  let navigations = 0;
   while (Date.now() < deadline) {
     let path: string;
     try {
@@ -338,26 +351,38 @@ export async function waitForStablePath(page: any, stableForMs = 400, timeoutMs 
     } catch (err) {
       // Only a navigation is waited on. A real page error must surface here, or a broken page would look like a slow one.
       if (!isNavigationError(err)) throw err;
+      navigations += 1;
       last = "";
       stableSince = Date.now();
       await new Promise((r) => setTimeout(r, 100));
       continue;
     }
     if (path !== last) {
+      if (last) navigations += 1;
       last = path;
       stableSince = Date.now();
+      if (seen[seen.length - 1] !== path) seen.push(path);
     } else if (Date.now() - stableSince >= stableForMs) {
-      return path;
+      return { path, stable: true, navigations, seen };
     }
     await new Promise((r) => setTimeout(r, 100));
   }
-  return last;
+  return { path: last, stable: false, navigations, seen };
 }
 
 /** True for the errors a navigation throws at an in-flight evaluate, and nothing else. */
 export function isNavigationError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return /Execution context was destroyed|Cannot find context|detached Frame|Target closed/i.test(msg);
+  // "Target closed" is deliberately NOT here. A closed or crashed page is not a navigation: retrying it five times
+  // costs 25s of a 25-minute run and then reports a bare navigation error, which is how a browser teardown reads as a
+  // flaky test. It is its own outcome and it fails at once, naming itself.
+  return /Execution context was destroyed|Cannot find context|detached Frame/i.test(msg);
+}
+
+/** True when the page or browser went away under the probe. Not a navigation, and never retried. */
+export function isTargetClosedError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /Target closed|Session closed|Browser has disconnected|Protocol error/i.test(msg);
 }
 
 /**
@@ -367,19 +392,37 @@ export function isNavigationError(err: unknown): boolean {
  * error only - never on an assertion or a page error - keeps a real failure loud while making the read survive a page
  * that moves underneath it.
  */
-export async function evaluateWhenStable<T>(page: any, fn: () => T, attempts = 5): Promise<T> {
-  let lastErr: unknown;
+export async function evaluateWhenStable<T>(
+  page: any,
+  fn: () => T,
+  attempts = 5,
+  settleTimeoutMs = 5_000
+): Promise<T> {
+  let last: StablePath = { path: "", stable: false, navigations: 0, seen: [] };
   for (let i = 0; i < attempts; i++) {
-    await waitForStablePath(page, 250, 5_000);
+    last = await waitForStablePath(page, 250, settleTimeoutMs);
+    // The deadline expiring is not permission to evaluate. Issuing an evaluate at a page that is still navigating is
+    // what produced a navigation error five attempts running and reported it as a flake: the waiter had already said
+    // "not stable" and the caller went ahead anyway.
+    if (!last.stable) continue;
     try {
       return await page.evaluate(fn);
     } catch (err) {
+      if (isTargetClosedError(err)) throw err;
       if (!isNavigationError(err)) throw err;
-      lastErr = err;
+      last = { ...last, stable: false, navigations: last.navigations + 1 };
       await new Promise((r) => setTimeout(r, 200));
     }
   }
-  throw lastErr;
+  throw new assert.AssertionError({
+    message:
+      `evaluateWhenStable: the page never stopped navigating (${last.navigations} navigations, paths seen: ` +
+      `${last.seen.length > 0 ? last.seen.join(" -> ") : "none"}). No evaluate was issued against an unstable page; ` +
+      `this is the fixture navigating in a loop, not a slow runner.`,
+    actual: false,
+    expected: true,
+    operator: "==",
+  });
 }
 
 async function runSuite() {
@@ -507,16 +550,18 @@ async function runSuite() {
     };
     const stablePath = await waitForStablePath(navigatingPage, 200, 5_000);
     assert.strictEqual(
-      stablePath,
+      stablePath.path,
       "/jobs",
       "the helper returns the destination the page settled on, not the one it was leaving"
     );
+    assert.strictEqual(stablePath.stable, true, "the helper reports that the page settled");
+    assert.ok(stablePath.navigations >= 1, "the helper counts the navigations it rode out");
     assert.ok(
       stubEvaluates > 2,
       "the helper retried through the destroyed context instead of letting the caller evaluate across it"
     );
     console.log(
-      `  -> [NEGATIVE CONTROL] a navigation that destroys the context no longer fails the read: ${stubEvaluates} evaluates, settled path ${stablePath}.`
+      `  -> [NEGATIVE CONTROL] a navigation that destroys the context no longer fails the read: ${stubEvaluates} evaluates, settled path ${stablePath.path}.`
     );
 
     // Proof for the guarded evaluate. A page that navigates again after the redirect destroys the context of an
@@ -552,6 +597,71 @@ async function runSuite() {
     assert.strictEqual(realErrSurfaced, true, "a real page error is not swallowed by the guarded evaluate");
     assert.strictEqual(realErrCalls, 1, "a real page error fails at once, not once per attempt");
     console.log("  -> [NEGATIVE CONTROL] a second navigation no longer fails the read, and a real page error still does, at once.");
+    // Proof for the failure that #2119's retry could not fix: a page that never stops navigating. The waiter must
+    // report "not stable" and the guarded evaluate must NOT issue an evaluate against it - that is the 25s red with a
+    // navigation error at the waiter frame. The failure has to name the loop, because the loop is the defect.
+    let movingEvaluates = 0;
+    const alwaysMovingPage = {
+      evaluate: async () => {
+        movingEvaluates += 1;
+        throw new Error("Execution context was destroyed, most likely because of a navigation.");
+      },
+    };
+    const moving = await waitForStablePath(alwaysMovingPage, 100, 600);
+    assert.strictEqual(moving.stable, false, "a page that keeps navigating is reported as not stable, not as settled");
+    assert.ok(moving.navigations > 0, "the helper counts the navigations it saw rather than hiding them");
+
+    movingEvaluates = 0;
+    let loopNamed = false;
+    try {
+      await evaluateWhenStable(alwaysMovingPage, () => "ok" as const, 1, 300);
+    } catch (err) {
+      loopNamed = err instanceof assert.AssertionError && /never stopped navigating/.test(String((err as Error).message));
+    }
+    assert.strictEqual(loopNamed, true, "a page that never settles fails with a message that names the navigation loop");
+    assert.strictEqual(
+      movingEvaluates > 0,
+      true,
+      "the wait itself polls the page (that is how it counts navigations)"
+    );
+
+    // The counterpart: a page that navigates once and then holds still must succeed, so the stricter waiter cannot turn
+    // a legitimate redirect into a failure.
+    let settlesEvaluates = 0;
+    let settlesThrew = 0;
+    const settlesPage = {
+      evaluate: async () => {
+        settlesEvaluates += 1;
+        if (settlesEvaluates <= 1) {
+          settlesThrew += 1;
+          throw new Error("Execution context was destroyed, most likely because of a navigation.");
+        }
+        return "/jobs";
+      },
+    };
+    const settles = await waitForStablePath(settlesPage, 100, 3_000);
+    assert.strictEqual(settles.stable, true, "a page that navigates once and then holds still is reported as settled");
+    assert.strictEqual(settles.path, "/jobs", "the settled path is the destination, not the one it left");
+    assert.ok(settlesThrew >= 1, "the redirect that destroyed the context was ridden out, not treated as a failure");
+
+    // A closed or crashed page is not a navigation. It must fail at once, naming itself, rather than being retried.
+    let closedCalls = 0;
+    const closedPage = {
+      evaluate: async () => {
+        closedCalls += 1;
+        throw new Error("Target closed");
+      },
+    };
+    let closedSurfaced = false;
+    try {
+      await evaluateWhenStable(closedPage, () => "ok" as const);
+    } catch (err) {
+      closedSurfaced = /Target closed/.test(String((err as Error).message));
+    }
+    assert.strictEqual(closedSurfaced, true, "a closed page surfaces as itself, not as a navigation error");
+    console.log(
+      `  -> [NEGATIVE CONTROL] a page that never settles is named as a navigation loop; a single redirect still succeeds.`
+    );
 
     (globalThis as any).document = realDocument;
     (globalThis as any).location = realLocation;
@@ -1164,7 +1274,7 @@ async function runSuite() {
       // destroys the execution context, so the failure said nothing about the product. Branch on the destination.
       const settledPath = await waitForStablePath(modalPage);
       const dashboardState =
-        settledPath === "/dashboard"
+        settledPath.path === "/dashboard"
           ? await evaluateWhenStable(modalPage, () => {
               const btns = Array.from(document.querySelectorAll("button"));
               const aiBtn = btns.find((b) => b.textContent && b.textContent.includes("AI Resume"));
@@ -1183,12 +1293,17 @@ async function runSuite() {
               return {
                 hasAiBtn: false,
                 hasClBtn: false,
-                isRedirectedToJobs: settledPath === "/jobs",
+                isRedirectedToJobs: settledPath.path === "/jobs",
                 isComingSoon: text.includes("Coming soon") || text.includes("Redirecting to Jobs"),
               };
             })();
 
-      if (settledPath === "/jobs") {
+      // The branch below must be decided on where the page ended up AFTER the read, not on where the first settle found
+      // it: the dashboard's redirect to /jobs commits once the auth and billing answers land, which can be after the
+      // settle and during the read. Deciding on the pre-read path is what made a redirect look like a failed dashboard.
+      const finalPath = (await waitForStablePath(modalPage)).path || settledPath.path;
+
+      if (finalPath === "/jobs") {
         // A redirect is a legal outcome for this fixture, so assert that the destination actually mounted rather than
         // only that the dashboard's buttons are absent. What it must show is the jobs page shell: the first version of
         // this branch waited for a job card and timed out at 15s, because under this fixture the feed resolves to no
