@@ -8,11 +8,8 @@
 //
 // This asserts the property he actually asked for - the printed score never rises down the page - on a real
 // category answer. It is red on the code before the fix and green after it. Mocked Supabase only.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
-import { decodeSnapshot, UNDECIDED_POLICY, CONTRACT_VERSION as SNAPSHOT_CONTRACT } from "@/lib/checklist/rankedSnapshotLifecycle";
 import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 
 const state = vi.hoisted(() => ({
@@ -94,11 +91,9 @@ const JOBS = [
   job("e5-support", "Help Desk Engineer", "IN", { category: "engineering", salary_text: null }),
 ];
 const FLAGS = ["TIER_CONTINUATION_ENABLED", "SHARED_RANKING_CACHE_ENABLED", "RANKING_POOL_VERSION"];
-const END = /end.?of.?results|no more (results|jobs)|endMessage|end_message|isEnd|reachedEnd|exhausted|broadened/i;
 
 let GET: (r: Request) => Promise<Response>;
 const call = async (qs = "pageSize=50") => (await GET(new Request(`http://localhost/api/jobs/recommended?${qs}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
-const ids = (b: any) => b.jobs.map((j: any) => j.id);
 
 beforeAll(async () => {
   Object.assign(process.env, {
