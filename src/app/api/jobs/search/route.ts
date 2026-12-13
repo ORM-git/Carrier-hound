@@ -28,6 +28,7 @@ import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBa
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
+import { warnMissingServiceKeyOnce } from "@/lib/jobs/serviceKeyGuard";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
@@ -208,6 +209,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv)
     );
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
+    // Degraded deployment: every paid-only column is masked for every reader (Pro included) and a guest's
+    // location filter cannot match. Loud once per process, never a 500 - the read still works, degraded.
+    if (!hasServiceKey) warnMissingServiceKeyOnce(log);
     const sponsorshipFilterOn = sponsorshipFilterActive(searchParams, process.env, targetTable);
 
     // Check optional Pro entitlement and user preferences via Bearer token
