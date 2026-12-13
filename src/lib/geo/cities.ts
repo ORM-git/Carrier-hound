@@ -261,6 +261,17 @@ export const TRUSTED_CITIES: GeoLocation[] = [
     aliases: ['mumbai', 'bombay', 'navi mumbai', 'thane', 'bkc', 'powai'],
   },
   {
+    // Gurugram is its own city, not a spelling of Delhi NCR: a reader who picks it and is shown Noida, Faridabad and
+    // Ghaziabad has a control doing something other than what it says. The metro entry below still covers it, so a
+    // reader who wants the whole NCR picks Delhi NCR and gets all of it.
+    id: 'gurugram',
+    name: 'Gurugram',
+    countryCode: 'IN',
+    region: 'asia_pac',
+    coordinates: [77.0266, 28.4595],
+    aliases: ['gurugram', 'gurgaon'],
+  },
+  {
     id: 'delhi-ncr',
     name: 'Delhi NCR',
     countryCode: 'IN',

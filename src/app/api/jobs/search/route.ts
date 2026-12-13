@@ -1,4 +1,5 @@
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
+import { locationOrClause, resolveLocationFilter } from "@/lib/jobs/locationFilter";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
@@ -692,12 +693,30 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
+    const cityParam = searchParams.get("city") || "";
+    const cityCleared = cityParam.trim().toLowerCase() === "all";
+    // Read from the param, not from filterBar: a relaxation rung that clears the location is a deliberate widening,
+    // and the saved city must not quietly narrow it back. So the saved city applies only when the reader asked for no
+    // location at all.
+    const explicitLocation = Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all");
+    const savedCityParam = cityCleared || !cityParam.trim() || cityParam.trim().toLowerCase() === "all" ? "" : cityParam.trim();
+    if (!explicitLocation && savedCityParam) {
+      // The saved city narrows this feed too, so switching to Newest does not silently drop it. Both this and the
+      // explicit block below resolve through the location registry, in this route and in recommended: one bare
+      // `location ILIKE '%gurgaon%'` returns 1,651 of the 2,259 rows Gurugram has.
+      const resolvedCity = resolveLocationFilter(savedCityParam);
+      const cityClause = resolvedCity.kind === "patterns" ? locationOrClause(resolvedCity.patterns) : null;
+      if (cityClause) query = query.or(cityClause);
+      else if (resolvedCity.patterns.length === 1) query = query.ilike("location", "%" + resolvedCity.patterns[0] + "%");
+    }
     if (filterBar.location && filterBar.location.trim() && filterBar.location.toLowerCase() !== "all") {
-      const loc = sanitizeSearchQuery(filterBar.location);
-      if (loc.toLowerCase() === "remote") {
+      const resolved = resolveLocationFilter(filterBar.location);
+      if (resolved.kind === "remote") {
         query = query.or("remote.eq.true,location.ilike.%remote%");
-      } else if (loc) {
-        query = query.ilike("location", "%" + loc + "%");
+      } else {
+        const clause = locationOrClause(resolved.patterns);
+        if (clause) query = query.or(clause);
+        else if (resolved.patterns.length === 1) query = query.ilike("location", "%" + resolved.patterns[0] + "%");
       }
     }
 

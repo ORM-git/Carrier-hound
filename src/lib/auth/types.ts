@@ -10,6 +10,9 @@ export interface UserPreferences {
   workAuth?: string;
   country?: string;
   countryCode?: string;
+  /** Saved city / area (migration 20261212a). undefined = not read / not touched by a save, so callers that do
+   *  not know the field never erase it. Empty string = explicitly cleared. */
+  city?: string;
   minSalary?: number;
   salaryCurrency?: string; // 'USD', 'INR', 'EUR', 'GBP'
   dailyDigestOptIn: boolean;

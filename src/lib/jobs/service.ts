@@ -174,6 +174,8 @@ export interface GetJobsOptions {
   workModel?: string;
   datePosted?: string;
   countryCode?: string;
+  /** Saved city filter (Preferences Location section); "all" = the reader cleared it. */
+  city?: string;
   experience?: string;
   salaryMin?: number | string | null;
   /** The reader asked to see jobs below their salary floor. Only a reader's own control ever sets this. */
@@ -693,6 +695,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     workModel,
     datePosted,
     countryCode,
+    city,
     experience,
     salaryMin,
     salaryCurrency,
@@ -806,6 +809,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (prefMinSalary) recParams.set("minSalary", String(prefMinSalary));
         const prefCountry = (preferences as any)?.country ?? (preferences as any)?.countryCode ?? countryCode;
         if (prefCountry && prefCountry !== "all") recParams.set("countryCode", String(prefCountry));
+        // The saved city travels like the saved country: an explicit "all" is the reader clearing the chip, and the
+        // route must not fall back to the saved value in that case.
+        if (city) recParams.set("city", city);
         if (category && category !== "all") recParams.set("category", category);
         if (remoteOnly) recParams.set("remoteOnly", "true");
         if (location && location !== "all") recParams.set("location", location);
@@ -995,6 +1001,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       appendIndustryParams(params, industriesInclude, industriesExclude);
       appendPreferenceExclusionParams(params, prefExclusions);
       if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
+      if (city) params.set("city", city);
       if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
       if (salaryMin && options.belowFloor) params.set("belowFloor", "1");
       if (salaryMin) {

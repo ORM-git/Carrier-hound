@@ -12,12 +12,14 @@ import { normalizeWorkModels, workModelsFromLegacy } from "./feedConstraints";
 
 export interface SavedControlDisplay {
   countryCode?: string;
+  /** Saved city (migration 20261212a): the one place the feed is narrowed to, beside the country. */
+  city?: string;
   jobType?: string;
   workModel?: string;
 }
 
 export type SavedControlKey = keyof SavedControlDisplay;
-export const SAVED_CONTROL_KEYS: SavedControlKey[] = ["countryCode", "jobType", "workModel"];
+export const SAVED_CONTROL_KEYS: SavedControlKey[] = ["countryCode", "city", "jobType", "workModel"];
 
 const JOB_TYPE_IDS = ["full-time", "contract", "part-time", "internship"];
 
@@ -30,6 +32,8 @@ export function savedControlDisplay(prefs: UserPreferences | null | undefined): 
   if (models.length) out.workModel = models.join(",");
   const code = (prefs.countryCode || "").toUpperCase();
   if (code && SUPPORTED_COUNTRIES.some((c: { code: string }) => c.code === code)) out.countryCode = code;
+  const city = (prefs.city || "").trim();
+  if (city) out.city = city;
   return out;
 }
 
@@ -43,6 +47,7 @@ const part = (csv: string | undefined, label: (v: string) => string) => {
 export function savedPrioritiesSummary(d: SavedControlDisplay): string {
   return [
     d.countryCode ? `Country ${d.countryCode}` : "",
+    d.city ? `City ${d.city}` : "",
     part(d.jobType, (v) => v),
     part(d.workModel, (v) => MODEL_LABEL[v] || v),
   ].filter(Boolean).join(", ");
