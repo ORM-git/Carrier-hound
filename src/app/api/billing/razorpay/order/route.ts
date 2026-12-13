@@ -16,9 +16,38 @@ import type { PlanCode } from "@/lib/billing/quota";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 
+import { capturePaymentEvent } from "@/lib/analytics/posthogServer";
 import { createLogger } from "@/lib/observability/logger";
 
 const baseLog = createLogger({ context: { route: "/api/billing/razorpay/order" } });
+
+/**
+ * A refused order is a billing fact, not just a toast. Every post-auth exit records payment_failed with a
+ * stable code (RAZORPAY_CONFIG_ERROR, RATE_LIMITED, ORDER_RECORD_FAILED, ...), so a Buy click that never
+ * reaches the payment sheet is visible server-side even when the browser reports nothing at all.
+ */
+function captureOrderFailure(
+  code: string,
+  userId: string | null | undefined,
+  planCode: string | null | undefined,
+  env: Record<string, any> | undefined,
+): void {
+  if (!userId) return;
+  const mode: "live" | "test" = getRuntimeEnv("RAZORPAY_MODE", env) === "test" ? "test" : "live";
+  void capturePaymentEvent({
+    distinctId: userId,
+    event: "payment_failed",
+    plan: planCode || null,
+    kind: "plan",
+    mode,
+    amountPaise: null,
+    currency: null,
+    transactionKey: `order_attempt:${code}:${userId}:${Date.now()}`,
+    reason: code,
+    code,
+    env,
+  });
+}
 
 export const runtime = "edge";
 
@@ -189,6 +218,8 @@ export async function POST(req: Request) {
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
   const deps = (req as any).__testDeps || {};
   const cfEnv = await getCloudflareEnv(deps);
+  // Kept for the catch-all: an unexpected throw is still a Buy click that ended without a sheet.
+  let requestUserId: string | null = null;
   try {
     if (getRuntimeEnv("NEXT_PUBLIC_BILLING_ENABLED", cfEnv) !== "true") {
       return NextResponse.json(
@@ -240,6 +271,7 @@ export async function POST(req: Request) {
     if (userError || !user) {
       return NextResponse.json({ error: "Invalid user session token" }, { status: 401 });
     }
+    requestUserId = user.id;
 
     // Server-authoritative mode & key validation (Audit Blocker B2)
     // 1. Explicit env var RAZORPAY_MODE is strictly required: allowed values "test" or "live".
@@ -247,6 +279,7 @@ export async function POST(req: Request) {
     const configuredMode = getRuntimeEnv("RAZORPAY_MODE", cfEnv);
     if (configuredMode !== "test" && configuredMode !== "live") {
       log.error("Payment configuration error: invalid or missing mode");
+      captureOrderFailure("RAZORPAY_CONFIG_ERROR", user?.id, null, cfEnv);
       return NextResponse.json(
         {
           error: "Payment configuration error",
@@ -263,6 +296,7 @@ export async function POST(req: Request) {
 
     if (!keyId || !keySecret) {
       log.error("Payment configuration error: missing credentials");
+      captureOrderFailure("RAZORPAY_CONFIG_ERROR", user?.id, null, cfEnv);
       return NextResponse.json(
         {
           error: "Payment configuration error",
@@ -280,6 +314,7 @@ export async function POST(req: Request) {
     const expectedPrefix = configuredMode === "test" ? "rzp_test_" : "rzp_live_";
     if (!keyId.startsWith(expectedPrefix) || resolvedMode !== configuredMode) {
       log.error("Payment configuration error: key prefix does not match configured mode");
+      captureOrderFailure("RAZORPAY_CONFIG_ERROR", user?.id, null, cfEnv);
       return NextResponse.json(
         {
           error: "Payment configuration error",
@@ -295,6 +330,7 @@ export async function POST(req: Request) {
       (keyId.startsWith("rzp_test_") || configuredMode === "test")
     ) {
       log.error("FATAL CONFIGURATION ERROR: Razorpay test keys refused on production host");
+      captureOrderFailure("RAZORPAY_TEST_KEYS_ON_PROD", user?.id, null, cfEnv);
       return NextResponse.json(
         {
           error: "Payment configuration error",
@@ -314,6 +350,7 @@ export async function POST(req: Request) {
     });
 
     if (!pricing) {
+      captureOrderFailure("INVALID_PLAN_CODE", user?.id, null, cfEnv);
       return NextResponse.json({ error: "Invalid plan or addon code" }, { status: 400 });
     }
 
@@ -388,6 +425,7 @@ export async function POST(req: Request) {
     if (!orderRateLimit.allowed) {
       if (orderRateLimit.source === "unavailable") {
         log.error("Order rate limit store unavailable; failing closed");
+        captureOrderFailure("RATE_LIMIT_UNAVAILABLE", user.id, body.planCode, cfEnv);
         return NextResponse.json(
           {
             error: "Order rate limiting is temporarily unavailable. Please try again shortly.",
@@ -397,6 +435,7 @@ export async function POST(req: Request) {
         );
       }
       const retryAfter = Math.max(1, Math.ceil(orderRateLimit.retryAfter || 0));
+      captureOrderFailure("RATE_LIMITED", user.id, body.planCode, cfEnv);
       return NextResponse.json(
         {
           error: "Too many order attempts. Please wait before trying again.",
@@ -503,6 +542,7 @@ export async function POST(req: Request) {
 
     if (!rzpRes.ok) {
       const err = await rzpRes.json().catch(() => ({}));
+      captureOrderFailure(`RAZORPAY_ORDER_${rzpRes.status || 500}`, user.id, pricing.code, cfEnv);
       return NextResponse.json(
         { error: err.error?.description || "Failed to create Razorpay order" },
         { status: rzpRes.status || 500 }
@@ -553,6 +593,7 @@ export async function POST(req: Request) {
       );
     }
     if (insertErr) {
+      captureOrderFailure("ORDER_RECORD_FAILED", user.id, pricing.code, cfEnv);
       log.error("Critical: payment_orders insert failed; failing closed", {
         error: insertErr?.message || String(insertErr),
       });
@@ -573,6 +614,7 @@ export async function POST(req: Request) {
     });
   } catch (err: any) {
     reportRequestErrorToSentry(req, err);
+    captureOrderFailure("ORDER_UNEXPECTED", requestUserId, null, cfEnv);
     return NextResponse.json({ error: err?.message || "Internal server error" }, { status: 500 });
   }
 }

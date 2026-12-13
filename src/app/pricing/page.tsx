@@ -297,15 +297,34 @@ export default function PricingPage() {
     }});
   }, [pendingKey, user?.id]);
 
+  // Every failed checkout leaves one stable code behind (payment_failed.code), so a Buy that never reaches
+  // the payment sheet is visible in analytics instead of silently missing from the funnel.
+  const reportCheckoutFailure = (code: string, plan?: string, mode?: string) => {
+    phCapture("payment_failed", {
+      code,
+      plan: plan || selectedPlan,
+      mode: mode || "one_time",
+      stage: "checkout",
+      source: "pricing",
+    });
+  };
+
   const handleBuyPlan = async (planCode: string) => {
     phCapture("upgrade_clicked", { plan: planCode });
-    if (!authReady || !recoveryReady) return;
+    if (!authReady || !recoveryReady) {
+      phCapture("payment_click_blocked", { reason: "session_not_ready", plan: planCode });
+      toast.error("Please wait a moment while we finish loading your account, then try again.");
+      return;
+    }
     if (!isBillingEnabled) {
       toast.error("Payments not enabled. Billing is currently disabled.");
       return;
     }
     // Synchronous in-flight guard: acquired before any auth await
     if (checkoutLockRef.current || loadingCheckout !== null) {
+      // A click that lands while another checkout holds the lock used to be silent. Say so instead.
+      phCapture("payment_click_blocked", { reason: "checkout_in_progress", plan: planCode });
+      toast.error("A checkout is already open. Finish or close it first.");
       return;
     }
     checkoutLockRef.current = true;
@@ -341,6 +360,8 @@ export default function PricingPage() {
       if (sessionStorage.getItem(`cm_pending_payment:${currentUser.id}`)) {
         checkoutLockRef.current = true;
         setLoadingCheckout("confirmation");
+        phCapture("payment_click_blocked", { reason: "pending_payment", plan: planCode });
+        toast.error("A payment is already being confirmed. Use the panel below to check it.");
         return;
       }
     } catch {
@@ -369,6 +390,7 @@ export default function PricingPage() {
           consent: consentRecord,
           // Fires once the server has created the subscription, so failed order creation is not counted as a started payment.
           onOrderCreated: () => phCapture("payment_started", { plan: "monthly", mode: "subscription" }),
+          onFailure: (code: string) => reportCheckoutFailure(code, "monthly", "subscription"),
           redirectTarget: "/pricing",
           onError: (errMsg) => {
             resetLock();
@@ -396,6 +418,7 @@ export default function PricingPage() {
         planCode,
         // Fires once the server has created the order, so failed order creation is not counted as a started payment.
         onOrderCreated: () => phCapture("payment_started", { plan: planCode, mode: "one_time" }),
+        onFailure: (code: string) => reportCheckoutFailure(code, planCode, "one_time"),
         offerId: offer && !promoCode ? offer.offerId || undefined : undefined,
         promoCode: promoCode || undefined,
         onOfferRejected: (code) => {
@@ -719,7 +742,9 @@ export default function PricingPage() {
                         : "bg-[#090E34] text-white hover:bg-slate-800 dark:bg-white dark:text-[#090E34] dark:hover:bg-slate-200"
                     )}
                   >
-                    {planLocked ? (
+                    {loadingCheckout === plan.id ? (
+                      "Opening checkout..."
+                    ) : planLocked ? (
                       <>Buy {plan.name}</>
                     ) : offer && !planUpgrade ? (
                       `Buy ${plan.name} \u00B7 ${formatPriceINR(offerPriceINR(plan.price, offer.offer))}`
