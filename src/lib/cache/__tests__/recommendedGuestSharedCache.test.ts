@@ -8,9 +8,9 @@ const mem = () => {
   return { m, redis };
 };
 const on = (extra: Record<string, string> = {}) => (n: string) => ({ RECOMMENDED_GUEST_SHARED_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1", ...extra } as Record<string, string>)[n];
-const body = (o: object = {}) => JSON.stringify({ jobs: [{ id: "a", matchScore: null }], totalCount: 1, personalized: false, isPro: false, page: 1, pageSize: 25, ...o });
+const body = (o: object = {}) => JSON.stringify({ jobs: [{ id: "a", matchScore: null }], totalCount: 1, personalized: false, isPro: false, page: 1, pageSize: 1, ...o });
 const res = (b: string, headers: Record<string, string> = {}) => new Response(b, { status: 200, headers: { "content-type": "application/json", ...headers } });
-const URL_ = "https://x.test/api/jobs/recommended?pageSize=25";
+const URL_ = "https://x.test/api/jobs/recommended?pageSize=1";
 
 describe("withRecommendedGuestCache", () => {
   it("flag OFF: handler runs every time, nothing cached", async () => {
@@ -57,6 +57,20 @@ describe("withRecommendedGuestCache", () => {
     const m2 = mem();
     await withRecommendedGuestCache(new Request(URL_), (n) => (n === "RECOMMENDED_GUEST_SHARED_CACHE_ENABLED" ? "true" : undefined), h, { redis: m2.redis });
     expect(m2.m.size).toBe(0);
+  });
+  it("a short page is never stored, and a body that is not JSON still gets served", async () => {
+    // Owner, 13 Dec: "list rukna nhi chyiye". A stored short body is an end-of-list served to every guest, so it is not
+    // stored; the rule lives in isSharedSafeBody and never inspects the response the store is about to read.
+    const { m, redis } = mem();
+    const shortBody = vi.fn(async () => res(JSON.stringify({ jobs: [{ id: "a", matchScore: null }], isPro: false, page: 1, pageSize: 25 })));
+    await withRecommendedGuestCache(new Request("https://x.test/api/jobs/recommended?pageSize=25"), on(), shortBody, { redis });
+    expect(m.size).toBe(0);
+    // A body the rule cannot read must not break the response: served as before, simply not shared.
+    const broken = vi.fn(async () => res("not json at all"));
+    const served = await withRecommendedGuestCache(new Request("https://x.test/api/jobs/recommended?pageSize=25"), on(), broken, { redis });
+    expect(served.status).toBe(200);
+    expect(await served.text()).toBe("not json at all");
+    expect(m.size).toBe(0);
   });
   it("a search-route entry is never served for recommended (route is in the key)", async () => {
     const { m, redis } = mem(); const h = vi.fn(async () => res(body()));

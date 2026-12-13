@@ -1165,12 +1165,35 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let ladderTailHasNext = false;
     // Every row the composed ladder can return, strict pool included, so a terminal row is hydrated like any other.
     let rowsByIdForLadder: Map<string, any> = new Map();
-    // Skip widening when the strict pool was slow, or already covers rows beyond this page (QA, owner
-    // P0: a literal ">= pageSize" would break the pinned paging-across-tiers contract, row 49).
-    const skipTierContinuation = dbPaging || poolDegraded || strictMs > STRICT_SLOW_MS || cappedJobs.length > to + 1;
-    if (strictMs > STRICT_SLOW_MS) {
-      log.warn("Strict pool slow; skipping tier continuation", { strictMs, thresholdMs: STRICT_SLOW_MS });
+    // Skip widening only when there is nothing to widen (db paging, a degraded pool, or a pool that already covers
+    // rows beyond this page - QA, owner P0: a literal ">= pageSize" would break the pinned paging-across-tiers contract,
+    // row 49), or when the tier budget is genuinely spent.
+    //
+    // Owner, 13 Dec: a SLOW strict pool is not one of those reasons. It used to be (`strictMs > STRICT_SLOW_MS` skipped
+    // the ladder entirely), which meant the case that most needs the ladder - a strict pool that came back short and
+    // slow - was the one case that refused to continue, and a slow query turned into a feed that looked empty: he
+    // photographed exactly that, three cards under a saved Full-time filter on the match sort. Latency buys a smaller
+    // tier budget, not no tiers.
+    const strictSlow = strictMs > STRICT_SLOW_MS;
+    // A degraded pool is the strongest case for the ladder, not a reason to skip it: the plain-pool fallback is what a
+    // strict pool that ran out of its cap degrades to, and it is a SHORT page - the exact shape the owner photographed
+    // (three cards, signed in, match sort, saved Full-time filter). It used to be listed below as a skip reason, which
+    // meant a slow query both lost its personalised pool and stopped filling. The rows it did return are kept.
+    // What is actually left of this request's tier budget, not a slice computed from scratch: the deadline above already
+    // accounts for the total budget and any clamp the request picked up.
+    const tierBudgetLeftMs = Math.max(0, tierDeadline - Date.now());
+    const skipTierContinuation = dbPaging || cappedJobs.length > to + 1 || tierBudgetLeftMs <= 0;
+    if (strictSlow && !skipTierContinuation) {
+      log.warn("Strict pool slow; continuing with the rest of the tier budget", {
+        strictMs, thresholdMs: STRICT_SLOW_MS, tierBudgetLeftMs,
+      });
+    } else if (strictSlow) {
+      log.warn("Strict pool slow and the tier budget is spent; serving the strict rows", {
+        strictMs, thresholdMs: STRICT_SLOW_MS, tierBudgetLeftMs,
+      });
     }
+    // The ladder runs against what is left of this request's budget rather than a fixed slice of it, so a slow strict
+    // pool shortens the rungs instead of cancelling them (tierDeadline above is that deadline).
     const tierStart = Date.now();
     if (tierContinuationOn && !skipTierContinuation) {
       // Owner 9 Dec (reading B): each tier relaxes ONLY its own filter on top of the strict list; every other
@@ -1233,16 +1256,21 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const tierFanout = await runTierFanout<any>({
         order: declaredOrder,
         concurrency: TIER_QUERY_CONCURRENCY,
-        covered: () => pools.reduce((n, p) => n + p.jobs.length, 0) > to + 1,
+        // A page is covered either by rows or by the clock: once the budget is spent, stop starting rungs.
+        covered: () => Date.now() >= tierDeadline || pools.reduce((n, p) => n + p.jobs.length, 0) > to + 1,
         query: async (relaxation) => {
           const spec = relaxTier[relaxation as Relaxation];
           const tierAnswers = tierAnswersFor(relaxation);
+          // What is left decides the cap: a full cap for a fast pool, a shorter one after a slow strict query, and no
+          // query at all once the budget is gone.
+          const remainingMs = tierDeadline - Date.now();
+          if (remainingMs <= 0) return { kind: "timeout" as const };
           // Owner, 13 Dec: one rung is capped, so a rung that never settles cannot spend the whole tier budget and
           // leave the page to answer at its deadline. The strict rows are already in hand; the ladder must never be
           // able to cost them.
           const tierOutcome = await withQueryBudget(
             buildPoolQuery(tierAnswers, false, false, undefined, { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly)),
-            TIER_QUERY_CAP_MS,
+            Math.max(400, Math.min(TIER_QUERY_CAP_MS, remainingMs)),
           );
           if (tierOutcome.kind === "timeout") return { kind: "timeout" as const };
           const { data: tierRows, error: tierError } = tierOutcome.result;
@@ -1295,7 +1323,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // newest-first from the oldest composed row. Offset math uses the COMPOSED length, which is deterministic per
     // request, so page 2 continues where page 1 stopped instead of re-reading the same rows.
     const composedLength = cappedJobs.length;
-    if (tierContinuationOn && ladderRungs.length > 0 && !dbPaging && !cachedIds && !poolDegraded && to + 1 > composedLength) {
+    // No rung count guard and no degraded guard (owner, 13 Dec: "list rukna nhi chyiye"): with no rung the terminal state
+    // is the unfiltered feed itself, and a degraded pool that came back short needs the continuation most. A feed that
+    // ends is the defect this exists to fix.
+    if (tierContinuationOn && !dbPaging && !cachedIds && to + 1 > composedLength) {
       const terminalFilters = {
         ...strictFilters,
         category: "", remoteOnly: false, countryCode: "", location: "", jobType: "", level: "", experience: "",

@@ -42,7 +42,10 @@ import { GET as searchGET } from "@/app/api/jobs/search/route";
 import { SEARCH_CACHE_BEFORE_LIMITER_FLAG, searchCacheBeforeLimiterEnabled } from "@/lib/cache/searchCacheBeforeLimiter";
 import { getFlagDefinition } from "@/lib/flags/flags";
 
-const URL_ = "http://localhost/api/jobs/search?sortBy=newest&pageSize=10";
+// pageSize 1 with one seeded row: a FULL page, which is what the shared cache will store. A short or empty page is
+// never shared (isSharedSafeBody), and these cases are about the limiter ordering, not page length.
+const URL_ = "http://localhost/api/jobs/search?sortBy=newest&pageSize=1";
+const ROW = { id: "a1", title: "Frontend Engineer", company: "Acme", location: "Remote", category: "software", remote: true, remote_scope: "worldwide", country_code: "US", job_type: "full-time", verified: true, status: "active", is_active: true, source_type: "direct", posted_at: "2026-01-01T00:00:00Z", created_at: "2026-01-01T00:00:00Z", first_seen_at: "2026-01-01T00:00:00Z" };
 const guest = async () => {
   const res = await searchGET(new Request(URL_, { headers: { "x-forwarded-for": "203.0.113.9" } }));
   return { status: res.status, cache: res.headers.get("x-cm-shared-cache"), text: await res.text() };
@@ -58,6 +61,7 @@ beforeEach(() => {
   delete process.env[SEARCH_CACHE_BEFORE_LIMITER_FLAG];
   db.rpcCalls = 0;
   db.redis.clear();
+  db.rows = [ROW];
 });
 afterEach(() => vi.resetModules());
 

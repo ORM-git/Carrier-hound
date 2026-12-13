@@ -104,8 +104,22 @@ export function isSharedSafeBody(body: string): boolean {
   try {
     const b = JSON.parse(body);
     // A stable-search-session token is bound to one binding and one membership snapshot: never shared.
-    return b?.isPro === false && b.session === undefined && Array.isArray(b.jobs) && b.jobs.every((j: { matchScore?: unknown }) => j?.matchScore === null || j?.matchScore === undefined);
+    if (!(b?.isPro === false && b.session === undefined && Array.isArray(b.jobs)
+      && b.jobs.every((j: { matchScore?: unknown }) => j?.matchScore === null || j?.matchScore === undefined))) return false;
+    // A SHORT page is never stored (owner, 13 Dec: "list rukna nhi chyiye"). A body that came back short can be a
+    // transient shortfall - a rung that timed out, a pool that degraded - and storing it would hand every guest an
+    // end-of-list the route could have filled, for the entry's whole life. One rule, in the one place that decides what
+    // may be shared, so no wrapper has to inspect a response before handing it over.
+    return !isShortPage(b);
   } catch { return false; }
+}
+
+/** Fewer rows than the page asked for, and the body itself says nothing follows. */
+function isShortPage(b: any): boolean {
+  const rows = Array.isArray(b?.jobs) ? b.jobs.length : null;
+  const pageSize = Number(b?.pageSize);
+  if (rows === null || !Number.isFinite(pageSize) || pageSize <= 0) return false;
+  return rows < pageSize && !b?.hasNextPage;
 }
 
 export interface SharedSearchCache {

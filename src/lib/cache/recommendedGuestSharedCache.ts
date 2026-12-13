@@ -32,5 +32,8 @@ export async function withRecommendedGuestCache(
   if (cache.hit) return cache.hit;
   const res = await handler();
   if (res.headers.get("x-cm-degraded")) return res;
+  // A short page is not stored, and that rule lives in isSharedSafeBody with the other rules about what may be shared -
+  // not here. Inspecting the response in this wrapper meant cloning it before the store read it, which is the sort of
+  // thing that breaks a cache quietly; one rule, one place, and the store keeps the response it was given.
   return cache.store(res);
 }
