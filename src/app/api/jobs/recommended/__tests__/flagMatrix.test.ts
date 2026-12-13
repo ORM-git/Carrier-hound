@@ -80,7 +80,8 @@ const request = async (qs: string, token: string | null) =>
 
 function applyFlags(f: Flags) {
   for (const k of ENV) delete process.env[k];
-  if (f.T) process.env.TIER_CONTINUATION_ENABLED = "true";
+  // The ladder ships ON (owner 13 Dec), so the OFF state is an explicit false, not an absent variable.
+  process.env.TIER_CONTINUATION_ENABLED = f.T ? "true" : "false";
   if (f.C) process.env.SHARED_RANKING_CACHE_ENABLED = "true";
   if (f.P) process.env.RANKING_POOL_VERSION = "wave-42";
 }

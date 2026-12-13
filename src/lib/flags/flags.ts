@@ -17,16 +17,45 @@
 /** "truthy_words": true, 1, yes or on, case-insensitive after trim (AI_GLOBAL_DISABLE). */
 /** "strict_one": only the exact string "1" (CM_EXCLUDED_SKILLS_RPC, CM_PREFERRED_SKILLS_RANKING). */
 /** "one_or_true": exactly "1" or "true" (the AI streaming flags). */
-export type FlagRule = "strict_true" | "truthy_words" | "strict_one" | "one_or_true";
+/** "off_by_explicit_false": on unless the value is explicitly false-y. For behaviour that ships with the deploy. */
+export type FlagRule = "strict_true" | "truthy_words" | "strict_one" | "one_or_true" | "off_by_explicit_false";
 
 export interface FlagDefinition {
   envVar: string;
   rule: FlagRule;
-  /** Value when the variable is unset. Always false today. */
+  /**
+   * Value when the variable is unset. The literal `false`, always. A flag that must ship ON is named in
+   * SHIP_ON_FLAGS with its reason; it is never expressed by widening this type, because a type that was `false` for
+   * a reason becomes a suggestion the moment it is `boolean`.
+   */
   defaultEnabled: false;
   /** Where the flag is read. Public flags are inlined at build time. */
   scope: "server" | "public-build";
   description: string;
+}
+
+/**
+ * The flags that ship ON, and the instruction behind each one.
+ *
+ * This is the only way a flag is on when the host says nothing. It is a named list rather than a widened type so a
+ * reader can see that exactly one flag behaves this way and why, and so adding a second one is a visible act with a
+ * sentence attached to it.
+ */
+export const SHIP_ON_FLAGS: readonly { envVar: string; reason: string }[] = [
+  {
+    envVar: "TIER_CONTINUATION_ENABLED",
+    // Owner, 13 Dec, on two screenshots of a filtered feed that ended: "khatam nhi hona chyiye ... ek engineering
+    // catagory ke jobs jab tak khatam nhi hota he tab tak dikhate raho filters halki halki loose karte hue". The feed
+    // must not end; it relaxes one filter at a time instead, and says which one on every row it widens.
+    reason: "The feed must never end: it relaxes one filter at a time instead, in the ladder order, marking every widened row (owner, 13 Dec).",
+  },
+];
+
+const SHIP_ON = new Set(SHIP_ON_FLAGS.map((f) => f.envVar));
+
+/** True when this flag is ON while the host environment says nothing about it. */
+export function shipsOn(envVar: string): boolean {
+  return SHIP_ON.has(envVar);
 }
 
 export const FLAGS: readonly FlagDefinition[] = [
@@ -119,8 +148,11 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/ai/stream asks the provider for a streamed completion and assembles it server-side before sanitizing." },
   { envVar: "SHARED_RANKING_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Row 73: shared ranked-list cache on /api/jobs/recommended for signed-in users; needs RANKING_POOL_VERSION and is skipped while either continuation flag is on." },
-  { envVar: "TIER_CONTINUATION_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "/api/jobs/recommended widens through later tiers when the first pool runs short." },
+  // Owner, 13 Dec: the feed relaxes filters one at a time instead of ending, on both job routes. Ships on: an unset
+  // or unrecognised value is ON, and only an explicit false turns it off, so the behaviour does not depend on a host
+  // env var nobody can read from the worker. Order and labels live in src/lib/jobs/relaxationLadder.ts.
+  { envVar: "TIER_CONTINUATION_ENABLED", rule: "off_by_explicit_false", defaultEnabled: false, scope: "server",
+    description: "/api/jobs/recommended and /api/jobs/search relax one filter at a time when the strict pool runs short, in the ladder order (salary, date, work model, job type, level, location, category, country), and mark every widened row. OFF (explicit false) = the feed ends at the strict pool, as before." },
   { envVar: "CONTINUATION_POOL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended builds a continuation pool when no cached ids exist." },
   { envVar: "CM_EXCLUDED_SKILLS_RPC", rule: "strict_one", defaultEnabled: false, scope: "server",
@@ -158,9 +190,11 @@ export function isFlagEnabled(
   const def = getFlagDefinition(envVar);
   if (!def) throw new Error(`Unknown feature flag: ${envVar}`);
   const raw = env[envVar];
-  if (typeof raw !== "string") return def.defaultEnabled;
+  // Unset: the registry default, unless this flag is named in SHIP_ON_FLAGS.
+  if (typeof raw !== "string") return def.defaultEnabled || shipsOn(envVar);
   if (def.rule === "strict_true") return raw === "true";
   if (def.rule === "strict_one") return raw === "1";
+  if (def.rule === "off_by_explicit_false") return !["false", "0", "off", "no"].includes(raw.trim().toLowerCase());
   if (def.rule === "one_or_true") return raw === "1" || raw === "true";
   const v = raw.trim().toLowerCase();
   return v === "true" || v === "1" || v === "yes" || v === "on";
