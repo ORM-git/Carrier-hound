@@ -718,6 +718,19 @@ function decodeHtmlEntities(str: string): string {
 }
 
 /**
+ * An og:image is a social card, and on most corporate sites that is a photograph or a wide banner
+ * (a roofing before/after shot, a photo of a truck, a video cover). A logo is square within a small
+ * tolerance, so a non-square og:image is never used as a company logo: the card keeps its letter tile
+ * instead, because a real image of the wrong thing is worse than an honest tile.
+ */
+export function isSquareishLogo(width: number, height: number, tolerance: number = 0.12): boolean {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return false;
+  const long = Math.max(width, height);
+  const short = Math.min(width, height);
+  return (long - short) / long <= tolerance;
+}
+
+/**
  * Parses candidate icon URLs and og:image from an HTML document.
  */
 export function parsePageImages(
@@ -836,7 +849,7 @@ export async function inspectCompanyHomepage(
   // 2. Optional social-image fallback: preserve the durable logo contract's opt-out and host policy.
   if (ogImageUrl && includeOgImage && !isAtsImageUrl(ogImageUrl)) {
     const imgData = await downloadAndValidateImage(ogImageUrl, minSize);
-    if (imgData && !(await isRejected(imgData.buffer))) {
+    if (imgData && isSquareishLogo(imgData.width, imgData.height) && !(await isRejected(imgData.buffer))) {
       return {
         imageUrl: ogImageUrl,
         source: "homepage-icon",
@@ -1006,7 +1019,7 @@ export async function resolveCompanyLogo(
       // Check board og:image
       if (ogImageUrl && !isAtsImageUrl(ogImageUrl)) {
         const imgData = await downloadAndValidateImage(ogImageUrl, 128);
-        if (imgData && !(await isRejected(imgData.buffer))) {
+        if (imgData && isSquareishLogo(imgData.width, imgData.height) && !(await isRejected(imgData.buffer))) {
           return {
             imageUrl: ogImageUrl,
             source: "ats-board",
