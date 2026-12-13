@@ -219,16 +219,17 @@ export async function runJobCleanup(
     ? `expires_at.lt.${nowIso},posted_at.lt.${postedCutoff}`
     : `expires_at.lt.${nowIso},last_seen_at.lt.${unseenCutoff},posted_at.lt.${postedCutoff}`;
 
-  const buildExpiryQuery = (from: number, to: number) =>
+  // The live query keeps the exact chain it always had, ending in .limit(1000). Only the dry run pages, and it pages
+  // with .range on its own chain, so the live read shape does not change with the dry run's reporting needs.
+  const expirySelect = () =>
     supabase
       .from('jobs')
       .select('id, title, company, source, source_type, last_seen_at, posted_at, expires_at')
       .eq('is_active', true)
-      .or(orFilter)
-      .range(from, to);
+      .or(orFilter);
   const res = dryRun
-    ? await drainPages<any>(buildExpiryQuery).then((drained) => ({ data: drained.rows, error: drained.error }))
-    : await buildExpiryQuery(0, 999);
+    ? await drainPages<any>((from, to) => expirySelect().range(from, to)).then((drained) => ({ data: drained.rows, error: drained.error }))
+    : await expirySelect().limit(1000);
 
   if (res.error && res.error.message.includes('does not exist')) {
     console.warn(`   ⚠️ [Cleanup] Notice: 'is_active' or 'posted_at' column not yet migrated. Falling back to status='active'.`);
@@ -364,16 +365,15 @@ export async function runJobCleanup(
   let purgeJobs: any[] | null = null;
   let selectPurgeError: any = null;
 
-  const buildPurgeQuery = (from: number, to: number) =>
+  const purgeSelect = () =>
     supabase
       .from('jobs')
       .select('id, title, company, source, last_seen_at, status')
       .or(`is_active.eq.false,status.eq.expired`)
-      .lt('last_seen_at', deleteCutoff)
-      .range(from, to);
+      .lt('last_seen_at', deleteCutoff);
   const purgeRes = dryRun
-    ? await drainPages<any>(buildPurgeQuery).then((drained) => ({ data: drained.rows, error: drained.error }))
-    : await buildPurgeQuery(0, 999);
+    ? await drainPages<any>((from, to) => purgeSelect().range(from, to)).then((drained) => ({ data: drained.rows, error: drained.error }))
+    : await purgeSelect().limit(1000);
 
   if (purgeRes.error && purgeRes.error.message.includes('does not exist')) {
     const fallbackPurge = await supabase
