@@ -20,6 +20,12 @@ import { expandCategoryFilter, resolveCategorySlug } from "@/lib/taxonomy";
 // filters, so the list and its count cannot take different definitions. Not an env flag: no new runtime switch.
 export const CATEGORY_TITLE_FALLBACK_ENABLED = false;
 
+// A term earns its place if it names an occupation. A term that only names a department or a sector is a qualifier
+// and will match every role inside it: "operations" matched Talent Operations, Sales Operations and Maintenance
+// Operations; "retail" as a classifier term matches retail sales associates. Measured on 13 Dec across every chip:
+// the sales chip, whose nine terms are all occupations, disagrees with the stored category on 9.3% of its matches;
+// the operations chip, built on the bare word, disagreed on 44%. Add occupations, not departments.
+//
 export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   education: ["education", "teacher", "teaching"],
   logistics: ["logistics", "warehouse", "supply chain"],
@@ -72,9 +78,18 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   // 12 Dec: the last slugs still matching on a raw substring. operations matched "DevOps" on %ops%, which is why a
   // Healthcare reader saw 7 healthcare rows and 18 others while the catalog said 1. Whole words and whole phrases
   // only, and the catalog counts with this same list (countCategories below), so the chip and the page agree.
-  operations: ["operations", "operation", "operational", "ops", "business operations", "revenue operations", "process improvement"],
+  // 13 Dec: the bare word was 7,179 of this chip's 8,100 disagreements - "operations" is the qualifier in "Talent
+  // Operations", "Sales Operations", "Maintenance Operations", so it matched every role inside a department. The
+  // occupations below keep the jobs the chip exists for and drop the qualifier use.
+  operations: ["operations manager", "operations analyst", "operations associate", "operations coordinator",
+    "operations specialist", "operations director", "operations lead", "head of operations", "director of operations",
+    "vp of operations", "operations executive", "business operations", "revenue operations", "process improvement"],
   "customer-support": ["customer support", "customer service", "customer success", "customer experience", "technical support", "support engineer", "support specialist", "support analyst", "support agent", "support representative", "support", "help desk", "call center", "contact center", "client support"],
-  legal: ["legal", "compliance", "regulatory", "paralegal", "counsel", "attorney", "lawyer", "contracts manager", "contract manager"],
+  // 13 Dec: bare "compliance" reached 2,778 rows and 1,096 of them were stored in another real category -
+  // "Compliance Testing Engineer" is an engineer. The compliance occupations stay.
+  legal: ["legal", "compliance officer", "compliance analyst", "compliance manager", "compliance specialist",
+    "compliance counsel", "compliance director", "regulatory", "paralegal", "counsel", "attorney", "lawyer",
+    "contracts manager", "contract manager"],
   healthcare: ["healthcare", "health", "clinical", "medical", "nurse", "nursing", "pharma", "pharmaceutical", "biotech", "patient", "physician", "hospital", "therapist"],
   // "ai" is whole-word only, so "Airtel" and "Air India" stay out; the phrases carry the rest of the field.
   // "genai" and "gen ai" are here because a whole word cannot match "GenAI" as one token the way the old %ai%
