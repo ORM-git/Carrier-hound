@@ -90,9 +90,11 @@ describe("requirements outrank responsibilities when the cap binds", () => {
 });
 
 describe("the options are switches, and all-off reproduces the old behaviour", () => {
-  it("defaults every rule on", () => {
+  it("defaults every rule on, and the title-only mode off", () => {
+    // titleOnly is a mode, not a rule: the four switches below are the context rules, and titleOnly must default off
+    // because a default of on would starve every caller that forgot to pass options, the backfill included.
     expect(SKILL_EXTRACTION_OPTIONS).toEqual({
-      excludeCompanySections: true, dropHedges: false, dropEligibility: true, preferRequirements: true,
+      titleOnly: false, excludeCompanySections: true, dropHedges: false, dropEligibility: true, preferRequirements: true,
     });
   });
   it("all-off keeps the company sector, the hedge and the clearance", () => {

@@ -114,6 +114,9 @@ export interface SkillExtractionOptions {
 
 /** Production defaults. The measurement harness toggles these one at a time to attribute a change to a fix. */
 export const SKILL_EXTRACTION_OPTIONS: Required<SkillExtractionOptions> = {
+  // OFF: the default reads the title and the body. The title-only mode belongs to the live write path, and a default
+  // of true here would silently starve every caller that forgot to pass options - the backfill included.
+  titleOnly: false,
   excludeCompanySections: true,
   // OFF deliberately. The skills array feeds an exclusion filter: a reader who excludes Python does not want a job
   // that offers Python as "a plus" either, so dropping the term would make the filter under-exclude - the failure a
