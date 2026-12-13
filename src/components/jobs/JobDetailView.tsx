@@ -213,13 +213,15 @@ function SubScoreBar({ label, value, isUnlocked, unknownLabel = "—" }: { label
           {isUnlocked ? (value !== null ? `${value}%` : unknownLabel) : "••%"}
         </span>
       </div>
+      {/* An unknown part has no value: omit aria-valuenow rather than announcing 0, and say so in words, so a screen
+          reader hears "Unknown" instead of "0 percent" for a part nobody recorded. */}
       <div
         className="mt-1 h-1.5 rounded-full bg-[#E2E8F0] overflow-hidden"
         role="progressbar"
         aria-label={`${label} sub-score`}
         aria-valuemin={0}
         aria-valuemax={100}
-        aria-valuenow={shown ? (value as number) : 0}
+        {...(shown ? { "aria-valuenow": value as number } : { "aria-valuetext": isUnlocked ? unknownLabel : "Masked" })}
       >
         <div className="h-full rounded-full bg-[#d8ff49]" style={{ width: `${shown ? value : 0}%` }} />
       </div>

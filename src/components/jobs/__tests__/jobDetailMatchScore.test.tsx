@@ -318,13 +318,19 @@ describe("Company type: the third named part, from real company-category data", 
   it("says Unknown, never 0%, when the row carries no company category", () => {
     show({ job: withCategory(""), preferredCompanyTypes: ["MNC_BIGTECH"] });
     const bar = screen.getByLabelText("Company type sub-score");
-    expect(Number(bar.getAttribute("aria-valuenow"))).toBe(0);
+    // The attribute must be ABSENT, not 0: `Number(getAttribute(...))` is 0 for null, which is how the first
+    // version of this test passed while a screen reader was still being told "0 percent".
+    expect(bar.getAttribute("aria-valuenow")).toBeNull();
+    expect(bar.getAttribute("aria-valuetext")).toBe("Unknown");
     expect(bar.parentElement?.textContent).toContain("Unknown");
     expect(bar.parentElement?.textContent).not.toContain("0%");
   });
 
   it("says Unknown when the reader has chosen no company types", () => {
     show({ job: withCategory("MNC_BIGTECH"), preferredCompanyTypes: [] });
-    expect(screen.getByLabelText("Company type sub-score").parentElement?.textContent).toContain("Unknown");
+    const bar = screen.getByLabelText("Company type sub-score");
+    expect(bar.getAttribute("aria-valuenow")).toBeNull();
+    expect(bar.getAttribute("aria-valuetext")).toBe("Unknown");
+    expect(bar.parentElement?.textContent).toContain("Unknown");
   });
 });
