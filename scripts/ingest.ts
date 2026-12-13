@@ -17,7 +17,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
-import { analyzeWork, shouldAnalyzeAfterIngest } from './lib/analyze-gate';
+import { analyzeWork, refreshPlannerStats, shouldAnalyzeAfterIngest } from './lib/analyze-gate';
 import { buildDescriptionSectionModel, persistedSectionsForStorage, contractVersion as DESCRIPTION_SECTIONS_VERSION } from '../src/lib/jobs/descriptionSectionPersistence';
 import type { FetchContext } from './adapters/types';
 
@@ -1891,15 +1891,15 @@ async function main() {
   }
   if (supabase && !isDryRun && shouldAnalyze) {
     try {
-      const { error: analyzeError } = await supabase.rpc('analyze_after_ingest');
-      if (analyzeError) {
-        if (/could not find|does not exist|function|PGRST202/i.test(analyzeError.message)) {
-          console.log('- Skipping post-ingest ANALYZE: analyze_after_ingest is not applied yet (migration 20261106q_analyze_after_ingest.sql).');
-        } else {
-          console.warn(`- Post-ingest ANALYZE RPC error (non-fatal): ${analyzeError.message}`);
-        }
-      } else {
-        console.log('Post-ingest ANALYZE: jobs, job_descriptions, companies refreshed.');
+      const analyzeOutcome = await refreshPlannerStats(
+        (fn) => supabase.rpc(fn),
+        (line) => console.log(line),
+        (line) => console.warn(line),
+      );
+      if (analyzeOutcome.path === 'split') {
+        console.log(`Post-ingest ANALYZE: ${analyzeOutcome.refreshed.join(', ')} refreshed.`);
+      } else if (analyzeOutcome.path === 'mixed' || analyzeOutcome.path === 'legacy') {
+        console.log(`Post-ingest ANALYZE: ${analyzeOutcome.refreshed.join(', ')} refreshed through analyze_after_ingest (the split is not applied here yet).`);
       }
     } catch (analyzeEx) {
       console.warn(`- Post-ingest ANALYZE failed (non-fatal): ${analyzeEx}`);

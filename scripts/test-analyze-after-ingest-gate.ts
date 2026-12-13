@@ -47,7 +47,10 @@ check(
 check(
   "the call is still guarded to live runs", /if \(supabase && !isDryRun && shouldAnalyze\) \{/.test(ingest)
 );
-check("the ANALYZE call is unchanged", ingest.includes("supabase.rpc('analyze_after_ingest')"));
+check(
+  "ingest refreshes stats through the shared policy helper",
+  ingest.includes("await refreshPlannerStats(")
+);
 
 const runner = fs.readFileSync("scripts/suite-runner.ts", "utf8");
 check(
