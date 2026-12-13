@@ -25,7 +25,7 @@ import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
-import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly } from "@/lib/salary/minFilter";
+import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
@@ -35,6 +35,9 @@ import { SEARCH_EDGE_CACHE_FLAG, applyGuestEdgeCache, searchEdgeCacheEnabled } f
 import { SEARCH_CACHE_BEFORE_LIMITER_FLAG, searchCacheBeforeLimiterEnabled } from "@/lib/cache/searchCacheBeforeLimiter";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
+import { planRungs, rungLabels, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION, type LadderRung } from "@/lib/jobs/relaxationLadder";
+import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
+import type { Relaxation } from "@/lib/checklist/tierContinuation";
 import { FEED_SESSION_SECRET_ENV, MAX_MEMBERS, orderSurvivors, readFeedPage } from "@/lib/pagination/feedSession";
 import { STABLE_SEARCH_FLAG, SESSION_HEADER, cursorPostedAt, openSearchSession, searchBinding, sessionSecret, type OpenedSearchSession } from "@/lib/pagination/searchSessionWire";
 import { isFlagEnabled } from "@/lib/flags/flags";
@@ -477,9 +480,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       );
     }
     // Job Function v2: multi-select, resolved slugs, whole-word short hints. Flag OFF: the old single-slug branches below.
-    const jobFunctionExpr = jobFunctionFilterEnabled(getRuntimeEnv(JOB_FUNCTION_FILTER_FLAG, cfEnv)) && category && category !== "all"
-      ? jobFunctionOrExpression(category)
-      : null;
     if (isRequiredYearsRangeActive(requiredYears) && !hasServiceKey) {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -549,6 +549,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
+
+    // The filter-bar values as one object, so the relaxation ladder can hand the SAME builder a set with one filter
+    // cleared without a second query builder existing (owner, 13 Dec). Strict unless a rung is being read.
+    const strictFilterBar = {
+      category, remoteOnly, countryCode: countryCodeParam, location: locationParam, jobType: jobTypeParam,
+      level: levelParam, experience: experienceParam, workModel: workModelParam, date: dateParam, salaryMin: salaryMinParam,
+    };
+    type FilterBar = typeof strictFilterBar;
+    // The salary floor is hard (owner, 13 Dec): it is not a rung, so no widened query drops it. The only way past it is
+    // the reader asking, `belowFloor=1`, and the rows that answer that ask are marked like any other widened row.
+    const salaryFloorActive = Boolean(salaryMinParam && parseInt(salaryMinParam, 10) > 0);
+    const belowFloor = salaryFloorActive && belowFloorRequested(searchParams.get(BELOW_FLOOR_PARAM));
+    if (belowFloor) strictFilterBar.salaryMin = "";
+    let filterBar: FilterBar = strictFilterBar;
 
     // Keyset cursor decoding
     const cursor = decodeCursor(cursorParam);
@@ -620,11 +634,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
       if (yearsBandsExpr) query = query.or(yearsBandsExpr);
 
-      // Category filter matching getLiveJobs logic
-      if (jobFunctionExpr) {
-        query = query.or(jobFunctionExpr);
-      } else if (category && category !== "all") {
-        const c = resolveCategoryParam(sanitizeSearchQuery(category)).key;
+      // Category filter matching getLiveJobs logic. Read from filterBar so a relaxed rung can clear it; the rung's
+      // own resolution is computed here rather than reused from the strict request.
+      const rungCategory = filterBar.category;
+      const rungJobFunctionExpr = jobFunctionFilterEnabled(getRuntimeEnv(JOB_FUNCTION_FILTER_FLAG, cfEnv)) && rungCategory && rungCategory !== "all"
+        ? jobFunctionOrExpression(rungCategory)
+        : null;
+      const rungCategoryResolution = resolveCategoryParam(sanitizeSearchQuery(rungCategory));
+      if (rungJobFunctionExpr) {
+        query = query.or(rungJobFunctionExpr);
+      } else if (rungCategory && rungCategory !== "all") {
+        const c = rungCategoryResolution.key;
         const categorySpec = categoryFilterSpec(c);
         if (categorySpec) {
           // One definition, shared with the catalog that counts this chip (categoryTitleFallback.categoryFilterSpec):
@@ -647,18 +667,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       } else {
         // Resolved category: exact values only. The wildcard on the category column was the accidental match
         // ("Mobile, AL" for the mobile chip, "Production" for product) and the expensive plan.
-        query = categoryResolution.kind === "resolved"
-          ? query.in("category", categoryResolution.values)
+        query = rungCategoryResolution.kind === "resolved"
+          ? query.in("category", rungCategoryResolution.values)
           : query.or(`category.ilike.%${c}%,title.ilike.%${c}%`);
       }
     }
 
-    if (remoteOnly) {
+    if (filterBar.remoteOnly) {
       query = query.eq("remote", true);
     }
 
-    if (countryCodeParam && countryCodeParam.trim() && countryCodeParam.toLowerCase() !== "all") {
-      const code = sanitizeSearchQuery(countryCodeParam).toUpperCase().trim();
+    if (filterBar.countryCode && filterBar.countryCode.trim() && filterBar.countryCode.toLowerCase() !== "all") {
+      const code = sanitizeSearchQuery(filterBar.countryCode).toUpperCase().trim();
       if (code) {
         // Owner flag CM_COUNTRY_EQUALITY_ONLY (strict "true"): the picked country code plus XX in one
         // country_code list, where XX is the reserved remote-anywhere sentinel written at ingest. A null
@@ -673,8 +693,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    if (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") {
-      const loc = sanitizeSearchQuery(locationParam);
+    if (filterBar.location && filterBar.location.trim() && filterBar.location.toLowerCase() !== "all") {
+      const loc = sanitizeSearchQuery(filterBar.location);
       if (loc.toLowerCase() === "remote") {
         query = query.or("remote.eq.true,location.ilike.%remote%");
       } else if (loc) {
@@ -682,15 +702,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    const jobTypeClause = jobTypeOrClause(jobTypeParam);
+    const jobTypeClause = jobTypeOrClause(filterBar.jobType);
     if (jobTypeClause) query = query.or(jobTypeClause);
 
-    if (levelParam && levelParam.trim() && levelParam.toLowerCase() !== "all") {
-      query = applyExperienceLevelQuery(query, levelParam);
+    if (filterBar.level && filterBar.level.trim() && filterBar.level.toLowerCase() !== "all") {
+      query = applyExperienceLevelQuery(query, filterBar.level);
     }
 
-    if (experienceParam && experienceParam.trim() && experienceParam.toLowerCase() !== "all" && experienceParam.toLowerCase() !== "all experience") {
-      const exp = experienceParam.trim().toLowerCase();
+    if (filterBar.experience && filterBar.experience.trim() && filterBar.experience.toLowerCase() !== "all" && filterBar.experience.toLowerCase() !== "all experience") {
+      const exp = filterBar.experience.trim().toLowerCase();
       if (exp.includes("8") || exp.includes("lead") || exp.includes("staff") || exp.includes("principal")) {
         query = query.or("title.ilike.%staff%,title.ilike.%principal%,title.ilike.%lead%");
       } else if (exp.includes("3-5") || exp.includes("3 to 5") || exp.includes("mid")) {
@@ -715,11 +735,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    const workModelClause = workModelOrClause(workModelParam);
+    const workModelClause = workModelOrClause(filterBar.workModel);
     if (workModelClause) query = query.or(workModelClause);
 
     // 24h / 3d / 7d / 30d. A NULL posted_at (unknown source date) never passes an active window.
-    const postedCutoff = datePostedCutoff(dateParam);
+    const postedCutoff = datePostedCutoff(filterBar.date);
     // Statement-timeout retry window (see the ladder below). Only ever set on a retry after a 57014.
 
     if (postedCutoff) query = query.gte("posted_at", postedCutoff);
@@ -751,9 +771,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Salary Min filter (only where salary exists). The threshold is converted to USD-yearly first, because the number
     // the user chose carries their own currency (Preferences target salary) and comparing an INR target as if it were
     // USD let almost every rupee row through. A request without salaryMinCurrency keeps the old behaviour exactly.
-    if (salaryMinParam) {
+    if (filterBar.salaryMin) {
       if (hasServiceKey) {
-        const minVal = parseInt(salaryMinParam, 10);
+        const minVal = parseInt(filterBar.salaryMin, 10);
         if (!isNaN(minVal) && minVal > 0) {
           const minUsdYearly = salaryMinToUsdYearly(minVal, searchParams.get("salaryMinCurrency"));
           query = applySalaryMin(query, minUsdYearly, salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
@@ -1282,11 +1302,98 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (relatedAppended && !feedNoCount) approximateTotalCount = rows.length;
     }
 
+    if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope });
+
+    // ---- Relaxation ladder (owner, 13 Dec) ---------------------------------------------------------------
+    // An addition AFTER the page, never a change to how the page is built: the strict query above ran exactly as it
+    // always did, and only a page that came up short is filled from the rungs. Order and labels come from
+    // src/lib/jobs/relaxationLadder.ts, the same module /api/jobs/recommended reads, so the two routes cannot drift.
+    let ladderAdded = 0;
+    let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = null;
+    // Reader-requested widening past the floor: those rows carry the same provenance a rung's rows carry, so the card
+    // says "Salary" instead of presenting a below-floor job as a strict match.
+    if (belowFloor) {
+      const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), searchParams.get("salaryMinCurrency"));
+      const marked = new Map<string, { tier: number; relaxations: Relaxation[] }>();
+      for (const r of rows as any[]) {
+        if (salaryBelowFloor(r, floorUsdYearly)) marked.set(String(r.id), { tier: 0, relaxations: [SALARY_FLOOR_RELAXATION] });
+      }
+      if (marked.size > 0) tierProvenance = marked;
+    }
+    const ladderOn = ladderEnabled({ TIER_CONTINUATION_ENABLED: getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) });
+    // 0 is the strict query. A cursor written before the ladder existed carries no rung and decodes as 0, so an old
+    // cursor continues the strict page instead of erroring or restarting the list.
+    const startRung = cursor?.rung ?? 0;
+    if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
+      && !industryActive && rows.length < pageSize) {
+      const rungs = planRungs({
+        date: Boolean(dateParam && datePostedCutoff(dateParam)),
+        work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
+        job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
+        seniority: Boolean((levelParam && levelParam.trim().toLowerCase() !== "all")
+          || (experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()))),
+        place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"),
+        category: Boolean(category && category !== "all"),
+        other_countries: Boolean(countryCodeParam && countryCodeParam.trim() && countryCodeParam.trim().toLowerCase() !== "all"),
+      });
+      if (rungs.length > 0) {
+        const baseProvenance = new Map<string, { tier: number; relaxations: Relaxation[] }>(
+          rows.map((r: any) => [String(r.id), { tier: 0, relaxations: [] as Relaxation[] }]),
+        );
+        for (const [id, provenance] of tierProvenance ?? []) baseProvenance.set(id, provenance);
+        tierProvenance = baseProvenance;
+        const have = new Set(rows.map((r: any) => String(r.id)));
+        const cleared: Record<LadderRung, Partial<FilterBar>> = {
+          date: { date: "" }, work_model: { workModel: "", remoteOnly: false },
+          job_type: { jobType: "" }, seniority: { level: "", experience: "" }, place: { location: "" },
+          category: { category: "" }, other_countries: { countryCode: "", location: "" },
+        };
+        const firstRungIndex = Math.max(0, startRung - 1);
+        const ladderDeadline = Date.now() + LADDER_BUDGET_MS;
+        for (let i = firstRungIndex; i < rungs.length && rows.length < pageSize; i++) {
+          if (Date.now() > ladderDeadline) break;
+          const rung = rungs[i];
+          // The rung the cursor came from continues from that anchor; a rung reached mid-page starts at its own top.
+          const rungAnchor = i === firstRungIndex && cursor ? cursor : null;
+          filterBar = { ...strictFilterBar, ...cleared[rung] };
+          try {
+            const need = pageSize - rows.length;
+            const rungQuery: any = buildSearchQuery(null, rungAnchor, 0, need + 1);
+            const rungResult: any = await rungQuery;
+            if (rungResult?.error || !Array.isArray(rungResult?.data)) continue;
+            const fresh = (rungResult.data as any[]).filter((r) => !have.has(String(r.id)));
+            // T7: the country rung holds worldwide/open remote only - never a restricted region or an on-site row.
+            const usable = rung === "other_countries"
+              ? fresh.filter((r) => r.remote === true && (r.remote_scope === "worldwide" || r.remote_eligibility === "worldwide"))
+              : fresh;
+            for (const r of usable.slice(0, need)) {
+              have.add(String(r.id));
+              rows.push(r);
+              tierProvenance.set(String(r.id), { tier: i + 1, relaxations: [RUNG_RELAXATION[rung]] });
+              ladderAdded++;
+            }
+          } finally {
+            filterBar = strictFilterBar;
+          }
+        }
+        if (ladderAdded > 0) {
+          // The next page continues from the last row served, in that row's rung.
+          const lastRow: any = rows[rows.length - 1];
+          if (lastRow) {
+            const lastTier = tierProvenance.get(String(lastRow.id))?.tier ?? 0;
+            nextCursor = encodeCursor(cursorTs(lastRow.posted_at), lastRow.id, { ...(cursorKeyOpts(lastRow) ?? {}), rung: lastTier });
+            hasNextPage = rows.length >= pageSize;
+          }
+        }
+      }
+    }
+
     // Diversify the ORDER, not the page (companyOrder.ts). A company posting nineteen jobs used to fill nineteen of
     // the fifty rows here, and the per-page cap that "fixed" it moved its fourth row to the end of the page: the page
     // stopped being a slice of one ordered set, and once the page was a keyset slice a moved row could fall past the
     // cursor and never be served at all. The rank is computed over the membership pool this route already reads for
     // the session, so it costs one in-memory sort and no extra scan; page 1 then fetches its ids by primary key.
+    // Session page 1: freeze the membership (page 1's rows as served, then the rest of the same query).
     let sessionOpened: OpenedSearchSession | null = null;
     if (sessionKey && binding && sessionServed === null && page === 1 && !cursorParam && hasNextPage && rows.length === pageSize) {
       try {
@@ -1453,6 +1560,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           companyLogoUrl: row.companies?.logo_url || null,
           logoUrl: resolvedLogo,
           logo_url: resolvedLogo,
+          ...(tierProvenance ? { tierProvenance: tierProvenance.get(String(row.id)) } : {}),
         }, lockOn, true);
       }
 
@@ -1492,6 +1600,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
         logo_url: null,
+        ...(tierProvenance ? { tierProvenance: tierProvenance.get(String(row.id)) } : {}),
       }, lockOn, false);
     });
 
@@ -1503,10 +1612,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       countMode: initialCountMode,
       pageSize,
     });
+    // Owner, 13 Dec: the rungs that actually put rows on this page, named the same way as on /api/jobs/recommended.
+    const servedRelaxations = Array.from(new Set(
+      (tierProvenance ? formattedJobs.map((j: any) => j.tierProvenance?.relaxations?.[0]) : [])
+        .filter((r: any): r is Relaxation => Boolean(r)),
+    ));
     return sharedCache.store(NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
+      ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
       totalCount: approximateTotalCount,
       totalCountScope,
+      // There is room on this page and a floor is still applied: rows below it may be the rest of the feed. The client
+      // offers "show jobs below my floor", and that is the only thing that ever sets belowFloor=1.
+      ...(salaryFloorActive && !belowFloor && rows.length < pageSize ? { belowFloorAvailable: true } : {}),
       // Only present when a statement timeout forced a narrower posted_at window: the client can say so.
       ...(windowDaysApplied !== null ? { windowed: true, windowDays: windowDaysApplied } : {}),
       nextCursor,
@@ -1523,6 +1641,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         ...(diagHeader ? { "X-Jobs-Diag": diagHeader } : {}),
         // Same header the recommended route emits for a windowed page (#1573): one signal for both routes.
         ...(windowDaysApplied !== null ? { "x-cm-windowed": String(windowDaysApplied) } : {}),
+        ...(servedRelaxations.length > 0 ? { "x-cm-relaxed": servedRelaxations.join(",") } : {}),
       },
     }));
   } catch (err: any) {
@@ -1547,6 +1666,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 // One rung only: the existing posted_at retry runs first, then this narrows the same page to the last 30 days. Two rungs
 // would mean four page queries on a persistently slow database, each of which can burn the full 15s statement timeout.
 const TIMEOUT_RETRY_WINDOW_DAYS = [30] as const;
+
+// The ladder's own budget, separate from the page query's: a short page is filled from at most this much extra work,
+// and a slow database stops the widening instead of holding the response. Owner, 13 Dec.
+const LADDER_BUDGET_MS = 2500;
 
 const isStatementTimeout = (e: any) =>
   e?.code === "57014" || String(e?.code) === "57014" || (typeof e?.message === "string" && (e.message.includes("57014") || e.message.toLowerCase().includes("statement timeout")));

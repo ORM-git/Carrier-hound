@@ -10,6 +10,8 @@ const mem = () => {
 const on = (extra: Record<string, string> = {}) => (n: string) => ({ RECOMMENDED_GUEST_SHARED_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1", ...extra } as Record<string, string>)[n];
 const body = (o: object = {}) => JSON.stringify({ jobs: [{ id: "a", matchScore: null }], totalCount: 1, personalized: false, isPro: false, page: 1, pageSize: 1, ...o });
 const res = (b: string, headers: Record<string, string> = {}) => new Response(b, { status: 200, headers: { "content-type": "application/json", ...headers } });
+
+// pageSize 1: one fake row is a full page, which is what the cache will store (a short page is never shared).
 const URL_ = "https://x.test/api/jobs/recommended?pageSize=1";
 
 describe("withRecommendedGuestCache", () => {
