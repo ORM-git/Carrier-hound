@@ -144219,5 +144219,40 @@
     "type": "htmllist",
     "target": "worldsolar.in/careers",
     "enabled": true
+  },
+  {
+    "id": "htmllist-market-pulse-in",
+    "name": "Market Pulse",
+    "type": "htmllist",
+    "target": "market-pulse.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-telioev-com",
+    "name": "TelioEV",
+    "type": "htmllist",
+    "target": "telioev.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-modussecure-com",
+    "name": "Modus AI",
+    "type": "htmllist",
+    "target": "modussecure.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-lsdigital-com",
+    "name": "Logicserve Digital",
+    "type": "htmllist",
+    "target": "lsdigital.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-speedioo-com",
+    "name": "Speedioo",
+    "type": "htmllist",
+    "target": "speedioo.com/careers",
+    "enabled": true
   }
 ]
