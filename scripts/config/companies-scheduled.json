@@ -144149,5 +144149,40 @@
     "type": "htmllist",
     "target": "eyemantra.in/careers",
     "enabled": true
+  },
+  {
+    "id": "htmllist-intellicar-in",
+    "name": "Intellicar Telematics",
+    "type": "htmllist",
+    "target": "intellicar.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-trueartis-com",
+    "name": "TRUE ARTIS",
+    "type": "htmllist",
+    "target": "trueartis.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-vetnet-social",
+    "name": "VetNet.Social",
+    "type": "htmllist",
+    "target": "vetnet.social/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-krsnaadiagnostics-com",
+    "name": "Krsnaa Diagnostics",
+    "type": "htmllist",
+    "target": "krsnaadiagnostics.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-bricknbolt-com",
+    "name": "Brick&Bolt",
+    "type": "htmllist",
+    "target": "bricknbolt.com/careers",
+    "enabled": true
   }
 ]
