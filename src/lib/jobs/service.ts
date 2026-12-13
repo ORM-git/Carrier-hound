@@ -221,6 +221,12 @@ export interface GetJobsResult {
   tailCursor?: string | null;
   hasNextPage?: boolean;
   isDegraded?: boolean;
+  /**
+   * A degraded answer that still carried rows: the list is real but wider than the reader's filters (the server
+   * served its cheap corpus-wide fallback because the filtered query ran long). The page says so above the cards
+   * instead of presenting a broader set as the reader's own feed.
+   */
+  widerSet?: boolean;
   error?: string | null;
   /**
    * Set with error "unknown-category": the category the server rejected. A caller error, not a load failure - the
@@ -921,6 +927,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
               isDegraded: degradedShort,
               ...(degradedShort ? { error: "degraded" } : {}),
+              // Rows served from a degraded pool are wider than the filters that were asked for. The list renders
+              // (never blank rows in hand), and this is what lets the page say the set is wider rather than pass a
+              // corpus-wide fallback off as the reader's own feed.
+              ...(degraded && rows.length > 0 ? { widerSet: true } : {}),
               // The server's entitlement answer for this request, so the page never has to gate the feed on
               // the client's own billing read.
               ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),

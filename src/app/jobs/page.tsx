@@ -483,6 +483,9 @@ function JobsPageInner() {
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
+  // The answer carried rows, but they came from the server's degraded fallback pool: a real list, wider than the
+  // filters the reader set. Said in one line above the cards rather than passed off as their own feed.
+  const [feedWiderSet, setFeedWiderSet] = useState<boolean>(false);
   // Entitlement could not be resolved server-side (both reads failed). Not Free: the rows carry no score and the page
   // says so in one line instead of offering a Free "add a resume" prompt to a Pro reader (owner, 12 Dec).
   const [entitlementUnknown, setEntitlementUnknown] = useState<boolean>(false);
@@ -1389,6 +1392,7 @@ function JobsPageInner() {
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
           setEntitlementUnknown(Boolean((res as { entitlementUnknown?: boolean }).entitlementUnknown));
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded") && !keepRowsOnScreen);
+          setFeedWiderSet(Boolean(res.widerSet));
           // A rejected request is not a load failure and not an empty result: it goes to the surface
           // that already answers it. Suspended accounts get the app's blocked-account notice (the same
           // stored flag the auth layer sets), everything else gets the page's own paywall.
@@ -3037,7 +3041,7 @@ function JobsPageInner() {
                         </div>
                       ))}
                     </div>
-                  ) : showsDegradedFeedState(activeTab, isDegraded) ? (
+                  ) : showsDegradedFeedState(activeTab, isDegraded) && displayedJobs.length === 0 ? (
                     /* Degraded / HTTP 503 error state */
                     <div data-testid="search-degraded-state" className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-6 sm:p-14 text-center space-y-3 shadow-none">
                       <div className="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
@@ -3134,6 +3138,14 @@ function JobsPageInner() {
                               (the search route sets it from the served page and from the scanned candidates), so a
                               "N hidden" here claimed a corpus total it never had. The sentence alone is true. */}
                           Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote)
+                        </div>
+                      )}
+                      {feedWiderSet && displayedJobs.length > 0 && (
+                        <div className="text-xs text-[#64748B] px-1 py-0.5" data-testid="feed-degraded-wider">
+                          {/* The degraded answer serves the newest rows corpus-wide, so the list is wider than the
+                              filters the reader set. Saying so is the difference between a fallback and a silent
+                              substitution; the error block above is for a degraded answer that carried no rows. */}
+                          Search is slow right now, so this list is wider than your filters.
                         </div>
                       )}
                       {displayedJobs.map((job, index) => {

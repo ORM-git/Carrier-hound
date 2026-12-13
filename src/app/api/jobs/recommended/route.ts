@@ -1046,12 +1046,20 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     timing.begin("scoring");
     // One reference instant per response: every score and revision below is computed at it.
     const scoredAt = Date.now();
+    // A degraded fallback pool (the cheap recent read, or the windowed pool) was never selected with the reader's
+    // role or country in it: it is the newest rows corpus-wide. Ranking it with the profile gate rejected every row
+    // for a real profile (measured: Backend Engineer in India, 0 of the newest 25 in India), so the page was handed
+    // zero jobs and painted "Couldn't load jobs" over rows that did exist. Those rows ship unscored instead, and the
+    // page marks the answer as wider than the filters (owner, 13 Dec: no error page, and never a silent substitution).
+    const relaxedFallbackPool = degradedReason === "pool-timeout-fallback" || degradedReason === "pool-timeout";
     const rankPool = (candidateJobs: any[], tierAnswers: OnboardingAnswers) => {
       // Owner, 11 Dec: with an explicit category the reader has already stated what they want, so the profile's
       // role/field gate must not reject the rows inside it. rankContinuation is exactly that relaxation - the hard
       // filters (seniority, country, salary, work model) stay, only the "is this your field" gate is dropped - which
       // is why a category with 1,935 matching rows was returning 19.
-      const rankedJobs = explicitCategory && (isPersonalized || hasResume)
+      const rankedJobs = relaxedFallbackPool
+        ? rankJobsByRecommendation(candidateJobs, null, scoredAt)
+        : explicitCategory && (isPersonalized || hasResume)
         ? rankContinuation(candidateJobs, tierAnswers, scoredAt, {
             roleExceptions: levelExceptionTerms(strictFilters.level, tierAnswers.roles || []),
           })
@@ -1065,7 +1073,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // A saved "remote" preference is additive and is handled in ranking. A fully relaxed tier can be left with
       // no answers; ranking then returns its unscored latest-jobs fallback, which this filter must not empty.
       // For the strict pool hasOnboardingAnswers(answers) === isPersonalized, so this is unchanged there.
-      const qualifyingJobs = isPersonalized && hasOnboardingAnswers(tierAnswers)
+      const qualifyingJobs = !relaxedFallbackPool && isPersonalized && hasOnboardingAnswers(tierAnswers)
         ? rankedJobs.filter((job) => (job.matchScore ?? job._matchScore ?? 0) > 0)
         : rankedJobs;
 

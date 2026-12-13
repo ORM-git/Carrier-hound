@@ -880,6 +880,28 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    // Owner, 13 Dec, measured live on an onboarded account: with excludedSkills set, the pool ran long, the cheap
+    // read served rows, and the profile gate then rejected all of them - so the reader got jobs: [] and the page
+    // painted "Couldn't load jobs" over a list that existed. The fallback rows were never selected with this
+    // profile's role or country in them, so they ship unscored instead of being ranked away.
+    it("a degraded fallback serves its rows for a profile with roles and a country, instead of ranking them all away", async () => {
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(3);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-fallback");
+        const body = await res.json();
+        expect(body.degraded).toBe("pool-timeout-fallback");
+        expect(body.jobs.length).toBe(5);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
     it("the cheap read is the category's own rows, never another category's", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const restore = await hangFirstJobsQueries(3);
