@@ -15,6 +15,7 @@
  */
 import type { PostHog, PostHogConfig } from "posthog-js/dist/module.slim";
 import { readCookieConsent } from "@/lib/analytics/cookieConsent";
+import { campaignEventProperties, getAttribution } from "@/lib/analytics/utm";
 
 let client: PostHog | null = null;
 let initPromise: Promise<PostHog | null> | null = null;
@@ -124,6 +125,9 @@ export async function initPostHog(): Promise<PostHog | null> {
       const ph = await loadAndInit();
       if (ph) {
         client = ph;
+        // Before anything is flushed: the queued events and the pending identify must carry the
+        // campaign too, not just events captured after init.
+        registerFirstTouchCampaign(ph);
         if (pendingIdentify) {
           const pending = pendingIdentify;
           pendingIdentify = null;
@@ -150,6 +154,38 @@ function canCapture(): boolean {
     return client !== null && readCookieConsent();
   } catch {
     return false;
+  }
+}
+
+/**
+ * First-touch campaign properties for this tab (utm_*, fbclid, gclid, ...), or an empty object.
+ *
+ * PostHog only reads campaign parameters from the URL at init, and init waits for window load,
+ * idle time and cookie consent. A visitor who accepts cookies on any page after the landing page
+ * therefore has no campaign on any event - measured on production 13 Dec, where a fully marked
+ * ad URL produced a session with no utm_* at all. The app captures the first touch itself (see
+ * src/lib/analytics/utm.ts), so the campaign is available whichever page consent arrives on.
+ */
+export function phCampaignProperties(): Record<string, string> {
+  try {
+    return campaignEventProperties(getAttribution());
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Register the first-touch campaign as super properties, so every event the session sends carries
+ * the campaign that produced the visit - signup, upgrade, job view and apply alike. Registration
+ * is persisted by the library, so it survives full page loads and the OAuth round trip back to
+ * /auth/callback, where the URL no longer has any campaign parameter.
+ */
+function registerFirstTouchCampaign(ph: PostHog): void {
+  try {
+    const campaign = phCampaignProperties();
+    if (Object.keys(campaign).length > 0) ph.register(campaign);
+  } catch {
+    // fail-open: analytics never breaks a flow
   }
 }
 
@@ -184,8 +220,21 @@ export function phIdentify(userId: string, properties?: Record<string, unknown>)
       if (initPromise) pendingIdentify = { userId, properties };
       return;
     }
-    if (properties && Object.keys(properties).length > 0) client!.identify(userId, properties);
-    else client!.identify(userId);
+    // First-touch campaign as $set_once person properties: the campaign that produced the visit
+    // sticks to the person even after this tab's session ends, so revenue (sent server-side by
+    // distinct id) and later visits can be attributed to it. $set_once means a later campaign
+    // never overwrites the first one. The extra argument is omitted entirely when the tab has no
+    // campaign, so an unattributed identify stays a single-argument call.
+    const campaign = phCampaignProperties();
+    const hasCampaign = Object.keys(campaign).length > 0;
+    if (properties && Object.keys(properties).length > 0) {
+      if (hasCampaign) client!.identify(userId, properties, campaign);
+      else client!.identify(userId, properties);
+    } else if (hasCampaign) {
+      client!.identify(userId, undefined, campaign);
+    } else {
+      client!.identify(userId);
+    }
   } catch {
     // fail-open
   }

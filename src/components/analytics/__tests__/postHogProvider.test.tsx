@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
     afterLoadAndIdle: vi.fn(),
     initPostHog: vi.fn(),
     phCapture: vi.fn(),
+    phCampaignProperties: vi.fn(() => ({})),
     phIdentify: vi.fn(),
     phReset: vi.fn(),
     internalTrafficProperties: vi.fn(),
