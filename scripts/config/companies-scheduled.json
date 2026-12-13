@@ -144256,6 +144256,13 @@
     "enabled": true
   },
   {
+    "id": "htmllist-ixana-ai",
+    "name": "Ixana",
+    "type": "htmllist",
+    "target": "ixana.ai/company/careers",
+    "enabled": true
+  },
+  {
     "id": "careerspage-revivalpixel-com",
     "name": "Revival Pixel",
     "type": "careerspage",
