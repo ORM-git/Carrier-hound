@@ -428,6 +428,12 @@ export interface ScoredJobResult<T = any> {
   score: number;
   breakdown: JobScoreBreakdown;
   reasons: string[];
+  /**
+   * Set when a gate, not the parts, decided the row: the row was never scored on its merits. The display path reads
+   * this and prints no number at all, instead of printing the floor as if it were a score (owner, 13 Dec: a page of
+   * unrelated roles all reading 67, then all reading 50 once the floor moved).
+   */
+  rejected?: "seniority" | "country" | "salary" | "relevance";
 }
 
 const GENERIC_ROLE_STOPWORDS = new Set([
@@ -678,6 +684,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
         recencyScore: 0,
       },
       reasons: ["Seniority mismatch: Senior/Staff/Lead role for entry-level seeker"],
+      rejected: "seniority",
     };
   }
 
@@ -693,6 +700,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
         recencyScore: 0,
       },
       reasons: ["Seniority mismatch: Entry/Junior/Intern role for senior/lead seeker"],
+      rejected: "seniority",
     };
   }
 
@@ -708,6 +716,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
         recencyScore: 0,
       },
       reasons: ["Seniority mismatch: Entry/Junior/Intern role for director/executive seeker"],
+      rejected: "seniority",
     };
   }
 
@@ -727,6 +736,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
           recencyScore: 0,
         },
         reasons: ["Location mismatch: job restricted outside user preferences"],
+      rejected: "country",
       };
     }
   }
@@ -821,6 +831,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
               recencyScore: 0,
             },
             reasons: ["Salary mismatch: compensation below minimum salary requirement"],
+      rejected: "salary",
           };
         }
       }
@@ -841,6 +852,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
         recencyScore: 0,
       },
       reasons: ["Not relevant: no overlap with your target role, field or skills"],
+      rejected: "relevance",
     };
   }
 

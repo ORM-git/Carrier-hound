@@ -76,7 +76,13 @@ export async function loadDisplayScoreAnswers(
 export function sharedRawScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
   if (!answers) return null;
   const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-  return scoreJobRecommendation(input, answers, now).score;
+  const result = scoreJobRecommendation(input, answers, now);
+  // A row a correctness gate turned away was never scored on its merits, so it prints no number at all rather than the
+  // floor. Owner, 13 Dec: a page of unrelated roles all reading the same percentage - that number was the gate, not the
+  // fit. Seniority is deliberately excluded: #2090 turns it into a penalty on this same path, so suppressing the number
+  // here would be undone the moment that lands.
+  if (result.rejected && result.rejected !== "seniority") return null;
+  return result.score;
 }
 
 export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
@@ -95,7 +101,9 @@ const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency:
 export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): MatchBreakdown | null {
   if (!answers) return null;
   const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-  const b = scoreJobRecommendation(input, answers, now).breakdown;
+  const result = scoreJobRecommendation(input, answers, now);
+  if (result.rejected && result.rejected !== "seniority") return null;
+  const b = result.breakdown;
   const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
   return {
     role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct(b.locationScore, BREAKDOWN_MAX.location), level: pct(b.experienceScore, BREAKDOWN_MAX.level),
