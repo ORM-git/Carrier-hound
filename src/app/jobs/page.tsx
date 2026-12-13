@@ -1720,6 +1720,7 @@ function JobsPageInner() {
       gesturePages: gesturePagesRef.current,
       cardlessPages: cardlessPagesRef.current,
       ceiling: PAGE_GESTURE_CEILING,
+      readerScrolled: readerScrolledRef.current,
     });
     if (normal === null) return;
     // Count a page taken on the yield escape, so one gesture cannot pull the whole feed.

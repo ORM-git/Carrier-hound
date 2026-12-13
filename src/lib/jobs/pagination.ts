@@ -92,10 +92,17 @@ export function nextRefillTarget(args: {
   gesturePages: number;
   cardlessPages: number;
   ceiling: number;
+  /**
+   * True only while the READER is driving (a wheel, a key, a touch, a scrollbar drag). The escape below exists for the
+   * reader who is asking for more and getting nothing; it must not fire on the loader's own warm-up, which is why the
+   * bounded-lookahead contract keeps its exact numbers when nobody is touching the page.
+   */
+  readerScrolled: boolean;
 }): number | null {
   if (!args.hasNextPage) return null;
   const normal = refillTarget(args.loaded, args.reached);
   if (normal !== null) return normal;
+  if (!args.readerScrolled) return null;
   if (args.gesturePages >= args.ceiling || args.cardlessPages >= 2) return null;
   return args.loaded + 1;
 }
