@@ -192,7 +192,7 @@ async function writeDescriptions(
   // One row per job_id: a board can return the same posting twice (two locations under one requisition
   // id), and Postgres rejects the whole batch with "ON CONFLICT DO UPDATE cannot affect row a second
   // time" - which silently dropped every body on 14 of the first 30 workable boards.
-  const byId = new Map<string, { id: string; title: string; description: string }>();
+  const byId = new Map<string, (typeof updates)[number]>();
   for (const u of updates) {
     const prev = byId.get(u.id);
     if (!prev || u.description.length > prev.description.length) byId.set(u.id, u);
