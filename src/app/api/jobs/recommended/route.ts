@@ -29,7 +29,7 @@ import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
-import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
+import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
@@ -53,7 +53,7 @@ import { combineLevelClause, levelExceptionClause, levelExceptionTerms } from "@
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
-import { planRungs, rungLabels } from "@/lib/jobs/relaxationLadder";
+import { planRungs, rungLabels, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
@@ -482,6 +482,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       level: levelParam, experience: experienceParam, workModel: workModelParam,
       date: dateParam, salaryMin: salaryMinParam,
     };
+    // The salary floor is hard (owner, 13 Dec): it is not a rung, and no widened query drops it. The only way past it
+    // is the reader asking, `belowFloor=1`, and the rows that answer that ask are marked like any other widened row.
+    const salaryFloorActive = Boolean(salaryMinParam && parseInt(salaryMinParam, 10) > 0);
+    const belowFloor = salaryFloorActive && belowFloorRequested(searchParams.get(BELOW_FLOOR_PARAM));
+    if (belowFloor) strictFilters.salaryMin = "";
 
     // The candidate pool query. tierAnswers is `answers` for the strict pool; row 71 continuation passes relaxed
     // copies plus a `filters` set with exactly one entry cleared (its own tier's filter). worldwideOnly is the T7
@@ -1158,6 +1163,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // tiers rank with relaxed inputs; displayed scores below still use the user's real answers, so a job's score
     // never depends on the tier it came from.
     let tierProvenance: Map<string, { tier: number; relaxations: Relaxation[] }> | null = null;
+    if (belowFloor) {
+      const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), searchParams.get("salaryMinCurrency"));
+      const marked = new Map<string, { tier: number; relaxations: Relaxation[] }>();
+      for (const j of cappedJobs as any[]) {
+        if (salaryBelowFloor(j, floorUsdYearly)) marked.set(String(j.id), { tier: 0, relaxations: [SALARY_FLOOR_RELAXATION] });
+      }
+      if (marked.size > 0) tierProvenance = marked;
+    }
     // The rungs this request could step down, and the terminal rows this page continued with (both empty when the
     // ladder is off or the composed pools still cover the page).
     let ladderRungs: Relaxation[] = [];
@@ -1203,7 +1216,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Owner 13 Dec: the ORDER is now src/lib/jobs/relaxationLadder.ts, and the category is second to last. It used
       // to be the first rung, so an Engineering filter answered with Finance, Other and Sales rows from row seven
       // with nothing on the card saying why.
-      const relaxTier: Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean }> = {
+      // Salary is deliberately absent: a floor never relaxes itself (owner, 13 Dec). The only widening past it is the
+      // reader's own `belowFloor=1`, applied to the strict filters above, not a tier.
+      const relaxTier: Partial<Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean }>> = {
         role: {
           filters: { category: "" },
           answers: (a) => ({
@@ -1211,7 +1226,6 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             resumeProfile: a.resumeProfile ? { ...a.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] } : a.resumeProfile,
           }),
         },
-        salary: { filters: { salaryMin: "" } },
         // Level + Experience together are one seniority filter. This tier drops the level on purpose, and the
         // saved-role exceptions are still built from the STRICT level: that is deliberate and harmless, because a
         // tier that ignores the level has nothing for an exception to override. It would matter only if the tier
@@ -1228,17 +1242,19 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const personal = isPersonalized || hasResume;
       const hasLevelFilter = Boolean(levelParam && levelParam.trim().toLowerCase() !== "all");
       const hasExperienceFilter = Boolean(experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()));
-      const salaryMinValue = parseInt(salaryMinParam || "", 10);
       // The rungs this request can step down, in ladder order (softest first, category second to last, country
       // last). Only filters the reader actually set appear, so a rung never relaxes something that was not asked for.
       const declaredOrder: Relaxation[] = planRungs({
-        salary: Boolean(salaryMinParam && !isNaN(salaryMinValue) && salaryMinValue > 0),
         date: Boolean(dateParam && datePostedCutoff(dateParam)),
         work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
         job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
         seniority: hasLevelFilter || hasExperienceFilter,
         place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"), // saved country-level places open at T7
-        category: personal && Boolean(buildRelevancePrefilter(answers) || (categoryParam && categoryParam !== "all")),
+        // A category the reader picked is their own statement of intent, profile or not (owner, 13 Dec: "bas
+        // engineering category nahi, sab category ki baat bol raha hoon"). The `personal` gate was inherited from when
+        // this rung also carried the saved-role relevance filter, and it stranded a guest's category feed at the
+        // strict pool: no rung, so nothing to widen with. The relevance half still needs a profile.
+        category: Boolean((personal && buildRelevancePrefilter(answers)) || (categoryParam && categoryParam !== "all")),
         other_countries: Boolean((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
           || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))),
       }).map((rung) => (rung === "category" ? "role" : rung) as Relaxation);
@@ -1247,7 +1263,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
       const tierAnswersFor = (relaxation: string) => {
         const spec = relaxTier[relaxation as Relaxation];
-        return spec.answers ? spec.answers(answers) : answers;
+        return spec?.answers ? spec.answers(answers) : answers;
       };
       // Owner, 10 Dec: the cascade runs at most TIER_QUERY_CONCURRENCY queries at a time instead of one after
       // another. Each tier is an independent query composed afterwards in declared order, so the composed list is
@@ -1259,7 +1275,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         // A page is covered either by rows or by the clock: once the budget is spent, stop starting rungs.
         covered: () => Date.now() >= tierDeadline || pools.reduce((n, p) => n + p.jobs.length, 0) > to + 1,
         query: async (relaxation) => {
-          const spec = relaxTier[relaxation as Relaxation];
+          const spec = relaxTier[relaxation as Relaxation]!;
           const tierAnswers = tierAnswersFor(relaxation);
           // What is left decides the cap: a full cap for a fast pool, a shorter one after a slow strict query, and no
           // query at all once the budget is gone.
@@ -1278,7 +1294,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           return { kind: "ok" as const, rows: tierRows || [] };
         },
         apply: (relaxation, index, tierRows) => {
-          const spec = relaxTier[relaxation as Relaxation];
+          const spec = relaxTier[relaxation as Relaxation]!;
           const rankedAll = rankPool(tierRows, tierAnswersFor(relaxation));
           // T7 hard guarantee: never a restricted-region or on-site row from the other-countries tier.
           const ranked = spec.worldwideOnly
@@ -1311,7 +1327,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         log.error("Tier continuation plan rejected; serving the strict pool", { reason: continued.reason });
       } else {
         cappedJobs = continued.jobs.map((j) => rowsById.get(j.canonicalJobId));
-        tierProvenance = new Map(continued.jobs.map((j) => [j.canonicalJobId, { tier: j.tier, relaxations: j.relaxations }]));
+        const composed = new Map<string, { tier: number; relaxations: Relaxation[] }>(
+          continued.jobs.map((j) => [j.canonicalJobId, { tier: j.tier, relaxations: j.relaxations }]),
+        );
+        for (const [id, provenance] of tierProvenance ?? []) composed.set(id, provenance);
+        tierProvenance = composed;
       }
       if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
       ladderRungs = declaredOrder;
@@ -1327,10 +1347,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // is the unfiltered feed itself, and a degraded pool that came back short needs the continuation most. A feed that
     // ends is the defect this exists to fix.
     if (tierContinuationOn && !dbPaging && !cachedIds && to + 1 > composedLength) {
+      // Every filter gives way here EXCEPT the salary floor: a terminal page is still the reader's feed, and a stated
+      // floor is not something the feed gets to overrule. Only `belowFloor=1` (which has already cleared it above) can.
       const terminalFilters = {
         ...strictFilters,
         category: "", remoteOnly: false, countryCode: "", location: "", jobType: "", level: "", experience: "",
-        workModel: "", date: "", salaryMin: "",
+        workModel: "", date: "",
       };
       const oldest = cappedJobs.reduce((acc: any, j: any) => {
         if (!acc) return j;
@@ -1366,7 +1388,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           }
           for (const row of ladderTailRows) {
             rowsByIdForLadder.set(row.id, row);
-            tierProvenance?.set(row.id, { tier: ladderRungs.length + 1, relaxations: ladderRungs });
+            // With rungs, these rows are the terminal relaxed state and say so. With none, they are simply more of the
+            // same unfiltered feed: tier 0, no relaxation claimed.
+            tierProvenance?.set(row.id, ladderRungs.length > 0
+              ? { tier: ladderRungs.length + 1, relaxations: ladderRungs }
+              : { tier: 0, relaxations: [] as Relaxation[] });
           }
           cappedJobs = [...cappedJobs, ...ladderTailRows];
         } else {
@@ -1718,6 +1744,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Which filters gave way to fill this page. Absent when every row is a strict match, so a filtered feed that
       // needed no widening answers exactly as it did before.
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
+      // A floor is applied and this page came up short: rows below it may be the rest of the feed. The client offers
+      // "show jobs below my floor", and only that control ever sends belowFloor=1.
+      ...(salaryFloorActive && !belowFloor && formattedJobs.length < pageSize ? { belowFloorAvailable: true } : {}),
       personalized: isPersonalized || hasResume,
       isPro,
       // Unknown entitlement is its own state, not a Free verdict (owner, 12 Dec): both reads failed, so the rows are

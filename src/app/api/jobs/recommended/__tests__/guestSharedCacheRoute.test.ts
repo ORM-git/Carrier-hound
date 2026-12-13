@@ -88,7 +88,7 @@ describe("recommended guest shared cache (route level)", () => {
   });
   it("ON: a short page is not stored, so a guest is never handed a stored end-of-list", async () => {
     // Owner, 13 Dec: "list rukna nhi chyiye". A body that came back short can be a transient shortfall (a rung that
-    // timed out), and storing it would serve that end-of-list to every guest for the entry's whole life.
+    // timed out), and storing it would serve that end-of-list to every guest for the entry's whole life. // would serve that end-of-list to every guest for the entry's whole life. The rule lives in isSharedSafeBody, so it
     on();
     const short = await rec(new Request("https://x.test/api/jobs/recommended?pageSize=25"));
     expect(short.status).toBe(200);
