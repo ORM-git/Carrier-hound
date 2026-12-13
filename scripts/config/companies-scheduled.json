@@ -144239,5 +144239,18 @@
   {"id": "lever-princeton10", "name": "Princeton10", "type": "lever", "target": "princeton10", "enabled": true},
   {"id": "lever-nainnorcal", "name": "NAI Northern California", "type": "lever", "target": "nainnorcal", "enabled": true},
   {"id": "lever-rfa-2", "name": "RFA", "type": "lever", "target": "rfa-2", "enabled": true},
-  {"id": "lever-payugpo", "name": "PayU GPO", "type": "lever", "target": "payugpo", "enabled": true}
+  {"id": "lever-payugpo", "name": "PayU GPO", "type": "lever", "target": "payugpo", "enabled": true},
+  {"id": "lever-o-p-e-n", "name": "Open Inc.", "type": "lever", "target": "o-p-e-n", "enabled": true},
+  {"id": "lever-thepeoplebrand", "name": "The People Brand", "type": "lever", "target": "thepeoplebrand", "enabled": true},
+  {"id": "lever-tramgroup", "name": "Tokai Rika Group", "type": "lever", "target": "tramgroup", "enabled": true},
+  {"id": "lever-ppmd", "name": "Planned Parenthood of Maryland", "type": "lever", "target": "ppmd", "enabled": true},
+  {"id": "lever-ppgreatplains", "name": "Planned Parenthood Great Plains", "type": "lever", "target": "ppgreatplains", "enabled": true},
+  {"id": "lever-skyralio", "name": "Skyral Group", "type": "lever", "target": "skyralio", "enabled": true},
+  {"id": "lever-lexeotx", "name": "Lexeo Therapeutics", "type": "lever", "target": "lexeotx", "enabled": true},
+  {"id": "lever-pibenchmark", "name": "PredictX", "type": "lever", "target": "pibenchmark", "enabled": true},
+  {"id": "lever-pt78", "name": "Platinum Technologies", "type": "lever", "target": "pt78", "enabled": true},
+  {"id": "lever-sietefoods-2", "name": "Siete Foods", "type": "lever", "target": "sietefoods-2", "enabled": true},
+  {"id": "lever-wra-ca", "name": "WRA, Inc.", "type": "lever", "target": "wra-ca", "enabled": true},
+  {"id": "lever-orcabiosystems", "name": "Orca Bio", "type": "lever", "target": "orcabiosystems", "enabled": true},
+  {"id": "lever-sprypointservices", "name": "SpryPoint", "type": "lever", "target": "sprypointservices", "enabled": true}
 ]
