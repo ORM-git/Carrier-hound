@@ -76,12 +76,26 @@ describe("the gate fails on the gap", () => {
   const healthy = { status: "healthy" as const, reason: null } as any;
   const judged = { status: "healthy" as const, staleSources: [], neverSeenSources: [], insufficientEvidenceSources: [] } as any;
 
-  it("exits 1 and raises an alert when the largest gap is over the threshold", () => {
+  it("a gap that opened and closed inside the window is a notice, not a failure", () => {
+    // 23h between two completed cycles, both inside the window: an outage happened, and it is over. The gate used to
+    // fail on this, and because the window is seven days one closed gap kept the cron red for a week.
     const successGaps = evaluateSuccessGaps([run("2026-12-06T23:00:00Z"), run("2026-12-07T22:00:00Z")], { maxGapHours: 8 }, "2026-12-07T23:00:00Z");
+    expect(successGaps.open).toBe(false);
+    const d = decideSourceHealthGate({ health: healthy, freshness: judged, successGaps });
+    expect(d.exitCode).toBe(0);
+    expect(d.alert).toBeUndefined();
+    expect(String(d.notice)).toContain("23h");
+    expect(String(d.notice)).toContain("has since closed");
+  });
+
+  it("exits 1 and raises an alert when the largest gap is still open", () => {
+    // Nothing has completed since the gap started: that is a live failure, not history.
+    const successGaps = evaluateSuccessGaps([run("2026-12-06T23:00:00Z")], { maxGapHours: 8 }, "2026-12-07T23:00:00Z");
+    expect(successGaps.open).toBe(true);
     const d = decideSourceHealthGate({ health: healthy, freshness: judged, successGaps });
     expect(d.exitCode).toBe(1);
     expect(d.alert?.kind).toBe("degraded");
-    expect(d.error).toContain("23h");
+    expect(d.error).toContain("24h");
   });
 
   it("leaves the previous behaviour untouched when no gap measurement is passed", () => {

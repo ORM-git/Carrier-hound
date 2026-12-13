@@ -157,7 +157,10 @@ async function main() {
       }`,
   );
   if (decision.message) console.log(decision.message);
-  const exitCode = decision.alert && !delivered ? 1 : decision.exitCode;
+  // Only a degraded alert (exit 1) is softened by delivery: a delivered alert is the signal, so the run itself is not
+  // a failure. The unavailable code (2) means "the gate judged nothing" and keeps its own meaning whether or not an
+  // alert went out - collapsing it to 1 would report "ingest is unwell" when the truth is "we could not tell".
+  const exitCode = decision.exitCode === 1 && delivered ? 0 : decision.exitCode;
   process.exit(exitCode);
 }
 
