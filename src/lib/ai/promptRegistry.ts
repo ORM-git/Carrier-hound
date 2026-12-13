@@ -10,7 +10,7 @@
  * - Machine-checked version inventory for audit compliance.
  */
 
-import { AllowedAiOperation, OPERATION_CONFIGS, OperationConfig } from "./security";
+import { AllowedAiOperation, OPERATION_CONFIGS } from "./security";
 
 export interface PromptTemplateVersionMeta {
   version: string;
