@@ -117,9 +117,12 @@ describe("the category holds until everything softer has opened", () => {
     // reader whose strict rows and softer rungs run out ends the list where it used to widen into another category.
     const res = await get("category=engineering&jobType=full-time&country_code=IN&page=1&pageSize=10&sortBy=newest");
     const body = await res.json();
-    expect(ids(body)).toEqual([STRICT.id, PART_TIME.id, WORLDWIDE.id]);
-    expect(ids(body)).not.toContain(SALES.id);
-    expect(body.jobs.map((j: any) => j.tierProvenance.relaxations)).toEqual([[], ["job_type"], ["other_countries"]]);
+    // The rungs stop at the country; the sales row is not admitted by any rung. It arrives at the very end, from the
+    // tail, which is the state past every rung (owner, 13 Dec: the list does not end) - and it carries no score.
+    expect(ids(body)).toEqual([STRICT.id, PART_TIME.id, WORLDWIDE.id, SALES.id]);
+    expect(body.jobs.slice(0, 3).map((j: any) => j.tierProvenance.relaxations)).toEqual([[], ["job_type"], ["other_countries"]]);
+    expect(body.jobs[3].tierProvenance.tier).toBe(3);
+    expect(body.jobs[3].matchScore).toBeNull();
     // Same vocabulary as /api/jobs/recommended: rungs in ladder order, reader-facing labels.
     expect(body.relaxed).toEqual({ rungs: ["job_type", "other_countries"], labels: ["Job type", "Country"] });
     expect(res.headers.get("x-cm-relaxed")).toBe("job_type,other_countries");

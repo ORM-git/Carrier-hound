@@ -1374,7 +1374,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // ineligible row cannot appear at all) and the salary floor (a stated floor is not something the feed overrules).
     // Removed with the tail, the page simply ends where it used to - which is what the test pins.
     let ladderTailAdded = 0;
-    if (ladderOn && sessionServed === null && !rowsCache.hit && rows.length < pageSize) {
+    // The keyset sort only. Under the match sort the page order is a score order and a posted_at anchor does not
+    // describe it, so a "continue past the oldest row" query would re-serve rows this walk already saw - measured:
+    // 40 rows served over a 36-row corpus. The match sort is served by /api/jobs/recommended anyway (#2011).
+    // Not on an eligibility-filtered read: that read fills its page with a bounded scan on purpose, and a tail that
+    // filters eligibility in memory would fetch past that bound to find rows. Decision, not a raised bound: an
+    // eligibility reader keeps the bounded scan, and the tail does not run there. The ladder's rungs already hold the
+    // same line (they are skipped when the eligibility filter is active).
+    if (ladderOn && sortByParam === "newest" && !isEligibilityFilterActive && sessionServed === null && !rowsCache.hit && rows.length < pageSize) {
       const anchorRow: any = rows.length > 0 ? rows[rows.length - 1] : (cursor ? null : null);
       const tailNeed = pageSize - rows.length;
       const tailFilters: FilterBar = {

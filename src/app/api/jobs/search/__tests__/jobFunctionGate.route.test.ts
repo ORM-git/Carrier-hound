@@ -112,9 +112,12 @@ describe("the Job Function v2 gate, asserted on the clause the route sends", () 
     // where the fixtures actually make the ladder run.
     const carrying = state.groups.filter(carriesCategory);
     expect(carrying.length, "the strict page must carry the category").toBeGreaterThan(0);
-    for (const g of state.groups) {
-      if (g.ors.length === 0 && g.ins.length === 0) continue; // a read with no filter clause at all
-      expect(carriesCategory(g), `a query dropped the category: ${g.ors.join(" | ")}`).toBe(true);
-    }
+    const filtered = state.groups.filter((g) => g.ors.length > 0 || g.ins.length > 0);
+    const firstDrop = filtered.findIndex((g) => !carriesCategory(g));
+    // A query may drop the category only in the tail - the state past every rung - and never in the middle of the
+    // ladder. So: everything before the first drop carries it, and nothing after that drop puts it back.
+    const before = firstDrop === -1 ? filtered : filtered.slice(0, firstDrop);
+    for (const g of before) expect(carriesCategory(g), `a ladder query dropped the category: ${g.ors.join(" | ")}`).toBe(true);
+    for (const g of firstDrop === -1 ? [] : filtered.slice(firstDrop)) expect(carriesCategory(g), "the category came back after the tail started").toBe(false);
   });
 });
