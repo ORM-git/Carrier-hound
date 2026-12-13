@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Shield, BarChart3, Users, ExternalLink, ScrollText, CreditCard, Activity, Cpu } from "lucide-react";
+import { Shield, BarChart3, Users, ExternalLink, ScrollText, CreditCard, Activity, Cpu, KeyRound } from "lucide-react";
 
 export default function AdminNav({ adminEmail }: { adminEmail?: string }) {
   const pathname = usePathname();
 
   const isAnalytics = pathname === "/admin";
   const isUsers = pathname === "/admin/users";
+  const isSecurity = pathname === "/admin/security";
 
   return (
     <header className="sticky top-0 z-40 bg-white border-b border-slate-200 shadow-sm">
@@ -35,6 +36,17 @@ export default function AdminNav({ adminEmail }: { adminEmail?: string }) {
             >
               <BarChart3 className="w-4 h-4 text-slate-500" />
               Analytics
+            </Link>
+            <Link
+              href="/admin/security"
+              className={`inline-flex items-center gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                isSecurity
+                  ? "bg-slate-100 text-slate-900 font-semibold"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+              }`}
+            >
+              <KeyRound className="w-4 h-4 text-slate-500" />
+              Security
             </Link>
             <Link
               href="/admin/users"
