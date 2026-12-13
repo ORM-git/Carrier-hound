@@ -212,6 +212,10 @@ const BRIDGED_SLUG_TERMS: Record<string, string[]> = {
  * what remains is 19 of 25 on-occupation against 13 of 25 before.
  */
 const CATEGORY_TITLE_EXCLUDE_TERMS: Record<string, string[]> = {
+  // The HR chip's own version of the same bug the classifier had: the bare term "hr" matches "/hr", so every
+  // "$26/hr" posting was an HR job. "/hr" is a term here because the exclusion is a regex on the title, so a slash
+  // and the letters are enough to refuse a pay rate while leaving "HR Rep" and "VP of HR" alone.
+  hr: ["/hr"],
   // "operator" and "technician" are deliberately absent: a forklift operator and a warehouse technician are logistics
   // jobs, and a top-level NOT on those words refuses them. Refusing a real role to make the chip look purer is the
   // trade this exercise exists to avoid, and a sample of what remains cannot see it - the sample measures what is left,

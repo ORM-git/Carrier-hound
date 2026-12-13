@@ -70,6 +70,21 @@ describe("rule order is the classifier's real logic, so it is asserted", () => {
   });
 });
 
+describe("a pay rate is not a function", () => {
+  // "hr " matched inside "$24-$27/hr DOE", so every hourly job in the corpus was an HR job. These are the two titles
+  // the finding named, asserted here so the guard cannot be loosened back.
+  it("an hourly rate in the title is not the HR function", () => {
+    expect(cat("Plastic Fabricator | $24-$27/hr DOE | Full Benefits")).not.toBe("hr");
+    expect(cat("Caregiver (Flexible Shifts | $12-$15/hr)")).not.toBe("hr");
+  });
+
+  it("but the function still is", () => {
+    expect(cat("HR Rep")).toBe("hr");
+    expect(cat("VP of HR")).toBe("hr");
+    expect(cat("HR Junior Specialist")).toBe("hr");
+  });
+});
+
 describe("rows that come out wrong today, pinned so a fix is visible", () => {
   // it.fails passes only while the assertion FAILS. When one of these starts passing the suite goes red, which is
   // the signal to delete it.fails and keep the assertion. Written this way on purpose: a suite that only asserts
