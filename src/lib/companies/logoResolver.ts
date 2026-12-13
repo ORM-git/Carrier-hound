@@ -54,6 +54,21 @@ export interface CompanyRecord {
   careers_url?: string | null;
   ats_type?: string | null;
   logo_url?: string | null;
+  /** Provenance of logo_url: "ats-board" | "homepage-icon" | "free-service". Decides replaceability. */
+  logo_source?: string | null;
+}
+
+/**
+ * A stored homepage icon is a placeholder, not an answer.
+ *
+ * The site's icon for a company whose brand is a wordmark is frequently a flat coloured square with one letter in
+ * it - AECOM, BAYADA and Capco are all exactly that in production - which on a card is indistinguishable from the
+ * initials tile we draw ourselves. Nothing in the image says "this is not their logo", so the only signal is where
+ * it came from: a homepage icon may be replaced by a wordmark-bearing candidate, and anything else already hosted
+ * stays put.
+ */
+export function isReplaceableHomepageIcon(company: { logo_url?: string | null; logo_source?: string | null }): boolean {
+  return (company.logo_source || "").trim().toLowerCase() === "homepage-icon" && Boolean(company.logo_url);
 }
 
 export interface JobUrlInfo {
@@ -1030,6 +1045,12 @@ export interface ResolveLogoOptions {
   /** Vendor/default images (e.g. an ATS board's own mark) are skipped and the next tier is tried. */
   /** Rejected images are skipped and the chain continues (vendor defaults, bytes that do not decode). */
   isRejected?: (buf: Buffer) => boolean | Promise<boolean>;
+  /**
+   * Only look for a wordmark-bearing candidate (the ATS board tier) and return null if there is none. Used when
+   * revisiting a stored homepage icon: the point is to replace a letter-tile favicon with something better, not to
+   * swap it for another favicon from a different service.
+   */
+  wordmarkOnly?: boolean;
 }
 
 export async function resolveCompanyLogo(
@@ -1038,8 +1059,11 @@ export async function resolveCompanyLogo(
   options: ResolveLogoOptions = {}
 ): Promise<ResolvedLogoResult | null> {
   const isRejected = options.isRejected ?? (() => false);
-  // If company already has a self-hosted storage URL, keep it
-  if (company.logo_url && company.logo_url.includes("company-logos")) {
+  // A stored self-hosted logo is terminal - except a homepage icon, which is a placeholder a later pass may
+  // replace (see isReplaceableHomepageIcon). Without that exception a letter-tile favicon is stored once and never
+  // revisited, which is how AECOM kept a green "A" on 3,084 jobs while a wordmark was available.
+  const replaceHomepageIcon = Boolean(options.wordmarkOnly) || isReplaceableHomepageIcon(company);
+  if (company.logo_url && company.logo_url.includes("company-logos") && !replaceHomepageIcon) {
     return null;
   }
 
@@ -1123,6 +1147,11 @@ export async function resolveCompanyLogo(
   if (!domain) {
     return null;
   }
+
+  // A homepage icon is only ever replaced by a wordmark-bearing candidate from the board tier above. Falling
+  // through to the favicon tiers would swap one icon for another and cost a fetch, so it stops here and keeps
+  // what it already has.
+  if (replaceHomepageIcon) return null;
 
   // Tier 2: Company website homepage favicon / apple-touch-icon
   const homepageLogo = await inspectCompanyHomepage(domain, 32, isRejected, false);

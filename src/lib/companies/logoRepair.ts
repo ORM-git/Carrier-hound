@@ -20,7 +20,7 @@ import crypto from "node:crypto";
 import sharp from "sharp";
 import { eligibleLogoUrl, hostedLogoPublicUrl, logoObjectKey } from "./logoEligibility";
 import { LOGO_SAMPLE_PX, logoVisibility } from "./logoVisibility";
-import { deriveCompanyDomain, fetchWithTimeout, getCleanImageMeta, type CompanyRecord, type FetchWithTimeoutOptions, type JobUrlInfo, type ResolveLogoOptions, type ResolvedLogoResult } from "./logoResolver";
+import { deriveCompanyDomain, fetchWithTimeout, getCleanImageMeta, isReplaceableHomepageIcon, type CompanyRecord, type FetchWithTimeoutOptions, type JobUrlInfo, type ResolveLogoOptions, type ResolvedLogoResult } from "./logoResolver";
 
 /**
  * Vendor/default marks observed in production that must never become a company logo. The worker also
@@ -120,6 +120,8 @@ export interface ClaimedCompany {
   logo_url: string | null;
   /** "pending" = queued or a hosted logo the sweep verified broken: always repaired for real. */
   logo_status?: string | null;
+  /** Provenance of logo_url; a "homepage-icon" is replaceable when the caller asks for a revisit. */
+  logo_source?: string | null;
   logo_attempts: number;
   claim_token: string;
 }
@@ -140,6 +142,12 @@ export interface RepairOutcome {
 
 export interface LogoRepairDeps {
   supabaseUrl: string;
+  /**
+   * When true, a company whose stored logo came from its homepage icon is treated as unfinished rather than
+   * already-eligible, so the resolver can replace a letter-tile favicon with a wordmark. Off by default: a repair
+   * sweep that revisits 2,398 companies is a deliberate wave, not something that happens on every run.
+   */
+  revisitHomepageIcons?: boolean;
   resolve(company: CompanyRecord, jobs: JobUrlInfo[], options: ResolveLogoOptions): Promise<ResolvedLogoResult | null>;
   jobsFor(companyId: string): Promise<JobUrlInfo[]>;
   /** sha256 hex digests of vendor/default images (e.g. favicon-service "unknown domain" globes). */
@@ -175,7 +183,11 @@ export async function repairCompanyLogo(company: ClaimedCompany, deps: LogoRepai
   const at = deps.now();
   const base = { id: company.id, name: company.name, previousLogoUrl: company.logo_url, sha256: null, source: null, logoUrl: null, attempts: company.logo_attempts, nextAttemptAt: null };
 
-  if (company.logo_status !== "pending" && eligibleLogoUrl(company.logo_url, deps.supabaseUrl)) {
+  // A stored homepage icon is eligible, so without an explicit revisit it short-circuits here forever - which is
+  // exactly how a letter-tile favicon becomes permanent. When the caller asks for a revisit, a homepage icon is
+  // treated as unfinished and goes down the resolver chain, where only a wordmark-bearing candidate can replace it.
+  const revisitHomepageIcon = Boolean(deps.revisitHomepageIcons) && isReplaceableHomepageIcon(company);
+  if (!revisitHomepageIcon && company.logo_status !== "pending" && eligibleLogoUrl(company.logo_url, deps.supabaseUrl)) {
     await deps.markAlreadyEligible({ id: company.id, token: company.claim_token, at });
     return { ...base, status: "already-eligible", reason: null, logoUrl: company.logo_url };
   }
@@ -204,12 +216,21 @@ export async function repairCompanyLogo(company: ClaimedCompany, deps: LogoRepai
       { id: company.id, name: company.name, slug: company.slug, domain: company.domain, careers_url: company.careers_url, ats_type: company.ats_type, logo_url: null },
       jobs,
       // Default/vendor, owner-rejected and unreadable images are skipped inside the chain, so the next tier still runs.
-      { isRejected: async (buf) => (await candidateRejection(buf, deps.knownDefaultHashes, rejected)) !== null }
+      {
+        isRejected: async (buf) => (await candidateRejection(buf, deps.knownDefaultHashes, rejected)) !== null,
+        wordmarkOnly: revisitHomepageIcon,
+      }
     );
   } catch (e) {
     return fail(`resolver-error: ${String((e as Error)?.message || e).slice(0, 160)}`, true);
   }
   if (!resolved) {
+    // On a revisit of a homepage icon, finding nothing better is the expected outcome and the icon stays: clearing it
+    // would replace a stored mark with nothing, which is worse than the tile we were trying to improve on.
+    if (revisitHomepageIcon) {
+      await deps.markAlreadyEligible({ id: company.id, token: company.claim_token, at });
+      return { ...base, status: "already-eligible", reason: "no-better-candidate", logoUrl: company.logo_url };
+    }
     let derivedDomain: string | null = null;
     try {
       derivedDomain = deriveCompanyDomain(
