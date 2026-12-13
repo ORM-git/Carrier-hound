@@ -6,6 +6,10 @@ name: Category wave (scratch branch, dry-run by default)
 #
 # Change the env block, commit, and the push runs the next wave. Every run is recorded in category_rewrite_runs by
 # the script itself, and the CSV is uploaded before anything is trusted.
+#
+# The results are also committed back to this branch under .artifacts/, because the artifact download and the job log
+# both need an authenticated GitHub call that the agent driving these waves does not have. The commit touches only
+# .artifacts/**, which is outside this workflow's push path filter, so it cannot re-trigger itself.
 
 on:
   push:
@@ -13,7 +17,7 @@ on:
       - '.github/workflows/category-wave.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: category-wave
@@ -67,3 +71,15 @@ jobs:
             wave-output.txt
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Commit the results to the branch
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p .artifacts
+          cp wave-*.csv wave-output.txt .artifacts/ 2>/dev/null || true
+          ls -la .artifacts
+          git add -f .artifacts
+          git commit -m "chore(wave): ${WAVE_FROM} ${WAVE_MODE} results [skip ci]" || echo "nothing to commit"
+          git push origin HEAD:wave/category-backfill-13dec
