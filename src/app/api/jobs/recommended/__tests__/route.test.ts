@@ -18,7 +18,8 @@ const state = vi.hoisted(() => ({
   hangWhen: null as null | ((table: string, cols: string) => boolean),
   /** Every jobs read the route issued, with the `or=` clauses it carried. The row assertion cannot see a missing
    * filter when the fixture happens to satisfy the rest; the clause can. */
-  reads: [] as Array<{ table: string; clauses: string[] }>,
+  // `inColumns` records which columns a read selected rows by, so a by-id hydrate can be told from a pool read.
+  reads: [] as Array<{ table: string; clauses: string[]; inColumns: string[] }>,
 }));
 
 /** Like PostgREST, return only the selected columns ("a, b, rel(x, y)"); "*" or aliases fall back to whole rows. */
