@@ -160,3 +160,20 @@ describe("normaliseLocationInput", () => {
     expect(normaliseLocationInput("a%b_c\"d'e;f")).toBe("a b c d e f");
   });
 });
+
+describe("a city is its own city, and the metro is a separate choice", () => {
+  it("Gurugram resolves to its own spellings, not to the whole Delhi NCR", () => {
+    const g = resolveLocationFilter("Gurugram");
+    expect(g.patterns).toContain("gurugram");
+    expect(g.patterns).toContain("gurgaon");
+    // The failure this guards: picking Gurugram and being shown Noida, Faridabad and Ghaziabad.
+    expect(g.patterns).not.toContain("noida");
+    expect(g.patterns).not.toContain("faridabad");
+    expect(g.patterns).not.toContain("ghaziabad");
+  });
+
+  it("Delhi NCR still covers the whole metro, Gurugram included", () => {
+    const ncr = resolveLocationFilter("Delhi NCR");
+    for (const city of ["delhi", "noida", "faridabad", "ghaziabad", "gurugram"]) expect(ncr.patterns).toContain(city);
+  });
+});
