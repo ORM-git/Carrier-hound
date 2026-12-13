@@ -261,6 +261,18 @@ export const TRUSTED_CITIES: GeoLocation[] = [
     aliases: ['mumbai', 'bombay', 'navi mumbai', 'thane', 'bkc', 'powai'],
   },
   {
+    // Gurugram before Delhi NCR so a search for either spelling resolves to the city, not to the whole metro: the
+    // metro entry keeps its own aliases for a reader who asks for "Delhi NCR". 2,402 active rows spell it one of the
+    // two ways (1,756 Gurugram, 647 Gurgaon, some both), and before this entry a typed "Gurgaon" matched only its own
+    // spelling.
+    id: 'gurugram',
+    name: 'Gurugram',
+    countryCode: 'IN',
+    region: 'asia_pac',
+    coordinates: [77.0266, 28.4595],
+    aliases: ['gurugram', 'gurgaon', 'gurgaon rural'],
+  },
+  {
     id: 'delhi-ncr',
     name: 'Delhi NCR',
     countryCode: 'IN',

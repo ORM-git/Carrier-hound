@@ -175,9 +175,10 @@ describe("applyLocationPoolFilter (the route pool query, not the filter)", () =>
     const clause = String(orCall!.args[0]);
     expect(clause).toContain("location.ilike.%gurugram%");
     expect(clause).toContain("location.ilike.%gurgaon%");
-    // Documented breadth: the registry groups Gurgaon under Delhi NCR, so the clause also matches the rest of the metro.
-    expect(clause).toContain("location.ilike.%delhi%");
-    expect(clause).toContain("location.ilike.%noida%");
+    // Both spellings resolve to the city, not to the metro: a reader asking for Gurgaon gets Gurugram rows and is not
+    // handed all of Delhi NCR. The metro still answers a "Delhi NCR" search through its own entry.
+    expect(clause).not.toContain("location.ilike.%noida%");
+    expect(clause).not.toContain("location.ilike.%delhi%");
   });
 
   it("keeps the remote clause as it was", () => {
