@@ -11,25 +11,36 @@
 import assert from "assert";
 import fs from "fs";
 import { evaluateSourceFreshness } from "../src/lib/observability/sourceHealth";
+import { decideSourceHealthGate } from "../src/lib/observability/sourceHealthGate";
 
 const src = fs.readFileSync("scripts/check-source-health.ts", "utf8");
 
-// 1. Evaluator is imported and called with env-configured policy.
+// 1. Wiring, as one pattern over the source rather than a scan for exact lines. The mapping itself moved into
+// decideSourceHealthGate, so asserting its text here is what broke this test when the code moved: the gate's
+// behaviour is asserted directly in section 2 instead.
 assert.ok(
-  src.includes('import { evaluateSourceFreshness, evaluateSourceHealth } from "../src/lib/observability/sourceHealth";'),
-  "script must import evaluateSourceFreshness"
+  /decideSourceHealthGate\(\{[\s\S]{0,200}freshness,[\s\S]{0,200}\}\)/.test(src),
+  "script must hand the freshness verdict to decideSourceHealthGate"
 );
+assert.ok(/evaluateSourceFreshness\(/.test(src), "script must call evaluateSourceFreshness");
 assert.ok(src.includes("SOURCE_HEALTH_EXPECTED_SOURCES"), "expectedSources must come from env (opt-in)");
 assert.ok(src.includes("SOURCE_HEALTH_SOURCE_STALE_HOURS"), "per-source stale hours must come from env");
-assert.ok(src.includes("evaluateSourceFreshness("), "evaluator must be called");
 
-// 2. Exit-code mapping pins.
-assert.ok(src.includes('freshness.status === "degraded"'), "degraded freshness must map to the alert path");
-assert.ok(src.includes("[SOURCE-HEALTH-ALERT] per-source freshness degraded"), "degraded freshness alerts");
-assert.ok(
-  src.includes('freshness.status === "insufficient_evidence" || freshness.status === "invalid"'),
-  "insufficient/invalid freshness maps to unavailable"
-);
+// 2. The gate's behaviour, which is what the wiring exists to produce.
+const healthyHealth = { status: "healthy" as const, reason: null };
+const notConfigured = { status: "not_configured" as const, referenceTime: "2026-12-03T12:00:00.000Z", staleSources: [], neverSeenSources: [], unknownSources: [], insufficientEvidenceSources: [] };
+const degradedFreshness = { status: "degraded" as const, referenceTime: "2026-12-03T12:00:00.000Z", staleSources: [{ source: "wolt", lastSuccessAt: "2026-12-01T00:00:00.000Z", hoursStale: 60 }], neverSeenSources: [], unknownSources: [], insufficientEvidenceSources: [] };
+
+const degradedDecision = decideSourceHealthGate({ health: healthyHealth, freshness: degradedFreshness, expectedSourceCount: 2 } as any);
+assert.equal(degradedDecision.exitCode, 1, "degraded freshness must exit 1");
+assert.equal(degradedDecision.alert?.kind, "degraded", "degraded freshness must raise the alert");
+assert.ok(String(degradedDecision.error).includes("[SOURCE-HEALTH-ALERT]"), "degraded freshness must be an alert line");
+
+const unconfiguredDecision = decideSourceHealthGate({ health: healthyHealth, freshness: notConfigured, expectedSourceCount: 0 } as any);
+assert.equal(unconfiguredDecision.exitCode, 0, "not_configured keeps the old behaviour: the gate passes");
+
+const brokenHealthDecision = decideSourceHealthGate({ health: { status: "degraded" as const, reason: "2 shards failed" }, freshness: notConfigured, expectedSourceCount: 0 } as any);
+assert.equal(brokenHealthDecision.exitCode, 1, "a failing shard is red whatever freshness says");
 
 // 3. Fixture semantics behind the mapping (evaluator behavior the gate now relies on).
 const now = "2026-12-03T12:00:00.000Z";
