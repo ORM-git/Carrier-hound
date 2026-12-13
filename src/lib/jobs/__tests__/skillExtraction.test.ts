@@ -101,6 +101,8 @@ describe("skill extraction: real listings and boundaries", () => {
       fromTitle: false,
       contextRejected: 0,
       fieldRejected: 0,
+      technicalTitleRejected: 0,
+      companyMentionRejected: 0,
       descriptionChars: 0,
       // The counter this branch exists for: nothing was read, so nothing was skipped. A 0 here has to mean "no
       // description", which is why descriptionChars stays the available length on the title-only path.

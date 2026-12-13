@@ -68,7 +68,7 @@ const CONTEXT_REQUIRED: Record<string, RegExp> = {
  *    electron microscope on a materials title.
  */
 const TITLE_FIELDS = {
-  sales: /\b(?:sales|ventas|asesor\w*|comercial|vertrieb|commercial|account\s+(?:executive|manager|director|management)|business\s+development|partnerships?|customer\s+success|customer\s+support|service|revenue|implementation|solutions?\s+(?:consultant|engineer)|sales\s+engineer|presales|pre-sales|sdr|bdr|inside\s+sales|field\s+sales|territory|admissions|recruit\w*|sourc\w*|real\s+estate|insurance|advisor|broker|client|liaison|relationship\s+manager|channel|alliances?|business\s+consultant|salesforce|crm)\b/i,
+  sales: /\b(?:sales|ventas|asesor\w*|comercial|vertrieb|commercial|account\s+(?:executive|manager|director|management)|business\s+development|partnerships?|customer\s+success|customer\s+support|service|revenue|implementation|solutions?\s+(?:consultant|engineer)|sales\s+engineer|presales|pre-sales|sdr|bdr|inside\s+sales|field\s+sales|territory|admissions|recruit\w*|sourc\w*|real\s+estate|insurance|advisor|broker|client|liaison|relationship\s+manager|channel|alliances?|salesforce|crm)\b/i,
   marketing: /\b(?:marketing|growth|brand|content|communications?|social|media|digital|seo|sem|demand\s+gen(?:eration)?|email|campaign|ecommerce|e-commerce|community|copywrit\w*|performance)\b/i,
   finance: /\b(?:account(?:ing|ant)s?|finance|financial|controller|audit\w*|tax|payroll|treasury|billing|collections?|custody|compensation|fp&a|bookkeep\w*|credit|pricing|analyst)\b/i,
   planning: /\b(?:operations?|project|program|planning|planner|estimator|supply\s+chain|procurement|grants?|general\s+manager|coordinator|analyst|strategy|strategist)\b/i,
@@ -77,6 +77,12 @@ const TITLE_FIELDS = {
 } as const;
 
 const OR = (...res: RegExp[]): RegExp => new RegExp(res.map((r) => r.source).join("|"), "i");
+
+/**
+ * Test-automation tools are a software skill. "Quality Control Engineer" at an energy company is physical quality control,
+ * and Playwright and Selenium there are the same-word-different-field failure as GCP on a clinical title.
+ */
+const SOFTWARE_TEST_TITLE = /\b(?:software|sdet|qa\b|quality\s+assurance|test\s+automation|automation\s+engineer|web|frontend|front-end|backend|back-end|fullstack|full-stack|e2e)\b/i;
 
 /** A tool noun that must not be assigned unless the TITLE is in the tool's field. Exported for the eval harness. */
 export const TOOL_FIELD_GATE: Record<string, RegExp> = {
@@ -97,7 +103,42 @@ export const TOOL_FIELD_GATE: Record<string, RegExp> = {
   SEO: TITLE_FIELDS.marketing,
   SEM: TITLE_FIELDS.marketing,
   GCP: TITLE_FIELDS.cloud,
+  SAP: OR(TITLE_FIELDS.finance, TITLE_FIELDS.planning, /\b(?:sap|abap|erp|engineer\w*|engenheiro\w*|projects?)\b/i),
+  Playwright: SOFTWARE_TEST_TITLE,
+  Selenium: SOFTWARE_TEST_TITLE,
 };
+
+/**
+ * Rule 2 (13 Dec 2026): a technical skill on a non-technical title.
+ *
+ * 6 of the 31 wrong instances in the 200-row labelled set. It is the class that puts SAP on a CDL-A driver and
+ * Machine Learning on a business development rep: the words are in the ad, but the role never uses them. A title
+ * with any technical word in it keeps every skill - "Technical Sales Engineer" is a technical role, and the
+ * failure mode to avoid here is starving a real engineering row.
+ */
+const NON_TECHNICAL_TITLE = /\b(?:recruit\w*|sourc\w*|talent|nurse|clinical|physician|therapist|behavior\w*|legal|counsel|lawyer|paralegal|account(?:ant|ing)|finance|controller|auditor|designer|writer|editor|copywriter|sales|marketing|brand|content|coordinator|administrator|assistant|driver|teacher|instructor|cashier|clerk|receptionist|warehouse|admissions|scheduler|planner|buyer|merchandis\w*|operator|business\s+development|account\s+executive|sdr|bdr|partnerships?)\b/i;
+const TECHNICAL_TITLE = /\b(?:engineer\w*|developer|scientist|analyst|architect|data|software|technical|devops|sre|platform|security|systems?|programmer|qa|tester|automation|machine\s+learning|ml|ai|it)\b/i;
+const TECHNICAL_SKILL = /^(?:Python|Java|JavaScript|TypeScript|C\+\+|C#|Go|Golang|Rust|Ruby|PHP|Swift|Kotlin|Scala|R|SQL|HTML|CSS|React|Angular|Vue(?:\.js)?|Svelte|Next\.js|Node\.js|Django|Flask|Laravel|Spring Boot|\.NET|GraphQL|REST API|MySQL|PostgreSQL|MongoDB|Redis|Snowflake|BigQuery|Airflow|dbt|Spark|Apache Spark|Kafka|Docker|Kubernetes|Terraform|Ansible|AWS|Azure|GCP|Google Cloud|Linux|Bash|Shell|Git|GitHub|GitLab|GitHub Actions|GitLab CI|Jenkins|CI\/CD|Machine Learning|Deep Learning|NLP|LLM|PyTorch|TensorFlow|Scikit-Learn|Pandas|NumPy|Computer Vision|OpenAI|LangChain|Security|OAuth|Microservices|gRPC|System Design|API Design|Data Modeling|ETL|SAP)$/i;
+
+/**
+ * Rule 3 (13 Dec 2026): a brand named in a sentence about the EMPLOYER, not the role.
+ *
+ * This is a different question from "does this word name a skill", which is why it is a sentence test rather than a
+ * field test: OpenAI and Figma reached an Account Executive's row from a customer list, and "partnered with OpenAI"
+ * reached a BDR's row from a partnership statement. The evidence for putting it here rather than upstream is that the
+ * cue is in the sentence itself, not in a section heading: both live examples sit in body prose with no heading above
+ * them. A sentence with no such cue keeps its skills, so "you will use the OpenAI API" survives.
+ */
+const COMPANY_MENTION_RE = /\b(?:trusted by|used by|customers? include|our customers|partnered with|partners? include|customer logos?|logo wall|backed by|investors include|companies\s+\(?including)|\(including\b/i;
+
+function sentenceAround(text: string, index: number): string {
+  const before = text.slice(0, index);
+  const start = Math.max(before.lastIndexOf("."), before.lastIndexOf("\n"), before.lastIndexOf(";")) + 1;
+  const after = text.slice(index);
+  const ends = [after.indexOf("."), after.indexOf("\n"), after.indexOf(";")].filter((i) => i >= 0);
+  const end = ends.length ? index + Math.min(...ends) : text.length;
+  return text.slice(start, end);
+}
 
 /** Characters that must not touch a term, so "Node.js" is not found inside "Node.jsx" or "C++" inside "C+++". */
 const LEFT_GUARD = "(?<![a-z0-9+#.])";
@@ -138,6 +179,10 @@ export interface SkillExtractionResult {
   contextRejected: number;
   /** How many tool nouns were rejected because the title is not in that tool's field. */
   fieldRejected: number;
+  /** How many technical skills were rejected because the title is a non-technical occupation. */
+  technicalTitleRejected: number;
+  /** How many skills were rejected because the sentence describes the employer, not the role. */
+  companyMentionRejected: number;
   /** Characters of description actually scanned. */
   descriptionChars: number;
 }
@@ -173,13 +218,16 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
   const skippedDescriptionChars = options.titleOnly ? fullDescription.length : 0;
   const haystack = `${title}\n${description}`;
   if (!haystack.trim()) {
-    return { skills: [], fromTitle: false, contextRejected: 0, fieldRejected: 0, descriptionChars: fullDescription.length, skippedDescriptionChars };
+    return { skills: [], fromTitle: false, contextRejected: 0, fieldRejected: 0, technicalTitleRejected: 0, companyMentionRejected: 0, descriptionChars: fullDescription.length, skippedDescriptionChars };
   }
 
   const found = new Set<string>();
   let contextRejected = 0;
   let fieldRejected = 0;
+  let technicalTitleRejected = 0;
+  let companyMentionRejected = 0;
   let fromTitle = false;
+  const nonTechnicalTitle = NON_TECHNICAL_TITLE.test(title) && !TECHNICAL_TITLE.test(title);
 
   for (const skill of COMPILED) {
     if (!skill.pattern.test(haystack)) continue;
@@ -194,10 +242,20 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
       fieldRejected++;
       continue;
     }
+    // Rule 2: a technical skill on a non-technical title, unless the title itself names the skill.
+    if (nonTechnicalTitle && TECHNICAL_SKILL.test(skill.name) && !skill.pattern.test(title)) {
+      technicalTitleRejected++;
+      continue;
+    }
+    // Rule 3: the sentence names the employer, not the role (customer list, partnership statement).
+    const mention = skill.pattern.exec(haystack);
+    if (mention && COMPANY_MENTION_RE.test(sentenceAround(haystack, mention.index))) {
+      companyMentionRejected++;
+      continue;
+    }
     found.add(skill.name);
-    if (!fromTitle && skill.pattern.test(title)) fromTitle = true;
-    if (found.size >= SKILL_MATCH_LIMIT) break;
+    if (!fromTitle && skill.pattern.test(title)) fromTitle = true;    if (found.size >= SKILL_MATCH_LIMIT) break;
   }
 
-  return { skills: Array.from(found), fromTitle, contextRejected, fieldRejected, descriptionChars: fullDescription.length, skippedDescriptionChars };
+  return { skills: Array.from(found), fromTitle, contextRejected, fieldRejected, technicalTitleRejected, companyMentionRejected, descriptionChars: fullDescription.length, skippedDescriptionChars };
 }
