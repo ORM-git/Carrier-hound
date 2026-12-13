@@ -1254,6 +1254,10 @@ export function normalizeDate(input: string | number | Date | null | undefined):
 // The role words that make an infrastructure qualifier count, and the cyber words that make "security" mean
 // information security rather than a guard post. Both are used by the devops rule above.
 const INFRA_ROLE_WORD_RE = /engineer|\beng\b|developer|development|architect|devops|\bsre\b|reliability|infrastructure|cloud|administrator|\bops\b|operations|analyst|scientist|technical staff|\blead\b/i;
+// A design occupation, and the engineering disciplines that outrank the word "design" in a title.
+const DESIGN_OCCUPATION_RE = /designer|design lead|design system|graphic design|visual design|interaction design|product design|illustrator|animator|art director|\bux\b|\bui\b/i;
+const ENGINEERING_DISCIPLINE_RE = /engineer|technician|\brtl\b|\basic\b|\bfpga\b|\bpcb\b|circuit|\bcivil\b|mechanical|electrical|plumbing|verification|physical design|semiconductor|silicon/i;
+
 const CYBER_SECURITY_RE = /cyber|infosec|information security|application security|appsec|network security|cloud security|siem|penetration|vulnerabilit|threat|security engineer|security architect|security analyst|security research|security operations cent|it-security|it security|security risk|security governance|\biam\b|identity|access management/i;
 
 export function detectCategory(title: string = '', tags: string[] = []): string {
@@ -1278,8 +1282,13 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   // project manager is construction, not delivery.
   if (
     !/construction/i.test((title || '').toLowerCase()) &&
+    // 13 Dec: the British spellings were missing, so "Reference Design Technical Programme Manager" was a design
+    // row (its title says design) rather than a program role. The chip lists carry both spellings; the classifier
+    // carried one.
     (combined.includes('program manager') ||
+      combined.includes('programme manager') ||
       combined.includes('program management') ||
+      combined.includes('programme management') ||
       combined.includes('project manager') ||
       combined.includes('project management') ||
       /\btpm\b/i.test(combined) ||
@@ -1331,11 +1340,23 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     return 'engineering';
   }
 
+  // A discipline designer is an engineering role: "Mechanical Designer", "Plumbing Designer", "PCB Layout Designer",
+  // "Civil Designer". They were design rows because of the word, and without this rule they fall through to 'other',
+  // which is the bucket nobody can filter.
   if (
-    combined.includes('design') ||
-    /\b(ui|ux)\b/i.test(combined) ||
-    combined.includes('product design') ||
-    combined.includes('graphic design') ||
+    (DESIGN_OCCUPATION_RE.test(combined) || combined.includes('design')) &&
+    ENGINEERING_DISCIPLINE_RE.test(titleOnly)
+  ) {
+    return 'engineering';
+  }
+
+  if (
+    // 'design' alone is not an occupation: "Senior Electrical Engineer, RF & Wireless Hardware (Chip-Down Design)",
+    // "Civil Design Engineer" and "Reference Design Technical Programme Manager" were design rows because their
+    // titles contain the word. A design row needs a design occupation, and a title that names an engineering
+    // discipline is an engineering role whatever else it says.
+    ((DESIGN_OCCUPATION_RE.test(combined) || combined.includes('design')) &&
+      !ENGINEERING_DISCIPLINE_RE.test(titleOnly)) ||
     // Visual-storytelling roles are design (owner example: Hearst news
     // photographers were falling into the old engineering fallback).
     // Title-tech guard: 'Photographer Software Engineer' is engineering.
@@ -1351,6 +1372,10 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     // rule; the product owner stayed behind with no rule to claim it.
     combined.includes('product owner') ||
     combined.includes('product management') ||
+    // 13 Dec: the chip's term list has "product lead" and the classifier did not, so "Product Lead, Platform" was
+    // 'other' while the Product chip would have shown it. A phrase one list has and the other does not is how a row
+    // becomes unexplainable.
+    combined.includes('product lead') ||
     combined.includes('head of product')
   ) {
     return 'product';

@@ -85,6 +85,49 @@ describe("a pay rate is not a function", () => {
   });
 });
 
+describe("design is an occupation, not the word", () => {
+  // The Design & UX chip was serving "Senior Electrical Engineer, RF & Wireless Hardware (Chip-Down Design)" and
+  // "Civil Design Engineer" because the design rule fired on the bare word. These are the titles from that screen.
+  it("an engineering discipline outranks the word design", () => {
+    expect(cat("Senior Electrical Engineer, RF & Wireless Hardware (Chip-Down Design)")).toBe("engineering");
+    expect(cat("Civil Design Engineer - Staff Engineer IV")).toBe("engineering");
+    expect(cat("Senior RTL Design Engineer")).toBe("engineering");
+    expect(cat("FPGA Design Engineer")).toBe("engineering");
+    expect(cat("Product Design Engineer")).toBe("engineering");
+    expect(cat("UX Software Engineer")).toBe("engineering");
+  });
+
+  it("and a discipline designer is a trade, not an unplaceable row", () => {
+    expect(cat("Mechanical Designer")).toBe("engineering");
+    expect(cat("Plumbing Designer")).toBe("engineering");
+    expect(cat("PCB Layout Designer")).toBe("engineering");
+    expect(cat("Civil Designer - Land Development")).toBe("engineering");
+  });
+
+  it("but design occupations still are design", () => {
+    expect(cat("Senior Product Designer")).toBe("design");
+    expect(cat("UX Designer")).toBe("design");
+    expect(cat("Design Lead")).toBe("design");
+    expect(cat("Graphic Designer")).toBe("design");
+    expect(cat("Art Director")).toBe("design");
+    expect(cat("Interior Designer")).toBe("design");
+  });
+});
+
+describe("a phrase one list has and the other does not", () => {
+  // The chip's term lists carry "product lead" and both spellings of programme manager; the classifier carried
+  // neither, so rows the Product chip would show were 'other' in the column. Two lists disagreeing about a phrase is
+  // how a row becomes unexplainable six months later.
+  it("the British spelling of programme manager is a program role", () => {
+    expect(cat("Reference Design Technical Programme Manager")).toBe("program-management");
+    expect(cat("Programme Manager, Cloud")).toBe("program-management");
+  });
+
+  it("product lead is a product role", () => {
+    expect(cat("Product Lead, Platform")).toBe("product");
+  });
+});
+
 describe("rows that come out wrong today, pinned so a fix is visible", () => {
   // it.fails passes only while the assertion FAILS. When one of these starts passing the suite goes red, which is
   // the signal to delete it.fails and keep the assertion. Written this way on purpose: a suite that only asserts
