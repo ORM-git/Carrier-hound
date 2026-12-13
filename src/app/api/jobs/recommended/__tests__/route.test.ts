@@ -592,11 +592,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const { createClient } = await import("@supabase/supabase-js");
       const db: any = (createClient as any)();
-      // Two reads make up the strict pool for this request - the level arm and the saved-role exception arm - and
-      // both hang, so neither ever reaches the database. The only jobs read that can settle is the one the fallback
-      // issues after the budget expires, which is what makes state.reads[0] the fallback by construction rather
-      // than a guess at which of several concurrent reads happened to arrive last.
-      const STRICT_READS = 2;
+      // One read makes up the strict pool for this request, and it hangs, so it never reaches the database. The only
+      // jobs read that can settle is the one the fallback issues after the budget expires, which is what makes
+      // state.reads[0] the fallback by construction rather than a guess at which of several concurrent reads
+      // happened to arrive last.
+      const STRICT_READS = 1;
       let jobsReads = 0;
       // Postgrest chaining returns a NEW builder per call, so the proxy must wrap recursively or the
       // hang is lost after the first .select()/.or().
@@ -649,7 +649,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         // legitimately skips the relevance term). A future extra strict read would settle first and satisfy the
         // assertions below while the fallback was broken, so the count is part of the guard: it fails loudly on a
         // change to the pool's shape rather than passing quietly.
-        expect(state.reads.filter((r) => r.table.startsWith("jobs")).length).toBe(2);
+        expect(state.reads.filter((r) => r.table.startsWith("jobs")).length).toBe(2); // the fallback, then the page-filling continuation
         const fallback = state.reads[0];
         const clauses = fallback?.clauses ?? [];
         expect(clauses.length).toBeGreaterThan(0);
