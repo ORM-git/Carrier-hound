@@ -2,7 +2,8 @@
 // Jobs Overview Match Score: four tiles (overall + Experience Level, Skill, Role Match) with a confirmed resume and
 // usable diagnostics; owner 9 Dec: a resume-less viewer with a server score sees the overall % plus the preference
 // breakdown (Role / Location / Level / Job type / Recency) with the upload prompt as a secondary nudge; honest states
-// when there is no server score; Free keeps the three resume sub-scores masked; no invented "Industry" dimension.
+// when there is no server score; Free keeps the three resume sub-scores masked; no invented "Industry" dimension -
+// and since 13 Dec the third named part is Company type, from real company-category data, unknown when a row has none.
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
@@ -33,11 +34,12 @@ const candidate = (over: Partial<CandidateProfile> = {}): CandidateProfile => ({
   education: [], certifications: [], confirmedAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-02T00:00:00Z", ...over,
 });
 
-function show(props: { job?: LiveJob; candidate?: CandidateProfile | null; isPro?: boolean; resumeState?: ResumeState }) {
+function show(props: { job?: LiveJob; candidate?: CandidateProfile | null; isPro?: boolean; resumeState?: ResumeState; preferredCompanyTypes?: string[] }) {
   return render(
     <JobDetailView job={props.job ?? job} candidate={props.candidate === undefined ? candidate() : props.candidate} user={null}
       isPro={props.isPro ?? true} isSaved={false} onSave={() => {}} onApply={() => {}} onBack={() => {}}
-      {...(props.resumeState ? { resumeState: props.resumeState } : {})} />,
+      {...(props.resumeState ? { resumeState: props.resumeState } : {})}
+      {...(props.preferredCompanyTypes ? { preferredCompanyTypes: props.preferredCompanyTypes } : {})} />,
   );
 }
 const tileTexts = (section: HTMLElement) =>
@@ -87,14 +89,20 @@ describe("Match Score with a confirmed resume and real diagnostics", () => {
     show({});
     const desktop = screen.getByTestId("desktop-match-score");
     const bars = within(desktop).getAllByRole("progressbar");
+    // Four parts since 13 Dec: the third named part is Company type. It is NOT "Industry" - the data is the
+    // employer's four-bucket company type, and this header's original point stands: a real part under an honest
+    // name, never a new label over the same number. This job carries no company category, so the part is unknown
+    // and the bar is 0 with the text "Unknown" - never a fabricated 0%.
     expect(bars.map((b) => b.getAttribute("aria-label"))).toEqual([
       "Experience Level sub-score",
       "Skill sub-score",
+      "Company type sub-score",
       "Role Match sub-score",
     ]);
     const expected = [
       pct(d.breakdown.experienceScore, 15),
       pct(d.breakdown.skillScore, 50),
+      0,
       pct(d.breakdown.titleScore, 25),
     ];
     bars.forEach((bar, i) => {
@@ -289,5 +297,40 @@ describe("detail job type presentation is truthful", () => {
       expect(document.body.textContent).not.toMatch(/Full-time|\bother\b/);
       cleanup();
     }
+  });
+});
+
+describe("Company type: the third named part, from real company-category data", () => {
+  const withCategory = (category: string): LiveJob => ({ ...job, company_category: category });
+
+  it("reads 100% when the employer's type is one the reader targets", () => {
+    show({ job: withCategory("MNC_BIGTECH"), preferredCompanyTypes: ["MNC_BIGTECH"] });
+    const bar = screen.getByLabelText("Company type sub-score");
+    expect(Number(bar.getAttribute("aria-valuenow"))).toBe(100);
+    expect(bar.parentElement?.textContent).toContain("100%");
+  });
+
+  it("reads 0% when the employer's type is not one the reader targets", () => {
+    show({ job: withCategory("OTHER_STARTUPS"), preferredCompanyTypes: ["MNC_BIGTECH"] });
+    expect(Number(screen.getByLabelText("Company type sub-score").getAttribute("aria-valuenow"))).toBe(0);
+  });
+
+  it("says Unknown, never 0%, when the row carries no company category", () => {
+    show({ job: withCategory(""), preferredCompanyTypes: ["MNC_BIGTECH"] });
+    const bar = screen.getByLabelText("Company type sub-score");
+    // The attribute must be ABSENT, not 0: `Number(getAttribute(...))` is 0 for null, which is how the first
+    // version of this test passed while a screen reader was still being told "0 percent".
+    expect(bar.getAttribute("aria-valuenow")).toBeNull();
+    expect(bar.getAttribute("aria-valuetext")).toBe("Unknown");
+    expect(bar.parentElement?.textContent).toContain("Unknown");
+    expect(bar.parentElement?.textContent).not.toContain("0%");
+  });
+
+  it("says Unknown when the reader has chosen no company types", () => {
+    show({ job: withCategory("MNC_BIGTECH"), preferredCompanyTypes: [] });
+    const bar = screen.getByLabelText("Company type sub-score");
+    expect(bar.getAttribute("aria-valuenow")).toBeNull();
+    expect(bar.getAttribute("aria-valuetext")).toBe("Unknown");
+    expect(bar.parentElement?.textContent).toContain("Unknown");
   });
 });
