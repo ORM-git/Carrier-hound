@@ -4,7 +4,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COOKIE_CONSENT_KEY } from "@/components/CookieNotice";
 
-const posthogMock = { init: vi.fn(), capture: vi.fn(), identify: vi.fn(), reset: vi.fn() };
+const posthogMock = {
+  init: vi.fn(),
+  capture: vi.fn(),
+  identify: vi.fn(),
+  register: vi.fn(),
+  reset: vi.fn(),
+};
 vi.mock("posthog-js/dist/module.slim", () => ({ default: posthogMock }));
 vi.mock("posthog-js/dist/extension-bundles", () => ({
   AnalyticsExtensions: { autocapture: class FakeAutocapture {}, historyAutocapture: class FakeHistory {} },
@@ -17,6 +23,7 @@ const consent = (on: boolean) =>
 
 beforeEach(() => {
   window.localStorage.clear();
+  window.sessionStorage.clear();
   vi.resetModules();
   Object.values(posthogMock).forEach((f) => f.mockReset());
   process.env.NEXT_PUBLIC_POSTHOG_KEY = KEY;
@@ -210,6 +217,62 @@ describe("posthog facade", () => {
     await ph.initPostHog();
     ph.phIdentify("user-uuid-2");
     expect(posthogMock.identify.mock.calls[0]).toEqual(["user-uuid-2"]);
+  });
+
+  it("registers the first-touch campaign at init, before queued events are flushed", async () => {
+    consent(true);
+    window.sessionStorage.setItem(
+      "cm_attribution",
+      JSON.stringify({
+        utmSource: "ig",
+        utmMedium: "paid",
+        utmCampaign: "dec_launch",
+        fbclid: "fb-123",
+        capturedAt: "2026-12-13T00:00:00.000Z",
+      }),
+    );
+    let idle: (() => void) | null = null;
+    (window as any).requestIdleCallback = (cb: () => void) => {
+      idle = cb;
+    };
+    const ph = await freshFacade();
+    const pending = ph.initPostHog();
+    ph.phCapture("$pageview", { $current_url: "https://careermonke.com/signup" });
+    idle!();
+    await pending;
+    expect(posthogMock.register).toHaveBeenCalledWith({
+      utm_source: "ig",
+      utm_medium: "paid",
+      utm_campaign: "dec_launch",
+      fbclid: "fb-123",
+    });
+    expect(posthogMock.register.mock.invocationCallOrder[0]).toBeLessThan(
+      posthogMock.capture.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("pins the campaign to the person once at identify, so a later campaign cannot overwrite it", async () => {
+    consent(true);
+    window.sessionStorage.setItem(
+      "cm_attribution",
+      JSON.stringify({ utmSource: "ig", utmCampaign: "dec_launch", capturedAt: "2026-12-13T00:00:00.000Z" }),
+    );
+    const ph = await freshFacade();
+    await ph.initPostHog();
+    ph.phIdentify("user-uuid-3");
+    expect(posthogMock.identify).toHaveBeenCalledWith("user-uuid-3", undefined, {
+      utm_source: "ig",
+      utm_campaign: "dec_launch",
+    });
+  });
+
+  it("a tab with no first-touch campaign registers nothing and identifies with the id alone", async () => {
+    consent(true);
+    const ph = await freshFacade();
+    await ph.initPostHog();
+    ph.phIdentify("user-uuid-4");
+    expect(posthogMock.register).not.toHaveBeenCalled();
+    expect(posthogMock.identify.mock.calls[0]).toEqual(["user-uuid-4"]);
   });
 
   it("a failing library load stays fail-open and later init can retry", async () => {

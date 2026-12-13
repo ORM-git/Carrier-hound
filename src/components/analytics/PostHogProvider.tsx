@@ -8,6 +8,7 @@ import {
   initPostHog,
   internalSessionIsInternal,
   internalTrafficProperties,
+  phCampaignProperties,
   phCapture,
   phIdentify,
   phReset,
@@ -75,7 +76,13 @@ function PostHogProviderInner() {
     if (!ready) return;
     if (lastPageviewRef.current === url) return;
     lastPageviewRef.current = url;
-    phCapture("$pageview", { $current_url: window.location.origin + url });
+    phCapture("$pageview", {
+      $current_url: window.location.origin + url,
+      // Carried explicitly as well as through the registered super properties: a pageview is the
+      // event a campaign report is filtered on, and this makes it correct even for the pageview
+      // that fires before registration has landed.
+      ...phCampaignProperties(),
+    });
   }, [pathname, ready]);
 
   // Session mirror: identify on sign-in (login vs fresh signup), reset on sign-out.

@@ -7,6 +7,7 @@ import { ToastContainer } from "react-toastify";
 import BackToTop from "@/components/BackToTop";
 import PageViewTracker from "@/components/analytics/PageViewTracker";
 import PostHogProvider from "@/components/analytics/PostHogProvider";
+import AttributionBoot from "@/components/analytics/AttributionBoot";
 import WebVitalsTracker from "@/components/analytics/WebVitalsTracker";
 import GlobalErrorReporter from "@/components/monitoring/GlobalErrorReporter";
 import { ServiceWorkerRegistrar } from "@/components/pwa/ServiceWorkerRegistrar";
@@ -127,6 +128,9 @@ export default function RootLayout({
         <Suspense fallback={null}>
           <PageViewTracker />
         </Suspense>
+        {/* First-touch campaign capture, on the first client tick and before any consent gate:
+            the ad click that produced the visit is only in the URL of the page it landed on. */}
+        <AttributionBoot />
         <Suspense fallback={null}>
           <PostHogProvider />
         </Suspense>
