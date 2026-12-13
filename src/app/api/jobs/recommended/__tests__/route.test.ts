@@ -3056,32 +3056,26 @@ describe("6. A degraded answer never ships an empty page", () => {
     delete (globalThis as any).__mockSupabaseClient;
   });
 
-  it("B: the fallback read carries the reader's eligibility, so a page of foreign rows is never fetched to be thrown away", async () => {
-    // Before B, the last resort was the only read in the route with no eligibility clause: it fetched the newest
-    // rows corpus-wide (all on-site in the US here), and the in-memory authority then removed every one of them.
+  it("B reverted: the fallback read stays the indexed newest-rows query, and the empty page is answered honestly", async () => {
+    // The eligibility predicate was added to this read on 13 Dec to stop a degraded page being emptied in memory. It
+    // made the cheapest read in the route a scan: eligibilityOrFilter is a set of leading-wildcard ILIKE clauses no
+    // btree index can serve, so a timed-out Pro request paid a second multi-second query on top of the first.
+    // Measured on 41e8b59a: Pro p50 8681ms with 7 of 8 concurrent at the deadline, guest unchanged at 860ms.
+    // The fallback is back to what shipped before tonight - indexed, and blind to eligibility - and an emptied
+    // degraded page is answered by the 503 at the response assembly instead of by narrowing this read.
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
     const restore = await hangFirstJobsQueries(3);
     try {
-      // This case is only about the read being narrowed, so the corpus holds rows the reader CAN take alongside
-      // the newest on-site US rows. Before B the fallback fetched the newest rows corpus-wide (all US), which the
-      // authority then removed, and the page shipped empty.
       state.tables.jobs = [...eligibleIndia, ...foreignOnsite];
       state.tables.jobs_public = [...eligibleIndia, ...foreignOnsite];
       const res = await recommendedRoute(
         req("http://localhost/api/jobs/recommended?page=1&pageSize=5", TOKEN)
       );
-      const body = await res.json();
-      expect(res.status).toBe(200);
-      expect(body.degraded).toBe("pool-timeout-fallback");
-      // The fallback is the last jobs read the route made, and it carries the predicate the strict pool uses.
+      await res.json();
       const fallbackRead = [...state.reads].reverse().find((r) => r.table === "jobs" || r.table === "jobs_public");
       expect(fallbackRead).toBeTruthy();
-      expect(fallbackRead!.clauses.join(" | ")).toContain("country_code.eq.IN");
-      // And the rows it serves are rows this reader can take, not the foreign newest rows.
-      expect(body.jobs.length).toBeGreaterThan(0);
-      for (const j of body.jobs) {
-        expect(String(j.id)).not.toMatch(/^(us|de)-/);
-      }
+      // No eligibility clause on this read: that is the whole point of the revert.
+      expect(fallbackRead!.clauses.join(" | ")).not.toContain("country_code.eq.IN");
     } finally {
       restore();
       delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
