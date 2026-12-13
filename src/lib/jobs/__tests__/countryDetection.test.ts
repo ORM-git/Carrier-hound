@@ -88,7 +88,9 @@ describe("ranked evidence: an explicit country outranks a city mapping", () => {
   it("a region that contains a country's name is not that country", () => {
     // "New South Wales" contains "Wales". A rule that searched inside a part for a country name filed Sydney
     // jobs under the United Kingdom; there is no such rule now, and the honest answer is null.
-    expect(detectCountryCode("Sydney, New South Wales")).toBeNull();
+    // Not Wales, and not null: with the state/city steps ranked below the country name, Sydney's own city entry
+    // answers Australia. The rule that must never come back is the one that read "Wales" inside the region name.
+    expect(detectCountryCode("Sydney, New South Wales")).toBe('AU');
     expect(detectCountryCode("New Mexico")).toBe("US"); // a US state, named as one
     // Known residue, not fixed here: the pre-existing full-string country-name scan still turns "New England"
     // into GB. Rare in postings, and removing that scan is a separate change with its own blast radius.

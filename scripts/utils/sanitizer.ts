@@ -817,6 +817,22 @@ export type AtsCountryInput =
  * - Kansas vs Arkansas vs Kansas City
  * Ambiguous locations strictly remain null (never guesses).
  */
+/**
+ * Cities that name one place in one non-US country, so a posting that says the city means that country whatever code
+ * follows it. Kept deliberately short (owner, 13 Dec): if it has to grow past about a dozen names to keep the sample
+ * clean, the rule is wrong. US cities are excluded on purpose - "Cambridge, MA" is Massachusetts, and the city map's
+ * cambridge -> GB would otherwise outvote the state code.
+ */
+const UNAMBIGUOUS_NON_US_CITIES: Record<string, string> = {
+  bogota: 'CO',
+  medellin: 'CO',
+  cali: 'CO',
+  chisinau: 'MD',
+  tirana: 'AL',
+  'vatican city': 'VA',
+  'buenos aires': 'AR',
+};
+
 export function detectCountryCode(
   location: string = '',
   atsField?: AtsCountryInput
@@ -1161,19 +1177,53 @@ export function detectCountryCode(
     if (placeCodes.size > 1) return null;
   }
 
-  // A posting writes its country last. That is the whole rule: "Perth, WA, Australia" ends in a country,
-  // "Holland, MI" ends in a state, "London, Ontario" ends in a province - and the last segment is therefore the
-  // strongest evidence a location string carries, ahead of any name found earlier in it. It resolves a class
-  // rather than a case: "Perth, WA, Australia" is Australia, "Holland, MI" is Michigan and not the Netherlands (a country
-  // alias that is also a town in Michigan), "London, Ontario" is Canada. Read after the multi-place guard, so a
-  // posting that spans countries is already null by the time this runs.
-  const lastSegment = loc.split(/[,;]/).map((p) => p.trim().toLowerCase()).filter(Boolean).pop() ?? "";
-  if (lastSegment) {
-    if (COUNTRY_MAP[lastSegment]) return COUNTRY_MAP[lastSegment];
-    if (US_STATE_NAMES[lastSegment]) return 'US';
-    if (CANADIAN_PROVINCES[lastSegment]) return 'CA';
-    const lastUpper = lastSegment.toUpperCase();
-    if (US_STATE_CODES.has(lastUpper) && !['IN', 'GA', 'CA', 'DE', 'OR', 'ME', 'IL'].includes(lastUpper)) return 'US';
+  // Single place, ranked by the strongest statement the string carries (owner, 13 Dec, Option B: the code wins, and
+  // a city overrides only when it is unambiguous). The city map is not unambiguous - cambridge, birmingham,
+  // newcastle and london all map to GB - so "Cambridge, MA" has a city opinion of GB and a state code of US, and a
+  // rule that made the two agree nulled 12 of the 40 single-place samples. The code is the statement; the city is a
+  // hint. Read after the multi-place guard, so a posting that spans countries is already null by the time this runs.
+  const placeParts = loc.split(/[,;\-\/|]/).map((p) => p.trim().toLowerCase()).filter(Boolean);
+  if (placeParts.length >= 2) {
+    const last = placeParts[placeParts.length - 1];
+    const lastUpper = last.toUpperCase();
+    // 1. A trailing US state NAME is a whole word and cannot be a country's code: "Bogota, New Jersey" is New
+    // Jersey, and it outranks the city for exactly that reason.
+    if (US_STATE_NAMES[last]) return 'US';
+
+    // 2. A city that names one place in one non-US country. Deliberately short: if this list has to grow past about
+    // a dozen names to keep the sample clean, the rule is wrong and the list must not be grown quietly. A name that
+    // is also a US city does not belong here at all - "Panama City, FL" is Florida, so Panama City is not listed.
+    const cityCode = UNAMBIGUOUS_NON_US_CITIES[placeParts[0]];
+    if (cityCode) return cityCode;
+
+    // 3. A country named outright in any part but the first outranks a trailing state code: "Tel-Aviv, Israel, IL"
+    // is Israel, not Illinois, and IL is a state code only because a country's code and a state's code collide. The
+    // first part is exempt because a city can be a country's alias, which is the "Holland, MI" trap.
+    const namedCountries = new Set(placeParts.slice(1).map((p) => COUNTRY_MAP[p]).filter(Boolean) as string[]);
+    if (namedCountries.size === 1) return Array.from(namedCountries)[0];
+    if (namedCountries.size > 1) return null;
+
+    // 4. Any trailing US state code, including the ones that are also country codes. Reached only when the string's
+    // own city did not name another country in step 2, which is how "Denver, CO" is Colorado and "Bogota, CO" is not.
+    if (US_STATE_CODES.has(lastUpper)) return 'US';
+
+    // 5. A trailing country name, Canadian province, or ISO country code.
+    if (COUNTRY_MAP[last]) return COUNTRY_MAP[last];
+    if (CANADIAN_PROVINCES[last]) return 'CA';
+    if (CANADIAN_PROVINCE_CODES.has(lastUpper)) return 'CA';
+    if (lastUpper.length === 2 && ISO_ALPHA2_CODES.has(lastUpper) && !US_STATE_CODES.has(lastUpper)) return lastUpper;
+
+    // 6. The existing city map, when the string names exactly one country through it.
+    const cityCodes = new Set<string>();
+    for (const [city, code] of Object.entries(CITY_TO_COUNTRY)) {
+      if (new RegExp(`\\b${city}\\b`, 'i').test(loc)) cityCodes.add(code);
+    }
+    if (cityCodes.size === 1) {
+      const code = Array.from(cityCodes)[0];
+      if (atsCountryCode && atsCountryCode !== code) return null;
+      return code;
+    }
+    if (cityCodes.size > 1) return null;
   }
 
   // Strong names for the string as a whole, before the union logic below.
