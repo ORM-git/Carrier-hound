@@ -1,4 +1,5 @@
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
+import { experienceFact } from "./jobFacts";
 
 /**
  * Lean Pro list rows. The Recommended and Search list responses for a Pro viewer carry only what a card needs:
@@ -53,6 +54,10 @@ export function leanProListFields(row: { title?: string | null; description?: st
     description: "",
     skills: [] as string[],
     lean: true as const,
+    // The card's experience chip, derived here from the FULL text because the description leaves this row.
+    // One function for every path (this one and the full-row mappers call experienceFact), so a lean row and a
+    // complete row can never print different years for the same job (owner, 13 Dec).
+    experience: experienceFact(row),
     experienceBuckets: experienceBucketsFor(row),
     evidencedSkills: extractSkillsFromJob({ title: row.title || "", description: row.description || "", skills: row.skills || [], category: row.category || "" } as any),
   };

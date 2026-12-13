@@ -88,7 +88,7 @@ function cardFacts(testId = "mobile-card-facts"): string[] {
 afterEach(cleanup);
 
 describe("card and detail print the same facts", () => {
-  it("a job with all six: same order, same labels, same values", () => {
+  it("a job with all six: same labels and values, card in the owner's 13 Dec grid order", () => {
     renderDetail(base);
     const detail = detailFacts();
     cleanup();
@@ -99,13 +99,24 @@ describe("card and detail print the same facts", () => {
       "Delhi, India",
       "Full-time",
       "Remote",
-      "Mid-Senior Level",
-      expect.stringMatching(/^7\+ years/),
+      "Director",
+      expect.stringMatching(/^7\+ yrs/),
       "Not disclosed",
     ]);
-    expect(card).toEqual(detail);
+    // Owner, 13 Dec: salary moves to row 1 column 3 and the work model takes the cell it left in row 2, so the
+    // card's grid order is location / job type / salary then level / experience / work model. The set of facts
+    // still has to match the detail exactly.
+    expect(card).toEqual([
+      "Delhi, India",
+      "Full-time",
+      "Not disclosed",
+      "Director",
+      expect.stringMatching(/^7\+ yrs/),
+      "Remote",
+    ]);
+    expect([...card].sort()).toEqual([...detail].sort());
     // The desktop grid prints the same six, in the same order.
-    expect(cardFacts("card-facts-desktop")).toEqual(detail);
+    expect(cardFacts("card-facts-desktop")).toEqual(card);
   });
 
   it("salary unknown: both say Not disclosed, neither draws a blank", () => {
@@ -125,9 +136,9 @@ describe("card and detail print the same facts", () => {
     renderCard(noLevel);
     const card = cardFacts();
 
-    expect(detail).toContain("Mid-Senior Level");
-    expect(card).toContain("Mid-Senior Level");
-    expect(card).toEqual(detail);
+    expect(detail).toContain("Mid-Senior");
+    expect(card).toContain("Mid-Senior");
+    expect([...card].sort()).toEqual([...detail].sort());
   });
 
   it("a level the title does state reads the same on both", () => {
@@ -137,8 +148,21 @@ describe("card and detail print the same facts", () => {
     cleanup();
     renderCard(senior);
     const card = cardFacts();
-    expect(detail).toContain("Senior Level");
-    expect(card).toEqual(detail);
+    // A director title reads director on both (owner, 13 Dec: "Account Director" was drawing Mid-Senior).
+    expect(detail).toContain("Director");
+    expect([...card].sort()).toEqual([...detail].sort());
+  });
+
+  it("a job that states no years prints 0+ years on both, never a blank cell", () => {
+    const noYears = { ...base, title: "Product Designer", description: "Design our mobile app." } as LiveJob;
+    renderDetail(noYears);
+    const detail = detailFacts();
+    cleanup();
+    renderCard(noYears);
+    const card = cardFacts();
+    expect(detail).toContain("0+ years");
+    expect(card).toContain("0+ years");
+    expect([...card].sort()).toEqual([...detail].sort());
   });
 });
 

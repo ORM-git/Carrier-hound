@@ -44,7 +44,7 @@ describe("desktop detail layout (CM data)", () => {
   it("experience text is never cut to 'N years of'", () => {
     show(job());
     expect(screen.queryByText(/years of$/)).toBeNull();
-    expect(screen.getAllByText("5-8 years exp").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("5-8 yrs").length).toBeGreaterThan(0);
   });
 
   it("job type shows only a real type, canonically cased, and never an invented Full-time", () => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { experienceFact } from "@/lib/jobs/jobFacts";
+import { experienceFact, jobFacts, UNKNOWN_EXPERIENCE } from "@/lib/jobs/jobFacts";
+import { leanProListFields } from "@/lib/jobs/leanList";
 
 /**
  * Owner report 9 Dec, mobile detail view: the card printed "0+ years exp" for the Capco job while the
@@ -28,8 +29,8 @@ describe("experience fact (one derivation, both surfaces)", () => {
 
   it("reads the description the way the detail always did", () => {
     // The screenshot's job: the detail said "7+ years exp", the card said nothing.
-    expect(experienceFact({ description: "You bring 7+ years of experience in change management." })).toBe("7+ years of experience");
-    expect(experienceFact({ description: "We need 5-8 years of experience." })).toBe("5-8 years of experience");
+    expect(experienceFact({ description: "You bring 7+ years of experience in change management." })).toBe("7+ yrs");
+    expect(experienceFact({ description: "We need 5-8 years of experience." })).toBe("5-8 yrs");
   });
 
   it("prefers a display string the row already carries", () => {
@@ -37,13 +38,40 @@ describe("experience fact (one derivation, both surfaces)", () => {
   });
 
   it("still reads real bounds when nothing else says", () => {
-    expect(experienceFact({ min_experience_years: 5, max_experience_years: 8 })).toBe("5-8 years exp");
-    expect(experienceFact({ min_experience_years: 5, max_experience_years: 5 })).toBe("5 years exp");
-    expect(experienceFact({ min_experience_years: 5 })).toBe("5+ years exp");
-    expect(experienceFact({ max_experience_years: 3 })).toBe("up to 3 years exp");
+    expect(experienceFact({ min_experience_years: 5, max_experience_years: 8 })).toBe("5-8 yrs");
+    expect(experienceFact({ min_experience_years: 5, max_experience_years: 5 })).toBe("5 yrs");
+    expect(experienceFact({ min_experience_years: 5 })).toBe("5+ yrs");
+    expect(experienceFact({ max_experience_years: 3 })).toBe("up to 3 yrs");
   });
 
   it("ignores non-numeric bounds instead of coercing them", () => {
     expect(experienceFact({ min_experience_years: "5", max_experience_years: "8" })).toBeNull();
+  });
+});
+
+describe("the fact the surfaces print (owner, 13 Dec)", () => {
+  it("says 0+ years when the row states no requirement", () => {
+    expect(jobFacts({ title: "Product Designer", description: "Design our mobile app." }).experience).toBe(UNKNOWN_EXPERIENCE);
+    expect(jobFacts({ title: "Product Designer" }).experience).toBe("0+ years");
+  });
+
+  it("still prints what the row does state", () => {
+    expect(jobFacts({ title: "Account Director, Digital Natives", description: "We're seeking someone with experience including: 7+ years selling platform-as-a-service." }).experience)
+      .toBe("7+ yrs");
+    expect(jobFacts({ title: "Engineer", description: "", experience: "5-8 years exp" }).experience).toBe("5-8 years exp");
+  });
+
+  it("a lean list row carries the same string a full row derives from its description", () => {
+    const full = {
+      title: "Account Director, Digital Natives",
+      category: "sales",
+      skills: [],
+      description: "We're seeking someone with experience including: - 7+ years selling and renewing platform-as-a-service and/or software-as-a-service",
+    };
+    const lean = leanProListFields(full);
+    // The description is gone from the lean row, so the chip can only come from what the server sent with it.
+    expect(lean.description).toBe("");
+    expect(lean.experience).toBe("7+ yrs");
+    expect(jobFacts(lean).experience).toBe(jobFacts(full).experience);
   });
 });

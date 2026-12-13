@@ -48,7 +48,7 @@ import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { buildExperienceLevelOrClause, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
-import { levelExceptionTerms, levelOrClauseWithRoleExceptions } from "@/lib/jobs/contradictoryFilters";
+import { combineLevelClause, levelExceptionClause, levelExceptionTerms } from "@/lib/jobs/contradictoryFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
@@ -60,6 +60,20 @@ import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
+
+/**
+ * What the user asked for, in the three shapes a pool reader needs and no reader has to re-derive from an answers
+ * object. A timeout fallback has no answers to read a saved role, a saved country or a field from, so those three
+ * travel here instead: a fallback may drop what costs time, never what carries meaning.
+ */
+type PoolIntent = {
+  /** Saved-role exception terms for the Level filter, already sanitised by levelExceptionTerms. */
+  roleExceptions: string[];
+  /** The saved-country superset, so a fallback still narrows to the countries the user saved. */
+  savedCountryCodes: string[];
+  /** The relevance pre-filter clause, so a fallback still narrows to the user's own field. */
+  relevanceOrClause: string | null;
+};
 
 export const runtime = "edge";
 
@@ -459,7 +473,20 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // (the pool pre-filter and the profile's role/field gate) must not narrow it.
     const explicitCategory = Boolean(strictFilters.category && strictFilters.category !== "all");
 
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote") => {
+    // Computed once, above the budget check, and handed to every pool reader including the timeout fallbacks.
+    // The plain fallback used to rebuild the pool from `{} as OnboardingAnswers`, which dropped the saved-role
+    // exceptions, the saved countries and the relevance pre-filter together - so a slow request served a feed
+    // that was not the user's (live, 13 Dec: level=entry with a saved "Senior Software Developer" answered
+    // degraded pool-timeout with zero senior titles, the exact defect the exception exists to fix).
+    const poolIntent: PoolIntent = {
+      roleExceptions: levelExceptionTerms(levelParam, answers.roles || []),
+      savedCountryCodes: normalizeEligibleCountries(
+        [...(answers.locations || []), answers.country || "", answers.countryCode || ""].filter(Boolean)
+      ).codes,
+      relevanceOrClause: buildRelevancePrefilter(answers)?.orClause ?? null,
+    };
+
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false) => {
     const relationRpc = excludedSkillKeys.length > 0 || industryActive;
     let query = (excludedSkillKeys.length
       ? (supabaseAdmin as any).rpc(EXCLUDED_SKILLS_RPC, { p_excluded: excludedSkillKeys }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
@@ -539,7 +566,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Saved countries are a preference, not a country-only restriction: pre-select the eligible superset
       // (those countries + remote/worldwide roles). isJobEligible in ranking then drops remote roles
       // restricted to other countries, so restricted jobs are never widened in.
-      const savedCodes = normalizeEligibleCountries(
+      const savedCodes = intent?.savedCountryCodes ?? normalizeEligibleCountries(
         [...(tierAnswers.locations || []), tierAnswers.country || "", tierAnswers.countryCode || ""].filter(Boolean)
       ).codes;
       const equalityOnly = countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) });
@@ -573,11 +600,15 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
 
     // 6. Level hard filter, with the saved roles the level would exclude admitted as exceptions
     if (filters.level && filters.level.trim() && filters.level.toLowerCase() !== "all") {
-      const levelClause = levelOrClauseWithRoleExceptions(
-        filters.level,
-        (typeof tierAnswers !== "undefined" ? tierAnswers : answers).roles || [],
-        buildExperienceLevelOrClause(filters.level)
-      );
+      // The exception terms come from the intent when the caller carries one - a fallback has no answers object to
+      // read a saved role from - and from this tier's answers otherwise. levelExceptionTerms is idempotent over
+      // terms it already produced, so both shapes take the one path, and a tier that drops the level gets [].
+      const exceptionTerms = intent?.roleExceptions
+        ?? ((typeof tierAnswers !== "undefined" ? tierAnswers : answers).roles || []);
+      const exceptionClause = levelExceptionClause(levelExceptionTerms(filters.level, exceptionTerms));
+      const levelClause = exceptionOnly
+        ? exceptionClause
+        : combineLevelClause(buildExperienceLevelOrClause(filters.level), exceptionClause);
       if (levelClause) query = query.or(levelClause);
     }
 
@@ -696,9 +727,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // reader filtered - and ANDs that with the filter they DID set. With an explicit category the reader has already
     // said what they want, so the pre-filter is off: that AND is what turned a category with hundreds of rows into a
     // page of 19 for a paying account whose profile is about something else. Ranking still scores the full profile.
-    const relevancePrefilter = skipRelevance || explicitCategory ? null : buildRelevancePrefilter(tierAnswers);
+    const prefilterClause = intent ? intent.relevanceOrClause : buildRelevancePrefilter(tierAnswers)?.orClause ?? null;
+    const relevancePrefilter = skipRelevance || explicitCategory || !prefilterClause ? null : prefilterClause;
     if (relevancePrefilter) {
-      query = query.or(relevancePrefilter.orClause);
+      query = query.or(relevancePrefilter);
     }
 
     // Use a fixed candidate set per request (fixed pool size, not growing with page)
@@ -908,14 +940,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // is one page, not the pool.
     const strictPoolArms = !dbPaging
       ? savedCountriesSplitArms(
-          normalizeEligibleCountries([...(answers.locations || []), answers.country || "", answers.countryCode || ""].filter(Boolean)).codes,
+          poolIntent.savedCountryCodes,
           countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
         )
       : null;
     const readStrictPool = () => {
-      if (!strictPoolArms) return buildPoolQuery(answers, dbPaging);
+      if (!strictPoolArms) return buildPoolQuery(answers, dbPaging, false, undefined, strictFilters, false, undefined, undefined, poolIntent);
       const readArm = (arm: "country" | "remote") =>
-        Promise.resolve(buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, arm));
+        Promise.resolve(buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, arm, poolIntent));
       return Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
         const error = countryRes?.error || remoteRes?.error;
         if (error) return { data: null, error };
@@ -929,7 +961,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       log.warn("Strict pool exceeded budget; serving the plain pool", { personalized: isPersonalized });
       poolDegraded = true;
       degradedReason = "pool-timeout";
-      poolOutcome = await withQueryBudget(buildPoolQuery({} as OnboardingAnswers, true));
+      poolOutcome = await withQueryBudget(
+        buildPoolQuery({} as OnboardingAnswers, false, false, undefined, strictFilters, false, undefined, undefined, poolIntent)
+      );
     }
     // Pro free-text search: the description-inclusive query runs only when title+company left the page short, inside
     // the remaining budget. If it times out, the title+company rows already fetched are served (never an error).
@@ -948,7 +982,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const postedAfter = new Date(Date.now() - FALLBACK_WINDOW_DAYS * 86_400_000).toISOString();
       log.warn("Recommended pool queries exceeded the tier budget; trying the windowed pool", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized, windowDays: FALLBACK_WINDOW_DAYS });
       const fallbackOutcome = await withQueryBudget(
-        buildPoolQuery({} as OnboardingAnswers, true, false, undefined, strictFilters, false, postedAfter),
+        buildPoolQuery({} as OnboardingAnswers, false, false, undefined, strictFilters, false, postedAfter, undefined, poolIntent),
         undefined,
         queryDeadline
       );

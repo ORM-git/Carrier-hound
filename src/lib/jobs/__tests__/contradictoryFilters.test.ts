@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { experienceBucket, isContradictoryLevelExperience, isContradictoryLevelRoles, levelExceptionTerms, levelOrClauseWithRoleExceptions } from "@/lib/jobs/contradictoryFilters";
+import { combineLevelClause, experienceBucket, isContradictoryLevelExperience, isContradictoryLevelRoles, levelExceptionClause, levelExceptionTerms, levelOrClauseWithRoleExceptions } from "@/lib/jobs/contradictoryFilters";
 
 describe("experienceBucket (same branch order as the search route)", () => {
   it.each([["3-5", "mid"], ["Mid", "mid"], ["1-3", "entry"], ["junior", "entry"], ["8+", "lead"], ["5-8", "lead"], ["senior", "senior"], ["all", null], ["", null], [undefined, null]])("%s", (v, want) => {
@@ -93,5 +93,32 @@ describe("the saved-role exception clause", () => {
     expect(levelOrClauseWithRoleExceptions("entry", ["Senior Software Engineer"], null)).toBe(
       "title.ilike.%senior software engineer%"
     );
+  });
+});
+
+describe("the exception clause as its own arm (levelExceptionClause / combineLevelClause)", () => {
+  it("renders terms as one OR-list, and nothing at all for no terms", () => {
+    expect(levelExceptionClause(["senior software developer"])).toBe("title.ilike.%senior software developer%");
+    expect(levelExceptionClause(["a role", "another role"])).toBe("title.ilike.%a role%,title.ilike.%another role%");
+    expect(levelExceptionClause([])).toBeNull();
+    expect(levelExceptionClause(null)).toBeNull();
+  });
+
+  it("joins to the level clause exactly as levelOrClauseWithRoleExceptions always has", () => {
+    const base = "and(job_type.neq.internship)";
+    const terms = levelExceptionTerms("entry", ["Senior Software Developer"]);
+    expect(combineLevelClause(base, levelExceptionClause(terms))).toBe(
+      levelOrClauseWithRoleExceptions("entry", ["Senior Software Developer"], base)
+    );
+    // No exception leaves the base clause untouched, and no base leaves the exception standing alone.
+    expect(combineLevelClause(base, null)).toBe(base);
+    expect(combineLevelClause(null, "title.ilike.%x%")).toBe("title.ilike.%x%");
+  });
+
+  it("reads terms that were already sanitised, so a hoisted intent can be handed back in", () => {
+    const terms = levelExceptionTerms("entry", ["Senior Software Developer"]);
+    expect(levelExceptionTerms("entry", terms)).toEqual(terms);
+    // A tier that drops the level has no exception to apply, whatever the intent carries.
+    expect(levelExceptionTerms("", terms)).toEqual([]);
   });
 });
