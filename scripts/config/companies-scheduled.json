@@ -144114,5 +144114,40 @@
     "type": "htmllist",
     "target": "serigenmed.com/careers",
     "enabled": true
+  },
+  {
+    "id": "htmllist-m1xchange-com",
+    "name": "M1xchange",
+    "type": "htmllist",
+    "target": "m1xchange.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-speedlabs-in",
+    "name": "Speedlabs",
+    "type": "htmllist",
+    "target": "speedlabs.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-procol-io",
+    "name": "Procol",
+    "type": "htmllist",
+    "target": "procol.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-onebanc-ai",
+    "name": "OneBanc",
+    "type": "htmllist",
+    "target": "onebanc.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-eyemantra-in",
+    "name": "Eye Mantra",
+    "type": "htmllist",
+    "target": "eyemantra.in/careers",
+    "enabled": true
   }
 ]
