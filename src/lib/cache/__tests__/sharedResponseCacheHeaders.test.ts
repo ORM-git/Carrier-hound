@@ -101,6 +101,18 @@ describe("a hit answers like the response it cached", () => {
     expect(hit.headers.get("x-cm-cache-origin-request-id")).toBeNull();
   });
 
+  it("a stored entry cannot dictate the two headers the cache owns", async () => {
+    // Precedence, deliberately and not by accident of ordering: whatever an entry holds, a hit is labelled by
+    // the cache ("hit"/"stale") and carries a request id minted for this request. Neither name is replayed.
+    const redis = mem();
+    await storeOne(redis, { "content-type": "application/json", "x-cm-relaxed": "job_type", "x-cm-shared-cache": "stale", "X-CM-Request-ID": "stored-id" });
+    const hit = (await sharedSearchCache(req(), envOf(ON), { redis, ...opts })).hit!;
+
+    expect(hit.headers.get("x-cm-shared-cache")).toBe("hit");
+    expect(hit.headers.get("x-cm-request-id")).not.toBe("stored-id");
+    expect(hit.headers.get("x-cm-relaxed")).toBe("job_type");
+  });
+
   it("the stored entry keeps only the replayable headers", async () => {
     const redis = mem();
     await storeOne(redis);
