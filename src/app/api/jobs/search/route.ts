@@ -1,4 +1,5 @@
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
+import { locationOrClause, resolveLocationFilter } from "@/lib/jobs/locationFilter";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
@@ -677,17 +678,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const explicitLocation = Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all");
     const savedCityParam = cityCleared || !cityParam.trim() || cityParam.trim().toLowerCase() === "all" ? "" : cityParam.trim();
     if (!explicitLocation && savedCityParam) {
-      // The saved city narrows this feed too, so switching to Newest does not silently drop it. Same single
-      // `location ILIKE` the explicit city filter runs.
-      const savedCity = sanitizeSearchQuery(savedCityParam);
-      if (savedCity) query = query.ilike("location", "%" + savedCity + "%");
+      // The saved city narrows this feed too, so switching to Newest does not silently drop it. It resolves through
+      // the same registry the explicit location filter uses: a bare `location ILIKE '%gurgaon%'` returns 1,651 of the
+      // 2,259 rows Gurugram has, so one spelling silently dropped a third of the results for whoever picked it.
+      const resolvedCity = resolveLocationFilter(savedCityParam);
+      const cityClause = resolvedCity.kind === "patterns" ? locationOrClause(resolvedCity.patterns) : null;
+      if (cityClause) query = query.or(cityClause);
+      else if (resolvedCity.patterns.length === 1) query = query.ilike("location", "%" + resolvedCity.patterns[0] + "%");
     }
     if (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") {
-      const loc = sanitizeSearchQuery(locationParam);
-      if (loc.toLowerCase() === "remote") {
+      const resolved = resolveLocationFilter(locationParam);
+      if (resolved.kind === "remote") {
         query = query.or("remote.eq.true,location.ilike.%remote%");
-      } else if (loc) {
-        query = query.ilike("location", "%" + loc + "%");
+      } else {
+        const clause = locationOrClause(resolved.patterns);
+        if (clause) query = query.or(clause);
+        else if (resolved.patterns.length === 1) query = query.ilike("location", "%" + resolved.patterns[0] + "%");
       }
     }
 
