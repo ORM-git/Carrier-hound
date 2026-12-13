@@ -60,6 +60,7 @@ import {
 
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import type { RequirementCheck } from "@/lib/matcher/requirementChecklist";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
@@ -115,7 +116,7 @@ interface JobDetailViewProps {
   /** Where the viewer's resume stands. Omitted: derived from `candidate` (confirmed / unconfirmed / none). */
   resumeState?: ResumeState;
   /** One tick/cross/neutral state per requirement, computed where the candidate profile lives. Null: judge nothing. */
-  requirementChecks?: Array<{ text: string; verdict: "match" | "gap" | "unknown"; matched: string[]; missing: string[] }> | null;
+  requirementChecks?: RequirementCheck[] | null;
 }
 
 export type ResumeState = "loading" | "none" | "unconfirmed" | "confirmed";
