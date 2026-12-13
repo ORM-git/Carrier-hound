@@ -2615,101 +2615,10 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
   });
 });
 
-describe("guest ranked-list cache (continuation-page speed fix)", () => {
-  afterEach(() => {
-    delete process.env.__CAREERMONKE_GUEST_FEED_CACHE;
-  });
+// The guest ranked-list cache these two suites covered is gone: /jobs requires a session (owner, 13 Dec 15:04),
+// so a guest is refused before any list is composed and the cache had no caller left. A guest refusal is asserted
+// in its own case above.
 
-  it("page 2 serves the same ordering without re-running the candidate pool query", async () => {
-    process.env.__CAREERMONKE_GUEST_FEED_CACHE = "true";
-
-    const p1 = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25"))).json();
-    expect(p1.jobs).toHaveLength(25);
-    const poolQueries = () => state.queries.filter((q) => q.table === "jobs" && q.rows > 25);
-    expect(poolQueries()).toHaveLength(1); // page 1 runs the pool once
-
-    const p2 = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=2&pageSize=25"))).json();
-    expect(p2.jobs).toHaveLength(25);
-    expect(poolQueries()).toHaveLength(1); // page 2 did NOT re-run the pool
-    const pageFetch = state.queries.filter((q) => q.table === "jobs" && q.rows <= 25);
-    expect(pageFetch.length).toBeGreaterThanOrEqual(1); // page 2 fetched only its rows by id
-
-    const cachedIds = [...p1.jobs, ...p2.jobs].map((j: any) => j.id);
-    expect(new Set(cachedIds).size).toBe(50); // no duplicates across pages
-
-    // Same two pages with the cache off must produce the identical ordering.
-    delete process.env.__CAREERMONKE_GUEST_FEED_CACHE;
-    state.queries = [];
-    const q1 = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25"))).json();
-    const q2 = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=2&pageSize=25"))).json();
-    expect(poolQueries()).toHaveLength(2); // without the cache every page re-runs the pool
-    expect([...q1.jobs, ...q2.jobs].map((j: any) => j.id)).toEqual(cachedIds);
-  });
-});
-
-describe("guest cache with tier continuation ON (owner, 6 Dec, option b)", () => {
-  afterEach(() => {
-    delete process.env.__CAREERMONKE_GUEST_FEED_CACHE;
-    process.env.TIER_CONTINUATION_ENABLED = "false";
-  });
-
-  it("guests still use the cache with TIER_CONTINUATION_ENABLED=true, keyed by the flag state", async () => {
-    process.env.__CAREERMONKE_GUEST_FEED_CACHE = "true";
-    process.env.TIER_CONTINUATION_ENABLED = "true";
-    const U = (pg: number) => `http://localhost/api/jobs/recommended?page=${pg}&pageSize=25&tcprobe=1`;
-    const poolQueries = () => state.queries.filter((q) => q.table === "jobs" && q.rows > 25);
-
-    const r1 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
-    expect(r1.headers.get("X-CM-Guest-Cache")).toBe("miss");
-    const p1 = await r1.json();
-    expect(p1.jobs).toHaveLength(25);
-    expect(poolQueries()).toHaveLength(1);
-
-    const r2 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=2&pageSize=25"));
-    expect(r2.headers.get("X-CM-Guest-Cache")).toBe("hit");
-    const p2 = await r2.json();
-    expect(p2.jobs).toHaveLength(25);
-    expect(poolQueries()).toHaveLength(1); // page 2 served from the cache even with the flag on
-
-    const cachedIds = [...p1.jobs, ...p2.jobs].map((j: any) => j.id);
-    expect(new Set(cachedIds).size).toBe(50);
-
-    // Same pages, flag still on, cache off: identical ordering (continuation is a pass-through for guests).
-    delete process.env.__CAREERMONKE_GUEST_FEED_CACHE;
-    state.queries = [];
-    const q1 = await (await recommendedRoute(req(U(1)))).json();
-    const q2 = await (await recommendedRoute(req(U(2)))).json();
-    expect([...q1.jobs, ...q2.jobs].map((j: any) => j.id)).toEqual(cachedIds);
-
-    // Flag-state keying: a list cached under flag-on is not served when the flag flips off.
-    process.env.__CAREERMONKE_GUEST_FEED_CACHE = "true";
-    process.env.TIER_CONTINUATION_ENABLED = "false";
-    state.queries = [];
-    const r3 = await recommendedRoute(req(U(2)));
-    expect(r3.headers.get("X-CM-Guest-Cache")).toBe("miss");
-    expect(poolQueries()).toHaveLength(1); // flipped flag recomposed the pool instead of serving the tc list
-  });
-
-  it("a personal requester (onboarding answers) bypasses the guest cache with the flag ON", async () => {
-    process.env.__CAREERMONKE_GUEST_FEED_CACHE = "true";
-    process.env.TIER_CONTINUATION_ENABLED = "true";
-    const poolQueries = () => state.queries.filter((q) => q.table === "jobs" && q.rows > 25);
-
-    for (const token of ["tok-free-with-answers", "tok-pro-with-answers"]) {
-      state.queries = [];
-      const r1 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&tcbypass=1", token));
-      expect(r1.headers.get("X-CM-Guest-Cache")).toBe("off");
-      const r2 = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=2&pageSize=25&tcbypass=1", token));
-      expect(r2.headers.get("X-CM-Guest-Cache")).toBe("off");
-      // Personal tier composition is real with the flag on, so every page recomposes: no cache.
-      expect(poolQueries().length).toBeGreaterThanOrEqual(2);
-    }
-  });
-
-});
-
-// Owner, 6 Dec: company filters were paid-only. Owner, 12 Dec: the lock is off, so these assertions read
-// COMPANY_FILTER_REQUIRES_PRO - flipping it back restores the 6 Dec policy and these tests assert it again.
 describe("Company filter plan gate (owner, 6 Dec; opened 12 Dec)", () => {
   // The corpus has exactly one "Frontend Masters Inc" job; filtering by it yields a 1-row feed.
   const COMPANY = "Frontend Masters Inc";
