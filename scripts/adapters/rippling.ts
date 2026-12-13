@@ -32,6 +32,11 @@ import {
 // marketing site's rippling.com/robots.txt `Disallow: /api` governs rippling.com, not this host - which is why
 // api.rippling.com is in ROBOTS_OWN_HOSTS.
 //
+// The same detail carries `createdOn`, which is the only posting date this source publishes: the list has none, so
+// every rippling row used to be stored with posted_at = null and sorted to the tail of every newest-first feed
+// (the feed orders `posted_at DESC NULLS LAST`, and the keyset cursors treat null-posted rows as a separate terminal
+// segment). Storing createdOn puts these rows back in date order.
+//
 // A SHORT FILL IS EXPECTED HERE, NOT A BUG. On expo only 8 of 14 postings (57%) carried any body at all, so the
 // honest target for rippling's ~6,105 stored rows without one is roughly 3,500-4,000, not 6,105. A posting whose
 // detail comes back empty is left without a body on purpose: there is nothing to write.
@@ -61,6 +66,14 @@ interface RipplingPage {
   pageSize?: number;
   totalItems?: number;
   totalPages?: number;
+}
+
+/** `createdOn` from a v1 detail payload as an ISO timestamp. Null when absent or unparseable. */
+export function parseRipplingPostedAt(data: any): string | null {
+  const raw = data?.createdOn;
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const d = new Date(raw.trim());
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
 /** The posting body out of a v1 detail payload: role first, then the company blurb. Null when neither is present. */
@@ -117,6 +130,7 @@ export class RipplingAdapter implements SourceAdapter {
     const budget = detailBudget(ctx, startedAt);
     const stats = emptyDetailStats();
     const descriptionById = new Map<string, string>();
+    const postedAtById = new Map<string, string>();
     for (const { item } of byId.values()) {
       const known = ctx?.knownJobs?.get(`${slug}-${item.id}`);
       if (known) {
@@ -135,6 +149,8 @@ export class RipplingAdapter implements SourceAdapter {
         );
         const desc = cleanAndTruncateDescription(parseRipplingDetail(detail), 4000);
         if (desc) descriptionById.set(item.id, desc);
+        const postedAt = parseRipplingPostedAt(detail);
+        if (postedAt) postedAtById.set(item.id, postedAt);
       } catch {
         // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
       }
@@ -175,7 +191,7 @@ export class RipplingAdapter implements SourceAdapter {
         salary_min: null,
         salary_max: null,
         category: source.category || detectCategory(title, [item.department?.displayName || item.department?.name || '']),
-        posted_at: null,
+        posted_at: postedAtById.get(item.id) ?? null,
         discovered_at: nowIso,
         last_seen_at: nowIso,
         verified: true,

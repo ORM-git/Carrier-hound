@@ -4,7 +4,7 @@
  * Fixtures are trimmed copies of live responses (expo board, 13 Dec 2026). Run: npx tsx scripts/test-rippling-detail.ts
  */
 import assert from "assert";
-import { RipplingAdapter, parseRipplingDetail } from "./adapters/rippling";
+import { RipplingAdapter, parseRipplingDetail, parseRipplingPostedAt } from "./adapters/rippling";
 import { lastRequestByDomain } from "./utils/polite-fetch";
 import { cleanAndTruncateDescription } from "./utils/sanitizer";
 
@@ -22,7 +22,7 @@ const LIST = JSON.stringify({
 });
 const EMPTY_HTML = '<meta><p style="font-family:&quot;Basel Grotesk&quot;;margin:4px 0px;"><br></p>';
 const DETAIL: Record<string, string> = {
-  j1: JSON.stringify({ uuid: "j1", name: "Director of Infrastructure", description: { role: "<p>" + "A".repeat(500) + "</p>", company: "<p>Expo builds tools.</p>" }, employmentType: { label: "SALARIED_FT" } }),
+  j1: JSON.stringify({ uuid: "j1", name: "Director of Infrastructure", description: { role: "<p>" + "A".repeat(500) + "</p>", company: "<p>Expo builds tools.</p>" }, employmentType: { label: "SALARIED_FT" }, createdOn: "2026-10-30T09:52:37.770000-07:00" }),
   j2: JSON.stringify({ uuid: "j2", name: "Web Services Engineer", description: { role: EMPTY_HTML, company: "<p>" + "B".repeat(450) + "</p>" } }),
   j3: JSON.stringify({ uuid: "j3", name: "Empty Posting", description: { role: EMPTY_HTML, company: EMPTY_HTML } }),
 };
@@ -55,6 +55,11 @@ const detailCalls = () => calls.filter((c) => c.includes("/api/ats/v1/board/"));
   assert.strictEqual(parseRipplingDetail({}), null);
   assert.strictEqual(parseRipplingDetail(null), null);
 
+  // createdOn is the only posting date this source publishes; the list has none
+  assert.strictEqual(parseRipplingPostedAt({ createdOn: "2026-10-30T09:52:37.770000-07:00" }), "2026-10-30T16:52:37.770Z");
+  assert.strictEqual(parseRipplingPostedAt({ createdOn: "not a date" }), null);
+  assert.strictEqual(parseRipplingPostedAt({}), null);
+
   const jobs = await new RipplingAdapter().fetchJobs(src as any);
   assert.strictEqual(jobs.length, 3, "one row per job id, not per location");
   const byId = new Map(jobs.map((j) => [j.source_job_id, j]));
@@ -63,6 +68,8 @@ const detailCalls = () => calls.filter((c) => c.includes("/api/ats/v1/board/"));
   assert.ok((byId.get("expo-j1")!.description || "").includes("Expo builds tools."), "the company blurb is kept");
   assert.ok((byId.get("expo-j2")!.description || "").includes("B".repeat(50)), "a company-only posting still gets a body");
   assert.strictEqual(byId.get("expo-j3")!.description, null, "an empty posting at the source stays without a body");
+  assert.strictEqual(byId.get("expo-j1")!.posted_at, "2026-10-30T16:52:37.770Z", "posted_at comes from the detail's createdOn");
+  assert.strictEqual(byId.get("expo-j2")!.posted_at, null, "a detail with no createdOn stays undated");
 
   assert.strictEqual(detailCalls().length, 3, "one detail request per posting");
   assert.ok(detailCalls().every((c) => c.startsWith("https://api.rippling.com/")), "details come from the v1 host");
