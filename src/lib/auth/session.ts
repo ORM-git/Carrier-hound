@@ -197,7 +197,16 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
         }
         return prefs;
       }
-      if (!error && !data) return emptyUserPreferences();
+      if (!error && !data) {
+        // No row for this account, but the browser may still hold the profile the reader built: every successful
+        // read writes it to careermonke_preferences, and the feed ranks from whatever this function returns. An
+        // account whose row is absent (16 of 17 subscriptions have one; 15 of those carry roles or locations) was
+        // therefore ranked against nothing while the page showed the profile it had. Read the stored copy; never
+        // write a row from it, because that would turn a cache into a source and could resurrect preferences the
+        // reader deliberately cleared.
+        const stored = readStoredPreferences();
+        return stored ?? emptyUserPreferences();
+      }
 
       // Unmigrated schema (or any failed read of the wide select): fall back to the base row and then each
       // slice on its own, which is exactly the old path.
@@ -262,18 +271,19 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
     }
   }
 
-  if (typeof window !== "undefined") {
-    const saved = localStorage.getItem(PREFS_STORAGE_KEY);
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (_) {
-        // ignore parse error
-      }
-    }
-  }
+  return readStoredPreferences() ?? emptyUserPreferences();
+}
 
-  return emptyUserPreferences();
+/** The browser's copy of the reader's profile, or null when there is none or it does not parse. Read-only. */
+function readStoredPreferences(): UserPreferences | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const saved = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!saved) return null;
+    return JSON.parse(saved) as UserPreferences;
+  } catch (_) {
+    return null;
+  }
 }
 
 const FEED_CONSTRAINT_COLUMNS = "work_models, date_posted, excluded_titles, included_companies, excluded_companies";
