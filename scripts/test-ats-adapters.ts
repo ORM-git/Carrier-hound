@@ -805,7 +805,9 @@ async function runTests() {
       bambooDetailCalls.push(u);
       const id = u.split('/careers/')[1].split('/')[0];
       const jobOpening: any = { id };
-      if (id === '27') jobOpening.description = BAMBOO_BODY;
+      // datePosted is on the detail only; /careers/list has no date field at all (live 13 Dec 2026).
+      if (id === '27') { jobOpening.description = BAMBOO_BODY; jobOpening.datePosted = '2026-01-07'; }
+      if (id === '32') jobOpening.datePosted = 'not-a-date';
       return new Response(JSON.stringify({ meta: {}, result: { jobOpening } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response('not mocked', { status: 404 });
@@ -828,7 +830,10 @@ async function runTests() {
     assert(bambooDetailCalls.length === 3, 'bamboohr: one detail request per new posting', bambooDetailCalls);
     assert(Boolean(bj[0].description) && bj[0].description!.startsWith('The installer measures'), 'bamboohr: body from /careers/{id}/detail', bj[0].description?.slice(0, 40));
     assert(!bj[1].description && !bj[2].description, 'bamboohr: a detail without a body leaves the row empty, nothing invented');
-    assert(!bj[0].posted_at, 'bamboohr: list feed has no date, none invented');
+    // The list carries no date, so posted_at can only come from the detail's datePosted; an unparseable
+    // value stays null rather than becoming an Invalid Date.
+    assert(bj[0].posted_at === '2026-01-07T00:00:00.000Z', 'bamboohr: posted_at from the detail datePosted', bj[0].posted_at);
+    assert(!bj[1].posted_at && !bj[2].posted_at, 'bamboohr: no detail date means no posted_at, nothing invented', [bj[1].posted_at, bj[2].posted_at]);
     assert(report.reportedTotal === 3 && report.pages.length === 1 && report.pages[0].jobsReturned === 3, 'bamboohr: fetch report carries provider totalCount', report);
 
     // Reuse and backlog: a stored body is never refetched, and a stored row WITHOUT a usable body is
