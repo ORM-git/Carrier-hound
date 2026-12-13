@@ -1280,6 +1280,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
       /\btpm\b/i.test(combined) ||
       combined.includes('scrum master') ||
       combined.includes('delivery manager') ||
+      (/\b(program|programme) director\b/i.test(combined) &&
+        !/\b(school|early childhood|education|academic|faculty|university|college|student|counseling|nursing|residency)\b/i.test(titleOnly)) ||
+      combined.includes('project planner') ||
       /\bpmo\b/i.test(combined))
   ) {
     return 'program-management';
@@ -1291,6 +1294,8 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('infrastructure') ||
     combined.includes('cloud') ||
     combined.includes('platform') ||
+    combined.includes('site reliability') ||
+    /\bnetwork engineer\b/i.test(combined) ||
     // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
     (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test((title || '').toLowerCase()))
   ) {
@@ -1343,6 +1348,8 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('qa') ||
     combined.includes('quality assurance') ||
     combined.includes('test engineer') ||
+    (/\b(quality (?:supervisor|officer|manager|inspector|control|technician)|qc)\b/i.test(combined) &&
+      !/\b(construction|welding|pipe|hvac|plumbing|ndt|roofing|civil|electrical)\b/i.test(titleOnly)) ||
     combined.includes('sdit')
   ) {
     return 'qa-testing';
@@ -1358,6 +1365,7 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
       combined.includes('accountant') ||
       combined.includes('accounting') ||
       combined.includes('payroll') ||
+      /\b(fp&a|tax|credit|collections)\b/i.test(combined) ||
       combined.includes('auditor') ||
       combined.includes('bookkeep') ||
       combined.includes('controller') ||
@@ -1370,7 +1378,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   }
   if (
     combined.includes('recruiter') ||
-    combined.includes('recruiting') ||
+    (/\brecruit(?:ing|ment|er)\b/i.test(combined) &&
+      !/\b(patient|donor|investor|clinical|study|participant)\s+recruit/i.test(titleOnly) &&
+      !/\((?:open|ongoing|active)\s+recruit/i.test(titleOnly)) ||
     combined.includes('talent') ||
     combined.includes('human resources') ||
     combined.includes('hr ')
@@ -1383,7 +1393,8 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('business development') ||
     (combined.includes('real estate') && !hasTechnicalWord) ||
     combined.includes('insurance agent') ||
-    /\bbdr\b/i.test(combined)
+    /\bbdrs?\b/i.test(combined) ||
+    /\bsdrs?\b/i.test(combined)
   ) {
     return 'sales';
   }
