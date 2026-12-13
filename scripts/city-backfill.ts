@@ -1,8 +1,13 @@
 /**
  * scripts/city-backfill.ts
  *
- * Fills jobs.city / city_source / city_metro / city_status for India, from the resolver the app itself uses
- * (src/lib/jobs/cityResolve.ts). One source of truth for the alias map: nothing here re-implements it.
+ * Fills jobs.city for India, from the resolver the app itself uses (src/lib/jobs/cityResolve.ts). One source of
+ * truth for the alias map: nothing here re-implements it.
+ *
+ * It writes ONE column. The resolver also produces a source, a metro and a status, and those are reported and put in
+ * the backup CSV, but they are not written: jobs.city_source, jobs.city_metro and jobs.city_status do not exist in the
+ * schema yet. Writing them would make every update fail, and a run that fails every update while logging each one and
+ * continuing is a total failure that reads like a quiet run. Adding the columns is a schema decision, not this script's.
  *
  * Safety, in the same shape as scripts/backfill-country-code.ts:
  * 1. DRY RUN BY DEFAULT. Nothing is written unless --apply is passed.
@@ -22,7 +27,7 @@ import * as dotenv from "dotenv";
 import * as fs from "fs";
 import * as path from "path";
 import { fileURLToPath } from "url";
-import { resolveCity, type CityResolution } from "../src/lib/jobs/cityResolve";
+import { resolveCity, writeOutcome, type CityResolution } from "../src/lib/jobs/cityResolve";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const envLocalPath = path.resolve(__dirname, "../.env.local");
@@ -68,6 +73,8 @@ async function main() {
   const backup: string[] = ["id,old_city,new_city,city_status,city_source"];
   const pending: Array<{ id: string; res: CityResolution }> = [];
   let written = 0;
+  writeCounters.attempted = 0;
+  writeCounters.failed = 0;
 
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await db
@@ -123,6 +130,18 @@ async function main() {
 
   if (APPLY && pending.length) written += await flush(db, pending, backup, backupPath);
 
+  // A run where every write failed used to end with "wave done: 0 rows written" and exit 0. That reads like a quiet
+  // run and it is the worst shape a backfill can fail in, so it exits non-zero instead.
+  if (APPLY && writeCounters.failed > 0) {
+    console.error(`warning: ${writeCounters.failed} of ${writeCounters.attempted} updates failed`);
+  }
+  if (writeOutcome(APPLY, writeCounters.attempted, written) === "failed") {
+    console.error(
+      `FATAL: every one of ${writeCounters.attempted} updates failed. Nothing was written, and this run is not a success.`,
+    );
+    process.exit(2);
+  }
+
   const report = {
     mode: APPLY ? "APPLY" : "DRY RUN",
     scanned: totals.scanned,
@@ -134,6 +153,8 @@ async function main() {
     by_source: bySource,
     top_cities: Object.entries(byCity).sort((a, b) => b[1] - a[1]).slice(0, 15),
     written: APPLY ? written : 0,
+    attempted: APPLY ? writeCounters.attempted : 0,
+    failed: APPLY ? writeCounters.failed : 0,
   };
   console.log(JSON.stringify(report, null, 1));
 
@@ -144,6 +165,9 @@ async function main() {
     for (const r of conflicts.slice(0, SAMPLE)) console.log(JSON.stringify({ id: r.id, title: r.title, location: r.location, outcome: r.res }));
   }
 }
+
+/** Attempts and failures for the whole run, so "wrote nothing" can exit non-zero instead of looking quiet. */
+const writeCounters = { attempted: 0, failed: 0 };
 
 async function flush(
   db: any,
@@ -157,17 +181,17 @@ async function flush(
   console.error(`backup written: ${backupPath} (${backup.length - 1} rows so far)`);
   let done = 0;
   for (const item of pending.splice(0)) {
+    writeCounters.attempted += 1;
     const { error } = await db
       .from("jobs")
       .update({
+        // Only the column that exists. See the header: source, metro and status are a schema question.
         city: item.res.city,
-        city_source: item.res.source,
-        city_metro: item.res.metro,
-        city_status: item.res.status,
       })
       .eq("id", item.id)
       .is("city", null); // the guard: never overwrite a value that appeared while this ran
     if (error) {
+      writeCounters.failed += 1;
       console.error(`update failed for ${item.id}: ${error.message}`);
       continue;
     }

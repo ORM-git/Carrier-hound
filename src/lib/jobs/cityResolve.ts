@@ -253,3 +253,15 @@ export function metroOf(cityId: string | null): string | null {
 export function knownCities(): Array<{ id: string; metro: string | null }> {
   return INDIA_CITIES.map((c) => ({ id: c.id, metro: c.metro }));
 }
+
+/**
+ * What a backfill run's write counters mean.
+ *
+ * A run that attempted writes and completed none has failed, however quietly it printed: a backfill that writes
+ * nothing and exits 0 is indistinguishable from a healthy run in a log. A dry run, or a run with nothing to write,
+ * is not a failure.
+ */
+export function writeOutcome(apply: boolean, attempted: number, written: number): "skip" | "ok" | "failed" {
+  if (!apply || attempted === 0) return "skip";
+  return written === 0 ? "failed" : "ok";
+}

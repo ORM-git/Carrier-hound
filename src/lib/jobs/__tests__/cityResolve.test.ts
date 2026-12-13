@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { knownCities, metroOf, resolveCity } from "../cityResolve";
+import { knownCities, metroOf, resolveCity, writeOutcome } from "../cityResolve";
 
 const IN = { countryCode: "IN" } as const;
 
@@ -95,5 +95,23 @@ describe("resolveCity: the evidence order and the honest null", () => {
     const cities = knownCities();
     expect(cities.length).toBeGreaterThan(20);
     expect(cities.filter((c) => c.metro === "delhi-ncr").map((c) => c.id).sort()).toEqual(["delhi", "faridabad", "ghaziabad", "gurugram", "noida"]);
+  });
+});
+
+describe("a run that wrote nothing is not a success", () => {
+  it("a dry run is not a failure, whatever the counters say", () => {
+    expect(writeOutcome(false, 10, 0)).toBe("skip");
+    expect(writeOutcome(false, 0, 0)).toBe("skip");
+  });
+  it("an apply run with nothing to write is not a failure", () => {
+    expect(writeOutcome(true, 0, 0)).toBe("skip");
+  });
+  it("an apply run where every update failed is a failure", () => {
+    expect(writeOutcome(true, 10, 0)).toBe("failed");
+    expect(writeOutcome(true, 1, 0)).toBe("failed");
+  });
+  it("an apply run that wrote something is a success", () => {
+    expect(writeOutcome(true, 10, 10)).toBe("ok");
+    expect(writeOutcome(true, 10, 1)).toBe("ok");
   });
 });
