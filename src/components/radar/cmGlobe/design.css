@@ -203,3 +203,13 @@
 .cm-globe-root .eng{margin:20px 0 0;padding:14px 16px;border-radius:16px;background:#EEF3FF;color:#26346A;font-size:14.5px;line-height:1.5}
 .cm-globe-root .toast{position:absolute;left:50%;bottom:92px;z-index:10;max-width:calc(100% - 32px);padding:11px 18px;border-radius:999px;background:var(--ink);color:#fff;font:600 14px Inter,sans-serif;box-shadow:0 12px 30px rgba(2,6,32,.4);opacity:0;transform:translate(-50%,16px);transition:opacity .3s,transform .3s var(--ease);pointer-events:none;text-align:center}
 .cm-globe-root .toast.on{opacity:1;transform:translate(-50%,0)}
+
+/* Port glue, not the design. His root element was the page body, so everything inside it expects a
+   full-height parent; .app is height:100% of whatever holds it. This host is ours, and it fills the
+   root absolutely so that percentage heights resolve even when the root gets its height from
+   min-height. Without it .app is 0 tall, the stage is 0 tall, and the canvas is 1px high. */
+.cm-globe-root{position:relative}
+.cm-globe-root .cm-globe-host{position:absolute;inset:0}
+/* The failure card had no rule of its own, so a device without WebGL saw plain text in the corner. */
+.cm-globe-root .cm-globe-fallback{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;text-align:center;background:var(--night);color:#fff;z-index:5}
+.cm-globe-root .cm-globe-fallback-detail{color:var(--sky);font-size:14px;max-width:36ch}
