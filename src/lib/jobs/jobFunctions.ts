@@ -41,6 +41,13 @@ const SUBGROUP_FILTER_VALUE: Record<string, string> = {
   "Operations & Logistics": "operations",
   // Customer Service
   "Customer Support": "customer-support",
+  // 13 Dec, owner: the five categories that had no role titles now have them, and each subgroup submits its own
+  // category id. Without these five entries the panes would exist but every pill would submit nothing.
+  "Store & Sales Floor": "retail",
+  "Food, Beverage & Guest Services": "hospitality",
+  "Transportation & Warehouse": "logistics",
+  "Skilled Trades & Maintenance": "construction-trades",
+  "Teaching & Instruction": "education",
 };
 
 /** Subgroups intentionally NOT offered: no job `category` id the search API resolves today. */
@@ -115,11 +122,9 @@ export const JOB_FUNCTION_VALUE_LABELS: Record<string, string> = {
 export const EXTRA_CATEGORY_VALUES: string[] = [
   // Owner, 12 Dec: program and project management is a category readers search for by name.
   "program-management",
-  "education",
-  "logistics",
-  "construction-trades",
-  "hospitality",
-  "retail",
+  // 13 Dec: education, logistics, construction-trades, hospitality and retail left this list when they gained role
+  // titles - they are picker values through JOB_FUNCTION_PANES now, not picker-only rows. Other stays here because it
+  // is still titleless.
   "other",
 ];
 
@@ -142,6 +147,19 @@ export const TITLELESS_CATEGORY_VALUES: readonly string[] = [
 export function isTitlelessCategoryValue(value: string): boolean {
   return TITLELESS_CATEGORY_VALUES.includes(value);
 }
+
+/**
+ * The rows the sheet still renders as a bare category checkbox (owner, 13 Dec).
+ *
+ * Narrower than TITLELESS_CATEGORY_VALUES on purpose, and the difference is load-bearing: five of the six gained role
+ * titles, so the sheet shows them as panes with pills, but a reader may already have one saved as a whole-category
+ * preference. TITLELESS_CATEGORY_VALUES stays the full six so `draftFromPreferences` keeps reading that saved value
+ * back and `preferencesFromDraft` keeps writing it - narrowing the model would silently delete a preference someone
+ * had set. Other is in both: it is still titleless in the sheet, and it is the remainder bucket rather than a family,
+ * so giving it pills would put its contents (Personal Trainer and gym management, mostly) under a heading that says
+ * Other, which is the problem rather than the fix.
+ */
+export const SHEET_TITLELESS_CATEGORY_VALUES: readonly string[] = ["other"];
 
 /** Canonical label for a category value; falls back to the raw value when unknown. */
 export function jobFunctionLabel(value: string): string {

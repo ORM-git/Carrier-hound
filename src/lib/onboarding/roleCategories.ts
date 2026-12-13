@@ -29,6 +29,13 @@ const SUBGROUP_CATEGORY: Record<string, string> = {
   "Human Resource": "hr",
   "Inside & Inbound Sales": "sales",
   "Enterprise & Direct Sales": "sales",
+  // 13 Dec: the five categories that gained role titles. A pill has to map to its category here too, or picking
+  // "Cashier" would save the role and rank nothing.
+  "Store & Sales Floor": "retail",
+  "Food, Beverage & Guest Services": "hospitality",
+  "Transportation & Warehouse": "logistics",
+  "Skilled Trades & Maintenance": "construction-trades",
+  "Teaching & Instruction": "education",
 };
 
 const ROLE_TO_CATEGORY = new Map<string, string>();
