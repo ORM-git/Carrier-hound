@@ -116,6 +116,11 @@ export const ATS_HOST_KEYWORDS = [
   "gem.com",
   "eightfold.ai",
   "manatal.com",
+  // Manatal hosts its boards on careers-page.com, which the vendor list did not cover: 400 companies and 27,205
+  // active jobs reached it, and every one of them would have offered the platform's own mark as the employer's logo.
+  // Found by deriving the host set from observed apply URLs (scripts/report-observed-apply-hosts.ts) rather than by
+  // remembering it, which is the only way this class gets caught before a screenshot does.
+  "careers-page.com",
   "softgarden.io",
   "recruiterbox.com",
   "darwinbox.in",
