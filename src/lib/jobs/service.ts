@@ -231,47 +231,7 @@ export interface GetJobsResult {
   isPro?: boolean;
 }
 
-/**
- * Accurately determines remote eligibility scope without false Worldwide assumptions.
- */
-export function getJobRemoteEligibility(job: {
-  remote?: boolean;
-  remoteScope?: string;
-  remoteEligibility?: string;
-  remote_scope?: string;
-  remote_eligibility?: string;
-  location?: string;
-}): "worldwide" | "country_restricted" | "unknown" | "onsite" {
-  const loc = (job.location || "").toLowerCase();
-  const scope = (job.remoteScope || job.remote_scope || "").toLowerCase();
-  const elig = (job.remoteEligibility || job.remote_eligibility || "").toLowerCase();
-
-  if (elig === "worldwide" || scope === "worldwide") return "worldwide";
-  if (elig === "country_restricted" || scope === "country_restricted") return "country_restricted";
-
-  if (!job.remote && !loc.includes("remote")) return "onsite";
-
-  // Check if location has explicit country/city restriction
-  if (
-    /\b(united states|u\.s\.|usa|remote - us|remote \(us\)|remote, us|uk|canada|india|germany|france|europe|emea|apac)\b/i.test(
-      loc
-    )
-  ) {
-    return "country_restricted";
-  }
-
-  // Check if location explicitly confirms global worldwide eligibility
-  if (/\b(worldwide|anywhere|global|work from anywhere|all timezones)\b/i.test(loc)) {
-    return "worldwide";
-  }
-
-  // If remote is true but no geography is specified
-  if (job.remote) {
-    return "unknown";
-  }
-
-  return "unknown";
-}
+export { getJobRemoteEligibility } from "./remoteEligibility";
 
 
 /**

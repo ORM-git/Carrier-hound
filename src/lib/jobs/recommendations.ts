@@ -69,6 +69,45 @@ export interface JobScoreBreakdown {
 export const PREFERRED_SKILL_POINTS = 2;
 export const PREFERRED_SKILLS_MAX = 6;
 
+/**
+ * Location credit for a remote row, split by whether the reader could actually take it.
+ *
+ * Owner report 13 Dec: the top of an India reader's ranked feed was ten rows at 99%, three of them
+ * "Remote Toronto", "Remote (Brazil)" and "Remote, Florida". The word "Remote" paid the full 20
+ * points of the work-model part without anyone asking where that remote was open.
+ *
+ *   worldwide          -> REMOTE_FULL_CREDIT (20) and the worldwide bonus
+ *   country_restricted -> REMOTE_FULL_CREDIT when the reader's own location is named in the row,
+ *                         otherwise REMOTE_INELIGIBLE_CREDIT (4)
+ *   unknown            -> REMOTE_UNKNOWN_CREDIT (12): unknown is not worldwide, and it is not
+ *                         ineligible either, so it earns partial credit rather than full or none
+ */
+export const REMOTE_FULL_CREDIT = 20;
+export const REMOTE_UNKNOWN_CREDIT = 12;
+export const REMOTE_INELIGIBLE_CREDIT = 4;
+
+/**
+ * Ceiling for a row that carries no skills evidence at all.
+ *
+ * Owner report 13 Dec: half of the top ten carried no skills, so their 99% was a title match plus a
+ * fresh timestamp. 78 is the raw score at which remapMatchScore's top band begins (raw 78 displays
+ * as 95, raw 100 as 99), so a title-only row can never display above 95 and 99 is reachable only by
+ * a row that matched on more than its name. This is the honest half of removing the old floor:
+ * not "show 0", but "do not let the absence of evidence read as perfection".
+ */
+export const SKILLS_EVIDENCE_CAP = 78;
+
+/** Skills, or structured requirements, or nothing to score against but the title. */
+export function jobHasSkillEvidence(job: { skills?: unknown; skill_requirements?: unknown }): boolean {
+  const skills = job.skills;
+  if (Array.isArray(skills) && skills.some((x) => typeof x === "string" && x.trim().length > 0)) return true;
+  if (typeof skills === "string" && skills.trim().length > 0) return true;
+  const reqs = job.skill_requirements;
+  if (Array.isArray(reqs) && reqs.length > 0) return true;
+  if (reqs && typeof reqs === "object" && Object.keys(reqs as object).length > 0) return true;
+  return false;
+}
+
 /** Bounded bonus: PREFERRED_SKILL_POINTS per distinct preferred key found among the job's skills, capped. */
 export function scorePreferredSkills(jobSkills: unknown, preferredKeys: ReadonlySet<string>): number {
   if (preferredKeys.size === 0 || !Array.isArray(jobSkills)) return 0;
@@ -484,6 +523,8 @@ function extractRoleTokens(roles: string[]): string[] {
   return Array.from(tokens);
 }
 
+import { getJobRemoteEligibility } from "./remoteEligibility";
+
 export type JobScoringCandidate = {
   title?: string | null;
   category?: string | null;
@@ -887,13 +928,31 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // 2. LOCATION & REMOTE WORK MODEL MATCHING (0 - 30 pts)
   let locationScore = 0;
 
-  // Work model component (up to 20 pts)
+  // Work model component (up to 20 pts). A row that says "Remote" is not automatically open to the
+  // reader: the eligibility rule below is the same one the feed's worldwide filter uses (see
+  // remoteEligibility.ts), so the scorer and the filter cannot disagree about who can take a job.
   if (userRemote === "remote" || userRemote === "any") {
     if (isRemote) {
-      locationScore += 20;
-      reasons.push("Remote match");
-      if (remoteScope === "worldwide" || location.includes("worldwide") || location.includes("global")) {
-        locationScore += 5; // Worldwide bonus
+      const eligibility = getJobRemoteEligibility(job);
+      // Does the row name where the reader is? userLocations is [savedLabel, cleanLoc] pairs, and the
+      // clean label can be a country code ("in"), so match on a word boundary rather than a substring.
+      // Whole-token match, no RegExp construction: the ranking-equivalence harness counts constructor
+      // compiles and requires them to depend on the profile alone, never on the number of jobs.
+      const locationTokens = location.split(/[^a-z0-9]+/);
+      const readerNamed = userLocations.some(([, cleanLoc]) => cleanLoc.length >= 2 && locationTokens.includes(cleanLoc));
+      const remoteCredit =
+        eligibility === "worldwide"
+          ? REMOTE_FULL_CREDIT
+          : eligibility === "country_restricted"
+            ? readerNamed
+              ? REMOTE_FULL_CREDIT
+              : REMOTE_INELIGIBLE_CREDIT
+            : REMOTE_UNKNOWN_CREDIT;
+      locationScore += remoteCredit;
+      if (remoteCredit === REMOTE_FULL_CREDIT) reasons.push("Remote match");
+      else if (eligibility === "country_restricted") reasons.push("Remote is limited to another geography");
+      if (eligibility === "worldwide" || remoteScope === "worldwide" || location.includes("worldwide") || location.includes("global")) {
+        locationScore += 5; // Worldwide bonus: open anywhere is the best remote there is
       }
     } else if (userRemote === "any") {
       locationScore += 10;
@@ -1027,8 +1086,11 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // The five parts below are 40/30/20/10/5 points, so this sum runs on a 105-point scale before the cap. The UI
   // shows each part as a percentage of its own maximum and the ring as remapMatchScore(totalScore), which is why
   // a zero part and a high ring coexist. See the note on remapMatchScore.
-  const totalScore =
+  const rawTotal =
     Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) * seniorityFactor;
+  // A row with no skills evidence matched on its title and its timestamp, not on what it asks for.
+  // It can still rank well; it cannot display as a near-perfect match (see SKILLS_EVIDENCE_CAP).
+  const totalScore = jobHasSkillEvidence(job) ? rawTotal : Math.min(rawTotal, SKILLS_EVIDENCE_CAP);
 
   return {
     job,

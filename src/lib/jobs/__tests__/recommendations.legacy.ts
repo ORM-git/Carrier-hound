@@ -25,6 +25,8 @@ import { isEarlyCareerJob } from "../experienceLevels";
 import { detectPayPeriod, parseSalary } from "../../salary/parser";
 import { convertCurrency } from "../../salary/fx";
 import type { CandidateProfile } from "../../resume/types";
+import { getJobRemoteEligibility } from "../remoteEligibility";
+import { jobHasSkillEvidence } from "../recommendations";
 
 export interface OnboardingAnswers {
   roles?: string[];
@@ -706,12 +708,27 @@ export function scoreJobRecommendation(
   // 2. LOCATION & REMOTE WORK MODEL MATCHING (0 - 30 pts)
   let locationScore = 0;
 
-  // Work model component (up to 20 pts)
+  // Work model component (up to 20 pts). Deliberate behaviour change 13 Dec (owner report): a remote row
+  // earns its work-model credit according to where that remote is open, not to the word "Remote". This copy
+  // is kept equivalent to the current scorer on purpose; the harness proves the prepared-context path still
+  // matches this naive one, not that the scoring rules never change.
   if (userRemote === "remote" || userRemote === "any") {
     if (isRemote) {
-      locationScore += 20;
-      reasons.push("Remote match");
-      if (remoteScope === "worldwide" || location.includes("worldwide") || location.includes("global")) {
+      const eligibility = getJobRemoteEligibility(job);
+      const locationTokens = location.split(/[^a-z0-9]+/);
+      const readerNamed = userLocations.some(([, cleanLoc]) => cleanLoc.length >= 2 && locationTokens.includes(cleanLoc));
+      const remoteCredit =
+        eligibility === "worldwide"
+          ? 20
+          : eligibility === "country_restricted"
+            ? readerNamed
+              ? 20
+              : 4
+            : 12;
+      locationScore += remoteCredit;
+      if (remoteCredit === 20) reasons.push("Remote match");
+      else if (eligibility === "country_restricted") reasons.push("Remote is limited to another geography");
+      if (eligibility === "worldwide" || remoteScope === "worldwide" || location.includes("worldwide") || location.includes("global")) {
         locationScore += 5; // Worldwide bonus
       }
     } else if (userRemote === "any") {
@@ -837,8 +854,10 @@ export function scoreJobRecommendation(
   // seeker are scaled after the cap (entry seekers are already hard-filtered above).
   const seniorityFactor = userExp === "mid" ? seniorityFactorForMid(title) : 1;
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
-  const totalScore =
+  const rawTotal =
     Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score) * seniorityFactor;
+  // Same deliberate change as the current scorer: no skills evidence cannot read as a near-perfect match.
+  const totalScore = jobHasSkillEvidence(job) ? rawTotal : Math.min(rawTotal, 78);
 
   return {
     job,
