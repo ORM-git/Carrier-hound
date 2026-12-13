@@ -167,12 +167,17 @@ describe("card and detail print the same facts", () => {
 });
 
 describe("a card prints only a score the feed's order used", () => {
-  it("no server score: no percentage anywhere on the card", () => {
-    // Owner decision 12 Dec. The card used to fall back to a browser fit estimate, a different formula from the one the
-    // feed is ordered by, so the number could contradict the order. It now prints none, and the CTA panel prompts instead.
+  it("no server score: the card prints 0 from the same calculation, never a prompt", () => {
+    // Owner, 13 Dec, verbatim: "Score dikhaoo sabka dikhao ... only 3 dikhao overall jitna ata he and baki 3 jisme
+    // jyada hoane". The 12 Dec rule (no number, prompt instead) is superseded: the card still never falls back to a
+    // browser fit estimate - that would be a different formula from the one the feed is ordered by - so a row with no
+    // server score prints 0, and no "+Score" pill or add-a-resume panel is left to stand in for it.
     renderCard(base, null);
-    expect(document.body.textContent || "").not.toMatch(/\d+%/);
-    expect(screen.getAllByText(/Match Score/).length).toBeGreaterThan(0);
+    // Owner, 13 Dec: the card never prints 0 - a computed 0 and a placeholder 0 look the same to the reader.
+    expect(document.body.textContent || "").not.toMatch(/0%/);
+    expect(document.body.textContent || "").toContain("Not scored yet");
+    expect(document.body.textContent || "").not.toContain("+Score");
+    expect(document.body.textContent || "").not.toContain("Scored on your preferences");
   });
 
   it("server score: the card prints that exact number", () => {

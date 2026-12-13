@@ -3206,3 +3206,45 @@ describe("6. A degraded answer never ships an empty page", () => {
     }
   }, 25000);
 });
+
+// Owner, 13 Dec: the card never prints 0, so the wire has to say which kind of nothing a row carries. This pins the
+// field to the number it describes: a row with a positive score is "computed", a row that scored exactly zero is
+// "computed-zero", and a row nobody scored is "not-computed".
+describe("every served row says what its score is", () => {
+  const row = (id: string, title: string) => ({
+    id, title, category: "engineering", company: "Co " + id, company_id: "co_" + id, location: "Remote", remote: true,
+    remote_scope: "worldwide", country_code: "US", job_type: "full-time", verified: true,
+    posted_at: "2026-12-10T10:00:00Z", created_at: "2026-12-10T10:00:00Z", first_seen_at: "2026-12-10T10:00:00Z",
+    apply_url: "https://example.com/apply", source_type: "direct", source: "direct",
+    description: "Build the platform.", skills: [], status: "active", is_active: true, logo_url: null,
+  });
+
+  it("a scored Pro page names every row computed, and the field agrees with the number", async () => {
+    const jobs = [row("basis-1", "Senior Frontend Developer"), row("basis-2", "Frontend Developer")];
+    state.tables.jobs = jobs;
+    state.tables.jobs_public = jobs;
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    for (const job of body.jobs) {
+      expect(["computed", "computed-zero", "not-computed"]).toContain(job.scoreBasis);
+      if (job.matchScore === null) expect(job.scoreBasis).toBe("not-computed");
+      else if (job.matchScore === 0) expect(job.scoreBasis).toBe("computed-zero");
+      else expect(job.scoreBasis).toBe("computed");
+    }
+  });
+
+  it("a guest page names every row not-computed, because nothing was scored", async () => {
+    const jobs = [row("basis-3", "Senior Frontend Developer")];
+    state.tables.jobs = jobs;
+    state.tables.jobs_public = jobs;
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-user-no-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    for (const job of body.jobs) {
+      expect(job.matchScore).toBeNull();
+      expect(job.scoreBasis).toBe("not-computed");
+    }
+  });
+});

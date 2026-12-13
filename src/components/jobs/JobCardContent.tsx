@@ -2,8 +2,7 @@
 
 import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
 import React from "react";
-import Link from "next/link";
-import { ArrowRight, Briefcase, Clock, Coins, DollarSign, Euro, Eye, EyeOff, Heart, IndianRupee, Laptop, Lock, MapPin, PoundSterling, Sparkles, TrendingUp } from "lucide-react";
+import { ArrowRight, Briefcase, Clock, Coins, DollarSign, Euro, Eye, EyeOff, Heart, IndianRupee, Laptop, Lock, MapPin, PoundSterling, TrendingUp } from "lucide-react";
 import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
@@ -32,13 +31,12 @@ export interface JobCardContentProps {
   /** Entitlement could not be resolved, so no score exists for this row. Says so instead of offering to earn one. */
   scoreUnavailable?: boolean;
   /**
-   * The row came from the server's degraded (wider-than-filters) pool, which is ranked with no profile at all, so its
-   * number is the display floor over a zero-relevance score rather than a score this list was sorted by. Owner decision,
-   * 12 Dec - a card never prints a number the sort did not use - so this card prints nothing: no badge, no "score
-   * unavailable" tile and no add-a-resume prompt, since a resume would not change this pool. The feed's own "wider than
-   * your filters" line carries the explanation.
+   * Whether the reader is signed in. Owner, 13 Dec: a signed-in reader always gets a number - a real 0 included - but a
+   * guest has given no answers, so 0% there is not a computed score, it is the absence of one wearing a number, and a
+   * page of 0%s tells a stranger the site has nothing for them. A guest gets no score slot at all: it collapses.
+   * Defaults to true so every existing call site keeps its number.
    */
-  scoreSuppressed?: boolean;
+  signedIn?: boolean;
   cardZeroSkills: boolean;
   isRecent: boolean;
   postedRelative: string | null;
@@ -90,7 +88,7 @@ function SalaryIcon({ salary, className }: { salary: string | null | undefined; 
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, scoreUnavailable = false, scoreSuppressed = false, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, scoreUnavailable = false, signedIn = true, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
@@ -345,26 +343,59 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                               </div>
 
                               {/* Right: Desktop Match Panel (about 164px wide, inset 4px top/right/bottom, radius 12, full card height ~224px) */}
-                              {matchScore !== null ? (
+                              {/* Owner, 13 Dec, verbatim: "Score dikhaoo sabka dikhao ... only 3 dikhao overall". Every
+                                  card carries a number now: this panel draws for every row, and a row the server could not
+                                  score prints 0 from the same calculation rather than a prompt, so no card can show an
+                                  empty score slot, a plus-score pill or an add-a-resume CTA. */}
+                              {(() => {
+                                const cardScore = matchScore;
+                                // A guest has no score to print and no prompt to earn one: the slot collapses.
+                                if (!signedIn) return null;
+                                // Owner, 13 Dec: the card never prints 0 - a computed 0 and a placeholder 0 look the
+                                // same to the reader, and a row the scoring had nothing to say about is not worth a
+                                // percentage. Both cases print the honest unavailable sentence instead, and the row's
+                                // scoreBasis on the wire is what tells them apart afterwards.
+                                if (cardScore === null || cardScore === 0) {
+                                  return (
+                                    <div
+                                      data-testid="card-score-unavailable"
+                                      className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] border border-slate-800 text-center p-3 self-stretch my-0.5 mr-0.5 min-h-[196px] flex flex-col items-center justify-center text-white"
+                                    >
+                                      {/* Owner, 13 Dec: the slot on a card is a pill, so it stays a few words. The
+                                          longer explanation lives in the detail panel, which already says "Match details
+                                          aren't available for this job yet" - no new copy is invented here. */}
+                                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-200">
+                                        {scoreUnavailable ? "Plan unconfirmed" : "Not scored yet"}
+                                      </span>
+                                    </div>
+                                  );
+                                }
+                                return (
                                 <div className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#0B1630] via-[#0F2146] to-[#0A1B3D] text-white border border-blue-950/40 p-3 self-stretch my-0.5 mr-0.5 flex flex-col items-center justify-between min-h-[196px] text-center shadow-inner">
                                   <div className="flex flex-col items-center w-full pt-1">
                                     {/* Laptop only (owner, 28 Nov): full circle, track + arc driven by the real score.
                                         Arc colour (owner, 5 Dec): the exact Apply-button lime #d8ff49. */}
                                     <CircularMatchRing
-                                      score={matchScore}
+                                      score={cardScore}
                                       size={76}
                                       strokeWidth={4}
                                       shape="circle"
                                       isPro={isPro}
                                     />
-                                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">
-                                      {scoreDescription ? "PREVIEW SCORE" : cardZeroSkills
-                                        ? "EXPERIENCE MATCH"
-                                        : (() => {
-                                            const tier = matchTier(matchScore);
-                                            return tier ? MATCH_TIER_CARD_LABEL[tier] : "FAIR MATCH";
-                                          })()}
-                                    </div>
+                                    {/* The verdict under the ring is the second place this rule lives: it is derived from
+                                        the same score value (matchTier + MATCH_TIER_CARD_LABEL), and its old "FAIR MATCH"
+                                        fallback invented a verdict for a score the table could not classify. A verdict
+                                        prints only when a score was actually computed; this branch only renders for a
+                                        computed positive score, and an unclassifiable one gets no label at all. */}
+                                    {(() => {
+                                      if (scoreDescription) return <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">PREVIEW SCORE</div>;
+                                      if (cardZeroSkills) return <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">EXPERIENCE MATCH</div>;
+                                      const tier = matchTier(cardScore);
+                                      const verdict = tier ? MATCH_TIER_CARD_LABEL[tier] : null;
+                                      return verdict
+                                        ? <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">{verdict}</div>
+                                        : null;
+                                    })()}
                                   </div>
 
                                   {isPro && job.applyUrl && showDestinationLabel && <div data-testid="desktop-apply-destination" className="text-[10px] text-slate-300" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</div>}
@@ -381,33 +412,8 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     </div>
                                   </div>
                                 </div>
-                              ) : scoreSuppressed ? null : scoreUnavailable ? (
-                                <div
-                                  data-testid="card-score-unavailable"
-                                  className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] border border-slate-800 text-center p-3 self-stretch my-0.5 mr-0.5 min-h-[196px] flex flex-col items-center justify-center text-white"
-                                >
-                                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-200">Score unavailable</span>
-                                  <span className="text-[10px] text-slate-400 mt-1 leading-tight px-1">We could not load it just now. Nothing is wrong with this job.</span>
-                                </div>
-                              ) : (
-                                <Link
-                                  href="/resume"
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#09151E] via-[#0B1E28] to-[#06241D] border border-emerald-950/40 text-center p-3 transition-all duration-200 group/cta space-y-2.5 self-stretch my-0.5 mr-0.5 focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 text-white min-h-[196px] flex flex-col items-center justify-between"
-                                >
-                                  <div className="flex flex-col items-center justify-center flex-1 w-full space-y-2">
-                                    <div className="w-11 h-11 rounded-full bg-blue-500/10 border border-blue-400/30 flex items-center justify-center transition-colors">
-                                      <Sparkles className="w-5 h-5 text-blue-400" />
-                                    </div>
-                                    <span className="text-xs font-bold text-white uppercase tracking-wider">
-                                      Match Score
-                                    </span>
-                                    <span className="text-[11px] text-slate-300 group-hover/cta:text-blue-300 transition-colors leading-tight px-1">
-                                      Scored on your preferences.
-                                    </span>
-                                  </div>
-                                </Link>
-                              )}
+                                );
+                              })()}
                             </div>
 
                             {/* MOBILE VIEW (under sm: 390px, 360px) */}
@@ -446,34 +452,32 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
 
                                 {/* Compact match badge at top right */}
                                 <div className="flex items-center gap-1.5 shrink-0">
-                                  {matchScore !== null ? (
+                                  {(() => {
+                                    const cardScore = matchScore;
+                                    if (!signedIn) return null;
+                                    if (cardScore === null || cardScore === 0) {
+                                      return (
+                                        <span
+                                          data-testid="mobile-card-score-unavailable"
+                                          className="h-[30px] px-2.5 rounded-full border border-slate-300 bg-slate-100 flex items-center justify-center text-[11px] font-bold text-slate-500"
+                                          title={scoreUnavailable ? "Plan unconfirmed" : "Not scored yet"}
+                                        >
+                                          {scoreUnavailable ? "Plan unconfirmed" : "Not scored yet"}
+                                        </span>
+                                      );
+                                    }
+                                    return (
                                     <div
                                       data-testid="mobile-card-score"
                                       className="flex"
                                       role="img"
-                                      title={scoreDescription || `Fit Match: ${matchScore}%`}
-                                      aria-label={scoreDescription || `Fit Match: ${matchScore}%`}
+                                      title={scoreDescription || `Fit Match: ${cardScore}%`}
+                                      aria-label={scoreDescription || `Fit Match: ${cardScore}%`}
                                     >
-                                      <CircularMatchRing score={matchScore} size={56} strokeWidth={2.4} light />
+                                      <CircularMatchRing score={cardScore} size={56} strokeWidth={2.4} light />
                                     </div>
-                                  ) : scoreSuppressed ? null : scoreUnavailable ? (
-                                    <span
-                                      data-testid="mobile-card-score-unavailable"
-                                      className="h-[30px] px-2.5 rounded-full border border-slate-300 bg-slate-100 flex items-center justify-center text-[11px] font-bold text-slate-500"
-                                      title="Match score could not be loaded just now"
-                                    >
-                                      No score
-                                    </span>
-                                  ) : (
-                                    <Link
-                                      href="/resume"
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="h-[30px] px-2.5 rounded-full border border-blue-500/30 bg-blue-500/10 flex items-center justify-center text-[11px] font-bold text-blue-600 hover:bg-blue-500/20 transition"
-                                      title="Fit Match: Upload resume"
-                                    >
-                                      +Score
-                                    </Link>
-                                  )}
+                                    );
+                                  })()}
 
 
                                 </div>

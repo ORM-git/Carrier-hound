@@ -88,7 +88,10 @@ function run() {
   const hasInsetPanelRight =
     cardCode.includes("w-44 shrink-0") &&
     (cardCode.includes("rounded-[16px]") || cardCode.includes("rounded-xl")) &&
-    (cardCode.includes("Job Facts") || cardCode.includes("matchScore !== null ?"));
+    // Owner, 13 Dec: the match panel no longer renders as a `matchScore !== null ?` ternary - it is an IIFE that draws
+    // a ring for a computed positive score and the "Not scored yet" tile for a null or 0. Either shape counts as the
+    // right inset panel; the geometry above (w-44 shrink-0, rounded) is unchanged.
+    (cardCode.includes("Job Facts") || cardCode.includes("matchScore !== null ?") || cardCode.includes('data-testid="card-score-unavailable"'));
   if (!hasInsetPanelRight) {
     failures.push("INSET PANEL FAIL: Right inset panel geometry must be preserved with listings-only Job Facts or Fit Match.");
   } else {
@@ -163,10 +166,13 @@ function run() {
   }
 
   // 2e. Match breakdown: only with a confirmed resume AND usable diagnostics, otherwise the upload CTA
+  // Owner, 13 Dec: a computed 0 is no longer a score this panel may print, so both conditions now read the derived
+  // `hasComputedScore` (matchScore !== null && matchScore !== 0). Either shape satisfies the guard's point: no
+  // percentage without a score that was actually computed.
   const hasDetailResumeCondition =
-    detailCode.includes('scoreState === "ready" && matchScore !== null ?') &&
+    (detailCode.includes('scoreState === "ready" && matchScore !== null ?') || detailCode.includes('scoreState === "ready" && hasComputedScore ?')) &&
     detailCode.includes('!hasConfirmedResume ? "none"') &&
-    detailCode.includes('diagnostics && matchScore !== null ? "ready"');
+    (detailCode.includes('diagnostics && matchScore !== null ? "ready"') || detailCode.includes('diagnostics && hasComputedScore ? "ready"'));
   // Owner-approved copy, 9 Dec: the old line claimed a score nobody had ("Upload your resume to see
   // your real match"). Both unconfirmed and no-resume states now say what is true, and both still
   // link to /resume. The guard keeps its point: no percentage without a confirmed resume, and a

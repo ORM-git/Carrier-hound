@@ -122,10 +122,13 @@ describe("Match Score with a confirmed resume and real diagnostics", () => {
     expect(desktop.textContent).toContain("62%");
     const pref = screen.getByTestId("desktop-pref-subscores");
     const bars = within(pref).getAllByRole("progressbar");
+    // Owner, 13 Dec, verbatim: "sabka 6 ka 6 mat dikhaoo. only 3 dikhao overall jitna ata he and baki 3 jisme jyada
+    // hoane" - the three parts that contributed most to this row's 62: job type 100, role 80, location 67. Level (50)
+    // and recency (40) are the rest and are not named.
     expect(bars.map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Role sub-score", "Location sub-score", "Level sub-score", "Job type sub-score", "Recency sub-score",
+      "Job type sub-score", "Role sub-score", "Location sub-score",
     ]);
-    const expected = [80, 67, 50, 100, 40];
+    const expected = [100, 80, 67];
     bars.forEach((bar, i) => {
       expect(Number(bar.getAttribute("aria-valuenow"))).toBe(expected[i]);
       expect((bar.firstElementChild as HTMLElement).style.width).toBe(`${expected[i]}%`);
@@ -177,19 +180,26 @@ describe("honest states: never a percentage", () => {
   it("the tiles account for the whole ring: a measured resume part gets its own tile", () => {
     // Owner report, 13 Dec: ring 95 over five tiles that summed to 80.45. The resume boost (0-15) and preferred skills
     // (0-6) are part of the same total, so when they were measured they get a tile of their own and the parts add up.
-    show({ job: { ...job, matchScore: 95, scoreRevision: "v.p.abc", matchBreakdown: { role: 100, location: 100, level: 0, jobType: 100, recency: 9, resume: 100, preferredSkills: null } } });
+    // Owner, 13 Dec: three named parts, so the measured resume part has to be one of the three HIGHEST to appear. Here
+    // it is the highest: resume 100 over role 40, location 30, job type 10, recency 5.
+    show({ job: { ...job, matchScore: 95, scoreRevision: "v.p.abc", matchBreakdown: { role: 40, location: 30, level: 0, jobType: 10, recency: 5, resume: 100, preferredSkills: null } } });
     const bars = screen.getByTestId("desktop-pref-subscores");
-    // The Resume row exists and its value is 100%; three other parts are also 100%, so match on the row, not the text.
     const resumeRow = within(bars).getByText("Resume").closest("div")!.parentElement!;
     expect(within(resumeRow).getByText("100%")).toBeTruthy();
-    // Preferred skills were not measured for this reader, so there is no tile claiming a zero.
+    // The rest of the parts are not named, and a part nobody measured is never named as a zero.
     expect(within(bars).queryByText("Preferred skills")).toBeNull();
+    expect(within(bars).queryByText("Level")).toBeNull();
+    expect(within(bars).queryByText("Recency")).toBeNull();
   });
 
-  it("an unset seniority level reads Not set, never a zero", () => {
+  it("a level the reader never set is never one of the three named parts", () => {
+    // Owner, 13 Dec: three parts by contribution. A null level contributed nothing, so it cannot take one of the three
+    // slots - and it must not be dressed up as a "Not set" zero under a real total either.
     show({ job: { ...job, matchScore: 74, scoreRevision: "v.p.abc", matchBreakdown: { role: 100, location: 100, level: null, jobType: 100, recency: 9, resume: null, preferredSkills: null } } });
     const bars = screen.getByTestId("desktop-pref-subscores");
-    expect(within(bars).getByText("Not set")).toBeTruthy();
+    expect(within(bars).getAllByRole("progressbar")).toHaveLength(3);
+    expect(within(bars).queryByText("Level")).toBeNull();
+    expect(within(bars).queryByText("Not set")).toBeNull();
   });
 
   it("shows no number or bars for Wise when widened or zero-raw, but shows the strict job's number", () => {
@@ -274,7 +284,7 @@ describe("masking", () => {
     });
     const section = screen.getByTestId("mobile-pref-score");
     expect(screen.queryByTestId("mobile-match-score")).toBeNull();
-    expect(tileTexts(section)).toEqual(["62% Good match", "80% Role", "67% Location", "50% Level", "100% Job type", "40% Recency"]);
+    expect(tileTexts(section)).toEqual(["62% Good match", "100% Job type", "80% Role", "67% Location"]);
     expect(screen.getByTestId("mobile-match-resume-nudge")).toBeTruthy();
   });
 
@@ -308,7 +318,7 @@ describe("masking", () => {
     expect(screen.queryByTestId("desktop-match-resume-nudge")).toBeNull();
     // The browser breakdown still needs the rich confirmed fields, which this door does not produce.
     const section = screen.getByTestId("mobile-pref-score");
-    expect(tileTexts(section)).toEqual(["62% Good match", "80% Role", "67% Location", "50% Level", "100% Job type", "40% Recency"]);
+    expect(tileTexts(section)).toEqual(["62% Good match", "100% Job type", "80% Role", "67% Location"]);
   });
 
   it("a resume on record that could not be used keeps the nudge, worded as confirm rather than add", () => {
@@ -333,8 +343,12 @@ describe("masking", () => {
     const desktop = screen.getByTestId("desktop-match-score");
     expect(desktop.textContent).toContain("62%");
     expect(desktop.textContent).toContain("Good match");
-    for (const label of ["Role", "Location", "Level", "Job type", "Recency"]) {
+    // Owner, 13 Dec: the three parts that contributed most - job type, role, location - not all five.
+    for (const label of ["Job type", "Role", "Location"]) {
       expect(desktop.textContent).toContain(label);
+    }
+    for (const label of ["Level", "Recency"]) {
+      expect(desktop.textContent).not.toContain(label);
     }
     for (const label of ["Experience Level", "Skill", "Role Match"]) {
       expect(desktop.textContent).not.toContain(label);
@@ -403,5 +417,39 @@ describe("Company type: the third named part, from real company-category data", 
     expect(bar.getAttribute("aria-valuenow")).toBeNull();
     expect(bar.getAttribute("aria-valuetext")).toBe("Unknown");
     expect(bar.parentElement?.textContent).toContain("Unknown");
+  });
+});
+
+// The verdict rule lives in two surfaces. The card's slot was fixed to print a verdict only alongside a computed
+// score; this pins the same guarantee on the detail, so "it cannot happen because of how it renders today" stops being
+// the only thing holding it up (owner, 13 Dec).
+describe("the detail prints a verdict only when it has a score to explain", () => {
+  const verdicts = () => Object.values(MATCH_TIER_SENTENCE_LABEL);
+
+  it("no computed score: no verdict anywhere in the panel", () => {
+    show({ job: { ...job, matchScore: null }, candidate: null, isPro: false, resumeState: "none" });
+    for (const verdict of verdicts()) {
+      expect(document.body.textContent || "").not.toContain(verdict);
+    }
+  });
+
+  it("a computed score: the verdict that belongs to that number, from the one table", () => {
+    show({ job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40 } }, isPro: false, candidate: null });
+    expect(document.body.textContent || "").toContain(MATCH_TIER_SENTENCE_LABEL[matchTier(62)!]);
+    for (const verdict of verdicts()) {
+      if (verdict !== MATCH_TIER_SENTENCE_LABEL[matchTier(62)!]) expect(document.body.textContent || "").not.toContain(verdict);
+    }
+  });
+});
+
+// Owner, 13 Dec: the same rule on the detail - a computed 0 is not a percentage worth printing, and "0% / Fair match"
+// is the contradiction the card already stopped making. The unscored wording is the existing one; no new copy.
+describe("the detail never prints 0% or a verdict for a computed zero", () => {
+  it("a score of exactly 0 shows the existing unscored wording, not 0%", () => {
+    show({ job: { ...job, matchScore: 0, scoreRevision: "v.f.abc", matchBreakdown: { role: 0, location: 0, level: 0, jobType: 0, recency: 0 } }, isPro: false, candidate: null, resumeState: "none" });
+    const text = document.body.textContent || "";
+    expect(text).not.toMatch(/0\s*%/);
+    expect(text).toContain("Match details aren");
+    for (const verdict of Object.values(MATCH_TIER_SENTENCE_LABEL)) expect(text).not.toContain(verdict);
   });
 });
