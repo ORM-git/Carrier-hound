@@ -31,6 +31,7 @@ const PREF_ROW = {
   preferred_skills: ["typescript"],
 };
 
+const WISE_ID = "68b1ebff-d2bd-46af-9ef7-f923356e35ad";
 const JOB = {
   id: "job-1",
   company_id: "co-1",
@@ -63,13 +64,19 @@ const JOB = {
   companies: { name: "Acme", logo_url: null, category: "MNC_BIGTECH", canonical_domain: "acme.test", domain: "acme.test" },
 };
 
+const WISE = { ...JOB, id: WISE_ID, title: "FP&A Analyst (Finance Business Partnering)",
+  company: "Wise", company_id: null, category: "finance", location: "Hyderabad, India", skills: [],
+  description: "2-4+ years of relevant Finance Experience.", job_type: "full-time" };
+
 /** Stub PostgREST builder. `failFolded` rejects only the wide preference select, forcing the fallback path. */
 function makeClient(opts: { failFolded?: boolean } = {}) {
   const prefSelects: string[] = [];
   const chainFor = (table: string, cols: string) => {
     const chain: any = {};
+    let id: string | undefined;
     for (const m of ["eq", "or", "in", "order", "limit", "range", "neq", "is"])
       chain[m] = () => chain;
+    chain.eq = (field: string, value: string) => { if (field === "id") id = value; return chain; };
     const run = () => {
       if (table === "user_preferences") {
         prefSelects.push(cols);
@@ -80,7 +87,7 @@ function makeClient(opts: { failFolded?: boolean } = {}) {
         }
         return { data: PREF_ROW, error: null };
       }
-      if (table === "jobs") return { data: [JOB], error: null };
+      if (table === "jobs") return { data: id ? (id === WISE_ID ? WISE : JOB) : [JOB], error: null };
       return { data: [], error: null };
     };
     chain.select = (c: string) => chainFor(table, c);
@@ -156,6 +163,20 @@ describe("/api/jobs/pro preference reads", () => {
     expect(JSON.stringify(fallbackBody)).toBe(JSON.stringify(foldedBody));
     expect(foldedBody.jobs[0].salary_display).toContain("₹");
     expect(foldedBody.jobs[0].matchScore).toBe(fallbackBody.jobs[0].matchScore);
+  });
+
+  it("suppresses the Wise row's zero raw score and breakdown but keeps the strict job scored", async () => {
+    holder.client = makeClient().client;
+    const read = async (id: string) => {
+      const res = await GET(new Request(`https://careermonke.test/api/jobs/pro?id=${id}`, { headers: { authorization: "Bearer t" } }));
+      expect(res.status).toBe(200);
+      return (await res.json()).job;
+    };
+    expect(await read(WISE_ID)).toMatchObject({ id: WISE_ID, matchScore: null, matchBreakdown: null, matchScoreSuppressed: true });
+    const strict = await read(JOB.id);
+    expect(strict.matchScore).toBeGreaterThan(50);
+    expect(strict.matchBreakdown).not.toBeNull();
+    expect(strict.matchScoreSuppressed).toBeUndefined();
   });
 
   it("the skill list is really scored, so its inclusion in the comparison means something", async () => {
