@@ -23,7 +23,34 @@ export const STALE_MAX_AGE_SECONDS = 600;
 
 export type Tier = "guest" | "free" | "pro";
 export interface ResponseKeyInput { route: string; query: URLSearchParams; tier: Tier; countryScope: string; dataVersion: string; schemaVersion: string }
-interface StoredValue { schemaVersion: string; dataVersion: string; tier: Tier; storedAt: number; body: string }
+interface StoredValue { schemaVersion: string; dataVersion: string; tier: Tier; storedAt: number; body: string; headers?: Record<string, string>; originRequestId?: string | null }
+
+/**
+ * What a hit replays from the response it cached: the route's own diagnostics about the answer (`x-cm-*`) and its
+ * server timings. Never the transport's headers - a replayed content-length that disagrees with the body, or a
+ * replayed set-cookie, would be a worse bug than the missing header this replaces.
+ *
+ * `x-cm-shared-cache` is set by the cache itself, and `x-cm-request-id` is the request that is happening now, so
+ * neither is replayed; the id of the compute that produced the body travels as `x-cm-cache-origin-request-id`.
+ */
+const REPLAY_HEADER = /^(x-cm-|server-timing$)/i;
+const NOT_REPLAYED = /^x-cm-(shared-cache|request-id)$/i;
+
+export function replayableHeaders(h: Headers): Record<string, string> {
+  const out: Record<string, string> = {};
+  h.forEach((v, k) => { const name = k.toLowerCase(); if (REPLAY_HEADER.test(name) && !NOT_REPLAYED.test(name)) out[name] = v; });
+  return out;
+}
+
+/** The id this hit answers with, and the id of the compute behind it. */
+const requestId = () => globalThis.crypto.randomUUID();
+
+function cachedResponse(state: "hit" | "stale", entry: { body: string; headers?: Record<string, string>; originRequestId?: string | null }): Response {
+  const headers = new Headers({ "content-type": "application/json", ...(entry.headers ?? {}), "x-cm-shared-cache": state });
+  if (entry.originRequestId) headers.set("x-cm-cache-origin-request-id", entry.originRequestId);
+  headers.set("X-CM-Request-ID", requestId());
+  return new Response(entry.body, { status: 200, headers });
+}
 
 const UNSAFE = /[:*?[\]\s]/;
 const part = (name: string, v: string) => {
@@ -60,14 +87,16 @@ export function readValue(raw: string | null, want: { tier: Tier; dataVersion: s
 }
 
 /** Like readValue, but also reports an entry that is past MAX_AGE_SECONDS and still inside STALE_MAX_AGE_SECONDS. Same tier, data version and schema checks. */
-export function readEntry(raw: string | null, want: { tier: Tier; dataVersion: string; schemaVersion: string }, now: number): { body: string; fresh: boolean } | null {
+export function readEntry(raw: string | null, want: { tier: Tier; dataVersion: string; schemaVersion: string }, now: number): { body: string; fresh: boolean; headers: Record<string, string>; originRequestId: string | null } | null {
   if (!raw) return null;
   let v: StoredValue;
   try { v = JSON.parse(raw); } catch { return null; }
   if (!v || typeof v.body !== "string" || v.tier !== want.tier || v.dataVersion !== want.dataVersion || v.schemaVersion !== want.schemaVersion) return null;
   const age = now - v.storedAt;
   if (!Number.isFinite(age) || age < 0 || age >= STALE_MAX_AGE_SECONDS * 1000) return null;
-  return { body: v.body, fresh: age < MAX_AGE_SECONDS * 1000 };
+  // An entry written before headers were stored has none: it is still served, with only the body's own evidence.
+  const headers = v.headers && typeof v.headers === "object" ? v.headers : {};
+  return { body: v.body, fresh: age < MAX_AGE_SECONDS * 1000, headers, originRequestId: typeof v.originRequestId === "string" ? v.originRequestId : null };
 }
 
 /** Guest bodies only: no Pro unlock and no per-user score anywhere. */
@@ -104,10 +133,8 @@ export async function sharedSearchCache(req: Request, env: (name: string) => str
     const key = buildResponseKey({ route: opts.route ?? "/api/jobs/search", query, countryScope: countryScope(query), ...want });
     const redis = opts.redis ?? getRedis({ url: env("UPSTASH_REDIS_REST_URL"), token: env("UPSTASH_REDIS_REST_TOKEN") });
     const entry = opts.skipRead ? null : readEntry(await redis.get(key), want, now());
-    if (entry?.fresh) return { hit: new Response(entry.body, { status: 200, headers: { "content-type": "application/json", "x-cm-shared-cache": "hit" } }), store: (r) => r };
-    const stale = opts.allowStale && entry && !entry.fresh
-      ? new Response(entry.body, { status: 200, headers: { "content-type": "application/json", "x-cm-shared-cache": "stale" } })
-      : null;
+    if (entry?.fresh) return { hit: cachedResponse("hit", entry), store: (r) => r };
+    const stale = opts.allowStale && entry && !entry.fresh ? cachedResponse("stale", entry) : null;
     return {
       hit: null,
       stale,
@@ -120,7 +147,14 @@ export async function sharedSearchCache(req: Request, env: (name: string) => str
         const write = (async () => {
           try {
             const text = await copy.text();
-            if (isSharedSafeBody(text)) await redis.set(key, JSON.stringify({ ...want, storedAt: now(), body: text }), { exSeconds: opts.allowStale ? STALE_MAX_AGE_SECONDS : MAX_AGE_SECONDS });
+            // Stored with the headers that describe the answer, so a hit answers like the response it cached
+            // instead of a stripped copy: without them a hit says "nothing relaxed, nothing degraded" about a
+            // body that says otherwise, and X-CM-Request-ID disappearing made a hit untraceable.
+            if (isSharedSafeBody(text)) await redis.set(key, JSON.stringify({
+              ...want, storedAt: now(), body: text,
+              headers: replayableHeaders(copy.headers),
+              originRequestId: copy.headers.get("x-cm-request-id"),
+            }), { exSeconds: opts.allowStale ? STALE_MAX_AGE_SECONDS : MAX_AGE_SECONDS });
           } catch { /* a failed write never touches the response */ }
         })();
         if (opts.waitUntil) { try { opts.waitUntil(write); return res; } catch { /* no usable waitUntil: wait for the write */ } }

@@ -198,7 +198,10 @@ export const FIELD_TITLE_KEYWORDS: Record<string, string[]> = {
     "bi developer", "machine learning", "ml engineer", "ai engineer", "data science", "statistician",
   ],
   design: ["designer", "ux", "user experience", "product design", "graphic design", "visual design", "interaction design"],
-  product: ["product manager", "product owner", "product lead", "program manager", "project manager", "technical program"],
+  product: ["product manager", "product owner", "product lead"],
+  // 13 Dec: same split as the classifier and related titles. A program manager being matched to product roles by name
+  // was right when they were the same category and is wrong since ffbf210.
+  "program-management": ["program manager", "project manager", "technical program", "tpm", "scrum master", "delivery manager", "pmo"],
   marketing: [
     "marketing", "marketer", "growth", "seo", "sem", "content", "brand", "social media", "communications", "copywriter",
     "demand generation", "campaign", "public relations", "community manager",
@@ -243,6 +246,11 @@ const CATEGORY_FIELD: Record<string, string> = {
   ai: "data", "ai-ml": "data", data: "data", "data-analytics": "data", "data-science": "data",
   design: "design", product: "product", marketing: "marketing", sales: "sales", finance: "finance",
   legal: "legal", hr: "hr", operations: "operations", "customer-support": "support", healthcare: "healthcare",
+  // Categories with no job titles in the taxonomy (owner, 13 Dec): a saved category is the only signal a reader
+  // can give for these, so each maps to itself. Without an entry the saved value reached the pool as nothing -
+  // buildRelevancePrefilter({categories:["other"]}) returned null, the gate stood open and the feed was unfiltered.
+  other: "other", education: "education", logistics: "logistics", "construction-trades": "construction-trades",
+  hospitality: "hospitality", retail: "retail",
 };
 const UNTRUSTED_JOB_CATEGORIES = new Set(["engineering"]);
 const GENERIC_ENGINEERING_TITLE = /\b(engineer|engineering|developer|programmer|technical)\b/i;

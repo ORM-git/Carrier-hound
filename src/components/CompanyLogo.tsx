@@ -110,6 +110,36 @@ const hasFailed = (u: string) => {
   return false;
 };
 
+export interface LogoCandidateInput {
+  company?: string;
+  applyUrl?: string;
+  sourceUrl?: string;
+  logoUrl?: string | null;
+  companyLogoUrl?: string | null;
+  domain?: string | null;
+}
+
+/**
+ * The single logo candidate chain: stored company logo -> job-level logo_url -> domain mark (unavatar) ->
+ * mirrored same-origin fallback. Domain comes from the stored companies.domain first, then a non-ATS
+ * apply/source URL; never a name-slug guess.
+ */
+export function logoCandidatesFor(input: LogoCandidateInput): { domain: string; candidates: string[] } {
+  const { applyUrl, sourceUrl, logoUrl, companyLogoUrl, domain: companyDomain } = input;
+  const domain =
+    (companyDomain ? extractDomainFromUrl(`https://${companyDomain.trim()}`) : "") ||
+    extractDomainFromUrl(applyUrl) ||
+    extractDomainFromUrl(sourceUrl);
+  const unavatarUrl = domain ? `https://unavatar.io/${domain}?fallback=false` : null;
+  const candidates = withStaticCandidate(
+    [companyLogoUrl, logoUrl, unavatarUrl]
+      .map((u) => (u && u === logoUrl && isAtsImageUrl(u) ? null : u))
+      .filter((u): u is string => Boolean(u)),
+    process.env.NEXT_PUBLIC_STATIC_LOGO_FALLBACK === "true" ? staticLogoFor(domain) : null
+  );
+  return { domain, candidates };
+}
+
 export default function CompanyLogo({
   company,
   applyUrl,
@@ -126,13 +156,9 @@ export default function CompanyLogo({
   const cleanCompany = (company || "").trim();
   const initial = cleanCompany ? cleanCompany.charAt(0).toUpperCase() : "?";
 
-  // Domain: stored companies.domain first, then a non-ATS apply/source URL
-  // ZERO name-slug guessing
-  const domain =
-    (companyDomain ? extractDomainFromUrl(`https://${companyDomain.trim()}`) : "") ||
-    extractDomainFromUrl(applyUrl) ||
-    extractDomainFromUrl(sourceUrl);
-  const unavatarUrl = domain ? `https://unavatar.io/${domain}?fallback=false` : null;
+  // Domain and candidates come from the one resolver below, shared with any non-React surface that has to
+  // draw the same mark (the radar drawer). Two logo resolvers drift; this is the same contract.
+  const { candidates } = logoCandidatesFor({ applyUrl, sourceUrl, logoUrl, companyLogoUrl, domain: companyDomain });
 
   // Order: stored company logo (resolver-validated, self-hosted, same for every job of the employer and what the
   // detail page shows) -> job-level logo_url (ingest-supplied, may be a CSP-blocked host) -> domain logo (unavatar)
@@ -145,12 +171,6 @@ export default function CompanyLogo({
   // Mirrored same-origin logo (NEXT_PUBLIC_STATIC_LOGO_FALLBACK, OFF by default): the LAST candidate, after the
   // domain service, so it is only tried when that mark fails to load. staticLogoFor also refuses mirrored files
   // that are wordmarks rather than marks, so a wide banner can never land in the tile.
-  const candidates = withStaticCandidate(
-    [companyLogoUrl, logoUrl, unavatarUrl]
-      .map((u) => (u && u === logoUrl && isAtsImageUrl(u) ? null : u))
-      .filter((u): u is string => Boolean(u)),
-    process.env.NEXT_PUBLIC_STATIC_LOGO_FALLBACK === "true" ? staticLogoFor(domain) : null
-  );
   const [, bumpFailures] = useState(0);
   // The image is in the DOM before its dimensions are known, and a browser paints it as soon as it decodes: on the
   // live feed a 15x15 feed favicon was on screen from 2879ms to 5005ms before the floor rejected it. "Before paint"

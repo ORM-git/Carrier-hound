@@ -386,7 +386,11 @@ describe.each([
     expect(t).toContain("Editor");
     expect(titles((await call(`pageSize=50&${ex("REACT ", "react native")}`)).body)).not.toEqual(expect.arrayContaining(["Backend Engineer"]));
     expect(titles((await call(`pageSize=50&${ex("sql")}&excludeCompany=Globex`)).body)).not.toContain("Data Engineer");
-    expect(db.rpcCalls[0]).toEqual({ p_excluded: ["react"] });
+    // The recommended route no longer reads its pool through the excluded-skills RPC (owner report 13 Dec: that
+    // pool query measured 2,149-5,500 ms against 288-404 ms on the table); it filters the fetched rows instead, so
+    // the RPC must not be called there at all. The search route still applies the exclusion in the database.
+    if (_name === "recommended") expect(db.rpcCalls).toEqual([]);
+    else expect(db.rpcCalls[0]).toEqual({ p_excluded: ["react"] });
   });
   it("ABSENT or a valid empty list is a no-op and never calls the RPC", async () => {
     expect(titles((await call("pageSize=50")).body)).toEqual(ALL);

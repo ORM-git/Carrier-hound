@@ -23,6 +23,8 @@ import { createLogger } from "@/lib/observability/logger";
 const log = createLogger({ context: { module: "auth/session" } });
 
 const PREFS_STORAGE_KEY = "careermonke_preferences";
+/** Which account the stored copy belongs to. The copy is read back only for that account. */
+const PREFS_OWNER_KEY = "careermonke_preferences_owner";
 const USER_EMAIL_KEY = "careermonke_user_email";
 const USER_PRO_KEY = "careermonke_pro_active";
 const CANDIDATE_PROFILE_KEY = "careermonke_candidate_profile";
@@ -162,6 +164,100 @@ function mapBasePreferenceRow(data: any): UserPreferences {
 }
 
 /**
+ * Write the browser copy of a reader's preferences, tagged with the account it belongs to.
+ *
+ * The copy is a cache of the row, and the tag is what makes reading it back safe: the feed sends these values to the
+ * server to rank against, so serving another account's copy would rank a reader against someone else's roles.
+ */
+function writePrefsCache(prefs: UserPreferences, userId?: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    if (userId) localStorage.setItem(PREFS_OWNER_KEY, userId);
+  } catch {
+    /* storage full or blocked: the row stays the source of truth, and nothing here may throw into a page load */
+  }
+}
+
+/** The copy written for THIS account, or null - never another account's, and never a half-parsed guess. */
+function readPrefsCacheFor(userId: string): UserPreferences | null {
+  if (typeof window === "undefined") return null;
+  try {
+    if (localStorage.getItem(PREFS_OWNER_KEY) !== userId) return null;
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as UserPreferences;
+    if (!parsed || typeof parsed !== "object") return null;
+    // Shape, not schema: the feed reads roles, locations, level, employment types, country and the constraint lists
+    // off this object. An object missing the two arrays is not a preferences answer.
+    if (!Array.isArray(parsed.roles) || !Array.isArray(parsed.locations)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function clearPrefsCache(): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem(PREFS_STORAGE_KEY);
+    localStorage.removeItem(PREFS_OWNER_KEY);
+  } catch {
+    /* nothing to do: a stale copy is never read without a matching owner tag */
+  }
+}
+
+/**
+ * Whether this account's row exists but is a tombstone - the reader deleted their profile.
+ *
+ * The main read filters `deleted_at` out, so "no row" and "a cleared row" are the same answer there. They must not be
+ * the same here: a cleared profile must never be repopulated from the browser copy, because that would resurrect
+ * preferences the reader deliberately removed.
+ */
+async function prefsRowIsCleared(supabase: any, userId: string): Promise<boolean> {
+  try {
+    const { data } = await supabase
+      .from("user_preferences")
+      .select("deleted_at")
+      .eq("user_id", userId)
+      .not("deleted_at", "is", null)
+      .limit(1)
+      .maybeSingle();
+    return Boolean(data && data.deleted_at);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The one place the browser copy may be answered from, for every branch that reaches "no row".
+ *
+ * It exists as one function because a guard on one path is a guard on one path: the tombstone check was written into
+ * the main no-row branch and the two later branches - a failing wide select, and a failed read - read the copy without
+ * it, so a reader who cleared their profile got it back exactly when the database was unwell (reviewer, #2050).
+ * Every caller now gets the same three answers: cleared means blank and the copy is dropped; this account's copy
+ * means that copy; anything else means blank.
+ */
+async function fallbackToPrefsCache(
+  supabase: any,
+  userId: string,
+  reason: "no-row" | "read-failed"
+): Promise<UserPreferences> {
+  if (await prefsRowIsCleared(supabase, userId)) {
+    clearPrefsCache();
+    return emptyUserPreferences();
+  }
+  const cached = readPrefsCacheFor(userId);
+  if (!cached) return emptyUserPreferences();
+  if (reason === "no-row") {
+    log.info("no user_preferences row; ranking against the copy stored in this browser for this account");
+  } else {
+    log.warn("user_preferences read failed; ranking against the copy stored in this browser for this account");
+  }
+  return cached;
+}
+
+/**
  * Retrieves user preferences from Supabase with fallback to local storage.
  * A missing row means the user has saved nothing yet: return blank preferences
  * and write NOTHING (no seeded roles, experience level, salary or work auth).
@@ -192,12 +288,16 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
           ...mapIndustryColumns(data),
           ...mapPreferenceExclusionColumns(data),
         };
-        if (typeof window !== "undefined") {
-          localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
-        }
+        writePrefsCache(prefs, userId);
         return prefs;
       }
-      if (!error && !data) return emptyUserPreferences();
+      if (!error && !data) {
+        // No row for this account. Owner, 13 Dec: the browser copy was written and never read, so a reader whose
+        // preferences exist only in the browser was ranked against nothing - they set their roles, the feed sent a
+        // request with no roles on it, and the product ignored them. The fallback owns the tombstone check, so every
+        // branch that reaches "no row" gets it.
+        return fallbackToPrefsCache(supabase, userId, "no-row");
+      }
 
       // Unmigrated schema (or any failed read of the wide select): fall back to the base row and then each
       // slice on its own, which is exactly the old path.
@@ -245,17 +345,13 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
         Object.assign(prefs, await readAdvancedColumns(supabase, userId));
         Object.assign(prefs, await readIndustryColumns(supabase, userId));
         Object.assign(prefs, await readPreferenceExclusionColumns(supabase, userId));
-        if (typeof window !== "undefined") {
-          localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
-        }
+        writePrefsCache(prefs, userId);
         return prefs;
       }
 
-      // No row yet or a failed read: do not let the shared local cache restore another identity.
-      if (!error && !data) {
-        return emptyUserPreferences();
-      }
-      if (error) return emptyUserPreferences();
+      // No row yet or a failed read: never the shared, unscoped cache, and never a cleared profile's copy back.
+      if (!error && !data) return fallbackToPrefsCache(supabase, userId, "no-row");
+      if (error) return fallbackToPrefsCache(supabase, userId, "read-failed");
     } catch (_) {
       // Authenticated reads never use the shared, unscoped cache as an error fallback.
       return emptyUserPreferences();

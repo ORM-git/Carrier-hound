@@ -35,7 +35,10 @@ const GROUPS: string[][] = [
   ["data analyst", "business analyst", "analytics analyst", "bi analyst", "reporting analyst"],
   ["qa engineer", "software tester", "test engineer", "sdet", "quality assurance engineer"],
   ["security engineer", "cybersecurity engineer", "information security analyst", "security analyst"],
-  ["product manager", "product owner", "program manager", "technical product manager"],
+  ["product manager", "product owner", "technical product manager"],
+  // 13 Dec: program and project management became its own category (ffbf210) and these titles were left in the product
+  // group, so a program manager was expanded into product roles by name.
+  ["program manager", "project manager", "technical program manager", "tpm", "scrum master", "delivery manager", "pmo"],
   ["ux designer", "ui designer", "product designer", "user experience designer", "interaction designer"],
   ["graphic designer", "visual designer", "brand designer", "creative designer"],
   ["technical writer", "documentation specialist", "content writer"],
