@@ -229,7 +229,7 @@ async function main() {
   const pending: Array<{ row: OracleRow; description: string }> = [];
   const perBoard: Array<{ board: string; empty: number; fetched: number; written: number; blank: number }> = [];
 
-  for (const { source, host, site } of boards) {
+  for (const { source, host } of boards) {
     if (blocked || requests >= MAX_REQUESTS || (Date.now() - startedAt) / 60000 >= MAX_MINUTES) break;
     const sourceId = `oracle:${String(source.target).trim().toLowerCase()}`;
     let rows: OracleRow[];
