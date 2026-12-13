@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Search, Menu, X, LogOut, Settings, User as UserIcon, ChevronDown } from "lucide-react";
 import BrandIcon from "@/components/BrandIcon";
-import { NAV_ITEMS, NO_PREFETCH_HREFS, prefetchFor } from "./AppIconRail";
+import { NAV_ITEMS, prefetchFor } from "./AppIconRail";
 import { signOutUser } from "@/lib/auth/session";
 import type { User } from "@supabase/supabase-js";
 
