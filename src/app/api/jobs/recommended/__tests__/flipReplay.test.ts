@@ -1,6 +1,9 @@
 // Offline replays of the owner flip-verification checklists in docs/proposed/owner_decision_pack.md.
 // Each test is named after a checklist step ("995.2", "1000.3", "1001.1") and asserts that step's documented
 // expected result. Mocked Supabase + in-memory Redis only; no network, credential, flag change or real database.
+// NOTE: this import block is specific to THIS file - it reads the owner decision pack from disk and the ranked
+// snapshot lifecycle, and most route tests need neither. Three new route tests copied the whole block tonight and
+// inherited five imports they never called, which the lint ratchet then failed. Copy only what you call.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
