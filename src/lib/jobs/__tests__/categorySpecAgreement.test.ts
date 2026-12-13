@@ -156,9 +156,19 @@ describe("every chip the picker can offer resolves to a usable predicate", () =>
     // category is the default, because the fallback is what padded a healthcare page with design rows. The term
     // lists stay in the tree and stay tested - they are the one-line revert if a chip ever needs the bridge again -
     // so this pins both directions: off means no terms, and on still means the list it had.
-    for (const chip of ["ai", "data", "operations", "customer-support", "legal", "healthcare", "cyber-security", "mobile-dev", "hr", "product", "design", "sales", "finance", "marketing", "logistics", "construction-trades"]) {
+    for (const chip of ["ai", "data", "operations", "customer-support", "legal", "healthcare", "hr", "product", "design", "sales", "finance", "marketing", "logistics", "construction-trades"]) {
       expect(categoryFilterSpec(chip)!.terms.length, chip).toBe(0);
       expect(categoryFilterSpec(chip, true)!.terms.length, chip).toBeGreaterThan(0);
+    }
+  });
+
+  it("the two slugs with no stored rows carry terms even with the flag off, and only those two", () => {
+    // 13 Dec: cyber-security and mobile-dev are canonical slugs ingestion never writes, so the exact-value filter
+    // answered with nothing and the never-empty widening filled the page with other categories' jobs. They are
+    // bridged on purpose (categoryBridgedSlugs.test.ts pins what may and may not match); every other chip keeps the
+    // 12 Dec answer above, which is what stops this becoming the general fallback again.
+    for (const chip of ["cyber-security", "mobile-dev"]) {
+      expect(categoryFilterSpec(chip)!.terms.length, chip).toBeGreaterThan(0);
     }
   });
 
