@@ -144254,5 +144254,40 @@
     "type": "htmllist",
     "target": "speedioo.com/careers",
     "enabled": true
+  },
+  {
+    "id": "htmllist-atulsia-com",
+    "name": "Atulsia",
+    "type": "htmllist",
+    "target": "atulsia.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-contravault-com",
+    "name": "ContraVault AI",
+    "type": "htmllist",
+    "target": "contravault.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-toppersnotes-com",
+    "name": "ToppersNotes",
+    "type": "htmllist",
+    "target": "toppersnotes.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-hoopr-ai",
+    "name": "Hoopr",
+    "type": "htmllist",
+    "target": "hoopr.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-seezo-io",
+    "name": "Seezo",
+    "type": "htmllist",
+    "target": "seezo.io/jobs",
+    "enabled": true
   }
 ]
