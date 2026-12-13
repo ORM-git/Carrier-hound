@@ -35,6 +35,18 @@ const like = (value: unknown, pattern: string) => {
   return re.test(v);
 };
 
+/**
+ * PostgREST `imatch`/`match` (`~*`/`~`): a POSIX regex, evaluated here as a JS one. The prefilter emits its terms as
+ * one double-quoted alternation (`title.imatch."(software|developer|...)"`), so the surrounding quotes come off
+ * before compiling, and Postgres word boundaries (`\y`) become JS ones. Without this the fake throws on the clause
+ * the route now sends, the service answers no rows, and the equivalence assertions fail for a reason that has
+ * nothing to do with the predicate - which is exactly the kind of test gap that lets a filter stop filtering.
+ */
+const imatch = (value: unknown, pattern: string, caseInsensitive: boolean) => {
+  const raw = pattern.length > 1 && pattern.startsWith('"') && pattern.endsWith('"') ? pattern.slice(1, -1) : pattern;
+  return new RegExp(raw.replace(/\\y/g, "\\b"), caseInsensitive ? "i" : "").test(String(value ?? ""));
+};
+
 /** One PostgREST predicate: `col.op.value`, `and(...)`, `or(...)`. */
 function matches(row: Row, clause: string): boolean {
   const c = clause.trim();
@@ -49,7 +61,7 @@ function matches(row: Row, clause: string): boolean {
     const value = String(row[inList[1]] ?? "");
     return inList[2].split(",").map((s) => s.trim()).includes(value);
   }
-  const m = /^([a-z0-9_]+)\.(eq|neq|ilike|not\.ilike|is)\.(.*)$/i.exec(c);
+  const m = /^([a-z0-9_]+)\.(eq|neq|ilike|not\.ilike|imatch|match|not\.imatch|not\.match|is)\.(.*)$/i.exec(c);
   if (!m) throw new Error(`fake PostgREST cannot evaluate clause: ${c}`);
   const [, col, op, raw] = m;
   const value = row[col];
@@ -58,6 +70,10 @@ function matches(row: Row, clause: string): boolean {
   if (op === "is") return raw === "null" ? value === null || value === undefined : String(value) === raw;
   if (op === "ilike") return like(value, raw);
   if (op.toLowerCase() === "not.ilike") return !like(value, raw);
+  if (op.toLowerCase() === "imatch") return imatch(value, raw, true);
+  if (op.toLowerCase() === "match") return imatch(value, raw, false);
+  if (op.toLowerCase() === "not.imatch") return !imatch(value, raw, true);
+  if (op.toLowerCase() === "not.match") return !imatch(value, raw, false);
   throw new Error(`fake PostgREST cannot evaluate operator: ${op}`);
 }
 
