@@ -22,7 +22,13 @@ export const CATEGORY_TITLE_FALLBACK_ENABLED = false;
 
 export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   education: ["education", "teacher", "teaching"],
-  logistics: ["logistics", "warehouse", "supply chain"],
+  logistics: [
+    // a different occupation that carries the supply-chain word in its title. Every word here passed the per-word
+    // gate: the rows it removes were read, and at least eleven of twelve were a different occupation.
+    "engineer", "engineering", "developer", "architect", "software", "scientist",
+    "sales", "account executive", "account manager", "business development",
+    "accountant", "accounting", "auditor", "driver",
+  ],
   "construction-trades": ["construction", "electrician", "plumber"],
   hospitality: ["hospitality", "hotel", "restaurant"],
   retail: ["retail", "cashier", "store manager"],
@@ -216,12 +222,17 @@ const CATEGORY_TITLE_EXCLUDE_TERMS: Record<string, string[]> = {
   // jobs, and a top-level NOT on those words refuses them. Refusing a real role to make the chip look purer is the
   // trade this exercise exists to avoid, and a sample of what remains cannot see it - the sample measures what is left,
   // not what was refused.
+  //
+  // "controller" and "cdl" are absent for the same reason, measured the same way: an inventory controller is a
+  // stock-control role and "Dockworker Part-Time No CDL" is a warehouse job that the word "cdl" refused through its
+  // own negation. Nine more words that removed 0 or 1 rows came out too - a list carrying words that never fire is a
+  // list the next person cannot reason about.
   logistics: [
-    // a different occupation that carries the supply-chain word in its title
-    "engineer", "engineering", "developer", "architect", "programmer", "software", "devops", "scientist",
+    // A different occupation that carries the supply-chain word in its title. Every word here passed the per-word
+    // gate - the rows it removes were read, and at least eleven of twelve were a different occupation.
+    "engineer", "engineering", "developer", "architect", "software", "scientist",
     "sales", "account executive", "account manager", "business development",
-    "accountant", "accounting", "auditor", "controller", "bookkeeper",
-    "installer", "mechanic", "welder", "electrician", "driver", "cdl", "laborer", "labourer",
+    "accountant", "accounting", "auditor", "driver",
   ],
 };
 
