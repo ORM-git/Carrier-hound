@@ -99,3 +99,21 @@ describe("cached display scores are invalidated", () => {
     expect(MATCH_SCORE_VERSION).toBeGreaterThanOrEqual(5);
   });
 });
+
+describe("the printed page is ordered by the number it prints", () => {
+  it("a ranker-sorted page never prints a higher score below a lower one", () => {
+    const pool = Array.from({ length: 40 }, (_, i) => row({
+      id: `o${i}`,
+      title: i % 4 === 0 ? "Director of Engineering" : i % 4 === 1 ? "Senior Software Engineer" : i % 4 === 2 ? "Software Engineer" : "Junior Software Engineer",
+      skills: i % 3 === 0 ? ["React", "TypeScript"] : i % 3 === 1 ? ["COBOL"] : ["Node.js"],
+      posted_at: new Date(NOW - 3600e3 * (i + 1)).toISOString(),
+    }));
+    const page = rankJobsByRecommendation(pool as any, MID, NOW);
+    const printed = page.map((r: any) => sharedDisplayScore(r, MID, true, NOW) as number);
+    for (let i = 1; i < printed.length; i++) expect(printed[i]).toBeLessThanOrEqual(printed[i - 1]);
+    // The looseness is display-only, so a row the ranker rejected cannot sit on a page ordered by the ranker at all.
+    const rejected = pool.filter((r) => rankJobsByRecommendation([r] as any, MID, NOW).length === 0);
+    expect(rejected.length).toBeGreaterThan(0);
+    for (const r of rejected) expect(page.some((p: any) => p.id === r.id)).toBe(false);
+  });
+});
