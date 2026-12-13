@@ -42,10 +42,12 @@ const crossTabRefreshLock = async <T>(
     timer = setTimeout(() => resolve("timeout"), acquireTimeoutMs);
   });
   try {
-    const outcome = await Promise.race([
-      request().then((value) => ({ value })),
-      timedOut,
-    ]);
+    const requestPromise = request().then((value) => ({ value }));
+    // When the timeout wins, the lock request keeps running - and it runs fn(), which for a refresh that lost a
+    // rotation race is exactly the call that rejects. Nobody awaits it at that point, so its rejection would surface
+    // as an unhandled promise rejection in the bundle; swallow it here, where the decision to stop waiting was made.
+    requestPromise.catch(() => {});
+    const outcome = await Promise.race([requestPromise, timedOut]);
     return outcome === "timeout" ? fn() : outcome.value;
   } finally {
     if (timer !== undefined) clearTimeout(timer);

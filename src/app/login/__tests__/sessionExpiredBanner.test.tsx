@@ -47,10 +47,18 @@ describe("a session that ended on its own", () => {
     expect(screen.queryByTestId("auth-error-banner")).toBeNull();
   });
 
-  it("an error from the URL wins over the session message", async () => {
+  it("an error from the URL wins over the session message, and the marker is still consumed", async () => {
     noteSignedOut();
     window.history.replaceState(null, "", "/login?error=Could%20not%20complete%20sign-in");
     render(<Login />);
     await waitFor(() => expect(screen.getByTestId("auth-error-banner").textContent).toContain("Could not complete sign-in"));
+    // The marker must not survive this visit: it would otherwise surface later as "your session ended" for a sign-out
+    // that may have been the reader's own, days earlier.
+    expect(window.sessionStorage.getItem("careermonke_session_lost")).toBeNull();
+    cleanup();
+    window.history.replaceState(null, "", "/login");
+    render(<Login />);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByTestId("auth-error-banner")).toBeNull();
   });
 });
