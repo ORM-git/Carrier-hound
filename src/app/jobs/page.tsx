@@ -2269,14 +2269,20 @@ function JobsPageInner() {
     const selectionToken = jobSelectionGateRef.current!.begin();
     setIsRetryingUnlock(true);
     try {
-      const fullJob = await getLiveJobById(jobId, isPro);
-      if (fullJob && jobSelectionGateRef.current!.isCurrent(selectionToken)) {
-        setSelectedJob((current) => keepSameJobLogoIdentity(fullJob, current));
-        if (!fullJob.proUnlockError) {
+      // The discriminated read, not the null-collapsing one: a withheld answer is a failed retry the reader has to
+      // hear about. The collapsing form returned null for it and the handler ended the spinner in silence.
+      const result = await readLiveJobById(jobId, isPro);
+      if (!jobSelectionGateRef.current!.isCurrent(selectionToken)) return;
+      if (result.status === "found") {
+        setSelectedJob((current) => keepSameJobLogoIdentity(result.job, current));
+        if (!result.job.proUnlockError) {
           toast.success("Job details unlocked!");
         } else {
           toast.error("Retry failed. Details remain locked.");
         }
+      } else {
+        // Withheld or absent: nothing unlocked. Same message the handler already used for a failed unlock.
+        toast.error("Retry failed. Details remain locked.");
       }
     } catch {
       toast.error("Retry failed. Please check connection.");
