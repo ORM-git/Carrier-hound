@@ -7,6 +7,7 @@
  * red while the classifier was saying nothing had failed. The exit code is now decided by decideSourceHealthGate,
  * which is unit-tested for exactly that combination: incomplete with judged freshness exits 0 and attempts no alert.
  */
+import { appendFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
@@ -122,6 +123,11 @@ async function main() {
   // could not be delivered is, because then nobody knows - that is the state this workflow was in for a week.
   // The workflow's issue route (#2044) sets SOURCE_HEALTH_ALERT_DELIVERED=1 once it has filed the issue, so delivery
   // counts whichever channel carried it.
+  // The workflow needs to know an alert was raised, because a delivered alert exits 0 and `if: failure()` would then
+  // never fire the step that files the issue.
+  if (decision.alert && process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, "alert=1\n");
+  }
   let delivered = false;
   if (decision.alert) {
     delivered = (await emailAlert(decision.alert.kind, decision.alert.summary)) || process.env.SOURCE_HEALTH_ALERT_DELIVERED === "1";

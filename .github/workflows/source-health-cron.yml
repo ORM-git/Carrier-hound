@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: read
+  # Opening or commenting on the alert issue. Nothing else in this workflow writes anything.
+  issues: write
 
 concurrency:
   group: source-health-monitoring
@@ -31,7 +33,69 @@ jobs:
         run: npm ci
 
       - name: Run Source Health Check
+        id: health
+        # The script's own exit code is the signal; this step must not decide the job on its own, because a delivered
+        # alert exits 0 and an undelivered one exits 1. The gate below reads both facts.
+        continue-on-error: true
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npx tsx scripts/check-source-health.ts
+
+      # An alert nobody reads is not an alert. When the health check fails, this opens one issue - or comments on the
+      # one already open for the same cause - so a broken source is visible without anyone watching the Actions tab.
+      #
+      # Three properties, each load-bearing:
+      #   * `if: steps.health.outputs.alert == '1'`: it runs when the check RAISED an alert, not when the step failed.
+      #     Those were the same thing until 13 Dec; now a delivered alert exits 0, so keying off failure() would
+      #     silently stop filing issues the moment the alert channel started working.
+      #   * one issue, not one per run: it looks for an open issue with this title first and comments instead.
+      #   * `continue-on-error: true`: a broken alert step must not change the health job's own result. If the issue
+      #     cannot be opened, the run still reports what the check found.
+      - name: Open or update the source-health issue
+        if: ${{ steps.health.outputs.alert == '1' && !cancelled() }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_HEALTH_ALERT_DELIVERED: "1"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          TITLE="source-health: a cycle came back unhealthy"
+          BODY=$(printf '%s\n' \
+            "The source-health check failed at $(date -u +%Y-%m-%dT%H:%M:%SZ)." \
+            "" \
+            "Run: ${RUN_URL}" \
+            "" \
+            "Added by the workflow, so the failure is visible without opening the Actions tab.")
+          EXISTING=$(gh issue list --state open --limit 50 --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // empty' 2>/dev/null || true)
+          if [ -n "${EXISTING}" ]; then
+            echo "Commenting on the open issue #${EXISTING}"
+            gh issue comment "${EXISTING}" --body "${BODY}" || echo "::warning::could not comment on issue #${EXISTING}; the health result stands"
+          else
+            echo "Opening the alert issue"
+            gh issue create --title "${TITLE}" --body "${BODY}" || echo "::warning::could not open the alert issue; the health result stands"
+          fi
+
+      # Red means the watchdog is broken; an alert means ingest is unwell. A run that raised an alert and delivered it
+      # is green - the issue is the signal. A run that raised one and could not deliver it stays red, because then
+      # nobody knows, which is the state this workflow was in for a week.
+      - name: The health result decides the colour
+        if: ${{ always() }}
+        env:
+          HEALTH_OUTCOME: ${{ steps.health.outcome }}
+          HEALTH_ALERT: ${{ steps.health.outputs.alert }}
+          ISSUE_OUTCOME: ${{ steps.issue.outcome }}
+        run: |
+          set -uo pipefail
+          echo "health step: ${HEALTH_OUTCOME}; alert raised: ${HEALTH_ALERT:-no}; issue step: ${ISSUE_OUTCOME:-not run}"
+          if [ "${HEALTH_OUTCOME}" = "success" ]; then
+            echo "healthy, or an alert that was delivered - green"
+            exit 0
+          fi
+          if [ "${HEALTH_ALERT}" = "1" ] && [ "${ISSUE_OUTCOME}" = "success" ]; then
+            echo "an alert was raised and delivered by issue - green, the alert is the signal"
+            exit 0
+          fi
+          echo "::error::the health check raised something nobody received, or failed without an alert"
+          exit 1
