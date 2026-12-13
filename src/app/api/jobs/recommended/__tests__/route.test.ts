@@ -575,6 +575,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const body = await res.json();
         expect(body.degraded).toBe("pool-timeout");
         expect(body.jobs.length).toBeGreaterThan(0); // the plain pool, not the error state
+        // A degraded answer is still a page with an ordering, so it can be continued. Measured live on production:
+        // 25 rows, hasNextPage true, no cursor - the client was told there was more and given no way to ask for it.
+        expect(body.jobs.length).toBe(body.pageSize);
+        expect(typeof body.nextCursor).toBe("string");
+        expect(body.nextCursor.length).toBeGreaterThan(0);
         expect(elapsed).toBeLessThan(10000); // well under the client abort
       } finally {
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
