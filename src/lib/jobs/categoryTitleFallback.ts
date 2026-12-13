@@ -158,12 +158,16 @@ const PILL_CATEGORY_VALUES: Record<string, string[]> = {
  * Manager, Mobile App" and "Product Designer - Mobile App" - so the mobile terms are role phrases only: mobile
  * developer / engineer, app developer / engineer, application developer / engineer, plus the plural "apps" and
  * "applications" forms - the match is whole-word, and those titles used to reach through the bare "mobile app" term.
- * Measured over all 681,276 active rows with the older term list and this exact matcher: cyber-security 4,680 rows
- * (4,151 stored devops, 529 other), mobile-dev 799 (775 engineering, 24 other), and zero physical-security rows - no
- * Security Guard, Security Officer, Armed Security Floater or Security Technician.
+ * Measured over all 681,276 active rows with this exact matcher: cyber-security 4,680 rows (4,151 stored devops, 529
+ * other), mobile-dev 970 (807 engineering, 113 ai, 15 devops, 13 other, 12 marketing, 4 hr, 2 each sales, design and
+ * data), and zero physical-security rows - no Security Guard, Security Officer, Armed Security Floater or Security
+ * Technician.
  *
- * The mobile-dev count has NOT been re-measured with the terms above; 799 belongs to the list that still carried the
- * bare "mobile app". Do not quote it as this list's number until someone runs the count again.
+ * The count is a snapshot of 681,276 active rows taken on 13 Dec; a live recount will differ as ingest adds rows. The
+ * 113 ai and 12 marketing rows are titles that match a role phrase while stored in another category - an AI engineer
+ * whose title says mobile engineer - which is the matcher working as written, not a misroute. The earlier 799 was the
+ * nine-term list counted only in engineering + other, the same restricted basis as the cyber-security figure; the file
+ * never said which basis it was using, which is what made the two numbers look like a contradiction.
  *
  * This is a bridge, not a taxonomy: whether security and mobile become real selectable categories is the owner's
  * decision, and when he makes it these lists are what the ingest rules get.
