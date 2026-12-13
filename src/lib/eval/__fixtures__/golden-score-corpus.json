@@ -1,5 +1,5 @@
 {
-  "scoreVersion": 3,
+  "scoreVersion": 4,
   "now": "2026-11-25T00:00:00Z",
   "jobs": [
     {
@@ -513,8 +513,8 @@
     {
       "job": "g05",
       "profile": "data-mid-berlin",
-      "score": 48.02156424831394,
-      "label": "moderate",
+      "score": 63.02156424831394,
+      "label": "good",
       "fitScore": 80,
       "fitLabel": "high"
     },

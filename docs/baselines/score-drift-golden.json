@@ -1,5 +1,5 @@
 {
-  "scoreVersion": 3,
+  "scoreVersion": 4,
   "captured_at": "2026-11-25T00:00:00Z",
   "dists": {
     "fe-senior-remote": {
@@ -17,14 +17,14 @@
     },
     "data-mid-berlin": {
       "n": 12,
-      "mean": 12.34,
+      "mean": 13.59,
       "p10": 0,
       "p50": 0,
-      "p90": 48.02156424831394,
+      "p90": 63.02156424831394,
       "labels": {
         "high": 1,
-        "good": 0,
-        "moderate": 1,
+        "good": 1,
+        "moderate": 0,
         "low": 10
       }
     },

@@ -697,7 +697,9 @@ export function scoreJobRecommendation(
 
   // Category match bonus if role didn't hit max 40
   if (roleScore < 40 && userCategories.length > 0 && category) {
-    if (userCategories.some((c) => c.toLowerCase() === category || category.includes(c.toLowerCase()))) {
+    const _jobField = fieldForCategory(category) ?? (category === "engineering" ? "engineering" : null);
+    const _profileFields = new Set(userCategories.map((c) => fieldForCategory(c)).filter(Boolean) as string[]);
+    if (_jobField ? _profileFields.has(_jobField) : userCategories.some((c) => c.toLowerCase() === category || category.includes(c.toLowerCase()))) {
       roleScore = Math.min(40, roleScore + 15);
       reasons.push(`Category match: ${category}`);
     }
