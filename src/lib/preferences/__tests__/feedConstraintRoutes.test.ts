@@ -559,13 +559,16 @@ describe("/api/jobs/recommended preferred skills: ranking only, Pro only effect,
     expect(freeCard.matchScore).toBe(freeOff);
     expect(freeDetail.matchScore).toBe(freeCard.matchScore);
   });
-  it("gate OFF with the flag ON: no boost anywhere and no preferred-skills read at all", async () => {
+  it("gate OFF with the flag ON: no boost anywhere, and the only read carrying the column is the one the prepool already makes", async () => {
     process.env.CM_PREFERRED_SKILLS_RANKING = "1";
     delete process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS;
     db.preferredReads = 0;
     const o = await order("tok-pro");
     expect(o.indexOf("CX Developer")).toBeGreaterThan(o.indexOf("Editor"));
-    expect(db.preferredReads).toBe(0);
+    // Owner, 14 Dec: the prepool reads the preferences row once and that select carries preferred_skills, so the column
+    // always arrives on a read the request was already making. The gate's guarantee is that it adds no read of its own
+    // and no boost - 1 here, the shared read, not a second dedicated one. The next test pins that the gate ON stays 1.
+    expect(db.preferredReads).toBe(1);
   });
   it("one read per request; a failed read means no boost (same rank and display), never an error", async () => {
     process.env.CM_PREFERRED_SKILLS_RANKING = "1";
