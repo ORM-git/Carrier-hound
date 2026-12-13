@@ -26,11 +26,28 @@ function check(name: string, ok: boolean, detail?: unknown) {
   else { failed++; console.log(`FAIL ${name}${detail === undefined ? '' : ` -> ${JSON.stringify(detail)}`}`); }
 }
 
-function fakeClient(payloads: Record<string, unknown>[]): any {
+// Models the chain production actually sends: update(payload).eq('id').lt('last_seen_at', seenAt).select('id').
+// The `.lt` half is the race guard (13 Dec): a write is conditional on this run's stamp being newer than the stored
+// row. A fake without it let the suite pass while production called a method the fake did not have.
+function fakeClient(payloads: Record<string, unknown>[], conditions: Record<string, unknown>[] = []): any {
   return {
     from: (table: string) =>
       table === 'jobs'
-        ? { update: (p: Record<string, unknown>) => ({ eq: async () => { payloads.push(p); return { error: null }; } }) }
+        ? {
+            update: (p: Record<string, unknown>) => {
+              const cond: Record<string, unknown> = {};
+              const chain: any = {
+                eq: (col: string, val: unknown) => { cond[col] = val; return chain; },
+                lt: (col: string, val: unknown) => { cond[`lt:${col}`] = val; return chain; },
+                select: async () => {
+                  conditions.push(cond);
+                  payloads.push(p);
+                  return { error: null, data: [{ id: cond.id }] };
+                },
+              };
+              return chain;
+            },
+          }
         : { upsert: async () => ({ error: null }) },
   };
 }
@@ -44,7 +61,8 @@ async function unit() {
   const dated = { title: 'Engineer', discovered_at: '2026-11-27T00:00:00.000Z', posted_at: '2026-11-20T09:00:00Z' };
   const undated = { title: 'Engineer', discovered_at: '2026-11-27T00:00:00.000Z', posted_at: null };
   const s = stats();
-  const err = await updateExistingJobs(fakeClient(payloads), [
+  const conditions: Record<string, unknown>[] = [];
+  const err = await updateExistingJobs(fakeClient(payloads, conditions), [
     { id: 'dated', item: dated, original: {} as any },
     { id: 'undated', item: undated, original: {} as any },
   ], s, false, 0);
@@ -58,6 +76,11 @@ async function unit() {
   check('known source date is still written normalized', p1.posted_at === normalizeDate(dated.posted_at), p1.posted_at);
   check('unknown source date is still omitted (does not erase a known posted_at)', !('posted_at' in p2), p2);
   check('caller item is not mutated', dated.discovered_at === '2026-11-27T00:00:00.000Z');
+  // The guard is the point of the change: every update must carry `last_seen_at < this run's stamp`, and the stamp
+  // must be the one in the payload, or the write would be compared against a different moment than it writes.
+  check("every update is conditional on the row being older than this run's stamp",
+    conditions.length === 2 && conditions.every((c, i) => typeof c['lt:last_seen_at'] === 'string' && c['lt:last_seen_at'] === payloads[i].last_seen_at),
+    conditions);
 }
 
 // CLI scenarios: one source with 60 Lever postings, so two write batches (ingest.ts batchSize 50). A per-row lookup
