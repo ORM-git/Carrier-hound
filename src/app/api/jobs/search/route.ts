@@ -14,6 +14,7 @@ import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedC
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { experienceFact } from "@/lib/jobs/jobFacts";
 import { NextResponse } from "next/server";
+import { degradedBody } from "@/lib/jobs/degradedBody";
 import { isTransientUpstreamError } from "@/lib/jobs/transientUpstreamError";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
@@ -280,7 +281,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (singleError) {
         log.error("single query error", { error: singleError.message || singleError });
         return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+          degradedBody(),
           { status: 503 }
         );
       }
@@ -308,7 +309,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         } catch (groupErr: any) {
           log.error("company group secret unavailable; refusing non-Pro response", { error: groupErr?.message || String(groupErr) });
           return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+          degradedBody(),
           { status: 503 }
         );
         }
@@ -437,7 +438,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     if (!companyFilterAllowed(isPro)) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
       return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+        degradedBody(),
         { status: 503 }
       );
     }
@@ -449,14 +450,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       : null;
     if (yearsBandsExpr && !hasServiceKey) {
       return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+        degradedBody(),
         { status: 503 }
       );
     }
     // Job Function v2: multi-select, resolved slugs, whole-word short hints. Flag OFF: the old single-slug branches below.
     if (isRequiredYearsRangeActive(requiredYears) && !hasServiceKey) {
       return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+        degradedBody(),
         { status: 503 }
       );
     }
@@ -495,7 +496,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const industryActive = industryInclude.length > 0 || industryExclude.length > 0;
     if (industryActive && excludedSkillKeys.length > 0) {
       return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+        degradedBody(),
         { status: 503 }
       );
     }
@@ -944,7 +945,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         if (budgetExpired()) {
           log.warn("search window budget expired; serving the degraded body instead of waiting");
           return NextResponse.json(
-            { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+            degradedBody(),
             { status: 503 }
           );
         }
@@ -981,7 +982,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             if (budgetExpired()) {
               log.warn("search window budget expired inside the timeout ladder; serving the degraded body");
               return NextResponse.json(
-                { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+                degradedBody(),
                 { status: 503 }
               );
             }
@@ -996,7 +997,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           if (isFirst) {
             log.error("query error", { error: queryResult.error.message || queryResult.error });
             return NextResponse.json(
-              { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+              degradedBody(),
               { status: 503 }
             );
           }
@@ -1160,7 +1161,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (error) {
         log.error("query error", { error: error.message || error });
         return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+          degradedBody(),
           { status: 503 }
         );
       }
@@ -1457,7 +1458,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       } catch (groupErr: any) {
         log.error("company group secret unavailable; refusing non-Pro response", { error: groupErr?.message || String(groupErr) });
         return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+          degradedBody(),
           { status: 503 }
         );
       }
