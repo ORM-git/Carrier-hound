@@ -34,6 +34,7 @@ import {
   filterValuesLabel,
   salaryFloorLabel,
 } from "@/lib/jobs/filterValueLabels";
+import { SOURCE_TYPE_CHIPS, sourceTypeChipValue } from "@/lib/jobs/sourceTypeChips";
 
 export interface JobFilterValues {
   countryCode?: string; // ISO 2-letter country code (US, GB, CA, DE, IN)
@@ -1071,18 +1072,13 @@ export default function JobFilterBar({
                 </div>
 
                 <div className="space-y-1">
-                  {[
-                    { val: "", label: "All sources" },
-                    { val: "ats", label: "Direct Portals" },
-                    { val: "direct", label: "Employer Career Pages" },
-                    { val: "aggregator", label: "Aggregated Feeds" },
-                  ].map((s) => (
+                  {SOURCE_TYPE_CHIPS.map((s) => (
                     <button
-                      key={s.val || "all"}
+                      key={s.value || "all"}
                       type="button"
-                      onClick={() => setDraftFilters((prev) => ({ ...prev, sourceType: s.val }))}
+                      onClick={() => setDraftFilters((prev) => ({ ...prev, sourceType: s.value }))}
                       className={`w-full text-left px-2.5 py-1.5 rounded-lg transition text-[13px] ${
-                        (!draftFilters.sourceType && !s.val) || draftFilters.sourceType === s.val
+                        (!draftFilters.sourceType && !s.value) || sourceTypeChipValue(draftFilters.sourceType) === s.value
                           ? "bg-[#EFF6FF] text-[#1D4ED8] font-bold"
                           : "text-[#334155] hover:bg-slate-50"
                       }`}

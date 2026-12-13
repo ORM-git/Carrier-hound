@@ -32,7 +32,7 @@ import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields 
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
-import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
+import { parseSourceTypeParam, sourceTypesForBucket } from "@/lib/jobs/sourceTypeParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -707,13 +707,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
     if (sourceTypeParse.kind === "ok" && hasServiceKey) {
       const st = sourceTypeParse.value;
-      if (st === "ats") {
-        query = query.or("source_type.eq.ats,source.ilike.%board%,source.ilike.%greenhouse%,source.ilike.%lever%,source.ilike.%ashby%");
-      } else if (st === "direct") {
-        query = query.or("source_type.eq.direct,source_type.eq.ats");
-      } else {
-        query = query.or("source_type.eq.aggregator,source_type.eq.feed,source_type.eq.api");
-      }
+      // One chip, one list of source types (sourceTypesForBucket). The hand-written OR lists that used to live here
+      // covered three of the twelve values the column uses, so 17,967 rows were unreachable from any chip.
+      query = query.in("source_type", sourceTypesForBucket(st));
     }
 
     // 13. Search query hard filter

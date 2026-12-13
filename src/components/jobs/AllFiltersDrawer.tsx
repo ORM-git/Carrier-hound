@@ -20,6 +20,7 @@ import { COMPANY_CATEGORY_IDS, COMPANY_CATEGORY_LABELS, type CompanyCategoryId }
 import { normalizeSkillList } from "@/lib/jobs/skillKey";
 import type { UserPreferences } from "@/lib/auth/types";
 import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
+import { SOURCE_TYPE_CHIPS, sourceTypeChipValue } from "@/lib/jobs/sourceTypeChips";
 
 type SectionId = "basic" | "interests" | "company" | "hidden";
 const SECTIONS: Array<{ id: SectionId; title: string; sub: string }> = [
@@ -1014,13 +1015,8 @@ export default function AllFiltersDrawer({
               <div className={CARD}>
                 <span className={LABEL}>Job Source</span>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" role="group" aria-label="Job source">
-                  {[
-                    { val: "", label: "All sources" },
-                    { val: "ats", label: "Direct Portals" },
-                    { val: "direct", label: "Employer" },
-                    { val: "aggregator", label: "Aggregator" },
-                  ].map((item) => (
-                    <button key={item.val || "all-sources"} type="button" onClick={() => setDraft((p) => ({ ...p, sourceType: item.val }))} className={PILL((draft.sourceType || "") === item.val)}>
+                  {SOURCE_TYPE_CHIPS.map((item) => (
+                    <button key={item.value || "all-sources"} type="button" onClick={() => setDraft((p) => ({ ...p, sourceType: item.value }))} className={PILL(sourceTypeChipValue(draft.sourceType) === item.value)}>
                       {item.label}
                     </button>
                   ))}

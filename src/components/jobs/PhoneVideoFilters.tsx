@@ -16,6 +16,7 @@ import { useSheetPresence } from "./hooks/useSheetPresence";
 import "./phone-video-filters.css";
 import { focusSearchUnlessTouch } from "@/lib/ui/touchFocus";
 import { useCategoryCatalog } from "./useCategoryCatalog";
+import { SOURCE_TYPE_CHIPS, sourceTypeChipValue } from "@/lib/jobs/sourceTypeChips";
 
 type Group = "basic" | "interests" | "company";
 type Picker = "countryCode" | "location" | "category" | "company";
@@ -597,19 +598,15 @@ export default function PhoneVideoFilters({
                                 </button>
                               </legend>
                               <div className="cm-vf-options">
-                                {[
-                                  ["ats", "Direct portals"],
-                                  ["direct", "Employer"],
-                                  ["aggregator", "Aggregator"],
-                                ].map(([v, label]) => (
-                                  <label key={v}>
+                                {SOURCE_TYPE_CHIPS.filter((chip) => chip.value !== "").map((chip) => (
+                                  <label key={chip.value}>
                                     <input
                                       type="radio"
                                       name="phone-filter-source"
-                                      checked={draft.sourceType === v}
-                                      onChange={() => set("sourceType", v)}
+                                      checked={sourceTypeChipValue(draft.sourceType) === chip.value}
+                                      onChange={() => set("sourceType", chip.value)}
                                     />
-                                    {label}
+                                    {chip.label}
                                   </label>
                                 ))}
                               </div>

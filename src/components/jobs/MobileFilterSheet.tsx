@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { JobFilterValues } from "./JobFilterBar";
 import { useCategoryCatalog } from "./useCategoryCatalog";
+import { SOURCE_TYPE_CHIPS, sourceTypeChipValue } from "@/lib/jobs/sourceTypeChips";
 
 interface MobileFilterSheetProps {
   isOpen: boolean;
@@ -588,18 +589,15 @@ export default function MobileFilterSheet({
                 <div className="space-y-2">
                   <label className="text-xs font-bold text-[#0F172A] block">Source Type</label>
                   <div className="grid grid-cols-2 gap-2">
-                    {[
-                      { val: "", label: "All sources" },
-                      { val: "ats", label: "Direct Portals" },
-                      { val: "direct", label: "Employer" },
-                      { val: "aggregator", label: "Aggregator" },
-                    ].map((item) => (
+                    {SOURCE_TYPE_CHIPS.map((item) => (
                       <button
-                        key={item.val || "all-sources"}
+                        key={item.value || "all-sources"}
                         type="button"
-                        onClick={() => setDraft((p) => ({ ...p, sourceType: item.val }))}
+                        onClick={() => setDraft((p) => ({ ...p, sourceType: item.value }))}
                         className={`p-2.5 rounded-xl border text-xs font-semibold transition text-center cursor-pointer min-h-[44px] ${
-                          (draft.sourceType || "") === item.val
+                          item.value === "aggregators" ? "col-span-2 " : ""
+                        }${
+                          sourceTypeChipValue(draft.sourceType) === item.value
                             ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]"
                             : "bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A]"
                         }`}
