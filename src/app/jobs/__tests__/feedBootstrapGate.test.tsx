@@ -1,15 +1,14 @@
 // @vitest-environment jsdom
 // Cold deploy, 11 Dec: the first visit after a deploy sat on the skeleton for 43s and reached a card at 83s. The
-// page-1 request is gated on the initial context (auth, the resume profile, the saved preferences) so the first
-// call is the personalized one rather than a guest call that gets aborted and repeated. Those reads are separate
-// Supabase round trips with no bound of their own, so one that never settles kept the feed request from being
-// issued at all, with nothing in flight and nothing on screen to bound it. The gate now opens on a deadline once
-// the session is known, and a context that lands later re-keys the feed once.
+// page-1 request is gated on the session so the first call is the personalized one rather than a guest call that
+// gets aborted and repeated. The reads that follow (the resume profile, the saved preferences, the tracker, the
+// billing answer) are separate Supabase round trips with no bound of their own, so one that never settles used to
+// keep the feed request from being issued at all, with nothing in flight and nothing on screen to bound it. The
+// gate opens on the session alone; anything that lands later re-keys the feed once at most.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render } from "@testing-library/react";
 import { fixtureJob, flush, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
-import { FEED_BOOTSTRAP_GATE_MS } from "@/lib/jobs/feedBootstrapGate";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
 vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());

@@ -88,7 +88,7 @@ import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preference
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
-import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
+import { FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
@@ -432,8 +432,8 @@ function JobsPageInner() {
   // salary and location to someone whose plan we could not confirm.
   const proFieldsVisible = isPro || !isProDefinitive;
   const [accessContextReady, setAccessContextReady] = useState(false);
-  // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
-  // (the resume profile, the preferences) is what the request carries, and it is bounded by FEED_BOOTSTRAP_GATE_MS.
+  // The session answer lands first and is enough to know the request is not a guest call: it is what the gate opens
+  // on. The rest of the context (the resume profile, the preferences) decorates the request and lands beside it.
   const [sessionResolved, setSessionResolved] = useState(false);
   const [feedGateOpen, setFeedGateOpen] = useState(false);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
@@ -1165,19 +1165,23 @@ function JobsPageInner() {
     return () => cancelAnimationFrame(id);
   }, [liveJobs]);
 
-  // The feed gate itself: open when the context settles, or on the deadline once the session is known. A read that
-  // never settles must not keep the page-1 request from being issued at all (cold deploy, 11 Dec).
+  // The feed gate itself: open once the session is known. A read that never settles must not keep the page-1 request
+  // from being issued at all (cold deploy, 11 Dec).
   useEffect(() => {
     if (feedGateOpen) return;
     // Owner, 13 Dec: "Feed 3 4 second jaldi lelo". The first request no longer waits for the whole account context:
-    // it is issued once the session AND the entitlement answer are known, and the preferences, resume profile and
-    // tracker reads stay off the critical path. The entitlement answer stays because the request's own shape depends
-    // on it (a paying reader must not be issued a free-shaped page 1); the rest only decorates or ranks. Whatever
-    // saved inputs have landed by then travel with it; anything later is used by the next request, never by a second
-    // request on this load (see the one-request latch below). The trade is first-paint personalisation for speed.
-    if (!sessionResolved || !isProDefinitive) return;
+    // the session alone issues it, and the preferences, resume profile, tracker and billing reads stay off the
+    // critical path. Billing stays off it because the feed effect below already records why (owner P0, 9 Dec): both
+    // job routes resolve entitlement from the session and the bearer token themselves, so a page-1 request fired
+    // before the client's billing answer lands cannot unlock Pro data, and waiting for that answer is what turned a
+    // failed subscription read into no request at all. A billing read that fails returns isDefinitive:false and one
+    // that stalls never resolves, so gating on it would strand the feed on the skeleton for the whole load.
+    // Whatever saved inputs have landed by then travel with it; anything later is used by the next request, never by
+    // a second request on this load (see the one-request latch below). The trade is first-paint personalisation for
+    // speed.
+    if (!sessionResolved) return;
     setFeedGateOpen(true);
-  }, [sessionResolved, isProDefinitive, feedGateOpen]);
+  }, [sessionResolved, feedGateOpen]);
 
   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
   useEffect(() => {
