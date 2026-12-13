@@ -58,7 +58,6 @@ import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import type { RequirementCheck } from "@/lib/matcher/requirementChecklist";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
-import { buildRequirementChecklist } from "@/lib/matcher/requirementChecklist";
 import { companyTypeFit } from "@/lib/matcher/companyTypeFit";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
@@ -1082,8 +1081,8 @@ export default function JobDetailView({
                   <div className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     <SubScoreBar label="Experience Level" value={expSubScore} isUnlocked={isUnlocked} />
                     <SubScoreBar label="Skill" value={skillSubScore} isUnlocked={isUnlocked} />
-                    {/* Third named part (owner, 13 Dec). It reads Company type, not Industry: the data is the
-                        employer's four-bucket type, and labelling it Industry would put a real number under a name
+                    {/* Third named part (owner, 13 Dec). It reads Company type, not the industry wording: the data
+                        is the employer's four-bucket type, and calling it by the other name would put a real number under a name
                         that describes something else. Unknown - not 0 - when the row carries no company category. */}
                     <SubScoreBar
                       label="Company type"
