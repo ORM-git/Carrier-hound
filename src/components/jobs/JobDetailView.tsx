@@ -61,7 +61,6 @@ import {
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
-import { buildRequirementChecklist } from "@/lib/matcher/requirementChecklist";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
 
@@ -115,6 +114,8 @@ interface JobDetailViewProps {
   onLoadCompanyProfile?: () => Promise<void> | void;
   /** Where the viewer's resume stands. Omitted: derived from `candidate` (confirmed / unconfirmed / none). */
   resumeState?: ResumeState;
+  /** One tick/cross/neutral state per requirement, computed where the candidate profile lives. Null: judge nothing. */
+  requirementChecks?: Array<{ text: string; verdict: "match" | "gap" | "unknown"; matched: string[]; missing: string[] }> | null;
 }
 
 export type ResumeState = "loading" | "none" | "unconfirmed" | "confirmed";
@@ -274,6 +275,7 @@ export default function JobDetailView({
   isExpired = false,
   onLoadCompanyProfile,
   resumeState: resumeStateProp,
+  requirementChecks = null,
 }: JobDetailViewProps) {
   const isUnlocked = isPro && !job.proUnlockError;
   // Location and salary show to everyone, but only Pro sees the real value; non-Pro gets a blurred
@@ -438,14 +440,10 @@ export default function JobDetailView({
     return derived;
   }, [job]);
   const requirementsList = sections.requirements;
-  // Requirement tick-cross list (owner, 13 Dec): each requirement ticked when the resume covers the skills it names,
-  // crossed when it does not, so the score has visible reasons. Pro only: a Free response has skills stripped
-  // server-side, so a tick list there would cross every requirement and read as "you match nothing" - worse than
-  // not showing it. A requirement that names no skill the posting declared renders as a neutral bullet, never a
-  // cross, because there is nothing honest to check.
-  const requirementChecks = isUnlocked && candidate?.skills?.length
-    ? buildRequirementChecklist(requirementsList, job.skills ?? [], candidate.skills)
-    : null;
+  // Requirement tick-cross list (owner, 13 Dec). The verdicts are computed where the candidate profile already lives
+  // and arrive as states: this view renders a public posting and must not read the candidate's skills array at all
+  // (scripts/test-jobs-list-detail.ts enforces that, and it is right - the Report Issue path has no business holding
+  // private candidate data). A null or missing list means nothing is judged, which is what Free sees.
   const preferredList = sections.preferred;
   const responsibilitiesList = sections.responsibilities;
   const benefitsList = sections.benefits;

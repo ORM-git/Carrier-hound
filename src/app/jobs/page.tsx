@@ -48,6 +48,8 @@ import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { computeFitDiagnostics, FitDiagnosticsResult, compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
 import { cardMatchScore } from "@/lib/matcher/displayScore";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
+import { buildRequirementChecklist } from "@/lib/matcher/requirementChecklist";
+import { extendedDescriptionSections, structuredDescriptionList } from "@/lib/jobs/descriptionSections";
 // Rows 12/43 (default OFF): a card row replaced by a newer detail revision records the stale revision it superseded. No screen change.
 const SCORE_REVISION_CHECK_ENABLED = process.env.NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED === "true";
 import type { User } from "@supabase/supabase-js";
@@ -2486,6 +2488,19 @@ function JobsPageInner() {
   }, [selectedJob]);
   // Paid-only score: entitlement is applied before any feed/remembered score reaches the detail (see detailJobForEntitlement).
   const detailJob = useMemo(() => detailJobForEntitlement(selectedJob, liveJobs, isPro, scoreSnap), [selectedJob, liveJobs, scoreSnap, isPro]);
+  // Requirement tick-cross states, computed HERE because this is where the candidate profile already lives. The detail
+  // view renders a public posting and never reads candidate.skills (scripts/test-jobs-list-detail.ts enforces it).
+  // Pro only: a Free response has skills stripped server-side, so a tick list there would cross every requirement.
+  const detailRequirementChecks = useMemo(() => {
+    const shown = detailJob ?? selectedJob;
+    if (!shown || !proFieldsVisible || !candidate?.skills?.length) return null;
+    const sections = extendedDescriptionSections(shown.description);
+    const source = shown as typeof shown & Record<string, unknown>;
+    const explicit = structuredDescriptionList(source.requirements);
+    const requirements = explicit.length ? explicit : sections.requirements;
+    if (!requirements?.length) return null;
+    return buildRequirementChecklist(requirements, shown.skills ?? [], candidate.skills);
+  }, [detailJob, selectedJob, proFieldsVisible, candidate?.skills]);
 
   // The listing view (not detail/loading) uses the desktop two-column grid with the right panel.
   const isListView = !detailLoading && !(detailStatus === "not-found" && !selectedJob) && !selectedJob;
@@ -2799,6 +2814,7 @@ function JobsPageInner() {
                 job={detailJob ?? selectedJob}
                 candidate={candidate}
                 resumeState={resumeState}
+                requirementChecks={detailRequirementChecks}
                 user={user}
                 isPro={proFieldsVisible}
                 isSaved={savedJobIds.includes(selectedJob.id)}
