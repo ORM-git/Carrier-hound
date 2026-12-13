@@ -57,9 +57,19 @@ export function useRequiredYearsCapability(): {
       if (typeof fetch === "function") {
         deadlineTimer = undefined;
         const deadline = new Promise<never>((_, rej) => { deadlineTimer = setTimeout(() => rej(new Error("capability deadline")), YEARS_CAPABILITY_FETCH_DEADLINE_MS); });
-        const read = (async () => {
+        // One retry on a failed read. Owner, 13 Dec: a failed capability read must not quietly take the Pro filter
+        // controls away for the session, and one blip used to do exactly that (the answer is dropped and every
+        // control that depends on it is offered as unavailable until the next refresh). Still fails closed - a second
+        // failure is the same "no answer" as before - and the deadline above still bounds the pair, so a hung read
+        // cannot become two hung reads.
+        const once = async (): Promise<any> => {
           const r = await fetch("/api/jobs/capabilities", { cache: "no-store", ...(ctl ? { signal: ctl.signal } : {}) });
           return r.ok ? await r.json() : null;
+        };
+        const read = (async () => {
+          const first = await once().catch(() => null);
+          if (first) return first;
+          return await once();
         })();
         read.catch(() => {});
         const j = await Promise.race([read, deadline]);
