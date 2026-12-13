@@ -37,7 +37,12 @@ let rows: Row[] = [];
 let radarDataAsOf: string | null = null;
 let requestedPaths: string[] = [];
 
-const hoursAgo = (h: number) => new Date(Date.now() - h * 60 * 60 * 1000).toISOString();
+// One frozen instant for the whole file. Every fixture timestamp is derived from it, so a gap between building the
+// rows and setting the payload cannot change the numbers a test asserts on - which is what made this suite's
+// lag-hours assertion drift by a bucket on a slow runner, and what made the freshness status read "ahead" when two
+// `Date.now()` calls landed a millisecond apart.
+const NOW = Date.now();
+const hoursAgo = (h: number) => new Date(NOW - h * 60 * 60 * 1000).toISOString();
 
 /** A cycle that never finished: it declared 2 shards and only one wrote a row, past the 90-minute deadline. */
 const gapCycle = (id: string, h: number): Row[] => [
