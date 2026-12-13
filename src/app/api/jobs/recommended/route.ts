@@ -1151,7 +1151,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
         seniority: hasLevelFilter || hasExperienceFilter,
         place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"), // saved country-level places open at T7
-        category: personal && Boolean(buildRelevancePrefilter(answers) || (categoryParam && categoryParam !== "all")),
+        // A category the reader picked is their own statement of intent, profile or not (owner, 13 Dec: "bas
+        // engineering category nahi, sab category ki baat bol raha hoon"). The `personal` gate was inherited from when
+        // this rung also carried the saved-role relevance filter, and it stranded a guest's category feed at the
+        // strict pool: no rung, so nothing to widen with. The relevance half still needs a profile.
+        category: Boolean((personal && buildRelevancePrefilter(answers)) || (categoryParam && categoryParam !== "all")),
         other_countries: Boolean((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
           || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))),
       }).map((rung) => (rung === "category" ? "role" : rung) as Relaxation);
@@ -1231,7 +1235,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // newest-first from the oldest composed row. Offset math uses the COMPOSED length, which is deterministic per
     // request, so page 2 continues where page 1 stopped instead of re-reading the same rows.
     const composedLength = cappedJobs.length;
-    if (tierContinuationOn && ladderRungs.length > 0 && !dbPaging && !cachedIds && !poolDegraded && to + 1 > composedLength) {
+    // No rung count guard: a feed that ends is the defect this exists to fix. With no rungs the terminal state is the
+    // unfiltered feed itself, and those rows are marked tier 0 - nothing was relaxed, the list simply continues.
+    if (tierContinuationOn && !dbPaging && !cachedIds && !poolDegraded && to + 1 > composedLength) {
       const terminalFilters = {
         ...strictFilters,
         category: "", remoteOnly: false, countryCode: "", location: "", jobType: "", level: "", experience: "",
@@ -1268,7 +1274,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           }
           for (const row of ladderTailRows) {
             rowsByIdForLadder.set(row.id, row);
-            tierProvenance?.set(row.id, { tier: ladderRungs.length + 1, relaxations: ladderRungs });
+            // With rungs, these rows are the terminal relaxed state and say so. With none, they are simply more of the
+            // same unfiltered feed: tier 0, no relaxation claimed.
+            tierProvenance?.set(row.id, ladderRungs.length > 0
+              ? { tier: ladderRungs.length + 1, relaxations: ladderRungs }
+              : { tier: 0, relaxations: [] as Relaxation[] });
           }
           cappedJobs = [...cappedJobs, ...ladderTailRows];
         } else {
