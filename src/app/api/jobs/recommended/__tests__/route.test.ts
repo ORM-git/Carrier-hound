@@ -3248,3 +3248,137 @@ describe("every served row says what its score is", () => {
     }
   });
 });
+
+// The pool edge cache. The pool is a shared object (the same 1,000 rows for every reader whose filters,
+// saved countries and answers match), and it is where the route's time actually goes: measured live on
+// 0b3a67ed, one pool read is 468 KB and 1.6s of a 1.6s request, while Postgres executes the same
+// statement in 4.9ms. Caching the POOL and not the response keeps every per-user step per-user.
+// ---------------------------------------------------------------------------------------------------
+describe("7. The pool edge cache never changes a row and never stores a degraded answer", () => {
+  const TOKEN = "tok-poolcache-pro";
+  const USER_ID = "u_poolcache_pro";
+  let store: Map<string, Response>;
+  let puts: string[];
+
+  beforeEach(() => {
+    store = new Map();
+    puts = [];
+    (globalThis as any).caches = {
+      default: {
+        match: async (req: Request) => {
+          const hit = store.get(req.url);
+          return hit ? hit.clone() : undefined;
+        },
+        put: async (req: Request, res: Response) => {
+          puts.push(req.url);
+          store.set(req.url, res.clone());
+        },
+      },
+    };
+    state.users[TOKEN] = { id: USER_ID, email: "poolcache@example.com", user_metadata: {} };
+    state.tables.user_preferences = [
+      ...state.tables.user_preferences,
+      {
+        user_id: USER_ID,
+        roles: ["Frontend Developer"],
+        experience_level: "senior",
+        remote_preference: "remote",
+        locations: ["Worldwide / Remote", "United States"],
+        employment_types: ["full-time"],
+        categories: [],
+        onboarding_completed: true,
+      },
+    ];
+    state.queries = [];
+  });
+
+  afterEach(() => {
+    delete (globalThis as any).caches;
+  });
+
+  it("a hit serves the same rows in the same order as a miss, without running the pool query", async () => {
+    const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    const firstBody = await first.json();
+    expect(first.status).toBe(200);
+    expect(puts.length).toBe(1);
+    expect(first.headers.get("Server-Timing")).toContain("poolcache");
+
+    const readsOnMiss = state.queries.length;
+    const second = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    const secondBody = await second.json();
+    expect(second.status).toBe(200);
+    expect(second.headers.get("Server-Timing")).toContain('desc="hit"');
+    expect(secondBody.jobs.map((j: any) => j.id)).toEqual(firstBody.jobs.map((j: any) => j.id));
+    expect(state.queries.length).toBe(readsOnMiss);
+  }, 30000);
+
+  // Why this test can pass with the guard removed, stated rather than hidden: the write sits BEFORE the fallback
+  // chain, so at that point poolOutcome can only be the strict pool's own outcome. A degraded answer is produced by a
+  // fallback that runs later, which means "a degraded read is never written" is true by construction, and this test
+  // is a regression guard against someone moving the write below the fallbacks - not a proof that a guard clause
+  // fires. The two tests below are the ones a removed guard clause actually fails.
+  it("an empty pool is never cached: a filter that matches nothing writes no entry", async () => {
+    // The guard clause this one fails when removed is `data.length > 0`. An empty pool is not a healthy pool: caching
+    // it would answer every reader with the same filters an empty page for the whole TTL, even after rows arrive.
+    const jobs = state.tables.jobs;
+    state.tables.jobs = [];
+    state.tables.jobs_public = [];
+    try {
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+      await res.json();
+      expect(puts.length).toBe(0);
+    } finally {
+      state.tables.jobs = jobs;
+      state.tables.jobs_public = jobs;
+    }
+  }, 30000);
+
+  it("a pool read that errors is never cached", async () => {
+    // Honest note: this one does NOT fail when `!error` is removed, because a failed read leaves `data` null and the
+    // array check already refuses it. It is here as a regression guard on the behaviour (a failed read must never be
+    // frozen for every reader with the same key), not as proof that a particular clause fires. The clauses a removal
+    // does prove are the empty-pool length check below and the hit path above.
+    state.failWhen = (table: string) => table === "jobs" || table === "jobs_public";
+    try {
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+      await res.json();
+      expect(puts.length).toBe(0);
+    } finally {
+      state.failWhen = null;
+    }
+  }, 30000);
+
+  it("a request that ends degraded writes nothing (guards the write staying above the fallbacks)", async () => {
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
+    let jobsQueries = 0;
+    const hang = (b: any): any =>
+      new Proxy(b, {
+        get(t, p) {
+          if (p === "then") return () => new Promise(() => {});
+          const v = (t as any)[p];
+          if (typeof v !== "function") return v;
+          return (...args: any[]) => {
+            const r = v.apply(t, args);
+            return r && typeof r.then === "function" ? hang(r) : r;
+          };
+        },
+      });
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => {
+        const builder = db.from(table);
+        if ((table === "jobs" || table === "jobs_public") && jobsQueries++ < 3) return hang(builder);
+        return builder;
+      },
+    };
+    try {
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+      await res.json();
+      expect(puts.length).toBe(0);
+    } finally {
+      delete (globalThis as any).__mockSupabaseClient;
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    }
+  }, 30000);});

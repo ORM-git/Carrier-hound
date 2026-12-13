@@ -20,6 +20,7 @@ import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnr
 import { NextResponse } from "next/server";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
+import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { applyEligibilityFilter } from "@/lib/jobs/eligibility";
 import { eligibilityIndexedFilter, eligibilityOrFilter } from "@/lib/jobs/eligibilityPredicate";
 import {
@@ -1089,9 +1090,54 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], RECOMMENDED_POOL_SIZE), error: null };
       });
     };
-    let poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), dbPaging ? undefined : STRICT_SLOW_MS);
+    // The pool is a SHARED object: the same 1,000 rows for every reader whose filters, saved country set and answers
+    // match, with everything personal (eligibility, scoring, capping, masking) applied after it. Measured live 13 Dec:
+    // one pool read is 468 KB and 1.6s of the route's time, while Postgres executes the same statement in 4.9ms - so
+    // the cost is transferring and serialising rows the next request asks for again. Caching the POOL rather than the
+    // response keeps every per-user step per-user: nothing personal is stored, and no reader can be served another
+    // reader's rows because the pool is pre-personalisation by construction.
+    // Bypassed when anything personal shapes the query itself (industry RPC, preference exclusions, excluded skills
+    // change the select), and on the DB-paged and shared-ranking-cache paths, which carry their own semantics.
+    const poolCacheEligible = !dbPaging && !cachedIds && !industryActive && !preferenceExclusionsActive(prefExclusions) && excludedSkillKeys.length === 0;
+    const poolCacheName = (() => {
+      if (!poolCacheEligible) return null;
+      const paramsSignature = Array.from(searchParams.entries())
+        .filter(([k]) => k !== "page" && k !== "pageSize" && k !== "cb")
+        .sort(([ka, va], [kb, vb]) => (ka + "\u0000" + va < kb + "\u0000" + vb ? -1 : 1))
+        .map(([k, v]) => `${k}=${v}`)
+        .join("&");
+      // Everything that shapes the pool query: the table, the pool size, the filters, the answers (the level filter's
+      // exception terms come from the saved roles), and the flags whose state changes the SQL. A reader with different
+      // filters, a different saved country set or a different profile therefore never reads another's entry.
+      // The eligibility rule adds a predicate to the pool query, and whether it runs is the reader's saved preference
+      // (or an explicit ?eligibility=on|off, which is already in the params signature) - not part of `answers`. Two
+      // readers with identical answers and different saved preferences therefore build DIFFERENT pool SQL, so the
+      // flag belongs in the key. Without it one reader's narrowed pool would be served to the other.
+      return `feedpool:v1:${targetTable}:${RECOMMENDED_POOL_SIZE}:${paramsSignature}:${fnv1aHex(JSON.stringify(answers))}`
+        + `:${getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) ?? ""}:${tierContinuationOn ? 1 : 0}:${isEligibilityActive ? 1 : 0}`;
+    })();
+    let poolCacheState: "hit" | "miss" | "off" = "off";
+    let poolOutcome: { kind: "ok"; result: any } | { kind: "timeout" };
+    const poolCacheStart = Date.now();
+    const cachedPoolRows = poolCacheName ? await readEdgePayload<any[]>(edgeCacheKey(req.url, poolCacheName)) : null;
+    if (cachedPoolRows && Array.isArray(cachedPoolRows) && cachedPoolRows.length > 0) {
+      poolCacheState = "hit";
+      poolOutcome = { kind: "ok", result: { data: cachedPoolRows, error: null } };
+    } else {
+      if (poolCacheName) poolCacheState = "miss";
+      poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), dbPaging ? undefined : STRICT_SLOW_MS);
+    }
+    // One phase entry, so a cache hit is visible in the route's own timings rather than inferred from a faster number.
+    if (poolCacheState !== "off") serverTiming.push(`poolcache;dur=${Date.now() - poolCacheStart};desc="${poolCacheState}"`);
     // Where the pool phase actually went, alongside the per-arm entries readStrictPool pushes.
     serverTiming.push(`pool;dur=${Date.now() - strictStart}`);
+    // Store only a healthy pool. A degraded answer must never be frozen: the removed guest cache learned that the hard
+    // way (a slow request that served one cheap row was cached for the whole TTL and served back seconds later). Every
+    // fallback path below is excluded by these conditions, and a request that took one writes nothing.
+    if (poolCacheName && poolCacheState === "miss" && poolOutcome.kind === "ok" && !poolOutcome.result?.error
+      && Array.isArray(poolOutcome.result?.data) && poolOutcome.result.data.length > 0) {
+      await writeEdgePayload(edgeCacheKey(req.url, poolCacheName), poolOutcome.result.data, 45);
+    }
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
       // Strict pool over budget: fall back to the plain pool (no prefilter, no saved-country superset -
       // the guest-shaped query) with whatever time is left, so the feed still renders (QA, owner P0).
