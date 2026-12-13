@@ -99,16 +99,21 @@ async function main() {
 
     // Offloaded text lives in job_descriptions keyed by job_id; jobs.description is the inline fallback.
     const ids = rows.map((r: any) => r.id);
-    const { data: descs, error: descErr } = await supabase
-      .from("job_descriptions")
-      .select("job_id, description_text")
-      .in("job_id", ids);
-    if (descErr && descErr.code !== "42P01") {
-      console.error("Description read failed:", descErr.message);
-      process.exit(1);
-    }
+    // Chunked at 100: a 500-id `.in()` builds a query string PostgREST will not accept - it fails at the socket
+    // ("fetch failed"), not with an HTTP error, so the whole run dies before writing anything. 100 is well under
+    // any URL limit and costs five round trips per batch instead of one.
     const descByJob = new Map<string, string>();
-    for (const d of descs || []) if (d?.description_text) descByJob.set(String(d.job_id), String(d.description_text));
+    for (let i = 0; i < ids.length; i += 100) {
+      const { data: descs, error: descErr } = await supabase
+        .from("job_descriptions")
+        .select("job_id, description_text")
+        .in("job_id", ids.slice(i, i + 100));
+      if (descErr && descErr.code !== "42P01") {
+        console.error("Description read failed:", descErr.message);
+        process.exit(1);
+      }
+      for (const d of descs || []) if (d?.description_text) descByJob.set(String(d.job_id), String(d.description_text));
+    }
 
     for (const row of rows) {
       lastProcessedId = String(row.id);

@@ -132,7 +132,7 @@ const ELIGIBILITY_RE =
 
 /** Recruiter and agency boilerplate: it describes the hiring process or the agency's payroll, not the job. */
 const BOILERPLATE_RE =
-  /\b(?:is (?:currently )?recruiting|our recruiting team|recruiting team will|recruiting@|reports to:?\s*recruiting|twice weekly payroll|faster pay|application process|submit your application|keep (?:it|your resume) on file)\b/i;
+  /\b(?:(?:is|are)(?:\s+currently)?\s+recruiting|our recruiting team|recruiting team will|recruiting@|reports to:?\s*recruiting|twice weekly payroll|faster pay|application process|submit your application|keep (?:it|your resume) on file)\b/i;
 
 /**
  * Company praise and customer lists: the names in "industry leaders like Unilever, Uber, Anthropic, Snowflake and
