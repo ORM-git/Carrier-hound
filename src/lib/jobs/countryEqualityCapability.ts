@@ -10,6 +10,8 @@
  * null means "the server did not tell us" (offline, non-2xx, old build). Callers pass undefined in that
  * case, which keeps the previous local read rather than inventing a value.
  */
+import { fetchJsonShared } from "./sharedJsonFetch";
+
 let cached: Promise<boolean | null> | null = null;
 
 export function countryEqualityFromCapabilities(): Promise<boolean | null> {
@@ -17,9 +19,7 @@ export function countryEqualityFromCapabilities(): Promise<boolean | null> {
   cached = (async (): Promise<boolean | null> => {
     try {
       if (typeof fetch !== "function") return null;
-      const res = await fetch("/api/jobs/capabilities", { cache: "no-store" });
-      if (!res.ok) return null;
-      const json = await res.json();
+      const json = await fetchJsonShared<any>("/api/jobs/capabilities", { cache: "no-store" });
       return typeof json?.countryEqualityOnly === "boolean" ? json.countryEqualityOnly : null;
     } catch {
       return null;

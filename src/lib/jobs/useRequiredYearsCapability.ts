@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { fetchJsonShared } from "@/lib/jobs/sharedJsonFetch";
 import { savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 
 /** A true answer is trusted for at most this long; focus and visibility changes refresh sooner. */
@@ -63,8 +64,10 @@ export function useRequiredYearsCapability(): {
         // failure is the same "no answer" as before - and the deadline above still bounds the pair, so a hung read
         // cannot become two hung reads.
         const once = async (): Promise<any> => {
-          const r = await fetch("/api/jobs/capabilities", { cache: "no-store", ...(ctl ? { signal: ctl.signal } : {}) });
-          return r.ok ? await r.json() : null;
+          // Shared in flight with countryEqualityFromCapabilities, which reads the same endpoint on the same load.
+          // The deadline above still bounds this call; the shared request is not aborted with it, because the other
+          // reader has no deadline of its own and would lose an answer it is entitled to.
+          return await fetchJsonShared<any>("/api/jobs/capabilities", { cache: "no-store" });
         };
         const read = (async () => {
           const first = await once().catch(() => null);
