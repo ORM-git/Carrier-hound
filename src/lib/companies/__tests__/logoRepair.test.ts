@@ -106,15 +106,35 @@ describe("repairCompanyLogo", () => {
     expect(d.upload).not.toHaveBeenCalled();
   });
 
-  it("when every source fails: keeps logo null, clears an external URL, records the reason and a backoff", async () => {
+  it("when every source fails on a company that has a domain: says the domain produced nothing", async () => {
     const d = deps({ resolve: vi.fn(async () => null) });
     d.rows.get(ID)!.logo_url = "https://unavatar.io/acme.com";
     const out = await repairCompanyLogo(company({ logo_url: "https://unavatar.io/acme.com" }), d);
     expect(out.status).toBe("missing");
-    expect(out.reason).toMatch(/^no-source/);
+    expect(out.reason).toMatch(/^domain-no-image: acme\.com /);
     expect(out.nextAttemptAt).toBe("2026-11-22T11:00:00.000Z");
     expect(d.rows.get(ID)!.logo_url).toBeNull();
     expect(d.upload).not.toHaveBeenCalled();
+  });
+
+  /**
+   * "We cannot find this company's website" and "we found the website and it has nothing usable" are different
+   * problems. They were one reason code until 13 Dec 2026, when a dry run reported 146 of 200 rejections as
+   * `no-source` - a single number that could not say which of the two the tail was, and therefore could not say
+   * where the next month of work goes.
+   */
+  it("when there is no domain at all: says no domain could be derived, not that an image was missing", async () => {
+    const d = deps({
+      resolve: vi.fn(async () => null),
+      jobsFor: vi.fn(async () => [{ apply_url: "https://www.comeet.com/jobs/acme/37.001/role/0A.478" }]),
+    });
+    const out = await repairCompanyLogo(
+      company({ domain: null, careers_url: null, logo_url: "https://unavatar.io/acme.com" }),
+      d
+    );
+    expect(out.status).toBe("missing");
+    expect(out.reason).toMatch(/^no-domain: /);
+    expect(out.reason).not.toMatch(/domain-no-image/);
   });
 
   it("rejects known default branding and images shared with other companies", async () => {
