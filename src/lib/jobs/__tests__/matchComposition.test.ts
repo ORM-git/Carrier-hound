@@ -29,13 +29,39 @@ describe("the composition", () => {
     expect(r.coverage).toBe(0.4);
   });
 
-  it("a single part cannot reach the top band on its own, and the number is marked AND capped", () => {
+  it("a single part cannot reach the top band on its own, and the number is marked", () => {
     const r = composeMatchScore({ ...none, seniority: 1 });
     expect(r.score).toBe(20);
     expect(r.limitedInformation).toBe(true);   // coverage 0.2 < 0.4: the mark
-    expect(r.cappedBelowTopBand).toBe(true);   // coverage 0.2 < 0.5: the cap
-    expect(r.score!).toBeLessThan(80);
+    expect(r.score!).toBeLessThan(80);         // the ceiling is the present parts' 20 points, not a cap
     expect(r.boostApplied).toBe(false);        // a boost here would be a strong claim on one dimension
+  });
+
+  it("the top band is arithmetically out of reach below 50% coverage, with no cap doing the work", () => {
+    // The widest thin basis: every part present except skills (35), each at its maximum.
+    const r = composeMatchScore({ ...none, experience: 1, seniority: 1, industry: 1, years: 1 });
+    expect(r.coverage).toBe(0.65);             // 65 points of basis, so this one may reach the top band
+    // Under 50% of basis the subtotal cannot exceed 49 whatever the values are.
+    for (const thin of [
+      { ...none, experience: 1, seniority: 1 },
+      { ...none, seniority: 1, industry: 1 },
+      { ...none, years: 1, industry: 1 },
+    ]) {
+      const t = composeMatchScore(thin);
+      expect(t.coverage).toBeLessThan(0.5);
+      expect(t.score!).toBeLessThanOrEqual(49);
+      expect(t.score!).toBeLessThan(80);
+    }
+  });
+
+  it("full coverage with a low subtotal is a weak match, not a thin measurement: no mark", () => {
+    // Every part present (coverage 1.0) and every part weak: 5 + 4 + 4 + 3 + 2 = 18.
+    const r = composeMatchScore({ skills: 0.15, experience: 0.2, seniority: 0.2, industry: 0.2, years: 0.2 });
+    expect(r.coverage).toBe(1);
+    expect(r.subtotal).toBe(18.25); // 35*0.15 + 20*0.2 + 20*0.2 + 15*0.2 + 10*0.2
+    expect(r.limitedInformation).toBe(false);
+    expect(r.boostApplied).toBe(true);          // subtotal < 80 and the basis is full
+    expect(r.score).toBe(33); // 18.25 + 15, rounded
   });
 
   it("the +15 fires only at 50% coverage or better, and a 67 becomes 82", () => {
@@ -58,10 +84,9 @@ describe("the composition", () => {
     expect(composeMatchScore(all(1)).score).toBe(100);
   });
 
-  it("at exactly 40% coverage the number prints without the limited mark, and is still capped below the top band", () => {
+  it("at exactly 40% coverage the number prints without the limited mark", () => {
     const r = composeMatchScore({ ...none, seniority: 1, experience: 1 });
     expect(r.limitedInformation).toBe(false);
-    expect(r.cappedBelowTopBand).toBe(true);
     expect(r.score).toBe(40);
   });
 });

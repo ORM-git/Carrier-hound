@@ -9,9 +9,11 @@
  *    know". Absent parts contribute nothing and are named in `absent` so a surface can say so.
  * 2. No part may reach the top band on its own, so the score is NOT rescaled over the parts that happen to be
  *    present: a row whose only present part is seniority scores 20, not 100.
- * 3. The boost fires only on a basis wide enough to mean something, and a thin number is marked as thin AND capped
- *    below the top band. The mark and the cap are two mechanisms: a capped number with no mark is the same lie at a
- *    lower value.
+ * 3. The boost fires only on a basis wide enough to mean something, and a thin number is marked as thin. There is no
+ *    cap on top of that, because none is needed: coverage below 50% means the present parts total less than 50
+ *    points, so the subtotal cannot exceed 49 and the top band (80) is arithmetically out of reach. A cap there
+ *    would be a mechanism that never binds, which is worse than no mechanism - it reads as protection while doing
+ *    nothing.
  *
  * Today three of the five parts have no data on at least one side (skills on 30 of the newest 1,000 rows, industry
  * nowhere, years nothing on the reader's side), so the wiring supplies null for them and this file keeps the shape
@@ -46,8 +48,6 @@ export interface CompositionResult {
   boostApplied: boolean;
   /** Below the number-prints threshold: the number is shown with a "limited information" mark. */
   limitedInformation: boolean;
-  /** Below the boost threshold: the number is capped under the top band so it can never read as a strong match. */
-  cappedBelowTopBand: boolean;
   present: CompositionPart[];
   absent: CompositionPart[];
 }
@@ -85,24 +85,23 @@ export function composeMatchScore(input: CompositionInput): CompositionResult {
   if (present.length === 0) {
     return {
       score: null, subtotal: 0, coverage: 0, boostApplied: false,
-      limitedInformation: true, cappedBelowTopBand: true, present, absent,
+      limitedInformation: true, present, absent,
     };
   }
 
   const roundedSubtotal = Math.round(subtotal * 100) / 100;
   const boostApplied = coverage >= BOOST_MIN_COVERAGE && roundedSubtotal < TOP_BAND_SCORE;
-  let score = Math.min(100, roundedSubtotal + (boostApplied ? BELOW_EIGHTY_BOOST : 0));
-  const cappedBelowTopBand = coverage < BOOST_MIN_COVERAGE;
-  // A thin number never reads as a strong match: the cap is separate from the mark, and both apply.
-  if (cappedBelowTopBand) score = Math.min(score, TOP_BAND_SCORE - 1);
+  const score = Math.min(100, roundedSubtotal + (boostApplied ? BELOW_EIGHTY_BOOST : 0));
+  // No cap: below 50% coverage the present parts total under 50 points, so `score` is under 80 by construction.
 
   return {
     score: Math.round(score),
     subtotal: roundedSubtotal,
     coverage: Math.round(coverage * 100) / 100,
     boostApplied,
+    // Thin basis only. A reader whose every part is present and who simply fits badly is NOT a thin measurement:
+    // "we do not know enough" and "we know, and it is not a fit" must never look alike.
     limitedInformation: coverage < LIMITED_INFORMATION_BELOW,
-    cappedBelowTopBand,
     present,
     absent,
   };
