@@ -181,11 +181,15 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
       expect(getMatchThresholdLabel(n)).toBe("Good match");
       expect(cardLabel(n)).toBe("GOOD MATCH");
     }
-    for (const n of [0, 49, 59]) {
+    for (const n of [49, 59]) {
       expect(matchTier(n)).toBe("fair");
       expect(getMatchThresholdLabel(n)).toBe("Fair match");
       expect(cardLabel(n)).toBe("FAIR MATCH");
     }
+    // Owner, 13 Dec: a 0 carries no verdict on any surface. The tier table still maps it to "fair", but nothing renders
+    // a label for it - the why-match helper returns null and the card never reaches its verdict branch for a 0.
+    expect(matchTier(0)).toBe("fair");
+    expect(getMatchThresholdLabel(0)).toBeNull();
     expect(detailLabel(null)).toBeNull();
   });
 

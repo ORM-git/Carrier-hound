@@ -783,6 +783,8 @@ export default function LandingTopArtifact() {
                   </div>
                   <div className="ring" data-f="ring" role="img" aria-label="Match score">
                     <svg viewBox="0 0 66 66" aria-hidden="true"><circle className="track" cx="33" cy="33" r="28"></circle><circle className="val" cx="33" cy="33" r="28" strokeDasharray="175.93" strokeDashoffset="175.93"></circle></svg>
+                    {/* Deliberate: this is a mock-up illustration, not a computed score. The 0% is the placeholder the
+                        artwork animates from, so it is left as art rather than "fixed" to a real number. */}
                     <span className="num"><span data-f="score">0%</span><small>match</small></span>
                     <span className="delta" data-f="delta">+26</span>
                   </div>
