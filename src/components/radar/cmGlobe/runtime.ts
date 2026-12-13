@@ -11,8 +11,17 @@
  *   - the world map is fetched from /public/globe/cm-world-map.json instead of being bundled.
  */
 import * as THREE from 'three';
+import { useEffect } from 'react';
 
-export async function mountCmGlobe(root: HTMLElement): Promise<() => void> {
+export function useCmGlobe(
+  rootRef: React.RefObject<HTMLElement | null>,
+  onError: (message: string) => void
+): void {
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    let dispose = () => {};
+    (async () => {
   // The design's 23 cities, in its own order, kept only where our registry has the city; counts and
   // coordinates are the live aggregate's. Dubai, Mexico City, Lagos and Nairobi are absent from the
   // registry, so they are not drawn rather than drawn with an invented number.
@@ -135,6 +144,7 @@ try {
   renderer = null;
   fail(hasThree ? 'This browser could not start WebGL, so the 3D globe cannot draw here.' : 'The 3D library did not load. Check the connection and reload.');
 }
+if (!renderer) return;
 
 const col = h => new THREE.Color(h);
 if (renderer) {
@@ -364,10 +374,19 @@ const renderJobs = async (skeleton) => {
   }) : [say(mk('li', 'empty'), 'No open roles in this city right now.')]));
   $('#shShowing').textContent = `Showing ${list.length} of ${fmt(C[sel].to)} roles`;
 };
+let countRaf = 0, frameRaf = 0, blurT = 0, hashT = 0;
 const countUp = (el, to, pre = '', suf = '') => {
   if (RM) { el.textContent = pre + fmt(to) + suf; return; }
-  const t0 = performance.now(), step = now => { const k = Math.min(1, (now - t0) / 900); el.textContent = pre + fmt(to * ease3(k)) + suf; if (k < 1 && el.dataset.run === String(t0)) requestAnimationFrame(step); };
-  el.dataset.run = String(t0); requestAnimationFrame(step);
+  const t0 = performance.now();
+  const step = now => {
+    const k = Math.min(1, (now - t0) / 900);
+    el.textContent = pre + fmt(to * ease3(k)) + suf;
+    cancelAnimationFrame(countRaf);
+    if (k < 1 && el.dataset.run === String(t0)) countRaf = requestAnimationFrame(step);
+  };
+  el.dataset.run = String(t0);
+  cancelAnimationFrame(countRaf);
+  countRaf = requestAnimationFrame(step);
 };
 const fillSheet = (animate) => {
   const c = C[sel]; if (!c) return;
@@ -414,7 +433,8 @@ const setFilter = f => {
   renderRank();
   if (sel >= 0) { fillSheet(true); renderJobs(true); }
 };
-$('#chips').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) { stopTour(); setFilter(b.dataset.f); } });
+const onChipsClick = e => { const b = e.target.closest('.chip'); if (b) { stopTour(); setFilter(b.dataset.f); } };
+$('#chips').addEventListener('click', onChipsClick);
 
 /* ---------- tour ---------- */
 const tourBtn = $('#tour');
@@ -426,7 +446,8 @@ const setTourIcon = () => {
   tourBtn.setAttribute('aria-label', tourOn ? 'Pause city tour' : 'Play city tour');
 };
 const stopTour = () => { if (tourOn) { tourOn = false; setTourIcon(); } };
-tourBtn.addEventListener('click', () => { tourOn = !tourOn; setTourIcon(); if (tourOn) { tourIdx = 0; tourAt = T; } });
+const onTourbtnClick = () => { tourOn = !tourOn; setTourIcon(); if (tourOn) { tourIdx = 0; tourAt = T; } };
+tourBtn.addEventListener('click', onTourbtnClick);
 
 /* ---------- pointer: drag, inertia, pinch, pick ---------- */
 const ptrs = new Map(); let drag = null, pinch = 0;
@@ -441,15 +462,16 @@ const pickAt = (x, y) => {
   C.forEach(c => { const d = p.dot(c.n); if (d > bc) { bc = d; best = c.i; } });
   return best;
 };
-stage.addEventListener('pointerdown', e => {
+const onStagePointerdown = e => {
   if (e.button > 0) return;
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   try { stage.setPointerCapture(e.pointerId); } catch {}
   stopTour(); idle = 0;
   if (ptrs.size === 1) { drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, ts: e.timeStamp, moved: false, pin: e.target.closest('.pin') }; vel.lat = vel.lon = 0; }
   else { const [a, b] = [...ptrs.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); if (drag) drag.moved = true; }
-});
-stage.addEventListener('pointermove', e => {
+};
+stage.addEventListener('pointerdown', onStagePointerdown);
+const onStagePointermove = e => {
   if (!ptrs.has(e.pointerId)) { const t = e.target.closest('.pin'); hover = t ? +t.dataset.i : -1; return; }
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (ptrs.size >= 2) { const [a, b] = [...ptrs.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch) tgt.zoom = clamp(tgt.zoom * pinch / d, zMin, 1.6); pinch = d; return; }
@@ -462,7 +484,8 @@ stage.addEventListener('pointermove', e => {
   vel.lon = vel.lon * 0.5 + (-dx * k / dt) * 0.5; vel.lat = vel.lat * 0.5 + (dy * k / dt) * 0.5;
   follow = 22; flyUntil = 0;
   drag.x = e.clientX; drag.y = e.clientY; drag.ts = e.timeStamp;
-});
+};
+stage.addEventListener('pointermove', onStagePointermove);
 const endPtr = e => {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.delete(e.pointerId);
@@ -474,36 +497,54 @@ const endPtr = e => {
   } else pinch = 0;
 };
 stage.addEventListener('pointerup', endPtr); stage.addEventListener('pointercancel', endPtr);
-stage.addEventListener('pointerleave', () => { if (!drag) hover = -1; });
-pinsEl.addEventListener('click', e => { const p = e.target.closest('.pin'); if (p && e.detail === 0) select(+p.dataset.i); });
-stage.addEventListener('wheel', e => { e.preventDefault(); stopTour(); idle = 0; tgt.zoom = clamp(tgt.zoom * Math.exp(e.deltaY * 0.0012), zMin, 1.6); follow = Math.max(follow, 8); }, { passive: false });
-$('#zin').addEventListener('click', () => { tgt.zoom = clamp(tgt.zoom * 0.78, zMin, 1.6); follow = 6; idle = 0; });
-$('#zout').addEventListener('click', () => { tgt.zoom = clamp(tgt.zoom * 1.28, zMin, 1.6); follow = 6; idle = 0; });
-$('#home').addEventListener('click', () => { stopTour(); if (sel >= 0) closeSheet(); tgt.zoom = 1; tgt.lat = 22; follow = 3; flyUntil = T + 1.5; });
+const onStagePointerleave = () => { if (!drag) hover = -1; };
+stage.addEventListener('pointerleave', onStagePointerleave);
+const onPinselClick = e => { const p = e.target.closest('.pin'); if (p && e.detail === 0) select(+p.dataset.i); };
+pinsEl.addEventListener('click', onPinselClick);
+const onStageWheel = e => { e.preventDefault(); stopTour(); idle = 0; tgt.zoom = clamp(tgt.zoom * Math.exp(e.deltaY * 0.0012), zMin, 1.6); follow = Math.max(follow, 8); };
+stage.addEventListener('wheel', onStageWheel, { passive: false });
+const onZinClick = () => { tgt.zoom = clamp(tgt.zoom * 0.78, zMin, 1.6); follow = 6; idle = 0; };
+$('#zin').addEventListener('click', onZinClick);
+const onZoutClick = () => { tgt.zoom = clamp(tgt.zoom * 1.28, zMin, 1.6); follow = 6; idle = 0; };
+$('#zout').addEventListener('click', onZoutClick);
+const onHomeClick = () => { stopTour(); if (sel >= 0) closeSheet(); tgt.zoom = 1; tgt.lat = 22; follow = 3; flyUntil = T + 1.5; };
+$('#home').addEventListener('click', onHomeClick);
 
 /* ---------- drawer events ---------- */
 $('#shClose').addEventListener('click', closeSheet);
-$('#shShare').addEventListener('click', () => {
+const onShshareClick = () => {
   const c = C[sel]; if (!c) return;
   const txt = `${fmt(c.to)} open roles in ${c.name} right now on Career Monke`;
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(() => toast(`Copied: "${txt}"`), () => toast('Copying is blocked here. The city link ends in #' + c.slug));
   else toast('Copying is blocked here. The city link ends in #' + c.slug);
-});
-document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', String(x === b))); renderJobs(false); });
-$('#jobs').addEventListener('click', e => { if (e.target.closest('.job')) toast('In the app, this opens the full role'); });
-$('#jobs').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest('.job')) toast('In the app, this opens the full role'); });
-{ let y0 = null, dy = 0; const head = $('#shHead');
-  head.addEventListener('pointerdown', e => { if (desk || e.target.closest('button')) return; y0 = e.clientY; dy = 0; sheet.style.transition = 'none'; try { head.setPointerCapture(e.pointerId); } catch {} });
-  head.addEventListener('pointermove', e => { if (y0 === null) return; dy = Math.max(0, e.clientY - y0); sheet.style.transform = `translateY(${dy}px)`; });
+};
+$('#shShare').addEventListener('click', onShshareClick);
+const onDocumentqueryselClick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', String(x === b))); renderJobs(false); };
+document.querySelector('.tabs').addEventListener('click', onDocumentqueryselClick);
+const onJobsClick = e => { if (e.target.closest('.job')) toast('In the app, this opens the full role'); };
+$('#jobs').addEventListener('click', onJobsClick);
+const onJobsKeydown = e => { if (e.key === 'Enter' && e.target.closest('.job')) toast('In the app, this opens the full role'); };
+$('#jobs').addEventListener('keydown', onJobsKeydown);
+let y0 = null, dy = 0; const head = $('#shHead');
+  const onHeadPointerdown = e => { if (desk || e.target.closest('button')) return; y0 = e.clientY; dy = 0; sheet.style.transition = 'none'; try { head.setPointerCapture(e.pointerId); } catch {} };
+head.addEventListener('pointerdown', onHeadPointerdown);
+  const onHeadPointermove = e => { if (y0 === null) return; dy = Math.max(0, e.clientY - y0); sheet.style.transform = `translateY(${dy}px)`; };
+head.addEventListener('pointermove', onHeadPointermove);
   const up = () => { if (y0 === null) return; y0 = null; sheet.style.transition = ''; if (dy > 90) closeSheet(); else sheet.style.transform = ''; };
-  head.addEventListener('pointerup', up); head.addEventListener('pointercancel', up); }
+  head.addEventListener('pointerup', up);
+  head.addEventListener('pointercancel', up);
 
 /* ---------- board, list toggle ---------- */
-rankEl.addEventListener('click', e => { const b = e.target.closest('button'); if (b) select(+b.dataset.i); });
-rankEl.addEventListener('pointerover', e => { const b = e.target.closest('button'); hover = b ? +b.dataset.i : -1; });
-rankEl.addEventListener('pointerleave', () => { hover = -1; });
-$('#lmList').addEventListener('click', () => { app.classList.add('list'); $('#lmList').setAttribute('aria-pressed', 'true'); $('#lmMap').setAttribute('aria-pressed', 'false'); });
-$('#lmMap').addEventListener('click', () => { app.classList.remove('list'); $('#lmList').setAttribute('aria-pressed', 'false'); $('#lmMap').setAttribute('aria-pressed', 'true'); });
+const onRankelClick = e => { const b = e.target.closest('button'); if (b) select(+b.dataset.i); };
+rankEl.addEventListener('click', onRankelClick);
+const onRankelPointerover = e => { const b = e.target.closest('button'); hover = b ? +b.dataset.i : -1; };
+rankEl.addEventListener('pointerover', onRankelPointerover);
+const onRankelPointerleave = () => { hover = -1; };
+rankEl.addEventListener('pointerleave', onRankelPointerleave);
+const onLmlistClick = () => { app.classList.add('list'); $('#lmList').setAttribute('aria-pressed', 'true'); $('#lmMap').setAttribute('aria-pressed', 'false'); };
+$('#lmList').addEventListener('click', onLmlistClick);
+const onLmmapClick = () => { app.classList.remove('list'); $('#lmList').setAttribute('aria-pressed', 'false'); $('#lmMap').setAttribute('aria-pressed', 'true'); };
+$('#lmMap').addEventListener('click', onLmmapClick);
 
 /* ---------- search ---------- */
 const qEl = $('#q'), sugg = $('#sugg'); let sIdx = -1, sItems = [];
@@ -532,22 +573,28 @@ const runSearch = () => {
 };
 const closeSugg = () => { sugg.classList.remove('on'); qEl.setAttribute('aria-expanded', 'false'); };
 const choose = it => { if (!it) return; qEl.value = it.k === 'c' ? it.c.name : it.co; closeSugg(); qEl.blur(); select(it.c.i); };
-qEl.addEventListener('input', runSearch); qEl.addEventListener('focus', () => { stopTour(); runSearch(); });
-qEl.addEventListener('keydown', e => {
+qEl.addEventListener('input', runSearch); const onQelFocus = () => { stopTour(); runSearch(); };
+qEl.addEventListener('focus', onQelFocus);
+const onQelKeydown = e => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sIdx = clamp(sIdx + (e.key === 'ArrowDown' ? 1 : -1), 0, sItems.length - 1); sugg.querySelectorAll('button').forEach((b, k) => b.classList.toggle('act', k === sIdx)); }
   else if (e.key === 'Enter') { e.preventDefault(); choose(sItems[Math.max(0, sIdx)]); }
   else if (e.key === 'Escape') { closeSugg(); qEl.blur(); }
-});
-sugg.addEventListener('pointerdown', e => e.preventDefault());
-sugg.addEventListener('click', e => { const b = e.target.closest('button'); if (b) choose(sItems[+b.dataset.k]); });
-qEl.addEventListener('blur', () => setTimeout(closeSugg, 120));
+};
+qEl.addEventListener('keydown', onQelKeydown);
+const onSuggPointerdown = e => e.preventDefault();
+sugg.addEventListener('pointerdown', onSuggPointerdown);
+const onSuggClick = e => { const b = e.target.closest('button'); if (b) choose(sItems[+b.dataset.k]); };
+sugg.addEventListener('click', onSuggClick);
+const onQelBlur = () => { clearTimeout(blurT); blurT = setTimeout(closeSugg, 120); };
+qEl.addEventListener('blur', onQelBlur);
 
 /* ---------- notes dialog ---------- */
 const notes = $('#notes');
 const openNotes = () => { notes.hidden = false; stopTour(); $('#notesX').focus(); };
 const closeNotes = () => { notes.hidden = true; };
 $('#notesBtn').addEventListener('click', openNotes); $('#menuBtn').addEventListener('click', openNotes); $('#notesX').addEventListener('click', closeNotes);
-notes.addEventListener('click', e => { if (e.target === notes) closeNotes(); });
+const onNotesClick = e => { if (e.target === notes) closeNotes(); };
+notes.addEventListener('click', onNotesClick);
 
 /* ---------- keyboard ---------- */
 addEventListener('keydown', e => {
@@ -590,8 +637,6 @@ const frame = now => {
 
   // feed + tour
   if (tourOn && T >= tourAt) { const order = [...C].sort((a, b) => b.to - a.to).slice(0, 9); select(order[tourIdx % order.length].i, true); tourIdx++; tourAt = T + 5.5; }
-
-  if (!renderer) { requestAnimationFrame(frame); return; }
 
   // camera
   if (!drag) {
@@ -638,7 +683,7 @@ const frame = now => {
   ringPool.forEach(m => { if (m.userData.t < 1) { m.userData.t = Math.min(1, m.userData.t + dt / 1.6); m.material.uniforms.uT.value = m.userData.t; m.scale.setScalar(m.userData.s * 2.2); if (m.userData.t >= 1) m.visible = false; } });
 
   renderer.render(scene, camera);
-  if (firstFrame) { firstFrame = false; loader.classList.add('off'); if (location.hash) setTimeout(fromHash, RM ? 0 : 1600); }
+  if (firstFrame) { firstFrame = false; loader.classList.add('off'); if (location.hash) { clearTimeout(hashT); hashT = setTimeout(fromHash, RM ? 0 : 1600); } }
 
   // pins: projected after render, same frame, one transform each
   const cd = camera.position.clone().normalize();
@@ -696,12 +741,68 @@ const frame = now => {
     for (let i = used; i < labPool.length; i++) if (labPool[i].style.visibility !== 'hidden') labPool[i].style.visibility = 'hidden';
   }
   if (hover !== lastHover) { rankEl.querySelectorAll('button').forEach(b => b.classList.toggle('hov', +b.dataset.i === hover)); lastHover = hover; }
-  requestAnimationFrame(frame);
+  cancelAnimationFrame(frameRaf);
+  frameRaf = requestAnimationFrame(frame);
 };
 layout();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { measured = false; });
-requestAnimationFrame(frame);
-}
+cancelAnimationFrame(frameRaf);
+frameRaf = requestAnimationFrame(frame);
 
-  return () => { try { ro.disconnect(); } catch {} try { renderer.dispose(); } catch {} };
+  dispose = () => {
+    $('#chips')?.removeEventListener('click', onChipsClick);
+    tourBtn?.removeEventListener('click', onTourbtnClick);
+    stage?.removeEventListener('pointerdown', onStagePointerdown);
+    stage?.removeEventListener('pointermove', onStagePointermove);
+    stage?.removeEventListener('pointerup', endPtr);
+    stage?.removeEventListener('pointercancel', endPtr);
+    stage?.removeEventListener('pointerleave', onStagePointerleave);
+    pinsEl?.removeEventListener('click', onPinselClick);
+    stage?.removeEventListener('wheel', onStageWheel, { passive: false });
+    $('#zin')?.removeEventListener('click', onZinClick);
+    $('#zout')?.removeEventListener('click', onZoutClick);
+    $('#home')?.removeEventListener('click', onHomeClick);
+    $('#shClose')?.removeEventListener('click', closeSheet);
+    $('#shShare')?.removeEventListener('click', onShshareClick);
+    document.querySelector('.tabs')?.removeEventListener('click', onDocumentqueryselClick);
+    $('#jobs')?.removeEventListener('click', onJobsClick);
+    $('#jobs')?.removeEventListener('keydown', onJobsKeydown);
+    head?.removeEventListener('pointerdown', onHeadPointerdown);
+    head?.removeEventListener('pointermove', onHeadPointermove);
+    head?.removeEventListener('pointerup', up);
+    head?.removeEventListener('pointercancel', up);
+    rankEl?.removeEventListener('click', onRankelClick);
+    rankEl?.removeEventListener('pointerover', onRankelPointerover);
+    rankEl?.removeEventListener('pointerleave', onRankelPointerleave);
+    $('#lmList')?.removeEventListener('click', onLmlistClick);
+    $('#lmMap')?.removeEventListener('click', onLmmapClick);
+    qEl?.removeEventListener('input', runSearch);
+    qEl?.removeEventListener('focus', onQelFocus);
+    qEl?.removeEventListener('keydown', onQelKeydown);
+    sugg?.removeEventListener('pointerdown', onSuggPointerdown);
+    sugg?.removeEventListener('click', onSuggClick);
+    qEl?.removeEventListener('blur', onQelBlur);
+    $('#notesBtn')?.removeEventListener('click', openNotes);
+    $('#menuBtn')?.removeEventListener('click', openNotes);
+    $('#notesX')?.removeEventListener('click', closeNotes);
+    notes?.removeEventListener('click', onNotesClick);
+    cancelAnimationFrame(frameRaf);
+    cancelAnimationFrame(countRaf);
+    if (blurT) clearTimeout(blurT);
+    if (hashT) clearTimeout(hashT);
+    if (jobsT) clearTimeout(jobsT);
+    if (toastT) clearTimeout(toastT);
+    try { ro.disconnect(); } catch {}
+    try { renderer.dispose(); } catch {}
+  };
+  }
+  })()
+      .catch((err) => { onError(err?.message || 'The globe could not start on this device.'); });
+    return () => {
+      dispose();
+    };
+    // The scene is built once per mount on purpose: re-running it would replay the intro and rebuild
+    // the map atlas on every state change. onError only ever calls setState, and rootRef is stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 }
