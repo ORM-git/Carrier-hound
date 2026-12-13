@@ -58,7 +58,8 @@ const stale = FLAGS.filter((f) => !allText.includes(f.envVar)).map((f) => f.envV
 check("every registered flag is still referenced in the code" + (stale.length ? ` (stale: ${stale.join(", ")})` : ""), stale.length === 0);
 
 check("no duplicate env var names", registered.size === FLAGS.length);
-check("every default is off (current behavior)", FLAGS.every((f) => f.defaultEnabled === false));
+check("every default is off except the documented off_by_explicit_false rules",
+  FLAGS.every((f) => (f.rule === "off_by_explicit_false" ? f.defaultEnabled === true : f.defaultEnabled === false)));
 check("every entry has a description", FLAGS.every((f) => f.description.trim().length > 0));
 check("billing flag is registered, public, strict and off by default",
   getFlagDefinition("NEXT_PUBLIC_BILLING_ENABLED")?.rule === "strict_true" && isFlagEnabled("NEXT_PUBLIC_BILLING_ENABLED", {}) === false);
@@ -86,6 +87,10 @@ check("CM_EXCLUDED_SKILLS_RPC rule matches excludedSkillsRpcReady",
   /return value === "1";/.test(fs.readFileSync(path.join(root, "src/lib/preferences/advancedFilters.ts"), "utf8")));
 check("AI streaming rule matches the stream route's own check",
   /enabled !== "1" && enabled !== "true"/.test(fs.readFileSync(path.join(root, "src/app/api/ai/stream/route.ts"), "utf8")));
+check("off_by_explicit_false: unset, empty, unrecognised are on",
+  [undefined, "", "yes", "TRUE", "1"].every((v) => isFlagEnabled("TIER_CONTINUATION_ENABLED", { TIER_CONTINUATION_ENABLED: v as any }) === true));
+check("off_by_explicit_false: explicit false, 0, off, no are off",
+  ["false", "0", "off", "no", " FALSE "].every((v) => isFlagEnabled("TIER_CONTINUATION_ENABLED", { TIER_CONTINUATION_ENABLED: v }) === false));
 let threw = false;
 try { isFlagEnabled("NOT_A_FLAG", {}); } catch { threw = true; }
 check("unknown flag name throws instead of reading as off", threw);

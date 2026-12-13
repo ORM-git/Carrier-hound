@@ -1,4 +1,5 @@
-// Row 71 tier continuation wired into /api/jobs/recommended behind TIER_CONTINUATION_ENABLED (default off).
+// Row 71 tier continuation in /api/jobs/recommended, behind TIER_CONTINUATION_ENABLED (ships on; an explicit
+// false turns it off). Owner, 13 Dec: the rung order is src/lib/jobs/relaxationLadder.ts, category second to last.
 // Mocked Supabase only (same evaluation approach as route.test.ts); never a real database.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
@@ -81,7 +82,7 @@ beforeAll(async () => {
 }, 30000);
 
 beforeEach(() => {
-  delete process.env.TIER_CONTINUATION_ENABLED;
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   state.jobQueries = 0;
   state.failJobsQueryNo = 0;
   const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
@@ -90,12 +91,12 @@ beforeEach(() => {
     user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }],
   };
 });
-afterEach(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
+afterEach(() => { process.env.TIER_CONTINUATION_ENABLED = "false"; });
 
-describe("flag off (default)", () => {
-  it("unset or false: strict pool only, one pool query, no field beyond the paging contract", async () => {
-    for (const v of [undefined, "false", "1", "TRUE"]) {
-      if (v === undefined) delete process.env.TIER_CONTINUATION_ENABLED; else process.env.TIER_CONTINUATION_ENABLED = v;
+describe("ladder off: an explicit false only", () => {
+  it("false, 0, off and no serve the strict pool only, one pool query, no field beyond the paging contract", async () => {
+    for (const v of ["false", "0", "off", "no"]) {
+      process.env.TIER_CONTINUATION_ENABLED = v;
       state.jobQueries = 0;
       const { status, body } = await call();
       expect(status).toBe(200);
@@ -111,13 +112,28 @@ describe("flag off (default)", () => {
   });
 });
 
+describe("ladder on without an env var", () => {
+  // Owner, 13 Dec: it ships with the deploy, so an unset or unrecognised value is ON. Only an explicit false turns
+  // it off (src/lib/flags/flags.ts, rule off_by_explicit_false).
+  it("unset, empty or an unrecognised value still widens and marks the widened rows", async () => {
+    for (const v of [undefined, "", "1", "TRUE", "yes"]) {
+      if (v === undefined) delete process.env.TIER_CONTINUATION_ENABLED; else process.env.TIER_CONTINUATION_ENABLED = v;
+      const { body } = await call();
+      expect(body.jobs.find((j: any) => j.id === "t2-in-sales")?.tierProvenance).toEqual({ tier: 1, relaxations: ["role"] });
+      expect(body.relaxed?.rungs).toEqual(["role"]);
+    }
+  });
+});
+
 describe("flag on", () => {
   beforeEach(() => { process.env.TIER_CONTINUATION_ENABLED = "true"; });
 
   it("continues past the exhausted strict pool into the declared tiers, one filter each, with provenance, in order", async () => {
     const { status, body } = await call();
     expect(status).toBe(200);
-    expect(state.jobQueries).toBe(3); // strict, +role, +other_countries (worldwide remote only: the on-site US rows stay out)
+    // strict, +role, +other_countries (worldwide remote only: the on-site US rows stay out), then the terminal
+    // continuation that keeps the list going instead of ending (owner 13 Dec).
+    expect(state.jobQueries).toBe(4);
     const prov = body.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations]);
     expect(prov.slice(0, 2).map((p: any) => p[1])).toEqual([0, 0]);
     expect(prov.slice(2)).toEqual([["t2-in-sales", 1, ["role"]]]);
@@ -157,10 +173,41 @@ describe("flag on", () => {
   });
 });
 
+describe("owner 13 Dec: the category holds until everything softer has opened", () => {
+  it("category + job type: the job type opens first, the category only after it, and both are named", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const strict = job("o0-full", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
+    const partTime = job("o1-part", { title: "Frontend Developer", location: "Pune, India", country_code: "IN", country: "IN", job_type: "part-time" });
+    const sales = job("o2-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN" });
+    state.tables.jobs = [strict, partTime, sales];
+    state.tables.jobs_public = state.tables.jobs;
+    const { body } = await call("&category=engineering&jobType=full-time&country_code=IN");
+    // The screenshot defect, pinned: Finance/Other/Sales rows used to arrive at tier 1 because the category was the
+    // first rung. Now the job type opens first, the off-category row is last, and every widened row says why.
+    expect(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations])).toEqual([
+      ["o0-full", []],
+      ["o1-part", ["job_type"]],
+      ["o2-sales", ["role"]],
+    ]);
+    expect(body.relaxed).toEqual({ rungs: ["job_type", "role"], labels: ["Job type", "Category"] });
+  });
+
+  it("ladder off: the same request is the strict page only, and no row claims a relaxation", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "false";
+    const strict = job("o0-full", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
+    const sales = job("o2-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN" });
+    state.tables.jobs = [strict, sales];
+    state.tables.jobs_public = state.tables.jobs;
+    const { body } = await call("&category=engineering&jobType=full-time&country_code=IN");
+    expect(body.jobs.map((j: any) => j.id)).toEqual(["o0-full"]);
+    expect(body.relaxed).toBeUndefined();
+  });
+});
+
 describe("row 50: unknown requirements pass unchanged", () => {
   it("the unknown twin is shown with the same score and treatment as the known twin, and no label", async () => {
-    for (const flag of [undefined, "true"]) {
-      if (flag) process.env.TIER_CONTINUATION_ENABLED = flag; else delete process.env.TIER_CONTINUATION_ENABLED;
+    for (const flag of ["false", "true"]) {
+      process.env.TIER_CONTINUATION_ENABLED = flag ?? "false";
       const { body } = await call();
       const known = body.jobs.find((j: any) => j.id === "t0-known");
       const unknown = body.jobs.find((j: any) => j.id === "t0-unknown");
@@ -178,8 +225,8 @@ describe("row 50: unknown requirements pass unchanged", () => {
 describe("no end-of-results message and no score changes", () => {
   const END = /end.?of.?results|no more (results|jobs)|endMessage|end_message|isEnd|reachedEnd|exhausted/i;
   it("no response shape carries an end message or flag", async () => {
-    for (const flag of [undefined, "true"]) {
-      if (flag) process.env.TIER_CONTINUATION_ENABLED = flag; else delete process.env.TIER_CONTINUATION_ENABLED;
+    for (const flag of ["false", "true"]) {
+      process.env.TIER_CONTINUATION_ENABLED = flag ?? "false";
       for (const qs of ["", "&page=9", "&country_code=IN"]) {
         const { body } = await call(qs);
         expect(JSON.stringify(body)).not.toMatch(END);
@@ -187,6 +234,7 @@ describe("no end-of-results message and no score changes", () => {
     }
   });
   it("scores and revisions of identical jobs are identical with the flag on and off", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "false";
     const off = (await call()).body.jobs;
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const on = (await call()).body.jobs;
