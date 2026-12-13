@@ -2670,6 +2670,32 @@ async function main() {
                   console.warn(`   \u26a0\ufe0f [Heartbeat Error] ${source.name}: last_seen_at touch failed after retry: ${touchError}`);
                 }
               }
+                // A row whose ONLY new content is a posting body is still classified unchanged: the body
+                // lives in job_descriptions and never appears in the jobs payload, so the change detector
+                // cannot see it. Without this, a source whose adapter starts returning a body (workable's
+                // details=true, breezy's verbose=true) fills nothing for rows that are otherwise identical -
+                // which is most of them, and exactly the 75k rows those two fixes exist for.
+                // ignoreDuplicates makes this fill-only: an existing body is never replaced.
+                if (hasJobDescriptionsTable) {
+                  const descFill = unchanged
+                    .map((row) => {
+                      const desc = row.original?.description;
+                      if (!desc) return null;
+                      return {
+                        job_id: row.id,
+                        description_text: desc,
+                        updated_at: new Date().toISOString(),
+                        ...descriptionSectionsFields(desc, row.original.source, row.original.source_job_id),
+                      };
+                    })
+                    .filter((x): x is { job_id: string; description_text: string; updated_at: string } & Record<string, unknown> => x !== null);
+                  if (descFill.length > 0) {
+                    const { error: fillErr } = await supabase
+                      .from('job_descriptions')
+                      .upsert(descFill, { onConflict: 'job_id', ignoreDuplicates: true });
+                    if (fillErr) console.warn(`   [Description Fill] ${source.name}: ${fillErr.message}`);
+                  }
+                }
 
               // 1. Batch Insert ALL new items at once
               if (toInsert.length > 0) {
