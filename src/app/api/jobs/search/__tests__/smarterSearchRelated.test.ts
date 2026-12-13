@@ -77,7 +77,12 @@ const mk = (n: number, verified: boolean) => ({
   top_keywords: [], company_id: "co_1", status: "active", is_active: true,
 });
 
-const req = (url: string, token?: string) => new Request(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+// Owner, 13 Dec 15:04 ("login jaroori he"): the feed requires a session, so a call that used to be a guest is
+// now signed in as "tok-free" and asks for eligibility=off, so the set under test stays the one this file asserts.
+const req = (url: string, token?: string) =>
+  token
+    ? new Request(url, { headers: { Authorization: `Bearer ${token}` } })
+    : new Request(url + (url.includes("?") ? "&" : "?") + "eligibility=off", { headers: { Authorization: "Bearer tok-free" } });
 let search: (r: Request) => Promise<Response>;
 
 beforeAll(async () => {
