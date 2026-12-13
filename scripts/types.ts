@@ -14,6 +14,7 @@ export type SourceType =
   | 'gem'
   | 'keka'
   | 'zoho_recruit'
+  | 'greythr'
   | 'jazzhr'
   | 'rippling'
   | 'eightfold'
