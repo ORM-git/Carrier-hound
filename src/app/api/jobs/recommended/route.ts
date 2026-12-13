@@ -246,6 +246,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // the tier one. It is the only unbudgeted await in this route whose failure becomes a 503.
     const HYDRATE_BUDGET_MS = Math.max(200, parseInt(getRuntimeEnv("RECOMMENDED_HYDRATE_BUDGET_MS", cfEnv) || "2000", 10) || 2000);
 
+    // Handler entry, before the pre-pool group. Those four reads run before `strictStart` and were therefore
+    // invisible in Server-Timing: the header reported ~1.7s while the client waited ~3.4s. Measured, not inferred.
+    const handlerStart = Date.now();
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     if (authHeader && authHeader.startsWith("Bearer ") && hasServiceKey) {
       const token = authHeader.replace("Bearer ", "").trim();
@@ -960,6 +963,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // buildPoolQuery returns a raw PostgrestBuilder: a thenable with ONLY .then (no .catch/.finally).
     // Promise.resolve assimilates it into a real promise so the watchdog paths below are safe.
     const strictStart = Date.now();
+    serverTiming.push(`prepool;dur=${strictStart - handlerStart}`);
     // Saved-country superset, read as two ordered arms when the equality rule is on. The country arm is
     // served by jobs_active_country_type_posted_idx in list order and the remote arm by the covering index;
     // the single or() over the same superset has no index for either half and seq-scans the visible table
@@ -1137,9 +1141,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     const dbPageRows: any[] = dbPaging ? (rawJobs || []).slice(0, pageSize) : [];
     const dbHasNext = dbPaging ? (rawJobs || []).length > pageSize : false;
     const dbCount = dbPaging && typeof poolOutcome.result?.count === "number" ? poolOutcome.result.count : null;
+    // Scoring as its own phase: if a slow answer got a bigger pool, this is where it shows. Measured around the
+    // call it names - it used to be measured from `scoredAt`, the reference instant taken near the top of the
+    // request, so it reported time that was not scoring and read 0 on the cache-hit path.
+    const scoreStart = Date.now();
     let cappedJobs = dbPaging ? dbPageRows : cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
-    // Scoring as its own phase: if a slow answer got a bigger pool, this is where it shows.
-    serverTiming.push(`score;dur=${Date.now() - scoredAt}`);
+    serverTiming.push(`score;dur=${Date.now() - scoreStart}`);
 
     // Guest cache miss above: freeze this request's composed order for follow-up pages.
     // Never a degraded answer: a slow request that served one cheap row used to be frozen here for the whole TTL, so
@@ -1288,7 +1295,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
       ladderRungs = declaredOrder;
     }
-    serverTiming.push(`tier;dur=${Date.now() - tierStart}`);
+    if (tierContinuationOn && ladderRungs.length > 0) serverTiming.push(`tier;dur=${Date.now() - tierStart}`);
     // Owner, 13 Dec: "khatam nhi hona chyiye" - the list never ends. When this page reaches the bottom of the
     // composed ladder, it continues in the terminal state instead of returning an empty page: every rung applied,
     // worldwide/open remote only (row 71 T7, so country never opens past a job this reader could take), walked

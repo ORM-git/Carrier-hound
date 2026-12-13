@@ -1040,7 +1040,18 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
 
     // Owner, 11 Dec: the second empty-page path - the whole handler outliving its response deadline (#1678's
     // wrapper). Same rule: real masked cards, and a non-2xx only when the cheap read finds nothing.
-    it("handler outlives its deadline: the deadline answer is a cheap page of masked cards, not an empty list", async () => {
+    it("the timing header carries the pre-pool phase, which the client was waiting on invisibly", async () => {
+    // Measured on production: the header reported total;dur 1508-1732 ms while the client waited 3445-3546 ms. The
+    // four pre-pool reads (entitlement, display answers, user_preferences, resume profile) run before strictStart and
+    // had no span, so the largest phase in a signed-in request was the one the instrument could not see.
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const timing = res.headers.get("Server-Timing") || "";
+    expect(timing).toMatch(/prepool;dur=\d+/);
+    expect(timing).toMatch(/score;dur=\d+/);
+  });
+
+  it("handler outlives its deadline: the deadline answer is a cheap page of masked cards, not an empty list", async () => {
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
       // The strict pool hangs (60s), so the handler is still waiting when the deadline fires; the cheap read is the
       // next jobs query and it answers normally.
