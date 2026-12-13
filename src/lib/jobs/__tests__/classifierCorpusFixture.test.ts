@@ -69,7 +69,7 @@ describe("classifier corpus fixture", () => {
   ['Senior Brand Designer', 'design'],
   ['Senior Manager, Product Design - Security', 'devops'], // #2108 moves this to 'design'
   // construction-trades
-  ['Construction Project Safety Advisor - Data Center', 'data'],
+  ['Construction Project Safety Advisor - Data Center', 'construction-trades'],
   ['Carpenter - Commercial Millwork', 'construction-trades'],
   ['Foreman, Highway Maintenance Operations', 'construction-trades'],
   ['Electrician', 'construction-trades'],
