@@ -69,6 +69,13 @@ import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
+/**
+ * How long the salary existence probe may take (#1674). A non-matching filter measures ~3.4s without the sort, so the
+ * ceiling sits above that: a cap tight enough to abort a slow-but-working probe would send the request down the path
+ * this probe exists to close.
+ */
+const SALARY_PROBE_BUDGET_MS = 6000;
+
 export const runtime = "edge";
 const MAX_API_PAGE_SIZE = 50;
 
@@ -619,7 +626,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       activeLimit?: number,
       selectOverride?: string,
       titleOnlyOr?: string,
-      postedAfter?: string | null
+      postedAfter?: string | null,
+      /**
+       * Existence probe (#1674): the same filters, no order, one row. Built here on purpose - a probe that assembled
+       * its own salary clause would be a second definition of the predicate, and the chip and the page would drift
+       * apart again. Ordering is what makes a non-matching salary filter cost a statement timeout, so the probe stops
+       * before it.
+       */
+      probeOnly?: boolean
     ) => {
       const relationRpc = excludedSkillKeys.length > 0 || industryActive;
       let query = (excludedSkillKeys.length
@@ -842,6 +856,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           );
         }
       }
+    }
+
+    if (probeOnly) {
+      // No queryShape here: that field describes the page query, and the probe only becomes the answer when it is the
+      // last thing that ran (set where the page query is skipped).
+      return query.limit(1);
     }
 
     const winLimit = activeLimit ?? fetchLimit;
@@ -1109,7 +1129,46 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         if (rowResult.error) return rowResult;
         return { ...rowResult, data: orderSurvivors(ids, (rowResult.data || []) as any[]), count: idResult.count };
       };
-      let queryResult = await fetchPageRows(initialCountMode);
+      // #1674: a salary filter that matches nothing used to walk the posted_at order to the statement timeout - the
+      // page query has to order before it can find out there is nothing to order. One existence probe, the same
+      // filters and no order, answers that in a single lookup under its own short deadline. An empty answer means the
+      // strict page is empty by construction, and the relaxation ladder fills it; the salary floor is not a rung, so
+      // the ladder never widens past it.
+      let salaryProbeSkippedPage = false;
+      if (filterBar.salaryMin && !isMultiWord && !sessionRead && !idFirstPage) {
+        try {
+          const probeQuery: any = buildSearchQuery(null, null, 0, 1, "id", undefined, null, true);
+          const probeResult: any = await (typeof probeQuery?.abortSignal === "function"
+            ? probeQuery.abortSignal(AbortSignal.timeout(SALARY_PROBE_BUDGET_MS))
+            : probeQuery);
+          if (!probeResult?.error && Array.isArray(probeResult?.data)) {
+            // A clean answer, either way: nothing matched, or something did and the page query runs as it always has.
+            if (probeResult.data.length === 0) {
+              salaryProbeSkippedPage = true;
+              queryShape = "salary-probe";
+              log.info("salary filter matches nothing; the ordered page query is skipped");
+            }
+          } else {
+            // A probe that errored or timed out is NOT permission to run the query this probe exists to avoid: that
+            // ordered query is the 48-54s path. Fail safe means fail to the ladder, which fills the page from the
+            // rungs and stops at the salary floor.
+            salaryProbeSkippedPage = true;
+            queryShape = "salary-probe";
+            log.warn("salary probe failed; answering from the relaxation ladder instead of the ordered page query", {
+              error: probeResult?.error?.message || String(probeResult?.error ?? "no rows array"),
+            });
+          }
+        } catch (probeErr: any) {
+          salaryProbeSkippedPage = true;
+          queryShape = "salary-probe";
+          log.warn("salary probe threw; answering from the relaxation ladder instead of the ordered page query", {
+            error: probeErr?.message || String(probeErr),
+          });
+        }
+      }
+      let queryResult = salaryProbeSkippedPage
+        ? ({ data: [], count: 0, error: null } as any)
+        : await fetchPageRows(initialCountMode);
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
         log.warn("search_vector FTS unavailable; falling back to substring matching");
         ftsDisabled = true;
