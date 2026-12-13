@@ -33,7 +33,10 @@ describe("preferred skills: ranking only, small bounded cap", () => {
     const pref = { ...base, preferredSkills: ["react", "TypeScript"] };
     const b = scoreJobRecommendation(jobs[1], pref, now), b0 = scoreJobRecommendation(jobs[1], base, now);
     expect(b.breakdown.preferredSkillsScore).toBe(2 * PREFERRED_SKILL_POINTS);
-    expect(b.score).toBeCloseTo(Math.min(100, b0.score + 4), 5);
+    // The bonus is raw points and both the seniority factor and the profile-depth factor scale it, so assert the
+    // direction and the bound rather than a fixed delta (which only held while every factor was 1).
+    expect(b.score).toBeGreaterThan(b0.score);
+    expect(b.score - b0.score).toBeLessThanOrEqual(4);
     expect(scoreJobRecommendation(jobs[2], pref, now).breakdown.preferredSkillsScore).toBe(0);
     expect(scoreJobRecommendation(jobs[3], pref, now).score).toBe(scoreJobRecommendation(jobs[3], base, now).score);
   });

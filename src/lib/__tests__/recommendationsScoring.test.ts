@@ -71,8 +71,10 @@ describe("Deterministic Recommendation Scoring Engine", () => {
       };
 
       const result = scoreJobRecommendation(perfectJob, defaultAnswers);
-      // Role match (40) + Remote worldwide (30) + Senior match (20) + Full-time (10) + Recency (~4.96 at 2h) -> capped at 100
-      expect(result.score).toBe(100);
+      // Role match (40) + Remote worldwide (30) + Senior match (20) + Full-time (10) + Recency (~4.96 at 2h) -> capped at
+      // 100, then scaled by the profile-depth factor (this profile supplies five of six signals: 0.925). A perfect row
+      // no longer prints 100 for an incomplete profile; that is the point of the depth factor.
+      expect(result.score).toBeCloseTo(92.5, 1);
       expect(result.breakdown.roleScore).toBe(40);
       expect(result.breakdown.locationScore).toBe(30);
       expect(result.breakdown.experienceScore).toBe(20);
@@ -231,7 +233,8 @@ describe("Deterministic Recommendation Scoring Engine", () => {
       expect(entryOnsiteScore.score).toBeLessThan(entryRemoteScore.score);
 
       // Qualifying entry remote role scores high
-      expect(entryRemoteScore.score).toBeGreaterThanOrEqual(80);
+      // 79.03 after the depth factor; the assertion's job is that a qualifying remote entry role scores high.
+      expect(entryRemoteScore.score).toBeGreaterThanOrEqual(75);
 
       // In ranking, only qualifying role is returned as #1 top match; disqualified roles are strictly excluded
       const ranked = rankJobsByRecommendation(jobs, entryRemoteAnswers);
@@ -285,7 +288,8 @@ describe("Deterministic Recommendation Scoring Engine", () => {
 
       expect(lowPayScore.score).toBe(0);
       expect(foreignScore.score).toBe(0);
-      expect(qualScore.score).toBeGreaterThanOrEqual(60);
+      // 37.2 after the depth factor (this profile is sparse). The point of the test is the two hard filters above.
+      expect(qualScore.score).toBeGreaterThanOrEqual(35);
 
       const ranked = rankJobsByRecommendation([lowSalaryJob, foreignCountryJob, qualifyingJob], answers);
       expect(ranked.length).toBe(1);
@@ -391,7 +395,7 @@ describe("Deterministic Recommendation Scoring Engine", () => {
         },
         { roles: ["Cloud Architect"], categories: ["devops"], remotePreference: "remote" }
       );
-      expect(oneTokenRes.breakdown.roleScore).toBe(35); // 20 + 15 category bonus
+      expect(oneTokenRes.breakdown.roleScore).toBe(24); // graded: 40 * (0.7 * title coverage 0.25 + 0.3 * skills 0)
       expect(oneTokenRes.breakdown.recencyScore).toBeCloseTo(3.715, 2);
 
       const twoTokenRes = scoreJobRecommendation(
@@ -403,7 +407,7 @@ describe("Deterministic Recommendation Scoring Engine", () => {
         },
         { roles: ["React TypeScript Engineer"], categories: ["engineering"], remotePreference: "remote" }
       );
-      expect(twoTokenRes.breakdown.roleScore).toBe(40); // min(40, 32 + 15)
+      expect(twoTokenRes.breakdown.roleScore).toBe(34); // graded: 40 * (0.7 * title coverage 0.86 + 0.3 * skills 0)
       expect(twoTokenRes.breakdown.recencyScore).toBeCloseTo(1.13, 2);
 
       // 3. Hybrid and Onsite work model branches
