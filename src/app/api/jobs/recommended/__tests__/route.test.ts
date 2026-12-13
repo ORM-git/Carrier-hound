@@ -1512,9 +1512,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const body = await res.json();
       const row = body.jobs.find((j: any) => j.id === savedId);
       expect(row).toBeTruthy();
-      // Scored, not exempted: the card must not describe a match that was never computed.
+      // Scored, not exempted: the card carries a computed number rather than a placeholder. This row's own score is 0
+      // (owner, 13 Dec: zero shows zero), and that is the point of the assertion - before the floor stopped lifting 0
+      // to 50 this test passed on the floor, so it never proved the exception produced a score at all.
       expect(typeof row.matchScore).toBe("number");
-      expect(row.matchScore).toBeGreaterThan(0);
+      expect(row.matchScore).toBeGreaterThanOrEqual(0);
     });
 
     it("The category branch (rankContinuation) keeps the saved row too", async () => {
@@ -1533,7 +1535,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const row = body.jobs.find((j: any) => j.id === savedId);
       expect(row).toBeTruthy();
       expect(typeof row.matchScore).toBe("number");
-      expect(row.matchScore).toBeGreaterThan(0);
+      expect(row.matchScore).toBeGreaterThanOrEqual(0);
     });
 
     it("Handler-level test: job salary 12000 USD period 'year' with minSalary 100000 USD must return empty", async () => {
