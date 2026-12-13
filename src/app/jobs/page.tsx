@@ -58,6 +58,8 @@ import {
   Briefcase,
   AlertCircle,
   ArrowLeft,
+  BookmarkPlus,
+  X,
 } from "lucide-react";
 import { toast } from "react-toastify";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
@@ -89,6 +91,24 @@ import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
+import {
+  hasAnySavedSearchFilter,
+  isSameSavedSearchState,
+  readSavedSearch,
+  sanitizeSavedSearchName,
+  savedSearchForCurrency,
+  savedSearchNameTaken,
+  unsupportedFilterLabel,
+  SAVED_SEARCH_MAX_PER_USER,
+  type SavedSearchState,
+} from "@/lib/jobs/savedSearch";
+import {
+  createSavedSearch,
+  deleteSavedSearch,
+  listSavedSearches,
+  SAVED_SEARCH_DUPLICATE_CODE,
+  type SavedSearchRow,
+} from "@/lib/jobs/savedSearchStorage";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
 import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
@@ -433,6 +453,16 @@ function JobsPageInner() {
   // null = not loaded or unavailable: the sidebar section is then simply not rendered (fail-open,
   // never a stale hardcoded list).
   const [suggestedSearches, setSuggestedSearches] = useState<SavedFilterPreset[] | null>(null);
+  // Saved searches (13 Dec): the reader's own named filter sets, loaded from `saved_searches` (own-row RLS).
+  // Signed-in only: a guest has no row to store one in, so the whole section stays out of the rail.
+  const [savedSearches, setSavedSearches] = useState<SavedSearchRow[]>([]);
+  const [saveSearchOpen, setSaveSearchOpen] = useState(false);
+  const [saveSearchName, setSaveSearchName] = useState("");
+  const [savingSearch, setSavingSearch] = useState(false);
+  const saveSearchNameRef = useRef<HTMLInputElement | null>(null);
+  // The reader-facing notice for a re-applied search (a filter this build cannot read, a salary floor saved
+  // in another currency) is derived from the active saved search, never stored: a stored string would keep
+  // claiming something after the reader edited the filters away from it.
   const [trackedApplications, setTrackedApplications] = useState<TrackedApplication[]>([]);
   const [resolvedJobsMap, setResolvedJobsMap] = useState<Record<string, LiveJob>>({});
   const [savedJobIds, setSavedJobIds] = useState<string[]>([]);
@@ -2433,6 +2463,37 @@ function JobsPageInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, preferences?.roles]);
 
+  // Saved searches load for the signed-in reader only, and a sign-out (or account switch) clears the list
+  // with them: one account's saved filters must never be shown to, or re-applied by, another.
+  useEffect(() => {
+    if (!user?.id) {
+      setSavedSearches([]);
+      setSaveSearchOpen(false);
+      setSaveSearchName("");
+      return;
+    }
+    let cancelled = false;
+    listSavedSearches(user.id)
+      .then((rows) => {
+        if (!cancelled) setSavedSearches(rows);
+      })
+      .catch((error) => {
+        // Fail-open: the section is simply empty, and nothing from a previous account survives the failure.
+        if (!cancelled) {
+          setSavedSearches([]);
+          console.warn("Saved searches unavailable:", (error as { message?: string } | null)?.message || error);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  // The name box opens focused (it is the only thing to do there), without the autoFocus attribute.
+  useEffect(() => {
+    if (saveSearchOpen) saveSearchNameRef.current?.focus();
+  }, [saveSearchOpen]);
+
   const handleApplySavedFilter = (preset: SavedFilterPreset) => {
     // A suggested search replaces the filters instead of stacking on them: a stale category, work model, level or
     // company from the previous state would AND with the preset and return rows that do not fit it.
@@ -2599,6 +2660,85 @@ function JobsPageInner() {
     sortBy,
   ]);
 
+  // Saved searches are stored from the same filter shape the drawer applies (JobFilterValues), plus the
+  // keyword and the currency the salary floor was typed in. `hidden` here is the explicit toggle, not the
+  // tab-derived effective value: saving on the Saved tab must not store "show hidden" as a filter.
+  const savedSearchState: SavedSearchState = useMemo(() => ({
+    search,
+    salaryCurrency: preferences?.salaryCurrency ?? null,
+    filters: {
+      countryCode: selectedCountryCode,
+      location: selectedLocation,
+      category: selectedCategory,
+      level: selectedLevel,
+      jobType: selectedJobType,
+      workModel: selectedWorkModel || (remoteOnly ? "remote" : ""),
+      datePosted: selectedDatePosted,
+      experience: selectedExperience,
+      salaryMin: selectedSalaryMin,
+      sourceType: selectedSourceType,
+      company: selectedCompany,
+      excludedTitles: selectedExcludedTitles,
+      includedCompanies: selectedIncludedCompanies,
+      excludedCompanies: selectedExcludedCompanies,
+      requiredYears: selectedYears,
+      hidden: viewHiddenJobs,
+      sort: sortBy,
+    },
+  }), [
+    search,
+    preferences?.salaryCurrency,
+    selectedCountryCode,
+    selectedLocation,
+    selectedCategory,
+    selectedLevel,
+    selectedJobType,
+    selectedWorkModel,
+    remoteOnly,
+    selectedDatePosted,
+    selectedExperience,
+    selectedSalaryMin,
+    selectedSourceType,
+    selectedCompany,
+    selectedExcludedTitles,
+    selectedIncludedCompanies,
+    selectedExcludedCompanies,
+    selectedYears,
+    viewHiddenJobs,
+    sortBy,
+  ]);
+
+  const canSaveCurrentSearch = hasAnySavedSearchFilter(savedSearchState);
+
+  // The saved search the current filter set IS, if any. Derived by comparing filter values rather than by
+  // remembering a click: after the reader edits one control the set no longer equals the saved one, and the
+  // empty state must stop naming a search that is not what is on screen.
+  // The comparison is against the state a re-apply would produce, not the stored state verbatim: a salary
+  // floor saved under a different profile currency is deliberately left out on apply (see below), and that
+  // applied form is what the screen holds.
+  const currentSalaryCurrency = preferences?.salaryCurrency ?? null;
+  const appliedFormOf = useCallback(
+    (record: unknown): SavedSearchState => savedSearchForCurrency(readSavedSearch(record).state, currentSalaryCurrency).state,
+    [currentSalaryCurrency]
+  );
+  const activeSavedSearch = useMemo(() => {
+    if (!user) return null;
+    return savedSearches.find((row) => isSameSavedSearchState(appliedFormOf(row.record), savedSearchState)) ?? null;
+  }, [user, savedSearches, appliedFormOf, savedSearchState]);
+  // What a re-applied saved search could not carry over, named for the reader. Derived, so it disappears the
+  // moment the current filters stop being that saved search.
+  const activeSavedSearchGaps = useMemo(() => {
+    if (!activeSavedSearch) return [] as string[];
+    const parsed = readSavedSearch(activeSavedSearch.record);
+    const gaps = parsed.unsupportedKeys.map((key) => unsupportedFilterLabel(key));
+    if (Boolean(parsed.state.filters.salaryMin) && parsed.state.salaryCurrency !== currentSalaryCurrency) {
+      gaps.push(
+        `salary floor saved in ${parsed.state.salaryCurrency ?? "an unset currency"} (your salary currency is ${currentSalaryCurrency ?? "unset"})`
+      );
+    }
+    return gaps;
+  }, [activeSavedSearch, currentSalaryCurrency]);
+
   const handleFilterChange = (patch: Partial<JobFilterValues>) => {
     dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
     if (patch.countryCode !== undefined) setSelectedCountryCode(patch.countryCode);
@@ -2670,6 +2810,91 @@ function JobsPageInner() {
       return true;
     });
   };
+
+  /**
+   * Re-apply a saved search through the same Apply path the drawer uses, so a re-applied search and a
+   * hand-set one cannot diverge. Two honesty cases are reported, never silently absorbed:
+   *  - keys the record carries that this build cannot read (results may be wider than what was saved);
+   *  - a salary floor saved under a different profile currency (the same number is a different amount,
+   *    so the floor is left out and said so).
+   */
+  const handleApplySavedSearch = async (row: SavedSearchRow) => {
+    const parsed = readSavedSearch(row.record);
+    const savedCurrency = parsed.state.salaryCurrency;
+    const currentCurrency = preferences?.salaryCurrency ?? null;
+    const { state: appliedState, currencyLeftOut: currencyChanged } = savedSearchForCurrency(parsed.state, currentCurrency);
+    const applied = await Promise.resolve(handleApplyAllFilters(appliedState.filters));
+    if (!applied) return; // the years capability refused it; handleApplyAllFilters already said why
+    setSearch(parsed.state.search);
+    const notes: string[] = [];
+    if (parsed.unsupportedKeys.length) {
+      notes.push(`This version cannot filter on ${parsed.unsupportedKeys.map(unsupportedFilterLabel).join(", ")}, so these results may be wider than you saved.`);
+    }
+    if (currencyChanged) {
+      notes.push(`The salary floor was saved in ${savedCurrency ?? "an unset currency"} and is left out under your ${currentCurrency ?? "unset"} salary currency.`);
+    }
+    phCapture("saved_search_applied", { path: "/jobs" });
+    if (notes.length) toast.info(`Applied saved search "${row.name}". ${notes.join(" ")}`);
+    else toast.info(`Applied saved search "${row.name}"`);
+  };
+
+  const handleSaveCurrentSearch = async () => {
+    if (!user) return;
+    const name = sanitizeSavedSearchName(saveSearchName);
+    if (!name) {
+      toast.info("Give this search a name first.");
+      return;
+    }
+    if (savedSearchNameTaken(savedSearches, name)) {
+      toast.info(`You already have a saved search called "${name}". Pick another name.`);
+      return;
+    }
+    if (savedSearches.length >= SAVED_SEARCH_MAX_PER_USER) {
+      toast.info(`You can keep ${SAVED_SEARCH_MAX_PER_USER} saved searches. Delete one to save another.`);
+      return;
+    }
+    setSavingSearch(true);
+    try {
+      const row = await createSavedSearch(user.id, name, savedSearchState);
+      setSavedSearches((prev) => [...prev, row]);
+      setSaveSearchOpen(false);
+      setSaveSearchName("");
+      phCapture("saved_search_saved", { path: "/jobs" });
+      toast.success(`Saved search "${row.name}".`);
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code;
+      if (code === SAVED_SEARCH_DUPLICATE_CODE) {
+        toast.info(`You already have a saved search called "${name}". Pick another name.`);
+      } else {
+        toast.error("Could not save this search. Try again in a moment.");
+      }
+    } finally {
+      setSavingSearch(false);
+    }
+  };
+
+  const handleDeleteSavedSearch = async (row: SavedSearchRow) => {
+    const previous = savedSearches;
+    setSavedSearches((prev) => prev.filter((item) => item.id !== row.id));
+    try {
+      await deleteSavedSearch(row.id);
+      toast.info(`Deleted saved search "${row.name}".`);
+    } catch {
+      setSavedSearches(previous);
+      toast.error("Could not delete that saved search. Try again.");
+    }
+  };
+
+  // A name offered when the box opens, so saving costs one tap plus an edit at most.
+  const suggestedSavedSearchName = useMemo(() => {
+    const parts = [
+      selectedCategory ? jobFunctionLabel(selectedCategory) : "",
+      selectedLevel ? parseExperienceLevels(selectedLevel).map((level) => EXPERIENCE_LEVEL_LABELS[level]).join(", ") : "",
+      selectedLocation || selectedCountryCode,
+      search.trim(),
+    ].filter(Boolean);
+    return sanitizeSavedSearchName(parts.slice(0, 3).join(" \u00b7 ")) || "My search";
+  }, [selectedCategory, selectedLevel, selectedLocation, selectedCountryCode, search]);
 
   const jobTabs: TopBarTab[] = [
     {
@@ -3049,6 +3274,8 @@ function JobsPageInner() {
                           ? appliedCount === 0
                             ? "No tracked applications yet"
                             : "No applied jobs match your active filters"
+                          : activeSavedSearch
+                          ? `Nothing matches your saved search "${activeSavedSearch.name}" right now`
                           : hasActiveFilters
                           ? "No positions match your active filters"
                           : savedNarrowingActive
@@ -3066,6 +3293,8 @@ function JobsPageInner() {
                           ? appliedCount === 0
                             ? "Mark jobs as applied to track interview stages, application dates, and notes in one place."
                             : "Try clearing or broadening your filters to view all your applied positions."
+                          : activeSavedSearch
+                          ? "No live job matches this saved search. Widen or reset the filters, or delete it from Saved searches."
                           : hasActiveFilters
                           ? "Try adjusting your search keyword, work model, or level filters to view more opportunities."
                           : savedNarrowingActive
@@ -3277,6 +3506,129 @@ function JobsPageInner() {
                       </dl>
                     )}
                   </section>
+
+                  {user && (
+                  <>
+                  <div className="border-b border-[#E2E8F0]" />
+
+                  {/* Saved searches: the reader's own named filter sets, one click to re-apply. Signed-in only
+                      (a guest has no row to store one in); the save control is offered only when there is a
+                      filter or a keyword to save, and the applied row is marked by comparing filter values. */}
+                  <section className="space-y-2" data-testid="saved-searches" aria-labelledby="saved-searches-title">
+                    <div className="flex items-center justify-between">
+                      <h3 id="saved-searches-title" className="font-bold text-sm text-[#0F172A]">Saved searches</h3>
+                      {savedSearches.length > 0 && (
+                        <span className="text-[11px] text-[#64748B]">{savedSearches.length}/{SAVED_SEARCH_MAX_PER_USER}</span>
+                      )}
+                    </div>
+                    {saveSearchOpen ? (
+                      <form
+                        className="space-y-1.5"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void handleSaveCurrentSearch();
+                        }}
+                      >
+                        <input
+                          ref={saveSearchNameRef}
+                          type="text"
+                          value={saveSearchName}
+                          onChange={(event) => setSaveSearchName(event.target.value)}
+                          maxLength={60}
+                          placeholder="Name this search"
+                          aria-label="Saved search name"
+                          className="w-full rounded-xl border border-[#E2E8F0] px-2.5 py-2 text-xs text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#93C5FD]"
+                        />
+                        <div className="flex gap-1.5">
+                          <button
+                            type="submit"
+                            disabled={savingSearch || !sanitizeSavedSearchName(saveSearchName)}
+                            className="flex-1 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold py-2 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed min-h-[36px]"
+                          >
+                            {savingSearch ? "Saving…" : "Save"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSaveSearchOpen(false);
+                              setSaveSearchName("");
+                            }}
+                            className="rounded-xl bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] text-xs font-bold px-3 py-2 transition cursor-pointer min-h-[36px]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSaveSearchName(suggestedSavedSearchName);
+                          setSaveSearchOpen(true);
+                        }}
+                        disabled={!canSaveCurrentSearch || savedSearches.length >= SAVED_SEARCH_MAX_PER_USER}
+                        title={
+                          savedSearches.length >= SAVED_SEARCH_MAX_PER_USER
+                            ? `You can keep ${SAVED_SEARCH_MAX_PER_USER} saved searches. Delete one to save another.`
+                            : canSaveCurrentSearch
+                            ? "Save these filters under a name"
+                            : "Set a keyword or at least one filter first"
+                        }
+                        className="w-full text-left p-2.5 rounded-xl text-xs font-medium transition cursor-pointer flex items-center gap-2.5 hover:bg-slate-50 text-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <BookmarkPlus className="w-4 h-4 text-[#2563EB] shrink-0" />
+                        <span className="truncate">Save this search</span>
+                      </button>
+                    )}
+                    {activeSavedSearchGaps.length > 0 && (
+                      <p role="status" className="text-[11px] leading-snug text-[#B45309]">
+                        Not applied from this saved search: {activeSavedSearchGaps.join("; ")}. Results may be wider than you saved.
+                      </p>
+                    )}
+                    {savedSearches.length > 0 ? (
+                      <div className="space-y-1.5">
+                        {savedSearches.map((row) => {
+                          const isActive = activeSavedSearch?.id === row.id;
+                          return (
+                            <div
+                              key={row.id}
+                              className={`flex items-center gap-1 rounded-xl ${isActive ? "bg-blue-50" : "hover:bg-slate-50"}`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void handleApplySavedSearch(row);
+                                }}
+                                aria-current={isActive ? "true" : undefined}
+                                className={`flex-1 min-w-0 text-left p-2.5 rounded-xl text-xs font-medium transition cursor-pointer flex items-center gap-2.5 ${
+                                  isActive ? "text-[#1E3A8A] font-bold" : "text-slate-700"
+                                }`}
+                              >
+                                <span className={`w-1 h-5 rounded-full shrink-0 ${isActive ? "bg-[#2563EB]" : "bg-slate-300"}`} />
+                                <span className="truncate">{row.name}</span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Delete saved search ${row.name}`}
+                                onClick={() => {
+                                  void handleDeleteSavedSearch(row);
+                                }}
+                                className="p-2 text-[#94A3B8] hover:text-[#B91C1C] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      !saveSearchOpen && (
+                        <p className="text-xs text-[#475569]">Save the filters you use often and apply them again in one click.</p>
+                      )
+                    )}
+                  </section>
+                  </>
+                  )}
 
                   {suggestedSearches && suggestedSearches.length > 0 && (
                   <>

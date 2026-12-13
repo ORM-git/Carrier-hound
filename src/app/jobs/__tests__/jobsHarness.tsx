@@ -14,6 +14,8 @@ export type Transport = (opts: any) => Promise<GetJobsResult>;
 
 export const h = {
   user: null as null | { id: string; email: string },
+  /** Rows the fake `saved_searches` table holds. A test seeds it (or reads it) to prove what was stored. */
+  savedSearchRows: [] as any[],
   isPro: false,
   /** Whether the billing read is definitive. false models the unknown state (owner P0 9 Dec). */
   proDefinitive: true,
@@ -41,6 +43,7 @@ export function resetHarness() {
   h.byIdMasked = false;
   h.calls = [];
   h.candidateProfile = async () => null;
+  h.savedSearchRows = [];
   h.desktop = false;
   h.router.replace.mockReset();
   h.router.push.mockReset();
@@ -108,11 +111,85 @@ export const supabaseClientMock = () => ({
       getUser: async () => ({ data: { user: null }, error: null }),
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
     },
-    from: () => {
+    from: (table: string) => {
+      // Saved searches (13 Dec) are the one table the jobs page reads and writes; everything else stays
+      // closed, so no test can start depending on a database it did not declare.
+      if (table === "saved_searches") return savedSearchesTable();
       throw new Error("FIXTURE: no database access from the jobs page tests");
     },
   }),
 });
+
+/**
+ * Minimal PostgREST stand-in for `saved_searches`: select/eq/order, insert(...).select().single(), and
+ * delete().eq(). Rows are plain objects held in `h.savedSearchRows`, so a test can assert exactly what the
+ * page stored, not a summary of it.
+ */
+function savedSearchesTable() {
+  const predicates: Array<(row: any) => boolean> = [];
+  let mode: "select" | "insert" | "delete" = "select";
+  let inserted: any = null;
+  let orderBy: { key: string; ascending: boolean } | null = null;
+  const matches = () => h.savedSearchRows.filter((row) => predicates.every((predicate) => predicate(row)));
+  const result = () => {
+    if (mode === "delete") {
+      const doomed = new Set(matches().map((row) => row.id));
+      h.savedSearchRows = h.savedSearchRows.filter((row) => !doomed.has(row.id));
+      return { data: null, error: null };
+    }
+    let rows = matches().map((row) => ({ ...row }));
+    if (orderBy) {
+      const { key, ascending } = orderBy;
+      rows = rows.sort((a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0) * (ascending ? 1 : -1));
+    }
+    return { data: rows, error: null };
+  };
+  const api: any = {
+    select: () => api,
+    eq: (column: string, value: unknown) => {
+      predicates.push((row) => row[column] === value);
+      return api;
+    },
+    order: (key: string, options?: { ascending?: boolean }) => {
+      orderBy = { key, ascending: options?.ascending !== false };
+      return api;
+    },
+    insert: (row: any) => {
+      mode = "insert";
+      const duplicate = h.savedSearchRows.some(
+        (existing) =>
+          existing.user_id === row.user_id &&
+          String(existing.name).trim().toLowerCase() === String(row.name).trim().toLowerCase()
+      );
+      if (duplicate) {
+        inserted = { error: { code: "23505", message: "duplicate key value violates unique constraint" } };
+      } else {
+        inserted = {
+          row: {
+            id: `saved-${h.savedSearchRows.length + 1}`,
+            created_at: new Date(Date.now() + h.savedSearchRows.length).toISOString(),
+            ...row,
+          },
+          error: null,
+        };
+        h.savedSearchRows = [...h.savedSearchRows, inserted.row];
+      }
+      return api;
+    },
+    delete: () => {
+      mode = "delete";
+      return api;
+    },
+    single: async () => {
+      if (mode === "insert") return inserted.error ? { data: null, error: inserted.error } : { data: { ...inserted.row }, error: null };
+      const { data } = result();
+      return { data: data && data[0] ? data[0] : null, error: null };
+    },
+    then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) =>
+      Promise.resolve(result()).then(resolve, reject),
+  };
+  return api;
+}
 
 // --- browser stand-ins ---
 type IOEntry = { cb: IntersectionObserverCallback; els: Element[]; disconnected: boolean };
