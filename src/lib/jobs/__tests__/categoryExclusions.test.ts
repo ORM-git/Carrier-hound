@@ -29,6 +29,12 @@ describe("a chip refuses the occupations its terms cannot help matching", () => 
     expect(matchesCategorySpec({ category: "logistics", title: "Freight Sales Manager" }, spec)).toBe(true);
   });
 
+  it("the HR chip refuses a pay rate and keeps the function", () => {
+    const hr = categoryFilterSpec("hr", true)!;
+    expect(matchesCategorySpec({ category: "other", title: "Plastic Fabricator | $24-$27/hr DOE" }, hr)).toBe(false);
+    expect(matchesCategorySpec({ category: "other", title: "HR Rep" }, hr)).toBe(true);
+  });
+
   it("expresses the exclusions as one top-level NOT pattern, and null when there are none", () => {
     const logistics = categoryFilterNotClause(categoryFilterSpec("logistics", true)!)!;
     // The shape, not the whole string: the list is measured and will change, and a test that pins every word turns
