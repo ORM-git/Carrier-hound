@@ -5,6 +5,9 @@ import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { radarCityBucket } from "@/lib/geo/radarCityBucket";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
+import { checkDataCeiling } from "@/lib/api/dataCeiling";
+import { checkEndpointLimit } from "@/lib/api/limitStore";
+import { getClientIpFromRequest } from "@/lib/ai/serviceHandler";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 import { createErrorResponse } from "@/lib/api/errorResponse";
 import { reportErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
@@ -98,6 +101,21 @@ export async function GET(req: Request) {
 
       if (!worldwideRemote && !bucket) {
         return createErrorResponse(400, "Unknown city", { code: "UNKNOWN_CITY" });
+      }
+
+      // This endpoint had no limiter at all: it returns the same 25-row pages as search, so it was the
+      // free way to walk the board. Same budget as search, plus the shared data ceiling.
+      const ceiling = await checkDataCeiling(req);
+      if (!ceiling.allowed) {
+        return createErrorResponse(429, "Too many requests. Please try again shortly.", {
+          retryAfter: ceiling.retryAfter || 1,
+        });
+      }
+      const ipLimit = await checkEndpointLimit(getClientIpFromRequest(req), "radarjobs", 60, 60);
+      if (!ipLimit.allowed) {
+        return createErrorResponse(429, "Too many requests. Please try again shortly.", {
+          retryAfter: ipLimit.retryAfter || 1,
+        });
       }
 
       const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10) || 1);

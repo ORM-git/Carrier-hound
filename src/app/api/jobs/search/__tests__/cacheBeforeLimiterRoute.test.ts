@@ -1,5 +1,8 @@
 /**
- * SEARCH_CACHE_BEFORE_LIMITER_ENABLED: a fresh guest cache hit is returned before the rate-limit RPC.
+ * Guest cache vs the rate limiter. A cache hit used to be returnable before the limiter, which made a
+ * repeated query unlimited: 70 identical requests came back 200 with no 429 while 70 varied ones were
+ * throttled. The hit is now counted whichever way the flag is set, so the flag no longer changes the
+ * limiter path - that is the contract these tests hold.
  * Real GET /api/jobs/search, in-memory Supabase fake and Redis. No DB, no network.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -76,17 +79,17 @@ describe("SEARCH_CACHE_BEFORE_LIMITER_ENABLED", () => {
     expect(db.rpcCalls).toBe(2);
   });
 
-  it("ON: a cache hit makes no limiter RPC, a miss still does, and the body is identical", async () => {
+  it("ON: a cache hit is still counted, so a repeated query cannot run unlimited", async () => {
     process.env[SEARCH_CACHE_BEFORE_LIMITER_FLAG] = "true";
     const a = await guest();
     expect(a.cache).toBeNull();
-    expect(db.rpcCalls).toBe(1);
     const b = await guest();
     const c = await guest();
     expect(b.cache).toBe("hit");
     expect(c.cache).toBe("hit");
     expect(b.text).toBe(a.text);
-    expect(db.rpcCalls).toBe(1);
+    // one RPC per request, hits included: the count is what a scraper cannot escape by repeating a query
+    expect(db.rpcCalls).toBe(3);
   });
 
   it("ON: a request with an Authorization header is never served from the guest cache and is still limited", async () => {

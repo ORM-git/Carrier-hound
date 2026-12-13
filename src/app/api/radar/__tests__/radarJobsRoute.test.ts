@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   rows: [] as any[],
@@ -86,6 +86,46 @@ function call(qs: string, token?: string) {
     })
   );
 }
+
+
+describe("the per-IP limiter on this route", () => {
+  const KEY = "__cmRateLimitStore";
+  const g = globalThis as unknown as Record<string, unknown>;
+  afterEach(() => { delete g[KEY]; });
+
+  it("answers 429 with Retry-After on the 61st request from one IP in a minute", async () => {
+    const counts = new Map<string, number>();
+    g[KEY] = async (key: string, max: number) => {
+      const n = (counts.get(key) || 0) + 1;
+      counts.set(key, n);
+      return { allowed: n <= max, retryAfter: n <= max ? 0 : 30 };
+    };
+    const one = (ip: string) =>
+      GET(new Request("http://localhost/api/radar/jobs?city=Tel%20Aviv&pageSize=12", {
+        headers: { "cf-connecting-ip": ip },
+      }));
+
+    for (let i = 1; i <= 60; i++) {
+      expect((await one("203.0.113.9")).status).not.toBe(429);
+    }
+    const denied = await one("203.0.113.9");
+    expect(denied.status).toBe(429);
+    expect(Number(denied.headers.get("Retry-After"))).toBeGreaterThan(0);
+    // a different caller is unaffected
+    expect((await one("198.51.100.4")).status).not.toBe(429);
+  }, 60000);
+
+  // A store outage must not become an error page. The shared store reports it as allowed:false with
+  // source "unavailable" - not as a throw - so the route has to read that as "nothing was counted".
+  it("serves the page when the store reports itself unavailable", async () => {
+    g[KEY] = async () => ({ allowed: false, retryAfter: 30, source: "unavailable" });
+    const res = await GET(new Request("http://localhost/api/radar/jobs?city=Tel%20Aviv&pageSize=12", {
+      headers: { "cf-connecting-ip": "203.0.113.9" },
+    }));
+    expect(res.status).not.toBe(429);
+    expect(res.status).toBe(200);
+  });
+});
 
 beforeEach(() => {
   h.rows = [row];

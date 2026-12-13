@@ -34,6 +34,7 @@ import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
+import { checkDataCeiling } from "@/lib/api/dataCeiling";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
@@ -145,6 +146,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
 
     if (!isLegacy && !loadTestBypass(req)) {
       const clientIp = getClientIpFromRequest(req);
+      const ceiling = await checkDataCeiling(req);
+      if (!ceiling.allowed) {
+        return NextResponse.json(
+          { error: "Too many requests. Please try again shortly.", retryAfter: ceiling.retryAfter },
+          { status: 429, headers: { "Retry-After": String(ceiling.retryAfter || 1) } }
+        );
+      }
       const ipLimit = await checkSharedRateLimit(
         `recommended:ip:${clientIp}`,
         SEARCH_RATE_LIMIT.maxRequests,

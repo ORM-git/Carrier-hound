@@ -29,10 +29,10 @@ import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin,
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, SEARCH_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
+import { checkDataCeiling } from "@/lib/api/dataCeiling";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { SEARCH_EDGE_CACHE_FLAG, applyGuestEdgeCache, searchEdgeCacheEnabled } from "@/lib/cache/guestEdgeCacheHeaders";
-import { SEARCH_CACHE_BEFORE_LIMITER_FLAG, searchCacheBeforeLimiterEnabled } from "@/lib/cache/searchCacheBeforeLimiter";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
 import { FEED_SESSION_SECRET_ENV, MAX_MEMBERS, orderSurvivors, readFeedPage } from "@/lib/pagination/feedSession";
@@ -114,18 +114,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Stale-while-revalidate is only allowed when a waitUntil exists to run the refresh; a refresh run skips the read.
     const sharedCachePromise = sharedSearchCache(req, (n) => getRuntimeEnv(n, cfEnv), { allowStale: Boolean(waitUntil), skipRead: opts.revalidate === true, waitUntil });
 
-    // SEARCH_CACHE_BEFORE_LIMITER_ENABLED (default OFF): a fresh guest cache hit is returned before the rate limit, so it costs no
-    // database call. A miss, a stale entry, a signed-in request or any cache error falls through to the limiter unchanged.
-    if (!isLegacy && !opts.revalidate && searchCacheBeforeLimiterEnabled(getRuntimeEnv(SEARCH_CACHE_BEFORE_LIMITER_FLAG, cfEnv))) {
-      const early = await sharedCachePromise;
-      if (early.hit) {
-        log.info("search_timing", { cache: "hit-before-limiter", totalMs: Date.now() - tStart });
-        return early.hit;
-      }
-    }
-
     // A revalidation run is internal (spawned by a request that already passed the limiter): it is not counted again.
     if (!isLegacy && !opts.revalidate && !loadTestBypass(req)) {
+      const ceiling = await checkDataCeiling(req);
+      if (!ceiling.allowed) {
+        return NextResponse.json(
+          { error: "Too many requests. Please try again shortly.", retryAfter: ceiling.retryAfter },
+          { status: 429, headers: { "Retry-After": String(ceiling.retryAfter || 1) } }
+        );
+      }
       const clientIp = getClientIpFromRequest(req);
       const ipLimit = await checkSharedRateLimit(
         `search:ip:${clientIp}`,
