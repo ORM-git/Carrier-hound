@@ -62,7 +62,7 @@ import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/j
 import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
-import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
+import { parseSourceTypeParam, sourceTypesForBucket } from "@/lib/jobs/sourceTypeParam";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
@@ -768,13 +768,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     }
     if (sourceTypeParse.kind === "ok" && hasServiceKey) {
       const st = sourceTypeParse.value;
-      if (st === "ats") {
-        query = query.or("source_type.eq.ats,source.ilike.%board%,source.ilike.%greenhouse%,source.ilike.%lever%,source.ilike.%ashby%");
-      } else if (st === "direct") {
-        query = query.or("source_type.eq.direct,source_type.eq.ats");
-      } else {
-        query = query.or("source_type.eq.aggregator,source_type.eq.feed,source_type.eq.api");
-      }
+      // One chip, one list of source types (sourceTypesForBucket). The hand-written OR lists that used to live here
+      // covered three of the twelve values the column uses, so 17,967 rows were unreachable from any chip.
+      query = query.in("source_type", sourceTypesForBucket(st));
     }
 
 
