@@ -728,7 +728,9 @@ const frame = now => {
     spikes[k].material.uniforms.uI.value = lit;
     const rs = (0.05 + 0.1 * c.w) * grow * (c.i === sel ? 1.6 : 1) * ringW;
     rings[k].scale.setScalar(Math.max(rs, 0.0001)); rings[k].material.uniforms.uTime.value = T; rings[k].material.uniforms.uI.value = lit;
-    W24[k] = c.w * grow;
+    // The shader declares float uHubW[24] and three.js uploads the array as-is, so a write past the
+    // end leaves an invalid uniform behind every frame. Cities past the glow still draw their pin.
+    if (k < W24.length) W24[k] = c.w * grow;
   });
   ringPool.forEach(m => { if (m.userData.t < 1) { m.userData.t = Math.min(1, m.userData.t + dt / 1.6); m.material.uniforms.uT.value = m.userData.t; m.scale.setScalar(m.userData.s * 2.2); if (m.userData.t >= 1) m.visible = false; } });
 
