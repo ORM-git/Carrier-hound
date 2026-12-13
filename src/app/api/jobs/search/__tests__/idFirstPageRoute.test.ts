@@ -78,7 +78,10 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     state.inFilters = [];
     state.shuffleOnIn = false;
     state.users = {};
-    state.tables = { jobs: [mk(1), mk(2), mk(3)], jobs_public: [mk(1), mk(2), mk(3)], subscriptions: [] };
+    // Enough rows to fill the default page, so the filter-relaxation ladder (which only tops up a short first page)
+    // stays out of this test. The ladder has its own file: relaxationLadder.test.ts.
+    const many = Array.from({ length: 25 }, (_, i) => mk(i + 1));
+    state.tables = { jobs: many, jobs_public: many, subscriptions: [] };
   });
 
   it("flag OFF: one jobs query with the full column list, no id-only pass, no id IN filter", async () => {
