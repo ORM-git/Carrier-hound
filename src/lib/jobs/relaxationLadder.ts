@@ -8,8 +8,9 @@
  * sixth card with nothing on the card saying why. That is worse than a shorter list, because the filter the reader
  * set is the one thing they can see.
  *
- * So the order below is the fix, and it is the only place the order is written down. Both routes build their rung
- * list from `planRungs`, so search and recommended cannot drift:
+ * So the order below is the fix, and it is the only place the order is written down. /api/jobs/recommended builds its
+ * rung list from `planRungs` today; /api/jobs/search is the next change and will import the same function, so the two
+ * routes cannot drift once both are wired:
  *
  *   salary, date posted, work model, job type, level, location, CATEGORY, country
  *
@@ -87,9 +88,15 @@ export function rungLabels(relaxations: readonly string[] | null | undefined): s
   return relaxations.map((r) => byRelaxation.get(r) ?? r);
 }
 
+/** "A", "A and B", "A, B and C" - a list that ends where it should. */
+function joinLabels(labels: string[]): string {
+  if (labels.length <= 1) return labels[0] ?? "";
+  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
+}
+
 /** The sentence a card or a list header shows for one row's relaxations. */
 export function relaxedReason(relaxations: readonly string[] | null | undefined): string | null {
   const labels = rungLabels(relaxations);
   if (labels.length === 0) return null;
-  return `Shown because your ${labels.join(", ")} filter ${labels.length > 1 ? "were" : "was"} relaxed`;
+  return `Shown because your ${joinLabels(labels)} ${labels.length > 1 ? "filters were" : "filter was"} relaxed`;
 }

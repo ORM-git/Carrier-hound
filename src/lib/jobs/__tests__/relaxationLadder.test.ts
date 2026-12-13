@@ -47,7 +47,9 @@ describe("what the reader is told", () => {
 
   it("says why the row is there, in one sentence", () => {
     expect(relaxedReason(["role"])).toBe("Shown because your Category filter was relaxed");
-    expect(relaxedReason(["date", "job_type"])).toBe("Shown because your Date posted, Job type filter were relaxed");
+    // Read it out loud: a list that ends, and a plural noun that agrees with it.
+    expect(relaxedReason(["date", "job_type"])).toBe("Shown because your Date posted and Job type filters were relaxed");
+    expect(relaxedReason(["date", "job_type", "role"])).toBe("Shown because your Date posted, Job type and Category filters were relaxed");
     expect(relaxedReason([])).toBeNull();
   });
 
