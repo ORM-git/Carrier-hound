@@ -227,6 +227,17 @@ function globeListeners() {
   return h.added.filter((l) => owned(l.target));
 }
 
+
+// The drawer must send the reader's access token: the route masks company, location and salary for a
+// request that carries none, which is how every reader ended up seeing "Verified Employer".
+vi.mock("@/lib/supabase/client", () => ({
+  createClient: () => ({
+    auth: {
+      getSession: async () => ({ data: { session: { access_token: "test-token" } } }),
+    },
+  }),
+}));
+
 describe("the ported globe builds and draws real cities", () => {
   it("constructs a renderer and renders frames", async () => {
     const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
@@ -286,6 +297,40 @@ describe("the ported globe builds and draws real cities", () => {
       expect(bucket, `${CITIES[i].name} would send city=${sent} and get 400`).not.toBeNull();
       expect(bucket!.name).toBe(CITIES[i].name);
     }
+  }, 30000);
+
+  it("sends the reader's token, shows every fetched role, and prints no raw enum", async () => {
+    h.drawerJobs = Array.from({ length: 12 }, (_, i) => ({
+      id: `job-${i}`,
+      title: `Role ${i}`,
+      company: "Amazon",
+      location: "Tel Aviv",
+      remoteScope: "onsite",
+      jobType: i < 2 ? "full-time" : "job",
+      salaryText: null,
+      verified: true,
+      postedAt: "2026-12-13T04:00:00+00:00",
+      domain: "amazon.com",
+    })) as any;
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { container } = render(<CmGlobe />);
+    await waitFor(() => expect(container.querySelectorAll(".pin").length).toBe(CITIES.length), { timeout: 4000 });
+    container.querySelectorAll<HTMLButtonElement>(".pin")[0].click();
+    await waitFor(() => expect(container.querySelectorAll("#jobs li.job").length).toBe(12), { timeout: 6000 });
+
+    // 1. the token went with the request
+    const call = (globalThis.fetch as any).mock.calls.find((c: any[]) => String(c[0]).includes("/api/radar/jobs"));
+    expect(call?.[1]?.headers?.Authorization).toBe("Bearer test-token");
+    // 2. twelve rows, and a line that claims only that
+    expect(container.querySelector("#shShowing")?.textContent).toBe("12 roles shown");
+    expect(container.textContent).not.toContain("of 31,740");
+    // 3. the raw enum never reaches the page, and a real type still does
+    const tags = Array.from(container.querySelectorAll("#jobs li.job .tags span")).map((t) => t.textContent);
+    expect(tags).not.toContain("job");
+    expect(tags).toContain("Full-time");
+    // 4. the logo comes from the shared chain
+    const img = container.querySelector("#jobs li.job .logo img") as HTMLImageElement | null;
+    expect(img?.getAttribute("src")).toContain("unavatar.io/amazon.com");
   }, 30000);
 
   it("draws every city the board returns, not only the design's original list", async () => {

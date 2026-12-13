@@ -18,6 +18,8 @@
  */
 import * as THREE from 'three';
 import { useEffect } from 'react';
+import { createClient } from '@/lib/supabase/client';
+import { logoCandidatesFor } from '@/components/CompanyLogo';
 
 export function useCmGlobe(
   rootRef: React.RefObject<HTMLElement | null>,
@@ -365,17 +367,35 @@ let tab = 'best', jobsT = 0;
 // The city's real jobs, fetched from the route that filters on the base table with the same city
 // bucket the pin counts. Masked per viewer server-side; no client-side invention.
 const JOBS = new Map();
+// The route masks company, location and salary unless the request carries the reader's access token and that
+// reader is Pro (route.ts:111-124). The old globe sent it (JobRadarGlobe.tsx:584-599) and the port did not, so
+// every reader - paying ones included - saw "Verified Employer". One read per page, cached.
+let tokenPromise = null;
+const sessionToken = () => {
+  if (!tokenPromise) {
+    tokenPromise = (async () => {
+      try {
+        const { data } = await createClient().auth.getSession();
+        return data?.session?.access_token || null;
+      } catch { return null; }
+    })();
+  }
+  return tokenPromise;
+};
 const loadJobs = async (c) => {
   // The route resolves a registry id or a display name. A slug ("san-francisco") answers 400
   // UNKNOWN_CITY, which is why every multi-word city used to open an empty drawer.
   const key = c.id || c.slug;
   if (JOBS.has(key)) return JOBS.get(key);
-  const res = await fetch(`/api/radar/jobs?city=${encodeURIComponent(key)}&pageSize=12`, { headers: { Accept: 'application/json' } });
+  const token = await sessionToken();
+  const res = await fetch(`/api/radar/jobs?city=${encodeURIComponent(key)}&pageSize=12`, {
+    headers: token ? { Accept: 'application/json', Authorization: `Bearer ${token}` } : { Accept: 'application/json' },
+  });
   if (!res.ok) throw new Error(`jobs ${res.status}`);
   const payload = await res.json();
   const jobs = (payload.jobs || []).map((j) => ({
     id: j.id, title: j.title, co: j.company, area: j.location, mode: j.remoteScope === 'remote' ? 'Remote' : (j.remoteScope === 'hybrid' ? 'Hybrid' : 'On-site'),
-    type: (j.jobType || 'full_time').replace('_', ' '), pay: j.salaryText || '', posted: j.postedAt,
+    type: j.jobType || '', pay: j.salaryText || '', posted: j.postedAt, domain: j.domain ?? null, logoUrl: j.logoUrl ?? null,
     hrs: j.postedAt ? Math.max(1, Math.round((Date.now() - Date.parse(j.postedAt)) / 36e5)) : null,
     verified: !!j.verified, lg: LOGO[hash(j.company || 'Career Monke') % LOGO.length],
   }));
@@ -399,7 +419,9 @@ const renderJobs = async (skeleton) => {
   if (cancelled) return;
   if (tab === 'remote') list = list.filter(j => j.mode === 'Remote');
   if (tab === 'new') list = [...list].sort((a, b) => (a.hrs ?? 9e9) - (b.hrs ?? 9e9));
-  list = list.slice(0, 6);
+  // The route sends twelve. The drawer used to render six of them and print the city's whole count beside it,
+  // which promised a list nobody could reach. Show what was fetched and say only that.
+  list = list.slice(0, 12);
   ul.replaceChildren(...(list.length ? list.map((j, k) => {
     const li = mk('li', 'job');
     li.style.setProperty('--i', String(k));
@@ -408,8 +430,23 @@ const renderJobs = async (skeleton) => {
     logo.style.background = j.lg[0];
     logo.style.color = j.lg[1];
     say(logo, initialsOf(j.co));
+    // The same candidate chain CompanyLogo uses: stored logo -> job logo -> domain mark. The initials stay
+    // underneath, so a failed or absent image leaves the tile readable instead of blank.
+    const cands = logoCandidatesFor({ company: j.co, logoUrl: j.logoUrl, domain: j.domain }).candidates;
+    if (cands.length) {
+      // eslint-disable-next-line @next/next/no-img-element -- built as a node, not JSX; the drawer is imperative DOM
+      const img = document.createElement('img');
+      img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+      img.addEventListener('error', () => img.remove());
+      img.src = cands[0];
+      logo.append(img);
+    }
     const tags = mk('div', 'tags');
-    tags.append(say(mk('span'), j.mode), say(mk('span'), j.type));
+    tags.append(say(mk('span'), j.mode));
+    // job_type is a raw column and 506,274 of 680k rows hold the literal "job". Print a type only when it says
+    // something a reader can use; the mislabelled rows are an ingest question, not a drawer one.
+    const TYPE_LABEL = { 'full-time': 'Full-time', 'part-time': 'Part-time', contract: 'Contract', internship: 'Internship' };
+    if (TYPE_LABEL[j.type]) tags.append(say(mk('span'), TYPE_LABEL[j.type]));
     if (j.pay) tags.append(say(mk('span', 'pay'), j.pay));
     if (j.hrs != null) tags.append(say(mk('span', 'ago'), ago(j.hrs)));
     const body = mk('div');
@@ -417,7 +454,7 @@ const renderJobs = async (skeleton) => {
     li.append(logo, body);
     return li;
   }) : [say(mk('li', 'empty'), 'No open roles in this city right now.')]));
-  $('#shShowing').textContent = `Showing ${list.length} of ${fmt(C[sel].to)} roles`;
+  $('#shShowing').textContent = `${list.length} roles shown`;
 };
 let countRaf = 0, frameRaf = 0, blurT = 0, hashT = 0;
 const countUp = (el, to, pre = '', suf = '') => {
