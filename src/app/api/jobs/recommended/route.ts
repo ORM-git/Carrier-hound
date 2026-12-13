@@ -1011,6 +1011,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const slug = sanitizeSearchQuery(categoryParam).toLowerCase().trim();
       return slug && slug !== "all" ? expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c)) : [];
     })();
+    // Owner, 13 Dec: a row outside the category the reader picked carries no number. 79% on a job he did not ask for
+    // is a percentage of a question he did not ask. The category is no longer a rung, so the only way such a row can
+    // reach a reader is the tail (the corpus newest-first past the pool), and the rule holds there too: it may appear
+    // after every exact match, with no score on it.
+    const selectedCategoryValues = new Set(cheapCategoryValues.map((c) => String(c).toLowerCase()));
+    const outsideSelectedCategory = (row: any) =>
+      selectedCategoryValues.size > 0 && !selectedCategoryValues.has(String(row?.category ?? "").toLowerCase());
     const buildCheapRecentQuery = (withCategory: boolean) => {
       let query = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) query = query.eq("is_active", true);
@@ -1724,9 +1731,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           logo_url: row.logo_url || row.companies?.logo_url || null,
           // A relaxed-tier row prints no number: it was admitted by a different rule, so its score is not on the
           // same scale as the exact rows above it (owner, 13 Dec: a card never prints a number the sort did not use).
-          matchScore: (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) > 0
+          matchScore: outsideSelectedCategory(row)
             ? null
-            : sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
+            : (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) > 0
+              ? null
+              : sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
           scoreRevision: scoreInputRevision(row, true, scoredAt),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
         }, lockOn, true);
@@ -1760,9 +1769,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         logo_url: null,
         // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
         // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
-        matchScore: (isPro || isSignedIn) && (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) === 0
-          ? sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt)
-          : null,
+        matchScore: outsideSelectedCategory(row)
+          ? null
+          : (isPro || isSignedIn) && (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) === 0
+            ? sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt)
+            : null,
         scoreRevision: scoreInputRevision(row, false, scoredAt),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
       }, lockOn, false);
