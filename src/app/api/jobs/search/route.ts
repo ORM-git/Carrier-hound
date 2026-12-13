@@ -1425,8 +1425,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           applyDestination: classifyApplyDestination(row.apply_url || ""),
           // Lean list row: description stays server-side; the single-job branch above stays complete.
           ...leanProListFields(row),
-          scoreRevision: scoreInputRevision(row, true, scoredAt),
-          matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
+          scoreRevision: stampRow(row, displayAnswers, true, scoredAt).scoreRevision,
+          matchScore: stampRow(row, displayAnswers, isPro, scoredAt).matchScore,
           postedAt: row.posted_at || row.created_at,
           firstSeenAt: row.first_seen_at ?? null,
           companyDomain: row.companies?.domain || null,
@@ -1465,9 +1465,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // server-side. The card renders it; the description itself still never leaves the server.
         experience: experienceFact(row),
         skills: [],
-        scoreRevision: scoreInputRevision(row, false, scoredAt),
+        scoreRevision: stampRow(row, displayAnswers, false, scoredAt).scoreRevision,
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
-        matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
+        matchScore: (isPro || userId) ? stampRow(row, displayAnswers, isPro, scoredAt).matchScore : null,
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
