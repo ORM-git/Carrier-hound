@@ -121,14 +121,15 @@ export interface AdvancedCapabilities {
    * Title-based exclusions (typed title exclusions, staffing agencies via the curated company list) are applied:
    * owner gate + service key.
    *
-   * IC/manager is NOT covered here. `roleTrack` reaches the query only through the preference-exclusions path, which
-   * needs PREFERENCE_EXCLUSIONS_ENABLED=true (see `workAuthExclusions` below and recommended/route.ts). Measured on
-   * production 13 Dec 2026 with `roleTrack=manager` and `roleTrack=ic` on the same feed: identical 25 rows in the same
-   * order, SDR/IC titles under both, and GET /api/jobs/capabilities reporting `workAuthExclusions: false`. The earlier
-   * note here said "measured live on 12 Dec - roleTrack=manager returns only manager-titled rows, roleTrack=ic returns
-   * none"; that was not production as it stands today, and "ic returns none" was never a pass - a role filter that
-   * returns nothing for the IC value is a filter with a wrong predicate, not a working one. Re-measure with the flag on
-   * before quoting either half of it.
+   * IC/manager is applied through the preference-exclusions path (PREFERENCE_EXCLUSIONS_ENABLED=true, which
+   * /api/jobs/capabilities reports as this field). Measured on production 13 Dec 2026 with `roleTrack=manager` and
+   * `roleTrack=ic` on the same feed: identical 25 rows in the same order, SDR titles under both. The cause is the rule,
+   * not the wiring: IC_TITLE_ILIKE in preferenceExclusions.ts lists engineer/developer/analyst/designer/scientist and
+   * friends but nothing for go-to-market titles, so an "Sales Development Representative" is `unclear` and the
+   * documented rule keeps unclear rows visible under BOTH values. On a sales-heavy pool that makes the two values
+   * indistinguishable. The earlier note here said "measured live on 12 Dec - roleTrack=manager returns only
+   * manager-titled rows, roleTrack=ic returns none"; neither half holds on production today, and "ic returns none" was
+   * never a pass - a role filter returning nothing for the IC value is a wrong predicate, not a working one.
    */
   titleExclusions: boolean;
   /**
