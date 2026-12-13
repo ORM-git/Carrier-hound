@@ -28,8 +28,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 81.46,
-    "scoreRevision": "3.f.c3b22a03"
+    "matchScore": 70,
+    "scoreRevision": "4.f.c3b22a03"
    },
    {
     "id": "m-strict-2",
@@ -58,8 +58,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 78.1,
-    "scoreRevision": "3.f.530ba306"
+    "matchScore": 64,
+    "scoreRevision": "4.f.530ba306"
    },
    {
     "id": "m-twin-unknown",
@@ -87,8 +87,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
-    "scoreRevision": "3.f.a7e151f0"
+    "matchScore": 44,
+    "scoreRevision": "4.f.a7e151f0"
    },
    {
     "id": "m-twin-known",
@@ -117,8 +117,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
-    "scoreRevision": "3.f.d5d6d505"
+    "matchScore": 44,
+    "scoreRevision": "4.f.d5d6d505"
    }
   ],
   "totalCount": 4,
@@ -126,7 +126,8 @@
   "personalized": true,
   "isPro": false,
   "page": 1,
-  "pageSize": 50
+  "pageSize": 50,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "u1 page 1 of 2": {
   "jobs": [
@@ -157,8 +158,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 81.46,
-    "scoreRevision": "3.f.c3b22a03"
+    "matchScore": 70,
+    "scoreRevision": "4.f.c3b22a03"
    },
    {
     "id": "m-strict-2",
@@ -187,8 +188,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 78.1,
-    "scoreRevision": "3.f.530ba306"
+    "matchScore": 64,
+    "scoreRevision": "4.f.530ba306"
    },
    {
     "id": "m-twin-unknown",
@@ -216,16 +217,18 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
-    "scoreRevision": "3.f.a7e151f0"
+    "matchScore": 44,
+    "scoreRevision": "4.f.a7e151f0"
    }
   ],
   "totalCount": 4,
+  "nextCursor": "t1|2026-11-29T09:00:00.000Z|m-twin-unknown",
   "hasNextPage": true,
   "personalized": true,
   "isPro": false,
   "page": 1,
-  "pageSize": 3
+  "pageSize": 3,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "u1 page 2 of 2": {
   "jobs": [
@@ -256,8 +259,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
-    "scoreRevision": "3.f.d5d6d505"
+    "matchScore": 44,
+    "scoreRevision": "4.f.d5d6d505"
    }
   ],
   "totalCount": 4,
@@ -265,7 +268,8 @@
   "personalized": true,
   "isPro": false,
   "page": 2,
-  "pageSize": 3
+  "pageSize": 3,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "u1 last 7 days": {
   "jobs": [
@@ -296,8 +300,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 81.46,
-    "scoreRevision": "3.f.c3b22a03"
+    "matchScore": 70,
+    "scoreRevision": "4.f.c3b22a03"
    },
    {
     "id": "m-strict-2",
@@ -326,8 +330,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 78.1,
-    "scoreRevision": "3.f.530ba306"
+    "matchScore": 64,
+    "scoreRevision": "4.f.530ba306"
    },
    {
     "id": "m-twin-unknown",
@@ -355,8 +359,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
-    "scoreRevision": "3.f.a7e151f0"
+    "matchScore": 44,
+    "scoreRevision": "4.f.a7e151f0"
    },
    {
     "id": "m-twin-known",
@@ -385,8 +389,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
-    "scoreRevision": "3.f.d5d6d505"
+    "matchScore": 44,
+    "scoreRevision": "4.f.d5d6d505"
    },
    {
     "id": "m-occ-in",
@@ -416,7 +420,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.bc1e0f5"
+    "scoreRevision": "4.f.bc1e0f5"
    }
   ],
   "totalCount": 4,
@@ -424,7 +428,8 @@
   "personalized": true,
   "isPro": false,
   "page": 1,
-  "pageSize": 50
+  "pageSize": 50,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "u1 explicit country IN": {
   "jobs": [
@@ -455,8 +460,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 81.46,
-    "scoreRevision": "3.f.c3b22a03"
+    "matchScore": 70,
+    "scoreRevision": "4.f.c3b22a03"
    },
    {
     "id": "m-strict-2",
@@ -485,8 +490,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 78.1,
-    "scoreRevision": "3.f.530ba306"
+    "matchScore": 64,
+    "scoreRevision": "4.f.530ba306"
    },
    {
     "id": "m-twin-unknown",
@@ -514,8 +519,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
-    "scoreRevision": "3.f.a7e151f0"
+    "matchScore": 44,
+    "scoreRevision": "4.f.a7e151f0"
    },
    {
     "id": "m-twin-known",
@@ -544,8 +549,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
-    "scoreRevision": "3.f.d5d6d505"
+    "matchScore": 44,
+    "scoreRevision": "4.f.d5d6d505"
    },
    {
     "id": "m-occ-in",
@@ -575,7 +580,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.bc1e0f5"
+    "scoreRevision": "4.f.bc1e0f5"
    }
   ],
   "totalCount": 4,
@@ -583,7 +588,8 @@
   "personalized": true,
   "isPro": false,
   "page": 1,
-  "pageSize": 50
+  "pageSize": 50,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "u2 all": {
   "jobs": [
@@ -614,8 +620,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 81.46,
-    "scoreRevision": "3.f.c3b22a03"
+    "matchScore": 70,
+    "scoreRevision": "4.f.c3b22a03"
    },
    {
     "id": "m-strict-2",
@@ -644,8 +650,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 78.1,
-    "scoreRevision": "3.f.530ba306"
+    "matchScore": 64,
+    "scoreRevision": "4.f.530ba306"
    },
    {
     "id": "m-twin-unknown",
@@ -673,8 +679,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
-    "scoreRevision": "3.f.a7e151f0"
+    "matchScore": 44,
+    "scoreRevision": "4.f.a7e151f0"
    },
    {
     "id": "m-twin-known",
@@ -703,8 +709,8 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
-    "scoreRevision": "3.f.d5d6d505"
+    "matchScore": 44,
+    "scoreRevision": "4.f.d5d6d505"
    }
   ],
   "totalCount": 4,
@@ -712,7 +718,8 @@
   "personalized": true,
   "isPro": false,
   "page": 1,
-  "pageSize": 50
+  "pageSize": 50,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "guest all": {
   "jobs": [
@@ -744,7 +751,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.c3b22a03"
+    "scoreRevision": "4.f.c3b22a03"
    },
    {
     "id": "m-occ-in",
@@ -774,7 +781,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.bc1e0f5"
+    "scoreRevision": "4.f.bc1e0f5"
    },
    {
     "id": "m-geo-us",
@@ -804,7 +811,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.6052b0e"
+    "scoreRevision": "4.f.6052b0e"
    },
    {
     "id": "m-twin-unknown",
@@ -833,7 +840,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.a7e151f0"
+    "scoreRevision": "4.f.a7e151f0"
    },
    {
     "id": "m-twin-known",
@@ -863,7 +870,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.d5d6d505"
+    "scoreRevision": "4.f.d5d6d505"
    },
    {
     "id": "m-strict-2",
@@ -893,7 +900,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.530ba306"
+    "scoreRevision": "4.f.530ba306"
    },
    {
     "id": "m-occ-us",
@@ -923,7 +930,7 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.4755cc04"
+    "scoreRevision": "4.f.4755cc04"
    }
   ],
   "totalCount": 7,
@@ -931,6 +938,7 @@
   "personalized": false,
   "isPro": false,
   "page": 1,
-  "pageSize": 50
+  "pageSize": 50,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  }
 }
