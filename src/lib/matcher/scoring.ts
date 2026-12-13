@@ -763,7 +763,7 @@ export function displayMatchScore(job: { matchScore?: number | null }, fallback:
 }
 
 /** Display clamp shared by every match-score surface (cards, detail, Match Insights). Idempotent on a remapped score. */
-export const MATCH_SCORE_FLOOR = 0;
+export const MATCH_SCORE_FLOOR = 50;
 export const MATCH_SCORE_CEIL = 99;
 export function clampMatchScore(score: number): number {
   return Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
@@ -775,9 +775,12 @@ export function clampMatchScore(score: number): number {
  * free card score, the browser fit fallback). A score already remapped goes through clampMatchScore only. Two
  * decimals are kept so ordering by this value matches ordering by raw; display rounds.
  *
- * The floor used to be 50 (owner, 9 Dec). The owner withdrew it on 12 Dec in his own words - a job that matches
- * nothing was showing "FAIR MATCH 50%" - and this morning's screenshot of five 50% cards out of six was that floor
- * still live. A raw 0 now displays as 0: a number the reader can trust, including when the answer is "none".
+ * The owner withdrew the floor on 12 Dec in his own words - a job that matches nothing was showing "FAIR MATCH
+ * 50%" - and it comes off once every card that reaches this clamp has a real score behind it. It is still here for
+ * one case: a reader with no onboarding answers has no ranker score at all, so a row admitted as a saved-role
+ * exception reaches this clamp with nothing computed, and the floor is the only thing that stops it printing 0 for
+ * a job the reader saved. Removing the floor before that path is scored would turn "a number about the masking"
+ * into "a zero about nothing". The floor comes off with the ranker fix, not before it.
  */
 /**
  * The ring, and why it does not equal the average of the tiles beside it.
@@ -794,7 +797,7 @@ export function clampMatchScore(score: number): number {
 export function remapMatchScore(raw: number): number {
   if (typeof raw !== "number" || Number.isNaN(raw)) return MATCH_SCORE_FLOOR;
   const r = Math.max(0, Math.min(100, raw));
-  const v = r <= 78 ? (r * 95) / 78 : 95 + ((r - 78) * 4) / 22;
+  const v = r <= 78 ? 50 + (r * 45) / 78 : 95 + ((r - 78) * 4) / 22;
   return Math.round(Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, v)) * 100) / 100;
 }
 
