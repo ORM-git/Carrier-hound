@@ -8,9 +8,10 @@ name: Oracle description backfill
 # 1 req/s politeness floor is global across all of them. The work is inherently serial.
 #
 # Rules:
-#   * FILL-ONLY. Only rows with no body at all are selected - a row holding a teaser is left alone, because
-#     upgrading snippets is a separate, separately sized decision. Inserts use ON CONFLICT DO NOTHING and
-#     the one UPDATE is guarded on the stored text being null or empty, so a body is never replaced.
+#   * TWO PASSES, PASS TWO OPT-IN. pass=empty (the default) selects only rows with no body at all.
+#     pass=stubs also upgrades rows whose stored text is under the shared 400-char DESCRIPTION_STUB_FLOOR -
+#     Oracle's 43,780 teaser rows - and it does so with a compare-and-set on the exact stored text, never a
+#     blind overwrite, and only when the fetched body is longer. A body is never replaced in either pass.
 #   * BOUNDED BY REQUESTS. --max-requests stops the run mid-board and exits cleanly; the next run resumes
 #     where it stopped, because a filled row no longer matches the query. --max-minutes is a second bound.
 #   * LOUD ON BLOCK. The first 429/403/503 stops the whole run with a non-zero exit.
@@ -39,6 +40,14 @@ on:
         required: false
         type: string
         default: '90'
+      pass:
+        description: 'empty = rows with no body at all, stubs = also upgrade teaser rows under 400 chars'
+        required: true
+        type: choice
+        options:
+          - empty
+          - stubs
+        default: empty
 
 concurrency:
   group: oracle-description-backfill
@@ -69,11 +78,12 @@ jobs:
           MODE: ${{ github.event.inputs.mode }}
           MAX_REQUESTS: ${{ github.event.inputs.max_requests }}
           MAX_MINUTES: ${{ github.event.inputs.max_minutes }}
+          PASS_KIND: ${{ github.event.inputs.pass }}
         run: |
           set -euo pipefail
-          ARGS="--max-requests=${MAX_REQUESTS:-3600} --max-minutes=${MAX_MINUTES:-90}"
+          ARGS="--max-requests=${MAX_REQUESTS:-3600} --max-minutes=${MAX_MINUTES:-90} --pass=${PASS_KIND:-empty}"
           if [ "${MODE:-dry}" != "apply" ]; then
             ARGS="${ARGS} --dry"
           fi
-          echo "mode=${MODE:-dry} args=${ARGS}"
+          echo "mode=${MODE:-dry} pass=${PASS_KIND:-empty} args=${ARGS}"
           npx tsx scripts/backfill-oracle-descriptions.ts ${ARGS}
