@@ -144156,5 +144156,180 @@
     "type": "pinpoint",
     "target": "wldd",
     "enabled": true
+  },
+  {
+    "id": "keka-axio",
+    "name": "axio",
+    "type": "keka",
+    "target": "axio",
+    "enabled": true
+  },
+  {
+    "id": "keka-beacon",
+    "name": "Beacon.li",
+    "type": "keka",
+    "target": "beacon",
+    "enabled": true
+  },
+  {
+    "id": "keka-bizlog",
+    "name": "Bizlog",
+    "type": "keka",
+    "target": "bizlog",
+    "enabled": true
+  },
+  {
+    "id": "manatal-bot",
+    "name": "BotSpace",
+    "type": "manatal",
+    "target": "bot",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-circle",
+    "name": "Circle Internet",
+    "type": "pinpoint",
+    "target": "circle",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-wifinity",
+    "name": "CleanTech Technology",
+    "type": "pinpoint",
+    "target": "wifinity",
+    "enabled": true
+  },
+  {
+    "id": "rippling-crio",
+    "name": "Crio",
+    "type": "rippling",
+    "target": "crio",
+    "enabled": true
+  },
+  {
+    "id": "rippling-elevate",
+    "name": "ElevateHQ",
+    "type": "rippling",
+    "target": "elevate",
+    "enabled": true
+  },
+  {
+    "id": "keka-elmedlifesciences",
+    "name": "ELMED Life Sciences",
+    "type": "keka",
+    "target": "elmedlifesciences",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-habitat",
+    "name": "Habitat",
+    "type": "pinpoint",
+    "target": "habitat",
+    "enabled": true
+  },
+  {
+    "id": "rippling-juno",
+    "name": "Juno Clinic",
+    "type": "rippling",
+    "target": "juno",
+    "enabled": true
+  },
+  {
+    "id": "keka-knabfinance",
+    "name": "KNAB Finance",
+    "type": "keka",
+    "target": "knabfinance",
+    "enabled": true
+  },
+  {
+    "id": "rippling-pistola",
+    "name": "Maya Pistola Agavepura",
+    "type": "rippling",
+    "target": "pistola",
+    "enabled": true
+  },
+  {
+    "id": "keka-meolaa",
+    "name": "Meolaa",
+    "type": "keka",
+    "target": "meolaa",
+    "enabled": true
+  },
+  {
+    "id": "keka-onmove",
+    "name": "Onmove",
+    "type": "keka",
+    "target": "onmove",
+    "enabled": true
+  },
+  {
+    "id": "keka-ozi",
+    "name": "OZi",
+    "type": "keka",
+    "target": "ozi",
+    "enabled": true
+  },
+  {
+    "id": "manatal-pinaka",
+    "name": "Pinaka Aerospace",
+    "type": "manatal",
+    "target": "pinaka",
+    "enabled": true
+  },
+  {
+    "id": "keka-plenome",
+    "name": "Plenome",
+    "type": "keka",
+    "target": "plenome",
+    "enabled": true
+  },
+  {
+    "id": "keka-rforrabbit",
+    "name": "R For Rabbit",
+    "type": "keka",
+    "target": "rforrabbit",
+    "enabled": true
+  },
+  {
+    "id": "keka-ria",
+    "name": "Ria Insurance",
+    "type": "keka",
+    "target": "ria",
+    "enabled": true
+  },
+  {
+    "id": "keka-rigi",
+    "name": "Rigi",
+    "type": "keka",
+    "target": "rigi",
+    "enabled": true
+  },
+  {
+    "id": "rippling-rovia",
+    "name": "Rovia",
+    "type": "rippling",
+    "target": "rovia",
+    "enabled": true
+  },
+  {
+    "id": "pinpoint-stepchange",
+    "name": "StepChange",
+    "type": "pinpoint",
+    "target": "stepchange",
+    "enabled": true
+  },
+  {
+    "id": "keka-way2news",
+    "name": "Way2News",
+    "type": "keka",
+    "target": "way2news",
+    "enabled": true
+  },
+  {
+    "id": "keka-zilo",
+    "name": "Zilo",
+    "type": "keka",
+    "target": "zilo",
+    "enabled": true
   }
 ]
