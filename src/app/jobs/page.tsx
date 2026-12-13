@@ -89,6 +89,7 @@ import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapabilit
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
+import { activeFilterGroupCount } from "@/lib/jobs/activeFilterCount";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
@@ -2650,6 +2651,15 @@ function JobsPageInner() {
     sortBy,
   ]);
 
+  // The badge on the All Filters button and the count in the drawer header are one number (audit, 13 Dec: the button
+  // read 1 while the header read 2 for the same state). The drawer seeds its Country control from the saved country,
+  // so its count includes a saved priority the feed is applying; the toolbar counted explicit filters only. Both now
+  // call activeFilterGroupCount with the same values.
+  const badgeFilterValues: JobFilterValues = {
+    ...filterValues,
+    countryCode: filterValues.countryCode || (queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || "")),
+  };
+
   const handleFilterChange = (patch: Partial<JobFilterValues>) => {
     dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
     if (patch.countryCode !== undefined) setSelectedCountryCode(patch.countryCode);
@@ -2925,7 +2935,7 @@ function JobsPageInner() {
                   onClearSearch={() => setSearch("")}
                   onChange={handleFilterChange}
                   onClearAll={handleResetFilters}
-                  activeCount={phoneSavedFilters ? savedPreferenceCount : activeFiltersCount}
+                  activeCount={phoneSavedFilters ? savedPreferenceCount : activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   hiddenCount={hiddenJobIds.length}
                   onOpenAllFilters={() => { yearsEpoch.current++; setAllFiltersDrawerOpen(true); }}
                   onOpenMobileFilters={() => (phoneSavedFilters ? setPreferencesOpen(true) : setMobileFiltersOpen(true))}
@@ -2947,7 +2957,7 @@ function JobsPageInner() {
                   filters={filterValues}
                   onApply={handleApplyAllFilters}
                   onResetAll={handleResetFilters}
-                  activeCount={activeFiltersCount}
+                  activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   triggerRef={allFiltersTriggerRef}
                   savedFallback={{ countryCode: queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || "") }}
                   yearsControl={{
@@ -3001,7 +3011,7 @@ function JobsPageInner() {
                   filters={filterValues}
                   onApply={handleApplyAllFilters}
                   onResetAll={handleResetFilters}
-                  activeCount={activeFiltersCount}
+                  activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   hiddenCount={hiddenJobIds.length}
                   hideHiddenJobs={isPhone}
                   triggerRef={filtersTriggerRef}

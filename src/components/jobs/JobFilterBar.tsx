@@ -1235,9 +1235,12 @@ export default function JobFilterBar({
       </div>
 
       {/* =================================================================== */}
-      {/* 3. ACTIVE FILTERS STRIP (When activeCount > 0)                       */}
+      {/* 3. ACTIVE FILTERS STRIP (When anything is applied, including Search) */}
       {/* =================================================================== */}
-      {activeCount > 0 && (
+      {/* Two counts, two meanings: the badge counts drawer filters (activeCount) and must not include the keyword,
+          because the badge labels the drawer; the strip shows everything applied, and Search is a chip on it with its
+          own remove button, so a search-only state must not hide the strip that carries it. */}
+      {(activeCount > 0 || Boolean(search?.trim())) && (
         // Real touch targets stay inside each chip, including when rows wrap.
         // Desktop only: on mobile the Filters count badge is the summary (the strip is removed there).
         <div data-testid="active-filters-strip" className="hidden md:flex flex-wrap items-center gap-2 pt-1 border-t border-[#E2E8F0] text-xs">
