@@ -92,6 +92,7 @@ export const ATS_HOST_KEYWORDS = [
   "successfactors.com",
   "ultipro.com",
   "recruiting.paylocity.com",
+  "paylocity.com", // the family, not just the recruiting subdomain: careers.paylocity.com is the same vendor
   // Lever's client-logo S3 bucket (observed host in the 2026-11-26 dry run). Exact bucket host only:
   // matching the bare "lever-client-logos." prefix would also block unrelated lookalike hosts.
   "lever-client-logos.s3.us-west-2.amazonaws.com",
@@ -127,9 +128,9 @@ export const ATS_HOST_KEYWORDS = [
   "brassring.com",
   "avature.net",
   "phenompeople.com",
-  // Kept as-is because it is on the list today, but it is almost certainly a typo for careerplug.com: there is no
-  // careerpuck.com, and careerplug.com was missing until the line above. Both stay so a removal cannot re-open the
-  // hole this one left.
+  // careerpuck.com is a real, live vendor ("Puck", talent acquisition software) and belongs here. It is NOT a typo:
+  // the earlier reading that called it one was wrong, and the evidence is that it serves a live product page.
+  // careerplug.com was simply missing until the line above, which is the actual gap this list had.
   "careerpuck.com",
 ];
 
