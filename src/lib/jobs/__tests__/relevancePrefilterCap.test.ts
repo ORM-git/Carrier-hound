@@ -37,6 +37,40 @@ describe("relevance prefilter caps (owner P0, 6 Dec)", () => {
   });
 });
 
+// #1454: the prefilter added every field keyword, role token and skill with no filtering, so a parser's section
+// headings ("Summary", "Education") and degree lines ("B.Tech Computer Science") became leading-wildcard title terms
+// and the pool became "the latest 1,000 jobs containing the word Summary". The rules that decide this already exist for
+// the resume-driven feed (src/lib/jobs/roleTermRules.ts); this asserts the prefilter reads them instead of its own.
+describe("a resume heading is not a search term (#1454)", () => {
+  const withHeadings = {
+    // The real role comes first on purpose: the prefilter caps saved roles at three, and this test is about what the
+    // rules drop, not about the cap (the first describe here covers that).
+    roles: ["Backend Developer", "Summary", "Education", "B.Tech Computer Science"],
+    resumeProfile: {
+      titles: ["Summary", "B.Tech Computer Science"],
+      headline: "Education",
+      skills: ["Summary", "Java"],
+    },
+  };
+
+  it("drops headings, document labels and degree lines from the title terms", () => {
+    const p = buildRelevancePrefilter(withHeadings as any)!;
+    for (const junk of ["summary", "education", "b.tech computer science", "profile", "skills"]) {
+      expect(p.terms, junk).not.toContain(junk);
+    }
+    // The real role and its skill survive: this is a filter, not a purge.
+    expect(p.terms).toContain("backend developer");
+    expect(p.terms).toContain("java");
+  });
+
+  it("keeps the OR a superset of the relevance gate for a profile of real roles", () => {
+    // The rule must not narrow a normal profile: every real role still contributes terms.
+    const p = buildRelevancePrefilter({ roles: ["Backend Developer", "Data Analyst"] } as any)!;
+    expect(p.terms).toContain("backend developer");
+    expect(p.terms).toContain("data analyst");
+  });
+});
+
 // The UI has sent both "IN" and "India" (owner P0, 6 Dec). Both must resolve to the same clause.
 describe("country filter accepts ISO codes and full names", () => {
   it("resolves a full country name to its ISO code", () => {
