@@ -1,5 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
+import { displayMatchScore } from "../src/lib/matcher/scoring";
 
 const isNegativeControl = process.argv.includes("--negative-control");
 
@@ -98,19 +99,14 @@ function run() {
 
       const harness = `
         const toFitInput = (j) => j;
-        const clampMatchScore = (n) => Math.max(50, Math.min(99, Math.round(n)));
-        // owner 9 Dec remap (src/lib/matcher/scoring.ts remapMatchScore): raw 0 -> 50, 78 -> 95, 100 -> 99
-        const remapMatchScore = (raw) => { const r = Math.max(0, Math.min(100, raw)); const v = r <= 78 ? 50 + (r * 45) / 78 : 95 + ((r - 78) * 4) / 22; return Math.round(Math.max(50, Math.min(99, v)) * 100) / 100; };
         const computeFitDiagnostics = (cand, job) => {
           if (!cand || !cand.confirmedAt) return null;
           return { score: 85, breakdown: {} };
         };
-        // real displayMatchScore semantics (src/lib/matcher/scoring.ts)
-        const displayMatchScore = (j, fb) => typeof j.matchScore === "number" ? clampMatchScore(j.matchScore) : (fb && typeof fb.score === "number" ? clampMatchScore(remapMatchScore(fb.score)) : null);
         ${jsFn}
         return jobMatchScore;
       `;
-      const fn = new Function(harness)();
+      const fn = new Function("displayMatchScore", harness)(displayMatchScore);
       const bare = { id: "job_xyz_99", title: "Full Stack Developer", company: "CarrierHound" };
       const serverScored = { ...bare, matchScore: 78, scoreRevision: "2026-12-01.f.3" };
       const proScored = { ...bare, matchScore: 78, scoreRevision: "2026-12-01.3" };
@@ -151,7 +147,7 @@ function run() {
 
       // Case F: Pro with a confirmed resume and no server score falls back to the local fit.
       const proLocal = fn(bare, confirmed, true, true, { allowLocalFit: true });
-      if (typeof proLocal !== "number" || proLocal < 50 || proLocal > 99) failures.push(`ACCURACY FAIL: Pro with a confirmed resume got ${proLocal}.`);
+      if (proLocal !== 85) failures.push(`ACCURACY FAIL: Pro with a confirmed resume got ${proLocal}.`);
       else console.log(`  [PASS] Case F (Pro, confirmed resume, no server score): local fit renders (${proLocal}%)`);
 
       // Case G: the tracker surface passes allowLocalFit false and may only print a server score.

@@ -81,7 +81,7 @@ export function sharedRawScore(row: any, answers: OnboardingAnswers | null, incl
 
 export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
   const raw = sharedRawScore(row, answers, includePaidInputs, now);
-  return raw === null ? null : remapMatchScore(raw);
+  return raw === null || !Number.isFinite(raw) ? null : remapMatchScore(raw);
 }
 
 export interface MatchBreakdown { role: number; location: number; level: number; jobType: number; recency: number }

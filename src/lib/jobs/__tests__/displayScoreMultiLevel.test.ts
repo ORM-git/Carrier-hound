@@ -25,12 +25,13 @@ describe("display score parity for a multi-level saved profile (feed card, detai
       }
     });
   }
-  it("raw eligibility/rank 0 is distinct from the display floor", async () => {
+  it("a computed eligibility zero remains 0 and is distinct from missing inputs", async () => {
     const answers = await loadDisplayScoreAnswers(db(prefs("director")), "u");
     const raw = scoreJobRecommendation(row("Junior Frontend Engineer"), answers!, NOW).score;
     const shown = sharedDisplayScore(row("Junior Frontend Engineer"), answers, true, NOW)!;
-    expect(shown).toBeGreaterThanOrEqual(50);
-    expect(shown).toBe(remapMatchScore(raw));
+    expect(raw).toBe(0);
+    expect(shown).toBe(0);
+    expect(sharedDisplayScore(row("Junior Frontend Engineer"), null, true, NOW)).toBeNull();
   });
   it("a changed saved selection changes the shown score on every surface together", async () => {
     const a = await loadDisplayScoreAnswers(db(prefs("director")), "u");

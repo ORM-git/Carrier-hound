@@ -731,7 +731,7 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
 }
 
 /** Bump when the shared recommendation scorer or computeFitDiagnostics changes, so cached display scores are dropped. */
-export const MATCH_SCORE_VERSION = 3;
+export const MATCH_SCORE_VERSION = 4;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {
@@ -778,40 +778,33 @@ export function isMatchScoreSuppressed(job: MatchScoreEvidence): boolean {
 
 export function displayMatchScore(job: MatchScoreEvidence & { matchScore?: number | null }, fallback: { score: number } | null): number | null {
   if (isMatchScoreSuppressed(job)) return null;
-  if (typeof job.matchScore === "number" && !Number.isNaN(job.matchScore)) return clampMatchScore(job.matchScore);
-  return fallback && typeof fallback.score === "number" && !Number.isNaN(fallback.score) ? clampMatchScore(remapMatchScore(fallback.score)) : null;
+  if (typeof job.matchScore === "number" && Number.isFinite(job.matchScore)) return clampMatchScore(job.matchScore);
+  return fallback && typeof fallback.score === "number" && Number.isFinite(fallback.score) ? clampMatchScore(remapMatchScore(fallback.score)) : null;
 }
 
-/** Display clamp shared by every match-score surface (cards, detail, Match Insights). Idempotent on a remapped score. */
-export const MATCH_SCORE_FLOOR = 50;
-export const MATCH_SCORE_CEIL = 99;
+/** Format a validated wire percentage. Do not apply the boost a second time. */
 export function clampMatchScore(score: number): number {
-  return Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
+  return Math.round(score);
 }
 
-/**
- * Owner 9 Dec: the shown score is a monotone remap of the raw recommendation score: raw 0 -> 50, raw 78 -> 95, raw 100 -> 99
- * (piecewise linear), floor 50 for every job (seniority hard-zero rows too), cap 99. Apply ONCE, where a raw score becomes a
- * wire/display score (sharedDisplayScore, the free card score, the browser fit fallback). A score already remapped goes
- * through clampMatchScore only. Two decimals are kept so ordering by this value matches ordering by raw; display rounds.
- */
 /**
  * The ring, and why it does not equal the average of the tiles beside it.
  *
  * The tiles are each part as a whole percentage of its OWN maximum (role 40, location 30, level 20, job type 10,
  * recency 5). The ring is the weighted sum of those parts on that 105-point scale (recommendations.ts, totalScore),
- * capped at 100 and then remapped into the 50-99 display band here. So a job can honestly show Level 0% beside a
- * 90% ring: level's 20 points are empty and the other four carry the rest.
+ * capped at 100 and then taken through this display rule. So a job can honestly show Level 0% beside a high ring:
+ * level's 20 points are empty and the other four carry the rest.
  *
  * This reads as a bug every few weeks (owner report 12 Dec: "5 he andar but bahar 4", and the level-0 question
  * with it). It is not one. Making the ring the tiles' average would change what the score means for every job, so
  * that is a scoring decision, not a display fix.
+ *
+ * Apply the 13 Dec rule once, where a computed percentage becomes a displayed one: not to a value already on the wire.
  */
 export function remapMatchScore(raw: number): number {
-  if (typeof raw !== "number" || Number.isNaN(raw)) return MATCH_SCORE_FLOOR;
-  const r = Math.max(0, Math.min(100, raw));
-  const v = r <= 78 ? 50 + (r * 45) / 78 : 95 + ((r - 78) * 4) / 22;
-  return Math.round(Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, v)) * 100) / 100;
+  // On 13 Dec, "not above 80" included 80 while "80bse kam" excluded it. Use the inclusive reading.
+  // The jump is intentional: 79 -> 94, 80 -> 95, 81 -> 81. A computed zero stays zero.
+  return raw > 0 && raw <= 80 ? raw + 15 : raw;
 }
 
 /**
