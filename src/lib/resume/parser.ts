@@ -293,6 +293,19 @@ const ROLE_WORDS = /\b(?:tutor|teacher|assistant|analyst|engineer|manager|coordi
  * A segment that looks like an organisation: "Acme Corp", "Aakash Institute", "Apollo Hospital".
  * Used to tell a degree line from a line that only mentions a degree.
  */
+/**
+ * A company or a role reads as a name, not a sentence. A PDF that ends a position line with an opening
+ * bracket ("Zephyr Analytics (") leaves the line above the dates, and the line below it is a bullet - so
+ * the neighbour read can hand back prose. A terminal period with no role or organisation word, or a length
+ * no position line plausibly reaches, is prose; an empty field that the review screen flags is honest, a
+ * sentence in the company field looks like data and is not.
+ */
+function looksLikeProseName(line: string): boolean {
+  if (line.split(/\s+/).filter(Boolean).length > 8) return true;
+  if (/[.!?]$/.test(line) && !hasRoleWord(line) && !ORGANISATION_RE.test(line)) return true;
+  return false;
+}
+
 const ORGANISATION_RE = /\b(?:ltd|limited|pvt|private|inc|llc|llp|corp|corporation|company|group|institute|university|college|school|academy|hospital|labs?|laborator(?:y|ies)|services|technologies|solutions|systems|industries|bank|clinic|cent(?:re|er)|consulting|consultancy|foundation|trust|society|council|board|authority|enterprises|associates|press|media|studio|works|motors|pharma|infotech|software)\b/i;
 
 function hasOrganisationSegment(line: string): boolean {
@@ -698,6 +711,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
         if (!trimmed || trimmed.length > 70) return "";
         if (headingSection(trimmed) || isDegreeLine(trimmed) || dateRangeRegex.test(trimmed)) return "";
         if (/^[•\-*]/.test(trimmed)) return "";
+        if (looksLikeProseName(trimmed)) return "";
         return trimmed;
       };
       for (const index of [i - 1, i + 1]) {
@@ -705,8 +719,16 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
         const text = neighbour(index);
         if (!text) continue;
         if (!roleCandidate) {
+          // A name-like neighbour with no role word is the employer, not the title. Putting a company in the
+          // role field is the same mistake as putting a sentence in the company field, and leaving the role
+          // empty keeps the row flagged instead of presenting a swap that looks correct.
+          if (!hasRoleWord(text)) {
+            companyCandidate = text;
+            splitConfident = false;
+            continue;
+          }
           roleCandidate = text;
-          splitConfident = hasRoleWord(text);
+          splitConfident = true;
           continue;
         }
         if (!companyCandidate) {

@@ -94,4 +94,19 @@ describe("company segment", () => {
     const company = parsed.profile.experience[0]?.company ?? "";
     expect(company).toBe("Zephyr Analytics");
   });
+
+  it("leaves the company flagged rather than filling it with a sentence", () => {
+    // Owner, 13 Dec: an empty company that the review screen flags is honest; a sentence in the company
+    // field looks like data and is not. The only neighbour of the dates here is a bullet, with no marker.
+    const parsed = parseResumeText([
+      "Ravi Kumar",
+      "ravi.kumar@example.com",
+      "Experience",
+      "Mar 2021 - Present",
+      "Built reporting pipelines in SQL and maintained the nightly ETL.",
+    ].join("\n"));
+    const row = parsed.profile.experience[0];
+    expect(row?.company).toBe("Company Name (Needs Confirmation)");
+    expect(row?.needsReview).toBe(true);
+  });
 });
