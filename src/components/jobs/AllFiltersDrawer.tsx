@@ -74,6 +74,7 @@ interface AllFiltersDrawerProps {
   /** Return false (or a promise of false) to reject the apply: the drawer then stays open and keeps the draft. Anything else, including void, closes it. */
   onApply: (updated: JobFilterValues) => void | boolean | Promise<boolean | void>;
   onResetAll: () => void;
+  /** Count of committed filter groups, shared with the toolbar. */
   activeCount: number;
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
   /** Saved-priorities context (display only; never merged into the draft or Apply). */
@@ -468,26 +469,6 @@ export default function AllFiltersDrawer({
   if (draft.sourceType) chips.push({ key: "src", label: `Source: ${filterValueLabel(SOURCE_TYPE_FILTER_LABELS, draft.sourceType)}`, remove: () => setDraft((p) => ({ ...p, sourceType: "" })) });
   if (draft.hidden) chips.push({ key: "hid", label: "Hidden Jobs", remove: () => setDraft((p) => ({ ...p, hidden: false })) });
 
-  // Badge rule (one number everywhere): count filter GROUPS away from default, mirroring the page's
-  // activeFiltersCount, so the drawer badge, the All Filters button badge and the Active row agree.
-  // Multi-select picks inside one group (e.g. three levels) still count once.
-  const groupCount =
-    (draft.countryCode ? 1 : 0) +
-    (draft.location ? 1 : 0) +
-    (draft.category ? 1 : 0) +
-    (draft.level ? 1 : 0) +
-    (draft.jobType ? 1 : 0) +
-    (draft.workModel ? 1 : 0) +
-    (draft.datePosted && draft.datePosted !== "all" && draft.datePosted !== "Any time" ? 1 : 0) +
-    (draft.experience && draft.experience !== "all" && draft.experience !== "All Experience" ? 1 : 0) +
-    (draft.salaryMin ? 1 : 0) +
-    (draft.sourceType ? 1 : 0) +
-    (draft.company ? 1 : 0) +
-    ((draft.excludedTitles?.length ?? 0) > 0 ? 1 : 0) +
-    ((draft.includedCompanies?.length ?? 0) > 0 ? 1 : 0) +
-    ((draft.excludedCompanies?.length ?? 0) > 0 ? 1 : 0) +
-    (yearsOn && draft.requiredYears && draft.requiredYears.mode !== "inherit" ? 1 : 0) +
-    (draft.hidden ? 1 : 0);
   if (listsEnabled) {
     for (const k of ["excludedTitles", "includedCompanies", "excludedCompanies"] as const)
       for (const v of draft[k] ?? []) chips.push({ key: `${k}-${v}`, label: LIST_CHIP[k] + v, remove: () => setList(k, (draft[k] ?? []).filter((x) => x !== v)) });
@@ -606,8 +587,8 @@ export default function AllFiltersDrawer({
             </button>
             <div className="flex items-center gap-2 rounded-lg bg-[#F3F5FA] px-3 py-1">
               <h2 className="text-lg font-bold text-[#0B1437]">All Filters</h2>
-              {groupCount > 0 && (
-                <span className="px-2 py-0.5 rounded-full bg-[#1C41BA] text-white text-xs font-bold">{groupCount}</span>
+              {activeCount > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-[#1C41BA] text-white text-xs font-bold">{activeCount}</span>
               )}
             </div>
           </div>

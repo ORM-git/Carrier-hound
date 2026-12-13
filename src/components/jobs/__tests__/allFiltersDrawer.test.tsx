@@ -78,13 +78,17 @@ describe("All Filters drawer (desktop, four sections)", () => {
     expect(applied(onApply)).toMatchObject({ datePosted: "", jobType: "", salaryMin: "", company: "", hidden: false });
   });
 
-  it("hidden-positions switch is wired, chips show the first three plus a +N Filters count, and the badge counts filter groups", () => {
-    // 5 chips (jobType, workModel, entry, senior, datePosted) but 4 filter groups: the badge uses
-    // the same group-count rule as the page's activeFiltersCount, not the chip count.
-    const { onApply } = open({ jobType: "full-time", workModel: "remote", level: "entry,senior", datePosted: "24h" });
-    expect(screen.getByText("+2 Filters")).toBeTruthy();
-    expect(screen.getByText("All Filters").parentElement!.textContent).toContain("4");
+  it("hidden-positions switch is wired, chips show the first three plus a +N Filters count, and the badge matches the committed count", () => {
+    // A saved Country is displayed in the drawer, but it is not a committed filter group.
+    const { onApply } = open({ jobType: "full-time", workModel: "remote", level: "entry,senior", datePosted: "24h" }, vi.fn(), vi.fn(), {
+      activeCount: 4, savedFallback: { countryCode: "IN" },
+    });
+    expect(screen.getByText("+3 Filters")).toBeTruthy();
+    const badge = screen.getByRole("heading", { name: "All Filters" }).parentElement!;
+    expect(badge.textContent).toBe("All Filters4");
     fireEvent.click(screen.getByRole("switch", { name: "View Hidden Positions toggle" }));
+    // Editing the draft does not change the toolbar's applied count before Confirm.
+    expect(badge.textContent).toBe("All Filters4");
     fireEvent.click(screen.getByText("Confirm"));
     expect(applied(onApply).hidden).toBe(true);
   });
