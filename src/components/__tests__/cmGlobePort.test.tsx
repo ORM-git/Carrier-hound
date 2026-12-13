@@ -25,8 +25,12 @@ const WORLD_MAP = JSON.parse(
 
 const h = vi.hoisted(() => ({
   extraCity: null as any,
+  failWebGL: false,
   renderers: [] as any[],
   renders: 0,
+  disposed: 0,
+  added: [] as Array<{ target: any; type: string; fn: any }>,
+  removed: [] as Array<{ target: any; type: string; fn: any }>,
   fetched: [] as string[],
   drawerJobs: [
     { id: "job-1", title: "Senior Backend Engineer", company: "Verified Employer", location: "San Francisco", salaryText: null, applyUrl: null, verified: true, countryCode: "US", remoteScope: "onsite", remoteEligibility: "unrestricted", jobType: "full_time", sourceType: "ats", postedAt: "2026-12-11T00:00:00Z", discoveredAt: null, lastSeenAt: null, seniority: null },
@@ -50,12 +54,15 @@ vi.mock("three", async (importOriginal) => {
     render() {
       h.renders += 1;
     }
-    dispose() {}
+    dispose() {
+      h.disposed += 1;
+    }
     forceContextLoss() {}
   }
   return {
     ...real,
     WebGLRenderer: function (this: any) {
+      if (h.failWebGL) throw new Error("WebGL is not available");
       const r = new FakeRenderer();
       h.renderers.push(r);
       return r;
@@ -102,6 +109,25 @@ function stub2dContext() {
 
 beforeEach(() => {
   h.extraCity = null;
+  h.failWebGL = false;
+  h.disposed = 0;
+  h.added = [];
+  h.removed = [];
+  const proto = EventTarget.prototype as any;
+  const origAdd = proto.addEventListener;
+  const origRemove = proto.removeEventListener;
+  proto.addEventListener = function (type: string, fn: any, opts?: any) {
+    h.added.push({ target: this, type, fn });
+    return origAdd.call(this, type, fn, opts);
+  };
+  proto.removeEventListener = function (type: string, fn: any, opts?: any) {
+    h.removed.push({ target: this, type, fn });
+    return origRemove.call(this, type, fn, opts);
+  };
+  (globalThis as any).__restoreListeners = () => {
+    proto.addEventListener = origAdd;
+    proto.removeEventListener = origRemove;
+  };
   h.renderers.length = 0;
   h.renders = 0;
   h.fetched.length = 0;
@@ -139,6 +165,15 @@ beforeEach(() => {
       return ctx;
     },
   });
+  // jsdom has no layout: every box is 0x0, which would put the camera inside the sphere and hide
+  // every pin. Give the stage and the root a real box so the projection is the one a browser runs.
+  Element.prototype.getBoundingClientRect = function () {
+    const el = this as HTMLElement;
+    const isStage = el.id === "stage";
+    const w = isStage ? 1440 : 1440;
+    const h = isStage ? 820 : 900;
+    return { x: 0, y: 0, top: 0, left: 0, right: w, bottom: h, width: w, height: h, toJSON: () => ({}) } as DOMRect;
+  };
   vi.stubGlobal("requestAnimationFrame", (cb: any) => setTimeout(() => cb(performance.now()), 16));
   vi.stubGlobal("cancelAnimationFrame", (id: any) => clearTimeout(id));
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -148,8 +183,15 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  (globalThis as any).__restoreListeners?.();
   vi.unstubAllGlobals();
 });
+
+/** Listeners the globe added on its own elements or on window, i.e. the ones its teardown owes us. */
+function globeListeners() {
+  const owned = (t: any) => t === window || t === document || (t?.closest && t.closest(".cm-globe-root"));
+  return h.added.filter((l) => owned(l.target));
+}
 
 describe("the ported globe builds and draws real cities", () => {
   it("constructs a renderer and renders frames", async () => {
@@ -218,5 +260,80 @@ describe("the ported globe builds and draws real cities", () => {
     const { container } = render(<CmGlobe />);
     await waitFor(() => expect(container.querySelectorAll(".pin").length).toBe(CITIES.length), { timeout: 4000 });
     expect(container.textContent).not.toContain("Dubai");
+  }, 30000);
+
+  it("disposes the renderer, stops the frame loop and removes every listener on unmount", async () => {
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { unmount, container } = render(<CmGlobe />);
+    await waitFor(() => expect(h.renders).toBeGreaterThan(0), { timeout: 4000 });
+    expect(container.querySelectorAll(".pin").length).toBe(CITIES.length);
+
+    const owed = globeListeners();
+    expect(owed.length).toBeGreaterThan(0);
+
+    unmount();
+
+    // 1. the renderer is disposed
+    expect(h.disposed).toBeGreaterThan(0);
+    // 2. no frame is requested after unmount
+    const rendersAtUnmount = h.renders;
+    await new Promise((r) => setTimeout(r, 120));
+    expect(h.renders).toBe(rendersAtUnmount);
+    // 3. every listener the globe added is gone, by the same target, type and callback
+    const left = owed.filter(
+      (a) => !h.removed.some((r) => r.target === a.target && r.type === a.type && r.fn === a.fn)
+    );
+    expect(left.map((l) => `${l.type}:${(l.target as any)?.id || (l.target as any)?.className || "?"}`)).toEqual([]);
+  }, 30000);
+
+  it("filters on a chip click and still tears everything down afterwards", async () => {
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { unmount, container } = render(<CmGlobe />);
+    await waitFor(() => expect(container.querySelectorAll(".pin").length).toBe(CITIES.length), { timeout: 4000 });
+
+    const chip = container.querySelector<HTMLButtonElement>(".chip");
+    expect(chip).toBeTruthy();
+    chip!.click();
+    // The filter path runs: the chip stays pressed and the rank list is rebuilt for every city.
+    expect(chip!.getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(container.querySelectorAll("#rank li").length).toBe(CITIES.length), { timeout: 4000 });
+
+    const owed = globeListeners();
+    unmount();
+    const left = owed.filter(
+      (a) => !h.removed.some((r) => r.target === a.target && r.type === a.type && r.fn === a.fn)
+    );
+    expect(left.map((l) => `${l.type}:${(l.target as any)?.id || (l.target as any)?.className || "?"}`)).toEqual([]);
+    expect(h.disposed).toBeGreaterThan(0);
+  }, 30000);
+
+  it("gives every pin the city it belongs to and keeps drawing frames", async () => {
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { container } = render(<CmGlobe />);
+    await waitFor(() => expect(container.querySelectorAll(".pin").length).toBe(CITIES.length), { timeout: 4000 });
+
+    // Each pin carries the index of the city it stands for, which is what the frame loop reads to
+    // write its transform. That link is the half of the handoff jsdom can check: it has no layout, so
+    // there is no real projection to compare against here. The composite position is verified on the
+    // real page when the flag flips.
+    const pins = Array.from(container.querySelectorAll<HTMLElement>(".pin"));
+    expect(pins.map((p) => p.dataset.i)).toEqual(CITIES.map((_, i) => String(i)));
+    expect(pins.every((p) => (p.getAttribute("aria-label") || "").length > 0)).toBe(true);
+
+    // The loop keeps running rather than dying on its first frame.
+    const first = h.renders;
+    await waitFor(() => expect(h.renders).toBeGreaterThan(first + 2), { timeout: 6000 });
+  }, 30000);
+
+  it("shows the fallback and draws nothing when the device has no WebGL", async () => {
+    h.failWebGL = true;
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { container } = render(<CmGlobe />);
+
+    await waitFor(() => expect(container.querySelector(".cm-globe-fallback")).toBeTruthy(), { timeout: 4000 });
+    expect(container.querySelector(".cm-globe-fallback-detail")?.textContent).toMatch(/WebGL/i);
+    const before = h.renders;
+    await new Promise((r) => setTimeout(r, 120));
+    expect(h.renders).toBe(before);
   }, 30000);
 });

@@ -142,9 +142,15 @@ try {
   renderer.setClearColor(0x000000, 0);
 } catch {
   renderer = null;
-  fail(hasThree ? 'This browser could not start WebGL, so the 3D globe cannot draw here.' : 'The 3D library did not load. Check the connection and reload.');
 }
-if (!renderer) return;
+if (!renderer) {
+  // A device without WebGL gets the design's own message in the loader and the React fallback, and the
+  // effect ends here: no frame loop, no listeners, nothing left to tear down.
+  const message = hasThree ? 'This browser could not start WebGL, so the 3D globe cannot draw here.' : 'The 3D library did not load. Check the connection and reload.';
+  fail(message);
+  onError(message);
+  return;
+}
 
 const col = h => new THREE.Color(h);
 if (renderer) {
@@ -520,7 +526,8 @@ const onShshareClick = () => {
 };
 $('#shShare').addEventListener('click', onShshareClick);
 const onDocumentqueryselClick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', String(x === b))); renderJobs(false); };
-document.querySelector('.tabs').addEventListener('click', onDocumentqueryselClick);
+const tabsEl = document.querySelector('.tabs');
+if (tabsEl) tabsEl.addEventListener('click', onDocumentqueryselClick);
 const onJobsClick = e => { if (e.target.closest('.job')) toast('In the app, this opens the full role'); };
 $('#jobs').addEventListener('click', onJobsClick);
 const onJobsKeydown = e => { if (e.key === 'Enter' && e.target.closest('.job')) toast('In the app, this opens the full role'); };
@@ -764,7 +771,7 @@ frameRaf = requestAnimationFrame(frame);
     $('#home')?.removeEventListener('click', onHomeClick);
     $('#shClose')?.removeEventListener('click', closeSheet);
     $('#shShare')?.removeEventListener('click', onShshareClick);
-    document.querySelector('.tabs')?.removeEventListener('click', onDocumentqueryselClick);
+    tabsEl?.removeEventListener('click', onDocumentqueryselClick);
     $('#jobs')?.removeEventListener('click', onJobsClick);
     $('#jobs')?.removeEventListener('keydown', onJobsKeydown);
     head?.removeEventListener('pointerdown', onHeadPointerdown);
