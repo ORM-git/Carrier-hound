@@ -110,6 +110,9 @@ export const JOB_FUNCTION_VALUE_LABELS: Record<string, string> = {
   retail: "Retail",
   other: "Other",
   "program-management": "Program & Project Management",
+  // 13 Dec: the data carries Writing and the map did not, so the chip fell back to the raw slug. A value the data
+  // can return needs a label here until the picker's catalog label (which always wins) covers it.
+  writing: "Writing & Content Creation",
 };
 
 /**

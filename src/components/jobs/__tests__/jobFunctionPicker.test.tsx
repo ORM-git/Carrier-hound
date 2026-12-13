@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, waitFor, within } from "@testing-library/react";
 import JobFilterBar, { JobFilterValues } from "../JobFilterBar";
 import AllFiltersDrawer from "../AllFiltersDrawer";
 import {
@@ -51,6 +51,48 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(catalogBody()), { status: 200 })));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe("every category the data can return has a label in the map", () => {
+  it("no id in the picker's own value sets renders as a bare slug", () => {
+    const ids = [...JOB_FUNCTION_VALUES, ...EXTRA_CATEGORY_VALUES];
+    const slugs = ids.filter((id) => jobFunctionLabel(id) === id);
+    expect(slugs).toEqual([]);
+  });
+
+  it("carries Writing, the id the map was missing (13 Dec)", () => {
+    expect(jobFunctionLabel("writing")).toBe("Writing & Content Creation");
+  });
+});
+
+describe("a selected category is labelled by the catalog, not by the hand-kept map", () => {
+  const withCategory = (id: string, label: string) => () => ({
+    degraded: false, approximate: false,
+    categories: [{ id, label, count: 10 }, { id: "engineering", label: "Engineering & Software", count: 20 }, { id: "other", label: "Other", count: 1 }],
+  });
+
+  it("shows the catalog label for a value the hand-kept map does not carry (Writing, 13 Dec)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(withCategory("writing", "Writing & Content Creation")()), { status: 200 })));
+    openDrawer(vi.fn(), { category: "writing" });
+    await waitFor(() => expect(screen.getAllByText("Writing & Content Creation").length).toBeGreaterThan(0));
+    const picker = document.querySelector('[data-testid$="-picker"]') as HTMLElement;
+    expect(within(picker).queryByText("writing")).toBeNull();
+  });
+
+  it("carries a category nobody has labelled yet, rather than rendering its slug", async () => {
+    // The guard for the day the data introduces a category: the catalog names it, so the chip must too.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(withCategory("quantum-computing", "Quantum Computing")()), { status: 200 })));
+    openDrawer(vi.fn(), { category: "quantum-computing" });
+    await waitFor(() => expect(screen.getAllByText("Quantum Computing").length).toBeGreaterThan(0));
+    const picker = document.querySelector('[data-testid$="-picker"]') as HTMLElement;
+    expect(within(picker).queryByText("quantum-computing")).toBeNull();
+  });
+
+  it("falls back to the old label when the catalog is unavailable, never to the slug", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
+    openDrawer(vi.fn(), { category: "engineering" });
+    await waitFor(() => expect(screen.getAllByText("Engineering & Software").length).toBeGreaterThan(0));
+  });
+});
 
 describe("canonical Job Function taxonomy", () => {
   it("every pane and group comes from the onboarding taxonomy, and every pickable value has a display label", () => {

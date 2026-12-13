@@ -50,7 +50,11 @@ export default function JobFunctionPicker({
     ? options.filter((o) => o.label.toLowerCase().includes(q) || o.id.toLowerCase().includes(q))
     : options;
 
-  const selectedLabel = value ? jobFunctionLabel(value) : "";
+  // The selected value's label comes from the catalog first: the catalog is what the data says the category is
+  // called, and jobFunctionLabel only knows the values the UI has labelled by hand. Owner-visible symptom, 13 Dec:
+  // selecting Writing showed the raw slug "writing" in the chip while the list beside it said "Writing & Content
+  // Creation". The fallback direction matters - a failed catalog fetch degrades to the old labels, never to a slug.
+  const selectedLabel = value ? (options.find((o) => o.id === value)?.label ?? jobFunctionLabel(value)) : "";
 
   return (
     <div className="space-y-2" data-testid={`${idPrefix}-picker`}>
