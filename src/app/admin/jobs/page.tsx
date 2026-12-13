@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import AdminDataView, { DataTable } from "../AdminDataView";
+import JobModerationSection from "./JobModerationSection";
 
 export default function AdminJobsPage() {
   const [q, setQ] = useState("");
@@ -14,10 +15,11 @@ export default function AdminJobsPage() {
       </form>
       <AdminDataView<{ rows: Record<string, unknown>[] }>
         title="Jobs"
-        subtitle="Read-only lookup, newest seen first (up to 50). Hiding a job comes in a later change."
+        subtitle="Read-only lookup, newest seen first (up to 50). Copy a job id from here into the moderation section below."
         url={`/api/admin/jobs?limit=50&q=${encodeURIComponent(applied)}`}
         render={(d) => <DataTable rows={d.rows} empty="No jobs match." />}
       />
+      <JobModerationSection />
     </div>
   );
 }
