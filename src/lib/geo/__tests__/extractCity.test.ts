@@ -95,8 +95,15 @@ describe("extractCity", () => {
     expect(result.reason).toBe("remote_only");
   });
 
-  it("reads the city off the title when the location only says a country, and labels the source", () => {
+  it("does not read the title or description unless the caller asks for it", () => {
     const result = extractCity({ location: "India", title: "Senior Backend Engineer - Bengaluru" });
+    expect(result.cityId).toBeNull();
+    expect(result.status).toBe("unextractable");
+    expect(result.reason).toBe("not_a_city");
+  });
+
+  it("reads the city off the title when asked, and labels the source", () => {
+    const result = extractCity({ location: "India", title: "Senior Backend Engineer - Bengaluru", allowTextSources: true });
     expect(result.cityId).toBeTruthy();
     expect(result.cityName).toBe("Bengaluru");
     expect(result.source).toBe("title");
@@ -107,6 +114,7 @@ describe("extractCity", () => {
       location: "India",
       title: "Senior Backend Engineer",
       description: "You will join our platform team in Pune and work across the stack.",
+      allowTextSources: true,
     });
     expect(result.cityName).toBe("Pune");
     expect(result.source).toBe("description");
@@ -120,7 +128,7 @@ describe("extractCity", () => {
   });
 
   it("does not invent a city when the text names two", () => {
-    const result = extractCity({ location: "India", title: "Engineer, Bengaluru or Hyderabad" });
+    const result = extractCity({ location: "India", title: "Engineer, Bengaluru or Hyderabad", allowTextSources: true });
     expect(result.cityId).toBeNull();
     expect(result.status).toBe("ambiguous");
   });

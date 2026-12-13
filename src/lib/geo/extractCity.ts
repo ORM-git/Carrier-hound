@@ -44,6 +44,14 @@ export interface CityExtractionInput {
   description?: string | null;
   /** The row's own remote flag, when it has one. */
   remote?: boolean | null;
+  /**
+   * Whether a title or a description may be read for a city. Off by default, and off for waves 1 and 2: the weaker
+   * sources contributed 0.6% of extractions on a 3,000-row sample and one in eleven of those was visibly wrong
+   * ("Senior Solution Engineer" became Nice, France). A wrong city is worse than a null - a null is counted, a wrong
+   * city shows a reader filtering Gurugram something in France - so text sources earn their way in with their own
+   * measurement, not by being available.
+   */
+  allowTextSources?: boolean;
 }
 
 const REMOTE_ONLY = /^\s*(remote|worldwide|anywhere|work from anywhere|wfh|home ?based|telecommute|distributed|virtual)\s*$/i;
@@ -141,8 +149,10 @@ export function extractCity(input: CityExtractionInput): ExtractedCity {
     return { cityId: null, cityName: null, countryCode: null, source: null, status: "ambiguous", remote, reason: fromLocation.reason };
   }
 
-  // Location could not name one city. Title and description are weaker evidence and are labelled as such.
-  for (const source of ["title", "description"] as const) {
+  // Location could not name one city. Title and description are weaker evidence and are labelled as such - but they are
+  // only read when the caller has asked for them, which the backfill waves do not.
+  const sourcesToRead = input.allowTextSources ? (["title", "description"] as const) : ([] as const);
+  for (const source of sourcesToRead) {
     const text = source === "title" ? title : description;
     if (!text) continue;
     const { cities, several } = cityFromText(text);

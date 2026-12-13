@@ -253,11 +253,14 @@ export type CityMatch =
 export function matchCityToken(token: string, context: readonly string[] = []): CityMatch {
   const key = normaliseCityToken(token);
   if (!key) return { kind: "none" };
-  // A country is not a city, even when GeoNames records it as an alternate name of one. "India" matched a city in
-  // Serbia before this line existed, which is exactly the kind of plausible-looking wrong answer a null prevents.
-  if (COUNTRY_TOKENS.has(key)) return { kind: "none" };
-  const candidates = byAlias.get(key);
+  let candidates = byAlias.get(key);
   if (!candidates || candidates.length === 0) return { kind: "none" };
+  // A country is not a city. The exception is the city-state, where the country and the city are the same place:
+  // "Singapore" is both, and refusing it left the largest city in the corpus's own vocabulary unresolved.
+  if (COUNTRY_TOKENS.has(key)) {
+    candidates = candidates.filter((city) => normaliseCityToken(city.country) === key);
+    if (candidates.length === 0) return { kind: "none" };
+  }
   if (candidates.length === 1) return { kind: "match", city: candidates[0] };
 
   // Expand the codes the corpus writes into the names the gazetteer carries: "IL" -> illinois, "IN" -> india.
