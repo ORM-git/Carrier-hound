@@ -25,9 +25,13 @@ export const DATE_POSTED_FILTER_LABELS: Record<string, string> = {
 };
 
 export const SOURCE_TYPE_FILTER_LABELS: Record<string, string> = {
-  ats: "Direct Portals",
-  direct: "Employer Career Pages",
-  aggregator: "Aggregated Feeds",
+  // The two chips, plus the three values they replaced so a saved filter or an old URL still reads as a label rather
+  // than as a raw code.
+  employer: "Employer",
+  aggregators: "Aggregators",
+  ats: "Employer",
+  direct: "Employer",
+  aggregator: "Aggregators",
 };
 
 /** Label for one stored value; falls back to the raw value when no label is known. */

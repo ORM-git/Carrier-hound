@@ -42,7 +42,7 @@ describe("All Filters drawer (desktop, four sections)", () => {
     expect(onApply).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText("Confirm"));
     const a = applied(onApply);
-    expect(a).toMatchObject({ jobType: "full-time", workModel: "hybrid", level: "director", datePosted: "3d", countryCode: "IN", location: "Pune", company: "Stripe", sourceType: "direct" });
+    expect(a).toMatchObject({ jobType: "full-time", workModel: "hybrid", level: "director", datePosted: "3d", countryCode: "IN", location: "Pune", company: "Stripe", sourceType: "employer" });
     expect(onClose).toHaveBeenCalled();
   });
 
