@@ -38,6 +38,13 @@ export const CANONICAL_CATEGORIES: CanonicalCategory[] = [
     aliases: ["product-mgmt", "pm", "product-manager"],
   },
   {
+    // Owner, 12 Dec: program and project managers were filed under product because there was nowhere else to put
+    // them. They are a family readers search for by name, and under product they were unfindable.
+    slug: "program-management",
+    name: "Program & Project Management",
+    aliases: ["program-and-project-management", "program-management", "project-management", "pmo", "tpm", "delivery-management"],
+  },
+  {
     slug: "design",
     name: "Product & UI/UX Design",
     aliases: ["art-design", "ui", "ux", "graphic-design"],

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Linkedin, FileCheck2, Check, Upload } from "lucide-react";
 import type { CandidateProfile } from "@/lib/resume/types";
 import { createClient } from "@/lib/supabase/client";
@@ -31,6 +31,34 @@ export default function MobileProfileSources({ email, initialLinkedinUrl = "", c
   const enabled = isOnboardingStep2EnabledClient();
   const saved = Boolean(savedUrl) && url === savedUrl;
 
+  // The auth record is the source of truth for this value. The page hands down `session.user.user_metadata`, the copy
+  // the browser cached when the session was created, so a URL saved after sign-in read back empty after a reload
+  // (owner report, 12 Dec). Ask the server once on mount and adopt what it holds, without touching what the user is
+  // typing: only an untouched field is filled from the answer.
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data: { session } } = await createClient().auth.getSession();
+        if (!session?.access_token) return;
+        const response = await fetch("/api/onboarding/linkedin", {
+          method: "GET",
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        });
+        if (!response.ok) return;
+        const body = await response.json().catch(() => ({}));
+        const stored = typeof body?.linkedinUrl === "string" ? body.linkedinUrl : "";
+        if (cancelled || !stored) return;
+        setSavedUrl((current) => current || stored);
+        setUrl((current) => current || stored);
+      } catch {
+        // A failed read leaves the field as it was; saving still works and the next load tries again.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [enabled]);
+
   async function save(event: React.FormEvent) {
     event.preventDefault();
     if (saving || !enabled) return;
@@ -50,6 +78,12 @@ export default function MobileProfileSources({ email, initialLinkedinUrl = "", c
       const result = validateAndNormalizeLinkedInUrl(body.linkedinUrl);
       if (!result.valid || !result.normalizedUrl) throw new Error("Couldn't confirm the saved LinkedIn URL. Please reload and try again.");
       setUrl(result.normalizedUrl); setSavedUrl(result.normalizedUrl);
+      // The write went to the auth record, not to this browser's cached session, so refresh the session too: the next
+      // surface that reads user_metadata (and the next reload before this read answers) then sees the same value.
+      const client = createClient();
+      if (typeof client.auth.refreshSession === "function") {
+        await client.auth.refreshSession().catch(() => undefined);
+      }
     } catch (failure) { setError(failure instanceof Error ? failure.message : "Couldn't save your LinkedIn URL."); }
     finally { setSaving(false); }
   }

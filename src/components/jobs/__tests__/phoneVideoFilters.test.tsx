@@ -161,4 +161,19 @@ describe("Owner-gated list filters (excludeTitle / includeCompany / excludeCompa
       excludedCompanies: ["Initech"],
     });
   });
+
+  it("opens every group on arrival (owner, 12 Dec) and still folds and unfolds on a tap", () => {
+    setup();
+    for (const title of ["Basic Job Criteria", "Areas of Interests", "Company Insights"]) {
+      const heading = screen.getByRole("button", { name: new RegExp(`^${title}`) });
+      expect(heading.getAttribute("aria-expanded"), `${title} starts open`).toBe("true");
+      const panel = document.getElementById(heading.getAttribute("aria-controls")!)!;
+      expect(panel.getAttribute("data-expanded"), `${title} body starts expanded`).toBe("true");
+      fireEvent.click(heading);
+      expect(heading.getAttribute("aria-expanded"), `${title} closes on tap`).toBe("false");
+      expect(panel.getAttribute("data-expanded"), `${title} body collapses`).toBe("false");
+      fireEvent.click(heading);
+      expect(heading.getAttribute("aria-expanded"), `${title} reopens on tap`).toBe("true");
+    }
+  });
 });

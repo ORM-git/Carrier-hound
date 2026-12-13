@@ -42,3 +42,21 @@ export function jobMatchScore(
     return null;
   }
 }
+
+/**
+ * The /jobs feed card's number. Owner decision, 12 Dec: a card never prints a number the sort did not use, so a row
+ * without a server score shows no percentage instead of a locally computed estimate. The feed is ordered by the server
+ * score, and the browser fit estimate is a different formula (computeFitDiagnostics vs computeRecommendedRankingScore),
+ * which is how a card could sit below a lower-scored one. Printing nothing cannot drift that way, and a signed-in user
+ * without a resume gets the add-a-resume prompt in its place.
+ *
+ * The detail view keeps its fit fallback: one job, no ordering for the number to disagree with.
+ */
+export function cardMatchScore(
+  job: ScoreableJob | null | undefined,
+  candidate: CandidateProfile | null,
+  isPro: boolean,
+  signedIn = true
+): number | null {
+  return jobMatchScore(job, candidate, isPro, signedIn, { allowLocalFit: false });
+}

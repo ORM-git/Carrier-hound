@@ -42,6 +42,22 @@ describe("shared mobile brand row", () => {
     expect(link.getAttribute("href")).toBe("/profile");
     expect(link.querySelector("svg")).toBeTruthy();
   });
+  it("guests get Log in and Get started in the brand row, including on /jobs where the bar hides them", () => {
+    const t = (id: string, label: string, active = false) => ({ id, label, active, onClick: () => {} });
+    render(<AppTopBar pageLabel="JOBS" user={null} mobileTabs={[t("recommended", "For You", true), t("saved", "Saved"), t("applied", "Applied")]} />);
+    const row = screen.getByTestId("app-mobile-brand-row");
+    const login = screen.getByTestId("app-mobile-guest-login");
+    const signup = screen.getByTestId("app-mobile-guest-signup");
+    expect(row.contains(login)).toBe(true);
+    expect(row.contains(signup)).toBe(true);
+    expect(login.getAttribute("href")).toBe("/login");
+    expect(signup.getAttribute("href")).toBe("/signup");
+  });
+  it("a signed-in reader sees no guest actions in the brand row", () => {
+    render(<AppTopBar pageLabel="JOBS" user={user} />);
+    expect(screen.queryByTestId("app-mobile-guest-login")).toBeNull();
+    expect(screen.queryByTestId("app-mobile-guest-signup")).toBeNull();
+  });
   it("non-jobs pages: hamburger sits in the top row and the second row is hidden on mobile; /jobs keeps its row", () => {
     path = "/pricing";
     render(<AppTopBar pageLabel="PRICING" user={user} />);

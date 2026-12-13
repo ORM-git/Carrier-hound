@@ -21,8 +21,23 @@ const log = createLogger({ context: { module: "api/responseDeadline" } });
 /** Env name that overrides the recommended feed's deadline. Unset or unparsable keeps the default bound. */
 export const RECOMMENDED_DEADLINE_ENV = "RECOMMENDED_RESPONSE_DEADLINE_MS";
 
-/** Route-level default. Above the route's own query budget (8s) so a slow-but-healthy answer still lands. */
-export const DEFAULT_RESPONSE_DEADLINE_MS = 20000;
+/**
+ * Route-level default: the answer time the reader actually waits for.
+ *
+ * This used to be 20s, chosen to sit above the route's own query budget (8s) so a slow-but-healthy answer still
+ * landed. That reading treats the per-stage budgets as the bound, and they are not: they add up. Pre-pool reads 1.5s
+ * + tier 5.5s + windowed 2.5s + cheap 2s + Pro hydration 2s is nearly 12s on a stalled database, and the measured
+ * Pro feed was 12.7-28.5s while the same route answered Free in 3.7-4.0s. A stage budget bounds one read; this
+ * bounds the request.
+ *
+ * 6500 leaves room for the healthy path (Free measures 3.7-4.0s, Pro adds a hydration slice of at most 2s) and for
+ * a slow day, without letting the page drift back toward the number that started this work. Every stage inside the
+ * route derives its own deadline from this one, so lowering it shortens the whole request rather than one stage.
+ *
+ * The rule for anyone adding a stage: per-stage budgets bound each read, one wall-clock deadline bounds the
+ * request, and the second is what the user experiences. Adding a stage budget does not make the total safe.
+ */
+export const DEFAULT_RESPONSE_DEADLINE_MS = 6500;
 export const MIN_RESPONSE_DEADLINE_MS = 500;
 
 /** An unset, empty or unparsable override keeps the default: a bad env value must not remove the bound. */

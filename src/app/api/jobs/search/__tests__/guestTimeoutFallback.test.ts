@@ -69,7 +69,7 @@ const mk = (n: number, verified: boolean) => ({
   posted_at: new Date(Date.UTC(2026, 11, 8, 12, 0) - n * 3600e3).toISOString(), created_at: new Date().toISOString(),
   top_keywords: [], company_id: "co_1", status: "active", is_active: true,
 });
-const JOB = {
+const _JOB = {
   id: ID, title: "Senior Engineer", company: "Acme Corp", location: "Remote", category: "engineering",
   remote: true, remote_scope: "worldwide", country_code: "US", job_type: "full-time", verified: true,
   posted_at: new Date().toISOString(), created_at: new Date().toISOString(),
@@ -108,7 +108,7 @@ beforeEach(() => {
 });
 
 const get = (qs: string) => search(req(`http://localhost/api/jobs/search?${qs}`));
-const titles = async (res: Response) => ((await res.json()).jobs as any[]).map((j) => j.title);
+const _titles = async (res: Response) => ((await res.json()).jobs as any[]).map((j) => j.title);
 
 describe("guest list: statement-timeout fallback", () => {
   it("normal search: verified-first order, one query, no fallback", async () => {

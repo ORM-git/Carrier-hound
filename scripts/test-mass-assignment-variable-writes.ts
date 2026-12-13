@@ -30,7 +30,6 @@ const BASELINE: Record<string, string> = {
   "src/lib/early-access/gmail.ts :: insert(row)": "send-log row built from server values",
   "src/lib/billing/razorpay.ts :: update(rawBody)": "NOT a DB write: crypto HMAC update",
   "src/lib/resume/storage.ts :: upsert(payload)": "payload built from the validated candidate profile (two sites: first try and retry)",
-  "src/lib/resume/serverProfileWrite.ts :: upsert(row)": "row built in the route from the COLUMNS allowlist; user_id comes only from the verified Bearer session, never the body; a failed write retries once without the location column",
   "src/lib/ingestion/rawSourceSnapshot.ts :: update(body)": "NOT a DB write: sha256 hash update over the fetched bytes; the database write goes through the record_raw_source_snapshot rpc with an args object built from fixed named keys, never a request body",
   "src/lib/company-profile/canary.ts :: update(text)": "NOT a DB write: sha256 hash update for plan digests and source hashes",
   "src/lib/analytics/userEventsServer.ts :: insert(rows)": "rows are cleanBatch output (type allowlist, uuid-filtered ids, size caps) mapped with user_id taken only from the verified Bearer session; the body can never set user_id or any other column",

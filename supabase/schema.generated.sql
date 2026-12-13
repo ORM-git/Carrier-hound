@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
--- Freshness Header: Generated on 2026-12-11
--- Migrations Count: 117
+-- Freshness Header: Generated on 2026-12-13
+-- Migrations Count: 123
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -15893,4 +15893,325 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.admin_flag_overrides TO ser
 
 -- ROLLBACK (every switch then returns to its environment value by itself):
 -- DROP TABLE IF EXISTS public.admin_flag_overrides;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261212a_jobs_category_counts.sql
+-- ------------------------------------------------------------------------------
+-- The category list, counted by the database under the caller's own filters.
+--
+-- Owner report, 12 Dec: the drawer offered 18 categories, none of them Data, while the feed's top card was tagged
+-- Data. A list built by hand drifts from the data it is supposed to describe; this function makes the data the list.
+--
+-- Why a function and not a scan in the route: PostgREST caps a response at 1,000 rows without an error, so the route's
+-- first version counted 1,000 rows and described them as the corpus - live answered with two categories, one of them
+-- empty. Paging the scan made the numbers honest and still read 60,000 rows across 60 requests on every cold load,
+-- against a corpus around 400,000, so every number stayed a floor. A group-by is exact by construction, in one round
+-- trip, and the counts cannot drift from the set they describe.
+--
+-- The visibility rules mirror the feed's (src/lib/jobs/sourcePolicy.ts VISIBLE_SOURCE_FILTER, and the feed's own
+-- is_active/status pair), so a category appears exactly when the feed can return jobs for it.
+--
+-- Returns (category, job_count, total_jobs). total_jobs is the sum across every group, so the caller gets the
+-- distribution and its total from one call and can check that the parts add up. There is no truncation flag on
+-- purpose: a group-by over the filtered set cannot be short, and a flag that can only ever be false invites the
+-- caller to stop checking.
+
+-- The return type changes from (category, n) to (category, job_count, total_jobs), and `create or replace` cannot
+-- change a return type. Dropping first keeps this migration runnable whether or not the earlier shape was applied.
+drop function if exists public.job_category_counts(text, text);
+
+create or replace function public.job_category_counts(
+  p_country_code text default null,
+  p_job_type text default null
+)
+returns table (category text, job_count bigint, total_jobs bigint)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(nullif(trim(lower(j.category)), ''), 'other') as category,
+         count(*)::bigint as job_count,
+         sum(count(*)) over ()::bigint as total_jobs
+  from public.jobs_public j
+  where j.is_active
+    and j.status = 'active'
+    and (j.source_type is null or j.source_type <> 'jobspy')
+    and (p_country_code is null or p_country_code = '' or lower(p_country_code) = 'all'
+         or upper(j.country_code) = upper(p_country_code))
+    and (p_job_type is null or p_job_type = '' or lower(p_job_type) = 'all'
+         or lower(j.job_type) = lower(p_job_type))
+  group by 1;
+$$;
+
+grant execute on function public.job_category_counts(text, text) to anon, authenticated, service_role;
+
+-- ============================================================================
+-- ROLLBACK (run manually in the Supabase SQL editor if this must be undone):
+--   DROP FUNCTION IF EXISTS public.job_category_counts(text, text);
+-- The function holds no data and nothing depends on it: dropping it returns the caller to the route's marked
+-- fallback scan, which answers with approximate:true. No rows to restore.
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261212a_pricing_offer_reissue.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261212a_pricing_offer_reissue.sql
+-- Purpose:   Let the spin wheel reissue a lapsed, unused offer instead of handing back a dead row.
+--
+--            Defect this closes (live, 12 Dec): pricing_offers allows one row per user, and
+--            issue_pricing_offer was "on conflict do nothing". An offer lives 10 minutes, so a user who
+--            spun and did not pay inside those 10 minutes could never obtain the discount again: every
+--            later spin returned the expired row, which the page treats as a failure. The wheel stayed on
+--            the page and could not deliver. cmfree1's row was issued 2026-12-07T15:04Z and expired at
+--            15:14Z, and it was still the only row it could ever get.
+--
+--            Rules kept: one row per user, 10-minute window, 40 percent, first payment only. A row is only
+--            rewritten when it has lapsed AND the user has no paid order, so a used offer can never come
+--            back. An active row is left exactly as it is.
+-- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
+--            node scripts/record-migration.cjs 20261212a_pricing_offer_reissue
+-- Rollback:  re-run the issue_pricing_offer definition from 20261204a_pricing_offers.sql and
+--            revoke update on public.pricing_offers from service_role;
+-- ============================================================================
+
+-- The reissue is an UPDATE through the function, which runs as the caller (service_role).
+grant update on public.pricing_offers to service_role;
+
+create or replace function public.issue_pricing_offer(p_user_id uuid, p_percent integer, p_minutes integer)
+returns table (
+  id uuid, plan_code text, percent integer, issued_at timestamptz, expires_at timestamptz,
+  server_now timestamptz, expired boolean, consumed boolean
+)
+language plpgsql
+security invoker
+set search_path = public
+as $$
+begin
+  if p_minutes is null or p_minutes < 1 or p_minutes > 1440 then
+    raise exception 'invalid offer duration';
+  end if;
+
+  insert into public.pricing_offers (user_id, percent, expires_at)
+  values (p_user_id, p_percent, now() + make_interval(mins => p_minutes))
+  on conflict (user_id) do update
+    set percent    = excluded.percent,
+        issued_at  = now(),
+        expires_at = excluded.expires_at
+    where public.pricing_offers.expires_at <= now()
+      and not exists (
+        select 1 from public.payment_orders po
+        where po.user_id = p_user_id and po.status = 'paid'
+      );
+
+  return query select * from public.get_pricing_offer(p_user_id);
+end;
+$$;
+
+revoke all on function public.issue_pricing_offer(uuid, integer, integer) from public, anon, authenticated;
+grant execute on function public.issue_pricing_offer(uuid, integer, integer) to service_role;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261212b_radar_location_groups.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: the Radar refresh reads the corpus as location groups, not row by row
+--
+-- The 3-hourly refresh pulled every active job out of jobs_public through PostgREST in pages of 1,000.
+-- That is 668 round trips for 667k rows, and because the pages were cut with OFFSET, page N made the
+-- database walk and discard N*1000 rows first: measured on production, a page at offset 600,000 took
+-- 25 s against a 15 s statement timeout, which is how the refresh died part way through.
+--
+-- The city resolution in src/lib/geo/cities.ts reads exactly four fields: location, country_code,
+-- remote_scope, remote_eligibility. Grouping by those four in the database collapses 667,205 active
+-- jobs to 101,189 rows (measured: 2,845 ms, one statement), and resolving each group once and
+-- multiplying by its count gives the identical payload.
+--
+-- Read-only aggregate. No trigger, no counter table, no ingest change, no index: nothing is added to
+-- any write path. It exists so the refresh can run often enough to be current.
+--
+-- ROLLBACK (manual): DROP FUNCTION IF EXISTS public.radar_location_groups();
+-- ============================================================================
+
+CREATE OR REPLACE FUNCTION public.radar_location_groups()
+RETURNS TABLE (
+  location text,
+  country_code text,
+  remote_scope text,
+  remote_eligibility text,
+  total bigint,
+  verified bigint
+)
+LANGUAGE sql
+STABLE
+SET search_path TO ''
+AS $function$
+  SELECT j.location,
+         j.country_code::text,
+         j.remote_scope,
+         j.remote_eligibility,
+         count(*)::bigint AS total,
+         count(*) FILTER (WHERE j.verified)::bigint AS verified
+  FROM public.jobs j
+  WHERE j.is_active = true
+    AND j.status = 'active'
+    AND (j.source_type IS NULL OR j.source_type <> 'jobspy')
+  GROUP BY 1, 2, 3, 4;
+$function$;
+
+-- Reads unmasked job rows, so only the service role may call it; nothing anon or signed-in can reach.
+REVOKE ALL ON FUNCTION public.radar_location_groups() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.radar_location_groups() TO service_role;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261212c_jobs_category_counts_singular.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Rollback: drop function if exists public.job_category_counts(text, text);
+--           (the index this function reads through lives in 20261212d, with its own rollback)
+--
+-- Migration: the category list, counted by the database in one round trip (singular function)
+--
+-- 20261212a is already applied in production, so its body is not edited here: a migration that
+-- changes after it has been applied is a past event being rewritten. This file carries the change
+-- forward instead - it drops the plural job_category_counts, adds the partial index the aggregate
+-- reads through, and creates the singular job_category_counts.
+--
+-- ============================================================================
+
+drop function if exists public.jobs_category_counts(text, text);
+
+-- The index that makes the country-narrowed call index-only: 23 MB, partial to active rows, and the only
+-- thing this change adds to the write path (one more index to maintain per job insert or update).
+-- CREATE INDEX CONCURRENTLY cannot run inside a transaction block, so run this statement on its own.
+
+
+create or replace function public.job_category_counts(
+  p_country_code text default null,
+  p_job_type text default null
+)
+returns table (category text, job_count bigint, total_jobs bigint)
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_country text := nullif(upper(btrim(coalesce(p_country_code, ''))), '');
+  v_job_type text := nullif(lower(btrim(coalesce(p_job_type, ''))), '');
+  v_sql text;
+begin
+  -- 'all' and an empty string both mean "no narrowing", the same as null.
+  if v_country = 'ALL' then v_country := null; end if;
+  if v_job_type = 'ALL' then v_job_type := null; end if;
+
+  v_sql := $q$
+    select coalesce(nullif(trim(lower(j.category)), ''), 'other') as category,
+           count(*)::bigint as job_count,
+           sum(count(*)) over ()::bigint as total_jobs
+    from public.jobs j
+    where j.is_active
+      and j.status = 'active'
+      and (j.source_type is null or j.source_type <> 'jobspy')
+  $q$;
+  if v_country is not null then
+    v_sql := v_sql || format(' and j.country_code = %L', v_country);
+  end if;
+  if v_job_type is not null then
+    v_sql := v_sql || format(' and lower(j.job_type) = %L', v_job_type);
+  end if;
+  v_sql := v_sql || ' group by 1';
+
+  return query execute v_sql;
+end
+$$;
+
+grant execute on function public.job_category_counts(text, text) to anon, authenticated, service_role;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261212d_jobs_category_index.sql
+-- ------------------------------------------------------------------------------
+-- ==============================================================================
+-- Migration: 20261212d_jobs_category_index.sql
+-- Date: 2026-12-12
+-- Status: NOT APPLIED - owner must run this file in the Supabase SQL editor, then
+--         record it with:  node scripts/record-migration.cjs 20261212d_jobs_category_index
+-- Scope: the partial index the singular job_category_counts aggregate reads through.
+--        It lives here rather than in 20261212c because CREATE INDEX CONCURRENTLY
+--        cannot run inside a transaction, and the migration harness wraps a file in
+--        one. The repo's other owner-run, non-transactional statements live the same
+--        way (see 20261106g, 20261106m).
+-- Locking: CONCURRENTLY is deliberate, not habit. Measured on production 12 Dec:
+--        public.jobs is 707,311 rows and 4,234 MB, with 672,777 of them active, and
+--        ingest writes to it continuously. A plain CREATE INDEX would hold a write
+--        lock for the length of the build on a table that is being written to all
+--        day; CONCURRENTLY takes longer but never blocks the writers.
+-- Rollback: drop index concurrently if exists public.idx_jobs_active_country_category;
+-- ==============================================================================
+
+create index concurrently if not exists idx_jobs_active_country_category
+  on public.jobs (country_code, category)
+  include (source_type)
+  where (is_active and status = 'active');
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261213a_category_rewrite_runs.sql
+-- ------------------------------------------------------------------------------
+-- A record for every bulk rewrite that moves jobs between categories.
+--
+-- Why this exists: on 13 Dec the 'other' bucket read 214,138 against a 239,130 measurement taken eleven hours earlier,
+-- and nothing could attribute the ~28,600-row drop. The category rules account for ~0.1% of that bucket, so the
+-- classifier did not do it; job_lifecycle_events is empty, row_change_history holds no jobs rows, admin_audit_log
+-- records only PII reads, and scripts/backfill-job-category.ts writes its audit CSV to the runner's disk and nothing
+-- else. A category count is only as trustworthy as the events that move it, and a rewrite with no record is
+-- indistinguishable from a bad measurement.
+--
+-- One row per run, written by the script itself: what ran (script + commit), over what (mode, limit, start-after),
+-- how much it looked at, how much it changed, and the distribution before and after. No triggers and no per-row log:
+-- a pass over 30,000 rows must not write 30,000 audit rows.
+
+create table if not exists public.category_rewrite_runs (
+  id uuid primary key default gen_random_uuid(),
+  started_at timestamptz not null default now(),
+  finished_at timestamptz,
+  status text not null default 'running' check (status in ('running', 'completed', 'failed')),
+  actor text not null,
+  commit_sha text,
+  mode text not null check (mode in ('dry', 'apply')),
+  classifier text not null default 'detectCategory(title)',
+  start_after uuid,
+  row_limit integer,
+  rows_considered bigint,
+  rows_changed bigint,
+  before_counts jsonb,
+  after_counts jsonb,
+  destination_counts jsonb,
+  error text
+);
+
+comment on table public.category_rewrite_runs is
+  'One row per bulk category rewrite (scripts/backfill-job-category.ts). Written by the script, not by triggers.';
+
+create index if not exists category_rewrite_runs_started_at_idx
+  on public.category_rewrite_runs (started_at desc);
+
+alter table public.category_rewrite_runs enable row level security;
+revoke all on public.category_rewrite_runs from anon, authenticated;
+grant all on public.category_rewrite_runs to service_role;
+
+-- ==============================================================================
+-- ROLLBACK (run manually as one autocommit statement; this migration is additive)
+-- ==============================================================================
+-- The table holds bookkeeping written by scripts/backfill-job-category.ts. Dropping it loses the record of past
+-- rewrites, so take a copy first if any run has been recorded:
+--   -- copy out:  select * into public.category_rewrite_runs_keep from public.category_rewrite_runs;
+--   -- undo:      drop table if exists public.category_rewrite_runs;
+-- Nothing else references the table: no foreign keys point at it, no function reads it, and the backfill treats a
+-- missing table as "not recorded" and carries on.
 

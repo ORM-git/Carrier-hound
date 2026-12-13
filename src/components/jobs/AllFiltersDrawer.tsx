@@ -100,6 +100,13 @@ interface AllFiltersDrawerProps {
   capabilities?: { industryFilter?: boolean; titleExclusions?: boolean; excludedSkillsFilter?: boolean; preferredSkillsRanking?: boolean };
   /** This account's plan, for the one control that only acts for Pro (preferred-skill ordering). */
   accountPlan?: "pro" | "free" | "unknown";
+  /**
+   * The saved country, used ONLY to fill an empty Country control. Without it, opening All Filters while the feed
+   * was narrowed by the saved country showed no country selected, and Confirm wrote that emptiness back: applying
+   * a search filter silently cleared a saved preference (owner report, 12 Dec). The saved value becomes an
+   * explicit one of the same value, so Apply leaves the feed exactly where it was.
+   */
+  savedFallback?: { countryCode?: string };
 }
 
 export default function AllFiltersDrawer({
@@ -118,8 +125,14 @@ export default function AllFiltersDrawer({
   onSavePreferences,
   capabilities,
   accountPlan = "unknown",
+  savedFallback,
 }: AllFiltersDrawerProps) {
-  const [draft, setDraft] = useState<JobFilterValues>(filters);
+  // An explicit choice always wins; the saved country fills the control only when the reader has not set one.
+  const seedDraft = (f: JobFilterValues): JobFilterValues => ({
+    ...f,
+    countryCode: f.countryCode || savedFallback?.countryCode || "",
+  });
+  const [draft, setDraft] = useState<JobFilterValues>(() => seedDraft(filters));
   const [activeSection, setActiveSection] = useState<SectionId>("basic");
   const [openExcl, setOpenExcl] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -222,7 +235,7 @@ export default function AllFiltersDrawer({
   // Initialize draft when drawer opens
   useEffect(() => {
     if (isOpen) {
-      setDraft({ ...filters });
+      setDraft(seedDraft(filters));
     }
   }, [isOpen, filters]);
 

@@ -18,7 +18,7 @@ const SITES: Record<string, number> = {
   "src/app/api/stats/route.ts": 1,
   "src/lib/jobs/radarAggregate.ts": 1,
   "src/app/api/ticker/route.ts": 1,
-  "src/components/JobRadarGlobe.tsx": 1,
+  "src/app/api/radar/jobs/route.ts": 1,
   "src/lib/cron/dailyDigestCron.ts": 1,
   "netlify/functions/jobs-pro.ts": 3,
   "netlify/functions/jobs-search.ts": 2,

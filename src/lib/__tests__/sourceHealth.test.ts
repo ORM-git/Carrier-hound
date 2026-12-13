@@ -306,24 +306,97 @@ describe("source health classification", () => {
 
 describe("run coverage a run records about itself", () => {
   it("keeps the full-run claim when no subset was declared", () => {
-    expect(buildRunCoverage({ cycleId: "c", shardId: 3, totalShards: 12, isScheduledRun: true })).toEqual({
-      cycle_id: "c", shard_id: 3, expected_shards: 12,
+    expect(buildRunCoverage({ cycleId: "c", shardId: 3, totalShards: 12, isScheduledRun: true })).toMatchObject({
+      cycle_id: "c", shard_id: 3, expected_shards: 12, total_shards_in_cycle: 12,
     });
-    expect(buildRunCoverage({ cycleId: "c", shardId: null, totalShards: null, isScheduledRun: false })).toEqual({
-      cycle_id: "c", shard_id: 0, expected_shards: 1,
+    expect(buildRunCoverage({ cycleId: "c", shardId: null, totalShards: null, isScheduledRun: false })).toMatchObject({
+      cycle_id: "c", shard_id: 0, expected_shards: 1, total_shards_in_cycle: 1,
     });
   });
 
   it("declares the light subset as the cycle's own scope", () => {
-    expect(buildRunCoverage({ cycleId: "c", shardId: 5, totalShards: 12, isScheduledRun: true, coveredShards: [5, 4] })).toEqual({
-      cycle_id: "c", shard_id: 5, expected_shards: 2, covered_shards: [4, 5],
+    expect(buildRunCoverage({ cycleId: "c", shardId: 5, totalShards: 12, isScheduledRun: true, coveredShards: [5, 4] })).toMatchObject({
+      cycle_id: "c", shard_id: 5, expected_shards: 2, covered_shards: [4, 5], total_shards_in_cycle: 12,
     });
   });
 
   it("drops shard ids outside the total and ignores a fully invalid list", () => {
-    expect(buildRunCoverage({ cycleId: "c", shardId: 0, totalShards: 12, isScheduledRun: true, coveredShards: [12, 99] })).toEqual({
-      cycle_id: "c", shard_id: 0, expected_shards: 12,
+    expect(buildRunCoverage({ cycleId: "c", shardId: 0, totalShards: 12, isScheduledRun: true, coveredShards: [12, 99] })).toMatchObject({
+      cycle_id: "c", shard_id: 0, expected_shards: 12, total_shards_in_cycle: 12,
     });
+  });
+});
+
+describe("a gap is not a failure: incomplete cycles report in their own words", () => {
+  const policy = { maxFailuresInWindow: 3, staleAfterHours: 24 };
+  const nowIso = "2026-12-12T05:15:00.000Z";
+
+  // A dispatch cancelled two seconds after creation never starts a job and writes no ingest_runs row, so the check
+  // sees a cycle with missing shards rather than a cancelled run. Four such cycles past the 90-minute deadline were
+  // counted as four failures on 2026-12-12 ("intermittent: 4 of the last 6 cycles failed") when nothing had failed.
+  const at = (hourOffsetFromNow: number) =>
+    new Date(Date.parse(nowIso) - hourOffsetFromNow * 60 * 60 * 1000).toISOString();
+  // A cycle that never finished: it declared 2 shards and only one wrote a row.
+  const gapCycle = (id: string, hoursAgo: number) =>
+    [{ started_at: at(hoursAgo), finished_at: at(hoursAgo), status: "success", coverage: { cycle_id: id, shard_id: 0, expected_shards: 2 } }];
+  // A cycle that finished: both shards present.
+  const wholeCycle = (id: string, hoursAgo: number) =>
+    [0, 1].map((shard_id) => ({
+      started_at: at(hoursAgo),
+      finished_at: at(hoursAgo),
+      status: "success",
+      coverage: { cycle_id: id, shard_id, expected_shards: 2 },
+    }));
+  const failedCycle = (id: string, hoursAgo: number) =>
+    [0, 1].map((shard_id) => ({
+      started_at: at(hoursAgo),
+      finished_at: at(hoursAgo),
+      status: "failed",
+      coverage: { cycle_id: id, shard_id, expected_shards: 2 },
+    }));
+
+  it("says the cycles did not complete, and does not call them failed", () => {
+    // newest first: healthy, then four gaps, then a healthy one
+    const runs = [
+      ...wholeCycle("ok-new", 1),
+      ...gapCycle("gap-1", 2),
+      ...gapCycle("gap-2", 3),
+      ...gapCycle("gap-3", 4),
+      ...gapCycle("gap-4", 5),
+      ...wholeCycle("ok-old", 6),
+    ];
+    const result = evaluateSourceHealth(runs, policy, nowIso);
+    expect(result.status).not.toBe("degraded");
+    expect(result.reason ?? "").not.toContain("cycles failed");
+  });
+
+  it("alerts when the gaps are sustained: no complete success for longer than staleAfterHours", () => {
+    // Every cycle a gap, and the last complete success is well past the 24h stale window: a chronic outage wearing a
+    // quiet week's clothes must not read as amber forever.
+    const runs = [
+      ...gapCycle("gap-1", 30),
+      ...gapCycle("gap-2", 31),
+      ...gapCycle("gap-3", 32),
+      ...gapCycle("gap-4", 33),
+      ...wholeCycle("ok-old", 40),
+    ];
+    const result = evaluateSourceHealth(runs, policy, nowIso);
+    expect(result.status).toBe("degraded");
+    expect(result.reason ?? "").toContain("Last success is older than");
+  });
+
+  it("still reports degraded when a shard actually failed", () => {
+    const runs = [
+      ...wholeCycle("ok-new", 1),
+      ...failedCycle("bad-1", 2),
+      ...failedCycle("bad-2", 3),
+      ...failedCycle("bad-3", 4),
+      ...failedCycle("bad-4", 5),
+      ...wholeCycle("ok-old", 6),
+    ];
+    const result = evaluateSourceHealth(runs, policy, nowIso);
+    expect(result.status).toBe("degraded");
+    expect(result.reason ?? "").toContain("failed");
   });
 });
 
@@ -430,5 +503,42 @@ describe("a light run declares what it set out to cover", () => {
   it("is the bug we are fixing: an undeclared light run reads as an incomplete cycle", () => {
     const result = evaluateSourceHealth([lightRun(0), lightRun(1)], policy, now);
     expect(result.status).not.toBe("healthy");
+  });
+});
+
+describe("coverage records what a fire actually covered, and what that costs", () => {
+  // Measured mean shard time, 38 rows 10-12 Dec 2026. The estimate is named as an estimate so a dashboard
+  // cannot read it as a promise; the freshness number is stated so nobody has to derive it from a shard count.
+  const started = "2026-12-12T06:00:00.000Z";
+
+  it("a one-shard fire of twelve says what is left and when the cycle lands", () => {
+    const cov = buildRunCoverage({
+      cycleId: "cycle-1", shardId: 3, totalShards: 12, isScheduledRun: true,
+      coveredShards: [3], shardStartedAt: started,
+    });
+    expect(cov.shard_id).toBe(3);
+    expect(cov.expected_shards).toBe(1); // this fire's own claim
+    expect(cov.total_shards_in_cycle).toBe(12); // the machine's, which is what freshness is measured against
+    expect(cov.shards_remaining).toBe(11);
+    // 11 shards x 64.1 min = 705.1 min after the fire started
+    expect(cov.cycle_completes_at_estimate).toBe(new Date(Date.parse(started) + 11 * 64.1 * 60_000).toISOString());
+    expect(cov.board_freshness_hours_estimate).toBeCloseTo(12.8, 1);
+    expect(cov.shard_started_at).toBe(started);
+  });
+
+  it("a full fire has nothing left to run and still states the freshness it buys", () => {
+    const cov = buildRunCoverage({
+      cycleId: "cycle-2", shardId: null, totalShards: 12, isScheduledRun: true,
+      coveredShards: null, shardStartedAt: started,
+    });
+    expect(cov.shards_remaining).toBe(0);
+    expect(cov.cycle_completes_at_estimate).toBe(new Date(Date.parse(started)).toISOString());
+    expect(cov.board_freshness_hours_estimate).toBeCloseTo(12.8, 1);
+  });
+
+  it("never invents a completion time it was not given a start for", () => {
+    const cov = buildRunCoverage({ cycleId: "cycle-3", shardId: 1, totalShards: 12, isScheduledRun: true, coveredShards: [1] });
+    expect(cov.cycle_completes_at_estimate).toBeNull();
+    expect(cov.board_freshness_hours_estimate).toBeCloseTo(12.8, 1);
   });
 });

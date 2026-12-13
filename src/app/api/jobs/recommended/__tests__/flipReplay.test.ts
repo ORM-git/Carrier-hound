@@ -8,7 +8,11 @@ import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { decodeSnapshot, UNDECIDED_POLICY, CONTRACT_VERSION as SNAPSHOT_CONTRACT } from "@/lib/checklist/rankedSnapshotLifecycle";
 import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: [] as string[], redis: new Map<string, string>(), redisCalls: [] as string[] }));
+const state = vi.hoisted(() => ({
+  tables: {} as Record<string, any[]>, jobQueries: [] as string[], redis: new Map<string, string>(), redisCalls: [] as string[],
+  /** Real-millisecond delay applied to the FIRST jobs query only, so a pool can be made to miss its budget. */
+  delayFirstJobsMs: 0,
+}));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
@@ -33,7 +37,12 @@ vi.mock("@supabase/supabase-js", () => {
     };
     const b: any = new Proxy({}, {
       get(_t, prop) {
-        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "then") {
+        const delay = table.startsWith("jobs") && state.delayFirstJobsMs > 0 ? state.delayFirstJobsMs : 0;
+        if (delay) state.delayFirstJobsMs = 0; // one slow query, then the stack behaves
+        return (res: any, rej: any) =>
+          (delay ? new Promise((r) => setTimeout(r, delay)) : Promise.resolve()).then(() => run()).then(res, rej);
+      }
         if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => ((kind = c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
@@ -96,7 +105,10 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   for (const f of FLAGS) delete process.env[f];
-  state.jobQueries = []; state.redis.clear(); state.redisCalls = [];
+  // The ladder ships on (owner 13 Dec). These replays are the recorded strict-pool bodies, so the ladder is
+  // explicitly off here; 995.2-995.5 turn it on for the widening cases.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
+  state.jobQueries = []; state.redis.clear(); state.redisCalls = []; state.delayFirstJobsMs = 0;
   state.tables = {
     jobs: JOBS, jobs_public: JOBS, subscriptions: [],
     user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }],
@@ -105,7 +117,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); for (const f of FLAGS) delete process.env[f]; });
 
 describe("#995 tier continuation (TIER_CONTINUATION_ENABLED)", () => {
-  it("995.1 baseline (flag unset): strict pool only, no tierProvenance", async () => {
+  it("995.1 baseline (ladder off): strict pool only, no tierProvenance", async () => {
     const b = await call();
     expect(ids(b).sort()).toEqual(["t0-known", "t0-unknown"]);
     expect(b.totalCount).toBe(2);
@@ -140,11 +152,11 @@ describe("#995 tier continuation (TIER_CONTINUATION_ENABLED)", () => {
       expect([twin.matchScore, twin.scoreRevision]).toEqual([j.matchScore, j.scoreRevision]);
     }
   });
-  it("995.6 flip back (unset): output equals the 995.1 baseline byte for byte", async () => {
+  it("995.6 flip back (explicit false): output equals the 995.1 baseline byte for byte", async () => {
     const before = JSON.stringify(await call());
     process.env.TIER_CONTINUATION_ENABLED = "true";
     await call();
-    delete process.env.TIER_CONTINUATION_ENABLED;
+    process.env.TIER_CONTINUATION_ENABLED = "false";
     expect(JSON.stringify(await call())).toBe(before);
   });
 });
@@ -176,11 +188,13 @@ describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING
     await call();
     expect(state.jobQueries).toEqual(["by-id"]);
   });
-  it("1000.4 flip back (unset): no cache calls and the flag-off body", async () => {
+  it("1000.4 flip back (both off): no cache calls and the flag-off body", async () => {
     const off = JSON.stringify(await call());
     Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-42" });
     await call();
     for (const f of FLAGS) delete process.env[f];
+    // The ladder ships on now, so "everything off" is an explicit false for it, not an absent variable.
+    process.env.TIER_CONTINUATION_ENABLED = "false";
     state.redisCalls = [];
     expect(JSON.stringify(await call())).toBe(off);
     expect(state.redisCalls).toEqual([]);
@@ -229,4 +243,37 @@ describe("the decision pack and these replays stay in sync", () => {
     expect(Array.from(doc.matchAll(/^\| (\d\d) \| /gm)).map((m) => m[1])).toEqual(Array.from({ length: 86 }, (_, i) => String(i + 1).padStart(2, "0")));
     expect(doc).toMatch(/agent estimate/);
   });
+});
+
+// 12 Dec, QA: category=ai answered 1 row and then 25 on an immediate retry. The guest/ranked cache was writing
+// whatever the pool produced, including a degraded answer that had served one cheap row, and freezing it for the TTL.
+// The guard is "never cache a degraded answer"; this is the test that the guard exists, and it fails if the
+// degradedReason condition is removed from cacheableList in the route.
+describe("a degraded answer is never cached", () => {
+  it("does not write the ranked list, and the next request asks the pool again instead of replaying it", async () => {
+    process.env.SHARED_RANKING_CACHE_ENABLED = "true";
+    process.env.RANKING_POOL_VERSION = "wave-90";
+    // A budget small enough that a 600ms pool misses it, which is exactly how a real request degrades.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "500";
+    state.delayFirstJobsMs = 600;
+    try {
+      const degraded = await call();
+      expect(degraded.degraded).toBe("pool-timeout");
+      expect(degraded.jobs.length).toBeGreaterThan(0);
+      // Nothing was frozen for the TTL: the answer came from the fallback, not from the pool.
+      expect(state.redisCalls.filter((c) => c.startsWith("set "))).toEqual([]);
+
+      // And the next request queries the pool again rather than reading a list back - the 1-row-then-25 shape.
+      state.jobQueries = [];
+      const healthy = await call();
+      expect(healthy.degraded).toBeUndefined();
+      expect(state.jobQueries).toContain("pool");
+      expect(state.jobQueries).not.toContain("by-id");
+
+      // A healthy answer IS cached: the guard is about degradation, not about being shy.
+      expect(state.redisCalls.filter((c) => c.startsWith("set ")).length).toBe(1);
+    } finally {
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    }
+  }, 20000);
 });

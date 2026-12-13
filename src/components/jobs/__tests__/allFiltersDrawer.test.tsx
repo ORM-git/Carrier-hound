@@ -46,6 +46,22 @@ describe("All Filters drawer (desktop, four sections)", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("the saved country fills an empty Country control, and Confirm keeps it instead of clearing it", () => {
+    // Owner report, 12 Dec: the feed was narrowed by the saved country (India), the drawer showed no country,
+    // and Confirm wrote that emptiness back - so applying a search filter silently cleared a saved preference.
+    const { onApply } = open({ countryCode: "" }, vi.fn(), vi.fn(), { savedFallback: { countryCode: "IN" } });
+    expect(screen.getByText("Country: IN")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("City or specific area"), { target: { value: "Pune" } });
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(applied(onApply)).toMatchObject({ countryCode: "IN", location: "Pune" });
+  });
+
+  it("an explicit country always wins over the saved one", () => {
+    const { onApply } = open({ countryCode: "US" }, vi.fn(), vi.fn(), { savedFallback: { countryCode: "IN" } });
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(applied(onApply).countryCode).toBe("US");
+  });
+
   it("close button and Escape close without applying", () => {
     const { onApply, onClose } = open();
     fireEvent.click(screen.getByLabelText("Close all filters drawer"));

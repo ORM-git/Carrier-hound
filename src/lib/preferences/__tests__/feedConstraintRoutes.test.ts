@@ -140,6 +140,10 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   Object.assign(process.env, env, { SUPABASE_SERVICE_ROLE_KEY: "service-role-fake" });
+  // These cases pin that a saved constraint is applied before pagination: a 4-day-old job is out of a 3-day window.
+  // The relaxation ladder fills a short page with rows that relaxed a filter, including the date window, so it is off
+  // here; its row behaviour is pinned in recommended/__tests__/tierContinuation.test.ts with the flag on.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   n = 0;
   rows = [
     job("Frontend Engineer", "Acme", 2),

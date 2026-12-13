@@ -8,8 +8,12 @@
  *  - Resumable without any DDL: a row that got filled stops matching the "missing" predicate, so the
  *    next run simply picks up the next rows. Attempted-but-empty rows are remembered in a JSONL ledger
  *    so a run does not pay twice for the same nothing.
- *  - Per-key token accounting. One key's ceiling never throttles another.
- *  - 429 cools that key until retry-after and moves on. 401/403 marks it dead and never retries it.
+ *  - Sticky key order: key 1 takes every job while it can, and a job moves to key 2 only when key 1 is
+ *    cooling (429), dead (401/403) or out of its own headroom. No round-robin, no pick-the-least-used.
+ *    Keys are a fallback for failures, not extra capacity: Groq's ceilings are per organisation, so a
+ *    second key from the same organisation does not add throughput, and spreading work across accounts
+ *    is the pattern the provider's policy names. The run's throughput is the quota of the key it is on.
+ *  - 429 cools that key until retry-after and the job moves on. 401/403 marks it dead and never retries it.
  *  - Measurable: rows in scope, filled, skipped, failed, tokens per key, cost.
  *
  * Usage:
@@ -145,9 +149,12 @@ function rollWindows(k, now) {
   if (now - k.dayStart >= 86_400_000) { k.dayStart = now; k.tokensToday = 0; }
 }
 
-/** The key with the most remaining headroom today that can afford this job. */
+/**
+ * The first key in order that can afford this job: key 1 unless it is dead, cooling, or out of its own
+ * headroom for the minute or the day - in which case key 2, and so on. Index order, never least-used:
+ * the pool is a fallback for failures, not a way to spread a run across accounts.
+ */
 export function pickKey(ring, need, now = Date.now()) {
-  let best = null;
   for (const k of ring) {
     if (k.dead) continue;
     rollWindows(k, now);
@@ -155,9 +162,9 @@ export function pickKey(ring, need, now = Date.now()) {
     if (k.tokensWindow + need > LIMIT_TPM) continue;
     if (k.tokensToday + need > LIMIT_TPD) continue;
     if (k.requestsThisMinute >= LIMIT_RPM) continue;
-    if (!best || k.tokensToday < best.tokensToday) best = k;
+    return k;
   }
-  return best;
+  return null;
 }
 
 export function charge(k, tokensIn, tokensOut, now = Date.now()) {
@@ -399,6 +406,10 @@ function selfTest() {
   const ring = makeRing(["a", "b", "c"]);
   const now = Date.now();
   assert(pickKey(ring, 2700, now).id === "k1", "first pick is k1");
+  // Sticky: a key that has already served jobs is still the pick while it has headroom. Least-used
+  // selection would have moved to k2 here, which is the spreading this pool must not do.
+  charge(ring[0], 100, 20, now);
+  assert(pickKey(ring, 2700, now).id === "k1", "key 1 keeps the work while it has headroom");
   charge(ring[0], 5000, 400, now);
   assert(pickKey(ring, 2700, now).id === "k2", "k1 over window headroom, moves to k2");
   onStatus(ring[1], 429, 30, now);

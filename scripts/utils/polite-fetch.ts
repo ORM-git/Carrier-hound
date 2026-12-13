@@ -144,6 +144,7 @@ export const ROBOTS_OWN_HOSTS = new Set([
   'cc.bobabhai.com',
   'duckduckgo.com',
   'jobs.graphon.ai',
+  'ixana.ai',
   'wobot.ai',
   'www.aalroot.com',
   'www.bobabhai.com',

@@ -79,6 +79,11 @@ const env = {
 const saved: Record<string, string | undefined> = {};
 
 beforeAll(() => {
+  // These recordings are the STRICT query exchanges (recorded against a real local PostgREST). The relaxation
+  // ladder's rung queries have no recorded evidence, so the ladder is pinned off here: its own behaviour is pinned in
+  // searchLadder.test.ts and recommended/__tests__/tierContinuation.test.ts. With it on, each rung waited out its cap
+  // and the request finished at 3.8s instead of 1s - a slower fixture proving the same thing.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-11-25T00:00:00Z"));
   for (const k of [...Object.keys(env), "SUPABASE_SERVICE_ROLE_KEY"]) saved[k] = process.env[k];

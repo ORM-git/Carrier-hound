@@ -11,7 +11,7 @@ import {
   STATS_RATE_LIMIT,
   statsRateLimitStore,
 } from "@/lib/api/sharedRateLimit";
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { computeWeakEtag, notModifiedResponse } from "@/lib/api/etag";
 

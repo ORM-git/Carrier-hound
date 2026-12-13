@@ -572,9 +572,15 @@ paths:
     get:
       tags: [public]
       summary: Build identity
-      description: The commit sha and build timestamp this deployment was built from. Edge route, no-store, never cached.
+      description: >
+        Returns the commit this deployment was built from, its build time, and buildId (the first 12 hex
+        of sha256(commit)). The commit stays public on purpose: it is what lets a deploy check answer "is
+        this live" without a credential, and the repository is public, so it is not a secret. buildId is the
+        same fact in twelve characters, so a check can compare `sha256(commit) first 12 == buildId`, or hash
+        `git rev-parse origin/main` and compare that. Edge route, no-store, never cached. All three are null
+        when the build carried no identity.
       responses:
-        "200": { description: Build identity; commit and builtAt are null when the build carried neither }
+        "200": { description: Build identity; commit, buildId and builtAt are null when the build carried none }
   /api/jobs/capabilities:
     get:
       tags: [jobs]
@@ -582,6 +588,27 @@ paths:
       description: Returns booleans only (no env values, no account data). Edge route, no-store, never cached.
       responses:
         "200": { description: Capability flags }
+  /api/jobs/categories:
+    get:
+      tags: [jobs]
+      summary: The category list as the data holds it, with live counts
+      description: >
+        Slugs and labels come from the jobs table rather than a hand-kept list, and each count is the
+        number of active jobs behind that category under the same visibility rules the feed applies.
+        Optional country_code and job_type narrow the counts the way the feed narrows rows, so an
+        option's count matches what selecting it would show. Public, cacheable for a short window;
+        no per-reader input.
+      parameters:
+        - name: country_code
+          in: query
+          required: false
+          schema: { type: string }
+        - name: job_type
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: Category rows (slug, label, count) }
   /api/jobs/pro:
     get:
       tags: [jobs]
@@ -646,6 +673,14 @@ paths:
         "400": { description: Invalid parameters }
         "401": { description: Unauthorized }
   /api/onboarding/linkedin:
+    get:
+      tags: [account]
+      summary: Read back the saved LinkedIn profile URL
+      description: Returns the value the POST saved. Answers null when nothing is stored or when the stored value is not a linkedin.com /in/<handle> URL, so a surface cannot render a broken one. no-store.
+      responses:
+        "200": { description: "Stored LinkedIn URL, or null. Body: ok, linkedinUrl" }
+        "401": { description: Unauthorized }
+        "503": { description: Feature coming soon or service unavailable }
     post:
       tags: [account]
       summary: Validate and save LinkedIn profile URL
@@ -694,6 +729,50 @@ paths:
       responses:
         "200": { description: Telemetry payload }
         "503": { description: First aggregate still being built; retry after the Retry-After seconds }
+  /api/radar/jobs:
+    get:
+      tags: [public]
+      summary: The jobs behind one radar city
+      description: >-
+        Reads the base jobs table with the service key so the city filter can run on the location
+        column, then applies the jobs_public view's masking on the way out: company, salary and the
+        apply link are withheld from a reader who is not a paying subscriber, and the location falls
+        back to the city that was asked for. The city predicate is the same bucket /api/radar counts,
+        so a pin's number is the set this route pages through. No total is counted; hasNextPage comes
+        from one extra row.
+      parameters:
+        - name: city
+          in: query
+          required: true
+          schema: { type: string }
+          description: A trusted city id or display name, or worldwide-remote.
+        - name: country
+          in: query
+          schema: { type: string }
+          description: ISO 3166-1 alpha-2 country code.
+        - name: category
+          in: query
+          schema: { type: string }
+        - name: remote
+          in: query
+          schema: { type: string, enum: ["true"] }
+        - name: internship
+          in: query
+          schema: { type: string, enum: ["true"] }
+        - name: verified
+          in: query
+          schema: { type: string, enum: ["true"] }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 25 }
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Masked job rows for the city, with hasNextPage }
+        "400": { description: "Unknown city: { error, code: UNKNOWN_CITY }" }
+        "503": { description: "The city's jobs could not be read: { error }" }
   /api/stats:
     get:
       tags: [public]
@@ -724,6 +803,20 @@ paths:
         "200": { description: Events stored }
         "204": { description: Nothing stored }
         "429": { description: Rate limited }
+  /api/analytics/internal-user:
+    get:
+      tags: [analytics]
+      summary: Whether the caller's own session is an internal account
+      description: >-
+        Feeds the PostHog internal-traffic marker. Requires a Bearer session token
+        or the Supabase auth cookie; an anonymous or invalid session gets false.
+        Returns a boolean only, never an address, and every response is no-store.
+        Rate limited per address.
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: "internal: true or false for the caller's own session" }
+        "429": { description: Rate limited }
+
 components:
   securitySchemes:
     bearerAuth:

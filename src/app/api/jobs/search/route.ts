@@ -12,7 +12,9 @@ import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclus
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { leanProListFields } from "@/lib/jobs/leanList";
+import { experienceFact } from "@/lib/jobs/jobFacts";
 import { NextResponse } from "next/server";
+import { isTransientUpstreamError } from "@/lib/jobs/transientUpstreamError";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
@@ -43,12 +45,12 @@ import {
   detectRoleCategory,
   extractTopKeywords,
 } from "@/lib/jobs/highVolumeEnrichment";
-import { isContradictoryLevelExperience } from "@/lib/jobs/contradictoryFilters";
+import { isContradictoryLevelExperience, isContradictoryLevelSearch } from "@/lib/jobs/contradictoryFilters";
 import { applyExperienceLevelQuery, isExperienceLevelFilterActive } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { ftsOrClause, isFtsUnsupportedError, shouldAttemptFts } from "@/lib/jobs/searchFts";
 
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { sharedSearchCache, signedInRowsCache } from "@/lib/cache/sharedResponseCache";
 
@@ -57,8 +59,10 @@ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { SPONSORSHIP_NOT_NO_FILTER, sponsorshipFilterActive } from "@/lib/jobs/sponsorshipFilter";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/jobs/relatedTitles";
-import { applyCategoryFallback, TERM_LIST_CATEGORY_SLUGS } from "@/lib/jobs/categoryTitleFallback";
+import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
+import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
+import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
@@ -268,10 +272,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const normalizedUserCountries = normalizeUserCountries(userLocations);
 
     // The non-Pro list mapper hardcodes company "Verified Employer" and logoUrl null, so it never reads the companies join: only Pro selects it.
+    // description is selected server-side only, to derive the card's experience chip from the job's own text
+    // (experienceFact). It is still never sent to a non-Pro client: the response sets description: "".
     const selectColumns = (isPro && hasServiceKey)
       ? "*, companies(name, logo_url, category, canonical_domain, domain)"
       : hasServiceKey
-      ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, role_category, top_keywords, is_remote"
+      ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, role_category, top_keywords, is_remote, description"
       : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, role_category, top_keywords, is_remote";
 
     const displayAnswers = await loadDisplayScoreAnswers(supabaseAdmin, userId, cfEnv);
@@ -280,10 +286,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const idParam = searchParams.get("id");
     if (idParam) {
       const cleanId = sanitizeSearchQuery(idParam).trim();
+      // description is read server-side for the experience chip and never returned (the response sets description: "").
       const singleColumns = (isPro && hasServiceKey)
         ? "*, companies(name, logo_url, category, canonical_domain, domain)"
         : hasServiceKey
-        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote"
+        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote, description"
         : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote";
 
       const { data: rawJobRow, error: singleError } = await (supabaseAdmin
@@ -394,6 +401,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         salary_display: isInactive || (!isPro && !userId) ? null : displaySalary,
         salary_original: isInactive || (!isPro && !userId) ? null : originalSalary,
         description: isInactive || !isPro ? "" : (jobRow.description || ""),
+        // The card's experience chip: one derivation, from the full text the server just read.
+        experience: experienceFact(jobRow),
         scoreRevision: scoreInputRevision(jobRow, isPro, scoredAt),
         // Numeric score is paid-only (owner, 24 Nov): never sent to guest/Free.
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
@@ -427,6 +436,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         ...occupationSearchFields([], getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
         totalCount: 0, totalCountScope: "matched", nextCursor: null, hasNextPage: false, hasMore: false,
         page, pageSize, isPro: Boolean(isPro && hasServiceKey), appliedEligibility: null,
+      });
+    }
+
+    // A search term naming a level the facet excludes is the same kind of contradiction: "Senior Software Engineer"
+    // with level=entry has no row that satisfies both. Answer the empty page and say which conflict emptied it, rather
+    // than serving the rows that satisfied only the level half.
+    if (isContradictoryLevelSearch(levelParam, rawQuery)) {
+      return NextResponse.json({
+        ...occupationSearchFields([], getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
+        totalCount: 0, totalCountScope: "matched", nextCursor: null, hasNextPage: false, hasMore: false,
+        page, pageSize, isPro: Boolean(isPro && hasServiceKey), appliedEligibility: null,
+        emptyReason: "level-search-conflict",
       });
     }
 
@@ -603,49 +624,25 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         query = query.or(jobFunctionExpr);
       } else if (category && category !== "all") {
         const c = resolveCategoryParam(sanitizeSearchQuery(category)).key;
-        if (c === "trending") {
-          query = query.in("category", ["ai", "engineering", "devops"]);
-        } else if (c === "tech") {
-          query = query.in("category", ["engineering", "devops", "ai", "software"]);
-        } else if (c === "ai" || c === "ai-ml" || c === "ai-machine-learning" || c === "machine-learning") {
-          query = query.or("category.eq.ai,category.eq.ai-ml,title.ilike.%machine learning%,title.ilike.%deep learning%,title.ilike.%llm%,title.ilike.%nlp%,title.imatch.\\yAI\\y,title.ilike.ai %,title.ilike.% ai %,title.ilike.% ai,title.ilike.ai");
-        } else if (c === "data" || c === "data-analytics" || c === "data-science") {
-        query = query.or("category.eq.data,category.eq.data-analytics,title.ilike.%data %,title.ilike.%analytics%,title.ilike.%database%");
-      } else if (c === "engineering" || c === "software") {
-        query = query.in("category", ["engineering", "software"]);
-      } else if (c === "internships") {
-        query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
-      } else if (c === "remote") {
-        query = query.eq("remote", true);
-      } else if (c === "fresher") {
-        query = query.or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship");
-      } else if (c === "operations") {
-        query = query.or("category.eq.operations,title.ilike.%operation%,title.ilike.%ops%");
-      } else if (c === "cyber-security") {
-        query = query.or("category.eq.cyber-security,title.ilike.%security%,title.ilike.%cyber%");
-      } else if (c === "customer-support") {
-        query = query.or("category.eq.customer-support,title.ilike.%support%,title.ilike.%customer%,title.ilike.%success%");
-      } else if (c === "legal") {
-        query = query.or("category.eq.legal,title.ilike.%legal%,title.ilike.%compliance%");
-      } else if (c === "healthcare") {
-        query = query.or("category.eq.healthcare,title.ilike.%health%,title.ilike.%clinical%");
-      } else if (c === "education") {
-        query = applyCategoryFallback(query, "education");
-      } else if (c === "logistics") {
-        query = applyCategoryFallback(query, "logistics");
-      } else if (c === "construction-trades") {
-        query = applyCategoryFallback(query, "construction-trades");
-      } else if (c === "hospitality") {
-        query = applyCategoryFallback(query, "hospitality");
-      } else if (c === "retail") {
-        query = applyCategoryFallback(query, "retail");
-      } else if (TERM_LIST_CATEGORY_SLUGS.has(c)) {
-        // Owner, 11 Dec: a live chip with no branch used to fall to the raw substring below ("Christian" was hr,
-        // "production" was product). Exact category value, or a whole-word term from the shared list.
-        query = applyCategoryFallback(query, c);
+        const categorySpec = categoryFilterSpec(c);
+        if (categorySpec) {
+          // One definition, shared with the catalog that counts this chip (categoryTitleFallback.categoryFilterSpec):
+          // the stored category values it selects, then the whole-word title terms that also belong to it.
+          query = categorySpec.terms.length
+            ? query.or(categoryFilterOrClause(categorySpec))
+            : query.in("category", categorySpec.categories);
+        } else if (c === "internships") {
+          query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
+        } else if (c === "remote") {
+          query = query.eq("remote", true);
+        } else if (c === "fresher") {
+          query = query.or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship");
       } else if (c === "other") {
-        // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
-        query = query.eq("category", "other");
+        // A title ilike '%other%' would match 'Mother'/'Brother', so this never matches on the title. It is the
+        // REMAINDER: a null category, an empty one, or a value the list does not represent (owner report, 12 Dec -
+        // Other held exactly one job). Falls back to the exact value when the catalog could not be read.
+        const otherClause = otherCategoryClause(null);
+        query = otherClause ? query.or(otherClause) : query.eq("category", "other");
       } else {
         // Resolved category: exact values only. The wildcard on the category column was the accidental match
         // ("Mobile, AL" for the mobile chip, "Production" for product) and the expensive plan.
@@ -763,19 +760,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
     }
 
-    // Source Type filter (ats, direct, aggregator, etc.)
-    if (sourceTypeParam && sourceTypeParam.trim() && sourceTypeParam.toLowerCase() !== "all") {
-      if (hasServiceKey) {
-        const st = sanitizeSearchQuery(sourceTypeParam).toLowerCase().trim();
-        if (st === "ats") {
-          query = query.or("source_type.eq.ats,source.ilike.%board%,source.ilike.%greenhouse%,source.ilike.%lever%,source.ilike.%ashby%");
-        } else if (st === "direct") {
-          query = query.or("source_type.eq.direct,source_type.eq.ats");
-        } else if (st === "aggregator") {
-          query = query.or("source_type.eq.aggregator,source_type.eq.feed,source_type.eq.api");
-        } else if (st) {
-          query = query.or(`source_type.eq.${st},source.ilike.%${st}%`);
-        }
+    // Source Type filter (ats, direct, aggregator). One parse rule with the recommended route: a value outside the
+    // three the UI offers is a 400, never a substring OR that quietly matches something else.
+    const sourceTypeParse = parseSourceTypeParam(sourceTypeParam);
+    if (sourceTypeParse.kind === "unknown") {
+      return NextResponse.json({ error: `Unknown source type: ${sourceTypeParse.raw}`, code: "UNKNOWN_SOURCE_TYPE" }, { status: 400 });
+    }
+    if (sourceTypeParse.kind === "ok" && hasServiceKey) {
+      const st = sourceTypeParse.value;
+      if (st === "ats") {
+        query = query.or("source_type.eq.ats,source.ilike.%board%,source.ilike.%greenhouse%,source.ilike.%lever%,source.ilike.%ashby%");
+      } else if (st === "direct") {
+        query = query.or("source_type.eq.direct,source_type.eq.ats");
+      } else {
+        query = query.or("source_type.eq.aggregator,source_type.eq.feed,source_type.eq.api");
       }
     }
 
@@ -1144,6 +1142,21 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (queryResult.error && isRangePastEndError(queryResult.error)) {
         queryResult = { ...queryResult, data: [], count: 0, error: null } as typeof queryResult;
       }
+      // One bounded retry for a transient upstream failure on the first page. Everything with a better answer
+      // than a retry is handled above (the 57014 ladder, the FTS fallback, 416 as an empty page); this is the
+      // gateway/socket blip that otherwise turns a single bad answer into "Couldn't load jobs". Page 1 only:
+      // a continuation has its own recovery on the client, and a retry must not change a cursor's shape.
+      if (queryResult.error && page === 1 && !cursorParam && isTransientUpstreamError(queryResult.error)) {
+        log.warn("page query failed with a transient upstream error; one retry before the degraded answer", {
+          error: (queryResult.error as { message?: string })?.message || String(queryResult.error),
+        });
+        queryResult = await fetchPageRows(
+          "estimated",
+          windowDaysApplied ? new Date(Date.now() - windowDaysApplied * 86_400_000).toISOString() : undefined
+        );
+        usedCountMode = "estimated";
+      }
+
       const { data, count, error } = queryResult;
 
       if (error) {
@@ -1445,6 +1458,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         applyUrl: "",
         applyDestination: classifyApplyDestination(""),
         description: "",
+        // The same experience derivation the Pro branch and the detail use, from the full text this query read
+        // server-side. The card renders it; the description itself still never leaves the server.
+        experience: experienceFact(row),
         skills: [],
         scoreRevision: scoreInputRevision(row, false, scoredAt),
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.

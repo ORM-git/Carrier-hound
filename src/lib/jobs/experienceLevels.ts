@@ -3,7 +3,7 @@
  *
  * The Level facet is multi-select (comma-separated, e.g. "entry,senior") and is an OR inside the
  * facet; callers AND it with every other filter. Classification reuses the existing title heuristic
- * (same substrings and priority as the jobs page `inferJobLevel` and the old server branches) plus
+ * (same substrings and priority as `inferJobLevel` in src/lib/jobs/jobLevel.ts and the old server branches) plus
  * the existing `job_type = internship` field for "intern". No new title keywords are introduced.
  *
  * Priority (first match wins): intern (job_type) > director > lead > senior > entry > mid (none of the above).

@@ -94,6 +94,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   for (const f of FLAGS) delete process.env[f];
+  // The cache is only read while the ladder is off (it carries no rung provenance), so pin the ladder off here.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   state.jobQueries = []; state.redis.clear(); state.redisCalls = [];
   state.tables = {
     jobs: JOBS, jobs_public: JOBS, subscriptions: [],

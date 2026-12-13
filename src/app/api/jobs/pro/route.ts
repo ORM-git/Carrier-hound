@@ -15,7 +15,7 @@ import { detectCompanyCategory, detectRoleCategory, extractTopKeywords } from "@
 
 import { checkRequiredEnv } from "@/lib/api/envCheck";
 
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 
 import { createLogger } from "@/lib/observability/logger";

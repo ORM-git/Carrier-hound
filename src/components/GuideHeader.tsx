@@ -261,9 +261,8 @@ export default function GuideHeader() {
               <Link href="/worldwide" prefetch={false} className={navLinkClass(isWorldwideActive)}>
                 Worldwide
               </Link>
-              <Link href="/radar" prefetch={false} className={navLinkClass(isRadarActive)}>
-                Radar
-              </Link>
+              {/* /radar is a protected route: a guest who followed it was bounced to /login, so the guest nav
+                  does not offer it. Signed-in readers keep their Radar link below. */}
             </nav>
           )}
 
@@ -341,13 +340,13 @@ export default function GuideHeader() {
             ) : (
               /* Public Guest Actions: "Log in" as ghost pill, "Get started" as primary blue pill */
               <>
-                <Link
+                <Link prefetch={false}
                   href="/login"
                   className="inline-flex items-center justify-center h-10 px-4 rounded-full text-[14px] font-medium text-[#0F172A] hover:bg-[#F1F5F9] transition-all duration-200 min-h-[44px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
                 >
                   Log in
                 </Link>
-                <Link
+                <Link prefetch={false}
                   href="/signup"
                   className="inline-flex items-center justify-center h-10 px-5 rounded-full text-[14px] font-medium bg-[#2563EB] text-white hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-all duration-200 min-h-[44px] sm:min-h-[40px] shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
                 >
@@ -464,9 +463,7 @@ export default function GuideHeader() {
                 <Link href="/worldwide" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isWorldwideActive)}>
                   Worldwide Remote
                 </Link>
-                <Link href="/radar" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isRadarActive)}>
-                  3D Job Radar
-                </Link>
+                {/* No Radar entry for guests: /radar is in PROTECTED_ROUTES and sends them to /login. */}
               </>
             )}
           </nav>
@@ -489,14 +486,14 @@ export default function GuideHeader() {
             </div>
           ) : (
             <>
-              <Link
+              <Link prefetch={false}
                 href="/login"
                 onClick={() => setDrawerOpen(false)}
                 className="w-full h-11 rounded-full border border-[#CBD5E1] text-[#0F172A] hover:bg-[#F1F5F9] flex items-center justify-center font-medium text-[14px] transition-colors"
               >
                 Log in
               </Link>
-              <Link
+              <Link prefetch={false}
                 href="/signup"
                 onClick={() => setDrawerOpen(false)}
                 className="w-full h-11 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white flex items-center justify-center font-medium text-[14px] shadow-sm transition-colors"

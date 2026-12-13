@@ -136,16 +136,6 @@ function SummaryLine({ label, items }: { label: string; items: string[] }) {
   );
 }
 
-/** Red "*" for the four fields the reference marks required. Visual only: Update stays non-blocking. */
-function Req() {
-  return <span className="mr-1 text-[#E5484D]" aria-hidden="true">*</span>;
-}
-/** Reference validation line, shown while the field is empty (display only; nothing blocks saving). */
-function ReqHint({ show, children }: { show: boolean; children: React.ReactNode }) {
-  if (!show) return null;
-  return <p className="mt-2 text-[13px] font-medium text-[#E5484D]" data-testid="pref-required-hint">{children}</p>;
-}
-
 function FieldLabel({ id, children, help, action }: { id?: string; children: React.ReactNode; help?: string; action?: React.ReactNode }) {
   return (
     <div className="mb-2">
@@ -183,10 +173,14 @@ function FieldClear({ show, label, onClear, text = "Clear" }: { show: boolean; l
   );
 }
 
+// Every section is open when the sheet appears (owner, 12 Dec). Frozen so repeated opens do not change the
+// set's identity and re-trigger the effects that depend on it.
+const OPEN_BY_DEFAULT: ReadonlySet<PreferenceGroup> = new Set<PreferenceGroup>(["basic", "compensation", "interests", "company"]);
+
 // Collapsed-card descriptors, one line with an ellipsis (reference wording).
 const GROUP_SUBTEXT: Record<string, string> = {
   basic: "Job Function / Job Type / Work Model...",
-  compensation: "Annual Salary / H1B Sponsorship",
+  compensation: "Minimum salary / work authorization",
   interests: "Industry / Skill / Role(IC/Manager)...",
   company: "Company Search / Exclude Staffing Agency...",
 };
@@ -341,7 +335,11 @@ function PendingControl({ label, reason }: { label: string; reason: string }) {
 export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, onSave, triggerRef, capabilities, accountPlan = "unknown" }: PreferencesSheetProps) {
   const { present, exiting } = useSheetPresence(isOpen);
   const [draft, setDraft] = useState<PreferencesDraft>(() => draftFromPreferences(committed));
-  const [expanded, setExpanded] = useState<ReadonlySet<PreferenceGroup>>(() => new Set());
+  // Every section starts open (owner, 12 Dec): on a phone the collapsed cards read as a dead sheet - the heading
+  // does not look tappable, so a reader never discovers the filters behind it. The collapse control stays; only
+  // the default changes. One frozen set instance, because a fresh Set on every open would change the identity
+  // `expanded`, re-run the effects that depend on it, and fire a second capabilities fetch for one open.
+  const [expanded, setExpanded] = useState<ReadonlySet<PreferenceGroup>>(OPEN_BY_DEFAULT);
   const [rolePickerOpen, setRolePickerOpen] = useState(false);
   const [chipsExpanded, setChipsExpanded] = useState(false);
   const [roleQuery, setRoleQuery] = useState("");
@@ -475,7 +473,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
     }
     setOpenedFor(ownerId);
     setDraft(draftFromPreferences(committed));
-    setExpanded(new Set());
+    setExpanded(OPEN_BY_DEFAULT);
     setRolePickerOpen(false);
     setRoleQuery("");
     setOpenCategory(null);
@@ -822,7 +820,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
               <span className="block text-[12px] text-[#8A94AE]">Function / Type / Work model / Location / Level / Posted</span>,
               <>
                 <div>
-                  <FieldLabel help="Ranks matching roles higher. Pick from the list or add your own title."><Req />Job function</FieldLabel>
+                  <FieldLabel help="Ranks matching roles higher. Pick from the list or add your own title.">Job function</FieldLabel>
                   {draft.roles.length > 0 && (
                     <div data-testid="job-function-chips" className="mb-2 flex flex-wrap gap-1.5">
                       {draft.roles.map((r) => (
@@ -841,7 +839,6 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                     <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                     Add
                   </button>
-                  <ReqHint show={draft.roles.length === 0}>Please select at least one job function.</ReqHint>
                 </div>
 
                 <TagInput
@@ -856,7 +853,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 {constraintsAvailable && !constraintsApplied && <NotAppliedNote />}
 
                 <fieldset>
-                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]"><Req />Job type</legend>
+                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]">Job type</legend>
                     <FieldClear show={draft.employmentTypes.length > 0} label="job type" onClear={() => set("employmentTypes", [])} />
                   <div className="grid grid-cols-2 gap-2">
                     {JOB_TYPE_OPTIONS.map((o) => (
@@ -865,11 +862,10 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       </CheckOption>
                     ))}
                   </div>
-                <ReqHint show={draft.employmentTypes.length === 0}>Please select at least one job type.</ReqHint>
                 </fieldset>
 
                 <fieldset>
-                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]"><Req />Work model</legend>
+                  <legend className="float-left mb-2 text-[13px] font-bold text-[#0B1437]">Work model</legend>
                     <FieldClear show={draft.workModels.length > 0} label="work model" onClear={() => set("workModels", [])} />
                   <div className="grid grid-cols-2 gap-2 [&>label:last-child:nth-child(odd)]:col-span-full">
                     {WORK_MODELS.map((m) => (
@@ -887,7 +883,6 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       </CheckOption>
                     ))}
                   </div>
-                  <ReqHint show={draft.workModels.length === 0}>Please select at least one work model.</ReqHint>
                   <p className="mt-1.5 text-[12px] text-[#8A94AE]">
                     {!constraintsAvailable
                       ? "One choice for now: saving several needs a storage update on our side."
@@ -949,7 +944,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 </div>
 
                 <fieldset>
-                  <legend className="mb-2 text-[13px] font-bold text-[#0B1437]"><Req />Experience level</legend>
+                  <legend className="mb-2 text-[13px] font-bold text-[#0B1437]">Experience level</legend>
                   <div className="grid grid-cols-2 gap-2">
                     {CANONICAL_EXPERIENCE_LEVELS.map((lvl) => (
                       <div
@@ -984,7 +979,6 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                       </div>
                     ))}
                   </div>
-                  <ReqHint show={selectedLevels.length === 0}>Please select at least one experience level.</ReqHint>
                   {levelHelp && <p className="mt-1.5 text-[12px] text-[#8A94AE]">{SHEET_LEVEL_HELP[levelHelp]}</p>}
                   {!constraintsApplied && <NotAppliedNote />}
                 </fieldset>
@@ -1035,7 +1029,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
 
             {group(
               "compensation",
-              "Compensation & Sponsorship",
+              "Salary and work authorization",
               <>
                 <SummaryLine label="Minimum" items={draft.minSalary && currency ? [`${formatMoney(draft.minSalary, currency)} / year`] : []} />
                 <SummaryLine label="Work authorization" items={workAuthIds.map((id) => WORK_AUTH_OPTIONS.find((o) => o.id === id)!.label)} />
@@ -1099,9 +1093,9 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                 </div>
 
                 <fieldset>
-                  <legend className="text-[13px] font-bold text-[#0B1437]">{isUS ? "Work authorization and H-1B sponsorship" : "Work authorization"}</legend>
+                  <legend className="text-[13px] font-bold text-[#0B1437]">"Work authorization"</legend>
                   <p className="mb-2 mt-0.5 text-[12px] leading-snug text-[#8A94AE]">
-                    Saved to your profile. It doesn’t filter jobs yet, and we can’t confirm which employers sponsor visas.
+                    Saved to your profile. It doesn’t filter jobs yet.
                   </p>
                   <div className="space-y-2">
                     {WORK_AUTH_OPTIONS.map((o) => (

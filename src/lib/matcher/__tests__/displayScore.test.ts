@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jobMatchScore } from "../displayScore";
+import { cardMatchScore, jobMatchScore } from "../displayScore";
 import { computeFitDiagnostics, displayMatchScore, toFitInput } from "../scoring";
 
 const candidate = {
@@ -58,6 +58,19 @@ describe("jobMatchScore gates", () => {
 
   it("never computes a local fit score for Free, even with a confirmed resume", () => {
     expect(jobMatchScore(job, candidate, false, true, { allowLocalFit: true })).toBeNull();
+  });
+
+  it("the feed card prints only a server score, never a locally computed one", () => {
+    // Owner decision 12 Dec: a card must not print a number the feed's order did not use. The browser fit estimate is a
+    // different formula from the one the feed is ranked by, so a card that showed it could sit below a lower-scored one.
+    const local = computeFitDiagnostics(candidate, toFitInput(job as never));
+    expect(displayMatchScore(job, local)).not.toBeNull(); // the estimate exists and is what the old card printed
+    expect(cardMatchScore(job, candidate, true, true)).toBeNull();
+    // A server score is still printed, exactly as the detail header prints it.
+    expect(cardMatchScore(proRow, candidate, true, true)).toBe(displayMatchScore(proRow, null));
+    expect(cardMatchScore(freeRow, null, false, true)).toBe(displayMatchScore(freeRow, null));
+    // And the detail's fallback is untouched: same row, same candidate, a number.
+    expect(jobMatchScore(job, candidate, true, true, { allowLocalFit: true })).not.toBeNull();
   });
 
   it("shows nothing without a row or without a usable server score", () => {

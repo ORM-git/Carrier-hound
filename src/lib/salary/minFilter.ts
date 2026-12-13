@@ -56,7 +56,23 @@ export function salaryMinOrExpression(minUsdYearly: number, rates: Record<string
  * below rows that clear the floor. This is the shape the years and skills filters already use
  * (or(is.null, ...)), so the salary clause was the outlier.
  */
+/**
+ * A salary whose PERIOD was only inferred is not comparable, so a salary filter excludes it instead of comparing it.
+ *
+ * Owner decision, 12 Dec ("Bahar nikal doo" - take them out): the filter reads salary_min in the row's own period, so
+ * an inferred hourly figure and a stated yearly one were compared as if both were yearly, and a weak currency as if
+ * it were a strong one. Excluding the row is the honest answer: the period is a guess, so the comparison is a guess.
+ *
+ * Deliberately narrower than "no salary": a row with no salary still passes, because unknown is not too low (82.5% of
+ * active rows carry no salary_min, and excluding them removed most of the population). Only rows that DO carry a
+ * number whose period was guessed are dropped, and salary_period_inferred is null on every row with no salary, so
+ * those keep their place.
+ */
+export const INFERRED_PERIOD_EXCLUSION = "salary_period_inferred.is.null,salary_period_inferred.eq.false";
+
 export function applySalaryMin(query: any, minVal: number, normalized: boolean): any {
-  if (!normalized) return query.or(`salary_min.is.null,salary_min.gte.${minVal}`);
-  return query.or(`salary_min.is.null,${salaryMinOrExpression(minVal)}`);
+  // Two or-groups: PostgREST ANDs successive or() calls, so the row must be comparable AND clear the floor.
+  const comparable = query.or(INFERRED_PERIOD_EXCLUSION);
+  if (!normalized) return comparable.or(`salary_min.is.null,salary_min.gte.${minVal}`);
+  return comparable.or(`salary_min.is.null,${salaryMinOrExpression(minVal)}`);
 }

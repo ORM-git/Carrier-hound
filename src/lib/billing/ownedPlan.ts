@@ -5,13 +5,22 @@
  *
  * Source of truth: GET /api/billing/plan-eligibility (Bearer). The response also carries
  * per-plan {purchasable, reason, upgrade} flags; currentPlan drives the same lock states
- * here (purchasable false -> disabled, upgrade true -> "Upgrade"). A lookup failure
- * (503 PLAN_CHECK_UNAVAILABLE, network) degrades to "no owned plan": the order and
- * subscription routes enforce the lock server side (409 PLAN_ALREADY_OWNED / PLAN_DOWNGRADE).
+ * here (purchasable false -> disabled, upgrade true -> "Upgrade").
+ *
+ * A lookup that fails is reported as a failed read, never as "no owned plan": a paying reader
+ * whose eligibility check 503s must not be shown "Buy" on the plan they already own. The order
+ * and subscription routes still enforce the lock server side (409 PLAN_ALREADY_OWNED /
+ * PLAN_DOWNGRADE), so the page's job is to say it could not check, not to guess.
  */
-export type OwnedPlan = "weekly" | "monthly" | "quarterly" | null;
+export type OwnedPlanCode = "weekly" | "monthly" | "quarterly";
+export type OwnedPlan = OwnedPlanCode | null;
 
-export const OWNED_PLAN_RANK: Record<Exclude<OwnedPlan, null>, number> = {
+export type OwnedPlanState =
+  | { status: "none"; plan: null; expiresAt: null }
+  | { status: "owned"; plan: OwnedPlanCode; expiresAt: string | null }
+  | { status: "error"; plan: null; expiresAt: null };
+
+export const OWNED_PLAN_RANK: Record<OwnedPlanCode, number> = {
   weekly: 1,
   monthly: 2,
   quarterly: 3,
@@ -22,18 +31,26 @@ interface PlanEligibilityResponse {
   plans?: Record<string, { purchasable: boolean; reason: string | null; upgrade: boolean }>;
 }
 
-export async function getOwnedPlan(accessToken: string | null): Promise<OwnedPlan> {
-  if (!accessToken) return null;
+const NOTHING_OWNED: OwnedPlanState = { status: "none", plan: null, expiresAt: null };
+const LOOKUP_FAILED: OwnedPlanState = { status: "error", plan: null, expiresAt: null };
+
+export async function getOwnedPlan(accessToken: string | null): Promise<OwnedPlanState> {
+  // Nobody to ask about: no session is "nothing owned", not a failed read.
+  if (!accessToken) return NOTHING_OWNED;
   try {
     const res = await fetch("/api/billing/plan-eligibility", {
       headers: { Authorization: `Bearer ${accessToken}` },
       cache: "no-store",
     });
-    if (!res.ok) return null;
+    if (!res.ok) return LOOKUP_FAILED;
     const body = (await res.json()) as PlanEligibilityResponse;
     const code = body?.currentPlan?.code;
-    return code === "weekly" || code === "monthly" || code === "quarterly" ? code : null;
+    const expiresAt = body?.currentPlan?.expiresAt ?? null;
+    if (code === "weekly" || code === "monthly" || code === "quarterly") {
+      return { status: "owned", plan: code, expiresAt };
+    }
+    return NOTHING_OWNED;
   } catch {
-    return null;
+    return LOOKUP_FAILED;
   }
 }

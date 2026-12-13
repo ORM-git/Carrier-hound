@@ -444,11 +444,14 @@ async def run_master_ingestion(
                 seen: dict[str, Any] = {}
                 metrics = fetchers_mod.new_workday_metrics()
 
+                resume_at = workday_schedule.board_offset(wd_boards, sid)
+
                 async def fetch(seed: dict[str, Any] = wd_plan[sid]["seed"], seen: dict[str, Any] = seen,
-                                metrics: dict[str, Any] = metrics) -> Any:
+                                metrics: dict[str, Any] = metrics, start: int = resume_at) -> Any:
                     t0 = time.monotonic()
                     try:
-                        return await fetch_workday_cxs(client, limiter, seed, max_pages=wd_lim["max_pages"], metrics=metrics)
+                        return await fetch_workday_cxs(client, limiter, seed, max_pages=wd_lim["max_pages"],
+                                                       metrics=metrics, start_offset=start)
                     except WorkdayRateLimited as exc:
                         seen["retry_after"] = exc.retry_after
                         raise
@@ -461,6 +464,11 @@ async def run_master_ingestion(
                 note_source_fetch(rep, wd_started)
                 rep["measures"] = {k: metrics[k] for k in WORKDAY_MEASURES if k in metrics}
                 rep["measures"]["retry_after_seconds_seen"] = metrics["retry_after_seconds_seen"] or None
+                # A board stopped by the page cap wrote what it fetched and left the rest unseen. It is not a
+                # failure (nothing went wrong) and it is not a completion either, so it carries its own state.
+                rep["truncated"] = bool(metrics.get("truncated"))
+                rep["truncated_reason"] = metrics.get("truncated_reason")
+                rep["truncated_source_total"] = metrics.get("source_total")
                 if rep["completed"]:  # a recovered 429/5xx is a completed board: no terminal cause
                     rep["measures"].update(trigger_status=None, error_class=None)
                 elif rep["measures"]["error_class"] is None:
@@ -469,6 +477,15 @@ async def run_master_ingestion(
                     pass  # dry runs never change the durable cooldown/rotation state
                 elif rep["completed"]:
                     workday_schedule.note_attempt(wd_boards, sid, datetime.now(timezone.utc))  # completion only once persisted
+                    # The offset advances only now: the pages behind it were fetched AND confirmed persisted.
+                    # A 429 or a failed write leaves the offset where the last written page ended, so the next
+                    # run resumes there instead of skipping the postings in between.
+                    workday_schedule.record_progress(
+                        wd_boards, sid,
+                        next_offset=int(metrics.get("next_offset") or resume_at),
+                        complete=bool(metrics.get("pagination_complete")),
+                        total=metrics.get("source_total"),
+                    )
                 else:
                     workday_schedule.record_attempt(
                         wd_boards, sid, datetime.now(timezone.utc), wd_lim, ok=False,
@@ -881,6 +898,7 @@ async def run_master_ingestion(
             if src.get("source_type") == "workday" and src.get("completed")
             and not (src.get("inserted") or src.get("updated"))
         )
+        wd_truncated = [r for r in source_reports if r.get("truncated")]
         workday_jobs_written = sum(
             int(src.get("inserted") or 0) + int(src.get("updated") or 0)
             for src in source_reports if src.get("source_type") == "workday"
@@ -911,6 +929,11 @@ async def run_master_ingestion(
             )
         else:
             guard_block_reason = None
+        if guard_block_reason is None and wd_truncated:
+            guard_block_reason = (
+                f"workday_truncated: {len(wd_truncated)} board(s) stopped at the page cap with postings unseen; "
+                "rows were written for what was fetched and the rest of each board was not read this run"
+            )
         if guard_block_reason is None and workday_jobs_written == 0 and workday_zero_job_boards:
             guard_block_reason = (
                 f"workday_zero_jobs: {len(workday_zero_job_boards)} completed board(s) wrote zero jobs; "
@@ -942,8 +965,15 @@ async def run_master_ingestion(
                 "state_status": wd_state_status,
                 "selected": len(wd_plan),
                 "attempted": len(workday_reports),
-                "completed": sum(1 for r in workday_reports if r["completed"]),
+                "completed": sum(1 for r in workday_reports if r["completed"] and not r.get("truncated")),
                 "failed": sum(1 for r in workday_reports if not r["completed"]),
+                # Coverage cut, counted apart from completed so "N completed" can never mean "N finished".
+                "truncated": sum(1 for r in workday_reports if r.get("truncated")),
+                "truncated_boards": [
+                    {"source": r["source"], "fetched": r.get("fetched"),
+                     "source_total": r.get("truncated_source_total"), "reason": r.get("truncated_reason")}
+                    for r in workday_reports if r.get("truncated")
+                ],
                 "rate_limited": len(rate_limited_sources),
                 "zero_job_boards": workday_zero_job_boards,
                 "jobs_written": workday_jobs_written,

@@ -15,6 +15,7 @@ import type { JobFilterValues } from "./JobFilterBar";
 import { useSheetPresence } from "./hooks/useSheetPresence";
 import "./phone-video-filters.css";
 import { focusSearchUnlessTouch } from "@/lib/ui/touchFocus";
+import { useCategoryCatalog } from "./useCategoryCatalog";
 
 type Group = "basic" | "interests" | "company";
 type Picker = "countryCode" | "location" | "category" | "company";
@@ -29,26 +30,6 @@ const LIST_CHIP: Record<ListKey, string> = {
   includedCompanies: "Company: ",
   excludedCompanies: "Not company: ",
 };
-const CATEGORIES = [
-  ["ai", "AI & Machine Learning"],
-  ["engineering", "Engineering & Software"],
-  ["product", "Product Management"],
-  ["design", "Design & Creative"],
-  ["data", "Data Science & Analytics"],
-  ["marketing", "Marketing & Growth"],
-  ["sales", "Sales & Business Development"],
-  ["operations", "Operations & Support"],
-  ["finance", "Finance & Accounting"],
-  ["healthcare", "Healthcare"],
-  ["legal", "Legal & Compliance"],
-  ["customer-support", "Customer Support"],
-  ["education", "Education & Teaching"],
-  ["logistics", "Logistics & Supply Chain"],
-  ["construction-trades", "Construction & Skilled Trades"],
-  ["hospitality", "Hospitality & Food Service"],
-  ["retail", "Retail"],
-  ["other", "Other"],
-];
 const GROUPS: Array<[Group, string, string]> = [
   ["basic", "Basic Job Criteria", "Job type / Work model / Location / Level"],
   ["interests", "Areas of Interests", "Job category"],
@@ -105,7 +86,14 @@ export default function PhoneVideoFilters({
   // Owner flag (default off): when off the list params are never sent, so their controls are not shown.
   const listsEnabled = savedFeedConstraintsEnforced();
   const [draft, setDraft] = useState<JobFilterValues>(filters);
-  const [expanded, setExpanded] = useState<Group | null>(null);
+  // The same category list the desktop drawer reads (owner report, 12 Dec: the two hand-kept lists had drifted, and
+  // neither offered Data). Called unconditionally, above the early return, or the hook order changes between renders.
+  // Counted under the draft's own filters, so an option with nothing behind it never appears.
+  const categoryCatalog = useCategoryCatalog({ countryCode: draft.countryCode, jobType: draft.jobType });
+  // Every group starts open (owner, 12 Dec: the lists must not be closed at all). This sheet is what a phone
+  // reader without saved preferences gets from the filter button, so it carries the same requirement as
+  // PreferencesSheet: nothing behind a tap, and the collapse control still folds a group away.
+  const [collapsed, setCollapsed] = useState<ReadonlySet<Group>>(() => new Set<Group>());
   const [picker, setPicker] = useState<Picker | null>(null);
   const [query, setQuery] = useState("");
   const panel = useRef<HTMLDivElement>(null),
@@ -123,7 +111,7 @@ export default function PhoneVideoFilters({
       excludedCompanies: filters.excludedCompanies ?? [],
       hidden: false,
     });
-    setExpanded(null);
+    setCollapsed(new Set<Group>());
     setPicker(null);
     setQuery("");
     panel.current?.querySelector<HTMLButtonElement>("button")?.focus();
@@ -191,7 +179,7 @@ export default function PhoneVideoFilters({
     key === "countryCode"
       ? SUPPORTED_COUNTRIES.find((c) => c.code === draft.countryCode)?.name || draft.countryCode
       : key === "category"
-        ? CATEGORIES.find((c) => c[0] === draft.category)?.[1] || draft.category
+        ? categoryCatalog.options.find((c) => c.id === draft.category)?.label || draft.category
         : draft[key];
   const listField = (key: Picker) => (
     <div className="cm-vf-field">
@@ -350,7 +338,7 @@ export default function PhoneVideoFilters({
   );
   const pickerOptions =
     picker === "category"
-      ? CATEGORIES
+      ? categoryCatalog.options.map((c) => [c.id, c.label] as [string, string])
       : picker === "countryCode"
         ? SUPPORTED_COUNTRIES.map((c) => [c.code, c.name])
         : [];
@@ -487,27 +475,32 @@ export default function PhoneVideoFilters({
                   <h3>
                     <button
                       type="button"
-                      aria-expanded={expanded === id}
+                      aria-expanded={!collapsed.has(id)}
                       aria-controls={`phone-filter-${id}`}
                       onClick={() => {
-                        setExpanded(expanded === id ? null : id);
+                        setCollapsed((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(id)) next.delete(id);
+                          else next.add(id);
+                          return next;
+                        });
                         panel.current?.querySelector(".cm-vf-scroll")?.scrollTo?.({ top: 0 });
                       }}
                     >
                       <span>
                         {title}
-                        {expanded !== id && <small>{summary}</small>}
+                        {collapsed.has(id) && <small>{summary}</small>}
                       </span>
-                      <ChevronDown size={15} className={expanded === id ? "cm-vf-rotated" : ""} />
+                      <ChevronDown size={15} className={collapsed.has(id) ? "" : "cm-vf-rotated"} />
                     </button>
                   </h3>
                   <div
                     className="cm-vf-expand"
                     id={`phone-filter-${id}`}
-                    data-expanded={expanded === id}
-                    aria-hidden={expanded !== id}
+                    data-expanded={!collapsed.has(id)}
+                    aria-hidden={collapsed.has(id)}
                     ref={(e) => {
-                      if (e) e.inert = expanded !== id;
+                      if (e) e.inert = collapsed.has(id);
                     }}
                   >
                     <div>

@@ -122,6 +122,32 @@ describe("middleware gates the .html alias exactly like the route", () => {
   });
 });
 
+describe("the retired job detail route redirects in middleware", () => {
+  // 12 Dec, production: /jobs/detail answered 308 to itself. The rules in public/_redirects do not apply on
+  // this deployment (the build script replaces that file, and the host ignores it), and the 308 carried
+  // x-matched-path: /jobs/detail with Vary: RSC, Next-Router-State-Tree, so it was the app's own URL handling.
+  // Middleware is the layer that is proven to redirect here, so the redirect lives there.
+  it("sends /jobs/detail to the feed and keeps the query string", async () => {
+    const res = await mw("/jobs/detail?id=abc123");
+    expect(res.status).toBe(301);
+    const location = res.headers.get("location") || "";
+    expect(location).toContain("/jobs?");
+    expect(location).toContain("id=abc123");
+    expect(location).not.toContain("/jobs/detail");
+  });
+
+  it("does the same for a trailing-slash form, which is what the host normalises to", async () => {
+    const res = await mw("/jobs/detail/?id=abc123");
+    expect(res.status).toBe(301);
+    expect(res.headers.get("location") || "").toContain("id=abc123");
+  });
+
+  it("leaves the feed itself alone", async () => {
+    const res = await mw("/jobs?id=abc123");
+    expect(res.status).not.toBe(301);
+  });
+});
+
 describe("public/_redirects covers every gated .html alias", () => {
   const redirects = readFileSync(path.resolve(__dirname, "../../../../public/_redirects"), "utf8");
 

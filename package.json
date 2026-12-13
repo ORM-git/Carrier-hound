@@ -27,7 +27,8 @@
     "check:admin-bundle": "node scripts/check-admin-identity-in-bundle.mjs",
     "analyze:bundle": "node scripts/analyze-bundle.js",
     "check:perf": "node scripts/check-perf-budget.mjs",
-    "audit:quality": "node scripts/advisory-quality.mjs"
+    "audit:quality": "node scripts/advisory-quality.mjs",
+    "typecheck:scripts": "NODE_OPTIONS=--max-old-space-size=6144 tsc -p tsconfig.scripts.json --noEmit"
   },
   "dependencies": {
     "@netlify/plugin-nextjs": "5.16.5",

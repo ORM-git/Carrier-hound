@@ -14,6 +14,9 @@ import { JoinAdapter } from './join';
 import { GemAdapter } from './gem';
 import { KekaAdapter } from './keka';
 import { ZohoRecruitAdapter } from './zohorecruit';
+import { GreythrAdapter } from './greythr';
+import { FreshteamAdapter } from './freshteam';
+import { RecruiterboxAdapter } from './recruiterbox';
 import { JazzHRAdapter } from './jazzhr';
 import { RipplingAdapter } from './rippling';
 import { IcimsAdapter } from './icims';
@@ -27,6 +30,7 @@ import { RemoteOKAdapter } from './remoteok';
 import { WeWorkRemotelyAdapter } from './weworkremotely';
 import { JsonLdAdapter } from './jsonld';
 import { HtmlListAdapter } from './htmllist';
+import { CareersPageAdapter } from './careerspage';
 import { KulaAdapter } from './kula';
 import { ComeetAdapter } from './comeet';
 import { PaylocityAdapter } from './paylocity';
@@ -52,6 +56,9 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   gem: new GemAdapter(),
   keka: new KekaAdapter(),
   zoho_recruit: new ZohoRecruitAdapter(),
+  greythr: new GreythrAdapter(),
+  freshteam: new FreshteamAdapter(),
+  recruiterbox: new RecruiterboxAdapter(),
   jazzhr: new JazzHRAdapter(),
   rippling: new RipplingAdapter(),
   eightfold: new EightfoldAdapter(),
@@ -61,6 +68,7 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   successfactors: new SuccessFactorsAdapter(),
   jsonld: new JsonLdAdapter(),
   htmllist: new HtmlListAdapter(),
+  careerspage: new CareersPageAdapter(),
   kula: new KulaAdapter(),
   comeet: new ComeetAdapter(),
   paylocity: new PaylocityAdapter(),
@@ -83,6 +91,7 @@ export function getAdapter(type: SourceType): SourceAdapter | null {
 export {
   JsonLdAdapter,
   HtmlListAdapter,
+  CareersPageAdapter,
   KulaAdapter,
   ComeetAdapter,
   PaylocityAdapter,

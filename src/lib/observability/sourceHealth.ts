@@ -8,6 +8,18 @@ export interface IngestRunCoverage {
    *  so its cycle is complete with two rows. Absent means the cycle claims every id in
    *  0..expected_shards-1 (a full run). */
   covered_shards?: number[] | null;
+  /** When this shard started. A cycle's start is the earliest of these in it, not a guess. */
+  shard_started_at?: string | null;
+  /** The machine's shard count for this cycle, which is what the freshness number is measured against. */
+  total_shards_in_cycle?: number | null;
+  /** Shards of this cycle still to run after this fire. */
+  shards_remaining?: number | null;
+  /** When the cycle is expected to complete, from the measured mean shard time. An ESTIMATE by name: a
+   *  dashboard must not read it as a promise, and it moves whenever the machine or the source set does. */
+  cycle_completes_at_estimate?: string | null;
+  /** How often one board is revisited once a cycle takes this long. The freshness number, stated in the
+   *  record rather than left for a reader to derive. */
+  board_freshness_hours_estimate?: number | null;
 }
 
 /** Sanitize a declared shard set: whole numbers >= 0, deduplicated, ascending. */
@@ -19,6 +31,11 @@ export function normalizeShardIds(raw: unknown): number[] {
   return Array.from(new Set(ids)).sort((a, b) => a - b);
 }
 
+/** Measured mean wall time of one ingest shard: 38 rows across 10-12 Dec 2026, 64.1 minutes (s6 58.3 to s8 68.0).
+ *  Used only for an estimate that is named as one. Re-measure it when max-parallel, the shard count or the source
+ *  set changes, because the whole point of recording it is that a reader can see what the coverage claim costs. */
+export const MEASURED_MINUTES_PER_SHARD = 64.1;
+
 export interface RunCoverageInput {
   cycleId: string;
   shardId: number | null;
@@ -26,6 +43,18 @@ export interface RunCoverageInput {
   isScheduledRun: boolean;
   /** Shards this run actually covers; empty/absent keeps the full-run claim. */
   coveredShards?: readonly number[] | null;
+  /** When this fire started, for the completion estimate. Absent leaves the estimate null rather than invented. */
+  shardStartedAt?: string | null;
+}
+
+function coverageTiming(startedAt: string | null | undefined, expected: number, covered: number) {
+  const remaining = Math.max(0, expected - covered);
+  const freshness = Math.round((expected * MEASURED_MINUTES_PER_SHARD) / 6) / 10; // hours, one decimal
+  if (!startedAt) return { shards_remaining: remaining, cycle_completes_at_estimate: null, board_freshness_hours_estimate: freshness };
+  const started = Date.parse(startedAt);
+  if (!Number.isFinite(started)) return { shards_remaining: remaining, cycle_completes_at_estimate: null, board_freshness_hours_estimate: freshness };
+  const completes = new Date(started + remaining * MEASURED_MINUTES_PER_SHARD * 60_000).toISOString();
+  return { shards_remaining: remaining, cycle_completes_at_estimate: completes, board_freshness_hours_estimate: freshness };
 }
 
 /** Build the coverage a run records about itself. A run that was asked to cover a subset (a light
@@ -34,11 +63,18 @@ export interface RunCoverageInput {
 export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
   const total = typeof input.totalShards === "number" && input.totalShards > 0 ? input.totalShards : null;
   const declared = normalizeShardIds(input.coveredShards).filter((id) => total === null || id < total);
+  // expected_shards stays this run's own claim (a light run claims its subset); total_shards_in_cycle is the
+  // machine's shard count, and the timing is measured against that, because "when is a board seen again" is a
+  // question about the whole cycle, not about what one fire set out to do.
+  const cycleShards = total ?? (input.isScheduledRun ? 12 : 1);
   if (declared.length === 0) {
     return {
       cycle_id: input.cycleId,
       shard_id: input.shardId ?? 0,
-      expected_shards: total ?? (input.isScheduledRun ? 12 : 1),
+      expected_shards: cycleShards,
+      total_shards_in_cycle: cycleShards,
+      shard_started_at: input.shardStartedAt ?? null,
+      ...coverageTiming(input.shardStartedAt, cycleShards, cycleShards),  // a full run covers every shard it claims
     };
   }
   return {
@@ -46,6 +82,76 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
     shard_id: input.shardId ?? declared[0],
     expected_shards: declared.length,
     covered_shards: declared,
+    total_shards_in_cycle: cycleShards,
+    shard_started_at: input.shardStartedAt ?? null,
+    ...coverageTiming(input.shardStartedAt, cycleShards, declared.length),
+  };
+}
+
+/** The largest gap between completed ingest cycles inside the window, plus the gap still open from the newest one
+ * to now. A stale-success check asks "how old is the last success right now", which is sampled once a day: a 23-hour
+ * gap that opens at 05:00 and closes at 04:00 the next morning reads healthy at 04:30, because by then the last
+ * success is recent again. The gap is the thing that happened; the age is only a sample of it. */
+export interface SuccessGapResult {
+  status: "ok" | "exceeded" | "insufficient";
+  /** Hours, one decimal. Null when there is nothing to measure. */
+  maxGapHours: number | null;
+  /** The two ends of the largest gap. `to` is the reference time for a gap that has not closed. */
+  from: string | null;
+  to: string | null;
+  thresholdHours: number;
+  /** Completed cycles the gap was measured between. */
+  successes: number;
+}
+
+/** A cycle that finished and wrote rows. "warning" means some source warned but the shard still ingested. */
+const isCompletedCycle = (run: IngestRunSnapshot): boolean => run?.status === "success" || run?.status === "warning";
+
+export function evaluateSuccessGaps(
+  runs: IngestRunSnapshot[],
+  policy: { maxGapHours: number; windowHours?: number },
+  now: string | Date = new Date()
+): SuccessGapResult {
+  const ref = now instanceof Date ? now.getTime() : Date.parse(now);
+  const thresholdHours = policy.maxGapHours;
+  const windowMs = (policy.windowHours ?? 7 * 24) * 60 * 60 * 1000;
+  const points: number[] = [];
+  for (const run of runs ?? []) {
+    if (!isCompletedCycle(run) || !run.finished_at) continue;
+    const at = Date.parse(run.finished_at);
+    if (!Number.isFinite(at) || at > ref || at < ref - windowMs) continue;
+    points.push(at);
+  }
+  points.sort((a, b) => a - b);
+  if (points.length === 0) {
+    return { status: "insufficient", maxGapHours: null, from: null, to: null, thresholdHours, successes: 0 };
+  }
+  let maxMs = 0;
+  let fromMs = points[0];
+  let toMs = points[0];
+  for (let i = 1; i < points.length; i++) {
+    const gap = points[i] - points[i - 1];
+    if (gap > maxMs) {
+      maxMs = gap;
+      fromMs = points[i - 1];
+      toMs = points[i];
+    }
+  }
+  // The gap that has not closed yet is the one that matters most: nothing has completed since.
+  const open = ref - points[points.length - 1];
+  if (open > maxMs) {
+    maxMs = open;
+    fromMs = points[points.length - 1];
+    toMs = ref;
+  }
+  const maxGapHours = Math.round((maxMs / 3600000) * 10) / 10;
+  return {
+    status: maxGapHours > thresholdHours ? "exceeded" : "ok",
+    maxGapHours,
+    from: new Date(fromMs).toISOString(),
+    to: new Date(toMs).toISOString(),
+    thresholdHours,
+    successes: points.length,
   };
 }
 
@@ -80,7 +186,7 @@ export interface SourceHealthPolicy {
 }
 
 export interface SourceHealthResult {
-  status: "healthy" | "degraded" | "no_data" | "invalid" | "in_progress";
+  status: "healthy" | "degraded" | "no_data" | "invalid" | "in_progress" | "incomplete";
   reason?: string;
   lastSuccessAt?: string;
   lastFailureAt?: string;
@@ -224,6 +330,16 @@ export function evaluateCycleHealth(
     latestFinishedAt: c.latestFinishedAt,
     earliestStartedAt: c.earliestStartedAt,
   };
+}
+
+/**
+ * Unhealthy without a single failed shard: the cycle ran out of time before it finished, or never started at all.
+ * That is a gap, not a failure - a dispatch cancelled two seconds after it was created leaves no ingest_runs row,
+ * so the check sees missing shards rather than a cancelled run. Counting the absence as a failure is what turned
+ * four incomplete cycles into "4 of the last 6 cycles failed" on 2026-12-12 when nothing had failed.
+ */
+function isIncompleteOnly(c: CycleEvaluation): boolean {
+  return !c.isHealthy && !c.isInProgress && c.failedShards.length === 0;
 }
 
 export function evaluateSourceHealth(
@@ -400,6 +516,26 @@ export function evaluateSourceHealth(
   }
 
   if (!latestCycle.isHealthy && failureCount >= policy.maxFailuresInWindow) {
+    if (isIncompleteOnly(latestCycle)) {
+      const incompleteCount = completedCycles.slice(0, Math.max(6, policy.maxFailuresInWindow * 2)).filter(isIncompleteOnly).length;
+      // A gap is amber, but a run of gaps is a chronic outage wearing a quiet week's clothes: freshness is judged
+      // independently of the verdict, so a sustained no-success period still alerts.
+      const staleMs = policy.staleAfterHours * 60 * 60 * 1000;
+      if (now - lastSuccessCycle.latestFinishedAt > staleMs) {
+        return {
+          status: "degraded",
+          reason: `Last success is older than ${policy.staleAfterHours}h and ${incompleteCount} cycles did not complete since: ${latestCycle.reason || "incomplete"}`,
+          lastSuccessAt: new Date(lastSuccessCycle.latestFinishedAt).toISOString(),
+          staleAfterHours: policy.staleAfterHours,
+        };
+      }
+      return {
+        status: "incomplete",
+        reason: `${incompleteCount} of the last ${completedCycles.length} cycles did not complete; none failed. Latest: ${latestCycle.reason || "incomplete"}`,
+        lastSuccessAt: new Date(lastSuccessCycle.latestFinishedAt).toISOString(),
+        consecutiveFailures: 0,
+      };
+    }
     return {
       status: "degraded",
       reason: latestCycle.reason || "Latest cycle is unhealthy.",
@@ -417,7 +553,28 @@ export function evaluateSourceHealth(
   const recentCycles = completedCycles.slice(0, failureWindowCycles);
   // A full window of evidence, or nothing: a short history has not shown a flap yet.
   if (recentCycles.length >= failureWindowCycles) {
-    const failuresInWindow = recentCycles.filter((c) => !c.isHealthy).length;
+    const failuresInWindow = recentCycles.filter((c) => !c.isHealthy && !isIncompleteOnly(c)).length;
+    const incompleteInWindow = recentCycles.filter(isIncompleteOnly).length;
+    if (failuresInWindow === 0 && incompleteInWindow >= intermittentThreshold) {
+      // Same count, different sentence: nothing failed, four cycles did not finish. Amber, not red - unless the
+      // freshness clock says no cycle has completed successfully for longer than staleAfterHours, which is an outage.
+      const staleMs2 = policy.staleAfterHours * 60 * 60 * 1000;
+      if (now - lastSuccessCycle.latestFinishedAt > staleMs2) {
+        return {
+          status: "degraded",
+          reason: `Last success is older than ${policy.staleAfterHours}h and ${incompleteInWindow} of the last ${recentCycles.length} cycles did not complete; none failed`,
+          lastSuccessAt: new Date(lastSuccessCycle.latestFinishedAt).toISOString(),
+          staleAfterHours: policy.staleAfterHours,
+        };
+      }
+      return {
+        status: "incomplete",
+        reason: `intermittent: ${incompleteInWindow} of the last ${recentCycles.length} cycles did not complete; none failed`,
+        lastSuccessAt: new Date(lastSuccessCycle.latestFinishedAt).toISOString(),
+        consecutiveFailures: 0,
+        failureWindowCycles: recentCycles.length,
+      };
+    }
     if (failuresInWindow >= intermittentThreshold) {
       const newestFailure = recentCycles.find((c) => !c.isHealthy)!;
       return {

@@ -14,7 +14,7 @@
  * The page listens for the same CustomEvents as the preview: cm:offer-claimed,
  * cm:offer-expired, cm:get-plan, cm:offer-reset.
  */
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { PLAN_PRICING } from "@/config/plans";
 import { toast } from "react-toastify";
 
@@ -221,6 +221,10 @@ const OFFER_CSS = `
   .cm-bar-expired { display: none; font-size: 14px; font-weight: 700; }
   .cm-bar.expired .cm-bar-expired { display: block; }
   .cm-bar.expired .cm-bar-live, .cm-bar.expired .cm-bar-btn { display: none; }
+  /* Server-reported state (offer ended, or the read failed): one plain line, and no wheel that cannot pay. */
+  .cm-bar-note { display: none; font-size: 13px; font-weight: 600; line-height: 1.35; }
+  .cm-bar.note .cm-bar-note { display: block; }
+  .cm-bar.note .cm-bar-live, .cm-bar.note .cm-bar-expired, .cm-bar.note .cm-bar-btn { display: none; }
 
   /* Entry choice (owner 7 Dec): Try your luck / Use promo code. Same sheet look as the wheel sheet. */
   #cmChoiceSheet {
@@ -230,6 +234,15 @@ const OFFER_CSS = `
     z-index: 9001;
   }
   #cmChoiceSheet .cm-handle { background: rgba(255,255,255,0.35); }
+  /* Issue #1515: the entry choice had no way out except its two buttons. This is the visible exit. */
+  #cmChoiceSheet .cm-close {
+    position: absolute; top: 4px; right: 4px; width: 44px; height: 44px;
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 0; border: 0; background: transparent; color: rgba(255,255,255,0.75);
+    cursor: pointer; border-radius: 999px;
+  }
+  #cmChoiceSheet .cm-close:hover { color: #fff; background: rgba(255,255,255,0.12); }
+  #cmChoiceSheet .cm-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   .cm-choice-btns { display: grid; gap: 12px; margin: 24px 0 4px; }
   .cm-cta.ghost { background: transparent; color: var(--cm-wheel-text); box-shadow: inset 0 0 0 2px rgba(255,255,255,0.6); }
 
@@ -249,6 +262,8 @@ const CONFIG = {
   fullTurns: 6,
   storageKey: "cm_offer_v1",
 };
+// The entry choice auto-opens at most once per browser session.
+const CHOICE_SEEN_KEY = "cm_offer_choice_seen_v1";
 
 /* Signed-out fallback for the first payment: derived from the offer percent exactly as in the
    owner's HTML (round(799 x 0.6) = 479); signed-in amounts come from the server only. */
@@ -256,6 +271,14 @@ const GUEST_FIRST_MONTH_INR = Math.round(CONFIG.monthly * (1 - CONFIG.offer / 10
 
 export default function PricingOffer({ authReady, accessToken }: { authReady: boolean; accessToken: string | null }) {
   const started = useRef(false);
+  /**
+   * True once the server has told us this account has no live offer (expired, used, or the read failed).
+   * ONE source of truth for that fact: it hides the bar's buttons through the `note` class on the bar and
+   * takes the sheets out of the layout through `hidden`, so the page can never say "your offer has expired"
+   * and offer a wheel in the same breath. A second CSS rule for the sheets is how the two drift apart.
+   */
+  const [offerLocked, setOfferLocked] = useState(false);
+  const lockedRef = useRef(false);
   const startFired = useRef(false);
   const startImpl = useRef<(token: string | null) => void>(() => {});
   const tokenRef = useRef<string | null>(null);
@@ -314,7 +337,12 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         } catch (e) {}
       },
     };
-    if (/[?&]resetoffer\b/.test(location.search)) store.clear();
+    if (/[?&]resetoffer\b/.test(location.search)) {
+      store.clear();
+      try {
+        sessionStorage.removeItem(CHOICE_SEEN_KEY);
+      } catch (e) {}
+    }
 
     /* Haptics: Vibration API on Android; hidden native switch on iOS 18+ Safari */
     const haptic = (() => {
@@ -454,6 +482,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       spinning = false;
 
     function openWheel() {
+      if (lockedRef.current) return; // no live offer: this account cannot use the wheel
       syncSheetCentre();
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
@@ -491,6 +520,11 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     window.addEventListener("resize", syncSheetCentre);
 
     function openChoice() {
+      if (lockedRef.current) return;
+      try {
+        if (sessionStorage.getItem(CHOICE_SEEN_KEY)) return;
+        sessionStorage.setItem(CHOICE_SEEN_KEY, "1");
+      } catch {}
       syncSheetCentre();
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
@@ -519,7 +553,29 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     tryLuckBtn.addEventListener("click", onTryLuck);
     usePromoBtn.addEventListener("click", onUsePromo);
 
+    /* Issue #1515: three exits, because the sheet covers the Buy button and its only
+       previous exits were the two choices. The sheet is a sibling of the scrim, so a
+       click inside it never reaches the scrim handler; the target check keeps that
+       true even if the markup nests them later. */
+    const choiceCloseBtn = $("cmChoiceClose");
+    const onChoiceClose = () => closeChoice(false);
+    const onScrimClick = (e: MouseEvent) => {
+      if (e.target !== scrim) return;
+      if (!choiceSheet.classList.contains("show")) return;
+      closeChoice(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (!choiceSheet.classList.contains("show")) return;
+      e.preventDefault();
+      closeChoice(false);
+    };
+    choiceCloseBtn.addEventListener("click", onChoiceClose);
+    scrim.addEventListener("click", onScrimClick);
+    document.addEventListener("keydown", onKeyDown);
+
     const openResult = () => {
+      if (lockedRef.current) return;
       syncSheetCentre();
       scrim2.classList.add("show");
       resultSheet.classList.add("show");
@@ -572,8 +628,35 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
 
     /* ----- Countdown: the offer genuinely ends at zero ----- */
     const bar = $("cmBar");
+    const barNote = $("cmBarNote");
     let timer: ReturnType<typeof setInterval> | null = null;
     const pad = (n: number) => String(n).padStart(2, "0");
+
+    /**
+     * The server owns the offer. When it says the user's one offer is spent, or the read failed, the page says
+     * so in one line and drops any displayed discount: showing 40% off that the charge will not honour is worse
+     * than showing no offer, because the customer only finds out on the Razorpay sheet.
+     */
+    function showOfferState(kind: "expired" | "used" | "unavailable") {
+      lockedRef.current = true;
+      setOfferLocked(true);
+      // A page left open from before this state was known must not hand out a claim either.
+      document.body.classList.remove("cm-locked");
+      document.body.style.overflow = "";
+      scrim.classList.remove("show");
+      scrim2.classList.remove("show");
+      choiceSheet.classList.remove("show");
+      wheelSheet.classList.remove("show");
+      resultSheet.classList.remove("show");
+      barNote.textContent =
+        kind === "expired" ? "Your 40% offer has expired. Regular prices apply."
+        : kind === "used" ? "Your 40% offer has already been used. Regular prices apply."
+        : "We could not load your discount just now. Regular prices apply.";
+      bar.classList.remove("expired", "urgent");
+      bar.classList.add("show", "note");
+      setBarSpace(true);
+      document.dispatchEvent(new CustomEvent("cm:offer-reset"));
+    }
 
     function setBarSpace(on: boolean) {
       const h = on ? bar.offsetHeight : 0;
@@ -650,6 +733,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     const ease = (t: number) => 1 - Math.pow(1 - t, 4);
 
     function spin() {
+      if (lockedRef.current) return;
       if (spun) {
         haptic.tap();
         openResult();
@@ -727,9 +811,17 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
               showResult();
               return;
             }
+            if (o && (o.status === "expired" || o.status === "used")) {
+              spun = spinning = false;
+              spinBtn.disabled = false;
+              spinBtn.textContent = "Spin";
+              closeResult();
+              showOfferState(o.status);
+              return;
+            }
           }
           throw new Error(`offer issue failed: ${res.status}`);
-        } catch (e) {
+        } catch {
           // Degrade gracefully: no claim, no discounted display; the user can retry.
           spun = spinning = false;
           spinBtn.disabled = false;
@@ -837,36 +929,41 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         return;
       }
       (async () => {
+        isAuthed = true;
+        accessToken = token;
+        let res: Response;
         try {
-          isAuthed = true;
-          accessToken = token;
-          const res = await fetch("/api/billing/offer", {
+          res = await fetch("/api/billing/offer", {
             headers: { Authorization: `Bearer ${accessToken}` },
           });
-          if (!res.ok) {
-            isAuthed = false;
-            localStart(); // 429 / 503 / BILLING_DISABLED / OFFER_UNAVAILABLE: degrade gracefully
-            return;
-          }
-          const body = await res.json();
-          const o = body?.offer;
-          if (o && o.status === "active") {
-            current = { offer: CONFIG.offer, firstMonth: o.discountedPaise / 100, regular: o.regularPaise / 100, offerId: o.id };
-            applyValues(current);
-            spun = true;
-            spinBtn.textContent = "Claim my discount";
-            claimedRestoreTimer = setTimeout(() => {
-              announce();
-              startTimer(serverDeadline(o));
-            }, 0);
-            return; // already claimed: bar shows, wheel stays closed
-          }
-          if (o && (o.status === "used" || o.status === "expired")) return; // once per user
-          eligibleAutoOpenTimer = setTimeout(openChoice, CONFIG.autoOpenDelayMs); // no offer yet: eligible
         } catch {
-          isAuthed = false;
-          localStart(); // network or auth failure: degrade gracefully
+          showOfferState("unavailable");
+          return;
         }
+        if (!res.ok) {
+          // 429 / 503 / BILLING_DISABLED / OFFER_UNAVAILABLE. A signed-in page never falls back to the local
+          // guest offer: that displayed 40% off while the order, fail-closed, charged the list price.
+          showOfferState("unavailable");
+          return;
+        }
+        const body = await res.json().catch(() => ({}));
+        const o = body?.offer;
+        if (o && o.status === "active") {
+          current = { offer: CONFIG.offer, firstMonth: o.discountedPaise / 100, regular: o.regularPaise / 100, offerId: o.id };
+          applyValues(current);
+          spun = true;
+          spinBtn.textContent = "Claim my discount";
+          claimedRestoreTimer = setTimeout(() => {
+            announce();
+            startTimer(serverDeadline(o));
+          }, 0);
+          return; // already claimed: bar shows, wheel stays closed
+        }
+        if (o && (o.status === "used" || o.status === "expired")) {
+          showOfferState(o.status); // one offer per user, and this one is spent: say it, do not invite a spin
+          return;
+        }
+        eligibleAutoOpenTimer = setTimeout(openChoice, CONFIG.autoOpenDelayMs); // no offer yet: eligible
       })();
     };
 
@@ -898,6 +995,9 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       spinBtn.removeEventListener("click", spin);
       tryLuckBtn.removeEventListener("click", onTryLuck);
       usePromoBtn.removeEventListener("click", onUsePromo);
+      choiceCloseBtn.removeEventListener("click", onChoiceClose);
+      scrim.removeEventListener("click", onScrimClick);
+      document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("cm:offer-revoked", onRevoked);
       hapticSuccessTimers.forEach((t) => clearTimeout(t));
       if (barHideTimer !== undefined) clearTimeout(barHideTimer);
@@ -922,7 +1022,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
   }, [authReady]);
 
   return (
-    <div id="cm-offer">
+    <div id="cm-offer" data-cm-offer-locked={offerLocked ? "true" : undefined}>
       <style id="cm-offer-css">{OFFER_CSS}</style>
       <div className="cm-bar" id="cmBar" role="status">
         <div className="cm-bar-live">
@@ -944,12 +1044,18 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         <div className="cm-bar-expired">
           Your <span data-cm="offer"></span>% offer has expired
         </div>
+        <div className="cm-bar-note" id="cmBarNote" role="status"></div>
         <button className="cm-bar-btn" id="cmBarBtn" type="button">
           Get my plan
         </button>
       </div>
       <div className="cm-scrim" id="cmScrim"></div>
-      <section className="cm-sheet" id="cmChoiceSheet" role="dialog" aria-modal="true" aria-labelledby="cmChoiceTitle">
+      <section className="cm-sheet" id="cmChoiceSheet" role="dialog" aria-modal="true" aria-labelledby="cmChoiceTitle" hidden={offerLocked}>
+        <button className="cm-close" id="cmChoiceClose" type="button" aria-label="Close">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
+            <path d="M1 1 L13 13 M13 1 L1 13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+        </button>
         <div className="cm-handle"></div>
         <h2 className="cm-title" id="cmChoiceTitle">
           Unlock your <em>personal plan!</em>
@@ -964,7 +1070,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           </button>
         </div>
       </section>
-      <section className="cm-sheet" id="cmWheelSheet" role="dialog" aria-modal="true" aria-labelledby="cmTitle">
+      <section className="cm-sheet" id="cmWheelSheet" role="dialog" aria-modal="true" aria-labelledby="cmTitle" hidden={offerLocked}>
         <h2 className="cm-title" id="cmTitle">
           Spin to unlock your <em>personal plan!</em>
         </h2>
@@ -981,7 +1087,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       </section>
 
       <div className="cm-scrim light" id="cmScrim2"></div>
-      <section className="cm-sheet" id="cmResultSheet" role="dialog" aria-modal="true" aria-labelledby="cmWinTitle">
+      <section className="cm-sheet" id="cmResultSheet" role="dialog" aria-modal="true" aria-labelledby="cmWinTitle" hidden={offerLocked}>
         <div className="cm-handle"></div>
         <h2 id="cmWinTitle">Woo hoo! 🥳</h2>
         <div className="cm-win-box">

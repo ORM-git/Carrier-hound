@@ -3,13 +3,34 @@ name: Scaled Job Ingestion & Cleanup Pipeline
 on:
   schedule:
     # One wave per fire: every fire runs exactly one shard, and the rotation covers all twelve across a day.
-    # 12 Dec 2026: the full fires are gone. A full fire meant twelve shard jobs; at 1,620 sources per shard and
-    # 2.6 s per source a shard is ~70 minutes, so twelve waves is ~14 hours and no version of a full fire fits
+    # 12 Dec 2026: the full fires are gone. A full fire meant twelve shard jobs, and no version of a full fire fits
     # inside the 120-minute job timeout. The 4-shard split that replaced it was worse: 4,861 sources per job is
     # 211 minutes against that same timeout, which is why no 4-of-4 fire ever completed.
     # Two concurrent shards also took the database to 99 percent CPU while readers were live, and one shard alone
     # measured 0.07-0.15 of a core against 1.38 for two, so concurrency is the expensive dimension: one shard per
-    # fire, every 2 hours, 12 fires a day, every source visited once a day.
+    # fire, every 2 hours, 12 fires a day.
+    #
+    # 13 Dec 2026: "12 fires a day" is NOT "every source visited once a day", which this comment claimed until now.
+    # One visit covers its whole slice only when the slice fits the 100-minute in-code deadline. The pace measured over
+    # the five shard runs of 12-13 Dec is 2.83 to 4.13 s per source: shard 3 took 4,734 s for 1,672 sources (4,734 /
+    # 1,672 = 2.83) and shard 6 hit the 6,000 s deadline after 1,452 (6,000 / 1,452 = 4.13). A slice is 1,716 sources
+    # (20,593 wired / 12; the 12 Dec runs saw 1,714 because the config was 20,568 then). So:
+    #   1,716 x 2.83 s = 4,856 s = 81 minutes, fast end
+    #   1,716 x 4.13 s = 7,087 s = 118 minutes, slow end
+    # and the slowest shards reach the deadline and stop early: on 12 Dec shard 6 attempted 1,452 of 1,714 and left
+    # 262, shard 7 attempted 1,648 and left 66. A cut shard's next visit resumed at its tail, so a source's real cadence
+    # was about two days, and a board appended to the config sat at the tail of every slice, which is exactly where the
+    # deadline cuts, so it could wait days while looking wired.
+    # Since 13 Dec each slice is ordered never-attempted first, then longest wait, with the never-visited block capped
+    # at 30 minutes of detail work (scripts/ingest.ts, INGEST_VISIT_ORDER), so the order no longer starves the tail and
+    # a newly wired source is fetched at its shard's next fire. The cadence is now one cycle per source, and the
+    # deadline, not the order, is what bounds it. A 100-minute visit is 6,000 s, which at the same pace covers:
+    #   6,000 / 4.13 = 1,453 sources, slow end
+    #   6,000 / 2.83 = 2,120 sources, fast end
+    # so twelve shards hold about 1,453 x 12 = 17,436 to 2,120 x 12 = 25,440 wired sources. The 20,593 wired today sit
+    # inside that range, which is why the fast shards finish and the slow ones die. Past the top of that range the fix is
+    # capacity (more runners or higher concurrency, both of which trade against database pressure), not another deadline
+    # change.
     - cron: '17 0-23/2 * * *'
   workflow_dispatch:
     inputs:
@@ -61,6 +82,7 @@ jobs:
       skip: ${{ steps.check.outputs.skip }}
       profile: ${{ steps.profile.outputs.profile }}
       light_shards: ${{ steps.profile.outputs.light_shards }}
+      shard: ${{ steps.profile.outputs.shard }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -84,6 +106,7 @@ jobs:
           LIGHT=",${A},"
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
           echo "light_shards=${LIGHT}" >> "$GITHUB_OUTPUT"
+          echo "shard=${A}" >> "$GITHUB_OUTPUT"
           echo "Profile: ${PROFILE} ${LIGHT}"
 
       - name: DB connection pre-flight (read-only, scheduled fires only)
@@ -162,76 +185,30 @@ jobs:
           echo "skip=$(echo "${DECISION}" | jq -r '.skip')" >> "$GITHUB_OUTPUT"
 
   ingest:
-    name: Ingest Jobs (Shard ${{ matrix.label }})
+    # One job, one shard. The twelve-shard matrix existed so a fire could run every shard; since every fire is
+    # one wave of one shard (the guard picks it from the run number), the other eleven jobs only started, read
+    # run=false and exited - and because they were serialized by max-parallel they cost the fire about 40 of its
+    # 76 minutes in queue starts, which is also what pushed a fire past the hourly dispatcher and skipped fires.
+    name: Ingest Jobs (Shard ${{ needs.guard.outputs.shard }} of 12)
     needs: guard
     if: ${{ needs.guard.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      # One shard at a time. Two concurrent ingest jobs took the instance to 99 percent CPU and exhausted its disk
-      # IO budget on 12 Dec while a reader's feed was live, on a two-core shared instance, and one shard alone
-      # measured 0.07-0.15 of a core of statement time against 1.38 for two: the second shard buys wall-clock time
-      # with the headroom the site needs. A fire is one wave, so this is also the whole of a fire.
-      max-parallel: 1
-      matrix:
-        include:
-          - shard: 0
-            label: "1-of-12"
-          - shard: 1
-            label: "2-of-12"
-          - shard: 2
-            label: "3-of-12"
-          - shard: 3
-            label: "4-of-12"
-          - shard: 4
-            label: "5-of-12"
-          - shard: 5
-            label: "6-of-12"
-          - shard: 6
-            label: "7-of-12"
-          - shard: 7
-            label: "8-of-12"
-          - shard: 8
-            label: "9-of-12"
-          - shard: 9
-            label: "10-of-12"
-          - shard: 10
-            label: "11-of-12"
-          - shard: 11
-            label: "12-of-12"
 
     steps:
-      - name: Select (light runs cover only 1 rotating shard)
-        id: sel
-        env:
-          PROFILE: ${{ needs.guard.outputs.profile }}
-          LIGHT: ${{ needs.guard.outputs.light_shards }}
-          SHARD: ${{ matrix.shard }}
-        run: |
-          if [ "$PROFILE" = "light" ] && [[ "$LIGHT" != *",${SHARD},"* ]]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"; echo "Shard ${SHARD} not in this light run."
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Checkout Code
-        if: steps.sel.outputs.run == 'true'
         uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        if: steps.sel.outputs.run == 'true'
         uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
           cache: 'npm'
 
       - name: Install Dependencies
-        if: steps.sel.outputs.run == 'true'
         run: npm ci
 
       - name: Run Job Ingestion Shard
-        if: steps.sel.outputs.run == 'true'
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
@@ -242,6 +219,12 @@ jobs:
           # and the clearance/citizen exclusions have nothing to read. The extractor is deterministic and the
           # column rides on the row payload, so turning it on costs one regex pass per job, no extra round trip.
           WORK_AUTH_REQUIREMENTS_ENABLED: 'true'
+          # AI enrichment (Groq). One secret holds the keys, comma-separated: src/lib/ai/groqKeyPool.ts splits it,
+          # trims, dedupes, and falls back to the single GROQ_API_KEY when the list is empty. The pool never logs a
+          # key, only its index, because GitHub masks the whole secret value and not each key inside the list.
+          # Nothing reads these yet: the enrichment that uses the pool lands as its own change.
+          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
           CYCLE_ID="${{ github.run_id }}-${{ github.run_attempt }}"
           # 11 Dec 2026: --concurrency 2 (was the code default of 4) so sources inside a shard stop competing, and a
@@ -257,9 +240,9 @@ jobs:
             ARGS="$ARGS --covered-shards $COVERED"
           fi
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event.inputs.mode }}" = "scheduled" ] || [ -z "${{ github.event.inputs.mode }}" ]; then
-            ARGS="$ARGS --scheduled --shard ${{ matrix.shard }} --total-shards 12"
+            ARGS="$ARGS --scheduled --shard ${{ needs.guard.outputs.shard }} --total-shards 12"
           elif [ "${{ github.event.inputs.mode }}" = "seed" ]; then
-            ARGS="$ARGS --seed --shard ${{ matrix.shard }} --total-shards 12"
+            ARGS="$ARGS --seed --shard ${{ needs.guard.outputs.shard }} --total-shards 12"
           fi
           if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
             ARGS="$ARGS --dry"
@@ -294,7 +277,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ingest-report-shard-${{ matrix.shard }}
+          name: ingest-report-shard-${{ needs.guard.outputs.shard }}
           path: |
             reports/ingest-report.json
             reports/ingest-report.md

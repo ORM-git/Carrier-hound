@@ -3,7 +3,7 @@ import { checkSharedRateLimit, TRACK_RATE_LIMIT, trackRateLimitStore } from "@/l
 import { getClientIpFromRequest, checkRateLimit, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { extractToken } from "@/lib/admin/auth";
 import { cleanBatch, insertUserEvents, MAX_EVENTS_BODY_BYTES } from "@/lib/analytics/userEventsServer";
-import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
+import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
 import { createLogger } from "@/lib/observability/logger";
 
 export const runtime = "edge";

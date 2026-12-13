@@ -25,6 +25,9 @@ export const SECTION_SPECS: SectionSpec[] = [
   { key: "savedJobs", table: "saved_jobs", userCol: "user_id", orderCol: "created_at", limit: 300, columns: ["id", "user_id", "job_id", "created_at", "deleted_at"], unavailableColumns: ["job_posting_id", "notes", "updated_at"] },
   { key: "resumes", table: "resumes", userCol: "user_id", orderCol: "created_at", limit: 50, columns: ["id", "user_id", "file_name", "mime_type", "size_bytes", "created_at", "updated_at", "deleted_at", "row_version"] },
   { key: "onboardingResume", table: "onboarding_resume_uploads", userCol: "user_id", orderCol: "uploaded_at", limit: 5, columns: ["user_id", "file_name", "mime_type", "size_bytes", "uploaded_at"] },
+  // Status only: the parsed JSON is in REDACTED_COLUMNS, so this section says whether the resume was read and
+  // when, which is what support needs to answer "why does this account look like it has no resume".
+  { key: "onboardingResumeParse", table: "onboarding_resume_profiles", userCol: "user_id", orderCol: null, limit: 1, single: true, columns: ["user_id", "parse_status", "parse_source", "failure_reason", "source_storage_path", "created_at", "updated_at"] },
   { key: "tailoredResumes", table: "tailored_resumes", userCol: "user_id", orderCol: "created_at", limit: 100, columns: ["id", "user_id", "job_id", "job_title", "company", "ats_score", "created_at", "updated_at", "deleted_at"] },
   { key: "aiGenerations", table: "ai_generations", userCol: "user_id", orderCol: "created_at", limit: 200, columns: ["id", "user_id", "feature", "prompt_tokens", "completion_tokens", "total_tokens", "model", "provider", "latency_ms", "status", "error_message", "created_at", "deleted_at"] },
   { key: "planUsage", table: "plan_usage_events", userCol: "user_id", orderCol: "created_at", limit: 200, columns: ["id", "user_id", "kind", "source", "idempotency_key", "created_at", "credit_id"] },
@@ -143,6 +146,8 @@ export async function buildJourney(admin: any, certainRows: Record<string, unkno
 export interface UserDetail {
   user: Record<string, unknown> | null;
   sections: Record<string, Section>;
+  /** One line answering "does this account have a resume", across both doors, for the page header. */
+  resumePresence: { state: "confirmed" | "unconfirmed" | "none"; source: "candidate_profile" | "onboarding_upload" | null };
   journey: JourneyStep[];
   jobViews: Array<{ at: string; path: string; jobId: string | null; title: string | null; company: string | null }>;
   notStored: string[];
@@ -154,6 +159,21 @@ export const NOT_STORED = [
   "Page views before the attribution fix (#1044) are mostly stored without a user id and cannot be assigned to a user.",
   "Resume file contents and tailored resume bodies are not shown here by design (metadata only).",
 ];
+
+/**
+ * Same two-door rule the app uses (src/lib/resume/presenceRules.ts), read off the sections already fetched.
+ * Before this, an account whose only resume came from onboarding showed an empty candidate profile and read as
+ * "no resume", which is the answer support would have given the user.
+ */
+export function resolveResumePresence(sections: Record<string, Section>): UserDetail["resumePresence"] {
+  const candidate = sections.candidateProfile?.status === "ok" ? sections.candidateProfile.rows[0] : null;
+  if (candidate && candidate.confirmed_at) return { state: "confirmed", source: "candidate_profile" };
+  const parseRow = sections.onboardingResumeParse?.status === "ok" ? sections.onboardingResumeParse.rows[0] : null;
+  const upload = sections.onboardingResume?.status === "ok" ? sections.onboardingResume.rows[0] : null;
+  if (parseRow && parseRow.parse_status === "parsed") return { state: "confirmed", source: "onboarding_upload" };
+  if (parseRow || upload) return { state: "unconfirmed", source: "onboarding_upload" };
+  return { state: "none", source: null };
+}
 
 export async function getUserDetail(userId: string, admin: any): Promise<UserDetail> {
   let user: Record<string, unknown> | null = null;
@@ -173,5 +193,5 @@ export async function getUserDetail(userId: string, admin: any): Promise<UserDet
   SECTION_SPECS.forEach((s, i) => { sections[s.key] = results[i]; });
   const jobViews = await resolveJobViews(admin, sections.pageViews.rows);
   const journey = await buildJourney(admin, sections.pageViews.rows, sections.userEvents.rows);
-  return { user, sections, journey, jobViews, notStored: NOT_STORED };
+  return { user, sections, journey, jobViews, notStored: NOT_STORED, resumePresence: resolveResumePresence(sections) };
 }

@@ -16,6 +16,15 @@ describe("matchTier", () => {
     expect(matchTier(0)).toBe("fair");
   });
 
+  it("maps the measured distribution: the median row is fair, p75 is good, the top fifth is strong", () => {
+    // India sample, 200 real rows, scored with the shipped scorer: median 51.5, p75 64.7, 22% >= 70.
+    expect(matchTier(51.5)).toBe("fair");
+    expect(matchTier(64.7)).toBe("good");
+    expect(matchTier(70)).toBe("good");
+    expect(matchTier(85)).toBe("strong");
+    expect(matchTier(98.3)).toBe("strong");
+  });
+
   it("no score is no label", () => {
     for (const v of [null, undefined, NaN, Infinity]) expect(matchTier(v as any)).toBeNull();
   });

@@ -6,7 +6,7 @@ vi.mock("@/lib/admin/auth", () => ({
   isEmailInAdminList: () => false,
 }));
 vi.mock("@/lib/admin/auditLog", () => ({ logAdminAction: vi.fn(async () => true) }));
-vi.mock("@/lib/monitoring/sentryErrorReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
+vi.mock("@/lib/monitoring/sentryServerReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
 
 import { GET as auditGet } from "../audit-log/route";
 import { GET as billingGet } from "../billing/route";

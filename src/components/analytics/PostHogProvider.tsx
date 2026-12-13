@@ -6,6 +6,7 @@ import { COOKIE_CONSENT_EVENT } from "@/components/CookieNotice";
 import {
   afterLoadAndIdle,
   initPostHog,
+  internalSessionIsInternal,
   internalTrafficProperties,
   phCapture,
   phIdentify,
@@ -103,8 +104,14 @@ function PostHogProviderInner() {
             // The internal marker is additive: it rides a second identify when the digest resolves, and a
             // failure here costs only the marker. The address is judged locally and never sent.
             void internalTrafficProperties(email)
-              .then((props) => {
-                if (Object.keys(props).length > 0) phIdentify(userId, props);
+              .then(async (props) => {
+                if (Object.keys(props).length > 0) {
+                  phIdentify(userId, props);
+                  return;
+                }
+                // Not an address the browser can settle on its own: the rest of the list is server-side only, so
+                // ask it. Fail-open - a false or failed answer just means no marker.
+                if (await internalSessionIsInternal()) phIdentify(userId, { $internal_or_test_user: true });
               })
               .catch(() => {
                 // fail-open: no marker, everything above already happened

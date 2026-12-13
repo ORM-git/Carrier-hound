@@ -96,7 +96,12 @@ def test_selected_greenhouse_jobs_fetch_detail_pay_transparency():
     asyncio.run(hydrate())
     assert len(calls) == 1
     assert calls[0].endswith("/boards/stripe/jobs/8172510?pay_transparency=true")
-    assert (job["salary_min"], job["salary_max"]) == (125000, None)
+    # A single stated figure fills both bounds (owner decision, 12 Dec 2026, after he flagged a posting parsed to one
+    # side). The pay range here states min_cents 12500000 with max_cents 0, Greenhouse's "no max" sentinel: the
+    # pipeline reads a bound it cannot use as unstated, so the one usable figure becomes both the floor and the
+    # ceiling. This is the decision, not the code inferring a range - without the provenance flag that would tell
+    # "from X" apart from "X", the two are indistinguishable by the time they reach the column.
+    assert (job["salary_min"], job["salary_max"]) == (125000, 125000)
     assert job["currency"] == "USD"
     assert job["salary_period"] is None
 
@@ -153,13 +158,16 @@ def test_greenhouse_canary_normalizes_recorded_payload_without_inference_or_trun
     assert hourly["remote_eligibility"] == "country_restricted"
 
     mexico = by_id["stripe-8172511"]
-    assert (mexico["salary_min"], mexico["salary_max"]) == (50000, None)
+    # Same rule: min_cents 5000000, max_cents 0 -> one usable figure, so both bounds.
+    assert (mexico["salary_min"], mexico["salary_max"]) == (50000, 50000)
     assert mexico["currency"] == "MXN"
     assert mexico["country_code"] == "MX"
     assert mexico["posted_at"] is None
 
     one_sided = by_id["stripe-8172512"]
-    assert (one_sided["salary_min"], one_sided["salary_max"]) == (None, 65000)
+    # min_cents 0, max_cents 6500000: the mirror image of the case above, and it lands the same way for the same
+    # reason. A one-sided bound is not a range the pipeline can honour without the provenance flag.
+    assert (one_sided["salary_min"], one_sided["salary_max"]) == (65000, 65000)
     assert one_sided["country_code"] is None
     assert one_sided["remote_eligibility"] == "unknown"
     assert one_sided["posted_at"] is None

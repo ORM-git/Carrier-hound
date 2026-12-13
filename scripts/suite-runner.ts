@@ -41,8 +41,10 @@ export { executeSuiteList };
 export const SUITES: SuiteSpec[] = [
   // Pure offline unit & regression suites (always safe to run locally and in CI)
   { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
+  { name: "scripts/test-ingest-ai-enrichment-wiring.ts", command: "npx tsx scripts/test-ingest-ai-enrichment-wiring.ts", classification: "offline" },
   { name: "scripts/test-normalize-date-naive-utc.ts", command: "npx tsx scripts/test-normalize-date-naive-utc.ts", classification: "offline" },
   { name: "scripts/test-first-seen-provenance.ts", command: "npx tsx scripts/test-first-seen-provenance.ts", classification: "offline" },
+  { name: "scripts/test-ingest-change-detection.ts", command: "npx tsx scripts/test-ingest-change-detection.ts", classification: "offline" },
   { name: "scripts/test-ingest-pglite-integration.ts", command: "npx tsx scripts/test-ingest-pglite-integration.ts", classification: "offline" },
   { name: "scripts/test-source-date-legacy-cli.ts", command: "npx tsx scripts/test-source-date-legacy-cli.ts", classification: "offline" },
   { name: "scripts/test-employment-type-ingestion.ts", command: "npx tsx scripts/test-employment-type-ingestion.ts", classification: "offline" },
@@ -52,6 +54,9 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-salary-parser.ts", command: "npx tsx scripts/test-salary-parser.ts", classification: "offline" },
   { name: "scripts/test-ingestion-safety.ts", command: "npx tsx scripts/test-ingestion-safety.ts", classification: "offline" },
   { name: "scripts/test-ingest-regressions.ts", command: "npx tsx scripts/test-ingest-regressions.ts", classification: "offline" },
+  { name: "scripts/test-backfill-drain.ts", command: "npx tsx scripts/test-backfill-drain.ts", classification: "offline" },
+  { name: "scripts/test-ingest-heartbeat-wiring.ts", command: "npx tsx scripts/test-ingest-heartbeat-wiring.ts", classification: "offline" },
+  { name: "scripts/test-ingest-visit-order-wiring.ts", command: "npx tsx scripts/test-ingest-visit-order-wiring.ts", classification: "offline" },
   { name: "scripts/test-ingest-overlap-guard.ts", command: "npx tsx scripts/test-ingest-overlap-guard.ts", classification: "offline" },
   { name: "scripts/verify-careerops-port.ts", command: "npx tsx scripts/verify-careerops-port.ts", classification: "offline" },
   { name: "scripts/test-scrape.mjs", command: "node scripts/test-scrape.mjs", classification: "offline" },
@@ -120,6 +125,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-board-ingestion.ts", command: "npx tsx scripts/test-board-ingestion.ts", classification: "offline" },
   { name: "scripts/test-board-discovery.ts", command: "npx tsx scripts/test-board-discovery.ts", classification: "offline" },
   { name: "scripts/test-ats-adapters.ts", command: "npx tsx scripts/test-ats-adapters.ts", classification: "offline" },
+  { name: "scripts/test-known-jobs-preload.ts", command: "npx tsx scripts/test-known-jobs-preload.ts", classification: "offline" },
   { name: "scripts/test-smartrecruiters-detail-budget.ts", command: "npx tsx scripts/test-smartrecruiters-detail-budget.ts", classification: "offline" },
   { name: "scripts/test-ats-pipeline-repair.ts", command: "npx tsx scripts/test-ats-pipeline-repair.ts", classification: "offline" },
   { name: "scripts/test-null-posted-at-ordering.ts", command: "npx tsx scripts/test-null-posted-at-ordering.ts", classification: "offline" },
@@ -179,6 +185,28 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-python-identity-contract.ts", command: "npx tsx scripts/test-python-identity-contract.ts", classification: "offline" },
   { name: "scripts/test-canonical-dedupe-hash.ts", command: "npx tsx scripts/test-canonical-dedupe-hash.ts", classification: "offline" },
   { name: "scripts/test-16a-repair-aware.ts", command: "npx tsx scripts/test-16a-repair-aware.ts", classification: "offline", timeout: 600000 },
+  // Adapter and robots tests that back data already shipped: registered here because a test that only
+  // runs when someone types it by hand is not a test. All 16 are offline (mock fetches, no network, no DB).
+  { name: "scripts/test-careerplug-adapter.ts", command: "npx tsx scripts/test-careerplug-adapter.ts", classification: "offline" },
+  { name: "scripts/test-comeet-paylocity-adapters.ts", command: "npx tsx scripts/test-comeet-paylocity-adapters.ts", classification: "offline" },
+  { name: "scripts/test-embeddedjson-adapter.ts", command: "npx tsx scripts/test-embeddedjson-adapter.ts", classification: "offline" },
+  { name: "scripts/test-htmllist-adapter.ts", command: "npx tsx scripts/test-htmllist-adapter.ts", classification: "offline" },
+  { name: "scripts/test-icims-adapter.ts", command: "npx tsx scripts/test-icims-adapter.ts", classification: "offline" },
+  { name: "scripts/test-jsonapi-adapter.ts", command: "npx tsx scripts/test-jsonapi-adapter.ts", classification: "offline" },
+  { name: "scripts/test-jsonld-adapter.ts", command: "npx tsx scripts/test-jsonld-adapter.ts", classification: "offline" },
+  { name: "scripts/test-kula-adapter.ts", command: "npx tsx scripts/test-kula-adapter.ts", classification: "offline" },
+  { name: "scripts/test-lock-scraper-metadata.ts", command: "npx tsx scripts/test-lock-scraper-metadata.ts", classification: "offline" },
+  { name: "scripts/test-manatal-adapter.ts", command: "npx tsx scripts/test-manatal-adapter.ts", classification: "offline" },
+  { name: "scripts/test-polite-fetch-robots-host.ts", command: "npx tsx scripts/test-polite-fetch-robots-host.ts", classification: "offline" },
+  { name: "scripts/test-robots-own-hosts.ts", command: "npx tsx scripts/test-robots-own-hosts.ts", classification: "offline" },
+  { name: "scripts/test-sitemap-robots.ts", command: "npx tsx scripts/test-sitemap-robots.ts", classification: "offline" },
+  { name: "scripts/test-softgarden-adapter.ts", command: "npx tsx scripts/test-softgarden-adapter.ts", classification: "offline" },
+  { name: "scripts/test-successfactors-adapter.ts", command: "npx tsx scripts/test-successfactors-adapter.ts", classification: "offline" },
+  { name: "scripts/test-wpjobs-adapter.ts", command: "npx tsx scripts/test-wpjobs-adapter.ts", classification: "offline" },
+  { name: "scripts/test-source-health-freshness.ts", command: "npx tsx scripts/test-source-health-freshness.ts", classification: "offline" },
+  { name: "scripts/test-polite-fetch-host-interval.ts", command: "npx tsx scripts/test-polite-fetch-host-interval.ts", classification: "offline" },
+  { name: "scripts/test-polite-fetch-retries.ts", command: "npx tsx scripts/test-polite-fetch-retries.ts", classification: "offline" },
+  { name: "scripts/test-public-sourcemaps.mjs", command: "node scripts/test-public-sourcemaps.mjs", classification: "offline" },
 
   // DB-capable suites: read operations (BLOCKED by default unless authorized on test project)
   { name: "scripts/test-enhanced-scoring.ts", command: "npx tsx scripts/test-enhanced-scoring.ts", classification: "db-read", requiresSupabase: true },
@@ -327,6 +355,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-pricing-addon-checkout.ts", command: "npx tsx scripts/test-pricing-addon-checkout.ts", classification: "offline" },
   { name: "scripts/test-pricing-plan-checkout.ts", command: "npx tsx scripts/test-pricing-plan-checkout.ts", classification: "offline" },
   { name: "scripts/test-suite-shards.ts", command: "npx tsx scripts/test-suite-shards.ts", classification: "offline" },
+  { name: "scripts/test-careerspage-adapter.ts", command: "npx tsx scripts/test-careerspage-adapter.ts", classification: "offline" },
 ];
 
 export interface RunSummary {

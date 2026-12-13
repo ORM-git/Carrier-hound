@@ -212,8 +212,10 @@ async function runPricingHeaderFirstRenderSuite() {
     source.includes("const [user, setUser] = useState<User | null>(null);"),
     "src/app/pricing/page.tsx must initialize user strictly to null"
   );
+  // The tag may carry more props (hasOwnPageHeading is the one-h1-per-page change from audit group 5), so the
+  // contract is the shell, the label and the two values it is given - not the exact attribute list.
   assert.ok(
-    source.includes("<LoggedInAppShell pageLabel=\"PRICING\" user={user} isPro={isPro}>"),
+    source.includes('<LoggedInAppShell pageLabel="PRICING" user={user} isPro={isPro}'),
     "src/app/pricing/page.tsx must unconditionally return LoggedInAppShell with pageLabel 'PRICING'"
   );
   console.log("  -> [PASS-LOCAL] Source code clean: 0 GuideHeader references, user=null init, unconditional LoggedInAppShell.");

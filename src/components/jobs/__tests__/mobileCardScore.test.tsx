@@ -46,9 +46,6 @@ function renderCard(salaryVisible: boolean) {
       isRecent
       postedRelative="1d ago"
       companyPills={[]}
-      locInfo={{ primary: "Remote", extraCount: 0, all: ["Remote"] }}
-      jobLevel="Mid"
-      formattedJobType="Full-time"
       getTagColorClass={() => ""}
       formatRelativeTime={() => "1d ago"}
       handleHideJob={() => {}}

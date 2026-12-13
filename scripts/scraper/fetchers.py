@@ -181,6 +181,12 @@ def _greenhouse_salary(item: dict[str, Any]) -> dict[str, Any]:
     salary_max = math.floor(raw_max / 100 + 0.5) if raw_max is not None else None
     if salary_min is not None and salary_max is not None and salary_min > salary_max:
         salary_min, salary_max = salary_max, salary_min
+    # A single stated figure is both the floor and the ceiling, the same rule the TS salaryRangeOrder applies:
+    # 126 active rows carried one side only while the posting stated one figure, so salary_min read "no salary".
+    if salary_min is not None and salary_max is None:
+        salary_max = salary_min
+    elif salary_max is not None and salary_min is None:
+        salary_min = salary_max
 
     currency_raw = chosen.get("currency_type")
     currency = currency_raw.strip().upper() if isinstance(currency_raw, str) and currency_raw.strip() else None
@@ -240,13 +246,43 @@ def map_employment_type(raw: Any) -> str:
     return _EMPLOYMENT_SYNONYMS.get(key, "other")
 
 
+# Whole-word, with the same scrub the TS classifier uses: "Internal Audit Manager" and "International Sales
+# Lead" are not internships, and a substring test said they were (125 active rows carried job_type
+# 'internship' with no intern word in the title). Mirrors src/lib/jobs/... detectJobType in scripts/utils/sanitizer.ts.
+_INTERN_WORD_RE = re.compile(r"\b(intern|interns|internship|internships|co-?op|trainee|trainees|apprentice|apprenticeship)\b", re.I)
+_INTERN_NOT_A_WORD_RE = re.compile(r"\b(international|internals?|cooperative)\b", re.I)
+_INTERN_LEADERSHIP_RE = re.compile(r"\b(director|head|vp|vice president|manager)\s+of\s+.*intern", re.I)
+
+
+# The person who runs the programme is not an intern: "Internship Program Manager", "Intern Recruiting
+# Coordinator", "Campus Internship Lead" name what the role administers, not what it is.
+_INTERN_PROGRAMME_ROLE_RE = re.compile(
+    r"\b(intern|interns|internship|internships)\b[^,;]{0,40}\b(manager|coordinator|director|lead|head)\b", re.I)
+
+
+def _title_says_intern(title: str, raw_type: str = "") -> bool:
+    """True only for a real intern word in the title, never for 'Internal', 'International' or a programme role."""
+    combined = _INTERN_NOT_A_WORD_RE.sub(" ", f"{title} {raw_type}")
+    if not _INTERN_WORD_RE.search(combined):
+        return False
+    if _INTERN_LEADERSHIP_RE.search(title or "") or _INTERN_PROGRAMME_ROLE_RE.search(title or ""):
+        return False
+    return True
+
+
 def _detect_job_type(title: str, raw_type: str = "", employment_type: Any = None) -> str:
-    if isinstance(employment_type, str) and employment_type.strip():
-        return map_employment_type(employment_type)
-    # shortcut: no structured field -> legacy guess ('full-time' unless intern); 'job' would shrink the Full-time filter, owner decision.
-    combined = f"{title} {raw_type}".lower()
-    if any(w in combined for w in ("intern", "internship", "co-op", "apprentice", "trainee")):
+    stated = map_employment_type(employment_type) if isinstance(employment_type, str) and employment_type.strip() else None
+    if stated == "internship":
         return "internship"
+    # A title that says Intern outranks a stated full-time, part-time, contract or other: internship is a
+    # specialization sources routinely contradict, not a peer of the other types, so a stated type must not
+    # silence a title. Measured 12 Dec 2026: 1,242 active rows were intern-titled and not marked internship
+    # because the stated type won (bamboohr 387, lever 287, breezy 255, smartrecruiters 232, and the rest).
+    if _title_says_intern(title, raw_type):
+        return "internship"
+    if stated:
+        return stated
+    # shortcut: no structured field -> legacy guess ('full-time' unless intern); 'job' would shrink the Full-time filter, owner decision.
     return "full-time"
 
 
@@ -695,6 +731,9 @@ WORKDAY_MAX_COOLDOWN_SECONDS = 120.0           # longest single Retry-After we s
 WORKDAY_MAX_BACKOFF_PER_PAGE_SECONDS = 180.0   # deadline for all of a page's waiting (cooldown, spacing, backoff)
 WORKDAY_MAX_FALLBACK_BACKOFF_SECONDS = 32.0    # cap for the jittered exponential when no Retry-After is present
 WORKDAY_PAGE_SIZE = 20
+# Workday reports exactly this for boards larger than it (nvidia and walmart both say 2000). Treated as
+# "at least", never as a total, or the page-through would stop at the cap and call the board complete.
+WORKDAY_TOTAL_CAP = 2000
 
 
 class WorkdayRateLimited(RuntimeError):
@@ -719,11 +758,15 @@ def new_workday_metrics() -> dict[str, Any]:
       count), else None.
     pagination_complete: True only when a page was short/empty or the trusted total was reached; False when the page
       cap stopped it or the fetch failed.
+    truncated / truncated_reason: True when the page cap stopped a fetch that still had postings to read. That is a
+      coverage cut, not a completion: the board wrote what it fetched and left the rest unseen. A run that reports
+      such a board as plain success is the bug this field exists to make impossible.
     """
     return {"request_host": None, "http_requests": 0, "status_counts": {}, "network_errors": 0,
             "retry_after_seconds_seen": [], "pages_requested": 0, "jobs_fetched": 0, "elapsed_seconds": None,
             "last_status": None, "trigger_status": None, "error_class": None,
-            "source_total": None, "pagination_complete": False}
+            "source_total": None, "pagination_complete": False,
+            "truncated": False, "truncated_reason": None}
 
 
 def _workday_fallback_delay(attempt: int) -> float:
@@ -825,6 +868,7 @@ async def fetch_workday_cxs(
     max_pages: int = 2,
     polite_delay: float = 1.0,
     metrics: dict[str, Any] | None = None,
+    start_offset: int = 0,
 ) -> list[dict[str, Any]]:
     """Workday CXS: POST https://{tenant}.{wd_cluster}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs
     
@@ -852,6 +896,9 @@ async def fetch_workday_cxs(
         results: list[dict[str, Any]] = []
         source_total: int | None = None
         complete = False
+        offset = max(0, int(start_offset))  # resume where the last written page ended, never from the top
+        if metrics is not None:
+            metrics["start_offset"] = offset
 
         headers = {
             "Accept": "application/json",
@@ -863,7 +910,6 @@ async def fetch_workday_cxs(
             if page_idx > 0 or polite_delay > 0:
                 await asyncio.sleep(polite_delay)
 
-            offset = page_idx * WORKDAY_PAGE_SIZE
             body = {"limit": WORKDAY_PAGE_SIZE, "offset": offset, "searchText": ""}
             if metrics is not None:
                 metrics["pages_requested"] += 1
@@ -910,14 +956,30 @@ async def fetch_workday_cxs(
                         source_priority=1,
                     )
                 )
+            offset += len(postings)
             if metrics is not None:
                 metrics["jobs_fetched"] = len(results)
-            if len(postings) < WORKDAY_PAGE_SIZE or (source_total is not None and offset + len(postings) >= source_total):
+                metrics["next_offset"] = offset
+                metrics["pages_done"] = metrics.get("pages_done", 0) + 1
+            # A short or empty page is the honest end-of-board signal. `total` can also end a board exactly, but
+            # only below the cap: Workday reports exactly 2000 for nvidia and walmart, and both boards are larger
+            # than that, so trusting 2000 as a total would declare them finished at the cap and never read past it.
+            if len(postings) < WORKDAY_PAGE_SIZE:
+                complete = True
+                break
+            if source_total is not None and source_total != WORKDAY_TOTAL_CAP and offset >= source_total:
                 complete = True
                 break
 
         if metrics is not None:
             metrics["pagination_complete"] = complete  # only reached on success; a raise leaves False
+            if not complete and results:  # the cap stopped a board that still had postings to read
+                metrics["truncated"] = True
+                metrics["truncated_reason"] = (
+                    f"page budget {max_pages} reached at offset {offset}"
+                    + (f" of {source_total} stated postings" if source_total is not None else "; the board's total was not stated")
+                    + "; the next run resumes here"
+                )
         return results
 
 

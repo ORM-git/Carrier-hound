@@ -8,7 +8,7 @@ import {
   rankJobsByRecommendation,
   scoreJobRecommendation,
 } from "@/lib/jobs/recommendations";
-import { compareByRecommendedRanking, withSharedScore, computeFitDiagnostics } from "@/lib/matcher/scoring";
+import { compareByRecommendedRanking, computeRecommendedRankingScore, withSharedScore, computeFitDiagnostics } from "@/lib/matcher/scoring";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
 const recent = new Date(Date.now() - 2 * 864e5).toISOString();
@@ -160,6 +160,66 @@ describe("one scoring path across surfaces", () => {
     expect([a, b].sort((x, y) => compareByRecommendedRanking(x, y, null, null)).map((j) => j.id)).toEqual(["b", "a"]);
     const a2 = { ...a, matchScore: 90 };
     expect([b, a2].sort((x, y) => compareByRecommendedRanking(x, y, null, null)).map((j) => j.id)).toEqual(["a", "b"]);
+  });
+
+  it("sorts any mixture of scored and unscored rows into one total order", () => {
+    // Property, not an example: the comparator used to compare the server's display score against the browser-side
+    // estimate whenever a pair held one of each, which is not a comparable scale and made it non-transitive. So the
+    // test sorts the same set in three different input orders and requires the same output every time, then checks
+    // the sortedness properties directly.
+    const rows: any[] = [
+      { id: "s99", title: "Backend Engineer", matchScore: 99, salary: "", postedAt: recent },
+      { id: "s78", title: "Backend Engineer II", matchScore: 78, salary: "", postedAt: recent },
+      { id: "s62", title: "Commercial Counsel", matchScore: 62, salary: "", postedAt: recent },
+      { id: "u1", title: "Backend Engineer", salary: "$200k", postedAt: recent },
+      { id: "u2", title: "Data Analyst", salary: "", postedAt: recent },
+      { id: "u3", title: "Telephony Engineer", salary: "", postedAt: new Date(Date.now() - 9 * 864e5).toISOString() },
+      { id: "u4", title: "Reliability Engineer", salary: "", postedAt: recent },
+    ];
+    const cmp = (x: any, y: any) => compareByRecommendedRanking(x, y, null, null);
+    const inputs = [rows, [...rows].reverse(), [rows[3], rows[0], rows[6], rows[2], rows[5], rows[1], rows[4]]];
+    const outputs = inputs.map((input) => [...input].sort(cmp));
+
+    // Same set, same answer, whatever order it arrives in.
+    const idOrder = outputs.map((out) => out.map((r) => r.id));
+    expect(idOrder[1]).toEqual(idOrder[0]);
+    expect(idOrder[2]).toEqual(idOrder[0]);
+
+    const out = outputs[0];
+    const scored = out.filter((r) => typeof r.matchScore === "number");
+    // Every scored row is above every unscored one.
+    expect(out.map((r) => (typeof r.matchScore === "number" ? "scored" : "unscored")))
+      .toEqual([...scored.map(() => "scored"), ...out.filter((r) => typeof r.matchScore !== "number").map(() => "unscored")]);
+    // Scored rows descend.
+    for (let i = 1; i < scored.length; i++) expect(scored[i].matchScore).toBeLessThanOrEqual(scored[i - 1].matchScore);
+    // The order is total: every earlier row compares as not-greater against every later one.
+    for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) expect(cmp(out[i], out[j])).toBeLessThanOrEqual(0);
+  });
+
+  it("gives one answer for a row whose browser estimate straddles two server scores", () => {
+    // The case above cannot produce a cycle: its estimates do not sit between the server scores, so the old comparator
+    // still agreed with itself. This one does. A scored pair is compared on server scores and a mixed pair on browser
+    // estimates, so with an estimate between the two server scores the relation closes a loop - x beats y (server),
+    // y beats u (estimate), u beats x (estimate). Before the fix the answer depended on the input order, which is how a
+    // card ends up printed below a lower-scored one.
+    const now = Date.now();
+    const x: any = { id: "x", title: "Commercial Counsel", matchScore: 90, salary: "", location: "Delhi", remote: false, postedAt: recent };
+    const y: any = { id: "y", title: "Backend Engineer", matchScore: 80, salary: "$200k", location: "Remote", remote: true, postedAt: recent };
+    const u: any = { id: "u", title: "Data Analyst", salary: "$90k", location: "Remote", remote: true, postedAt: new Date(now - 40 * 864e5).toISOString() };
+    const local = (r: any) => computeRecommendedRankingScore(r, null, null, now);
+    // The premise, asserted so the construction cannot quietly stop being a cycle.
+    expect(local(x)).toBeLessThan(local(u));
+    expect(local(u)).toBeLessThan(local(y));
+    expect(x.matchScore).toBeGreaterThan(y.matchScore);
+
+    const cmp = (a: any, b: any) => compareByRecommendedRanking(a, b, null, null, now);
+    const orders = [[x, y, u], [y, u, x], [u, x, y], [y, x, u], [u, y, x]];
+    for (const order of orders) {
+      expect([...order].sort(cmp).map((r) => r.id)).toEqual(["x", "y", "u"]);
+    }
+    // And the sorted output is a total order, pair by pair.
+    const out = [...orders[0]].sort(cmp);
+    for (let i = 0; i < out.length; i++) for (let j = i + 1; j < out.length; j++) expect(cmp(out[i], out[j])).toBeLessThanOrEqual(0);
   });
 
   it("resume users are scored by the shared scorer with their resume as the profile", () => {
