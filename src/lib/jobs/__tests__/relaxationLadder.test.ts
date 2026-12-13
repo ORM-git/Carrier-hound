@@ -1,6 +1,6 @@
 // The relaxation ladder's vocabulary and order (owner, 13 Dec). Pure functions, no route, no database.
 import { describe, expect, it } from "vitest";
-import { LADDER_RUNGS, RELAXED_PILL, RUNG_LABEL, RUNG_RELAXATION, planRungs, relaxedReason, rungLabels } from "@/lib/jobs/relaxationLadder";
+import { LADDER_RUNGS, NON_RUNG_RELAXATION, RELAXED_PILL, RUNG_LABEL, RUNG_RELAXATION, planRungs, relaxedReason, rungLabels } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 
 describe("rung order", () => {
@@ -47,7 +47,7 @@ describe("rung order", () => {
   });
 
   it("maps the category rung to the tier contract's key", () => {
-    expect(RUNG_RELAXATION.category).toBe("role");
+    expect(NON_RUNG_RELAXATION.category).toBe("role");
     expect(RUNG_RELAXATION.other_countries).toBe("other_countries");
     for (const rung of LADDER_RUNGS) expect(RUNG_RELAXATION[rung]).toBeTruthy();
   });

@@ -54,26 +54,39 @@ export const LADDER_RUNGS = [
 
 export type LadderRung = (typeof LADDER_RUNGS)[number];
 
-/** The rung's key in the tier-continuation contract. The contract calls the category rung "role". */
+/** The rung's key in the tier-continuation contract, for the rungs that still exist. */
 export const RUNG_RELAXATION: Record<LadderRung, Relaxation> = {
   date: "date",
-  work_model: "work_model",
   job_type: "job_type",
   seniority: "seniority",
   place: "place",
-  category: "role",
   other_countries: "other_countries",
+};
+
+/**
+ * Vocabulary for relaxations that are NOT rungs any more (owner, 13 Dec: the category and the work model stopped
+ * being rungs). Kept as their own map rather than inside the rung maps, because a rung map keyed by LadderRung must
+ * contain exactly the rungs - adding a key back to it is a compile error, which is the guard. A row can still carry
+ * `role` (the tail's own reason, or a page cached before the change), and the card must still say what it means.
+ */
+export const NON_RUNG_RELAXATION: Record<string, Relaxation> = {
+  work_model: "work_model",
+  category: "role",
 };
 
 /** What the reader is told gave way. Plain nouns, because they sit on a card next to the category pill. */
 export const RUNG_LABEL: Record<LadderRung, string> = {
   date: "Date posted",
-  work_model: "Work model",
   job_type: "Job type",
   seniority: "Level",
   place: "Location",
-  category: "Category",
   other_countries: "Country",
+};
+
+/** The label for a relaxation that is not a rung any more. Same rule as NON_RUNG_RELAXATION above. */
+export const NON_RUNG_LABEL: Record<string, string> = {
+  work_model: "Work model",
+  category: "Category",
 };
 
 /** The filter that never relaxes on its own, and the word used when the reader lifts it themselves. */
@@ -106,11 +119,12 @@ export function rungLabels(relaxations: readonly string[] | null | undefined): s
   // Not a rung, but it is a reason a row can carry: the reader asked to see below their salary floor. The label is
   // the same word the ladder would have used, so the card reads the same either way.
   byRelaxation.set("salary", SALARY_FLOOR_LABEL);
-  // Also not a rung any more: the category stopped being one on 13 Dec, but a row can still carry `role` - a page
-  // cached before the change, or a tail row whose own category differs from the chip. The reader should read
-  // "Category", not the contract's internal key.
-  byRelaxation.set("role", RUNG_LABEL.category);
-  byRelaxation.set("work_model", RUNG_LABEL.work_model);
+  // Also not rungs any more: the category and the work model stopped being rungs on 13 Dec, but a row can still
+  // carry `role` (the tail's own reason, a page cached before the change) or `work_model` (a stale page). The
+  // reader should read "Category", not the contract's internal key. These labels live in NON_RUNG_LABEL so the rung
+  // maps stay exactly the rungs.
+  byRelaxation.set("role", NON_RUNG_LABEL.category);
+  byRelaxation.set("work_model", NON_RUNG_LABEL.work_model);
   return relaxations.map((r) => byRelaxation.get(r) ?? r);
 }
 
