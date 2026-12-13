@@ -256,7 +256,9 @@ export const TRUSTED_CITIES: GeoLocation[] = [
     countryCode: 'IN',
     region: 'asia_pac',
     coordinates: [73.8567, 18.5204],
-    aliases: ['pune', 'hinjewadi'],
+    // 'poona' is dead in this corpus (0 active rows against Pune's 3,098) and is here as insurance, not coverage:
+    // a reader who types the old name should reach Pune, not an empty page that looks like a working filter.
+    aliases: ['pune', 'hinjewadi', 'poona'],
   },
   {
     id: 'mumbai',
