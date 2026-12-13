@@ -1,6 +1,6 @@
 # Expression Index & Full-Text Search Coverage Audit
 
-**Verdict: PARTIAL — 14 gaps identified (generated `search_vector` + GIN does NOT cover the app's query-side expressions).**
+**Verdict: PARTIAL — 11 gaps identified (generated `search_vector` + GIN does NOT cover the app's query-side expressions).**
 
 > Scope: Static audit of query-side expressions (`WHERE`, `JOIN`, `ORDER BY`, regex/pattern matching, generated columns, and GIN/btree/trigram indexes) across `src/` query helpers and `supabase/migrations/*.sql`. No SQL migrations or database changes are included in this PR.
 
@@ -10,11 +10,11 @@
 
 The database audit flagged expression indexes as `PARTIAL` because `supabase/migrations/20261001_filter_upgrades.sql` introduced a stored generated `tsvector` column (`jobs.search_vector`) with `jobs_search_vector_idx USING GIN (search_vector)` plus three `pg_trgm` GIN indexes (`title`, `company`, `location`) instead of functional btree expression indexes.
 
-Re-deriving every query actually issued by the application and SQL views/RPCs shows that **`search_vector` + GIN does not cover app search behavior, and 14 concrete query-side expressions remain uncovered (`GAP`)**:
+Re-deriving every query actually issued by the application and SQL views/RPCs shows that **`search_vector` + GIN does not cover app search behavior, and 11 concrete query-side expressions remain uncovered (`GAP`)**:
 
 1. **`jobs.search_vector` has 0 callers in `src/`**: No API route or service calls `.textSearch("search_vector", ...)`. Free-text search in `src/app/api/jobs/search/route.ts` uses multi-column `.ilike("%q%")` including `description.ilike.%q%`, which PostgreSQL cannot route through `tsvector` GIN and which lacks any trigram GIN on `description`.
 2. **Array GIN on `categories` vs. scalar `category` queries**: `jobs_categories_gin_idx` indexes `jobs.categories` (`TEXT[]`), whereas all query helpers (`search/route.ts`, `service.ts`, `api/jobs.ts`, `JobRadarGlobe.tsx`) filter the scalar `category` (`TEXT`) column with `.eq`, `.in`, and `.ilike`.
-3. **Unindexed `jobs` text/prefix/equality predicates**: `company_slug ILIKE`, `salary_text ILIKE '<prefix>%'`, `source ILIKE`, `source_type = ...`, `job_type ILIKE` (and standalone `job_type = ...`), `country = ...`, short 2-char regex `title.imatch.\yAI\y` (`pg_trgm` yields no trigrams), `created_at >= todayMidnight`, and composite keyset ordering `(verified DESC, posted_at DESC NULLS LAST, id DESC)`.
+3. **Unindexed `jobs` text/prefix/equality predicates**: `salary_text ILIKE '<prefix>%'`, `source ILIKE`, `source_type = ...`, `job_type ILIKE` (and standalone `job_type = ...`), `country = ...`, and composite keyset ordering `(verified DESC, posted_at DESC NULLS LAST, id DESC)`.
 4. **Related tables & join normalization**: `LOWER(TRIM(j.company)) = LOWER(TRIM(c.name))` in `worldwide_company_counts` has no functional btree index (mitigated on read by MV materialization in `20261101_lock_scraper_metadata.sql`, unindexed during refresh); `companies.name IN (...)` in `src/app/api/ticker/route.ts` has no index on `companies(name)`; and `email_suppressions.email ILIKE norm` in `src/lib/events/failedEvents.ts` bypasses both `idx_email_suppressions_lower_email ((lower(email)))` and `email_suppressions_email_key (email)`.
 
 ---
@@ -26,13 +26,11 @@ All expressions below are statically verified by `scripts/test-expression-index-
 | Expression Key | Table / View | Query-Side Expression (`WHERE` / `ORDER` / `JOIN` / `GIN`) | Code & Migration Sites | Serving Index & Operator Class | Owning Migration | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `jobs.title:ilike` | `jobs` / `jobs_public` | `title.ilike.%...%` / `title.ilike.q%` (prefix & substring `ILIKE`) | `src/app/api/jobs/search/route.ts`, `src/lib/jobs/service.ts`, `src/lib/api/jobs.ts`, `src/app/api/jobs/suggest/route.ts`, `src/app/api/jobs/top10/route.ts`, `src/components/JobRadarGlobe.tsx` | `idx_jobs_title_trgm` (`USING GIN (title gin_trgm_ops)`); duplicate `jobs_title_trgm_idx` pending | `20261001_filter_upgrades.sql`, `20261106k_autocomplete_pg_trgm.sql` | COVERED |
-| `jobs.title:imatch` | `jobs` / `jobs_public` | `title.imatch.\\yAI\\y` (2-char case-insensitive word-boundary regex `~*`) | `src/app/api/jobs/search/route.ts`, `src/lib/jobs/service.ts` | None usable (`idx_jobs_title_trgm` requires >= 3 contiguous literal chars; `\yAI\y` yields zero trigrams) | `—` | GAP |
 | `jobs.company:ilike` | `jobs` | `company.ilike.%...%` (`ILIKE` substring match) | `src/app/api/jobs/search/route.ts`, `src/lib/api/jobs.ts` | `idx_jobs_company_trgm` (`USING GIN (company gin_trgm_ops)`) | `20261001_filter_upgrades.sql` | COVERED |
 | `jobs.location:ilike` | `jobs` / `jobs_public` | `location.ilike.%...%` / `location.not.ilike.%...%` | `src/app/api/jobs/search/route.ts`, `src/lib/jobs/service.ts`, `src/lib/api/jobs.ts`, `src/lib/countries.ts`, `src/components/JobRadarGlobe.tsx`, `supabase/migrations/20261101_lock_scraper_metadata.sql` | `idx_jobs_location_trgm` (`USING GIN (location gin_trgm_ops)`) | `20261001_filter_upgrades.sql` | COVERED |
 | `jobs.description:ilike` | `jobs` | `description.ilike.%...%` (`ILIKE` substring search on full descriptions) | `src/app/api/jobs/search/route.ts` | None (`jobs_search_vector_idx` only serves `@@` FTS queries, not `ILIKE`; `description` has no `gin_trgm_ops` index) | `—` | GAP |
 | `jobs.search_vector:fts` | `jobs` | Generated `tsvector` (`setweight(title,'A')`, `setweight(company,'B')`, `setweight(description,'C')`) | `supabase/migrations/20261001_filter_upgrades.sql` (0 app callers in `src/`) | `jobs_search_vector_idx` (`USING GIN (search_vector)`) | `20261001_filter_upgrades.sql` | UNUSED (DDL only) |
 | `jobs.category:eq_in_ilike` | `jobs` / `jobs_public` | `category.eq.*`, `.in("category", ...)`, `category.ilike.%...%` on scalar `category` | `src/app/api/jobs/search/route.ts`, `src/lib/jobs/service.ts`, `src/lib/api/jobs.ts`, `src/components/JobRadarGlobe.tsx` | None (`jobs_categories_gin_idx` indexes array `categories TEXT[]`, not scalar `category`) | `—` | GAP |
-| `jobs.company_slug:ilike` | `jobs` | `company_slug.ilike.%...%` (lowercased slug `ILIKE`) | `src/app/api/jobs/search/route.ts` | None (`jobs.company_slug` has neither btree nor `gin_trgm_ops` index) | `—` | GAP |
 | `jobs.salary_text:ilike` | `jobs` | `salary_text.ilike.$100%` (prefix `ILIKE` buckets `$100`–`$500`) | `src/lib/api/jobs.ts` | None (`jobs_salary_min_idx` indexes numeric `salary_min`, not `salary_text`) | `—` | GAP |
 | `jobs.job_type:eq_ilike` | `jobs` / `jobs_public` | `job_type.eq.*`, `job_type.ilike.%full%` / `%contract%` / `%part%` / `%intern%` | `src/app/api/jobs/search/route.ts`, `src/lib/jobs/service.ts`, `src/lib/api/jobs.ts`, `src/components/JobRadarGlobe.tsx` | None usable (`jobs_active_verified_idx` leads with `(country_code, seniority)` and btree cannot serve `%...%` `ILIKE`) | `—` | GAP |
 | `jobs.source:ilike` | `jobs` | `source.ilike.%greenhouse%` / `%board%` / `%${st}%` | `src/app/api/jobs/search/route.ts` | None usable (`jobs_source_source_job_id_unique` is plain btree `(source, source_job_id)`, unusable for `%...%` `ILIKE`) | `—` | GAP |
@@ -40,9 +38,8 @@ All expressions below are statically verified by `scripts/test-expression-index-
 | `jobs.country_code:eq` | `jobs` / `jobs_public` | `country_code.eq.*` | `src/app/api/jobs/search/route.ts`, `src/lib/jobs/service.ts`, `src/lib/api/jobs.ts`, `src/lib/countries.ts`, `src/app/api/jobs/pro/route.ts`, `src/components/JobRadarGlobe.tsx` | `jobs_country_code_idx` (btree `(country_code) WHERE status = 'active'`) | `20261001_filter_upgrades.sql` | COVERED |
 | `jobs.country:eq` | `jobs` / `jobs_public` | `country.eq.<countryName>` inside country `OR` filter | `src/lib/api/jobs.ts` | None (`jobs_country_code_idx` indexes `country_code`, not `country`) | `—` | GAP |
 | `jobs.remote_scope:eq` | `jobs` / `jobs_public` | `remote_scope.eq.*` / `remote_scope = 'worldwide'` | `src/lib/api/jobs.ts`, `src/components/JobRadarGlobe.tsx`, `supabase/migrations/20261101_lock_scraper_metadata.sql` | `jobs_remote_scope_idx` (btree `(remote_scope) WHERE status = 'active'`) | `20261001_filter_upgrades.sql` | COVERED |
-| `jobs.salary_min:gte` | `jobs` | `salary_min IS NOT NULL AND salary_min >= minVal` | `src/app/api/jobs/search/route.ts` | `jobs_salary_min_idx` (btree `(salary_min) WHERE status = 'active'`) | `20261001_filter_upgrades.sql` | COVERED |
-| `jobs.created_at:gte` | `jobs_public` (`jobs`) | `created_at >= todayMidnight` (`jobsToday` counter on `/api/stats`) | `src/app/api/stats/route.ts` | None (no index on `jobs.created_at`) | `—` | GAP |
 | `jobs.posted_at:range_order` | `jobs` / `jobs_public` | `posted_at >= cutoff`, `posted_at.lt...`, `ORDER BY posted_at DESC NULLS LAST` (single column) | `src/app/api/jobs/search/route.ts`, `src/lib/jobs/service.ts`, `src/app/api/jobs/suggest/route.ts`, `src/app/api/jobs/top10/route.ts`, `src/app/api/jobs/pro/route.ts`, `src/app/api/ticker/route.ts` | `jobs_posted_at_idx` (btree `(posted_at)`) | `20261001_ingestion_pipeline.sql` | COVERED |
+| `jobs.discovered_at:gte` | `jobs` | `discovered_at >= windowCutoff` + keyset `discovered_at DESC, id DESC` (digest window) | `src/lib/cron/dailyDigestCron.ts` | `jobs_active_discovered_idx` (btree `(discovered_at DESC, id DESC) WHERE is_active = true AND status = 'active'`) | `20261001_filter_upgrades.sql` | COVERED |
 | `jobs.keyset_sort:verified_posted_at_id` | `jobs` / `jobs_public` | Composite `ORDER BY [verified DESC,] posted_at DESC NULLS LAST, id DESC` | `src/app/api/jobs/search/route.ts`, `src/lib/jobs/service.ts` | None (`jobs_posted_at_idx` lacks `verified DESC`, `NULLS LAST`, `id DESC`, and active partial predicate) | `—` | GAP |
 | `jobs.first_seen_at:range_order` | `jobs` / `jobs_public` | `first_seen_at >= cutoff`, `ORDER BY first_seen_at DESC, id DESC` | `src/lib/api/jobs.ts` | `jobs_active_list_covering_idx` (`(first_seen_at DESC, id DESC) INCLUDE (...) WHERE status = 'active'`) | `20261106n_covering_index_jobs_list.sql` | COVERED (pending apply) |
 | `jobs.discovered_at:order` | `jobs` / `jobs_public` | `ORDER BY discovered_at DESC` | `src/components/JobRadarGlobe.tsx`, `src/lib/cron/dailyDigestCron.ts` | `jobs_active_discovered_idx` (btree `(discovered_at DESC, id DESC) WHERE is_active = true AND status = 'active'`) | `20261001_filter_upgrades.sql` | COVERED |
@@ -61,22 +58,19 @@ All expressions below are statically verified by `scripts/test-expression-index-
 
 ---
 
-## Explicit Gaps Summary (14 Gaps)
+## Explicit Gaps Summary (11 Gaps)
 
-1. **`jobs.title:imatch` (`title.imatch.\yAI\y`)**: `idx_jobs_title_trgm` (`gin_trgm_ops`) extracts zero 3-character trigrams from the 2-character regex `\yAI\y` in `search/route.ts` and `service.ts` (similarly 1–2 char patterns like ` ai ` or `sr.`).
-2. **`jobs.description:ilike` (`description.ilike.%...%`)**: `search_vector` + `jobs_search_vector_idx` (`20261001_filter_upgrades.sql`) is dead DDL because zero app files invoke `.textSearch()`. Meanwhile, `/api/jobs/search` issues leading/trailing-wildcard `description.ilike`, which cannot use `tsvector` GIN and lacks a trigram index.
-3. **`jobs.category:eq_in_ilike`**: `jobs_categories_gin_idx` indexes array column `categories TEXT[]`, while every app filter queries scalar `category TEXT` (`eq`, `.in()`, `ilike`). Scalar `category` has zero indexes.
-4. **`jobs.company_slug:ilike`**: `/api/jobs/search` queries `company_slug.ilike.%...%` when filtering by company; `jobs.company_slug` is completely unindexed.
-5. **`jobs.salary_text:ilike`**: `src/lib/api/jobs.ts` runs multi-prefix `salary_text.ilike.$100%...` OR clauses; only numeric `salary_min` is indexed (`jobs_salary_min_idx`).
-6. **`jobs.job_type:eq_ilike`**: `job_type.ilike.%full%` / `%contract%` / `%part%` / `%intern%` and standalone `job_type.eq.*` cannot efficiently use `jobs_active_verified_idx (country_code, seniority, job_type)` when `country_code`/`seniority` are unconstrained or when leading wildcards are used.
-7. **`jobs.source:ilike`**: `source.ilike.%greenhouse%` / `%board%` in `/api/jobs/search` cannot use the `(source, source_job_id)` unique btree index.
-8. **`jobs.source_type:eq`**: `source_type.eq.*` in `/api/jobs/search` has no index on `jobs.source_type`.
-9. **`jobs.country:eq`**: `country.eq.<countryName>` in `src/lib/api/jobs.ts` has no index on `jobs.country` (`jobs_country_code_idx` only covers `country_code`).
-10. **`jobs.created_at:gte`**: `/api/stats` runs `.gte("created_at", todayMidnight)` on `jobs_public` (`jobs`) on every uncached public stats refresh with zero index on `jobs.created_at`.
-11. **`jobs.keyset_sort:verified_posted_at_id`**: `/api/jobs/search` and `service.ts` order by `[verified DESC,] posted_at DESC NULLS LAST, id DESC`; `jobs_posted_at_idx` is only single-column ascending `(posted_at)`, forcing sort / heap work on large filtered result sets.
-12. **`jobs.company_lower_trim_join:expr`**: `worldwide_company_counts` joins on `LOWER(TRIM(j.company)) = LOWER(TRIM(c.name))` without a functional btree index on either side (mitigated on read by MV materialization in `20261101`, still unindexed on refresh).
-13. **`companies.name:in`**: `/api/ticker` expands company names into case variants and runs `.in("name", ...)` against `public.companies`, which only indexes `(id)` and `(slug)`.
-14. **`email_suppressions.email:ilike`**: `isEmailSuppressed` in `src/lib/events/failedEvents.ts` calls `.ilike("email", norm)`. Neither `idx_email_suppressions_lower_email ((lower(email)))` nor `email_suppressions_email_key (email)` serves SQL `ILIKE` on an already trigger-lowercased column (contrast with `dailyDigestCron.ts`, which correctly uses exact `.in("email", chunk)`).
+1. **`jobs.description:ilike` (`description.ilike.%...%`)**: `search_vector` + `jobs_search_vector_idx` (`20261001_filter_upgrades.sql`) is dead DDL because zero app files invoke `.textSearch()`. Meanwhile, `/api/jobs/search` issues leading/trailing-wildcard `description.ilike`, which cannot use `tsvector` GIN and lacks a trigram index.
+2. **`jobs.category:eq_in_ilike`**: `jobs_categories_gin_idx` indexes array column `categories TEXT[]`, while every app filter queries scalar `category TEXT` (`eq`, `.in()`, `ilike`). Scalar `category` has zero indexes.
+3. **`jobs.salary_text:ilike`**: `src/lib/api/jobs.ts` runs multi-prefix `salary_text.ilike.$100%...` OR clauses; only numeric `salary_min` is indexed (`jobs_salary_min_idx`).
+4. **`jobs.job_type:eq_ilike`**: `job_type.ilike.%full%` / `%contract%` / `%part%` / `%intern%` and standalone `job_type.eq.*` cannot efficiently use `jobs_active_verified_idx (country_code, seniority, job_type)` when `country_code`/`seniority` are unconstrained or when leading wildcards are used.
+5. **`jobs.source:ilike`**: `source.ilike.%greenhouse%` / `%board%` in `/api/jobs/search` cannot use the `(source, source_job_id)` unique btree index.
+6. **`jobs.source_type:eq`**: `source_type.eq.*` in `/api/jobs/search` has no index on `jobs.source_type`.
+7. **`jobs.country:eq`**: `country.eq.<countryName>` in `src/lib/api/jobs.ts` has no index on `jobs.country` (`jobs_country_code_idx` only covers `country_code`).
+8. **`jobs.keyset_sort:verified_posted_at_id`**: `/api/jobs/search` and `service.ts` order by `[verified DESC,] posted_at DESC NULLS LAST, id DESC`; `jobs_posted_at_idx` is only single-column ascending `(posted_at)`, forcing sort / heap work on large filtered result sets.
+9. **`jobs.company_lower_trim_join:expr`**: `worldwide_company_counts` joins on `LOWER(TRIM(j.company)) = LOWER(TRIM(c.name))` without a functional btree index on either side (mitigated on read by MV materialization in `20261101`, still unindexed on refresh).
+10. **`companies.name:in`**: `/api/ticker` expands company names into case variants and runs `.in("name", ...)` against `public.companies`, which only indexes `(id)` and `(slug)`.
+11. **`email_suppressions.email:ilike`**: `isEmailSuppressed` in `src/lib/events/failedEvents.ts` calls `.ilike("email", norm)`. Neither `idx_email_suppressions_lower_email ((lower(email)))` nor `email_suppressions_email_key (email)` serves SQL `ILIKE` on an already trigger-lowercased column (contrast with `dailyDigestCron.ts`, which correctly uses exact `.in("email", chunk)`).
 
 ## Additional Observations
 

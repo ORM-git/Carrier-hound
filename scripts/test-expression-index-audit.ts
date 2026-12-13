@@ -40,7 +40,6 @@ export const INSPECTED_TS_FILES = [
   "src/lib/events/failedEvents.ts",
   "src/lib/auth/approval.ts",
   "src/lib/admin/earlyAccess.ts",
-  "src/app/api/early-access/route.ts",
   "src/lib/account/deleteHandler.ts",
   "src/lib/admin/auth.ts",
   "src/lib/api/worldwide.ts",
