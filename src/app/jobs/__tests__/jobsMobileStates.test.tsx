@@ -109,7 +109,39 @@ describe("mobile jobs states (item 12)", () => {
     const before = h.calls.length;
     fireEvent.click(retry);
     await flush();
-    expect(h.calls.length).toBe(before + 1);
+    // At least one re-run: the press bumps the nonce at once, and React batches the second bump into
+    // the same render when the billing read is fast, so the exact count depends on timing and is not
+    // the contract. What matters is that a press never leaves the feed unrequested.
+    expect(h.calls.length).toBeGreaterThan(before);
+    expect(titlesShown()).toEqual(["Fixture Analyst 7"]);
+  });
+
+  it("error + Retry: a signed-in press re-reads billing, re-runs the feed and renders rows", async () => {
+    // The press exists for a signed-in user whose last billing read was inconclusive: the feed gate
+    // reads isPro, and clearing the 30s memory alone left the page on that stale answer until the next
+    // mount (QA2, 10 Dec). This runs as a signed-in user on purpose: as a guest the gate never applies,
+    // so a guest test proves nothing about the path this change is for.
+    h.user = USER;
+    h.isPro = false;
+    h.proDefinitive = true;
+    let fail = true;
+    h.transport = async () => (fail ? { jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null, isDegraded: true, error: "degraded" } : page([fixtureJob(7)], false, 1));
+    await mount();
+    expect(screen.getByTestId("search-degraded-state").textContent).toContain("Couldn't load jobs");
+    const retry = screen.getByRole("button", { name: "Retry" });
+    // The state the press exists for: the answer that gated the last read was not definitive.
+    h.proDefinitive = false;
+    const readsBefore = h.billingReads;
+    const callsBefore = h.calls.length;
+    fail = false;
+    await act(async () => {
+      fireEvent.click(retry);
+      await flush();
+    });
+    expect(h.billingInvalidations).toBe(1);
+    expect(h.billingReads).toBe(readsBefore + 1);
+    expect(h.calls.length).toBeGreaterThan(callsBefore);
+    expect(screen.queryByTestId("search-degraded-state")).toBeNull();
     expect(titlesShown()).toEqual(["Fixture Analyst 7"]);
   });
 
