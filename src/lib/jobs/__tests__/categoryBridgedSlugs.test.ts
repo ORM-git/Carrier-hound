@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { categoryFilterSpec, matchesCategorySpec } from "../categoryTitleFallback";
+import { CANONICAL_CATEGORIES } from "@/lib/taxonomy";
 
 /**
  * The two slugs the taxonomy declares and ingestion never writes (13 Dec).
@@ -77,9 +78,19 @@ describe("mobile-dev is answered from the rows that exist", () => {
 describe("every other slug keeps the flag's answer", () => {
   // The bridge is two slugs wide on purpose. Turning the terms on generally is what padded pages with rows that
   // belong to another category, which is the defect CATEGORY_TITLE_FALLBACK_ENABLED=false fixed on 12 Dec.
-  it.each(["healthcare", "finance", "engineering", "devops", "design", "writing"])("%s carries no terms", (slug) => {
-    const spec = categoryFilterSpec(slug)!;
-    expect(spec.terms).toEqual([]);
+  // Every canonical slug, not a sample: the risk this guards is the bridge quietly becoming the general fallback,
+  // and a sample of six would stay green while a seventh slug grew terms. The two bridged slugs are the only
+  // exceptions, and they are asserted to carry terms in their own describe blocks above.
+  it("every canonical slug except the two bridged ones carries no terms", () => {
+    const bridged = new Set(["cyber-security", "mobile-dev"]);
+    const offenders: string[] = [];
+    for (const c of CANONICAL_CATEGORIES) {
+      if (bridged.has(c.slug)) continue;
+      const spec = categoryFilterSpec(c.slug);
+      if (spec && spec.terms.length > 0) offenders.push(c.slug);
+    }
+    expect(offenders).toEqual([]);
+    expect(CANONICAL_CATEGORIES.length).toBeGreaterThan(20);
   });
 
   it("a healthcare row whose title says Nurse is not healthcare by the spec, only by its value", () => {
