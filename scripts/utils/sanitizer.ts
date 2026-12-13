@@ -1251,6 +1251,11 @@ export function normalizeDate(input: string | number | Date | null | undefined):
 /**
  * Classifies job role into category tags compatible with CareerMonke frontend pills.
  */
+// The role words that make an infrastructure qualifier count, and the cyber words that make "security" mean
+// information security rather than a guard post. Both are read by the devops rule inside detectCategory below.
+const INFRA_ROLE_WORD_RE = /engineer|\beng\b|developer|development|architect|devops|\bsre\b|reliability|infrastructure|cloud|administrator|\bops\b|operations|analyst|scientist|technical staff/i;
+const CYBER_SECURITY_RE = /cyber|infosec|information security|application security|appsec|network security|cloud security|siem|penetration|vulnerabilit|threat|security engineer|security architect|security analyst|security research|security operations cent|it-security|it security|security risk|security governance/i;
+
 export function detectCategory(title: string = '', tags: string[] = []): string {
   const combined = `${title} ${tags.join(' ')}`.toLowerCase();
   const titleOnly = (title || '').toLowerCase();
@@ -1293,14 +1298,37 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     /\bsre\b/i.test(combined) ||
     combined.includes('infrastructure') ||
     combined.includes('cloud') ||
-    combined.includes('platform') ||
+    // 'platform' is a qualifier, not an occupation: "Product Manager, Platform" and "Senior Product Designer,
+    // Platform" are a product manager and a designer whose team is called platform, and the bare word used to claim
+    // both for devops. It counts here only when the title also names an infrastructure role.
+    (combined.includes('platform') && INFRA_ROLE_WORD_RE.test(titleOnly)) ||
     combined.includes('site reliability') ||
     /\bnetwork engineer\b/i.test(combined) ||
-    // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
-    (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test((title || '').toLowerCase()))
+    // 'security' alone is not infrastructure: "Armed Security Floater" and "Front Desk Security" are physical-security
+    // occupations, and enumerating guard phrasings could never keep up with how employers word them. The word counts
+    // here only when the title also carries a cyber or information-security signal.
+    (CYBER_SECURITY_RE.test(titleOnly) ||
+      // Uppercase SOC is a security operations centre, but it is also how a chip title writes System-on-Chip. The
+      // silicon words below are what tells them apart: "SOC Top Level Physical Design Engineer" is hardware.
+      (/\bSOC\b/.test(title || '') && !/silicon|\bASIC\b|\bRTL\b|physical design|verification|analog/i.test(title || ''))) &&
+    // A product manager for a security product is a product role: "Product Manager, SIEM" and "Staff Product
+    // Manager, Threat Detection" are product managers whose product happens to be security.
+    !/product manager|product management|product owner/i.test(titleOnly)
   ) {
     return 'devops';
   }
+  // A platform title that names a build role and no product or design word is engineering, not 'other'. This closes
+  // the collateral of the devops rule above: "Founding Platform Eng Lead" and "Power Platforms Development Lead" are
+  // engineering roles whose only infrastructure word is "platform". The product and design words are excluded
+  // deliberately - a platform product manager stays product, and the measurement for that is in the commit.
+  if (
+    combined.includes('platform') &&
+    /engineer|\beng\b|developer|development|architect|technical|programmer|devops|infrastructure/i.test(titleOnly) &&
+    !/product manager|product management|product owner|product design|designer|\bdesign\b/i.test(titleOnly)
+  ) {
+    return 'engineering';
+  }
+
   if (
     combined.includes('design') ||
     /\b(ui|ux)\b/i.test(combined) ||
