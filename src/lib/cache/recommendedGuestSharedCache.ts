@@ -32,5 +32,22 @@ export async function withRecommendedGuestCache(
   if (cache.hit) return cache.hit;
   const res = await handler();
   if (res.headers.get("x-cm-degraded")) return res;
+  // A short page is never stored (owner, 13 Dec: the list must not stop). Serving a stored short body back to the next
+  // guest would hand them an end-of-list the route could have filled from a rung, and it would keep doing it for the
+  // entry's whole life. Only a page that filled, or one that says there is more, is worth sharing.
+  if (await isShortPageBody(res)) return res;
   return cache.store(res);
+}
+
+/** True when the body reports fewer rows than the page it asked for and claims there is nothing after it. */
+async function isShortPageBody(res: Response): Promise<boolean> {
+  try {
+    const body = await res.clone().json();
+    const jobs = Array.isArray(body?.jobs) ? body.jobs.length : null;
+    const pageSize = Number(body?.pageSize);
+    if (jobs === null || !Number.isFinite(pageSize) || pageSize <= 0) return false;
+    return jobs < pageSize && !body?.hasNextPage;
+  } catch {
+    return false;
+  }
 }
