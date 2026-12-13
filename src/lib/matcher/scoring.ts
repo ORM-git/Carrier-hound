@@ -770,7 +770,14 @@ export function scoreInputRevision(row: Record<string, unknown>, includePaidInpu
  * The one displayed score for card, detail and Match Insights: the job's shared (server) score, else the fit
  * fallback computed from the same job object, one clamp. Same job object + candidate => same number everywhere.
  */
-export function displayMatchScore(job: { matchScore?: number | null }, fallback: { score: number } | null): number | null {
+type MatchScoreEvidence = { matchScoreSuppressed?: boolean; tierProvenance?: { tier: number } };
+
+export function isMatchScoreSuppressed(job: MatchScoreEvidence): boolean {
+  return job.matchScoreSuppressed === true || (job.tierProvenance?.tier ?? 0) > 0;
+}
+
+export function displayMatchScore(job: MatchScoreEvidence & { matchScore?: number | null }, fallback: { score: number } | null): number | null {
+  if (isMatchScoreSuppressed(job)) return null;
   if (typeof job.matchScore === "number" && !Number.isNaN(job.matchScore)) return clampMatchScore(job.matchScore);
   return fallback && typeof fallback.score === "number" && !Number.isNaN(fallback.score) ? clampMatchScore(remapMatchScore(fallback.score)) : null;
 }

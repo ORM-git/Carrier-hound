@@ -113,6 +113,8 @@ export interface LiveJob {
   matchScore?: number | null;
   /** Preference-based parts of matchScore as % of each part's maximum (server, non-paid inputs for Free). Detail responses only. */
   matchBreakdown?: MatchBreakdown | null;
+  /** Server deliberately withheld a rejected score; do not synthesize a fit fallback. */
+  matchScoreSuppressed?: boolean;
   /** Server-stamped revision of this job's score inputs (scoreInputRevision); a feed score is reused only on a match. */
   scoreRevision?: string | null;
   /** Set only with NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED: the older card revision this row's score replaced. Not rendered. */
@@ -1802,7 +1804,8 @@ export async function unlockProJobDetails(
               jobs.forEach((job) => {
                 const u = unlockedMap.get(job.id);
                 if (u) {
-                  job.matchScore = typeof u.matchScore === "number" ? u.matchScore : rankedScores?.get(job.id) ?? null;
+                  job.matchScoreSuppressed = u.matchScoreSuppressed === true;
+                  job.matchScore = job.matchScoreSuppressed ? null : typeof u.matchScore === "number" ? u.matchScore : rankedScores?.get(job.id) ?? null;
                   if (u.scoreRevision) job.scoreRevision = u.scoreRevision;
                   if (u.company) job.company = stripHtmlAndExecutableMarkup(u.company);
                   if (u.companyProfile) job.companyProfile = mapCompanyProfilePayload(u.companyProfile, job.companyId);
@@ -1889,6 +1892,7 @@ export function keepSameJobLogoIdentity(detail: LiveJob, listing: LiveJob | null
   if (!listing || listing.id !== detail.id || detail.proUnlockError) return detail;
   return {
     ...detail,
+    tierProvenance: detail.tierProvenance ?? listing.tierProvenance,
     logoUrl: detail.logoUrl || listing.logoUrl || null,
     logo_url: detail.logo_url || detail.logoUrl || listing.logo_url || listing.logoUrl || null,
     companyLogoUrl: detail.companyLogoUrl || listing.companyLogoUrl || null,
@@ -2008,6 +2012,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
                 company_id: job.company_id || job.companyId || job.companyProfile?.companyId || null,
                 companyProfile: mapCompanyProfilePayload(job.companyProfile, job.company_id),
                 matchScore: typeof job.matchScore === "number" ? job.matchScore : null,
+                matchScoreSuppressed: job.matchScoreSuppressed === true,
                 matchBreakdown: job.matchBreakdown && typeof job.matchBreakdown === "object" ? job.matchBreakdown : null,
                 scoreRevision: job.scoreRevision ?? null,
               },
