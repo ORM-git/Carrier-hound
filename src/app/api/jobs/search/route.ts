@@ -42,6 +42,7 @@ import { STABLE_SEARCH_FLAG, SESSION_HEADER, cursorPostedAt, openSearchSession, 
 import { isFlagEnabled } from "@/lib/flags/flags";
 import { buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { normalizeUserCountries, applyEligibilityFilter, isJobEligible } from "@/lib/jobs/eligibility";
+import { eligibilityOrFilter } from "@/lib/jobs/eligibilityPredicate";
 import {
   detectCompanyCategory,
   detectRoleCategory,
@@ -1381,7 +1382,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // filters eligibility in memory would fetch past that bound to find rows. Decision, not a raised bound: an
     // eligibility reader keeps the bounded scan, and the tail does not run there. The ladder's rungs already hold the
     // same line (they are skipped when the eligibility filter is active).
-    if (ladderOn && sortByParam === "newest" && !isEligibilityFilterActive && sessionServed === null && !rowsCache.hit && rows.length < pageSize) {
+    if (ladderOn && sortByParam === "newest" && sessionServed === null && !rowsCache.hit && rows.length < pageSize) {
       const anchorRow: any = rows.length > 0 ? rows[rows.length - 1] : (cursor ? null : null);
       const tailNeed = pageSize - rows.length;
       const tailFilters: FilterBar = {
@@ -1399,11 +1400,27 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       const previousFilterBar = filterBar;
       filterBar = tailFilters;
       try {
-        const tailQuery: any = buildSearchQuery(
-          null,
-          anchorRow ? { posted_at: cursorTs(anchorRow.posted_at) ?? null, id: anchorRow.id } : (cursor ? { posted_at: cursor.posted_at ?? null, id: cursor.id } : null),
-          0, tailNeed + 1,
-        );
+        // Where the tail continues from: the last row served, else the request's cursor, else the boundary the
+        // strict scan stopped at. That last one matters on a page that came up empty - an eligibility read that
+        // scanned its bound and found nothing has already advanced past everything it read, so starting the tail at
+        // the top of the feed would only re-read the rows the scan rejected.
+        const scanBoundary = !anchorRow && !cursor && nextCursor ? decodeCursor(nextCursor) : null;
+        const tailAnchor = anchorRow
+          ? { posted_at: cursorTs(anchorRow.posted_at) ?? null, id: anchorRow.id }
+          : cursor
+            ? { posted_at: cursor.posted_at ?? null, id: cursor.id }
+            : scanBoundary
+              ? { posted_at: scanBoundary.posted_at ?? null, id: scanBoundary.id }
+              : null;
+        let tailQuery: any = buildSearchQuery(null, tailAnchor, 0, tailNeed + 1);
+        // Eligibility in the query as well as in memory. The strict page can filter in memory because its scan is
+        // bounded; the tail's job is to fetch past what the filters match, so without the clause a reader whose
+        // eligible rows sit far below the scan window gets a tail of rows that are all ineligible and an empty page
+        // again. The clause is the one /api/jobs/recommended's pool query already uses (route.ts:595). The in-memory
+        // check below stays as the authority it always was - eligibility.ts decides, this clause only narrows.
+        if (isEligibilityFilterActive) {
+          tailQuery = tailQuery.or(eligibilityOrFilter(normalizedUserCountries.codes, normalizedUserCountries.names));
+        }
         const tailResult: any = await tailQuery;
         if (tailResult?.error || !Array.isArray(tailResult?.data)) {
           log.warn("search tail query failed; the page ends where the rungs ended", { error: tailResult?.error?.message });

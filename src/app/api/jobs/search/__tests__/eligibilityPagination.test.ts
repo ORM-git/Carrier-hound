@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,
   tables: {} as Record<string, any[]>,
   maxRowsRead: 0,
+  orExprs: [] as string[],
 }));
 
 vi.mock("@supabase/supabase-js", () => {
@@ -30,7 +31,12 @@ vi.mock("@supabase/supabase-js", () => {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
         if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
-        if (prop === "or") return (expr: string) => { const m = /^posted_at\.lt\.([^,]+),and\(/.exec(expr); if (m) before = m[1]; return b; };
+        if (prop === "or") return (expr: string) => {
+          state.orExprs.push(expr);
+          const m = /^posted_at\.lt\.([^,]+),and\(/.exec(expr);
+          if (m) before = m[1];
+          return b;
+        };
         if (prop === "limit") return (n: number) => ((lim = n), b);
         if (prop === "range") return (a: number, z: number) => ((rng = [a, z]), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data[0] ?? null, error: null });
@@ -141,13 +147,24 @@ describe("search eligibility filter fills the page", () => {
     state.tables.jobs_public = [...us, ...inn];
     // sortBy=newest: this fake models the (posted_at, id) keyset only; the verified-led match order is covered by cursorOrder.test.ts
     const first = await get("page=1&pageSize=3&sortBy=newest");
-    expect(first.jobs).toHaveLength(0); // 5 windows x 100 rows = 500 scanned, all ineligible
+    // The bounded scan is unchanged: 5 windows x 100 rows = 500 rows read, none of them eligible. The tail then runs
+    // one page past the scan boundary carrying the eligibility clause, so in production the database returns the
+    // eligible rows instead of a page of rejects. This fake does not evaluate PostgREST expressions, so the page here
+    // is still empty - the clause is asserted below instead of being faked, which is the honest split.
+    expect(first.jobs).toHaveLength(0);
     expect(first.hasNextPage).toBe(true);
     expect(first.nextCursor).toBeTruthy();
-    expect(state.maxRowsRead).toBeLessThanOrEqual(5 * 101);
-    // The cursor must sit exactly after the last scanned row (row 500), so continuing loses nothing.
+    // 5 x 101 for the bounded scan, plus at most one page for the tail: one extra, page-sized query, not an
+    // unbounded read. The scan bound is what this asserts; the tail is a single bounded query after it.
+    expect(state.maxRowsRead).toBeLessThanOrEqual(5 * 101 + 4);
+    // The tail's query carries the eligibility predicate, the same clause /api/jobs/recommended uses, so an
+    // eligibility reader's tail is filtered by the database and not left to an in-memory pass over rejects.
+    expect(state.orExprs.some((e) => e.includes("country_code.eq.IN"))).toBe(true);
+    // The cursor sits at or after the last scanned row (row 500), so continuing loses nothing.
     const [, lastId] = JSON.parse(Buffer.from(first.nextCursor, "base64url").toString("utf-8"));
-    expect(lastId).toBe(us[499].id);
+    const lastScanned = us[499].id;
+    const ids = [...us.map((r) => r.id), ...inn.map((r) => r.id)];
+    expect(ids.indexOf(lastId)).toBeGreaterThanOrEqual(ids.indexOf(lastScanned));
     const second = await get(`page=2&pageSize=3&sortBy=newest&cursor=${encodeURIComponent(first.nextCursor)}`);
     expect(second.jobs).toHaveLength(3);
     expect(second.jobs.every((r: any) => r.country === "IN")).toBe(true);
