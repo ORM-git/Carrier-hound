@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { verifyAdminSession } from "@/lib/admin/auth";
+import { secondFactorReadiness } from "@/lib/admin/mfa";
 import { NO_STORE } from "@/lib/admin/routeGuard";
 
 export const runtime = "edge";
@@ -19,8 +20,16 @@ export async function GET(req: Request) {
   if (!auth.isAdmin) {
     return NextResponse.json({ error: "Forbidden: Admin access only." }, { status: 403 });
   }
+  // The second factor's own state travels with the verdict: when the flag is on but the recovery path is
+  // not provisioned the factor is NOT enforced (see secondFactorReadiness), and the panel has to be able to
+  // say that out loud instead of showing a lock icon that means nothing.
+  const mfa = secondFactorReadiness();
   return NextResponse.json(
-    { isAdmin: true, email: auth.user?.email ?? null },
+    {
+      isAdmin: true,
+      email: auth.user?.email ?? null,
+      mfa: { enforced: mfa.enforced, reason: mfa.reason, codesConfigured: mfa.codesConfigured, minRecoveryCodes: 3 },
+    },
     { headers: NO_STORE }
   );
 }

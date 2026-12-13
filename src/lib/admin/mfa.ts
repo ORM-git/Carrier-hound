@@ -23,6 +23,9 @@
  */
 
 import { checkSharedRateLimitStrict } from "../api/sharedRateLimit";
+import { createLogger } from "@/lib/observability/logger";
+
+const log = createLogger({ context: { module: "admin/mfa" } });
 
 export const ADMIN_REQUIRE_AAL2_ENV = "ADMIN_REQUIRE_AAL2";
 export const RECOVERY_HASHES_ENV = "ADMIN_MFA_RECOVERY_CODE_HASHES";
@@ -33,6 +36,13 @@ export const RECOVERY_HEADER = "x-admin-recovery-code";
 const RECOVERY_CLAIM_WINDOW_SECONDS = 10 * 365 * 24 * 60 * 60;
 
 export type AssuranceLevel = "aal1" | "aal2" | null;
+
+/**
+ * The factor is only enforced when there are at least this many unexpired recovery codes configured.
+ * One or two codes is one lost phone away from a lockout with no way back that does not involve editing
+ * Cloudflare Pages environment variables, so the flag refuses to enforce in that state instead - loudly.
+ */
+export const MIN_RECOVERY_CODES = 3;
 
 type Env = Record<string, string | undefined>;
 
@@ -74,6 +84,56 @@ export function recoveryCodesExpireAt(env: Env = process.env): number | null {
   if (!raw) return null;
   const parsed = Date.parse(raw);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+export type SecondFactorReadiness = {
+  /** True only when the flag is on AND the recovery path is provisioned. */
+  enforced: boolean;
+  reason: "flag_off" | "enforced" | "not_enough_codes" | "codes_expired";
+  codesConfigured: number;
+  expiresAt: string | null;
+};
+
+const announced = new Set<string>();
+
+/** Announced once per reason per process: a security flag that quietly does nothing is the defect. */
+function announceNotEnforced(r: SecondFactorReadiness): void {
+  const key = `${r.reason}:${r.codesConfigured}:${r.expiresAt}`;
+  if (announced.has(key)) return;
+  announced.add(key);
+  log.error("admin second factor is switched on but NOT ENFORCED", {
+    reason: r.reason,
+    codesConfigured: r.codesConfigured,
+    minRecoveryCodes: MIN_RECOVERY_CODES,
+    expiresAt: r.expiresAt,
+    effect: "admin requests are being admitted without a second factor",
+    fix: "set ADMIN_MFA_RECOVERY_CODE_HASHES to at least " + MIN_RECOVERY_CODES + " unused code hashes and ADMIN_MFA_RECOVERY_EXPIRES_AT to a future time, or unset ADMIN_REQUIRE_AAL2",
+  });
+}
+
+/**
+ * Whether the second factor is actually enforced right now. A flag that is on with an unusable recovery
+ * path would lock the only admin out of the panel that fixes it, so it does not enforce in that state and
+ * says so at error level and in /api/admin/me. Off is the only state that is silent, because it is a
+ * deliberate configuration rather than a misconfiguration.
+ */
+export function secondFactorReadiness(env: Env = process.env, now: number = Date.now()): SecondFactorReadiness {
+  const expiresAtRaw = (env[RECOVERY_EXPIRES_ENV] || "").trim() || null;
+  const codesConfigured = configuredRecoveryHashes(env).length;
+  const base = { codesConfigured, expiresAt: expiresAtRaw };
+  if (!requiresSecondFactor(env)) return { enforced: false, reason: "flag_off", ...base };
+  if (codesConfigured < MIN_RECOVERY_CODES) {
+    const r: SecondFactorReadiness = { enforced: false, reason: "not_enough_codes", ...base };
+    announceNotEnforced(r);
+    return r;
+  }
+  const expiresAt = recoveryCodesExpireAt(env);
+  if (expiresAt === null || now >= expiresAt) {
+    const r: SecondFactorReadiness = { enforced: false, reason: "codes_expired", ...base };
+    announceNotEnforced(r);
+    return r;
+  }
+  return { enforced: true, reason: "enforced", ...base };
 }
 
 function normalize(code: string): string {
@@ -136,7 +196,12 @@ export async function secondFactorSatisfied(
   recoveryCode: string | null | undefined,
   opts: { env?: Env; now?: number } = {}
 ): Promise<{ ok: boolean; reason?: string }> {
-  if (!requiresSecondFactor(opts.env)) return { ok: true, reason: "not_required" };
+  const readiness = secondFactorReadiness(opts.env, opts.now);
+  if (!readiness.enforced) {
+    // "flag_off" is the deliberate state. Anything else is a misconfiguration that has already been
+    // announced at error level; it admits the request rather than locking the only admin out.
+    return { ok: true, reason: readiness.reason === "flag_off" ? "not_required" : `not_enforced:${readiness.reason}` };
+  }
   if (readAssuranceLevel(accessToken) === "aal2") return { ok: true, reason: "aal2" };
   const redeemed = await redeemRecoveryCode(recoveryCode, opts);
   return redeemed.ok ? { ok: true, reason: "recovery_code" } : { ok: false, reason: redeemed.reason };
