@@ -56,6 +56,7 @@ Cross-references: `docs/retention-policy.md` (per-table retention classes),
 | `admin_flag_overrides` | Admin runtime overrides for five platform switches (flag name, on/off, reason, who/when). No personal data. Service-role only; live code ignores it on any read error and falls back to the environment value. |
 | `admin_runtime_controls` | Admin AI controls (kill switch, daily token cap, max concurrency). No personal data. Service-role only; live code can only tighten limits from it and falls back to env on any error. |
 | `cron_run_logs` | Scheduled job outcomes. 90-day retention. |
+| `category_rewrite_runs` | One row per bulk category rewrite: which script and commit ran it, the mode and window, rows considered and changed, and the category counts before and after. No personal data. Service-role only; written by the script, not by triggers. |
 | `ingest_runs` | Job-ingestion run state. |
 | `canonical_dedupe_hash_backfill_progress` | Dedupe-hash backfill cursor and counters (no user data). Service-role read only (20261121a, NOT APPLIED). |
 | `failed_events` | Webhook/event replay queue. Replayed/dead rows purged after 90 days. |
