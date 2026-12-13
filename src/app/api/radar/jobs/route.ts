@@ -41,7 +41,7 @@ const PAGE_SIZE_DEFAULT = 10;
 const PAGE_SIZE_MAX = 25;
 
 const ROW_COLUMNS =
-  "id, title, company, location, country_code, remote_scope, remote_eligibility, job_type, salary_text, verified, source_type, apply_url, posted_at, discovered_at, last_seen_at, seniority, category";
+  "id, title, company, location, country_code, remote_scope, remote_eligibility, job_type, salary_text, verified, source_type, apply_url, posted_at, discovered_at, last_seen_at, seniority, category, canonical_domain, logo_url";
 
 // Same clause the drawer has always applied for the Internships toggle: stored job_type first, then
 // the titles the ingest leaves as full_time.
@@ -180,6 +180,9 @@ export async function GET(req: Request) {
         // The same masking the jobs_public view applies to a non-paying reader. Location falls back
         // to the pin the reader clicked, which tells them nothing they did not just ask for.
         company: isPaid ? row.company || "Verified Employer" : "Verified Employer",
+        // Gated with the company name: a logo would identify the employer the mask is hiding.
+        domain: isPaid ? row.canonical_domain ?? null : null,
+        logoUrl: isPaid ? row.logo_url ?? null : null,
         location: isPaid ? row.location || "" : bucket?.name ?? "",
         countryCode: row.country_code ?? null,
         remoteScope: row.remote_scope || "unknown",
