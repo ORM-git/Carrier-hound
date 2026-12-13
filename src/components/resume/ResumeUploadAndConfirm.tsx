@@ -30,6 +30,7 @@ import {
   ParsedResumeResult,
 } from "@/lib/resume/types";
 import { extractTextFromFile, parseResumeText, getSampleCandidateProfile, validateResumeUploadFile } from "@/lib/resume/parser";
+import { track } from "@/lib/analytics/taxonomy";
 import {
   getCandidateProfile,
   saveCandidateProfileLocally,
@@ -110,6 +111,7 @@ export default function ResumeUploadAndConfirm({
     if (reviewOnly) setProfile(null);
     const validation = validateResumeUploadFile(file);
     if (!validation.valid) {
+      track("resume_parse_failed", { source: "upload", reason: "invalid_file" });
       setParseError(validation.error || "Unsupported or invalid file.");
       if (fileInputRef.current) fileInputRef.current.value = "";
       return;
@@ -118,6 +120,12 @@ export default function ResumeUploadAndConfirm({
     setIsParsing(true);
     setParseError(null);
     setIsSaved(false);
+    const parseStartedAt = Date.now();
+    track("resume_uploaded", {
+      file_type: (file.name.split(".").pop() || "").toLowerCase().slice(0, 10),
+      size_kb: Math.round(file.size / 1024),
+      source: "upload",
+    });
 
     try {
       const text = await extractTextFromFile(file);
@@ -134,8 +142,13 @@ export default function ResumeUploadAndConfirm({
       }
       if (reviewOnly) parsedFileRef.current = file;
       setProfile(profileResult);
+      track("resume_parsed", { source: "upload", duration_ms: Date.now() - parseStartedAt });
     } catch (err: any) {
       console.error("Resume parsing error:", err);
+      track("resume_parse_failed", {
+        source: "upload",
+        reason: err instanceof Error && /text/i.test(err.message) ? "no_text" : "parse_error",
+      });
       setParseError(
         err?.message || "Could not read this file. Try another file or enter your details manually."
       );
@@ -203,6 +216,7 @@ export default function ResumeUploadAndConfirm({
     setParseError(null);
     setIsSaved(false);
 
+    const pasteStartedAt = Date.now();
     try {
       const parsed: ParsedResumeResult = parseResumeText(pastedText);
       let profileResult = parsed.profile;
@@ -211,8 +225,10 @@ export default function ResumeUploadAndConfirm({
       }
       setProfile(profileResult);
       setShowPasteBox(false);
+      track("resume_parsed", { source: "paste", duration_ms: Date.now() - pasteStartedAt });
     } catch (err: any) {
       console.error("Resume parsing error:", err);
+      track("resume_parse_failed", { source: "paste", reason: "parse_error" });
       setParseError(err?.message || "Failed to parse pasted text.");
     } finally {
       setIsParsing(false);

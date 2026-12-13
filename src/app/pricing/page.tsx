@@ -16,7 +16,7 @@ import { createClient } from "@/lib/supabase/client";
 import type { User, Session, AuthChangeEvent } from "@supabase/supabase-js";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 import { handleProCheckout, openRazorpaySubscription } from "@/lib/billing/checkout";
-import { phCapture } from "@/lib/analytics/posthog";
+import { track } from "@/lib/analytics/taxonomy";
 import {getRazorpayKeyMode} from "@/lib/billing/mode";
 import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing/PaymentProcessingNotice";
 import PricingOffer from "@/components/billing/PricingOffer";
@@ -297,8 +297,37 @@ export default function PricingPage() {
     }});
   }, [pendingKey, user?.id]);
 
+  // Analytics: the page was opened, and which plan was chosen. The entry path is read from a
+  // same-origin referrer only; anything else is left out rather than guessed.
+  useEffect(() => {
+    let entryPath: string | undefined;
+    try {
+      const ref = document.referrer;
+      if (ref) {
+        const url = new URL(ref);
+        if (url.origin === window.location.origin) entryPath = url.pathname;
+      }
+    } catch {
+      // no usable referrer
+    }
+    track("pricing_viewed", { entry_path: entryPath, plans_shown: PAID_PLANS_DISPLAY_ORDER.length });
+  }, []);
+
+  const lastPlanRef = useRef<string>("monthly");
+  useEffect(() => {
+    if (lastPlanRef.current === selectedPlan) return;
+    lastPlanRef.current = selectedPlan;
+    const plan = PLANS.find((p) => p.id === selectedPlan);
+    track("plan_selected", {
+      plan_code: selectedPlan,
+      billing_mode: selectedPlan === "monthly" && isAutoRenewEnabled ? "subscription" : "one_time",
+      price_amount: plan?.price,
+      currency: "INR",
+    });
+  }, [selectedPlan, isAutoRenewEnabled]);
+
   const handleBuyPlan = async (planCode: string) => {
-    phCapture("upgrade_clicked", { plan: planCode });
+    track("upgrade_clicked", { plan: planCode, entry: "pricing" });
     if (!authReady || !recoveryReady) return;
     if (!isBillingEnabled) {
       toast.error("Payments not enabled. Billing is currently disabled.");
@@ -368,7 +397,13 @@ export default function PricingPage() {
           planCode: "monthly",
           consent: consentRecord,
           // Fires once the server has created the subscription, so failed order creation is not counted as a started payment.
-          onOrderCreated: () => phCapture("payment_started", { plan: "monthly", mode: "subscription" }),
+          onOrderCreated: () =>
+            track("payment_started", {
+              plan: "monthly",
+              mode: "subscription",
+              amount: PLAN_PRICING.monthly.price_inr,
+              currency: "INR",
+            }),
           redirectTarget: "/pricing",
           onError: (errMsg) => {
             resetLock();
@@ -395,7 +430,13 @@ export default function PricingPage() {
       await handleProCheckout({
         planCode,
         // Fires once the server has created the order, so failed order creation is not counted as a started payment.
-        onOrderCreated: () => phCapture("payment_started", { plan: planCode, mode: "one_time" }),
+        onOrderCreated: () =>
+          track("payment_started", {
+            plan: planCode,
+            mode: "one_time",
+            amount: PLANS.find((p) => p.id === planCode)?.price,
+            currency: "INR",
+          }),
         offerId: offer && !promoCode ? offer.offerId || undefined : undefined,
         promoCode: promoCode || undefined,
         onOfferRejected: (code) => {
