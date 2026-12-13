@@ -61,11 +61,17 @@ describe("search recorder with the rule on", () => {
     ]);
   });
 
-  it("an unknown code keeps the null half too", () => {
+  it("a code outside the safe set keeps today's clause, not the equality form", () => {
     process.env[COUNTRY_EQUALITY_FLAG] = "true";
-    expect(countryCalls("ZZ")).toEqual([
-      { method: "or", args: [`country_code.in.(ZZ,${REMOTE_ANYWHERE})`] },
-    ]);
+    // The rule reaches only the countries measured safe for it. ZZ has no display name, so today's clause for it
+    // is plain equality with no null half - and with the rule on it must still be exactly that.
+    expect(countryCalls("ZZ")).toEqual([{ method: "eq", args: ["country_code", "ZZ"] }]);
+  });
+
+  it("a measured-unsafe country keeps the historical OR clause with the rule on", () => {
+    process.env[COUNTRY_EQUALITY_FLAG] = "true";
+    // AU measured an 11.40 percent miss rate under equality, so the rule must not reach it.
+    expect(countryCalls("AU")).toEqual([{ method: "or", args: [getCountryFilterClause("AU")] }]);
   });
 
   it("no location ILIKE is applied to the country filter when the rule is on", () => {
