@@ -281,9 +281,20 @@ export function deriveCompanyDomain(
   ashbyPublicWebsite?: string | null,
   boardHtmlOrExtractedDomain?: string | null
 ): string | null {
+  // A domain this resolver hands out becomes companies.domain and then a logo request. A board host is never an
+  // employer's own site: writing comeet.com for a Comeet-posted job asks the logo service for the platform's mark
+  // and puts a real image of the wrong company on the card (13 Dec 2026: 50 of 75 cards on page 1). So every
+  // candidate goes through one check, the same list the render path uses, and a board host yields nothing here
+  // rather than a weaker guess.
+  const ownDomain = (raw: string | null | undefined): string | null => {
+    const d = cleanDomain(raw ?? "");
+    if (!d) return null;
+    return isAtsHost(d) ? null : d;
+  };
+
   // 1. From company record: domain
   if (company.domain) {
-    const d = cleanDomain(company.domain);
+    const d = ownDomain(company.domain);
     if (d) return d;
   }
 
@@ -291,7 +302,7 @@ export function deriveCompanyDomain(
   if (company.careers_url) {
     try {
       const h = new URL(company.careers_url).hostname;
-      const d = cleanDomain(h);
+      const d = ownDomain(h);
       if (d) return d;
     } catch {}
   }
@@ -302,7 +313,7 @@ export function deriveCompanyDomain(
       if (!u) continue;
       try {
         const h = new URL(u).hostname;
-        const d = cleanDomain(h);
+        const d = ownDomain(h);
         if (d) return d;
       } catch {}
     }
@@ -312,7 +323,7 @@ export function deriveCompanyDomain(
   if (ashbyPublicWebsite) {
     try {
       const h = new URL(ashbyPublicWebsite).hostname;
-      const d = cleanDomain(h);
+      const d = ownDomain(h);
       if (d) return d;
     } catch {}
   }
@@ -325,12 +336,12 @@ export function deriveCompanyDomain(
         boardHtmlOrExtractedDomain.match(/"@type":\s*"Organization"[^}]*"url":\s*"([^"]+)"/i) ||
         boardHtmlOrExtractedDomain.match(/"url":\s*"([^"]+)"[^}]*"@type":\s*"Organization"/i);
       if (jsonLdMatch && jsonLdMatch[1]) {
-        const d = cleanDomain(jsonLdMatch[1]);
+        const d = ownDomain(jsonLdMatch[1]);
         if (d) return d;
       }
 
     } else {
-      const d = cleanDomain(boardHtmlOrExtractedDomain);
+      const d = ownDomain(boardHtmlOrExtractedDomain);
       if (d) return d;
     }
   }

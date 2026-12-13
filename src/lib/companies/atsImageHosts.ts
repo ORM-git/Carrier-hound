@@ -95,6 +95,42 @@ export const ATS_HOST_KEYWORDS = [
   // Lever's client-logo S3 bucket (observed host in the 2026-11-26 dry run). Exact bucket host only:
   // matching the bare "lever-client-logos." prefix would also block unrelated lookalike hosts.
   "lever-client-logos.s3.us-west-2.amazonaws.com",
+  // Employer ATS platforms whose own host appeared as an employer "domain" on the live feed (13 Dec 2026).
+  // Fifty of seventy-five cards on page 1 of /jobs rendered the Comeet platform favicon as the employer's
+  // logo, because the job's apply URL was on comeet.com and the render-time fallback derived a domain from it.
+  // The pilot that found these had rejected board hosts in its own rule; the product had no such list, which is
+  // how the two disagreed and the product won. Every host below is a platform one employer posts through, never
+  // an employer's own site, so a card for it gets a letter tile.
+  "comeet.com",
+  "oraclecloud.com", // Oracle Recruiting Cloud: <tenant>.fa.<region>.oraclecloud.com
+  "careerplug.com",
+  "keka.com",
+  "greythr.com",
+  "freshteam.com",
+  "zohorecruit.com",
+  "zohorecruit.eu",
+  "zohorecruit.in",
+  "zohopublic.com",
+  "kula.ai",
+  "gem.com",
+  "eightfold.ai",
+  "manatal.com",
+  "softgarden.io",
+  "recruiterbox.com",
+  "darwinbox.in",
+  "turbohire.co",
+  "zwayam.com",
+  "peoplehum.com",
+  "jobscore.com",
+  "catsone.com",
+  "hireology.com",
+  "brassring.com",
+  "avature.net",
+  "phenompeople.com",
+  // Kept as-is because it is on the list today, but it is almost certainly a typo for careerplug.com: there is no
+  // careerpuck.com, and careerplug.com was missing until the line above. Both stay so a removal cannot re-open the
+  // hole this one left.
+  "careerpuck.com",
 ];
 
 
