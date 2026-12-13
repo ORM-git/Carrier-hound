@@ -647,6 +647,13 @@ const FEED_READ_WINDOW = 200;
  * there, and one scraper session is capped at 20,000 rows rather than a whole category (engineering in India
  * alone is 86,215 active rows today). Cost per request does not grow with depth - the tail is a keyset read of
  * at most one page - so this constant buys abuse protection, not latency.
+ *
+ * It does NOT land on its own, and the reason is the opposite of what the number suggests. The tail is the corpus
+ * newest-first, not the reader's matches, so a large bound over a tail that does not apply the same admission rules as
+ * the pool would keep a list full by serving rows the reader's filters exclude. That is padding, which is the failure
+ * this whole line of work exists to remove. Before this bound is raised anywhere, the tail read must go through the
+ * same admission the pool does - skill exclusion and the eligibility filter, one helper, so a refill cannot re-serve a
+ * row the pool dropped. If the tail read cannot reach that helper, the helper moves; the constant does not.
  */
 export const TAIL_SESSION_CARD_BOUND = 20000;
 
