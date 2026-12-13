@@ -681,7 +681,7 @@ export async function getOrCreateCompany(
   slug: string,
   atsType: string,
   _sampleApplyUrl?: string, // kept for callers; logo resolution moved to the repair worker
-  opts?: { boardTarget?: string; slugIndex?: Map<string, string> }
+  opts?: { boardTarget?: string; slugIndex?: Map<string, string>; create?: boolean }
 ): Promise<string | null> {
   if (!hasCompaniesTable || !slug) return null;
 
@@ -730,6 +730,11 @@ export async function getOrCreateCompany(
         return existing.id;
       }
     }
+
+    // `create: false` is the non-ATS path: look the company up, never invent one. A scraped string from a feed
+    // becoming a company row is how the corpus fills with rows that make the company filter lie, so a miss here
+    // stays a miss and the job is written with a null company_id rather than a guessed one.
+    if (opts?.create === false) return null;
 
     const { data: inserted } = await supabase
       .from('companies')
@@ -2204,7 +2209,10 @@ async function main() {
           // Resolve company_id if companies table exists
           let companyId: string | null = null;
           const isAts = isAtsSource(source.type);
-          if (isAts && hasCompaniesTable) {
+          // Every source gets a lookup; only an employer ATS board may create a company. Before this, a non-ATS
+          // source never resolved at all, which is why htmllist, wpjobs, greenhouse-board, remoteok and jsonld had
+          // company_id null on 100 percent of their rows - 6,931 jobs that no logo, filter or company page can reach.
+          if (hasCompaniesTable) {
             const companyName = stripBoardTypeSuffix(source.name);
             // source_url is declared `string | null`, so the fallback can be null and `||` propagates it;
             // the primary apply_url is non-nullable. getOrCreateCompany takes `string | undefined`, and a null
@@ -2220,6 +2228,7 @@ async function main() {
               // even when the insert slug has to come from the name.
               boardTarget: source.target,
               slugIndex: companyState.slugIndex,
+              create: isAts,
             });
           }
 

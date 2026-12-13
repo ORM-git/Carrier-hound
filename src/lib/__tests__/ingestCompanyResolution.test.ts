@@ -199,3 +199,37 @@ describe("cleanup reads the shared employer-ATS list", () => {
     expect(isAtsJob({ source_type: "ats" })).toBe(true);
   });
 });
+
+describe("a non-ATS source looks up a company and never invents one", () => {
+  it("resolves an existing row with create:false", async () => {
+    const ingest = await import("../../../scripts/ingest");
+    const { getOrCreateCompany } = ingest;
+    const db = fakeDb({ companies: [{ id: "co-1", slug: "acme" }] });
+    await ingest.detectSchemaCapabilities(db.client);
+    const id = await getOrCreateCompany(db.client, "Acme", "acme", "feed", undefined, { create: false });
+    expect(id).toBe("co-1");
+    expect(db.inserted).toEqual([]);
+  });
+
+  it("returns null rather than inserting when there is no row", async () => {
+    const ingest = await import("../../../scripts/ingest");
+    const { getOrCreateCompany } = ingest;
+    const db = fakeDb({ companies: [] });
+    await ingest.detectSchemaCapabilities(db.client);
+    const id = await getOrCreateCompany(db.client, "Remoteok Feed Co", "remoteok-feed-co", "feed", undefined, { create: false });
+    expect(id).toBeNull();
+    // The insert is the thing being refused: a scraped name must not become a company row.
+    expect(db.inserted).toEqual([]);
+  });
+
+  it("still inserts when create is left at its default, so ATS boards keep working", async () => {
+    const ingest = await import("../../../scripts/ingest");
+    const { getOrCreateCompany } = ingest;
+    const db = fakeDb({ companies: [] });
+    await ingest.detectSchemaCapabilities(db.client);
+    // A slug the earlier cases did not touch: the resolution cache is module state and outlives a test.
+    const id = await getOrCreateCompany(db.client, "Acme New", "acme-new", "greenhouse", undefined, {});
+    expect(id).toBe("new-1");
+    expect(db.inserted).toHaveLength(1);
+  });
+});
