@@ -56,8 +56,12 @@ export default function JobAiToolsPanel({
   const diagnostics = canSeeScore ? diagnosticsProp : null;
   const job = canSeeScore ? jobProp : { ...jobProp, matchScore: null };
   const matchScore = displayMatchScore(job, diagnostics);
+  // Owner, 13 Dec: the same rule as the card and the detail - a computed 0 prints no percentage and no verdict. A zero
+  // is treated as no score here, so neither the number nor its label can appear for it. The value stays `matchScore`
+  // above because this surface is pinned to the shared display score by name in matchScoreContract.test.ts.
+  const printedScore = matchScore !== null && matchScore > 0 ? matchScore : null;
   // Same threshold table as the card and the detail (owner report 9 Dec).
-  const matchTierValue = matchTier(matchScore);
+  const matchTierValue = printedScore !== null ? matchTier(printedScore) : null;
   const matchLabel = matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : null;
 
   const topMatchedSkills = diagnostics?.matchedSkills ? diagnostics.matchedSkills.slice(0, 5) : [];
@@ -79,13 +83,13 @@ export default function JobAiToolsPanel({
               <h2 className="text-sm font-bold text-[#0F172A] tracking-tight truncate">
                 Match Insights
               </h2>
-              {matchScore !== null && (
+              {printedScore !== null && (
                 <span
                   data-testid="ai-tools-match-badge"
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-[#1D4ED8] border border-blue-200/70 shrink-0"
                 >
                   <Target className="w-3 h-3 text-[#2563EB]" />
-                  {matchScore}% Match
+                  {printedScore}% Match
                 </span>
               )}
             </div>
@@ -183,7 +187,7 @@ export default function JobAiToolsPanel({
         </div>
 
         {/* ROW 2: MATCH BREAKDOWN (Shown ONLY when candidate has confirmed resume & diagnostics are computed) */}
-        {hasConfirmedResume && diagnostics && matchScore !== null && (
+        {hasConfirmedResume && diagnostics && printedScore !== null && (
           <div
             data-testid="ai-tools-match-breakdown"
             className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3.5 space-y-3"
@@ -199,7 +203,7 @@ export default function JobAiToolsPanel({
                 )}
               </div>
               <div className="text-xs font-bold text-[#1D4ED8] bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200/60">
-                {matchScore}% match score
+                {printedScore}% match score
               </div>
             </div>
 

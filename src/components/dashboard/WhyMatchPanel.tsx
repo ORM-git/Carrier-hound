@@ -98,9 +98,12 @@ export function computeSubScores(diagnostics: FitDiagnosticsResult | null) {
  * (>70 Strong, >=50 Good), so a 75 read "Strong match" here and "GOOD MATCH" on the card. It now uses
  * the one shared table (src/lib/jobs/matchLabel.ts): 80 and above strong, 60 and above good.
  */
-export function getMatchThresholdLabel(score: number): "Strong match" | "Good match" | "Fair match" {
+export function getMatchThresholdLabel(score: number): "Strong match" | "Good match" | "Fair match" | null {
+  // Owner, 13 Dec: a score that is not a computed positive has no verdict, and the old "Fair match" fallback invented
+  // one for it - including for a 0. Callers render nothing when this is null.
+  if (!(score > 0)) return null;
   const tier = matchTier(score);
-  return tier ? MATCH_TIER_SENTENCE_LABEL[tier] : "Fair match";
+  return tier ? MATCH_TIER_SENTENCE_LABEL[tier] : null;
 }
 
 // Owner decision for #1144 (4 Dec): the panel shows the server matchScore, as the card and detail do. Build-time flag, OFF.
@@ -188,6 +191,10 @@ export function SmallComponentRing({
   const circumference = 2 * Math.PI * radius;
   const offset = circumference - (score / 100) * circumference;
 
+  // Owner, 13 Dec: a computed 0 prints no percentage and no verdict here either. The ring is the whole component, so
+  // it draws nothing at all rather than a 0% with a label under it.
+  if (!(score > 0)) return null;
+
   return (
     <div
       className="flex items-center gap-2 shrink-0"
@@ -256,6 +263,9 @@ export function OverallMatchRing({
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference - (score / 100) * circumference;
+
+  // Owner, 13 Dec: same rule as every other score surface - a computed 0 prints no percentage and no verdict.
+  if (!(score > 0)) return null;
 
   return (
     <div

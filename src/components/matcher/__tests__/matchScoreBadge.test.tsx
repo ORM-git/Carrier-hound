@@ -43,3 +43,20 @@ describe("MatchScoreBadge display contract", () => {
     expect(screen.getByText(`${expected}%`)).toBeTruthy();
   });
 });
+
+// Owner, 13 Dec: a computed 0 prints no chip at all. A tracker or radar row with no badge reads as "no score yet"; a
+// badge reading "0% Match" (or just "Match") reads as broken.
+describe("a computed zero gets no chip", () => {
+  it("prints nothing for a resolved score of 0", () => {
+    const { container } = render(<MatchScoreBadge job={{ ...job, matchScore: 0 }} candidateProfile={candidate} resolvedScore={0} />);
+    expect(container.textContent || "").not.toMatch(/\d+%/);
+    expect(container.textContent || "").not.toContain("Match");
+    expect(container.querySelector("a, span, button")).toBeNull();
+  });
+
+  it("still prints a computed positive score and its Match label", () => {
+    render(<MatchScoreBadge job={{ ...job, matchScore: 74 }} candidateProfile={candidate} resolvedScore={74} />);
+    expect(screen.getByText("74%")).toBeTruthy();
+    expect(screen.getByText("Match")).toBeTruthy();
+  });
+});
