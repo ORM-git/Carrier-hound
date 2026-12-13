@@ -144079,5 +144079,40 @@
     "type": "htmllist",
     "target": "helloparent.com/careers",
     "enabled": true
+  },
+  {
+    "id": "htmllist-yangpoo-com",
+    "name": "Yangpoo Executive Education",
+    "type": "htmllist",
+    "target": "yangpoo.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-twidpay-com",
+    "name": "TWID",
+    "type": "htmllist",
+    "target": "twidpay.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-neogeoinfo-com",
+    "name": "NeoGeo",
+    "type": "htmllist",
+    "target": "neogeoinfo.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-easyrewardz-com",
+    "name": "Easyrewardz",
+    "type": "htmllist",
+    "target": "easyrewardz.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-serigenmed-com",
+    "name": "Serigen Mediproducts",
+    "type": "htmllist",
+    "target": "serigenmed.com/careers",
+    "enabled": true
   }
 ]
