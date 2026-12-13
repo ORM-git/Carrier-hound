@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { classifyLogoUrl, eligibleLogoUrl, firstEligibleLogo, logoObjectKey } from "../logoEligibility";
 import { decodesAsRaster, MAX_LOGO_ATTEMPTS, nextAttempt, repairCompanyLogo, type ClaimedCompany, type LogoRepairDeps } from "../logoRepair";
+import { isReplaceableHomepageIcon } from "../logoResolver";
 import { makePng } from "./pngFixture";
 
 const SB = "https://proj.supabase.co";
@@ -35,6 +36,51 @@ function deps(over: Partial<LogoRepairDeps> = {}) {
   };
   return d;
 }
+
+describe("a stored homepage icon is a placeholder, not an answer", () => {
+  it("is replaceable only when it came from the site icon and something is actually stored", () => {
+    expect(isReplaceableHomepageIcon({ logo_url: HOSTED, logo_source: "homepage-icon" })).toBe(true);
+    expect(isReplaceableHomepageIcon({ logo_url: HOSTED, logo_source: " Homepage-Icon " })).toBe(true);
+    expect(isReplaceableHomepageIcon({ logo_url: HOSTED, logo_source: "ats-board" })).toBe(false);
+    expect(isReplaceableHomepageIcon({ logo_url: HOSTED, logo_source: "free-service" })).toBe(false);
+    expect(isReplaceableHomepageIcon({ logo_url: HOSTED, logo_source: null })).toBe(false);
+    expect(isReplaceableHomepageIcon({ logo_url: null, logo_source: "homepage-icon" })).toBe(false);
+  });
+
+  it("keeps an already-hosted homepage icon unless the caller asks for a revisit", async () => {
+    const d = deps();
+    const out = await repairCompanyLogo(company({ logo_url: HOSTED, logo_source: "homepage-icon" }), d);
+    expect(out.status).toBe("already-eligible");
+    expect(d.resolve).not.toHaveBeenCalled();
+  });
+
+  it("revisits it on request, and replaces it with the wordmark the board carries", async () => {
+    const d = deps();
+    // The stored row already holds the homepage icon; the commit is a compare-and-swap against that value.
+    d.rows.set(ID, { logo_url: HOSTED, token: "tok-1" });
+    const out = await repairCompanyLogo(
+      company({ logo_url: HOSTED, logo_source: "homepage-icon" }),
+      { ...d, revisitHomepageIcons: true }
+    );
+    expect(out.status).toBe("repaired");
+    expect(out.source).toBe("ats-board");
+    expect(out.previousLogoUrl).toBe(HOSTED);
+    expect((d.resolve as any).mock.calls[0][2]).toMatchObject({ wordmarkOnly: true });
+  });
+
+  it("keeps the icon when a revisit finds nothing better, rather than clearing it", async () => {
+    const d = deps({ resolve: vi.fn(async () => null) });
+    d.rows.set(ID, { logo_url: HOSTED, token: "tok-1" });
+    const out = await repairCompanyLogo(
+      company({ logo_url: HOSTED, logo_source: "homepage-icon" }),
+      { ...d, revisitHomepageIcons: true }
+    );
+    expect(out.status).toBe("already-eligible");
+    expect(out.reason).toBe("no-better-candidate");
+    expect(out.logoUrl).toBe(HOSTED);
+    expect(d.recordFailure).not.toHaveBeenCalled();
+  });
+});
 
 describe("logo eligibility contract", () => {
   it("accepts only this project's company-logos objects with id-scoped raster keys", () => {
