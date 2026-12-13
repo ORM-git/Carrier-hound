@@ -17,6 +17,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
+import { analyzeWork, refreshPlannerStats, shouldAnalyzeAfterIngest } from './lib/analyze-gate';
 import { buildDescriptionSectionModel, persistedSectionsForStorage, contractVersion as DESCRIPTION_SECTIONS_VERSION } from '../src/lib/jobs/descriptionSectionPersistence';
 import type { FetchContext, KnownJob } from './adapters/types';
 
@@ -3009,25 +3010,29 @@ async function main() {
   // migration 20261106q). Fail-open: until the migration is applied the
   // function is missing - warn and skip without failing the run.
   // Full ANALYZE of jobs costs ~6s per call and runs once per shard (700 calls observed). Autovacuum
-  // already covers small loads, so only refresh stats when this run inserted a meaningful batch.
+  // already covers small loads, so only refresh stats when this run wrote a meaningful batch of rows.
+  // Updates count: they move n_mod_since_analyze exactly as inserts do, and gating on inserts alone
+  // skipped the refresh for a shard that wrote 100 inserts and 4,446 updates (run 48637859403).
+  // The variable keeps its old name so an existing workflow env keeps working; the value is rows.
   // INGEST_ANALYZE_MIN_INSERTS=0 restores the old always-analyze behavior.
-  const analyzeMinInserts = Number.parseInt(process.env.INGEST_ANALYZE_MIN_INSERTS ?? '', 10);
-  const analyzeThreshold = Number.isFinite(analyzeMinInserts) && analyzeMinInserts >= 0 ? analyzeMinInserts : 1000;
-  const shouldAnalyze = summary.totalInserted >= analyzeThreshold;
+  const analyzeMinRows = Number.parseInt(process.env.INGEST_ANALYZE_MIN_INSERTS ?? '', 10);
+  const analyzeThreshold = Number.isFinite(analyzeMinRows) && analyzeMinRows >= 0 ? analyzeMinRows : 1000;
+  const analyzeRows = analyzeWork(summary.totalInserted, summary.totalUpdated);
+  const shouldAnalyze = shouldAnalyzeAfterIngest(summary.totalInserted, summary.totalUpdated, analyzeThreshold);
   if (supabase && !isDryRun && !shouldAnalyze) {
-    console.log(`- Skipping post-ingest ANALYZE: ${summary.totalInserted} inserts < ${analyzeThreshold} (autovacuum covers it).`);
+    console.log(`- Skipping post-ingest ANALYZE: ${analyzeRows} rows written < ${analyzeThreshold} (autovacuum covers it).`);
   }
   if (supabase && !isDryRun && shouldAnalyze) {
     try {
-      const { error: analyzeError } = await supabase.rpc('analyze_after_ingest');
-      if (analyzeError) {
-        if (/could not find|does not exist|function|PGRST202/i.test(analyzeError.message)) {
-          console.log('- Skipping post-ingest ANALYZE: analyze_after_ingest is not applied yet (migration 20261106q_analyze_after_ingest.sql).');
-        } else {
-          console.warn(`- Post-ingest ANALYZE RPC error (non-fatal): ${analyzeError.message}`);
-        }
-      } else {
-        console.log('Post-ingest ANALYZE: jobs, job_descriptions, companies refreshed.');
+      const analyzeOutcome = await refreshPlannerStats(
+        (fn) => supabase.rpc(fn),
+        (line) => console.log(line),
+        (line) => console.warn(line),
+      );
+      if (analyzeOutcome.path === 'split') {
+        console.log(`Post-ingest ANALYZE: ${analyzeOutcome.refreshed.join(', ')} refreshed.`);
+      } else if (analyzeOutcome.path === 'mixed' || analyzeOutcome.path === 'legacy') {
+        console.log(`Post-ingest ANALYZE: ${analyzeOutcome.refreshed.join(', ')} refreshed through analyze_after_ingest (the split is not applied here yet).`);
       }
     } catch (analyzeEx) {
       // ALLOWLISTED: ANALYZE only refreshes planner statistics after the writes are done. Its failure
