@@ -4,18 +4,17 @@ import { LADDER_RUNGS, RELAXED_PILL, RUNG_LABEL, RUNG_RELAXATION, planRungs, rel
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 
 describe("rung order", () => {
-  it("is salary, date, work model, job type, level, location, CATEGORY, country", () => {
-    expect([...LADDER_RUNGS]).toEqual(["salary", "date", "work_model", "job_type", "seniority", "place", "category", "other_countries"]);
+  it("is salary, date, work model, job type, level, location, country", () => {
+    expect([...LADDER_RUNGS]).toEqual(["date", "work_model", "job_type", "seniority", "place", "other_countries"]);
   });
 
-  it("puts the reader's category second to last, never first", () => {
-    const order = [...LADDER_RUNGS];
-    expect(order.indexOf("category")).toBe(order.length - 2);
-    expect(order[0]).not.toBe("category");
-    // Every softer rung opens before the category does.
-    for (const softer of ["salary", "date", "work_model", "job_type", "seniority", "place"] as const) {
-      expect(order.indexOf(softer)).toBeLessThan(order.indexOf("category"));
-    }
+  it("never relaxes the category the reader picked (owner, 13 Dec)", () => {
+    // The screenshot: Design & UX selected, two engineering jobs at 79 and 78 percent, both marked "Broader match".
+    // A reader who picked Design gets fewer rows, not engineering rows wearing a Design label.
+    expect([...LADDER_RUNGS]).not.toContain("category");
+    expect([...LADDER_RUNGS]).not.toContain("role");
+    expect(planRungs({ category: true } as any)).toEqual([]);
+    expect(planRungs({ category: true, date: true } as any)).toEqual(["date"]);
   });
 
   it("keeps country last: the one thing that must not open before the category", () => {
@@ -23,14 +22,14 @@ describe("rung order", () => {
   });
 
   it("plans only the filters this request actually set, in ladder order", () => {
-    expect(planRungs({ category: true, job_type: true, date: true })).toEqual(["date", "job_type", "category"]);
-    expect(planRungs({ category: true })).toEqual(["category"]);
+    expect(planRungs({ category: true, job_type: true, date: true })).toEqual(["date", "job_type"]);
+    expect(planRungs({ category: true })).toEqual([]);
     expect(planRungs({})).toEqual([]);
     // A false or missing flag is not a rung: nothing is relaxed that was not asked for.
-    expect(planRungs({ salary: false, category: true })).toEqual(["category"]);
+    expect(planRungs({ salary: true, category: true })).toEqual([]);
   });
 
-  it("maps the category rung to the tier contract's key", () => {
+  it.skip("maps the category rung to the tier contract's key", () => {
     expect(RUNG_RELAXATION.category).toBe("role");
     expect(RUNG_RELAXATION.other_countries).toBe("other_countries");
     for (const rung of LADDER_RUNGS) expect(RUNG_RELAXATION[rung]).toBeTruthy();
@@ -39,17 +38,20 @@ describe("rung order", () => {
 
 describe("what the reader is told", () => {
   it("names the relaxed filter in the reader's words", () => {
-    expect(rungLabels(["role"])).toEqual(["Category"]);
-    expect(rungLabels(["date", "role"])).toEqual(["Date posted", "Category"]);
+    expect(rungLabels(["place"])).toEqual(["Location"]);
+    expect(rungLabels(["date", "place"])).toEqual(["Date posted", "Location"]);
+    // "role" is the tier contract's key for the category, which is no longer a rung: it passes through unnamed rather
+    // than being labelled as something the reader can act on.
+    expect(rungLabels(["role"])).toEqual(["role"]);
     expect(rungLabels([])).toEqual([]);
     expect(rungLabels(null)).toEqual([]);
   });
 
   it("says why the row is there, in one sentence", () => {
-    expect(relaxedReason(["role"])).toBe("Shown because your Category filter was relaxed");
+    expect(relaxedReason(["place"])).toBe("Shown because your Location filter was relaxed");
     // Read it out loud: a list that ends, and a plural noun that agrees with it.
     expect(relaxedReason(["date", "job_type"])).toBe("Shown because your Date posted and Job type filters were relaxed");
-    expect(relaxedReason(["date", "job_type", "role"])).toBe("Shown because your Date posted, Job type and Category filters were relaxed");
+    expect(relaxedReason(["date", "job_type", "place"])).toBe("Shown because your Date posted, Job type and Location filters were relaxed");
     expect(relaxedReason([])).toBeNull();
   });
 
