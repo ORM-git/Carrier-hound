@@ -88,6 +88,7 @@ async function main() {
   // The keyset cursor must follow the last row PROCESSED, not the last row read: when --limit stops us mid-batch the
   // rest of that batch has not been looked at, and advancing past it would skip those rows on the next run.
   let lastProcessedId: string | null = null;
+  let inlineLastId: string | null = null;
 
   for (;;) {
     let q = supabase
@@ -170,6 +171,67 @@ async function main() {
     lastId = lastProcessedId;
     console.log(`  scanned ${scanned}: filled ${filled}, no text ${emptyText}, no match ${noMatch}`);
     if (scanned >= LIMIT) break;
+  }
+
+  // Second pass for rows whose only text is inline jobs.description: they have no job_descriptions row, so the
+  // inner join above cannot see them. 8,794 of the 353,133 reachable rows are in this population, and the ceiling
+  // counted them - without this pass the sweep and the ceiling would not reconcile. Same 150-character threshold.
+  let inlineScanned = 0;
+  let inlineFilled = 0;
+  if (REQUIRE_TEXT) {
+    for (;;) {
+      let q = supabase
+        .from("jobs")
+        .select("id, title, description, skills, company")
+        .eq("is_active", true)
+        .or("skills.is.null,skills.eq.{}")
+        .not("description", "is", null)
+        .order("id", { ascending: true })
+        .limit(BATCH);
+      if (inlineLastId) q = q.gt("id", inlineLastId);
+      else if (FROM_ID) q = q.gt("id", FROM_ID);
+      if (TO_ID) q = q.lte("id", TO_ID);
+      const { data: rows2, error: err2 } = await q;
+      if (err2) {
+        console.error("Inline read failed:", err2.message);
+        process.exit(1);
+      }
+      if (!rows2 || rows2.length === 0) break;
+      const ids2 = rows2.map((r: any) => r.id);
+      const hasOffloaded = new Set<string>();
+      for (let i = 0; i < ids2.length; i += 100) {
+        const { data: d2 } = await supabase
+          .from("job_descriptions")
+          .select("job_id")
+          .in("job_id", ids2.slice(i, i + 100));
+        for (const d of d2 || []) hasOffloaded.add(String(d.job_id));
+      }
+      const pending2: Array<{ id: string; skills: string[] }> = [];
+      for (const row of rows2) {
+        inlineLastId = String(row.id);
+        if (hasOffloaded.has(String(row.id))) continue; // already covered by the first pass
+        const text = String(row.description || "");
+        if (text.length < 150) continue;
+        inlineScanned++;
+        const { skills } = extractJobSkills({ title: row.title, description: text.slice(0, DESCRIPTION_CHARS), company: row.company });
+        if (skills.length === 0) continue;
+        if (APPLY) pending2.push({ id: String(row.id), skills });
+        inlineFilled++;
+      }
+      if (APPLY) {
+        for (let i = 0; i < pending2.length; i += 20) {
+          const chunk = pending2.slice(i, i + 20);
+          const results = await Promise.all(chunk.map((p) => supabase.from("jobs").update({ skills: p.skills }).eq("id", p.id)));
+          const failed = results.find((r: any) => r.error);
+          if (failed) {
+            console.error("Inline update failed:", (failed as any).error.message);
+            process.exit(1);
+          }
+        }
+      }
+      if (rows2.length < BATCH) break;
+    }
+    console.log(`inline pass: scanned ${inlineScanned}, ${APPLY ? "filled" : "would fill"} ${inlineFilled}`);
   }
 
   console.log(`\nLAST_ID ${lastProcessedId ?? "(none)"}`);
