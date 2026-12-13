@@ -122,13 +122,6 @@ export const SCANNER_HEURISTICS: readonly string[] = [
  */
 export const LIFECYCLE_ALLOWLIST: LifecycleAllowlistEntry[] = [
   {
-    file: "src/lib/jobs/service.ts",
-    kind: "timeout",
-    snippetMatch: "signal?.removeEventListener(\"abort\", onAbort)",
-    reason:
-      "waitFor() is a bounded wait that a parent abort ends early. The handle is cleared by the abort listener registered alongside it (clearTimeout(timer) inside onAbort), and the timer itself removes that listener before resolving, so neither path leaves a live timer or a live listener. The scanner pairs clears by same-scope AST text and does not follow the closure, which is the only reason this reads as unpaired.",
-  },
-  {
     file: "src/lib/monitoring/sentryClient.ts",
     kind: "timeout",
     snippetMatch: "window.setTimeout(cb, ms)",

@@ -83,8 +83,6 @@ Entries allowlisted in `scripts/test-lifecycle-cleanup.ts` (`LIFECYCLE_ALLOWLIST
 
 5. **Transient imperative UX / focus-restore `setTimeout` calls:** Event-triggered one-shot timers with no recurring loop: `src/app/onboarding/page.tsx` (`router.push(next)` 400ms redirect after save), `src/components/onboarding/CountryPickerModal.tsx` & `src/components/onboarding/JobFunctionBottomSheet.tsx` (50ms post-unmount focus restore to opener element), `src/components/jobs/JobDetailView.tsx` (2.5s copy feedback), `src/components/profile/ProfileDrawers.tsx` (`previousActive.focus()` 10ms post-unmount focus restore inside `useEffect` cleanup), `src/components/resume/CoverLetterModal.tsx` & `src/components/resume/TailorResumeModal.tsx` (`setCopied(false)` inside click handlers, separate from their `useEffect` cleanups), and `src/components/resume/ResumeUploadAndConfirm.tsx` (`setIsSaved(false)`).
 
-7. **`src/lib/jobs/service.ts`** (`setTimeout` in `waitFor`): A bounded wait that a parent `AbortSignal` ends early. The handle is cleared by the abort listener registered beside it (`clearTimeout(timer)` inside `onAbort`), and the timer removes that listener before it resolves, so neither path leaves a live timer or a live listener. The scanner pairs clears by same-scope AST text and does not follow the closure, which is the only reason this reads as unpaired.
-
 ---
 
 ## Complete Listener / Observer / Timer / Subscription -> Cleanup Map (`src/`)
@@ -95,7 +93,6 @@ Entries allowlisted in `scripts/test-lifecycle-cleanup.ts` (`LIFECYCLE_ALLOWLIST
 | `src/app/dashboard/page.tsx` | `document.addEventListener("visibilitychange")` | `document.removeEventListener("visibilitychange", onVisible)` | CLEAN |
 | `src/lib/monitoring/sentryClient.ts` | One `requestIdleCallback` or one fallback `setTimeout` for the deferred Sentry load; three `{once:true}` interaction listeners | `cancelIdleCallback` / `clearTimeout` through `cancelPending`, invoked on first interaction or on fire | ALLOWLISTED (one-shot scheduler) |
 | `src/app/jobs/page.tsx` | `setTimeout`; `dialog.addEventListener("keydown")`; `window.addEventListener("popstate", ...4x careermonke_*)`; one-shot `requestAnimationFrame` | `clearTimeout`; `dialog.removeEventListener`; `window.removeEventListener` (all 5); one-shot `scrollTo` RAF allowlisted | CLEAN |
-| `src/lib/jobs/service.ts` | `setTimeout` in `waitFor`; `signal.addEventListener("abort")` | `clearTimeout(timer)` in the abort listener, and the `{once:true}` listener is removed by the timer | ALLOWLISTED (bounded wait, both paths clean) |
 | `src/app/login/page.tsx` | `window.addEventListener("keydown")`; `setInterval` cooldown | `window.removeEventListener`; `clearInterval` | CLEAN |
 | `src/app/onboarding/page.tsx` | Post-upload 400ms redirect `setTimeout` in submit handler | Transient one-shot redirect feedback after async save completion | CLEAN |
 | `src/app/pricing/page.tsx` | `window.addEventListener` (`careermonke_pro_updated`, `careermonke_auth_updated`) | `window.removeEventListener` (both) | CLEAN |
