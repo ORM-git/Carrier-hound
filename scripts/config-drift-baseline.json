@@ -8,7 +8,7 @@
     ".github/workflows/board-ingest.yml": "bcf686171a7390e3fdeb115b44364fab05f6bbed7a70b0f00411d3bce38b1976",
     ".github/workflows/capacity-report-cron.yml": "79592676f1e0611debba80ab3e5b641ffab96a85ed7b1d7ba77b6c81bca9bdbf",
     ".github/workflows/claude.yml": "6f230b96abc58e52493db66228469a4daede2056e41c38210047aeedb383a4ec",
-    ".github/workflows/ci.yml": "ad64d6b56eb0a26282d4fad0f2985d92ed384d8479d14ef44177fb0856b5f063",
+    ".github/workflows/ci.yml": "068f92475d10c5a3dd8502198d4b93c23888aa1ec13c5ad6da85c166224262cb",
     ".github/workflows/daily-digest-cron.yml": "3bc0da18fe530e53d51cc05923a126307e94fd1387fb40a4a5148f34ddfd1cb4",
     ".github/workflows/ingest.yml": "0ac7c596ad137e2b34e475bf8ed6b95fba217de346212c0bcbe13bb16b17d338",
     ".github/workflows/ingest-cleanup-cron.yml": "c99e98332ad81d09fff3dc0f56be0a593b0804a8ac799d77257b7a70c65ad71c",

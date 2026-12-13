@@ -206,11 +206,12 @@ jobs:
         run: npm run check:budget
 
   script-suites:
-    name: Script Test Suites (shard ${{ matrix.shard }}/6)
+    name: Script Test Suites (shard ${{ matrix.shard }}/6, static export)
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # The build job uploads the static export two registered suites read. Without this the shard starts before the
-    # artifact exists and download-artifact fails with "Artifact not found for name: static-export".
+    # This shard runs scripts/test-internal-route-audit.ts, the one registered suite that reads the static export the
+    # build job uploads. It keeps needs: build and the download step on purpose: without the artifact the download
+    # fails with "Artifact not found for name: static-export".
     needs: build
 
     strategy:
@@ -218,7 +219,7 @@ jobs:
       # hide whether the other five were green.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [2]
 
     steps:
       - name: Checkout Code
@@ -248,6 +249,49 @@ jobs:
         with:
           name: static-export
           path: out/
+
+      - name: Run Test Suite shard (test:suite)
+        # Every registered suite still runs exactly once per run; the shard only
+        # decides which job runs it. scripts/test-suite-shards.ts proves the
+        # split covers the list with no gap and no duplicate.
+        run: npm run test:suite -- --shard ${{ matrix.shard }}/6
+  script-suites-fast:
+    name: Script Test Suites (shard ${{ matrix.shard }}/6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # These five shards read no file the build produces, so they do not wait for it: that wait was most of the
+    # difference between 6m38s and about 4m52s. They still gate the aggregate job, so a red shard here fails CI
+    # exactly as it did before - the split changes when they start, not whether their result counts.
+
+    strategy:
+      # Report every shard's result even when one fails: a red shard should not
+      # hide whether the other five were green.
+      fail-fast: false
+      matrix:
+        shard: [1, 3, 4, 5, 6]
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Setup Python & pytest
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install pytest
+        # scripts/test-python-identity-contract.ts is a pytest wrapper: it runs scripts/scraper/test_identity_contract.py
+        # through `python3 -m pytest`. The old single job had pytest installed before it reached the suites.
+        run: pip install pytest
 
       - name: Run Test Suite shard (test:suite)
         # Every registered suite still runs exactly once per run; the shard only
@@ -345,7 +389,7 @@ jobs:
     # nobody is merging. `!cancelled()` keeps the gate honest for real failures and
     # quiet for deliberate cancellations.
     if: ${{ !cancelled() }}
-    needs: [static-checks, python-scraper, build, script-suites, unit-tests, coverage-gate]
+    needs: [static-checks, python-scraper, build, script-suites, script-suites-fast, unit-tests, coverage-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
