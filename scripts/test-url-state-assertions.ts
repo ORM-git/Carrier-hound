@@ -331,8 +331,9 @@ export async function waitForStablePath(page: any, stableForMs = 400, timeoutMs 
     let path: string;
     try {
       path = await page.evaluate(() => window.location.pathname);
-    } catch {
-      // The context was destroyed by a navigation that is still in flight: that is the condition being waited on.
+    } catch (err) {
+      // Only a navigation is waited on. A real page error must surface here, or a broken page would look like a slow one.
+      if (!isNavigationError(err)) throw err;
       last = "";
       stableSince = Date.now();
       await new Promise((r) => setTimeout(r, 100));
@@ -347,6 +348,34 @@ export async function waitForStablePath(page: any, stableForMs = 400, timeoutMs 
     await new Promise((r) => setTimeout(r, 100));
   }
   return last;
+}
+
+/** True for the errors a navigation throws at an in-flight evaluate, and nothing else. */
+export function isNavigationError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /Execution context was destroyed|Cannot find context|detached Frame|Target closed/i.test(msg);
+}
+
+/**
+ * Evaluate once the page has stopped moving, and retry if a navigation destroys the context mid-flight. The dashboard
+ * redirect is one navigation; the destination page can navigate again on its own (auth, a client-side route replace),
+ * and an unguarded evaluate reads whichever page happens to be there when the frame commits. Retrying on a navigation
+ * error only - never on an assertion or a page error - keeps a real failure loud while making the read survive a page
+ * that moves underneath it.
+ */
+export async function evaluateWhenStable<T>(page: any, fn: () => T, attempts = 5): Promise<T> {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    await waitForStablePath(page, 250, 5_000);
+    try {
+      return await page.evaluate(fn);
+    } catch (err) {
+      if (!isNavigationError(err)) throw err;
+      lastErr = err;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  throw lastErr;
 }
 
 async function runSuite() {
@@ -485,6 +514,40 @@ async function runSuite() {
     console.log(
       `  -> [NEGATIVE CONTROL] a navigation that destroys the context no longer fails the read: ${stubEvaluates} evaluates, settled path ${stablePath}.`
     );
+
+    // Proof for the guarded evaluate. A page that navigates again after the redirect destroys the context of an
+    // evaluate issued against it; the helper must ride that out and still return the value, while a real page error
+    // must fail at once rather than being retried five times and reported as a slow page.
+    let navThrows = 0;
+    const navPage = {
+      evaluate: async () => {
+        navThrows += 1;
+        if (navThrows <= 2) {
+          throw new Error("Execution context was destroyed, most likely because of a navigation.");
+        }
+        return "ok";
+      },
+    };
+    const survived = await evaluateWhenStable(navPage, () => "ok" as const);
+    assert.strictEqual(survived, "ok", "an evaluate survives a navigation that destroys its context mid-flight");
+    assert.ok(navThrows > 2, "the guarded evaluate retried through the destroyed context instead of failing");
+
+    let realErrCalls = 0;
+    const realErrPage = {
+      evaluate: async () => {
+        realErrCalls += 1;
+        throw new TypeError("Cannot read properties of undefined (reading 'id')");
+      },
+    };
+    let realErrSurfaced = false;
+    try {
+      await evaluateWhenStable(realErrPage, () => "ok" as const);
+    } catch (err) {
+      realErrSurfaced = err instanceof TypeError;
+    }
+    assert.strictEqual(realErrSurfaced, true, "a real page error is not swallowed by the guarded evaluate");
+    assert.strictEqual(realErrCalls, 1, "a real page error fails at once, not once per attempt");
+    console.log("  -> [NEGATIVE CONTROL] a second navigation no longer fails the read, and a real page error still does, at once.");
 
     (globalThis as any).document = realDocument;
     (globalThis as any).location = realLocation;
@@ -1098,7 +1161,7 @@ async function runSuite() {
       const settledPath = await waitForStablePath(modalPage);
       const dashboardState =
         settledPath === "/dashboard"
-          ? await modalPage.evaluate(() => {
+          ? await evaluateWhenStable(modalPage, () => {
               const btns = Array.from(document.querySelectorAll("button"));
               const aiBtn = btns.find((b) => b.textContent && b.textContent.includes("AI Resume"));
               const clBtn = btns.find((b) => b.textContent && b.textContent.includes("Cover Letter"));
@@ -1112,7 +1175,7 @@ async function runSuite() {
               };
             })
           : await (async () => {
-              const text = await modalPage.evaluate(() => (document.body ? document.body.innerText : ""));
+              const text = await evaluateWhenStable(modalPage, () => (document.body ? document.body.innerText : ""));
               return {
                 hasAiBtn: false,
                 hasClBtn: false,
@@ -1128,7 +1191,7 @@ async function runSuite() {
         // cards. A shell assertion is what this fixture can honestly promise; the feed's own state is reported below
         // so a run that reaches here says which state it landed in instead of hiding it behind a green.
         await modalPage.waitForSelector('[data-testid="jobs-main-content"]', { timeout: 15000 });
-        const destinationState = await modalPage.evaluate(() => {
+        const destinationState = await evaluateWhenStable(modalPage, () => {
           const has = (sel: string) => Boolean(document.querySelector(sel));
           return {
             cards: document.querySelectorAll('[data-testid="job-card"]').length,
