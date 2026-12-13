@@ -773,7 +773,10 @@ export function scoreInputRevision(row: Record<string, unknown>, includePaidInpu
 type MatchScoreEvidence = { matchScoreSuppressed?: boolean; tierProvenance?: { tier: number } };
 
 export function isMatchScoreSuppressed(job: MatchScoreEvidence): boolean {
-  return job.matchScoreSuppressed === true || (job.tierProvenance?.tier ?? 0) > 0;
+  // Only an explicit server flag suppresses a number now. A broader tier used to suppress it too, because the number
+  // could not be printed under a lower-scoring exact row; the owner settled that on 13 Dec - every served job shows
+  // its score, the tier decides the position and the card's pill says why it is there.
+  return job.matchScoreSuppressed === true;
 }
 
 export function displayMatchScore(job: MatchScoreEvidence & { matchScore?: number | null }, fallback: { score: number } | null): number | null {

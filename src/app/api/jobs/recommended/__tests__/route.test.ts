@@ -1538,6 +1538,34 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(row.matchScore).toBeGreaterThanOrEqual(0);
     });
 
+    it("a DB-paged page never serves a zero-scoring row, and says more follows", async () => {
+      // The DB-paged path serves its page straight from the database, so the ranked path's "a zero-scoring row is not for
+      // this reader" drop never ran on it: the scorer only labelled the returned page afterwards. Measured live on
+      // Marketing + India, a row with total 0 and every part 0 reached a card with a number on it. The row is dropped
+      // here instead, and hasNextPage stays true so the reader's next page fills the gap.
+      process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
+      const base = { source_type: "direct", source: "direct", company: "Fixture Co", company_id: "co_fixture", location: "Remote (Worldwide)", remote: true, is_remote: true, remote_scope: "worldwide", country_code: "US", job_type: "full-time", verified: true, salary_min: 120000, salary_max: 150000, currency: "USD", salary_period: "year", salary_text: "$120k - $150k", apply_url: "https://example.com/apply", status: "active", is_active: true };
+      const matched = { ...base, id: "dbp-match-frontend", title: "Frontend Developer", category: "engineering", description: "React TypeScript", skills: ["React", "TypeScript"], posted_at: new Date().toISOString() };
+      // Scores 0 for this reader on every part: wrong role, wrong field, not remote-eligible for a US reader's saved model.
+      const zero = { ...base, id: "dbp-zero-warehouse", title: "Warehouse Operative", category: "logistics", description: "Forklift and pallet work", skills: ["Forklift"], posted_at: new Date(Date.now() - 864e5).toISOString() };
+      const before = state.tables.jobs;
+      state.tables.jobs = [zero, matched];
+      state.tables.jobs_public = [zero, matched];
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?category=logistics&jobType=full-time&page=1&pageSize=50", "tok-free-with-answers"));
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.jobs.map((j: any) => j.id)).toEqual(["dbp-match-frontend"]);
+        for (const j of body.jobs) expect(j.matchScore).toBeGreaterThan(0);
+        // One row was dropped out of a two-row window, so the list does not end here.
+        expect(body.hasNextPage).toBe(true);
+      } finally {
+        state.tables.jobs = before;
+        state.tables.jobs_public = before;
+        delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
+      }
+    });
+
     it("Handler-level test: job salary 12000 USD period 'year' with minSalary 100000 USD must return empty", async () => {
       const lowSalaryJob = {
         id: "low-salary-12k-usd-year",
