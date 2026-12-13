@@ -552,21 +552,28 @@ export function retryAfterMs(res: Response): number | null {
   return Math.max(0, at - Date.now());
 }
 
-/** A bounded wait that a parent abort ends immediately: a query change is not a reason to sit out a rate limit. */
-function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve) => {
-    if (signal?.aborted) return resolve();
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
+/**
+ * A bounded wait that a parent abort ends immediately: a query change is not a reason to sit out a rate limit.
+ *
+ * The timer and the listener are both released in the `finally`, in this function's own scope - the same shape
+ * `withStallGuard` uses, which is what the lifecycle-cleanup contract reads. A wait that is cut short leaves nothing
+ * behind, so a reader who changes filters mid-wait does not leave a pending timer holding the page.
+ */
+async function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return;
+  let wake: (() => void) | undefined;
+  const slept = new Promise<void>((resolve) => {
+    wake = resolve;
   });
+  const timer = setTimeout(() => wake?.(), ms);
+  const onAbort = () => wake?.();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    await slept;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  }
 }
 
 /**
