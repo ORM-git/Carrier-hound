@@ -368,7 +368,7 @@ describe.each([
 describe.each([
   ["recommended", recommended],
   ["search", search],
-])("/api/jobs/%s excluded skills (database RPC before paging; Free and Pro alike)", (_name, call) => {
+])("/api/jobs/%s excluded skills (dropped in memory, never through the RPC; Free and Pro alike)", (_name, call) => {
   const ex = (...v: string[]) => `excludedSkills=${encodeURIComponent(JSON.stringify(v))}`;
   beforeEach(() => {
     db.rpcCalls.length = 0;
@@ -386,11 +386,13 @@ describe.each([
     expect(t).toContain("Editor");
     expect(titles((await call(`pageSize=50&${ex("REACT ", "react native")}`)).body)).not.toEqual(expect.arrayContaining(["Backend Engineer"]));
     expect(titles((await call(`pageSize=50&${ex("sql")}&excludeCompany=Globex`)).body)).not.toContain("Data Engineer");
-    // The recommended route no longer reads its pool through the excluded-skills RPC (owner report 13 Dec: that
-    // pool query measured 2,149-5,500 ms against 288-404 ms on the table); it filters the fetched rows instead, so
-    // the RPC must not be called there at all. The search route still applies the exclusion in the database.
-    if (_name === "recommended") expect(db.rpcCalls).toEqual([]);
-    else expect(db.rpcCalls[0]).toEqual({ p_excluded: ["react"] });
+    // Neither route decides this in the database any more. Both read the table and drop the rows that list an
+    // excluded skill, so the RPC that used to do it is never called: measured live 13 Dec, it answered 3.6-4.4 s for
+    // 25 rows through PostgREST against ~0.3 s for the same read on the table, and on the search route it left a
+    // partial page (an exclusion matching nothing returned 1 job where no exclusion returned 8). The assertions above
+    // are the behaviour this must keep: exact matches only, React does not hide React Native, empty and unknown
+    // skills are kept, and it ANDs with the other filters.
+    expect(db.rpcCalls).toEqual([]);
   });
   it("ABSENT or a valid empty list is a no-op and never calls the RPC", async () => {
     expect(titles((await call("pageSize=50")).body)).toEqual(ALL);
