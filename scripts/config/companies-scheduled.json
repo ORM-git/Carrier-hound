@@ -144184,5 +144184,40 @@
     "type": "htmllist",
     "target": "bricknbolt.com/careers",
     "enabled": true
+  },
+  {
+    "id": "htmllist-zipgrid-com",
+    "name": "Zipgrid",
+    "type": "htmllist",
+    "target": "zipgrid.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-valetez-com",
+    "name": "Valet EZ",
+    "type": "htmllist",
+    "target": "valetez.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-without-live",
+    "name": "Without",
+    "type": "htmllist",
+    "target": "without.live/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-simplotel-com",
+    "name": "Simplotel",
+    "type": "htmllist",
+    "target": "simplotel.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-worldsolar-in",
+    "name": "SolarWorld Energy Solutions",
+    "type": "htmllist",
+    "target": "worldsolar.in/careers",
+    "enabled": true
   }
 ]
