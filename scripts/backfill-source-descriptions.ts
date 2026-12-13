@@ -5,7 +5,8 @@
  *
  *   workable, breezy        one request per BOARD (the adapter asks for details/verbose), 0 per posting
  *   bamboohr, oracle,       one request per POSTING (the body only exists on a detail endpoint)
- *   paylocity
+ *   paylocity, careerplug,
+ *   rippling, successfactors
  *
  * Why a separate run instead of the hourly shard: the shard fetches ~1,620 sources inside a per-source
  * timeout and is paced at one request per second per registrable domain, so 106k detail requests inside
@@ -28,7 +29,6 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAdapter } from './adapters';
-import { isStubDescription } from './adapters/descriptionFetch';
 import { SourceConfig } from './types';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
 
@@ -45,7 +45,13 @@ const valueOf = (name: string): string | null => {
 };
 
 const LIST_MODE = new Set(['workable', 'breezy']);
-const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity']);
+/**
+ * Sources whose posting date only exists on the detail endpoint, so the same pass that reads the body can also
+ * fill it. Rippling's v2 list has no date field at all, which leaves every row sorting to the tail of a
+ * `posted_at DESC NULLS LAST` feed. Fill-only: a row that already has a date is never touched.
+ */
+const POSTED_AT_FILL = new Set(['rippling', 'bamboohr', 'careerplug', 'workable', 'breezy']);
+const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity', 'careerplug', 'rippling', 'successfactors']);
 const ALL_SOURCES = [...LIST_MODE, ...DETAIL_MODE];
 
 const requested = (valueOf('source') || 'all')
@@ -108,7 +114,20 @@ interface StoredRow {
   id: string;
   source_job_id: string | null;
   description: string | null;
+  /** Whether a job_descriptions row exists at all (its text may still be empty). */
+  hasDescriptionRow: boolean;
   title: string;
+  /** The row's current posting date, so a fill can be counted and guarded before it is written. */
+  posted_at: string | null;
+}
+
+/**
+ * The backfill writes ONLY into a row that has no description at all. It never replaces text that is
+ * already there, not even a short snippet: overwriting a good body with a worse one is the one failure
+ * that would be invisible, so this is stricter than the adapter's 400-char "usable" floor.
+ */
+function hasNoBodyAtAll(text: string | null | undefined): boolean {
+  return !text || text.trim().length === 0;
 }
 
 /** Stored rows for one board, with the body read from job_descriptions (jobs.description is not written). */
@@ -119,13 +138,16 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
   while (true) {
     const { data, error } = await supabase
       .from('jobs')
-      .select('id, source_job_id, title')
+      .select('id, source_job_id, title, posted_at')
       .eq('source_id', sourceId)
       .eq('is_active', true)
+      // Ordered by id: PostgREST has no stable order without one, and an unordered range over a board
+      // larger than a page can repeat or skip rows - which drops part of the backlog instead of failing.
+      .order('id', { ascending: true })
       .range(from, from + pageSize - 1);
     if (error) throw new Error(`jobs read failed for ${sourceId}: ${error.message}`);
-    const rows = (data || []) as Array<{ id: string; source_job_id: string | null; title: string }>;
-    for (const r of rows) if (r.source_job_id) out.set(r.source_job_id, { ...r, description: null });
+    const rows = (data || []) as Array<{ id: string; source_job_id: string | null; title: string; posted_at: string | null }>;
+    for (const r of rows) if (r.source_job_id) out.set(r.source_job_id, { ...r, description: null, hasDescriptionRow: false });
     if (rows.length < pageSize) break;
     from += pageSize;
   }
@@ -137,15 +159,34 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
       .in('job_id', ids.slice(i, i + 200));
     if (error) throw new Error(`job_descriptions read failed: ${error.message}`);
     for (const d of (data || []) as Array<{ job_id: string; description_text: string | null }>) {
-      for (const row of out.values()) if (row.id === d.job_id) row.description = d.description_text;
+      for (const row of out.values()) if (row.id === d.job_id) { row.description = d.description_text; row.hasDescriptionRow = true; }
     }
   }
   return out;
 }
 
+/**
+ * Fill a posting date the source only publishes on its detail endpoint. Guarded twice: the caller only offers
+ * rows whose stored date is null, and the update itself carries `posted_at IS NULL`, so a row that already has a
+ * date keeps it even if the source disagrees - the existing value is the one readers have been seeing.
+ */
+async function writePostedAt(supabase: SupabaseClient, fills: Array<{ id: string; posted_at: string }>): Promise<number> {
+  let written = 0;
+  for (const f of fills) {
+    if (isDryRun) {
+      written++;
+      continue;
+    }
+    const { error } = await supabase.from('jobs').update({ posted_at: f.posted_at }).eq('id', f.id).is('posted_at', null);
+    if (error) console.error(`   posted_at fill failed for ${f.id}: ${error.message}`);
+    else written++;
+  }
+  return written;
+}
+
 async function writeDescriptions(
   supabase: SupabaseClient,
-  updates: Array<{ id: string; title: string; description: string }>
+  updates: Array<{ id: string; title: string; description: string; hasDescriptionRow: boolean }>
 ): Promise<number> {
   let written = 0;
   for (let i = 0; i < updates.length; i += WRITE_BATCH) {
@@ -155,31 +196,73 @@ async function writeDescriptions(
       continue;
     }
     const now = new Date().toISOString();
-    const { error: descErr } = await supabase
-      .from('job_descriptions')
-      .upsert(batch.map((u) => ({ job_id: u.id, description_text: u.description, updated_at: now })), { onConflict: 'job_id' });
-    if (descErr) {
-      console.error(`   ✗ job_descriptions upsert failed: ${descErr.message}`);
-      continue;
+    const fresh = batch.filter((u) => !u.hasDescriptionRow);
+    const empty = batch.filter((u) => u.hasDescriptionRow);
+    if (fresh.length) {
+      // ignoreDuplicates makes ON CONFLICT DO NOTHING: an existing description can never be replaced.
+      const { error } = await supabase
+        .from('job_descriptions')
+        .upsert(fresh.map((u) => ({ job_id: u.id, description_text: u.description, updated_at: now })), {
+          onConflict: 'job_id',
+          ignoreDuplicates: true,
+        });
+      if (error) console.error(`   job_descriptions insert failed: ${error.message}`);
+      else written += fresh.length;
+    }
+    for (const u of empty) {
+      // The row exists but holds nothing; the guard means this update cannot land on a real body.
+      const { error } = await supabase
+        .from('job_descriptions')
+        .update({ description_text: u.description, updated_at: now })
+        .eq('job_id', u.id)
+        .or('description_text.is.null,description_text.eq.');
+      if (error) console.error(`   job_descriptions fill failed for ${u.id}: ${error.message}`);
+      else written++;
     }
     // Skills are derived from the body at write time in the ingest; keep the same rule here.
     for (const u of batch) {
       const skills = rowSkillsForIngest({ title: u.title, description: u.description });
       const { error: skillErr } = await supabase.from('jobs').update({ skills }).eq('id', u.id);
-      if (skillErr) console.error(`   ✗ skills update failed for ${u.id}: ${skillErr.message}`);
+      if (skillErr) console.error(`   skills update failed for ${u.id}: ${skillErr.message}`);
     }
-    written += batch.length;
   }
   return written;
 }
 
 async function main() {
   const supabase = client();
-  const summary: Record<string, { boards: number; fetched: number; written: number; skipped: number }> = {};
+  const emptyRuns: string[] = [];
+  const summary: Record<
+    string,
+    {
+      boards: number;
+      fetched: number;
+      candidates: number;
+      attempted: number;
+      written: number;
+      still_missing: number;
+      posted_at_fillable: number;
+      posted_at_differs: number;
+      posted_at_written: number;
+      /** Postings whose fetch succeeded and carried no body: empty at the source, not a failure. */
+      empty_at_source: number;
+    }
+  > = {};
 
   for (const type of sourcesToRun) {
     const boards = loadSources(type);
-    const stats = (summary[type] = { boards: 0, fetched: 0, written: 0, skipped: 0 });
+    const stats = (summary[type] = {
+      boards: 0,
+      fetched: 0,
+      candidates: 0,
+      attempted: 0,
+      written: 0,
+      still_missing: 0,
+      posted_at_fillable: 0,
+      posted_at_differs: 0,
+      posted_at_written: 0,
+      empty_at_source: 0,
+    });
     console.log(`\n=== ${type}: ${boards.length} boards${LIST_MODE.has(type) ? ' (list mode: 1 request per board)' : ' (detail mode: 1 request per posting)'}`);
 
     for (const source of boards) {
@@ -203,8 +286,14 @@ async function main() {
         console.error(`   ${source.id}: ${(err as Error).message}`);
         continue;
       }
-      const missing = [...stored.values()].filter((r) => isStubDescription(r.description)).length;
-      if (missing === 0) continue; // nothing to do on this board, so do not even fetch it
+      const missing = [...stored.values()].filter((r) => hasNoBodyAtAll(r.description)).length;
+      // A board can also be worth visiting only for dates: workable and breezy carry the date in the list payload,
+      // but rows stored before that field was read (11 Dec 2026) are still null and an unchanged row is never
+      // rewritten, so those boards have no bodyless rows left and would otherwise be skipped forever.
+      const undated = POSTED_AT_FILL.has(type) ? [...stored.values()].filter((r) => !r.posted_at).length : 0;
+      stats.candidates += missing;
+      stats.posted_at_fillable += undated;
+      if (missing === 0 && undated === 0) continue; // nothing to do on this board, so do not even fetch it
 
       stats.boards++;
       // The adapter skips a posting it already has a real body for, and treats a stored row without one
@@ -214,7 +303,7 @@ async function main() {
       // complete and write nothing - the bug QA caught on #1986.
       const knownForAdapter = new Map<string, any>();
       for (const [key, row] of stored) {
-        if (isStubDescription(row.description)) continue;
+        if (hasNoBodyAtAll(row.description)) continue;
         knownForAdapter.set(key, {
           description: row.description,
           salary_min: null,
@@ -232,29 +321,79 @@ async function main() {
         continue;
       }
       stats.fetched += jobs.length;
+      // A posting whose fetch succeeded and carried no body is empty at the source, not a failed fetch.
+      // Rippling measured ~43% of these on expo; if the share is high across the second-fetch sources,
+      // the request count understates what the backfill costs per row it actually fills.
+      stats.empty_at_source += jobs.filter((j) => hasNoBodyAtAll(j.description)).length;
 
-      const updates: Array<{ id: string; title: string; description: string }> = [];
+      const updates: Array<{ id: string; title: string; description: string; hasDescriptionRow: boolean }> = [];
       for (const job of jobs) {
-        if (!job.description || isStubDescription(job.description)) continue;
+        if (hasNoBodyAtAll(job.description)) continue;
         const row = stored.get(job.source_job_id);
         if (!row) continue; // not stored (new posting): the hourly ingest will insert it
-        if (!isStubDescription(row.description)) continue; // already has a real body
-        updates.push({ id: row.id, title: row.title, description: job.description });
+        if (!hasNoBodyAtAll(row.description)) continue; // already has a description: never replaced
+        updates.push({ id: row.id, title: row.title, description: job.description as string, hasDescriptionRow: row.hasDescriptionRow });
       }
-      stats.skipped += missing - updates.length;
+      stats.attempted += updates.length;
+      stats.still_missing += missing - updates.length;
+
+      // A source whose posting date only exists on the detail endpoint gets it in the same pass, from the
+      // same response: no extra request. Fill-only - a row that already has a date is counted, never changed.
+      const postedFills: Array<{ id: string; posted_at: string }> = [];
+      if (POSTED_AT_FILL.has(type)) {
+        for (const job of jobs) {
+          const row = stored.get(job.source_job_id);
+          if (!row || !job.posted_at) continue;
+          const incoming = String(job.posted_at);
+          if (!row.posted_at) {
+            postedFills.push({ id: row.id, posted_at: incoming });
+            continue;
+          }
+          const had = new Date(row.posted_at).getTime();
+          const next = new Date(incoming).getTime();
+          if (Number.isFinite(had) && Number.isFinite(next) && had !== next) stats.posted_at_differs++;
+        }
+      }
+
       if (updates.length) {
         const written = await writeDescriptions(supabase, updates);
         stats.written += written;
         console.log(`   ${source.id}: ${updates.length} bodies ${isDryRun ? 'would be' : ''} written (${missing} missing before)`);
+      }
+      if (postedFills.length) {
+        stats.posted_at_written += await writePostedAt(supabase, postedFills);
+        console.log(
+          `   ${source.id}: ${postedFills.length} posting dates ${isDryRun ? 'would be' : ''} filled ` +
+            `(${stats.posted_at_differs} rows with a different stored date left alone)`
+        );
       }
       if (blocked) break;
     }
 
     console.log(
       `--- ${type}: ${stats.boards} boards visited, ${stats.fetched} postings fetched, ` +
-        `${stats.written} bodies ${isDryRun ? 'would be written' : 'written'}, ${stats.skipped} still missing`
+        `${stats.candidates} rows with no body found, ${stats.attempted} had a body to write, ` +
+        `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still missing, ` +
+        `${stats.empty_at_source} came back with no body at the source` +
+        (POSTED_AT_FILL.has(type)
+          ? `, ${stats.posted_at_fillable} rows had no posting date, ${stats.posted_at_written} ` +
+            `${isDryRun ? 'would be filled' : 'filled'}, ${stats.posted_at_differs} differ and were left alone`
+          : '')
     );
+    if (stats.candidates > 0 && stats.written === 0) {
+      emptyRuns.push(`${type} (${stats.candidates} rows needed a body, 0 written)`);
+    } else if (stats.posted_at_fillable > 0 && stats.posted_at_written === 0) {
+      // Same rule as the body: a pass that found rows needing a date and filled none is a failure, not a clean run.
+      emptyRuns.push(`${type} (${stats.posted_at_fillable} rows needed a posting date, 0 filled)`);
+    }
     if (blocked) break;
+  }
+
+  if (emptyRuns.length > 0) {
+    // A run that found rows to fill and wrote none is a failure, not a clean summary. This is the shape of
+    // an ingest run that expires rows and prints success: silence must not read as done.
+    console.error(`\nNOT OK: these sources had rows with no body and wrote none: ${emptyRuns.join(', ')}`);
+    process.exit(4);
   }
 
   if (blocked) {
@@ -262,6 +401,10 @@ async function main() {
     process.exit(3);
   }
   console.log('\nDone.', JSON.stringify(summary));
+  if (isDryRun) {
+    // A dry run fetches nothing, so it cannot know how many postings come back empty at the source.
+    console.log('Dry run: nothing was fetched. "No body at the source" is measured on the apply run.');
+  }
 }
 
 main().catch((err) => {
