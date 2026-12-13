@@ -40,6 +40,7 @@ const LIMIT = limitArg >= 0 ? Number(args[limitArg + 1]) : Infinity;
 // that yields nothing is finished, not failed, and the next run starts after it.
 const fromArg = args.indexOf("--from-id");
 const toArg = args.indexOf("--to-id");
+const REQUIRE_TEXT = args.includes("--require-text");
 const FROM_ID = fromArg >= 0 ? args[fromArg + 1] : null;
 const TO_ID = toArg >= 0 ? args[toArg + 1] : null;
 
@@ -91,7 +92,10 @@ async function main() {
   for (;;) {
     let q = supabase
       .from("jobs")
-      .select("id, title, description, skills, company")
+      // --require-text: an inner join on job_descriptions drops rows with no offloaded description at the database
+      // instead of reading them to discover they have nothing to read. 210,175 of the 563,308 remaining rows have no
+      // text at all, and walking them was 41 percent of a sweep's scan time.
+      .select(REQUIRE_TEXT ? "id, title, description, skills, company, job_descriptions!inner(job_id)" : "id, title, description, skills, company")
       .eq("is_active", true)
       .or("skills.is.null,skills.eq.{}")
       .order("id", { ascending: true })
