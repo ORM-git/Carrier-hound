@@ -1387,6 +1387,32 @@ export function recordInsertFailure(
  * costs the run its expiry: `totalFailed` also counts the failures the budget deliberately tolerates,
  * so it must not gate this, or one tolerated row would turn expiry off for every healthy source too.
  */
+/**
+ * Whether this run may run the cleanup/expiry phase at all.
+ *
+ * Operator-scoped runs (--source, --limit, --offset, --per-source) do not: they looked at a slice, and the expiry
+ * rules judge the whole corpus. On 13 Dec 2026 a single-source diagnostic run expired 1,000 jobs corpus-wide and
+ * purged 119 that way, because only the unseen rule was gated and the other two rules ran regardless - and because
+ * the ATS preservation guard is itself switched off by skipUnseenCheck, rows a full run would have protected were
+ * expired. A run that did not look at the corpus cannot judge the corpus.
+ *
+ * Sharded runs are NOT operator-scoped: a shard cycle covers every source, and that is the shape production uses.
+ */
+export function shouldRunCleanupPhase(input: {
+  isSkipCleanup: boolean;
+  sourceFilter: string | null;
+  maxSourcesLimit: number | null;
+  offset: number;
+  maxPerSource: number | null;
+}): boolean {
+  if (input.isSkipCleanup) return false;
+  const operatorScoped = Boolean(input.sourceFilter)
+    || input.maxSourcesLimit !== null
+    || input.offset > 0
+    || input.maxPerSource !== null;
+  return !operatorScoped;
+}
+
 export function isFullRunForExpiry(input: {
   isSeedRun: boolean;
   isShardedRun: boolean;
@@ -2882,7 +2908,20 @@ async function main() {
   await maybeFlushBookkeeping(true);
 
   // Cleanup & expiration phase
-  if (!isSkipCleanup && supabase) {
+  //
+  // An operator-scoped run (--source, --limit, --offset, --per-source) does not run cleanup at all. It was gated on
+  // the unseen rule only, and the other two rules - max posted age and expires_at - then ran corpus-wide from a run
+  // that had looked at one source: on 13 Dec a single-source run expired 1,000 jobs and purged 119 that way. A run
+  // that did not look at the corpus cannot judge the corpus. Sharded runs keep the behaviour they had, because a
+  // shard cycle does cover every source.
+  const runCleanupPhase = shouldRunCleanupPhase({
+    isSkipCleanup,
+    sourceFilter,
+    maxSourcesLimit: MAX_SOURCES_LIMIT,
+    offset: OFFSET,
+    maxPerSource: MAX_PER_SOURCE,
+  });
+  if (runCleanupPhase && supabase) {
     // Destructive safety: unseen-based expiration needs a complete, full-corpus run whose sources did not
     // cross their write-error budgets. A tolerated failed row does not cost the run its expiry.
     const isFullRun = isFullRunForExpiry({
