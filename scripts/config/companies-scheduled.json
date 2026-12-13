@@ -144720,5 +144720,21 @@
   {"id": "ashby-symbiotic", "name": "Symbiotic", "type": "ashby", "target": "symbiotic", "enabled": true},
   {"id": "ashby-tajir", "name": "Tajir", "type": "ashby", "target": "tajir", "enabled": true},
   {"id": "ashby-tasman", "name": "Tasman Analytics", "type": "ashby", "target": "tasman", "enabled": true},
-  {"id": "ashby-tdv", "name": "The Deep View", "type": "ashby", "target": "tdv", "enabled": true}
+  {"id": "ashby-tdv", "name": "The Deep View", "type": "ashby", "target": "tdv", "enabled": true},
+  {"id": "ashby-teambridge", "name": "Teambridge", "type": "ashby", "target": "teambridge", "enabled": true},
+  {"id": "ashby-tenor", "name": "Tenor", "type": "ashby", "target": "tenor", "enabled": true},
+  {"id": "ashby-terminal-industries", "name": "Terminal Industries", "type": "ashby", "target": "terminal-industries", "enabled": true},
+  {"id": "ashby-ternary", "name": "Ternary", "type": "ashby", "target": "ternary", "enabled": true},
+  {"id": "ashby-theydo", "name": "TheyDo", "type": "ashby", "target": "theydo", "enabled": true},
+  {"id": "ashby-togal-ai", "name": "Togal AI", "type": "ashby", "target": "togal-ai", "enabled": true},
+  {"id": "ashby-tourlane", "name": "Tourlane", "type": "ashby", "target": "tourlane", "enabled": true},
+  {"id": "ashby-unlikelyai", "name": "UnlikelyAI", "type": "ashby", "target": "unlikelyai", "enabled": true},
+  {"id": "ashby-vanilla", "name": "Vanilla Technologies", "type": "ashby", "target": "vanilla", "enabled": true},
+  {"id": "ashby-vitl", "name": "VITL", "type": "ashby", "target": "vitl", "enabled": true},
+  {"id": "ashby-vivian-health", "name": "Vivian Health", "type": "ashby", "target": "vivian-health", "enabled": true},
+  {"id": "ashby-vlogic", "name": "VLogic", "type": "ashby", "target": "vlogic", "enabled": true},
+  {"id": "ashby-vow", "name": "Vow", "type": "ashby", "target": "vow", "enabled": true},
+  {"id": "ashby-xephyr", "name": "Xephyr", "type": "ashby", "target": "xephyr", "enabled": true},
+  {"id": "ashby-zayzoon", "name": "ZayZoon", "type": "ashby", "target": "zayzoon", "enabled": true},
+  {"id": "ashby-ziplines", "name": "Ziplines, Inc.", "type": "ashby", "target": "ziplines", "enabled": true}
 ]
