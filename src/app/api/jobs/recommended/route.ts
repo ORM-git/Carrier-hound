@@ -15,6 +15,7 @@ import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
 import { loadDisplayScoreAnswers, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
+import { experienceFact } from "@/lib/jobs/jobFacts";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
@@ -1678,6 +1679,44 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       serverTiming.push(`hydrate;dur=${Date.now() - hydrateStart}`);
     }
 
+    // Owner, 13 Dec: the experience chip is a fact, not a placeholder. The ranking select never reads
+    // jobs.min_experience_years / max_experience_years (the required-years filter applies them in SQL, and the page rows
+    // only need the label), so the label was derived from the description alone - which a lean Pro row then drops on the
+    // way out, leaving nothing to derive from and printing the unknown placeholder on every card. Read the two numeric
+    // bounds for the rows that are actually served and hand them to the same experienceFact the search route uses, so
+    // the chip and the detail can never disagree. One primary-key read on at most one page, under the hydration budget:
+    // a project without the columns, or a read that misses its budget, keeps the description-derived label instead of
+    // failing the page.
+    if (hasServiceKey && paginatedJobs.length > 0) {
+      const yearsDeadline = cappedBy(Date.now() + HYDRATE_BUDGET_MS);
+      try {
+        const yearsOutcome = await withQueryBudget(
+          supabaseAdmin
+            .from("jobs")
+            .select("id, min_experience_years, max_experience_years")
+            .or(VISIBLE_SOURCE_FILTER)
+            .in("id", paginatedJobs.map((row: any) => String(row.id))),
+          undefined,
+          yearsDeadline
+        );
+        if (yearsOutcome.kind !== "timeout" && !yearsOutcome.result.error && Array.isArray(yearsOutcome.result.data)) {
+          const yearsById = new Map<string, any>(
+            yearsOutcome.result.data.map((r: any) => [String(r.id), r])
+          );
+          for (const row of paginatedJobs) {
+            const years = yearsById.get(String(row.id));
+            if (!years) continue;
+            row.min_experience_years = years.min_experience_years ?? null;
+            row.max_experience_years = years.max_experience_years ?? null;
+          }
+        }
+      } catch (yearsError: any) {
+        log.warn("experience bounds read failed; serving the description-derived label", {
+          error: yearsError?.message || String(yearsError),
+        });
+      }
+    }
+
     timing.rows("rankedRows", cappedJobs.length);
     timing.rows("returnedRows", paginatedJobs.length);
     timing.begin("format");
@@ -1770,6 +1809,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         applyDestination: classifyApplyDestination(""),
         description: "",
         skills: [],
+        // The same derivation the Pro branch gets from leanProListFields, from the bounds just read (a Free row keeps
+        // its description server-side, so the text path is not available here).
+        experience: experienceFact(row),
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,

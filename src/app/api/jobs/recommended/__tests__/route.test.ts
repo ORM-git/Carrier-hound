@@ -4,6 +4,10 @@ import { getLiveJobs } from "@/lib/jobs/service";
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+import { jobFacts } from "@/lib/jobs/jobFacts";
+
+/** The route's page-local required-years read (see the run() guard below). */
+const EXPERIENCE_BOUNDS_COLS = "id, min_experience_years, max_experience_years";
 
 const state = vi.hoisted(() => ({
   users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,
@@ -46,6 +50,14 @@ vi.mock("@supabase/supabase-js", () => {
     const run = () => {
       if (state.failWhen?.(table, selectedCols)) return { data: null, count: null, error: { message: "injected failure" } };
       const result = runQuery();
+      // The experience-bounds read is decoration on the rows already served (the card's chip), not part of the pool,
+      // candidate or hydration shape these tests guard: a page read of at most 25 primary keys. Recording it would
+      // turn every "the pool was read as N arms" and "one candidate query" assertion into a count of a different
+      // thing, so it is executed but not logged as one of those reads.
+      if (table.startsWith("jobs") && selectedCols === EXPERIENCE_BOUNDS_COLS) {
+        result.data = projectRows(result.data, selectedCols);
+        return result;
+      }
       if (table.startsWith("jobs")) {
         state.reads.push({ table, clauses: [...clauses] });
         result.data = projectRows(result.data, selectedCols);
@@ -2933,5 +2945,50 @@ describe("category chips with their own branch: the predicate matches the catego
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.jobs.map((j: any) => j.id)).toEqual(["pr-1"]);
+  });
+});
+
+// Owner, 13 Dec: the card's experience chip is a fact, not a placeholder. Live, 74 of 74 Recommended cards printed
+// "0+ years" beside a level of Senior, Staff, Mid-Senior, Entry or Director: the ranking select never read the
+// required-years bounds, so every row fell through to the unknown label. These two tests pin both halves on the wire
+// the card actually receives - a row that states a requirement prints it, and a row that states none says so.
+describe("the experience chip's value on the recommended wire", () => {
+  const row = (id: string, title: string, overrides: Record<string, any> = {}) => ({
+    id, title, category: "engineering", company: "Co " + id, company_id: "co_" + id, location: "Remote", remote: true,
+    remote_scope: "worldwide", country_code: "US", job_type: "full-time", verified: true,
+    posted_at: "2026-12-10T10:00:00Z", created_at: "2026-12-10T10:00:00Z", first_seen_at: "2026-12-10T10:00:00Z",
+    apply_url: "https://example.com/apply", source_type: "direct", source: "direct",
+    description: "Build the platform with the team.", skills: [], status: "active", is_active: true, logo_url: null,
+    ...overrides,
+  });
+
+  it("prints the requirement a row states, from the bounds the ranking select never read", async () => {
+    const stated = row("exp-stated", "Senior Backend Engineer", { min_experience_years: 5, max_experience_years: 8 });
+    state.tables.jobs = [stated];
+    state.tables.jobs_public = [stated];
+
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBe(1);
+    // 5-8 years in the corpus's own short form (jobFacts.shortYears), not the placeholder.
+    expect(body.jobs[0].experience).toBe("5-8 yrs");
+  });
+
+  it("says Not stated, never 0+ years, when the row states no requirement at all", async () => {
+    const silent = row("exp-silent", "Senior Backend Engineer", { min_experience_years: null, max_experience_years: null });
+    state.tables.jobs = [silent];
+    state.tables.jobs_public = [silent];
+
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBe(1);
+    // The wire carries the derived fact, and carries nothing when there is nothing to derive: the label the card
+    // prints for that nothing is jobFacts' job, and it says the fact is missing rather than inventing "0+ years".
+    expect(body.jobs[0].experience).toBeNull();
+    expect(jobFacts({ ...body.jobs[0], title: "Senior Backend Engineer" }).experience).toBe("Not stated");
+    // The level beside it is still a real fact: the two are independent, and the pair no longer contradicts itself.
+    expect(body.jobs[0].title).toBe("Senior Backend Engineer");
   });
 });

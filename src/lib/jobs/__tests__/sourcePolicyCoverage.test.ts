@@ -13,7 +13,8 @@ const SITES: Record<string, number> = {
   "src/app/api/jobs/search/route.ts": 2,
   "src/app/api/jobs/pro/route.ts": 4,
   "src/app/api/jobs/top10/route.ts": 3,
-  "src/app/api/jobs/recommended/route.ts": 5,
+  // 6: the page-local required-years read (the card's experience chip) joins the five pool/candidate/hydration reads.
+  "src/app/api/jobs/recommended/route.ts": 6,
   "src/app/api/jobs/suggest/route.ts": 1,
   "src/app/api/stats/route.ts": 1,
   "src/lib/jobs/radarAggregate.ts": 1,

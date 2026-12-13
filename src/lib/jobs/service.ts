@@ -63,7 +63,7 @@ export interface LiveJob {
   max_experience_years?: number | null;
   /**
    * The experience label both surfaces print, derived server-side from the job's full text (experienceFact) before a
-   * lean row drops its description. Null when the server could not read the text; jobFacts then prints "0+ years".
+   * lean row drops its description. Null when the server could not read the text; jobFacts then prints "Not stated".
    */
   experience?: string | null;
   category: string;
