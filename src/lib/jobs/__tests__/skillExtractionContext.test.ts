@@ -176,3 +176,14 @@ describe("a customer list names other companies, not the candidate's skills", ()
     expect(r.skills).not.toContain("GitLab");
   });
 });
+
+describe("agency boilerplate in the plural", () => {
+  it("drops 'are currently recruiting' as well as 'is recruiting'", () => {
+    const r = extractJobSkills({
+      title: "Band 7 Cath Lab Radiographer",
+      description: "The Radiography team at Pulse are currently recruiting for a Band 7 Cath Lab Radiographer.",
+      company: "Pulse Healthcare",
+    });
+    expect(r.skills).not.toContain("Recruiting");
+  });
+});
