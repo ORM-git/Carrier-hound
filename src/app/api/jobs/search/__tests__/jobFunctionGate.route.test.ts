@@ -99,14 +99,22 @@ describe("the Job Function v2 gate, asserted on the clause the route sends", () 
     expect(strict!.ors.join(" | ")).toContain("category.in.(");
   });
 
-  it("the strict page carries the category; the rung that relaxes it does not", async () => {
+  it("no rung ever drops the category, however short the page is", async () => {
+    // Owner, 13 Dec: the category is not a relaxation rung. This used to assert the opposite - that the last rung
+    // had dropped the category - which was true while the category was the final rung. Now the strict page carries
+    // it and every rung after it carries it too; what a rung may drop is a softer filter, never this one.
     process.env.JOB_FUNCTION_FILTER_V2_ENABLED = "true";
     process.env.TIER_CONTINUATION_ENABLED = "true";
     await run();
-    // The table is empty, so the strict page comes up short and the category rung runs.
-    const strict = state.groups.find(carriesCategory);
-    expect(strict, "the strict page must carry the category").toBeTruthy();
-    const rung = state.groups[state.groups.length - 1];
-    expect(carriesCategory(rung), "the relaxed rung must not carry the category").toBe(false);
+    // The table is empty. Measured: on an empty table the ladder does not step (there is nothing to continue into),
+    // so this file can only pin the half it can see - the strict page carries the category and no query in the
+    // request drops it. That every stepped rung also carries it is pinned behaviourally in searchLadder.test.ts,
+    // where the fixtures actually make the ladder run.
+    const carrying = state.groups.filter(carriesCategory);
+    expect(carrying.length, "the strict page must carry the category").toBeGreaterThan(0);
+    for (const g of state.groups) {
+      if (g.ors.length === 0 && g.ins.length === 0) continue; // a read with no filter clause at all
+      expect(carriesCategory(g), `a query dropped the category: ${g.ors.join(" | ")}`).toBe(true);
+    }
   });
 });

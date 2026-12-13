@@ -110,14 +110,19 @@ beforeEach(() => {
 const ids = (body: any) => (body.jobs || []).map((j: any) => j.id);
 
 describe("the category holds until everything softer has opened", () => {
-  it("category + job type + country: job type opens first, then the category, then the country - and each row says so", async () => {
+  it("category + job type + country: job type opens, then the country - the category never opens", async () => {
+    // Owner, 13 Dec: the category and the work model are not relaxation rungs, on either feed. This case used to
+    // admit the sales row through a "role" rung; now nothing admits it, and the page continues on the softer rungs
+    // only. The consequence is stated where it belongs rather than hidden here: /api/jobs/search has no tail, so a
+    // reader whose strict rows and softer rungs run out ends the list where it used to widen into another category.
     const res = await get("category=engineering&jobType=full-time&country_code=IN&page=1&pageSize=10&sortBy=newest");
     const body = await res.json();
-    expect(ids(body)).toEqual([STRICT.id, PART_TIME.id, SALES.id, WORLDWIDE.id]);
-    expect(body.jobs.map((j: any) => j.tierProvenance.relaxations)).toEqual([[], ["job_type"], ["role"], ["other_countries"]]);
+    expect(ids(body)).toEqual([STRICT.id, PART_TIME.id, WORLDWIDE.id]);
+    expect(ids(body)).not.toContain(SALES.id);
+    expect(body.jobs.map((j: any) => j.tierProvenance.relaxations)).toEqual([[], ["job_type"], ["other_countries"]]);
     // Same vocabulary as /api/jobs/recommended: rungs in ladder order, reader-facing labels.
-    expect(body.relaxed).toEqual({ rungs: ["job_type", "role", "other_countries"], labels: ["Job type", "Category", "Country"] });
-    expect(res.headers.get("x-cm-relaxed")).toBe("job_type,role,other_countries");
+    expect(body.relaxed).toEqual({ rungs: ["job_type", "other_countries"], labels: ["Job type", "Country"] });
+    expect(res.headers.get("x-cm-relaxed")).toBe("job_type,other_countries");
   });
 
   it("an on-site row from another country never widens in (row 71 T7)", async () => {
@@ -206,14 +211,15 @@ describe("the salary floor never relaxes itself (owner, 13 Dec)", () => {
 });
 
 describe("every reader, not only the personalised ones", () => {
-  it("a guest with only a category chip continues past the strict pool, with provenance", async () => {
+  it("a guest with only a category chip gets the strict page: the category is the one filter that never widens", async () => {
     const body = await (await getGuest("category=engineering&page=1&pageSize=10&sortBy=newest")).json();
-    // Only the category was set, so every engineering row is strict and the sales row is the one the rung admits.
-    expect(ids(body).slice().sort()).toEqual([STRICT.id, PART_TIME.id, WORLDWIDE.id, SALES.id].sort());
-    const byId = new Map(body.jobs.map((j: any) => [j.id, j.tierProvenance]));
-    expect(byId.get(STRICT.id)).toEqual({ tier: 0, relaxations: [] });
-    expect(byId.get(SALES.id)).toEqual({ tier: 1, relaxations: ["role"] });
-    expect(body.relaxed).toEqual({ rungs: ["role"], labels: ["Category"] });
+    // This is the shape the old defect had: the only filter set was a category, so the category rung was the only
+    // rung that could fire, and it admitted the sales row. Owner, 13 Dec: the category is not a rung. With nothing
+    // softer set, nothing widens, and the page is the strict pool.
+    expect(ids(body).slice().sort()).toEqual([STRICT.id, PART_TIME.id, WORLDWIDE.id].sort());
+    expect(ids(body)).not.toContain(SALES.id);
+    expect(body.jobs.every((j: any) => j.tierProvenance === undefined)).toBe(true);
+    expect(body.relaxed).toBeUndefined();
   });
 });
 
