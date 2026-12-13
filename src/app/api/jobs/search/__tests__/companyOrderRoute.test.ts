@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeAll } from "vitest";
+import { decodeCursor } from "@/lib/pagination/cursor";
 
 // Two loads of the same search URL must return the same first page: the same ids, in the same order. A reader
 // who reloads is asking the same question twice, and the answer must not depend on whether one of the two loads
@@ -129,6 +130,21 @@ describe("diversity is a property of the order, not of the page", () => {
     // reader's first screen was that company's career page.
     expect(new Set(served.map((j: any) => j.companyGroupId)).size).toBe(25);
     expect(body.hasNextPage).toBe(true);
+  });
+
+  it("takes the cursor from the oldest row the page actually served", async () => {
+    seed();
+    const res = await search(new Request(URL_));
+    const body = await res.json();
+    const served = body.jobs || [];
+
+    // The page is a slice of one ordered set, so its cursor is simply the oldest row in that slice. If a later step
+    // ever reorders a page after its cursor is taken, this fails on the value rather than on a grep for a call.
+    const oldest = served.reduce((a: any, b: any) => (String(a.postedAt) <= String(b.postedAt) ? a : b));
+    const decoded = decodeCursor(body.nextCursor);
+    expect(decoded).not.toBeNull();
+    expect(decoded!.id).toBe(oldest.id);
+    expect(decoded!.posted_at).toBe(oldest.postedAt);
   });
 
   it("serves every row exactly once across the walk", async () => {

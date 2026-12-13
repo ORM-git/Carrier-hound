@@ -1437,8 +1437,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       rows = rankByCompany(rows as any[]);
     }
 
-    if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope });
-
     // One structured line per load, only when asked for, so a feed anomaly is pinned from the request itself: the
     // params as received, whether the service key was present (it decides the table), which query shape ran, and the
     // ids that came back. No PII, no bodies, nothing a caller did not already send.
