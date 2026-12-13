@@ -1,0 +1,51 @@
+// @vitest-environment jsdom
+// Owner bar, 13 Dec: no error page anywhere in the path - and no plausible claim made from no evidence. A failed first
+// load used to render "No positions currently found. We refresh verified career site postings regularly.", which tells
+// the reader the market is empty when the truth is we could not ask. Empty is a fact about the corpus; an error is a
+// fact about the request.
+import React from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { flush, h, installBrowserStandIns, resetHarness } from "./jobsHarness";
+
+vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
+vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
+vi.mock("@/lib/billing/subscription", async () => (await import("./jobsHarness")).billingMock());
+vi.mock("@/lib/tracker/storage", async () => (await import("./jobsHarness")).trackerMock());
+vi.mock("@/lib/resume/storage", async () => (await import("./jobsHarness")).resumeStorageMock());
+vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigationMock());
+vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
+vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
+vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
+
+import JobsPage from "@/app/jobs/page";
+
+beforeAll(installBrowserStandIns);
+beforeEach(() => {
+  resetHarness();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/jobs");
+  h.user = { id: "fx-pro", email: "pro@example.invalid" };
+  h.isPro = true;
+});
+afterEach(() => cleanup());
+
+describe("a failure is never reported as an empty market", () => {
+  it("a first-page failure with no rows shows the error block, not the empty state", async () => {
+    h.transport = async () => ({ jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "network down" });
+    render(<JobsPage />);
+    await flush();
+    await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 8000 });
+    expect(document.body.textContent).toContain("Couldn't load jobs");
+    expect(document.body.textContent).not.toContain("No positions currently found");
+    // Revert-first: restore `res.error === "degraded"` and this fails - the reader lands on the empty-market line.
+  }, 20000);
+
+  it("a genuinely empty answer with no error still shows the empty-market message", async () => {
+    h.transport = async () => ({ jobs: [], totalCount: 0, nextCursor: null, hasNextPage: false });
+    render(<JobsPage />);
+    await flush();
+    await waitFor(() => expect(document.body.textContent).toContain("No positions currently found"), { timeout: 8000 });
+    expect(screen.queryByTestId("search-degraded-state")).toBeNull();
+  }, 20000);
+});

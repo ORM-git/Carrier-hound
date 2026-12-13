@@ -1422,7 +1422,14 @@ function JobsPageInner() {
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
           setEntitlementUnknown(Boolean((res as { entitlementUnknown?: boolean }).entitlementUnknown));
-          setIsDegraded(Boolean(res.isDegraded || res.error === "degraded") && !keepRowsOnScreen);
+          // Owner bar, 13 Dec: no error page anywhere in the path, and no plausible claim made from no evidence.
+          // A failed first load used to fall through to "No positions currently found" unless the error string
+          // happened to be exactly "degraded", so a real failure was reported to the reader as an empty market.
+          // Empty is a fact about the corpus; an error is a fact about the request. Any failure that leaves nothing
+          // to render now takes the error state with its Retry. The two rejections keep their own surfaces below
+          // (a forbidden answer has a surface, an unknown category has its own message), so they are excluded here.
+          const isRequestFailure = Boolean(res.error) && res.error !== "unknown-category" && res.error !== "forbidden";
+          setIsDegraded(Boolean(res.isDegraded || isRequestFailure) && !keepRowsOnScreen);
           setFeedWiderSet(Boolean(res.widerSet));
           // A rejected request is not a load failure and not an empty result: it goes to the surface
           // that already answers it. Suspended accounts get the app's blocked-account notice (the same
