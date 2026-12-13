@@ -384,11 +384,24 @@ async function runRegressionTests() {
       }
       return {
         update: () => ({
-          eq: async (_col: string, id: string) => {
-            attempts[id] = (attempts[id] || 0) + 1;
-            if (id === 'permanent') return { error: { message: 'canceling statement due to statement timeout' } };
-            if (id === 'flaky' && attempts[id] === 1) return { error: { message: 'transient' } };
-            return { error: null };
+          eq: (_col: string, id: string) => {
+            const attempt = () => {
+              attempts[id] = (attempts[id] || 0) + 1;
+              if (id === 'permanent') return { error: { message: 'canceling statement due to statement timeout' } };
+              if (id === 'flaky' && attempts[id] === 1) return { error: { message: 'transient' } };
+              return { error: null };
+            };
+            // The real chain is .eq(id).lt(last_seen_at, stamp).select('id'): the update is conditional on this
+            // run's stamp being newer than the row's stored last_seen_at. A mock that stops at .eq cannot run it.
+            return {
+              lt: (_c: string, _s: string) => ({
+                select: async (_cols: string) => {
+                  const r = attempt();
+                  return { error: r.error, data: r.error ? null : [{ id }] };
+                },
+              }),
+              then: (resolve: (v: any) => any) => resolve(attempt()),
+            };
           },
         }),
       };

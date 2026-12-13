@@ -114,6 +114,8 @@ export interface SourceStats {
   unchanged?: number;
   /** Unchanged rows whose heartbeat actually landed (unchanged - unchangedTouched = touch failures). */
   unchangedTouched?: number;
+  /** Update writes the guard skipped because another run had already refreshed the row after this one fetched it. */
+  raceSkipped?: number;
   /** Per compared column, how many rows in this source actually differed. The churn measurement. */
   changedColumns?: Record<string, number>;
   skipped: number;

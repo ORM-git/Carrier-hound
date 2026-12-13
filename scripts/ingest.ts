@@ -1604,6 +1604,7 @@ export async function updateExistingJobs(
   chunkSize: number = 5
 ): Promise<string | null> {
   let firstError: string | null = null;
+  let raceLost = 0;
   for (let i = 0; i < toUpdate.length; i += chunkSize) {
     const chunk = toUpdate.slice(i, i + chunkSize);
     const descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>> = [];
@@ -1612,21 +1613,36 @@ export async function updateExistingJobs(
         // An unknown source date must not erase a previously known posting date; discovered_at is
         // insert-only. Same builder the change decision compares against, so the two cannot drift.
         const updateItem = buildJobUpdatePayload(item);
+        // Conditional on this run's stamp being newer than the row's stored last_seen_at. Two overlapping runs can
+        // both read the same row as changed; without the condition the later write overwrites the earlier one's
+        // fresher row with older content, and the row ends up holding fields from both fetches. Inserts are
+        // protected by the unique constraint turning that race into a loud 23505; updates had no protection at all.
+        const seenAt = new Date().toISOString();
         const doUpdate = () =>
           supabase
             .from('jobs')
             .update({
               ...updateItem,
-              last_seen_at: new Date().toISOString(),
+              last_seen_at: seenAt,
               is_active: true,
               status: 'active',
             })
-            .eq('id', id);
+            .eq('id', id)
+            .lt('last_seen_at', seenAt)
+            .select('id');
 
-        let { error: updErr } = await doUpdate();
+        let { error: updErr, data: updData } = await doUpdate();
         if (updErr) {
           await new Promise((r) => setTimeout(r, retryDelayMs));
-          ({ error: updErr } = await doUpdate());
+          ({ error: updErr, data: updData } = await doUpdate());
+        }
+
+        // The guard filtered the write: another run refreshed this row after this one fetched it, so its content is
+        // newer than ours. Counted and reported, never dropped in silence - a row missing from the update count has
+        // to be visible in the run log, or a mixed row becomes invisible instead of loud.
+        if (!updErr && Array.isArray(updData) && updData.length === 0) {
+          raceLost++;
+          return;
         }
 
         if (!updErr) {
@@ -1655,6 +1671,11 @@ export async function updateExistingJobs(
         .upsert(Array.from(byJobId.values()), { onConflict: 'job_id' })) ?? { error: null };
       if (descErr) console.warn(`   ⚠️ job_descriptions batch upsert failed (non-fatal): ${descErr.message || descErr}`);
     }
+  }
+  if (raceLost > 0) {
+    stats.raceSkipped = (stats.raceSkipped || 0) + raceLost;
+    console.warn(`   \u21b7 [Update Race] ${raceLost} row(s) were refreshed by another run after this one fetched them; `
+      + `their writes were skipped rather than overwriting the newer content.`);
   }
   return firstError;
 }
