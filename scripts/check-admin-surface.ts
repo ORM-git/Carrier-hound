@@ -48,6 +48,11 @@ const GUARDS: Guard[] = [
     protects: "every module under src/lib/api/ is documented in docs/client-schema-validation.md",
   },
   {
+    name: "config drift",
+    script: "scripts/check-config-drift.ts",
+    protects: "package.json and the other pinned config files changed only with a deliberate baseline update",
+  },
+  {
     name: "lifecycle cleanup",
     script: "scripts/test-lifecycle-cleanup.ts",
     protects: "listeners and timers registered in an effect are paired with their removal",
