@@ -22,13 +22,7 @@ export const CATEGORY_TITLE_FALLBACK_ENABLED = false;
 
 export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   education: ["education", "teacher", "teaching"],
-  logistics: [
-    // a different occupation that carries the supply-chain word in its title. Every word here passed the per-word
-    // gate: the rows it removes were read, and at least eleven of twelve were a different occupation.
-    "engineer", "engineering", "developer", "architect", "software", "scientist",
-    "sales", "account executive", "account manager", "business development",
-    "accountant", "accounting", "auditor", "driver",
-  ],
+  logistics: ["logistics", "warehouse", "supply chain"],
   "construction-trades": ["construction", "electrician", "plumber"],
   hospitality: ["hospitality", "hotel", "restaurant"],
   retail: ["retail", "cashier", "store manager"],
