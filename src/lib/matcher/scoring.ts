@@ -790,7 +790,15 @@ export function clampMatchScore(score: number): number {
 export function remapMatchScore(raw: number): number {
   if (typeof raw !== "number" || Number.isNaN(raw)) return MATCH_SCORE_FLOOR;
   const r = Math.max(0, Math.min(100, raw));
-  const v = r <= 78 ? 50 + (r * 45) / 78 : 95 + ((r - 78) * 4) / 22;
+  // Calibrated 13 Dec against the graded ranker (PR #2071). The 9 Dec curve (raw 78 -> 95) was fitted to a scorer whose
+  // parts were all-or-nothing, so a raw 72 - an ordinary mid-level match - already read 92. With the parts graded the
+  // raw distribution is p10 61 / p50 72 / p90 88, and a straight line from the floor still reads 85 at the median
+  // because the floor is fixed at 50. The curve is therefore shallow where the mass is and steepens towards the top:
+  // raw 45 -> 61, raw 72 -> 78, raw 88 -> 91, raw 90 -> 93, raw 100 -> 99. Endpoints unchanged (floor 50, cap 99).
+  const v = r <= 35 ? 50 + (r * 12) / 35
+    : r <= 66 ? 62 + ((r - 35) * 30) / 31
+    : r <= 85 ? 92 + ((r - 66) * 4) / 19
+    : 96 + ((r - 85) * 3) / 15;
   return Math.round(Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, v)) * 100) / 100;
 }
 
