@@ -17,7 +17,9 @@ const {
   readAssuranceLevel,
   redeemRecoveryCode,
   requiresSecondFactor,
+  secondFactorReadiness,
   secondFactorSatisfied,
+  MIN_RECOVERY_CODES,
 } = await import("@/lib/admin/mfa");
 
 function token(aal: string | null): string {
@@ -31,10 +33,15 @@ const PAST = new Date(Date.now() - 86_400_000).toISOString();
 
 let hashes: string[] = [];
 
+// The factor only enforces when the recovery path is provisioned: MIN_RECOVERY_CODES configured and unexpired
+// code hashes. Usage is not counted anywhere here - the fixtures carry a full set of hashes, not a set of
+// unused ones. The under-provisioned case has its own tests below.
+const OTHER_CODES = ["MNOP-QRST-UVWX", "YZAB-CDEF-GHIJ"];
+
 beforeEach(async () => {
   claims.clear();
   storeDown.value = false;
-  hashes = [await hashRecoveryCode(CODE)];
+  hashes = [await hashRecoveryCode(CODE), ...(await Promise.all(OTHER_CODES.map(hashRecoveryCode)))];
 });
 
 function env(extra: Record<string, string | undefined> = {}) {
@@ -102,6 +109,49 @@ describe("admin second factor", () => {
   it("fails closed when no codes are configured", async () => {
     const r = await redeemRecoveryCode(CODE, { env: env({ ADMIN_MFA_RECOVERY_CODE_HASHES: "" }) });
     expect(r).toEqual({ ok: false, reason: "not_configured" });
+  });
+
+  it("enforces only when the flag is on and the recovery path is provisioned", () => {
+    // Off is the deliberate state and the only silent one.
+    expect(secondFactorReadiness({})).toMatchObject({ enforced: false, reason: "flag_off" });
+    // On with a full set: enforced.
+    expect(secondFactorReadiness(env())).toMatchObject({ enforced: true, reason: "enforced", recoveryCodesConfigured: MIN_RECOVERY_CODES });
+    // On with too few codes: NOT enforced, and it says why rather than quietly doing nothing.
+    expect(secondFactorReadiness(env({ ADMIN_MFA_RECOVERY_CODE_HASHES: hashes[0] }))).toMatchObject({
+      enforced: false,
+      reason: "not_enough_codes",
+      recoveryCodesConfigured: 1,
+    });
+    // On with a full set that has expired: NOT enforced either.
+    expect(secondFactorReadiness(env({ ADMIN_MFA_RECOVERY_EXPIRES_AT: PAST }))).toMatchObject({
+      enforced: false,
+      reason: "codes_expired",
+    });
+    // On with no expiry bound at all: treated as expired, not as unlimited.
+    expect(secondFactorReadiness(env({ ADMIN_MFA_RECOVERY_EXPIRES_AT: "" }))).toMatchObject({
+      enforced: false,
+      reason: "codes_expired",
+    });
+  });
+
+  it("admits the request instead of locking the only admin out when the factor cannot be enforced", async () => {
+    // The flag is on but there is one code: enforcing here is one lost phone away from a lockout with no way
+    // back that does not involve editing environment variables. It admits, and the reason says which state.
+    const underProvisioned = env({ ADMIN_MFA_RECOVERY_CODE_HASHES: hashes[0] });
+    expect(await secondFactorSatisfied(token("aal1"), null, { env: underProvisioned })).toEqual({
+      ok: true,
+      reason: "not_enforced:not_enough_codes",
+    });
+    expect(await secondFactorSatisfied(token("aal1"), null, { env: env({ ADMIN_MFA_RECOVERY_EXPIRES_AT: PAST }) })).toEqual({
+      ok: true,
+      reason: "not_enforced:codes_expired",
+    });
+  });
+
+  it("still refuses an aal1 session once the recovery path is provisioned", async () => {
+    const r = await secondFactorSatisfied(token("aal1"), null, { env: env() });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe("no_match");
   });
 
   it("fails closed when the shared store is down, rather than letting a code be reused", async () => {

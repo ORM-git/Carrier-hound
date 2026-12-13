@@ -12,6 +12,9 @@ export default function AdminLayout({
 }) {
   const router = useRouter();
   const [adminEmail, setAdminEmail] = useState<string>("");
+  // Set when the second factor is switched on but cannot be enforced (see secondFactorReadiness). The
+  // panel says so in the open: a lock that is not locked must not look like one.
+  const [mfaNotice, setMfaNotice] = useState<string>("");
   const [isAuthorized, setIsAuthorized] = useState<boolean>(false);
   const [checking, setChecking] = useState<boolean>(true);
 
@@ -44,6 +47,12 @@ export default function AdminLayout({
 
         if (isMounted) {
           setAdminEmail(typeof body.email === "string" ? body.email : "");
+          const mfa = body?.mfa;
+          setMfaNotice(
+            mfa && mfa.enforced === false && mfa.reason !== "flag_off"
+              ? `Second factor is switched on but NOT ENFORCED: ${mfa.reason === "not_enough_codes" ? `${mfa.recoveryCodesConfigured} of ${mfa.minRecoveryCodes} recovery codes configured` : "the configured recovery codes have expired"}. Admin requests are being admitted without a second factor.`
+              : ""
+          );
           setIsAuthorized(true);
           setChecking(false);
         }
@@ -82,6 +91,15 @@ export default function AdminLayout({
 
       {/* Main Admin Content Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {mfaNotice ? (
+          <div
+            role="alert"
+            className="mb-6 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+          >
+            <span className="font-semibold">Security: </span>
+            {mfaNotice}
+          </div>
+        ) : null}
         {children}
       </main>
 

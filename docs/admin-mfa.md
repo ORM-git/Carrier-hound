@@ -18,6 +18,24 @@ What exists in code (`src/lib/admin/mfa.ts`, called from `verifyAdminSession`):
 - **Failure modes, deliberately:** no codes configured while the flag is on refuses the recovery path
   (fails closed on the factor); an unset or past expiry refuses every code; a shared-store outage
   refuses rather than allows, because a store outage must never make a single-use code reusable.
+- **Readiness gate (`MIN_RECOVERY_CODES = 3`).** The flag only *enforces* when at least three unexpired
+  recovery codes are configured. With fewer, or with an expired or unset expiry, the factor is **not
+  enforced** and the state is announced: an `error`-level log line with the reason and the fix, and the
+  admin panel shows a banner read from `/api/admin/me` (`mfa.enforced`, `mfa.reason`,
+  `mfa.recoveryCodesConfigured`). The direction is deliberate - enforcing with an unusable recovery path is one
+  lost phone away from a lockout whose only exit is editing Cloudflare Pages environment variables, and a
+  security flag that quietly does nothing because it was misconfigured is worse than one that is off.
+
+  **Setting the flag is not the same as being protected.** With the flag on and an under-provisioned or
+  expired recovery path, `secondFactorSatisfied` returns `ok: true, reason: "not_enforced:<why>"` and admin
+  requests are admitted with no second factor. That is the deliberate trade against locking the only admin
+  out, and it is loud in three places (error log, `/api/admin/me`, panel banner) - but read this sentence
+  before assuming the flag on means the factor is on.
+
+  **`recoveryCodesConfigured` counts configured-and-unexpired hashes, not redeemable ones.** A code is spent
+  through the shared-store claim and the env var cannot shrink at runtime, so a deployment that has burned
+  two of its three codes still reports three. Counting what is actually left needs one claim check per hash
+  on every admin request, which is a separate design decision and is tracked as a follow-up.
 
 ## What the code does today (repo evidence)
 
@@ -31,8 +49,12 @@ What exists in code (`src/lib/admin/mfa.ts`, called from `verifyAdminSession`):
   through `src/lib/security/authMonitor.ts`.
 - Because admin sign-in is Google-only, the second factor in practice is whatever the owner's Google
   account enforces (Google 2-Step Verification). The repo cannot see or prove that setting.
-- Nothing in `src/lib/admin`, `src/app/api/admin`, `src/app/admin` or `src/middleware.ts` reads a Supabase
-  assurance level (`aal`) or any MFA factor. The guard test checks this, so this doc cannot drift quietly.
+- Only `src/lib/admin/mfa.ts` reads a Supabase assurance level (`aal`); `src/lib/admin/auth.ts` is the only
+  caller. The guard test checks that no other file mentions one, so this doc cannot drift quietly.
+- The middleware admin gate (`isAdminRouteOrApi` in `src/middleware.ts`) enforces the allow-list and a
+  confirmed email, and **does not evaluate the second factor**. With the flag on, an `/admin` page shell
+  can therefore render while every API behind it refuses. That is the right direction to fail, and it also
+  means a test that loads `/admin` and sees a heading proves nothing about the factor.
 
 ## What would be needed for real enforcement (not done, owner decision)
 
