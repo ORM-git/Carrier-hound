@@ -43,7 +43,7 @@ export function replayableHeaders(h: Headers): Record<string, string> {
 }
 
 /** The id this hit answers with, and the id of the compute behind it. */
-const requestId = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : Math.random().toString(36).slice(2));
+const requestId = () => globalThis.crypto.randomUUID();
 
 function cachedResponse(state: "hit" | "stale", entry: { body: string; headers?: Record<string, string>; originRequestId?: string | null }): Response {
   const headers = new Headers({ "content-type": "application/json", ...(entry.headers ?? {}), "x-cm-shared-cache": state });
