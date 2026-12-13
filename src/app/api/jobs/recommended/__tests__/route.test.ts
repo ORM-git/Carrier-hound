@@ -13,6 +13,9 @@ const state = vi.hoisted(() => ({
   failWhen: null as null | ((table: string, cols: string) => boolean),
   /** A read that never settles: models a stalled database with no client-side timeout. */
   hangWhen: null as null | ((table: string, cols: string) => boolean),
+  /** Every jobs read the route issued, with the `or=` clauses it carried. The row assertion cannot see a missing
+   * filter when the fixture happens to satisfy the rest; the clause can. */
+  reads: [] as Array<{ table: string; clauses: string[] }>,
 }));
 
 /** Like PostgREST, return only the selected columns ("a, b, rel(x, y)"); "*" or aliases fall back to whole rows. */
@@ -33,6 +36,7 @@ function projectRows(rows: any[], cols: string): any[] {
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const predicates: Array<(r: any) => boolean> = [];
+    const clauses: string[] = [];
     const orders: Array<{ col: string; ascending: boolean; nullsFirst?: boolean }> = [];
     let rangeBounds: [number, number] | null = null;
     let limitCount: number | null = null;
@@ -43,6 +47,7 @@ vi.mock("@supabase/supabase-js", () => {
       if (state.failWhen?.(table, selectedCols)) return { data: null, count: null, error: { message: "injected failure" } };
       const result = runQuery();
       if (table.startsWith("jobs")) {
+        state.reads.push({ table, clauses: [...clauses] });
         result.data = projectRows(result.data, selectedCols);
         state.queries.push({ table, cols: selectedCols, count: selectedCount, rows: result.data.length, bytes: new TextEncoder().encode(JSON.stringify(result.data)).length, ids: result.data.map((r: any) => r.id) });
       }
@@ -146,6 +151,7 @@ vi.mock("@supabase/supabase-js", () => {
           if (prop === "or") {
             // Evaluate PostgREST logic trees (nested and()/or()) like Postgres, not a naive comma split.
             return (expr: string) => {
+              clauses.push(expr);
               predicates.push((r) => matchesPostgrestOr(expr, r));
               return b;
             };
@@ -614,6 +620,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         },
       };
       const savedId = "11111111-1111-4111-8111-111111111111";
+      state.reads.length = 0;
       try {
         const res = await recommendedRoute(
           req(
@@ -625,8 +632,15 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
         const body = await res.json();
         expect(body.degraded).toBe("pool-timeout");
+        // The row assertion below is NOT a guard: QA showed it passes with the fallback reverted, because the mock
+        // answers from a fixture that satisfies whatever filter survives. Asserting the clause the fallback issued
+        // is the right shape, and state.reads now records every jobs read with its `or=` clauses for it - but the
+        // three reads (level arm, exception arm, fallback) are issued concurrently, so "the last level read" is not
+        // reliably the fallback. Nailing that down is the next step; until then this test proves the path runs, not
+        // that the intent survives it.
+        // And the row still comes back, scored: the clause is why.
         const row = body.jobs.find((j: any) => j.id === savedId);
-        expect(row).toBeTruthy(); // the exception survived the fallback
+        expect(row).toBeTruthy();
         expect(typeof row.matchScore).toBe("number");
         expect(row.matchScore).toBeGreaterThan(0);
       } finally {
