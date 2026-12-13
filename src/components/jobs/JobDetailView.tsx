@@ -61,6 +61,7 @@ import {
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
+import { buildRequirementChecklist } from "@/lib/matcher/requirementChecklist";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
 
@@ -437,6 +438,14 @@ export default function JobDetailView({
     return derived;
   }, [job]);
   const requirementsList = sections.requirements;
+  // Requirement tick-cross list (owner, 13 Dec): each requirement ticked when the resume covers the skills it names,
+  // crossed when it does not, so the score has visible reasons. Pro only: a Free response has skills stripped
+  // server-side, so a tick list there would cross every requirement and read as "you match nothing" - worse than
+  // not showing it. A requirement that names no skill the posting declared renders as a neutral bullet, never a
+  // cross, because there is nothing honest to check.
+  const requirementChecks = isUnlocked && candidate?.skills?.length
+    ? buildRequirementChecklist(requirementsList, job.skills ?? [], candidate.skills)
+    : null;
   const preferredList = sections.preferred;
   const responsibilitiesList = sections.responsibilities;
   const benefitsList = sections.benefits;
@@ -1240,12 +1249,25 @@ export default function JobDetailView({
                     </div>
                   )}
                   <ul className="space-y-2 max-w-[720px] text-[15px] leading-[24px] text-[#0F172A]">
-                    {requirementsList.map((req, idx) => (
-                      <li key={idx} className="flex items-start gap-2.5">
-                        <span className="text-[#2563EB] font-bold select-none">•</span>
-                        <span className="flex-1 break-words">{req}</span>
-                      </li>
-                    ))}
+                    {requirementsList.map((req, idx) => {
+                      const check = requirementChecks?.[idx];
+                      const mark = check?.verdict === "match" ? "✓" : check?.verdict === "gap" ? "✗" : "•";
+                      const tone =
+                        check?.verdict === "match" ? "text-[#166534]"
+                          : check?.verdict === "gap" ? "text-[#B91C1C]"
+                            : "text-[#2563EB]";
+                      return (
+                        <li key={idx} className="flex items-start gap-2.5" data-testid="job-requirement" data-verdict={check?.verdict ?? "unknown"}>
+                          <span
+                            className={`${tone} font-bold select-none`}
+                            title={check?.verdict === "gap" && check.missing.length ? `Not on your resume: ${check.missing.join(", ")}` : undefined}
+                          >
+                            {mark}
+                          </span>
+                          <span className="flex-1 break-words">{req}</span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}
