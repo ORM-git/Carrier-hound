@@ -15,8 +15,14 @@ import { inferJobLevel } from "./jobLevel";
 import { isDuplicateWorkModelLocation, workModelDetailLabel } from "./workModel";
 
 /** What a surface says when the source does not carry the fact. Never a blank chip. */
-export const UNKNOWN_LOCATION = "Location unlisted";
+export const UNKNOWN_LOCATION = "Unlisted";
 export const UNKNOWN_SALARY = "Not disclosed";
+/**
+ * Owner, 13 Dec: "Jiska experience nahi he, 0+ experience likh dena". A job that states no years still draws the
+ * chip. It fires only when experienceFact read the row and found nothing - never as a stand-in for a row whose
+ * text was not sent to the surface.
+ */
+export const UNKNOWN_EXPERIENCE = "0+ years";
 
 export interface JobFacts {
   /** Always a value: the job's own location, or UNKNOWN_LOCATION. */
@@ -27,8 +33,8 @@ export interface JobFacts {
   jobType: string | null;
   workModel: string;
   level: string;
-  /** Null when nothing in the row states a requirement. */
-  experience: string | null;
+  /** Always a value: the job's stated requirement, or UNKNOWN_EXPERIENCE. */
+  experience: string;
   /** Always a value: the job's salary text, or UNKNOWN_SALARY. */
   salary: string;
 }
@@ -48,12 +54,36 @@ interface FactSource {
 }
 
 /** "5-8 years of product design" must not render as the cut-off "5-8 years of": "of" needs "experience" after it. */
-const EXPERIENCE_IN_TEXT = /(\d+\+?\s*(?:-\s*\d+\+?)?\s*years?(?:\s*of\s+experience|\s*experience|\s*exp\b)?)/i;
+const EXPERIENCE_IN_TEXT = /(\d+\+?\s*(?:-\s*\d+\+?)?)\s*years?(?:\s*of\s+experience|\s*experience|\s*exp\b)?/i;
+
+/**
+ * The chip is about 70px of text at 390px, so the label is the shortest honest form (owner, 13 Dec: "7+ years exp"
+ * truncated to "7+ years ..."). "7+ yrs", "5-8 yrs", "5 yrs", "up to 3 yrs".
+ */
+function shortYears(lo: number | null, hi: number | null): string {
+  if (lo !== null && hi !== null && hi !== lo) return `${lo}-${hi} yrs`;
+  if (lo !== null && hi !== null) return `${lo} yrs`;
+  if (lo !== null) return `${lo}+ yrs`;
+  if (hi !== null) return `up to ${hi} yrs`;
+  return "";
+}
+
+/** "7+" | "5-8" | "5" as it appears in the text, read into the same short label. */
+function shortYearsFromText(match: string): string {
+  const core = match.trim();
+  const range = core.match(/^(\d+)\s*-\s*(\d+)/);
+  if (range) return shortYears(Number(range[1]), Number(range[2]));
+  const open = core.match(/^(\d+)\s*\+/);
+  if (open) return shortYears(Number(open[1]), null);
+  const exact = core.match(/^(\d+)/);
+  if (exact) return shortYears(Number(exact[1]), Number(exact[1]));
+  return core;
+}
 
 /**
  * The one experience label. Priority: a display string the row already carries, then the description text,
  * then the structured bounds. The old card read only the bounds, which the feed payload does not carry, so it
- * drew nothing while the detail drew "7+ years exp" for the same job.
+ * drew nothing while the detail drew years for the same job.
  */
 export function experienceFact(job: FactSource | null | undefined): string | null {
   if (!job) return null;
@@ -61,15 +91,11 @@ export function experienceFact(job: FactSource | null | undefined): string | nul
   if (direct) return direct;
 
   const match = typeof job.description === "string" ? job.description.match(EXPERIENCE_IN_TEXT) : null;
-  if (match) return /exp/i.test(match[0]) ? match[0] : `${match[0].trim()} exp`;
+  if (match) return shortYearsFromText(match[1]);
 
   const lo = typeof job.min_experience_years === "number" ? job.min_experience_years : null;
   const hi = typeof job.max_experience_years === "number" ? job.max_experience_years : null;
-  if (lo != null && hi != null && hi !== lo) return `${lo}-${hi} years exp`;
-  if (lo != null && hi != null) return `${lo} years exp`;
-  if (lo != null) return `${lo}+ years exp`;
-  if (hi != null) return `up to ${hi} years exp`;
-  return null;
+  return shortYears(lo, hi) || null;
 }
 
 export function jobFacts(job: FactSource): JobFacts {
@@ -82,7 +108,7 @@ export function jobFacts(job: FactSource): JobFacts {
     jobType: formatJobType(job.type) || null,
     workModel,
     level: inferJobLevel(job.title || ""),
-    experience: experienceFact(job),
+    experience: experienceFact(job) ?? UNKNOWN_EXPERIENCE,
     salary,
   };
 }

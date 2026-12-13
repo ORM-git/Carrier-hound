@@ -10,7 +10,8 @@ function expectCanonicalMobileMode(source: string) {
   const mobile = source.slice(source.indexOf("MOBILE VIEW (under sm"), source.indexOf("function CircularMatchRing("));
   // One source for every fact (owner, 12 Dec): the card reads jobFacts, the same call the detail makes.
   expect(source).toContain("const facts = jobFacts(job);");
-  expect(mobile).toMatch(/<Laptop[^>]*\/>\s*\{facts\.workModel\}/);
+  // Owner, 13 Dec: mobile chips are text only (the icon was decoration and cost the label its space).
+  expect(mobile).toMatch(/\{facts\.workModel\}/);
   expect(mobile).not.toContain('{job.remote ? "Remote" : "On-site"}');
 }
 

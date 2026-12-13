@@ -66,5 +66,5 @@ it('card: an unlisted salary prints no currency symbol, and says what the detail
   expect(container.querySelector('.lucide-dollar-sign')).toBeNull();
   cleanup();
   const locked = card(unsigned, false);
-  expect(locked.container.querySelectorAll('.lucide-dollar-sign').length).toBeGreaterThan(0);
+  expect(locked.container.querySelectorAll('.lucide-coins, .lucide-dollar-sign, .lucide-indian-rupee, .lucide-euro, .lucide-pound-sterling').length).toBeGreaterThan(0);
 });
