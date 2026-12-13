@@ -5,7 +5,7 @@ import { makePng } from "./pngFixture";
 const PNG = makePng(64, 64, "acme");
 
 const respond = (status: number, body?: Buffer) =>
-  new Response(body ?? null, {
+  new Response(body ? new Uint8Array(body) : null, {
     status,
     headers: body ? { "content-type": "image/png" } : {},
   });
