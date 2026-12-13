@@ -7,6 +7,7 @@ import GuideHeader from "@/components/GuideHeader";
 import { createClient } from "@/lib/supabase/client";
 import { getValidatedAuthUser } from "@/lib/auth/session";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
+import { consumeSessionLost } from "@/lib/auth/sessionLoss";
 import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
 import { getSiteUrl } from "@/lib/siteUrl";
 import { validateEmail, friendlyAuthError } from "@/lib/auth/passwordAuth";
@@ -59,8 +60,15 @@ export default function LoginPage() {
       const rawNext = params.get("returnTo") || params.get("return_to") || params.get("next");
       setNext(getValidReturnUrl(rawNext, "/jobs"));
       const queryError = params.get("error");
+      // Consumed on every visit, not only when it is shown: a marker left behind by an ?error= visit would resurface
+      // on a later visit as "your session ended" for a sign-out that may have been the reader's own, days earlier.
+      const lost = consumeSessionLost();
       if (queryError) {
         setError(queryError);
+      } else if (lost) {
+        // Owner report 13 Dec: a session destroyed underneath the reader used to land on a bare login form, which
+        // reads as the product forgetting them. Say what happened; the returnTo above still sends them back.
+        setError("Your session ended unexpectedly. Sign in again to pick up where you left off.");
       }
     }
   }, []);

@@ -12,11 +12,18 @@
  * rung list from `planRungs` today; /api/jobs/search is the next change and will import the same function, so the two
  * routes cannot drift once both are wired:
  *
- *   salary, date posted, work model, job type, level, location, CATEGORY, country
+ *   date posted, work model, job type, level, location, CATEGORY, country
+ *
+ * Salary is NOT on the ladder (owner, 13 Dec). It was the first rung, and relaxing it served jobs under a floor the
+ * reader had set: a stated salary below the floor came back as if it were a match, which reads as a broken product and
+ * contradicts the rule the privacy matrix already encodes - unknown salary is shown, known-and-below-floor is hidden.
+ * A floor is a statement about the reader's own life, not a preference to widen. The floor stays hard on every rung;
+ * a reader who wants to see below it asks for that explicitly (`belowFloor=1`), and those rows are marked the same way
+ * a relaxed row is, so nothing widens silently.
  *
  * Why this order:
- * - Salary and date are refinements of the same intent, and dropping either still answers the question the reader
- *   asked ("these jobs, near this pay, around now").
+ * - Date is a refinement of the same intent, and dropping it still answers the question the reader asked ("these
+ *   jobs, around now").
  * - Work model and job type are preferences the reader ticked, not the subject of the search.
  * - Level next: it narrows within the category rather than replacing it.
  * - Location is narrower than country, so it opens before country does.
@@ -32,7 +39,6 @@ import type { Relaxation } from "@/lib/checklist/tierContinuation";
 
 /** Softest first, the reader's own category second to last, country last. */
 export const LADDER_RUNGS = [
-  "salary",
   "date",
   "work_model",
   "job_type",
@@ -46,7 +52,6 @@ export type LadderRung = (typeof LADDER_RUNGS)[number];
 
 /** The rung's key in the tier-continuation contract. The contract calls the category rung "role". */
 export const RUNG_RELAXATION: Record<LadderRung, Relaxation> = {
-  salary: "salary",
   date: "date",
   work_model: "work_model",
   job_type: "job_type",
@@ -58,7 +63,6 @@ export const RUNG_RELAXATION: Record<LadderRung, Relaxation> = {
 
 /** What the reader is told gave way. Plain nouns, because they sit on a card next to the category pill. */
 export const RUNG_LABEL: Record<LadderRung, string> = {
-  salary: "Salary",
   date: "Date posted",
   work_model: "Work model",
   job_type: "Job type",
@@ -67,6 +71,16 @@ export const RUNG_LABEL: Record<LadderRung, string> = {
   category: "Category",
   other_countries: "Country",
 };
+
+/** The filter that never relaxes on its own, and the word used when the reader lifts it themselves. */
+export const SALARY_FLOOR_RELAXATION = "salary" as const;
+export const SALARY_FLOOR_LABEL = "Salary";
+export const BELOW_FLOOR_PARAM = "belowFloor";
+/** True only for an explicit, reader-chosen widening past a salary floor: `belowFloor=1`. */
+export function belowFloorRequested(value: string | null | undefined): boolean {
+  const v = (value || "").trim().toLowerCase();
+  return v === "1" || v === "true" || v === "yes";
+}
 
 /** The card pill for a row that only appears because a filter gave way. Same size and weight as the other pills. */
 export const RELAXED_PILL = "Broader match";
@@ -85,6 +99,9 @@ export function rungLabels(relaxations: readonly string[] | null | undefined): s
   const byRelaxation = new Map<string, string>(
     LADDER_RUNGS.map((rung) => [RUNG_RELAXATION[rung] as string, RUNG_LABEL[rung]]),
   );
+  // Not a rung, but it is a reason a row can carry: the reader asked to see below their salary floor. The label is
+  // the same word the ladder would have used, so the card reads the same either way.
+  byRelaxation.set("salary", SALARY_FLOOR_LABEL);
   return relaxations.map((r) => byRelaxation.get(r) ?? r);
 }
 
@@ -98,5 +115,9 @@ function joinLabels(labels: string[]): string {
 export function relaxedReason(relaxations: readonly string[] | null | undefined): string | null {
   const labels = rungLabels(relaxations);
   if (labels.length === 0) return null;
+  // The one widening the reader chose rather than one we made for them, and it says exactly that.
+  if (relaxations!.length === 1 && relaxations![0] === SALARY_FLOOR_RELAXATION) {
+    return "Shown because you asked to see jobs below your salary floor";
+  }
   return `Shown because your ${joinLabels(labels)} ${labels.length > 1 ? "filters were" : "filter was"} relaxed`;
 }

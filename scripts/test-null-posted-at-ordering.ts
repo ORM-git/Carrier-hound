@@ -99,8 +99,10 @@ async function run() {
   assert(routeViolations.length === 0, 'Every posted_at DESC order in route.ts specifies nullsFirst: false');
 
   testDateGuardContract();
-  const hasRouteDateGuard = verifyDateGuard(routeContent, "dateParam");
-  assert(hasRouteDateGuard, 'route.ts only applies .gte("posted_at") when datePostedCutoff(dateParam) returns a valid window');
+  // The guard is unchanged; since the relaxation ladder the cutoff is read from the filterBar, so either expression is
+  // the same guarded window.
+  const hasRouteDateGuard = verifyDateGuard(routeContent, "dateParam") || verifyDateGuard(routeContent, "filterBar.date");
+  assert(hasRouteDateGuard, 'route.ts only applies .gte("posted_at") when datePostedCutoff(...) returns a valid window');
   // A second posted_at floor is allowed only as the statement-timeout retry: an optional parameter that the 57014
   // ladder sets. The normal-path assertion above is untouched - this adds the ladder, it does not relax anything.
   const routeRetryViolations = retryWindowViolations(routeContent);

@@ -1088,6 +1088,12 @@ function JobsPageInner() {
   const hasConfirmedResume = Boolean(candidate && candidate.confirmedAt);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
+  // The salary floor is the one filter the feed never loosens by itself (owner, 13 Dec). The reader lifts it, here, and
+  // only this control ever sends belowFloor=1.
+  const [belowFloor, setBelowFloor] = useState(false);
+  const [belowFloorAvailable, setBelowFloorAvailable] = useState(false);
+  // A new floor is a new question: the old answer ("show me below it") no longer applies to it.
+  useEffect(() => { setBelowFloor(false); }, [selectedSalaryMin]);
   const [autoLoadPaused, setAutoLoadPaused] = useState(false);
   // One next-page request at a time; reset (abort + stale) when the list query (filters/tab/search/sort) changes.
   const pageLoaderRef = useRef(createNextPageLoader<GetJobsResult>());
@@ -1238,6 +1244,7 @@ function JobsPageInner() {
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
+      belowFloor,
       // The number carries the currency it was entered in, so the server does not read an INR target as USD.
       salaryCurrency: preferences?.salaryCurrency ?? null,
       sourceType: selectedSourceType,
@@ -1359,6 +1366,7 @@ function JobsPageInner() {
       datePosted: selectedDatePosted,
       experience: selectedExperience,
       salaryMin: selectedSalaryMin,
+      belowFloor,
       // The number carries the currency it was entered in, so the server does not read an INR target as USD.
       salaryCurrency: preferences?.salaryCurrency ?? null,
       sourceType: selectedSourceType,
@@ -1381,6 +1389,7 @@ function JobsPageInner() {
           setTotalCount(res.totalCount);
           setTotalCountScope(res.totalCountScope ?? "matched");
           setHasNextPage(Boolean(res.hasNextPage));
+          setBelowFloorAvailable(Boolean(res.belowFloorAvailable));
           cursorRef.current = res.nextCursor ?? null;
           tailCursorRef.current = res.tailCursor ?? null;
           if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
@@ -1450,6 +1459,7 @@ function JobsPageInner() {
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
+      belowFloor,
             // The number carries the currency it was entered in, so the server does not read an INR target as USD.
             salaryCurrency: preferences?.salaryCurrency ?? null,
             sourceType: selectedSourceType,
@@ -1580,6 +1590,7 @@ function JobsPageInner() {
             datePosted: selectedDatePosted,
             experience: selectedExperience,
             salaryMin: selectedSalaryMin,
+      belowFloor,
             // The number carries the currency it was entered in, so the server does not read an INR target as USD.
             salaryCurrency: preferences?.salaryCurrency ?? null,
             sourceType: selectedSourceType,
@@ -3216,6 +3227,26 @@ function JobsPageInner() {
                         );
                       })}
 
+                      {/* A floor is applied and the page came up short: say so, and offer the one control that lifts it.
+                          Rows it brings back carry the existing "Broader match" pill and the sentence that says the
+                          reader asked for them, so nothing appears below the floor unannounced. */}
+                      {activeTab === "recommended" && belowFloorAvailable && !belowFloor && displayedJobs.length > 0 && (
+                        <div className="pt-4 text-center [overflow-anchor:none]" data-testid="jobs-below-floor">
+                          <p className="text-xs text-[#475569] pb-2">There are no more jobs at or above your salary floor.</p>
+                          <button
+                            type="button"
+                            onClick={() => setBelowFloor(true)}
+                            className="px-6 py-3 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#0F172A] text-xs font-bold transition shadow-none cursor-pointer min-h-[44px]"
+                          >
+                            Show jobs below my floor
+                          </button>
+                        </div>
+                      )}
+                      {activeTab === "recommended" && belowFloor && displayedJobs.length > 0 && (
+                        <p className="pt-4 text-center text-xs text-[#475569]" data-testid="jobs-below-floor-on">
+                          Showing jobs below your salary floor, as you asked.
+                        </p>
+                      )}
                       {/* Load More Pagination: strictly scoped to tabs with active server-side pagination.
                           Scrolling auto-loads via the sentinel; a button appears only for error or paused recovery. */}
                       {showLoadMoreTail && (
@@ -3242,7 +3273,7 @@ function JobsPageInner() {
                       {/* Only claim the end when we know it: with an unknown count a short page is not proof of
                           the end, and "You've reached the end of this list" over a truncated feed is a lie the
                           reader cannot check. */}
-                      {activeTab === "recommended" && !canLoadMore && totalCount !== null && displayedJobs.length > 0 && (isPhone ? !loadingJobs && !isDegraded : page > 1) && (
+                      {activeTab === "recommended" && !belowFloorAvailable && !canLoadMore && totalCount !== null && displayedJobs.length > 0 && (isPhone ? !loadingJobs && !isDegraded : page > 1) && (
                         <p data-testid="jobs-list-end" className="pt-4 text-center text-xs text-[#475569]">
                           {isPhone ? "You've reached the end of this recommended list for your current search and filters." : "You've reached the end of this list."}
                         </p>

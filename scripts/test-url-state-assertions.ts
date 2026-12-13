@@ -12,6 +12,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
+import { spawnSync } from "node:child_process";
 // @ts-ignore
 const ssr = require("@supabase/ssr");
 
@@ -282,6 +283,38 @@ async function expectCondition(page: any, predicate: () => boolean, label: strin
   }
 }
 
+/**
+ * The /dashboard page has three acceptable settled states under the current product scope: AI entry points are
+ * present, the page has redirected to /jobs, or it shows the retired notice. Test 7 used to load with
+ * `waitUntil: "networkidle0"` and then sleep a fixed 1500ms before reading the DOM - a fixed wait racing a
+ * client-side redirect, which is the same shape as the reload step that was fixed on 10 Dec. On a loaded runner the
+ * redirect had not happened yet, all three flags read false, and the boolean assertion failed as a flake.
+ *
+ * Wait for one of the three states instead. The deadline is on the condition, not on the page load, so a slow box
+ * waits and a page that never settles still fails with this label rather than a timeout.
+ */
+export function dashboardSettled(): boolean {
+  const text = document.body ? document.body.innerText : "";
+  const hasAiBtn = Array.from(document.querySelectorAll("button")).some(
+    (b) => (b.textContent || "").includes("AI Resume")
+  );
+  return (
+    hasAiBtn ||
+    location.pathname === "/jobs" ||
+    text.includes("Coming soon") ||
+    text.includes("Redirecting to Jobs")
+  );
+}
+
+export async function waitForDashboardSettled(page: any, timeoutMs = 20_000): Promise<void> {
+  await expectCondition(
+    page,
+    dashboardSettled,
+    "dashboard settled: AI entry points present, redirected to /jobs, or the retired notice is shown",
+    timeoutMs
+  );
+}
+
 async function runSuite() {
   const isNegativeControl = process.argv.includes("--negative-control");
 
@@ -337,12 +370,69 @@ async function runSuite() {
     assert.strictEqual(realErrorThrew, true, "expectCondition fails at once on a real page error, naming it");
     assert.strictEqual(realErrorCalls, 1, "expectCondition must not retry a real page error");
     console.log("  -> [NEGATIVE CONTROL] a real page error fails at once and names itself; only a document replacement is retried.");
+    // Proof for the fixed-sleep -> condition-wait change in Test 7. A stub page that settles at SETTLE_MS stands in for
+    // a loaded runner: the page is not wrong, it is late. The old pattern (sleep a fixed OLD_SLEEP_MS, then read the
+    // DOM) asserts on a page that has not settled and fails - which is exactly the `actual: false, expected: true`
+    // seen in CI at 34s while the same commit passed at 8.5s. The waiter returns as soon as the page settles.
+    const SETTLE_MS = 800;
+    const OLD_SLEEP_MS = 500;
+    const stubStarted = Date.now();
+    const stubSettled = () => Date.now() - stubStarted >= SETTLE_MS;
+    const stubDoc = {
+      querySelectorAll: () => (stubSettled() ? [{ textContent: "AI Resume" }] : []),
+      querySelector: () => null,
+      body: { get innerText() { return stubSettled() ? "Dashboard" : "Loading"; } },
+    };
+    const stubLocation = { get pathname() { return stubSettled() ? "/dashboard" : "/loading"; } };
+    const realDocument = (globalThis as any).document;
+    const realLocation = (globalThis as any).location;
+    (globalThis as any).document = stubDoc;
+    (globalThis as any).location = stubLocation;
+
+    // The old pattern, run for real against the same stub.
+    await new Promise((r) => setTimeout(r, OLD_SLEEP_MS));
+    assert.strictEqual(
+      dashboardSettled(),
+      false,
+      "negative control: a fixed sleep reads an unsettled dashboard as 'no AI button, not redirected, no notice'"
+    );
+    console.log(`  -> [NEGATIVE CONTROL] after a fixed ${OLD_SLEEP_MS}ms sleep the dashboard still reads unsettled (the CI flake).`);
+
+    // The waiter, against the same stub.
+    const stubPage = {
+      waitForFunction: async (predicate: any, opts: any = {}) => {
+        const deadline = Date.now() + (opts.timeout ?? 30_000);
+        while (Date.now() < deadline) {
+          if (predicate()) return true;
+          await new Promise((r) => setTimeout(r, 20));
+        }
+        throw new Error("Timeout exceeded");
+      },
+    };
+    await waitForDashboardSettled(stubPage, 10_000);
+    // Measured from the stub's own clock, so this proves the waiter waited for the settle rather than returning at once.
+    const elapsedFromStubStart = Date.now() - stubStarted;
+    assert.strictEqual(dashboardSettled(), true, "the waiter returns only once the dashboard has settled");
+    assert.ok(
+      elapsedFromStubStart >= SETTLE_MS - 50,
+      `the waiter must not return before the page settles (returned at ${elapsedFromStubStart}ms, settles at ${SETTLE_MS}ms)`
+    );
+    assert.ok(
+      elapsedFromStubStart < SETTLE_MS + 1_000,
+      `the waiter must return when the page settles rather than after a budget (returned at ${elapsedFromStubStart}ms)`
+    );
+    console.log(`  -> [NEGATIVE CONTROL] the waiter returned at ${elapsedFromStubStart}ms from load, when the page settled (${SETTLE_MS}ms), not on a fixed sleep.`);
+
+    (globalThis as any).document = realDocument;
+    (globalThis as any).location = realLocation;
+
     assert.strictEqual(
       parseJobUrlParams("?tab=saved").activeTab,
       "recommended",
       "Negative control expected mismatch: 'saved' !== 'recommended'"
     );
     return;
+
   }
 
   // Test 1: Modern parameters parsing
@@ -418,6 +508,26 @@ async function runSuite() {
   assert.ok(!serialized.includes("sortBy="), "Serialized URL does not have legacy sortBy");
   assert.ok(!serialized.includes("q="), "Serialized URL does not have legacy q");
   console.log("  -> [PASS-LOCAL] URL serialization cleanly modernizes query params.");
+
+  // Test 4b: the waiter's own proof, run in the suite rather than only when someone passes the flag.
+  // The negative control used to be reachable only by hand, so nothing in CI proved the waiter still bites - the same
+  // gap as a guard whose test never runs. This spawns it, requires the non-zero exit, and requires both halves of the
+  // new proof to be present in its output.
+  console.log("Test 4b: [SELF] Proving the dashboard waiter bites when a page is late...");
+  {
+    const child = spawnSync("npx", ["tsx", path.resolve(__filename), "--negative-control"], { encoding: "utf8" });
+    const out = `${child.stdout || ""}${child.stderr || ""}`;
+    assert.strictEqual(child.status, 1, `--negative-control must exit 1 (got ${child.status})`);
+    assert.ok(
+      out.includes("after a fixed 500ms sleep the dashboard still reads unsettled"),
+      "the negative control must show that a fixed sleep reads a late dashboard as unsettled"
+    );
+    assert.ok(
+      /the waiter returned at \d+ms from load, when the page settled/.test(out),
+      "the negative control must show that the waiter returns when the page settles"
+    );
+    console.log("  -> [PASS-LOCAL] A fixed sleep reads a late dashboard as unsettled; the waiter waits for the settle.");
+  }
 
   // Test 5: [REAL BROWSER] Real Browser History Navigation (Back / Forward / Reload)
   console.log("Test 5: [REAL BROWSER] Executing real browser Back / Forward / Reload navigation...");
@@ -912,11 +1022,13 @@ async function runSuite() {
         localStorage.setItem("careermonke_auth_user", JSON.stringify({ id: session.user.id }));
       }, { profile: sampleProfileA, session: sampleSessionA, keys: tokenKeys });
 
-      await modalPage.goto(`http://localhost:${PORT}/dashboard`, { waitUntil: "networkidle0" });
-      await new Promise((r) => setTimeout(r, 1500));
+      // `networkidle0` is not a settle signal for this page: the dashboard polls auth and billing, so "no network for
+      // 500ms" can take 20s or never arrive, and it says nothing about whether the client-side redirect has run. Load
+      // on domcontentloaded and wait for the state the assertions actually need.
+      await modalPage.goto(`http://localhost:${PORT}/dashboard`, { waitUntil: "domcontentloaded" });
 
       // 7.1 Mount Shipped TailorResumeModal
-      await modalPage.waitForSelector("button", { timeout: 10000 });
+      await waitForDashboardSettled(modalPage);
       const dashboardState = await modalPage.evaluate(() => {
         const btns = Array.from(document.querySelectorAll("button"));
         const aiBtn = btns.find((b) => b.textContent && b.textContent.includes("AI Resume"));
@@ -958,8 +1070,12 @@ async function runSuite() {
           if (genBtn) genBtn.click();
         });
 
-        await new Promise((r) => setTimeout(r, 800));
-
+        await expectCondition(
+          modalPage,
+          () => /Generating AI-tailored draft|AI generating\.\.\./.test(document.body.innerText),
+          "Shipped modal entered generating state",
+          15_000
+        );
         const bodyDuringGen = await modalPage.evaluate(() => document.body.innerText);
         assert.ok(
           bodyDuringGen.includes("Generating AI-tailored draft") || bodyDuringGen.includes("AI generating..."),
@@ -996,7 +1112,16 @@ async function runSuite() {
         pendingRequests = [];
         holdAi = false;
 
-        await new Promise((r) => setTimeout(r, 1000));
+        // The assertions below are negative ("the stale draft is NOT shown"), so there is nothing to wait *for* - but
+        // there is something to wait *through*: the modal leaving the generating state is the positive signal that the
+        // held response was processed at all. Waiting for it is what makes the negative assertion mean something,
+        // instead of racing a fixed second.
+        await expectCondition(
+          modalPage,
+          () => !/Generating AI-tailored draft|AI generating\.\.\./.test(document.body.innerText),
+          "Shipped modal left the generating state after the held response landed",
+          15_000
+        );
 
         const bodyAfterLogout = await modalPage.evaluate(() => document.body.innerText);
         assert.ok(!bodyAfterLogout.includes("STALE AI SUMMARY THAT MUST BE DISCARDED"), "Stale draft from User A NOT displayed");
@@ -1007,7 +1132,12 @@ async function runSuite() {
           const closeBtn = document.querySelector('button[aria-label="Close modal"]') as HTMLElement;
           if (closeBtn) closeBtn.click();
         });
-        await new Promise((r) => setTimeout(r, 600));
+        await expectCondition(
+          modalPage,
+          () => document.querySelector('button[aria-label="Close modal"]') === null,
+          "TailorResumeModal closed before the Cover Letter modal is opened",
+          15_000
+        );
 
         // 7.3 Mount Shipped CoverLetterModal
         const clOpened = await modalPage.evaluate(() => {

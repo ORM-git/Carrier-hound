@@ -270,19 +270,22 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
     "%s / %s: %s", async (route, tier, _n, qs, want) => {
       const { status, body } = await ROUTES[route](tier, qs);
       expect(status).toBe(200);
-      // Owner 9 Dec (reading B): on recommended with tiers on, an explicit datePosted relaxes as its own
-      // continuation tier (T6) once the strict list is exhausted, so the 48h-old row follows as a date-tier row.
-      const wantIds = route === "recommended" && _n.startsWith("datePosted") ? [...want, IDC] : want;
+      // Owner 9 Dec (reading B) and 13 Dec: an explicit datePosted relaxes as its own rung once the strict list is
+      // exhausted, so the 48h-old row follows as a date-rung row. That is now true of BOTH routes - the search route
+      // gained the same ladder (#2016) - so this asserts the shipped behaviour on each rather than exempting one.
+      const wantIds = _n.startsWith("datePosted") ? [...want, IDC] : want;
       expect(ids(body)).toEqual([...wantIds].sort());
     });
 
-  it.each(["free", "pro"] as const)("recommended / %s: the relaxed datePosted row is continuation-only, with date provenance (owner 9 Dec, T6)", async (tier) => {
-    const { body } = await ROUTES.recommended(tier, { datePosted: "24h" });
-    const idc = body.jobs.find((j: any) => j.id === IDC);
-    expect(idc.tierProvenance.tier).toBeGreaterThan(0);
-    expect(idc.tierProvenance.relaxations).toEqual(["date"]);
-    for (const j of body.jobs.filter((x: any) => x.id !== IDC)) expect(j.tierProvenance.tier).toBe(0);
-  });
+  it.each(ROUTE_NAMES.flatMap((route) => (["free", "pro"] as const).map((tier) => [route, tier] as const)))(
+    "%s / %s: the relaxed datePosted row is continuation-only, with date provenance (owner 9 Dec T6, 13 Dec both routes)",
+    async (route, tier) => {
+      const { body } = await ROUTES[route](tier, { datePosted: "24h" });
+      const idc = body.jobs.find((j: any) => j.id === IDC);
+      expect(idc.tierProvenance.tier).toBeGreaterThan(0);
+      expect(idc.tierProvenance.relaxations).toEqual(["date"]);
+      for (const j of body.jobs.filter((x: any) => x.id !== IDC)) expect(j.tierProvenance.tier).toBe(0);
+    });
 
   it.each(ROUTE_NAMES)("%s: includeCompany without the service key never broadens and never narrows for Free", async (route) => {
     // While the gate is on the constraint is dropped before the service-key check, so the request answers 200

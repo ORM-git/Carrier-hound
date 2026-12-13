@@ -42,7 +42,9 @@ import { GET as searchGET } from "@/app/api/jobs/search/route";
 import { SEARCH_EDGE_CACHE_FLAG, GUEST_EDGE_CACHE_CONTROL, applyGuestEdgeCache, searchEdgeCacheEnabled } from "@/lib/cache/guestEdgeCacheHeaders";
 import { getFlagDefinition } from "@/lib/flags/flags";
 
-const BASE = "http://localhost/api/jobs/search?sortBy=newest&pageSize=10";
+// pageSize 1: the fake DB answers one row, so the page is FULL and the body is shareable. A short page is never
+// stored (isSharedSafeBody), and these cases are about cache headers, not page length.
+const BASE = "http://localhost/api/jobs/search?sortBy=newest&pageSize=1";
 const get = async (url = BASE, headers: Record<string, string> = {}) => {
   const res = await searchGET(new Request(url, { headers: { "x-forwarded-for": "203.0.113.9", ...headers } }));
   await res.text();
@@ -59,6 +61,9 @@ beforeEach(() => {
   delete process.env[SEARCH_EDGE_CACHE_FLAG];
   db.rpcCalls = 0;
   db.redis.clear();
+  // One seeded row for a pageSize 1 request: a FULL page, which is what the shared cache stores. A short or empty page
+  // is never shared (isSharedSafeBody), and these cases are about the cache headers.
+  db.rows = [{ id: "a1", title: "Frontend Engineer", company: "Acme", location: "Remote", category: "software", remote: true, remote_scope: "worldwide", country_code: "US", job_type: "full-time", verified: true, status: "active", is_active: true, source_type: "direct", posted_at: "2026-01-01T00:00:00Z", created_at: "2026-01-01T00:00:00Z", first_seen_at: "2026-01-01T00:00:00Z" }];
 });
 afterEach(() => vi.resetModules());
 

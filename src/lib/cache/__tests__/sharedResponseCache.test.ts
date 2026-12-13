@@ -70,6 +70,12 @@ describe("row 73: tier isolation, invalidation and hard max age on read", () => 
   it("per-user data guard: Pro bodies and any per-user score are never shared-safe", () => {
     expect(isSharedSafeBody(GUEST_BODY)).toBe(true);
     expect(isSharedSafeBody(JSON.stringify({ jobs: [{ matchScore: 71 }], isPro: false }))).toBe(false);
+    // A short page is not shared (owner, 13 Dec: "list rukna nhi chyiye"): a stored short body is an end-of-list served
+    // to every guest, and the route could have filled it from a rung. The rule is here so both routes obey it.
+    expect(isSharedSafeBody(JSON.stringify({ jobs: [{}], isPro: false, pageSize: 25, hasNextPage: false }))).toBe(false);
+    // A short page that says more follows is not an end-of-list, so it may be shared.
+    expect(isSharedSafeBody(JSON.stringify({ jobs: [{}], isPro: false, pageSize: 25, hasNextPage: true }))).toBe(true);
+    expect(isSharedSafeBody(JSON.stringify({ jobs: [{}], isPro: false, pageSize: 1, hasNextPage: false }))).toBe(true);
     expect(isSharedSafeBody(JSON.stringify({ jobs: [], isPro: true }))).toBe(false);
     expect(isSharedSafeBody(JSON.stringify({ jobs: [] }))).toBe(false);
   });

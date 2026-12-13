@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { jobFunctionOrExpression, jobMatchesFunction, parseFunctionTokens, EXTRA_FUNCTION_SLUGS } from "../jobFunctionFilter";
+import { jobFunctionFilterEnabled, jobFunctionOrExpression, jobMatchesFunction, parseFunctionTokens, EXTRA_FUNCTION_SLUGS } from "../jobFunctionFilter";
 import { parseYearsBands, yearsBandsOrExpression } from "../yearsBands";
 import { categoryFallbackOrClause } from "../categoryTitleFallback";
 
@@ -125,10 +125,15 @@ describe("job function v2", () => {
   });
 
   it("route: flag OFF keeps the old branches, flag ON goes through the helper", () => {
-    const s = readFileSync("src/app/api/jobs/search/route.ts", "utf8");
-    expect(s).toContain("if (jobFunctionExpr) {\n        query = query.or(jobFunctionExpr);\n      } else if (category && category !== \"all\") {");
-    expect(s).toContain('category.ilike.%${c}%,title.ilike.%${c}%'); // old default branch untouched
-    expect(s).toContain("jobFunctionFilterEnabled(getRuntimeEnv(JOB_FUNCTION_FILTER_FLAG, cfEnv))");
+    // Asserted on the clause the route SENDS, not on the text of its source: the ladder refactor renamed two locals
+    // and a grep for the old text called that a regression (owner, 13 Dec). See
+    // src/app/api/jobs/search/__tests__/jobFunctionGate.route.test.ts for the behavioural half.
+    expect(jobFunctionFilterEnabled("true")).toBe(true);
+    expect(jobFunctionFilterEnabled(undefined)).toBe(false);
+    expect(jobFunctionFilterEnabled("false")).toBe(false);
+    // The two branches the flag chooses between produce different clauses for the same slug, which is what the
+    // route-level test above observes end to end.
+    expect(jobFunctionOrExpression("cyber-security")).toContain("title.ilike.%security%");
   });
 });
 
