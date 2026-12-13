@@ -37,7 +37,15 @@ same family as the ingest freshness checks: a count, a threshold, an alert, no U
 The only thing here that catches a write which never touches our code. It is his to run; this document is the paste and
 the reasoning, not an execution.
 
-**The set it would enforce, read from production on 13 Dec 2026** (counts in brackets):
+### The rule for the set
+
+**The allowed set is the codes the application can write, union the values the table actually holds - never the data
+alone.** A constraint written from `select distinct plan_id` is a constraint written from history, and history does not
+contain the plan nobody has bought yet: the first person to buy it hits a check that rejects a legitimate purchase, and
+nobody connects that outage back to the day the constraint was added. The app's own type is the authority for what it
+can write; the table is the authority for what is already there. The set below is that union.
+
+**What it enforces, from production on 13 Dec 2026** (counts in brackets):
 
 | `plan_id` | rows |
 |---|---|
@@ -47,9 +55,10 @@ the reasoning, not an execution.
 | `pro_comp` | 4 |
 | `intl_monthly_9` | 1 |
 
-Plus **`quarterly`**, which has no rows yet but which `src/lib/billing/autorenewPlans.ts` can write
-(`AutoRenewPlanCode = "weekly" | "monthly" | "quarterly"`). Leaving it out would break the first quarterly purchase, which
-is exactly the kind of breakage a constraint like this is blamed for.
+Plus **`quarterly`**, which has no rows yet and is in the set because of the rule above:
+`src/lib/billing/autorenewPlans.ts` types the writable codes as `AutoRenewPlanCode = "weekly" | "monthly" | "quarterly"`,
+so leaving it out would break the first quarterly purchase - which is exactly the breakage a constraint like this is
+blamed for.
 
 ### The statement
 
