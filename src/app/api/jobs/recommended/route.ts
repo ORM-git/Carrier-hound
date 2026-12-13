@@ -12,7 +12,7 @@ import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceEx
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
-import { loadDisplayScoreAnswers, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
+import { loadDisplayScoreAnswers, sharedDisplayScore, sharedDisplayScoreWithBreakdown, sharedRawScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
@@ -1712,9 +1712,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           logo_url: row.logo_url || row.companies?.logo_url || null,
           // A relaxed-tier row prints no number: it was admitted by a different rule, so its score is not on the
           // same scale as the exact rows above it (owner, 13 Dec: a card never prints a number the sort did not use).
-          matchScore: (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) > 0
-            ? null
-            : sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt),
+          // An exact row carries the parts of that same score too, because the card's label is derived from the
+          // role part and not from the total (owner, 13 Dec: 73% GOOD MATCH on a card whose own Role read 0%).
+          ...(() => {
+            if ((tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) > 0) return { matchScore: null };
+            const scored = sharedDisplayScoreWithBreakdown(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt);
+            return { matchScore: scored.score, matchBreakdown: scored.breakdown };
+          })(),
           scoreRevision: scoreInputRevision(row, true, scoredAt),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
         }, lockOn, true);
@@ -1748,9 +1752,11 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         logo_url: null,
         // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
         // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
-        matchScore: (isPro || isSignedIn) && (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) === 0
-          ? sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt)
-          : null,
+        ...(() => {
+          if (!(isPro || isSignedIn) || (tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1)) !== 0) return { matchScore: null };
+          const scored = sharedDisplayScoreWithBreakdown(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt);
+          return { matchScore: scored.score, matchBreakdown: scored.breakdown };
+        })(),
         scoreRevision: scoreInputRevision(row, false, scoredAt),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
       }, lockOn, false);

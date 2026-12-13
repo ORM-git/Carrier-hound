@@ -35,3 +35,17 @@ export const MATCH_TIER_SENTENCE_LABEL = {
   good: "Good match",
   fair: "Fair match",
 } as const satisfies Record<MatchTier, string>;
+
+/**
+ * The tier a row may claim, gated by the part of the score the reader actually asked about.
+ *
+ * Owner, 13 Dec: a BrowserStack "Engineering Manager" card in a Design & UX list read "73% GOOD MATCH" while its
+ * own breakdown said Role 0%, Location 83%, Level 0%, Job type 100%, Recency 50% - the label was composed entirely
+ * of location, job type and recency, and the one dimension the reader filtered on was zero. A label is a statement
+ * about the job, not a weighting preference, so a row whose role part is zero claims no tier at all. The words
+ * that replace it are the owner's to choose; this file renders none rather than inventing one.
+ */
+export function matchTierForRow(score: number | null | undefined, rolePercent?: number | null): MatchTier | null {
+  if (typeof rolePercent === "number" && Number.isFinite(rolePercent) && rolePercent <= 0) return null;
+  return matchTier(score);
+}

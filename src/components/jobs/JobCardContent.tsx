@@ -8,7 +8,7 @@ import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
-import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import { MATCH_TIER_CARD_LABEL, matchTierForRow } from "@/lib/jobs/matchLabel";
 import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
 
 export interface JobCardContentProps {
@@ -361,8 +361,10 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                       {scoreDescription ? "PREVIEW SCORE" : cardZeroSkills
                                         ? "EXPERIENCE MATCH"
                                         : (() => {
-                                            const tier = matchTier(matchScore);
-                                            return tier ? MATCH_TIER_CARD_LABEL[tier] : "FAIR MATCH";
+                                            // No label when the role part is zero: the words for that case are the
+                                            // owner's call, so the card claims nothing instead of a false tier.
+                                            const tier = matchTierForRow(matchScore, job.matchBreakdown?.role);
+                                            return tier ? MATCH_TIER_CARD_LABEL[tier] : "";
                                           })()}
                                     </div>
                                   </div>

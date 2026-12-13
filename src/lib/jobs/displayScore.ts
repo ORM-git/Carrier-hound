@@ -87,6 +87,39 @@ export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, 
 export interface MatchBreakdown { role: number; location: number; level: number; jobType: number; recency: number }
 const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency: 5 } as const;
 
+const breakdownPct = (part: number | undefined, max: number) =>
+  Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
+
+/**
+ * The printed score AND the parts it is made of, from one scoring pass.
+ *
+ * The card's label has to follow the role part (owner, 13 Dec: a BrowserStack "Engineering Manager" card in a
+ * Design & UX list read 73% GOOD MATCH while its own breakdown said Role 0% - location, job type and recency had
+ * carried the total). Asking for the parts separately would score the same row twice on the feed's hot path, so
+ * the pair comes back together.
+ */
+export function sharedDisplayScoreWithBreakdown(
+  row: any,
+  answers: OnboardingAnswers | null,
+  includePaidInputs = true,
+  now: number = Date.now(),
+): { score: number | null; breakdown: MatchBreakdown | null } {
+  if (!answers) return { score: null, breakdown: null };
+  const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
+  const scored = scoreJobRecommendation(input, answers, now);
+  const b = scored.breakdown;
+  return {
+    score: remapMatchScore(scored.score),
+    breakdown: {
+      role: breakdownPct(b.roleScore, BREAKDOWN_MAX.role),
+      location: breakdownPct(b.locationScore, BREAKDOWN_MAX.location),
+      level: breakdownPct(b.experienceScore, BREAKDOWN_MAX.level),
+      jobType: breakdownPct(b.jobTypeScore, BREAKDOWN_MAX.jobType),
+      recency: breakdownPct(b.recencyScore, BREAKDOWN_MAX.recency),
+    },
+  };
+}
+
 /**
  * The preference parts of the same score sharedDisplayScore returns, each as a whole % of its own maximum (role 40,
  * location/work model 30, level 20, job type 10, recency 5). Same inputs and the same non-paid stripping as
@@ -96,9 +129,8 @@ export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | nu
   if (!answers) return null;
   const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
   const b = scoreJobRecommendation(input, answers, now).breakdown;
-  const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
   return {
-    role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct(b.locationScore, BREAKDOWN_MAX.location), level: pct(b.experienceScore, BREAKDOWN_MAX.level),
-    jobType: pct(b.jobTypeScore, BREAKDOWN_MAX.jobType), recency: pct(b.recencyScore, BREAKDOWN_MAX.recency),
+    role: breakdownPct(b.roleScore, BREAKDOWN_MAX.role), location: breakdownPct(b.locationScore, BREAKDOWN_MAX.location), level: breakdownPct(b.experienceScore, BREAKDOWN_MAX.level),
+    jobType: breakdownPct(b.jobTypeScore, BREAKDOWN_MAX.jobType), recency: breakdownPct(b.recencyScore, BREAKDOWN_MAX.recency),
   };
 }

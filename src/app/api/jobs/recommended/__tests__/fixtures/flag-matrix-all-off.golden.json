@@ -29,6 +29,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 81.46,
+    "matchBreakdown": {
+     "role": 100,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 91
+    },
     "scoreRevision": "3.f.c3b22a03"
    },
    {
@@ -59,6 +66,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 78.1,
+    "matchBreakdown": {
+     "role": 88,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 74
+    },
     "scoreRevision": "3.f.530ba306"
    },
    {
@@ -88,6 +102,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
+    "matchBreakdown": {
+     "role": 38,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 82
+    },
     "scoreRevision": "3.f.a7e151f0"
    },
    {
@@ -118,6 +139,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
+    "matchBreakdown": {
+     "role": 38,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 82
+    },
     "scoreRevision": "3.f.d5d6d505"
    }
   ],
@@ -158,6 +186,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 81.46,
+    "matchBreakdown": {
+     "role": 100,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 91
+    },
     "scoreRevision": "3.f.c3b22a03"
    },
    {
@@ -188,6 +223,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 78.1,
+    "matchBreakdown": {
+     "role": 88,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 74
+    },
     "scoreRevision": "3.f.530ba306"
    },
    {
@@ -217,10 +259,18 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
+    "matchBreakdown": {
+     "role": 38,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 82
+    },
     "scoreRevision": "3.f.a7e151f0"
    }
   ],
   "totalCount": 4,
+  "nextCursor": "t1|2026-11-29T09:00:00.000Z|m-twin-unknown",
   "hasNextPage": true,
   "personalized": true,
   "isPro": false,
@@ -257,6 +307,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
+    "matchBreakdown": {
+     "role": 38,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 82
+    },
     "scoreRevision": "3.f.d5d6d505"
    }
   ],
@@ -297,6 +354,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 81.46,
+    "matchBreakdown": {
+     "role": 100,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 91
+    },
     "scoreRevision": "3.f.c3b22a03"
    },
    {
@@ -327,6 +391,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 78.1,
+    "matchBreakdown": {
+     "role": 88,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 74
+    },
     "scoreRevision": "3.f.530ba306"
    },
    {
@@ -356,6 +427,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
+    "matchBreakdown": {
+     "role": 38,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 82
+    },
     "scoreRevision": "3.f.a7e151f0"
    },
    {
@@ -386,6 +464,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
+    "matchBreakdown": {
+     "role": 38,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 82
+    },
     "scoreRevision": "3.f.d5d6d505"
    },
    {
@@ -456,6 +541,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 81.46,
+    "matchBreakdown": {
+     "role": 100,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 91
+    },
     "scoreRevision": "3.f.c3b22a03"
    },
    {
@@ -486,6 +578,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 78.1,
+    "matchBreakdown": {
+     "role": 88,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 74
+    },
     "scoreRevision": "3.f.530ba306"
    },
    {
@@ -515,6 +614,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
+    "matchBreakdown": {
+     "role": 38,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 82
+    },
     "scoreRevision": "3.f.a7e151f0"
    },
    {
@@ -545,6 +651,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
+    "matchBreakdown": {
+     "role": 38,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 82
+    },
     "scoreRevision": "3.f.d5d6d505"
    },
    {
@@ -615,6 +728,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 81.46,
+    "matchBreakdown": {
+     "role": 100,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 91
+    },
     "scoreRevision": "3.f.c3b22a03"
    },
    {
@@ -645,6 +765,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 78.1,
+    "matchBreakdown": {
+     "role": 88,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 74
+    },
     "scoreRevision": "3.f.530ba306"
    },
    {
@@ -674,6 +801,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
+    "matchBreakdown": {
+     "role": 38,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 82
+    },
     "scoreRevision": "3.f.a7e151f0"
    },
    {
@@ -704,6 +838,13 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
+    "matchBreakdown": {
+     "role": 38,
+     "location": 33,
+     "level": 0,
+     "jobType": 0,
+     "recency": 82
+    },
     "scoreRevision": "3.f.d5d6d505"
    }
   ],

@@ -55,7 +55,7 @@ import {
 } from "lucide-react";
 
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
-import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import { MATCH_TIER_SENTENCE_LABEL, matchTierForRow } from "@/lib/jobs/matchLabel";
 import type { RequirementCheck } from "@/lib/matcher/requirementChecklist";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
 import { companyTypeFit } from "@/lib/matcher/companyTypeFit";
@@ -423,7 +423,9 @@ export default function JobDetailView({
 
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
   // and "STRONG MATCH" on the card).
-  const matchTierValue = matchTier(matchScore);
+  // The role part gates the label (owner, 13 Dec): a row whose role component is zero is not a good match, however
+  // much location, job type and recency add up to. Same rule as the card, same table.
+  const matchTierValue = matchTierForRow(matchScore, job.matchBreakdown?.role);
   const matchLabel = matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : "";
 
   // One posted-age label, computed once. A date that exists but does not parse (a literal "recently"
