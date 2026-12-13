@@ -702,3 +702,59 @@ describe("For You free-text search: Pro matches title+company first, description
     expect((await res.json()).jobs).toHaveLength(0);
   });
 });
+
+
+// The city filter must not depend on whether the reader picked the suffixed form or typed the bare name. Live bug,
+// 13 Dec 2026: "Kolkata, West Bengal" returned zero cards while "Kolkata" returned 25. The route ran the value through
+// sanitizeSearchQuery, which strips the comma, and then searched for "kolkata west bengal" as one substring - a string
+// that appears in no row. The state name was never dropped; it was glued to the city and never interpreted.
+describe("CITY_FILTER_PAIR: the suffixed form and the bare name return the same set", () => {
+  const indianRows = [
+    "Kolkata, West Bengal, India",
+    "Kolkata, India",
+    "Mumbai, Maharashtra, India",
+    "Bengaluru, Karnataka, India",
+    "Bangalore, Karnataka, India",
+    "Pune, Maharashtra, India",
+    "Hyderabad, Telangana, India",
+    "Chennai, Tamil Nadu, India",
+  ].map((location, i) => ({ ...job(i + 40, { title: `Engineer ${i}`, job_type: "full-time", remote: false, location, remote_scope: "onsite" }), country_code: "IN", country: "India" }));
+
+  beforeEach(() => {
+    state.tables = { jobs: indianRows.map((j) => ({ ...j })), jobs_public: indianRows.map((j) => ({ ...j })) };
+  });
+
+  const idsFor = async (location: string) => {
+    const res = await nextSearch(new Request(`http://localhost/api/jobs/search?location=${encodeURIComponent(location)}&pageSize=50`));
+    const body: any = await res.json();
+    return (body.jobs || []).map((j: any) => j.id).sort();
+  };
+
+  const PAIRS: Array<[string, string]> = [
+    ["Kolkata, West Bengal", "Kolkata"],
+    ["Mumbai, Maharashtra", "Mumbai"],
+    ["Bengaluru, Karnataka", "Bengaluru"],
+    ["Pune, Maharashtra", "Pune"],
+    ["Hyderabad, Telangana", "Hyderabad"],
+    ["Chennai, Tamil Nadu", "Chennai"],
+  ];
+
+  for (const [suffixed, bare] of PAIRS) {
+    it(`${suffixed} === ${bare}`, async () => {
+      const fromSuffix = await idsFor(suffixed);
+      const fromBare = await idsFor(bare);
+      expect(fromSuffix.length, `${suffixed} must not be empty`).toBeGreaterThan(0);
+      expect(fromSuffix).toEqual(fromBare);
+    });
+  }
+
+  it("lands both spellings of a metro on the same rows", async () => {
+    expect(await idsFor("Bengaluru, Karnataka")).toEqual(await idsFor("Bangalore"));
+  });
+
+  it("does not widen one city's filter to another's", async () => {
+    const kolkata = await idsFor("Kolkata, West Bengal");
+    const chennai = await idsFor("Chennai, Tamil Nadu");
+    expect(kolkata.some((id) => chennai.includes(id))).toBe(false);
+  });
+});

@@ -1,4 +1,5 @@
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
+import { locationOrClause, resolveLocationFilter } from "@/lib/jobs/locationFilter";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
@@ -673,11 +674,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     }
 
     if (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all") {
-      const loc = sanitizeSearchQuery(locationParam);
-      if (loc.toLowerCase() === "remote") {
+      // The picked value is "City, State". `sanitizeSearchQuery` strips the comma, so this route used to search for
+      // "kolkata west bengal" as one substring and return nothing - the live bug of 13 Dec, where the suffixed form gave
+      // an empty list and the bare name gave 25 cards. The resolver takes the city part, expands it to the spellings the
+      // corpus uses, and this route ORs them, exactly as the other two filter paths already do.
+      const resolved = resolveLocationFilter(locationParam);
+      if (resolved.kind === "remote") {
         query = query.or("remote.eq.true,location.ilike.%remote%");
-      } else if (loc) {
-        query = query.ilike("location", "%" + loc + "%");
+      } else {
+        const clause = locationOrClause(resolved.patterns);
+        if (clause) query = query.or(clause);
+        else if (resolved.patterns.length === 1) query = query.ilike("location", "%" + resolved.patterns[0] + "%");
       }
     }
 
