@@ -1,5 +1,6 @@
 "use client";
 
+import { logoProjectOrigin } from "@/lib/companies/logoEligibility";
 import { staticLogoFor, withStaticCandidate } from "@/lib/companies/staticLogoFallback";
 import React, { useCallback, useEffect, useState } from "react";
 import { isAtsHost, isAtsImageUrl } from "../lib/companies/atsImageHosts";
@@ -55,6 +56,28 @@ export const MIN_LOGO_EDGE_PX = 32;
 /** Both edges, not just the width: a 200x8 wordmark strip clears a width-only floor and renders as a thin band in a
  * square tile, which is the same defect as the favicon - the rule has to check the dimension it is measuring. */
 const isTooSmall = (width: number, height: number) => width < MIN_LOGO_EDGE_PX || height < MIN_LOGO_EDGE_PX;
+
+/** The path every logo we host lives under, and the same-origin mirror directory. Kept in step with
+ * `logoEligibility.PUBLIC_PATH`: a URL under either is a file we created, not one we merely linked to. */
+const HOSTED_LOGO_PATH = "/storage/v1/object/public/company-logos/";
+const MIRROR_LOGO_PATH = "/company-logos-static/";
+const MIRROR_LOGO_ORIGIN = "https://careermonke.com";
+
+/** True for a logo whose size the resolver already settled when it created the file. `logoResolver` refuses
+ * anything under 32px on either edge and anything outside a 0.6-1.6 aspect before hosting it, so the floor is a
+ * fact known before the browser paints - there is nothing for the client to measure. Re-measuring it in the
+ * browser was a second copy of that fact, and it settled it about 2.1s late: the card painted the wrong mark and
+ * then corrected it. */
+export function isKnownGoodLogoAsset(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const { origin, pathname } = new URL(url, MIRROR_LOGO_ORIGIN);
+    return (origin === logoProjectOrigin() && pathname.startsWith(HOSTED_LOGO_PATH)) ||
+      (origin === MIRROR_LOGO_ORIGIN && pathname.startsWith(MIRROR_LOGO_PATH));
+  } catch {
+    return false;
+  }
+}
 
 export function extractDomainFromUrl(urlStr?: string): string {
   if (!urlStr) return "";
@@ -129,6 +152,13 @@ export default function CompanyLogo({
     process.env.NEXT_PUBLIC_STATIC_LOGO_FALLBACK === "true" ? staticLogoFor(domain) : null
   );
   const [, bumpFailures] = useState(0);
+  // The image is in the DOM before its dimensions are known, and a browser paints it as soon as it decodes: on the
+  // live feed a 15x15 feed favicon was on screen from 2879ms to 5005ms before the floor rejected it. "Before paint"
+  // is not something onLoad can give us, so the candidate stays transparent until it has reported dimensions that
+  // clear the floor, and is only then shown. A rejected candidate never becomes visible at all. Opacity rather than
+  // visibility: hidden, so the alt text stays in the accessibility tree while the image is still sizing (visibility
+  // would also remove it from the a11y tree and from every role-based query).
+  const [sizedSrc, setSizedSrc] = useState<string | null>(null);
   const src = candidates.find((u) => !hasFailed(u)) ?? null;
   // Always re-render this instance: another instance may already have recorded the same URL as failed.
   const markFailed = useCallback((u: string) => {
@@ -141,12 +171,19 @@ export default function CompanyLogo({
     (img: HTMLImageElement | null) => {
       // The same predicate as onLoad: an image that finished before React attached (SSR markup, or a cached URL on
       // remount) never fires onLoad, so this is the fastest path to a 15x15 favicon staying on screen.
-      if (img && img.complete && src && (img.naturalWidth === 0 || isTooSmall(img.naturalWidth, img.naturalHeight))) markFailed(src);
+      if (!img || !src || !img.complete) return;
+      if (img.naturalWidth === 0 || isTooSmall(img.naturalWidth, img.naturalHeight)) markFailed(src);
+      else setSizedSrc(src);
     },
     [markFailed, src]
   );
 
   const unresolved = !locked && !src;
+  // A hosted or mirrored logo is known-good by construction and paints immediately. Anything else (a job-level
+  // logo_url, unavatar) has a size nobody knows until it loads, so it stays transparent and the initial is what the
+  // reader sees until it proves itself. Neither path ever paints a mark at the wrong size and corrects it later.
+  const knownGood = isKnownGoodLogoAsset(src);
+  const showImage = knownGood || sizedSrc === src;
   useEffect(() => {
     if (unresolved) onUnresolved?.();
   }, [unresolved, onUnresolved]);
@@ -185,14 +222,26 @@ export default function CompanyLogo({
 
   return (
     <div
-      className={`rounded-xl overflow-hidden bg-white border border-slate-200/90 p-1 flex items-center justify-center shrink-0 shadow-2xs ${className}`}
+      className={`relative rounded-xl overflow-hidden bg-white border border-slate-200/90 p-1 flex items-center justify-center shrink-0 shadow-2xs ${className}`}
     >
+      {/* The initial is what paints while a candidate's size is unknown: a real mark in the final box, rather than an
+          empty white tile or an upscaled favicon that is corrected after it loads. It unmounts the moment the image
+          proves itself, so a transparent logo never shows the letter through it. */}
+      {!showImage && (
+        <span
+          aria-hidden="true"
+          className="absolute inset-0 flex items-center justify-center text-sm sm:text-xl font-bold leading-none text-slate-500 select-none"
+        >
+          {initial}
+        </span>
+      )}
       <img
         key={src}
         ref={checkImage}
         src={src}
         alt={`${cleanCompany} logo`}
         className="w-full h-full object-contain rounded-lg"
+        style={{ opacity: showImage ? 1 : 0 }}
         loading="lazy"
         onError={() => markFailed(src)}
         onLoad={(e) => {
@@ -200,6 +249,7 @@ export default function CompanyLogo({
           // Zero is a broken decode; under the floor on either edge is a favicon (or a wordmark strip) that cannot
           // serve as the mark. Both fall through to the next candidate / the letter tile.
           if (w === 0 || isTooSmall(w, h)) markFailed(src);
+          else setSizedSrc(src);
         }}
       />
     </div>
