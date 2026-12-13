@@ -100,6 +100,8 @@ export interface SkillExtractionResult {
 export type SkillSource = "title" | "requirements" | "responsibilities" | "other";
 
 export interface SkillExtractionOptions {
+  /** Read the title and nothing else. Used by the live write path until the body classifier is fixed. */
+  titleOnly?: boolean;
   /** Do not read company-blurb or benefits sections at all. */
   excludeCompanySections?: boolean;
   /** Drop sentences that present a term as optional ("is a plus", "nice to have", "preferred", "familiarity with"). */
@@ -176,6 +178,74 @@ function sentenceStart(text: string, index: number): number {
 
 function isNegatedAt(text: string, index: number): boolean {
   return NEGATION_RE.test(text.slice(sentenceStart(text, index), index));
+}
+
+/**
+ * Cues that introduce a NEIGHBOURING function rather than a requirement (13 Dec 2026).
+ *
+ * Live row: "Product Application Scientist, EMEA" yielded `Product Management` from "Working at the intersection of
+ * Product Management, R&D, Commercial, and Field Support, you will serve as the regional scientist". That sentence
+ * names the functions the role sits beside. A wrong skill is worse than a missing one: the live skills filter will
+ * exclude a job that should have been kept.
+ */
+const NEIGHBOUR_CUE_RE =
+  /(?:works?\s+(?:closely\s+)?with|working\s+(?:closely\s+)?with|partner(?:s|ing)?\s+with|collaborat\w*\s+with|alongside|reports?\s+to|in\s+the\s+[a-z]+\s+team|at\s+the\s+intersection\s+of|interface\s+with|coordinate\s+with|liais\w*\s+with)\b/i;
+
+const NEIGHBOUR_WINDOW_CHARS = 60;
+
+/** A clause boundary between the cue and the term means the term is no longer the cue's object. */
+const CLAUSE_BREAK_RE = /[,.;:]|\band\b|\bor\b|\bbut\b|\bwith\b/i;
+
+/**
+ * True when the mention is the object of a collaboration cue in the same sentence.
+ *
+ * "Working at the intersection of Product Management, R&D, ..." - Product Management is the cue's object.
+ * "You will partner with the sales team and use Python daily" - Python is past a clause break, so it is a requirement
+ * and not a neighbour. Without that boundary the rule over-blocks, and a guard that over-blocks is as harmful as one
+ * that under-blocks.
+ */
+export function isNeighbourMention(text: string, index: number): boolean {
+  const before = text.slice(sentenceStart(text, index), index);
+  const m = NEIGHBOUR_CUE_RE.exec(before);
+  if (!m) return false;
+  const gap = before.slice(m.index + m[0].length);
+  if (gap.length > NEIGHBOUR_WINDOW_CHARS) return false;
+  return !CLAUSE_BREAK_RE.test(gap);
+}
+
+const TITLE_STOPWORDS = new Set([
+  "the", "and", "for", "with", "senior", "junior", "lead", "staff", "principal", "head", "manager", "director",
+  "engineer", "developer", "specialist", "scientist", "consultant", "analyst", "associate", "intern", "remote",
+  "full", "time", "part", "our", "your", "new", "all", "genders", "f", "m", "d",
+]);
+
+/**
+ * Abbreviations the description itself defines for the job title (13 Dec 2026).
+ *
+ * Live rows: "The Services Engagement Manager (SEM) is responsible for ..." made every one of those postings carry
+ * `SEM` - search engine marketing - as a required skill. The parentheses define the title, not a technology. Only an
+ * abbreviation attached to a phrase that shares two or more words with the title counts, so "Amazon Web Services
+ * (AWS)" in a body is untouched.
+ */
+export function titleAbbreviations(title: string, text: string): Set<string> {
+  const titleWords = new Set(
+    title
+      .toLowerCase()
+      .split(/[^a-z0-9+#]+/)
+      .filter((w) => w.length >= 3 && !TITLE_STOPWORDS.has(w)),
+  );
+  const out = new Set<string>();
+  if (titleWords.size === 0) return out;
+  const re = /((?:[A-Z][A-Za-z0-9&.+-]*\s+){1,5})\(([A-Za-z][A-Za-z0-9&./+-]{1,9})\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const phraseWords = m[1]
+      .toLowerCase()
+      .split(/[^a-z0-9+#]+/)
+      .filter((w) => w.length >= 3);
+    if (phraseWords.filter((w) => titleWords.has(w)).length >= 2) out.add(m[2].toLowerCase());
+  }
+  return out;
 }
 
 type SectionKind = "company" | "requirements" | "responsibilities" | "benefits";
@@ -272,6 +342,12 @@ export interface SkillExtractionResult {
   negated: number;
   /** Matches rejected because the term is the employer's own name. */
   selfNamed: number;
+  /** Matches rejected because the description defined them as an abbreviation of the job title ("(SEM)"). */
+  titleAbbrevRejected: number;
+  /** Matches rejected because a collaboration cue introduced them as a neighbouring function. */
+  neighbourRejected: number;
+  /** Characters of body text not read because the caller asked for title-only. */
+  bodyIgnoredNoSignal: number;
 }
 
 /**
@@ -288,17 +364,26 @@ export function extractJobSkills(
   options: SkillExtractionOptions = SKILL_EXTRACTION_OPTIONS,
 ): SkillExtractionResult {
   const opts = { ...SKILL_EXTRACTION_OPTIONS, ...options };
+  // Title-only mode (13 Dec 2026): the live write path reads the title and nothing else while the body classifier is
+  // being fixed. Every wrong skill in the 50-row sample came from body text - a blurb, a product description, or a
+  // neighbouring function - and a wrong skill makes the live filter exclude a job a reader should have seen.
+  let bodyIgnoredNoSignal = 0;
   const title = (input.title || "").trim();
   const description = (input.description || "").slice(0, DESCRIPTION_SCAN_CHARS);
   if (!title && !description.trim()) {
     return {
       skills: [], fromTitle: false, contextRejected: 0, descriptionChars: 0,
       sources: [], hedgeDropped: 0, eligibilityDropped: 0, excludedSectionChars: 0, negated: 0, selfNamed: 0,
+      bodyIgnoredNoSignal, titleAbbrevRejected: 0, neighbourRejected: 0,
     };
   }
 
   // Markup first: a class attribute is not a skill, and 53 of 93 live rows in the sample carried raw HTML.
-  const sections = segmentDescription(stripMarkup(description));
+  let sections = segmentDescription(stripMarkup(description));
+  if (opts.titleOnly) {
+    bodyIgnoredNoSignal = sections.reduce((n, sec) => n + sec.text.length, 0);
+    sections = [];
+  }
   const groups: Array<{ source: SkillSource; text: string }> = [];
   let hedgeDropped = 0;
   let eligibilityDropped = 0;
@@ -341,7 +426,8 @@ export function extractJobSkills(
   if (!haystack.trim()) {
     return {
       skills: [], fromTitle: false, contextRejected: 0, descriptionChars: description.length,
-      sources: [], hedgeDropped, eligibilityDropped, excludedSectionChars, negated: 0, selfNamed: 0,
+      sources: [], hedgeDropped, eligibilityDropped, excludedSectionChars: excludedSectionChars + bodyIgnoredNoSignal, negated: 0, selfNamed: 0,
+      bodyIgnoredNoSignal, titleAbbrevRejected: 0, neighbourRejected: 0,
     };
   }
 
@@ -353,21 +439,27 @@ export function extractJobSkills(
   let contextRejected = 0;
   let negated = 0;
   let selfNamed = 0;
+  let titleAbbrevRejected = 0;
+  let neighbourRejected = 0;
 
   const companyTokens = new Set(
     String(input.company || "").toLowerCase().split(/[^a-z0-9.+#]+/).filter((t) => t.length > 2),
   );
+  const titleAbbrevs = titleAbbreviations(title, haystack);
 
   COMPILED.forEach((skill, order) => {
     if (!skill.pattern.test(haystack)) return;
     if (skill.context && !skill.context.test(haystack)) { contextRejected++; return; }
     // "Figma is growing our team" is the company. A term equal to the employer's own name is never the skill.
     if (companyTokens.has(skill.name.toLowerCase())) { selfNamed++; return; }
+    // The description defining the job title's own abbreviation is not a technology.
+    if (titleAbbrevs.has(skill.name.toLowerCase())) { titleAbbrevRejected++; return; }
     const group = groups.find((g) => skill.pattern.test(g.text));
     const source = group?.source ?? "other";
     if (group) {
       const m = skill.pattern.exec(group.text);
       if (m && isNegatedAt(group.text, m.index)) { negated++; return; }
+      if (m && isNeighbourMention(group.text, m.index)) { neighbourRejected++; return; }
     }
     hits.push({ name: skill.name, source, priority: PRIORITY[source], order });
   });
@@ -386,5 +478,8 @@ export function extractJobSkills(
     excludedSectionChars,
     negated,
     selfNamed,
+    titleAbbrevRejected,
+    neighbourRejected,
+    bodyIgnoredNoSignal,
   };
 }

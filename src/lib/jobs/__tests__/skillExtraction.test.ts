@@ -99,6 +99,9 @@ describe("skill extraction: real listings and boundaries", () => {
     expect(extractJobSkills({ title: null, description: null })).toEqual({
       skills: [],
       fromTitle: false,
+      titleAbbrevRejected: 0,
+      neighbourRejected: 0,
+      bodyIgnoredNoSignal: 0,
       contextRejected: 0,
       descriptionChars: 0,
       sources: [],
