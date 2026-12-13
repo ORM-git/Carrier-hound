@@ -44,7 +44,7 @@ const valueOf = (name: string): string | null => {
 };
 
 const LIST_MODE = new Set(['workable', 'breezy']);
-const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity']);
+const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity', 'careerplug']);
 const ALL_SOURCES = [...LIST_MODE, ...DETAIL_MODE];
 
 const requested = (valueOf('source') || 'all')

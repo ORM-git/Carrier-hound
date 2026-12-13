@@ -1,7 +1,8 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetch, politeFetchText } from '../utils/polite-fetch';
-import { cleanText, stripHtml, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { cleanText, stripHtml, cleanAndTruncateDescription, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 
 // CareerPlug career sites (https://{tenant}.careerplug.com/jobs) are server-rendered HTML lists.
 // target = "{tenant}" (the subdomain). Each row is <a aria-label="{title} in {place}" href="/jobs/{numeric id}"> with a
@@ -81,10 +82,33 @@ export function parseCareerPlugRows(html: string): CareerPlugRow[] {
   return rows;
 }
 
+/**
+ * The posting body is server-rendered on /jobs/{id} inside div.job-description-container (usually a
+ * .trix-content block). Verified live 13 Dec 2026 on three tenants - culligan-careers, jackson-hewitt-careers
+ * and servpro-careers all return it - and the tenants' robots.txt disallows /j/, /apps/, /manage/, /jobs.js
+ * and friends but not /jobs/{id}, which is the path this reads.
+ */
+export function parseCareerPlugDetail(html: string): string | null {
+  const at = html.indexOf('job-description-container');
+  if (at < 0) return null;
+  const from = at;
+  const ends = ['<div class="apply-page-', 'id="apply-form', '<footer']
+    .map((t) => html.indexOf(t, from + 10))
+    .filter((i) => i > 0);
+  const end = ends.length > 0 ? Math.min(...ends) : Math.min(html.length, from + 120_000);
+  const body = html.slice(from, end).trim();
+  return body || null;
+}
+
 export class CareerPlugAdapter implements SourceAdapter {
   readonly type = 'careerplug';
+  /** Detail fetches are one request per posting, so reuse whatever the pipeline already stored. */
+  readonly preloadsKnownJobs = true;
+  /** Bounded per board; every CareerPlug tenant shares the 2s careerplug.com pacing lock. */
+  maxDetailFetchesPerBoard = 50;
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
+    const startedAt = (ctx?.now ?? Date.now)();
     const slug = source.target.trim().toLowerCase();
     if (!CAREERPLUG_SLUG_RE.test(slug)) throw new Error('careerplug: target must be the tenant subdomain');
     if (!(await tenantAllowsJobs(slug))) throw new Error('careerplug: tenant robots.txt disallows /jobs, board skipped');
@@ -102,6 +126,33 @@ export class CareerPlugAdapter implements SourceAdapter {
     }
     if (ctx) ctx.report = { pages, reportedTotal: null };
     if (seen.size === 0) return [];
+
+    // One GET per posting for the body. Only postings the pipeline has never seen are fetched here; a
+    // stored row without a body is backlog for the backfill, never retried inside the hourly shard.
+    const budget = detailBudget(ctx, startedAt);
+    const stats = emptyDetailStats();
+    const descriptionById = new Map<string, string>();
+    for (const j of seen.values()) {
+      const known = ctx?.knownJobs?.get(`${slug}-${j.id}`);
+      if (known) {
+        if (isStubDescription(known.description)) stats.backlog++;
+        else stats.reused++;
+        continue;
+      }
+      if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
+        stats.deferred++;
+        continue;
+      }
+      stats.fetched++;
+      try {
+        const page = await politeFetchText(`https://${slug}.careerplug.com/jobs/${j.id}`, { rateLimitMs: CAREERPLUG_INTERVAL_MS });
+        const desc = cleanAndTruncateDescription(parseCareerPlugDetail(page || ''), 4000);
+        if (desc) descriptionById.set(j.id, desc);
+      } catch {
+        // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
+      }
+    }
+    logDetailPass(source.name, stats);
 
     const companyName = source.name.trim();
     const nowIso = new Date().toISOString();
@@ -123,7 +174,7 @@ export class CareerPlugAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: detectJobType(j.title, ''),
         seniority: detectSeniority(j.title),
-        description: '',
+        description: descriptionById.get(j.id) || '',
         apply_url: url,
         source_url: url,
         salary_text: null,
