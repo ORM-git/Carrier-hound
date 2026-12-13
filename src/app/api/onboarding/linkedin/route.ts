@@ -67,6 +67,23 @@ async function handle(req: Request): Promise<NextResponse> {
     return json({ error: "Invalid JSON request body" }, 400);
   }
 
+  // An explicit empty value is a clear, not a validation error. The validator refuses an empty string with
+  // "Please enter your LinkedIn profile URL.", which left a reader who wants the URL off their profile with no path to
+  // remove it: the field cleared, the POST was refused, and the stored value stayed. Null is written to the same
+  // user_metadata key the save writes, so the read path (which returns null for anything that does not validate)
+  // needs no change.
+  const submitted = body?.linkedinUrl;
+  if (typeof submitted === "string" && submitted.trim().length === 0) {
+    const { error: clearError } = await supabaseAdmin.auth.admin.updateUserById(user.id, {
+      user_metadata: { linkedin_url: null },
+    });
+    if (clearError) {
+      log.error("Failed to clear the LinkedIn URL in user_metadata", { userId: user.id, error: clearError.message });
+      return json({ error: "Couldn't clear your LinkedIn URL. Please try again." }, 500);
+    }
+    return json({ ok: true, linkedinUrl: null });
+  }
+
   const result = validateAndNormalizeLinkedInUrl(body?.linkedinUrl);
   if (!result.valid || !result.normalizedUrl) {
     return json({ error: result.error || "Invalid LinkedIn URL" }, 400);
