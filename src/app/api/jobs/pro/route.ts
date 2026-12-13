@@ -325,7 +325,8 @@ export async function GET(req: Request) {
           };
         });
 
-        return NextResponse.json({ jobs: formattedJobs, isPro: true });
+        // Same reference instant the scores above were computed at (row 43 card-vs-detail).
+        return NextResponse.json({ jobs: formattedJobs, isPro: true, referenceInstant: new Date(scoredAt).toISOString() });
       }
 
       return NextResponse.json({ error: "Missing required query parameter: id" }, { status: 400 });
@@ -384,7 +385,8 @@ export async function GET(req: Request) {
       applyDestination: classifyApplyDestination(isInactive ? "" : job.apply_url),
     };
 
-    return NextResponse.json({ job: withWorkAuthorizationRequirements(await withStoredSupplementalFields(formattedJob, supabaseAdmin as never)), isPro: true });
+    // Same reference instant the scores above were computed at (row 43 card-vs-detail).
+    return NextResponse.json({ job: withWorkAuthorizationRequirements(await withStoredSupplementalFields(formattedJob, supabaseAdmin as never)), isPro: true, referenceInstant: new Date(scoredAt).toISOString() });
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);

@@ -1695,6 +1695,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       page,
       pageSize,
       // Same windowed signal the search route emits (#1571): windowed + windowDays, one vocabulary for both routes.
+      // One reference instant per response, from the scoredAt every score and revision above was computed at (row 43).
+      // The card-vs-detail contract compares score, scoreRevision AND referenceInstant, and until this field existed no
+      // surface served it, so surfaceConsistency() returned unknown/incomplete on pairs that were in fact consistent.
+      referenceInstant: new Date(scoredAt).toISOString(),
       ...(degradedReason ? { degraded: degradedReason } : {}),
       ...(fallbackWindowDays ? { windowed: true, windowDays: fallbackWindowDays } : {}),
     }, { headers: {
