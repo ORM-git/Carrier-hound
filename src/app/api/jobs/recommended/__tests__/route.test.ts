@@ -2269,7 +2269,7 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
   // The budgets are only real if a read that misses them is visible in the answer. Both tests below fail when the
   // corresponding budget is removed or widened past the point where it can bite: the first would render Pro data
   // for a reader whose entitlement read never answered, the second would hold the request until the test times out.
-  it("an entitlement read that misses its budget treats the reader as Free, never as Pro", async () => {
+  it("an entitlement read that misses its budget answers null, never Pro", async () => {
     // Only the subscription read hangs: getServerEntitlement is its one caller, so this is exactly the read whose
     // budget decides isPro.
     state.hangWhen = (table) => table === "subscriptions";
@@ -2278,8 +2278,9 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     const body = await res.json();
     // Was `toBe(false)`: the deadline path used to answer a signed-in reader as Free, which is a false statement
     // about their own account. It now reports what it could establish - here nothing, because the read it needs is
-    // the one that hung - so the assertion is the security rule itself: a missed read must never be read as Pro.
-    expect(body.isPro).not.toBe(true);
+    // the one that hung - so the assertion is the exact value the route means to send. `not.toBe(true)` would also
+    // pass for `undefined`, and an assertion that passes on a missing field is not the security rule.
+    expect(body.isPro).toBe(null);
     expect(body.jobs.length).toBeGreaterThan(0);
     // Free rows are masked: no employer name, no apply destination. Pro data behind a missed read would be a leak.
     expect(body.jobs.every((j: any) => j.company === "Verified Employer")).toBe(true);
