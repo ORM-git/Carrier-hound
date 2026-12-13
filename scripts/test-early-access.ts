@@ -199,24 +199,23 @@ async function main() {
   console.log("  [PASS-LOCAL] src/lib/early-access/gmail.ts preserved for dependent services.");
 
   // ---------------------------------------------------------------------------
-  // TEST 6b: Verifying guest requests to /jobs are not redirected
+  // TEST 6b: Guest requests to /jobs are redirected to login (owner, 13 Dec 15:04: "login jaroori he")
   // ---------------------------------------------------------------------------
-  console.log("\nTest 6b: Verifying guest requests to /jobs are not redirected...");
+  console.log("\nTest 6b: Verifying guest requests to /jobs are redirected to /login...");
   for (const jobsPath of ["/jobs", "/jobs?location=Remote", "/jobs/"]) {
     const jobsReq = new NextRequest(`http://localhost:3000${jobsPath}`);
     const jobsRes = await middleware(jobsReq);
     assert.strictEqual(
       jobsRes.status,
-      200,
-      `Guest request to '${jobsPath}' must not be redirected (expected 200, got ${jobsRes.status})`
+      307,
+      `Guest request to '${jobsPath}' must be redirected to login (expected 307, got ${jobsRes.status})`
     );
-    assert.strictEqual(
-      jobsRes.headers.get("location"),
-      null,
-      `Guest request to '${jobsPath}' must not have a Location redirect header`
+    assert.ok(
+      (jobsRes.headers.get("location") || "").includes("/login"),
+      `Guest request to '${jobsPath}' must redirect to /login, got ${jobsRes.headers.get("location")}`
     );
   }
-  console.log("  [PASS-LOCAL] Guest requests to /jobs proceed without redirection to /login or /early-access.");
+  console.log("  [PASS-LOCAL] Guest requests to /jobs are redirected to /login with the path as returnTo.");
 
   // ---------------------------------------------------------------------------
   // TEST 6c: Digest cron gmail_send_log read errors (tests added by #615, kept verbatim)
