@@ -73,7 +73,7 @@ function SalaryIcon({ salary, className }: { salary: string | null | undefined; 
   const s = (salary || "").trim();
   // The value usually carries its own symbol ("\u20b940L - \u20b960L"); drawing one too read as "\u20b9 \u20b940L" (owner, 13 Dec).
   if (/^[\u20b9$\u20ac\u00a3\u00a5]/.test(s)) return null;
-  if (/\b(?:inr|rs\.?)\b/i.test(s)) return <IndianRupee className={className} />;
+  if (/(?:\binr\b|\brs\b\.?)/i.test(s)) return <IndianRupee className={className} />;
   if (/\b(?:usd)\b/i.test(s)) return <DollarSign className={className} />;
   if (/\b(?:eur)\b/i.test(s)) return <Euro className={className} />;
   if (/\b(?:gbp)\b/i.test(s)) return <PoundSterling className={className} />;
