@@ -188,6 +188,7 @@ export const SUITES: SuiteSpec[] = [
   // Adapter and robots tests that back data already shipped: registered here because a test that only
   // runs when someone types it by hand is not a test. All 16 are offline (mock fetches, no network, no DB).
   { name: "scripts/test-careerplug-adapter.ts", command: "npx tsx scripts/test-careerplug-adapter.ts", classification: "offline" },
+  { name: "scripts/test-rippling-detail.ts", command: "npx tsx scripts/test-rippling-detail.ts", classification: "offline" },
   { name: "scripts/test-comeet-paylocity-adapters.ts", command: "npx tsx scripts/test-comeet-paylocity-adapters.ts", classification: "offline" },
   { name: "scripts/test-embeddedjson-adapter.ts", command: "npx tsx scripts/test-embeddedjson-adapter.ts", classification: "offline" },
   { name: "scripts/test-htmllist-adapter.ts", command: "npx tsx scripts/test-htmllist-adapter.ts", classification: "offline" },

@@ -5,7 +5,8 @@
  *
  *   workable, breezy        one request per BOARD (the adapter asks for details/verbose), 0 per posting
  *   bamboohr, oracle,       one request per POSTING (the body only exists on a detail endpoint)
- *   paylocity
+ *   paylocity, careerplug,
+ *   rippling
  *
  * Why a separate run instead of the hourly shard: the shard fetches ~1,620 sources inside a per-source
  * timeout and is paced at one request per second per registrable domain, so 106k detail requests inside
@@ -44,7 +45,7 @@ const valueOf = (name: string): string | null => {
 };
 
 const LIST_MODE = new Set(['workable', 'breezy']);
-const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity', 'careerplug']);
+const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity', 'careerplug', 'rippling']);
 const ALL_SOURCES = [...LIST_MODE, ...DETAIL_MODE];
 
 const requested = (valueOf('source') || 'all')
