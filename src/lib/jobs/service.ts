@@ -1250,11 +1250,16 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           }
         }
         if (location && location.trim() && location.toLowerCase() !== "all") {
-          const loc = location.trim().replace(/[%_(),\"'`;\\$*]/g, " ").trim();
-          if (loc.toLowerCase() === "remote") {
+          // Same resolver as the base builder. This fallback kept the old comma-stripped single ILIKE, so a city the
+          // base query now matches came back empty here and the reader saw nothing on the path that only runs when
+          // the first pool is empty - the one case nobody would ever report as "the city filter is broken".
+          const resolved = resolveLocationFilter(location);
+          if (resolved.kind === "remote") {
             catQuery = catQuery.or("remote.eq.true,location.ilike.%remote%");
-          } else if (loc) {
-            catQuery = catQuery.ilike("location", "%" + loc + "%");
+          } else {
+            const clause = locationOrClause(resolved.patterns);
+            if (clause) catQuery = catQuery.or(clause);
+            else if (resolved.patterns.length === 1) catQuery = catQuery.ilike("location", "%" + resolved.patterns[0] + "%");
           }
         }
         if (jobTypeClause) catQuery = catQuery.or(jobTypeClause);
