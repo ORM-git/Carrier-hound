@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
   hangWhen: null as null | ((table: string, cols: string) => boolean),
   /** Every jobs read the route issued, with the `or=` clauses it carried. The row assertion cannot see a missing
    * filter when the fixture happens to satisfy the rest; the clause can. */
-  reads: [] as Array<{ table: string; clauses: string[] }>,
+  reads: [] as Array<{ table: string; clauses: string[]; filters: string[] }>,
 }));
 
 /** Like PostgREST, return only the selected columns ("a, b, rel(x, y)"); "*" or aliases fall back to whole rows. */
@@ -37,6 +37,7 @@ vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const predicates: Array<(r: any) => boolean> = [];
     const clauses: string[] = [];
+    const filters: string[] = [];
     const orders: Array<{ col: string; ascending: boolean; nullsFirst?: boolean }> = [];
     let rangeBounds: [number, number] | null = null;
     let limitCount: number | null = null;
@@ -47,7 +48,7 @@ vi.mock("@supabase/supabase-js", () => {
       if (state.failWhen?.(table, selectedCols)) return { data: null, count: null, error: { message: "injected failure" } };
       const result = runQuery();
       if (table.startsWith("jobs")) {
-        state.reads.push({ table, clauses: [...clauses] });
+        state.reads.push({ table, clauses: [...clauses], filters: [...filters] });
         result.data = projectRows(result.data, selectedCols);
         state.queries.push({ table, cols: selectedCols, count: selectedCount, rows: result.data.length, bytes: new TextEncoder().encode(JSON.stringify(result.data)).length, ids: result.data.map((r: any) => r.id) });
       }
@@ -98,6 +99,7 @@ vi.mock("@supabase/supabase-js", () => {
           if (prop === "eq") {
             return (c: string, v: unknown) => {
               predicates.push((r) => r[c] === v);
+              filters.push(`eq.${c}=${String(v)}`);
               return b;
             };
           }
@@ -2934,4 +2936,201 @@ describe("category chips with their own branch: the predicate matches the catego
     const body = await res.json();
     expect(body.jobs.map((j: any) => j.id)).toEqual(["pr-1"]);
   });
+});
+
+// ---------------------------------------------------------------------------------------------------
+// Degraded answers must never ship an empty page. Measured live on build 0b3a67ed (owner report, 13 Dec):
+// 2 of 5 sequential and 4 of 8 concurrent personalized requests answered 200 with `jobs: []` and
+// `x-cm-degraded: pool-timeout-fallback`, because the cheap fallback fetched the newest rows in the corpus, the
+// reader's own eligibility filter removed every one of them, and the "we served something" decision had already
+// been made on the raw query rows. Two changes, tested here: the fallback read carries the reader's eligibility
+// (B), and emptiness is judged on the page that is actually going out (A).
+// ---------------------------------------------------------------------------------------------------
+describe("6. A degraded answer never ships an empty page", () => {
+  const TOKEN = "tok-degraded-india";
+  const USER_ID = "u_degraded_india";
+  const day = 864e5;
+  const mk = (id: string, title: string, extra: Record<string, unknown>, ageDays = 1) => ({
+    id,
+    title,
+    company: `Company ${id}`,
+    company_id: `co_${id}`,
+    category: "engineering",
+    job_type: "full-time",
+    remote: false,
+    remote_scope: "onsite",
+    remote_eligibility: null,
+    country_code: null,
+    status: "active",
+    is_active: true,
+    posted_at: new Date(Date.now() - ageDays * day).toISOString(),
+    created_at: new Date(Date.now() - ageDays * day).toISOString(),
+    salary_min: 30000,
+    salary_max: 40000,
+    currency: "INR",
+    salary_period: "month",
+    salary_text: "₹30k - ₹40k / month",
+    apply_url: `https://careers.example.com/${id}`,
+    description: `Description for ${id}`,
+    skills: ["Python", "SQL"],
+    logo_url: `https://cdn.example.com/${id}.png`,
+    ...extra,
+  });
+
+  // Rows this India reader can actually take, older than the foreign ones.
+  const eligibleIndia = [
+    mk("in-eng-1", "Software Engineer", { location: "Remote (Worldwide)", country_code: "IN", remote: true, remote_scope: "worldwide" }, 5),
+    mk("in-eng-2", "Backend Engineer", { location: "Remote (Worldwide)", country_code: "IN", remote: true, remote_scope: "worldwide" }, 6),
+  ];
+  // Newest rows are on-site in the United States: the reader cannot take any of them.
+  const foreignOnsite = Array.from({ length: 12 }, (_, i) =>
+    mk(`us-${i}`, `Software Engineer ${i}`, { location: "Austin, TX", country_code: "US" }, 0.2)
+  );
+  // These pass the SQL predicate (rule 3: remote, no known country) but name another country in the location text,
+  // so the in-memory authority rejects them. That is the one shape SQL cannot express, and the shape that produced
+  // the live empty page once the fallback had been narrowed.
+  const foreignRemote = Array.from({ length: 6 }, (_, i) =>
+    mk(`de-${i}`, `Software Engineer ${i}`, { location: "Remote, Germany", country_code: null, remote: true, remote_scope: "remote" }, 0.1)
+  );
+
+  const hangFirstJobsQueries = async (hangCount: number) => {
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
+    let jobsQueries = 0;
+    const hang = (b: any): any =>
+      new Proxy(b, {
+        get(t, p) {
+          if (p === "then") {
+            return (onF: any, onR: any) =>
+              new Promise((res2, rej2) =>
+                setTimeout(() => {
+                  try {
+                    Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                  } catch (e) {
+                    rej2(e);
+                  }
+                }, 60000)
+              );
+          }
+          const v = (t as any)[p];
+          if (typeof v !== "function") return v;
+          return (...args: any[]) => {
+            const r = v.apply(t, args);
+            return r && typeof r.then === "function" ? hang(r) : r;
+          };
+        },
+      });
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => {
+        const builder = db.from(table);
+        if ((table === "jobs" || table === "jobs_public") && jobsQueries++ < hangCount) return hang(builder);
+        return builder;
+      },
+    };
+    return () => { delete (globalThis as any).__mockSupabaseClient; };
+  };
+
+  beforeEach(() => {
+    const jobs = [...eligibleIndia, ...foreignOnsite, ...foreignRemote];
+    state.tables.jobs = jobs;
+    state.tables.jobs_public = jobs;
+    state.users[TOKEN] = { id: USER_ID, email: "degraded-india@example.com", user_metadata: {} };
+    state.tables.user_preferences = [
+      ...state.tables.user_preferences,
+      {
+        user_id: USER_ID,
+        roles: ["Software Engineer"],
+        experience_level: null,
+        remote_preference: "remote",
+        locations: ["India"],
+        employment_types: ["full-time"],
+        categories: [],
+        onboarding_completed: true,
+      },
+    ];
+    state.reads = [];
+  });
+
+  afterEach(() => {
+    delete (globalThis as any).__mockSupabaseClient;
+  });
+
+  it("B: the fallback read carries the reader's eligibility, so a page of foreign rows is never fetched to be thrown away", async () => {
+    // Before B, the last resort was the only read in the route with no eligibility clause: it fetched the newest
+    // rows corpus-wide (all on-site in the US here), and the in-memory authority then removed every one of them.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    const restore = await hangFirstJobsQueries(3);
+    try {
+      // This case is only about the read being narrowed, so the corpus holds rows the reader CAN take alongside
+      // the newest on-site US rows. Before B the fallback fetched the newest rows corpus-wide (all US), which the
+      // authority then removed, and the page shipped empty.
+      state.tables.jobs = [...eligibleIndia, ...foreignOnsite];
+      state.tables.jobs_public = [...eligibleIndia, ...foreignOnsite];
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=5", TOKEN)
+      );
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body.degraded).toBe("pool-timeout-fallback");
+      // The fallback is the last jobs read the route made, and it carries the predicate the strict pool uses.
+      const fallbackRead = [...state.reads].reverse().find((r) => r.table === "jobs" || r.table === "jobs_public");
+      expect(fallbackRead).toBeTruthy();
+      expect(fallbackRead!.clauses.join(" | ")).toContain("country_code.eq.IN");
+      // And the rows it serves are rows this reader can take, not the foreign newest rows.
+      expect(body.jobs.length).toBeGreaterThan(0);
+      for (const j of body.jobs) {
+        expect(String(j.id)).not.toMatch(/^(us|de)-/);
+      }
+    } finally {
+      restore();
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    }
+  }, 25000);
+
+  it("C: every guest read of the view carries status = 'active', the predicate the partial indexes are keyed on", async () => {
+    // Owner, 13 Dec: the partial indexes on the feed are keyed on status = 'active', so a read that filters only on
+    // is_active cannot use any of them. Measured on the corpus: the same view read is a 2,880ms Seq Scan of 686,632
+    // rows without the predicate and a 0.486ms Index Scan with it. Equivalence was verified first - is_active = true
+    // with status != 'active' is 0 rows, and status = 'active' with is_active = false is 0 rows - so the predicate
+    // removes nothing a reader can see. This locks the predicate in on the guest path, which has no service key and
+    // therefore reads jobs_public.
+    state.reads = [];
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5"));
+    expect(res.status).toBe(200);
+    // The test environment always has a service key, so these reads go to `jobs`; in production the guest path reads
+    // `jobs_public`. Both are covered by the same rule, so assert it on every jobs read the request made.
+    const jobsReads = state.reads.filter((r) => r.table === "jobs" || r.table === "jobs_public");
+    expect(jobsReads.length).toBeGreaterThan(0);
+    for (const read of jobsReads) {
+      expect(read.filters).toContain("eq.status=active");
+    }
+  }, 25000);
+
+  it("A: a fallback whose rows are all rejected by the eligibility authority answers a retryable 503, never a 200 with no jobs", async () => {
+    // The live defect: the cheap read returned rows, the "we served something" flag was set on those raw rows, and
+    // then the eligibility authority removed all of them - so the response was 200, `jobs: []`, degraded
+    // pool-timeout-fallback, and the page painted "Couldn't load jobs" over a 200. An empty degraded page is a
+    // failure and must say so, so the client shows its retry.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    const restore = await hangFirstJobsQueries(3);
+    try {
+      // A corpus the reader cannot take: only the remote-but-names-Germany rows, which the SQL predicate admits and
+      // the in-memory authority rejects.
+      state.tables.jobs = [...foreignRemote];
+      state.tables.jobs_public = [...foreignRemote];
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=5", TOKEN)
+      );
+      const body = await res.json();
+      expect(res.status).toBe(503);
+      expect(body.jobs).toEqual([]);
+      expect(body.degraded).toBe("pool-timeout-empty");
+      expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+      expect(res.headers.get("Retry-After")).toBe("2");
+    } finally {
+      restore();
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    }
+  }, 25000);
 });
