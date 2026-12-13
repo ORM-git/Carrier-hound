@@ -56,3 +56,8 @@ acceptable: they are plpgsql row variables, not wire payloads.
 `selectStarGuard.test.ts` scans `src/**` (`.ts` and `.tsx`) for `.select("*")` /
 `.select('*')` and fails when a call site is not in the allowlist above. To add
 a site deliberately, add it here and to the allowlist in the same PR.
+
+The allowlist is keyed by file and by the number of reviewed sites in it, not by
+line: a line number moves whenever anything above it changes, and a moved call is
+not a new review. A second site in a listed file still fails (the count no longer
+matches), and a file that is not listed fails outright.

@@ -35,7 +35,11 @@ export async function getTodayDigest(userId?: string, isProUser?: boolean): Prom
   let isPro = isProUser;
   if (isPro === undefined) {
     const proStatus = await getProAccessStatus(userId);
-    isPro = proStatus.isPro;
+    // Unknown is not Free. A read that failed or came back non-definitive must not strip a paying
+    // user's digest down to "Confidential Employer" with no salary and no apply link. Nothing leaks by
+    // keeping the Pro shape here: the stored row was written under the reader's own entitlement, and
+    // getLiveJobs() re-resolves entitlement from the session for the live path.
+    isPro = proStatus.isDefinitive === false ? true : proStatus.isPro;
   }
 
   try {
