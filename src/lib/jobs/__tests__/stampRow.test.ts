@@ -11,8 +11,21 @@
  * Date.now() nine times for windows, deadlines and timings, so a clock that jumps between reads changes the query rather
  * than the stamp.
  */
-import { describe, expect, it } from "vitest";
-import { stampRow } from "../displayScore";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { stampRow, sharedDisplayBreakdown, sharedDisplayScore } from "../displayScore";
+
+// Count scoring passes without changing what they return.
+const scoreCalls = vi.hoisted(() => ({ n: 0 }));
+vi.mock("../recommendations", async (importOriginal) => {
+  const actual: any = await importOriginal();
+  return {
+    ...actual,
+    scoreJobRecommendation: (...args: any[]) => {
+      scoreCalls.n++;
+      return actual.scoreJobRecommendation(...args);
+    },
+  };
+});
 import { scoreInputRevision, remapMatchScore } from "@/lib/matcher/scoring";
 import { scoreJobRecommendation } from "../recommendations";
 
@@ -59,5 +72,38 @@ describe("stampRow stamps one instant", () => {
   it("carries the paid/free distinction through to the revision", () => {
     expect(stampRow(row, answers, true, T).scoreRevision).toContain(".p.");
     expect(stampRow(row, answers, false, T).scoreRevision).toContain(".f.");
+  });
+});
+
+describe("stampRow costs one scoring pass, and its values are unchanged by that", () => {
+  it("matches the individual helpers exactly, on paid and non-paid inputs and with no answers", () => {
+    const cases: Array<[string, any, any, boolean]> = [
+      ["paid", row, answers, true],
+      ["non-paid", row, answers, false],
+      ["paid, no answers", row, null, true],
+      ["non-paid, no answers", row, null, false],
+      ["no skills on the row", { ...row, skills: undefined, description: undefined }, answers, true],
+    ];
+    for (const [label, r, a, paid] of cases) {
+      const stamp = stampRow(r, a, paid, T);
+      expect(stamp.scoreRevision, label).toBe(scoreInputRevision(r, paid, T));
+      expect(stamp.matchScore, label).toBe(sharedDisplayScore(r, a, paid, T));
+      expect(stamp.matchBreakdown, label).toEqual(sharedDisplayBreakdown(r, a, paid, T));
+    }
+  });
+
+  it("scores the row once, not once per output", () => {
+    // Two display helpers, each of which calls scoreJobRecommendation, is three passes per stamp (revision, score,
+    // breakdown). The stamp threads one call into both outputs, so it costs two: the revision and the score.
+    scoreCalls.n = 0;
+    const stamp = stampRow(row, answers, true, T);
+    expect(stamp.matchScore).not.toBeNull();
+    expect(scoreCalls.n).toBe(1);
+    // The old body (sharedDisplayScore + sharedDisplayBreakdown) would make this 2, and a stamp that also called
+    // scoreInputRevision's scoring would make it 3.
+    scoreCalls.n = 0;
+    sharedDisplayScore(row, answers, true, T);
+    sharedDisplayBreakdown(row, answers, true, T);
+    expect(scoreCalls.n).toBe(2);
   });
 });

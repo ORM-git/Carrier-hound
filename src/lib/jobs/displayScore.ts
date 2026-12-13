@@ -94,8 +94,17 @@ const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency:
  */
 export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): MatchBreakdown | null {
   if (!answers) return null;
-  const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-  const b = scoreJobRecommendation(input, answers, now).breakdown;
+  const input = includePaidInputs ? row : stripPaidInputs(row);
+  return breakdownFrom(scoreJobRecommendation(input, answers, now).breakdown);
+}
+
+/** The non-paid view of a row: what a Free viewer's score is allowed to read. */
+function stripPaidInputs(row: any) {
+  return { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
+}
+
+/** The five parts as whole percentages of their own maxima. Shared by the breakdown helper and the stamp. */
+function breakdownFrom(b: ReturnType<typeof scoreJobRecommendation>["breakdown"]): MatchBreakdown {
   const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
   return {
     role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct(b.locationScore, BREAKDOWN_MAX.location), level: pct(b.experienceScore, BREAKDOWN_MAX.level),
@@ -115,9 +124,15 @@ export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | nu
  * rows it returns and the numbers it stamps them with describe the same moment.
  */
 export function stampRow(row: any, answers: OnboardingAnswers | null, includePaidInputs: boolean, instant: number) {
+  // ONE scoring pass, threaded into both score outputs. This used to call sharedDisplayScore and
+  // sharedDisplayBreakdown, each of which calls scoreJobRecommendation again on the same row and inputs, so a stamp
+  // cost three passes and the search route's list branches stamped twice per row - six passes where one is enough.
+  // The values are identical by construction: matchScore is remapMatchScore(raw) and the breakdown is the same
+  // percentages of the same breakdown object, which is exactly what those two helpers computed.
+  const scored = answers ? scoreJobRecommendation(includePaidInputs ? row : stripPaidInputs(row), answers, instant) : null;
   return {
     scoreRevision: scoreInputRevision(row, includePaidInputs, instant),
-    matchScore: sharedDisplayScore(row, answers, includePaidInputs, instant),
-    matchBreakdown: sharedDisplayBreakdown(row, answers, includePaidInputs, instant),
+    matchScore: scored === null ? null : remapMatchScore(scored.score),
+    matchBreakdown: scored === null ? null : breakdownFrom(scored.breakdown),
   };
 }
