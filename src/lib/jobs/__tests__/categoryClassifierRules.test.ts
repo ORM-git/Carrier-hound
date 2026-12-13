@@ -76,20 +76,27 @@ describe("rows that come out wrong today, pinned so a fix is visible", () => {
   // today's behaviour would lock the defects in, and one that asserted the fixed behaviour would be red from birth
   // and ignored.
 
-  it.fails("a product manager is not infrastructure just because the team is called platform", () => {
+  it("a product manager is not infrastructure just because the team is called platform", () => {
     expect(cat("Product Manager, Platform")).toBe("product");
   });
 
-  it.fails("'platform' in a title does not make a designer infrastructure", () => {
+  it("'platform' in a title does not make a designer infrastructure", () => {
     expect(cat("Senior Product Designer, Platform")).toBe("design");
   });
 
-  it.fails("armed security is a guard, not devops", () => {
+  it("armed security is a guard, not devops", () => {
     expect(cat("Armed Security Floater")).not.toBe("devops");
   });
 
-  it.fails("front desk security is a guard, not devops", () => {
+  it("front desk security is a guard, not devops", () => {
     expect(cat("Front Desk Security")).not.toBe("devops");
+  });
+
+  it("but cyber security still is infrastructure", () => {
+    expect(cat("Security Engineer")).toBe("devops");
+    expect(cat("Information Security Analyst")).toBe("devops");
+    expect(cat("Cloud Security Architect")).toBe("devops");
+    expect(cat("SOC Analyst")).toBe("devops");
   });
 
   it.fails("a database administrator is a data role, not 'other'", () => {
