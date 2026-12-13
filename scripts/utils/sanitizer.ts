@@ -1253,8 +1253,8 @@ export function normalizeDate(input: string | number | Date | null | undefined):
  */
 // The role words that make an infrastructure qualifier count, and the cyber words that make "security" mean
 // information security rather than a guard post. Both are used by the devops rule above.
-const INFRA_ROLE_WORD_RE = /engineer|\beng\b|developer|development|architect|devops|\bsre\b|reliability|infrastructure|cloud|administrator|\bops\b|operations|analyst|scientist|technical staff/i;
-const CYBER_SECURITY_RE = /cyber|infosec|information security|application security|appsec|network security|cloud security|siem|penetration|vulnerabilit|threat|security engineer|security architect|security analyst|security research|security operations cent|it-security|it security|security risk|security governance/i;
+const INFRA_ROLE_WORD_RE = /engineer|\beng\b|developer|development|architect|devops|\bsre\b|reliability|infrastructure|cloud|administrator|\bops\b|operations|analyst|scientist|technical staff|\blead\b/i;
+const CYBER_SECURITY_RE = /cyber|infosec|information security|application security|appsec|network security|cloud security|siem|penetration|vulnerabilit|threat|security engineer|security architect|security analyst|security research|security operations cent|it-security|it security|security risk|security governance|\biam\b|identity|access management/i;
 
 export function detectCategory(title: string = '', tags: string[] = []): string {
   const combined = `${title} ${tags.join(' ')}`.toLowerCase();
@@ -1301,7 +1301,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     // 'platform' is a qualifier, not an occupation: "Product Manager, Platform" and "Senior Product Designer,
     // Platform" are a product manager and a designer whose team is called platform, and the bare word used to claim
     // both for devops. It counts here only when the title also names an infrastructure role.
-    (combined.includes('platform') && INFRA_ROLE_WORD_RE.test(titleOnly)) ||
+    (combined.includes('platform') && INFRA_ROLE_WORD_RE.test(titleOnly) &&
+      // a product lead whose team is called platform is a product role
+      !/product (manager|owner|management|lead|director|analyst)|head of product/i.test(titleOnly)) ||
     combined.includes('site reliability') ||
     /\bnetwork engineer\b/i.test(combined) ||
     // 'security' alone is not infrastructure: "Armed Security Floater" and "Front Desk Security" are physical-security
