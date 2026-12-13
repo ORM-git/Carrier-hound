@@ -5,7 +5,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { FLAGS, isFlagEnabled, getFlagDefinition } from "../src/lib/flags/flags";
+import { FLAGS, SHIP_ON_FLAGS, isFlagEnabled, getFlagDefinition, shipsOn } from "../src/lib/flags/flags";
 
 let passed = 0;
 let failed = 0;
@@ -58,7 +58,19 @@ const stale = FLAGS.filter((f) => !allText.includes(f.envVar)).map((f) => f.envV
 check("every registered flag is still referenced in the code" + (stale.length ? ` (stale: ${stale.join(", ")})` : ""), stale.length === 0);
 
 check("no duplicate env var names", registered.size === FLAGS.length);
-check("every default is off (current behavior)", FLAGS.every((f) => f.defaultEnabled === false));
+// The invariant is the literal false on every entry, plus a named allowlist for the flags that must ship ON. A flag
+// that ships on is visible here with its reason; nothing is on by accident.
+check("every registry entry defaults to false", FLAGS.every((f) => f.defaultEnabled === false));
+check("the ship-on allowlist is small and every entry names a reason",
+  SHIP_ON_FLAGS.length > 0 && SHIP_ON_FLAGS.length <= 3
+  && SHIP_ON_FLAGS.every((f) => f.reason.trim().length >= 20));
+check("every ship-on flag is registered and uses off_by_explicit_false",
+  SHIP_ON_FLAGS.every((f) => {
+    const def = getFlagDefinition(f.envVar);
+    return Boolean(def) && def!.rule === "off_by_explicit_false";
+  }));
+check("no other flag ships on", FLAGS.every((f) => shipsOn(f.envVar) === SHIP_ON_FLAGS.some((s) => s.envVar === f.envVar)));
+check("shipsOn agrees with the evaluated default", FLAGS.every((f) => isFlagEnabled(f.envVar, {}) === shipsOn(f.envVar)));
 check("every entry has a description", FLAGS.every((f) => f.description.trim().length > 0));
 check("billing flag is registered, public, strict and off by default",
   getFlagDefinition("NEXT_PUBLIC_BILLING_ENABLED")?.rule === "strict_true" && isFlagEnabled("NEXT_PUBLIC_BILLING_ENABLED", {}) === false);
@@ -86,6 +98,10 @@ check("CM_EXCLUDED_SKILLS_RPC rule matches excludedSkillsRpcReady",
   /return value === "1";/.test(fs.readFileSync(path.join(root, "src/lib/preferences/advancedFilters.ts"), "utf8")));
 check("AI streaming rule matches the stream route's own check",
   /enabled !== "1" && enabled !== "true"/.test(fs.readFileSync(path.join(root, "src/app/api/ai/stream/route.ts"), "utf8")));
+check("off_by_explicit_false: unset, empty, unrecognised are on",
+  [undefined, "", "yes", "TRUE", "1"].every((v) => isFlagEnabled("TIER_CONTINUATION_ENABLED", { TIER_CONTINUATION_ENABLED: v as any }) === true));
+check("off_by_explicit_false: explicit false, 0, off, no are off",
+  ["false", "0", "off", "no", " FALSE "].every((v) => isFlagEnabled("TIER_CONTINUATION_ENABLED", { TIER_CONTINUATION_ENABLED: v }) === false));
 let threw = false;
 try { isFlagEnabled("NOT_A_FLAG", {}); } catch { threw = true; }
 check("unknown flag name throws instead of reading as off", threw);

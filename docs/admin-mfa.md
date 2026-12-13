@@ -1,7 +1,23 @@
 # Admin MFA posture (Backend sheet row: MFA / 2FA)
 
-Status: documentation and a read-only guard test. No MFA is enforced by this repo, and this change
-adds no enforcement. No admin route, middleware or login behavior changes. The row stays MISSING.
+Status: the mechanism exists and is **OFF**. `ADMIN_REQUIRE_AAL2` defaults to unset, and while it is
+unset no request behaves differently from before. The Backend sheet row stays MISSING until the owner
+enrols a factor, sets the flag and the recovery codes, and verifies it on production - turning it on is
+his decision, not this repo's.
+
+What exists in code (`src/lib/admin/mfa.ts`, called from `verifyAdminSession`):
+
+- **Assurance level.** Supabase writes `aal` into the access token. With the flag on, an admin session
+  below `aal2` is refused. The check runs *after* `isVerifiedAdminUser`, so the allow-list, the
+  confirmed email and the Google identity requirement are unchanged and a second factor never replaces
+  them.
+- **Recovery codes.** Single-use, time-boxed, stored only as SHA-256 hashes
+  (`ADMIN_MFA_RECOVERY_CODE_HASHES`), with the whole set bounded by `ADMIN_MFA_RECOVERY_EXPIRES_AT`.
+  A code substitutes for the factor for one request and claims its single use in the shared rate-limit
+  store, so it cannot be replayed on another instance. No migration is needed.
+- **Failure modes, deliberately:** no codes configured while the flag is on refuses the recovery path
+  (fails closed on the factor); an unset or past expiry refuses every code; a shared-store outage
+  refuses rather than allows, because a store outage must never make a single-use code reusable.
 
 ## What the code does today (repo evidence)
 

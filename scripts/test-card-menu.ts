@@ -129,18 +129,28 @@ function run() {
   // -------------------------------------------------------------------------
   // Owner, 5 Dec: location and salary cells show on cards for every audience; non-Pro gets a blurred
   // placeholder and real values never enter their DOM. Remaining items keep their icons.
+  // The salary cell's icon has to match the currency it sits next to. Owner, 13 Dec: it always drew a dollar sign,
+  // so a rupee salary read "$ Rs40L - Rs60L" and this audit passed anyway, because it only pinned the literal icon
+  // name. Asserting the currency-aware component instead of one icon keeps the intent and cannot be satisfied by a
+  // substitution; the use count makes a salary cell with no icon at all fail here rather than ship.
+  const salaryIconUses = (cardCode.match(/<SalaryIcon salary=\{job\.salary\}/g) || []).length;
+  const hasCurrencyAwareSalaryIcon = cardCode.includes("function SalaryIcon(") &&
+    salaryIconUses >= 2 &&
+    ["IndianRupee", "DollarSign", "Euro", "PoundSterling", "Coins"].every((icon) => cardCode.includes(`<${icon} className={className} />`)) &&
+    // It must be able to draw nothing when the value already carries its own symbol, and a neutral coin otherwise.
+    /function SalaryIcon\([\s\S]*?return null;[\s\S]*?return <Coins className=\{className\} \/>;/.test(cardCode);
   const hasMetaGridIcons = cardCode.includes("grid grid-cols-3 grid-rows-2") &&
     cardCode.includes("<Briefcase className=\"w-4 h-4 text-[#475569]") &&
     cardCode.includes("<Laptop className=\"w-4 h-4 text-[#475569]") &&
     cardCode.includes("<TrendingUp className=\"w-4 h-4 text-[#475569]") &&
     cardCode.includes("<MapPin className=\"w-4 h-4 text-[#475569]") &&
-    cardCode.includes("<DollarSign className=\"w-4 h-4 text-[#475569]") &&
+    hasCurrencyAwareSalaryIcon &&
     cardCode.includes("aria-label=\"Location locked\"") &&
     cardCode.includes("aria-label=\"Salary locked\"");
   if (!hasMetaGridIcons) {
-    failures.push("META GRID ICONS FAIL: Meta grid must have small SVG icon before every item (MapPin, Briefcase, DollarSign, Laptop, TrendingUp) with blurred location/salary placeholders for non-Pro.");
+    failures.push("META GRID ICONS FAIL: Meta grid must have a small SVG icon before every item (MapPin, Briefcase, Laptop, TrendingUp) and a currency-aware salary icon in both viewports (SalaryIcon, which draws no symbol when the value carries its own), with blurred location/salary placeholders for non-Pro.");
   } else {
-    console.log("  [PASS] Meta grid icons: Small SVG icon before every item (MapPin, Briefcase, DollarSign, Laptop, TrendingUp); location/salary shown, blurred placeholders for non-Pro");
+    console.log("  [PASS] Meta grid icons: small SVG icon before every item (MapPin, Briefcase, Laptop, TrendingUp), a currency-aware salary icon in both viewports, blurred placeholders for non-Pro");
   }
 
   const hasSalaryHighlight = cardCode.includes("font-semibold text-[#0F172A]");

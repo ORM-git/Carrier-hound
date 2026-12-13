@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { withSentryConfig } from "@sentry/nextjs/config";
 
 // On Cloudflare Pages (@cloudflare/next-on-pages / Vercel CLI), omit `output: "export"`
@@ -37,8 +38,14 @@ const nextConfig = {
   // CF_PAGES_COMMIT_SHA exists only in the build environment, so it must be inlined HERE at build time; reading it
   // in a route handler or server component at request time returns nothing on Cloudflare. Empty when absent, so
   // local builds and previews are unaffected.
+  //
+  // What leaves the server is CM_BUILD_ID: the first 12 hex of sha256(commit). It identifies a deployment for the
+  // deploy check without publishing the source revision of every build to anyone who opens the page source.
   env: {
     NEXT_PUBLIC_CM_COMMIT: process.env.CF_PAGES_COMMIT_SHA || "",
+    NEXT_PUBLIC_CM_BUILD_ID: (process.env.CF_PAGES_COMMIT_SHA || "").trim()
+      ? createHash("sha256").update((process.env.CF_PAGES_COMMIT_SHA || "").trim()).digest("hex").slice(0, 12)
+      : "",
     NEXT_PUBLIC_CM_BUILT_AT: new Date().toISOString(),
   },
   productionBrowserSourceMaps: false,

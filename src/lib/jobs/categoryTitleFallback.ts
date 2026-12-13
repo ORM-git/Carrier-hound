@@ -1,10 +1,24 @@
 import { expandCategoryFilter, resolveCategorySlug } from "@/lib/taxonomy";
-// Category filter for the v2 categories that still lean on a title fallback until the category backfill has run.
-// The fallback matches WHOLE WORDS only (PostgREST imatch with \y word boundaries), so "Preconstruction" no longer
-// matches "construction". Once the backfill has run, set CATEGORY_TITLE_FALLBACK_ENABLED to false: the filter then
-// becomes category = <slug> only (index friendly, exact totals). One place, used by the search, recommended,
-// service and capture filters so list and count always agree. Not an env flag: no new runtime switch.
-export const CATEGORY_TITLE_FALLBACK_ENABLED = true;
+// OFF, 12 Dec. The title fallback padded pages with rows from other categories, and the chip counts never included
+// them, so the two disagreed by design.
+//
+// Measured on live, page 1, limit 25, each row checked against its own category field: category=healthcare returned
+// 20 healthcare rows and 5 others, legal 18 of 25, operations 17 of 25, customer-support 22 of 25 wrong. The cause is
+// this fallback: `category = <slug> OR title matches a term`, so a row stored as design whose title says "Health
+// Policy Design Lead" answered the healthcare chip. The counts come from job_category_counts, a group-by on the
+// stored value, so the chip said one thing and the page showed another - the owner's own report was a chip reading 1
+// beside a page of 25.
+//
+// The filter is now the category itself. Every chip has thousands of stored rows behind it (healthcare 50,195, legal
+// 5,484, the smallest live one writing at 1,282), so no chip goes empty; a thin one answers a short last page, which
+// is honest, instead of a padded page, which is not. The cost is stated in the PR that turned this off: a row whose
+// title says Nurse but whose stored category is other leaves the healthcare chip until the category backfill runs.
+//
+// The term lists stay, and stay tested, because turning this back on is a one-line change if a chip ever needs the
+// bridge again. The fallback matches WHOLE WORDS only (PostgREST imatch with \y word boundaries), so
+// "Preconstruction" never matched "construction". One place, used by the search, recommended, service and capture
+// filters, so the list and its count cannot take different definitions. Not an env flag: no new runtime switch.
+export const CATEGORY_TITLE_FALLBACK_ENABLED = false;
 
 export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   education: ["education", "teacher", "teaching"],
@@ -127,6 +141,38 @@ const PILL_CATEGORY_VALUES: Record<string, string[]> = {
   tech: ["engineering", "devops", "ai", "software"],
 };
 
+/**
+ * Slugs the taxonomy declares but ingestion never writes, so no stored row can ever carry them.
+ *
+ * `cyber-security` and `mobile-dev` are canonical slugs (src/lib/taxonomy.ts) that detectCategory never emits:
+ * security titles land in `devops`, mobile titles in `engineering`. The strict value match therefore returns nothing,
+ * and the never-empty widening that keeps the feed from dead-ending then fills the page with other categories' jobs -
+ * measured live on 13 Dec: category=cyber-security answered 25 rows from ai, devops, engineering, other, product and
+ * program-management, and category=mobile-dev answered construction-trades, healthcare and marketing. Wrong jobs
+ * under a category URL are worse than none, because they look like an answer.
+ *
+ * These two are answered instead from the rows that really exist, by whole-word title terms and nothing else. The
+ * terms are deliberately specific: no bare "security" (that is every guard and every building) and no bare "mobile"
+ * (that is "Mobile, AL" and "Mobile Home Sales"). Measured over all 681,276 active rows with these exact terms and
+ * this exact matcher: cyber-security 4,680 rows (4,151 stored devops, 529 other), mobile-dev 799 (775 engineering,
+ * 24 other), and zero physical-security rows - no Security Guard, Security Officer, Armed Security Floater or
+ * Security Technician.
+ *
+ * This is a bridge, not a taxonomy: whether security and mobile become real selectable categories is the owner's
+ * decision, and when he makes it these lists are what the ingest rules get.
+ */
+const BRIDGED_SLUG_TERMS: Record<string, string[]> = {
+  "cyber-security": [
+    "security engineer", "security analyst", "information security", "infosec", "appsec", "cyber", "cybersecurity",
+    "soc analyst", "penetration test", "security architect", "security consultant", "security specialist",
+    "security operations", "threat", "vulnerability", "red team", "blue team",
+  ],
+  "mobile-dev": [
+    "mobile developer", "mobile engineer", "mobile app", "ios developer", "ios engineer",
+    "android developer", "android engineer", "react native", "flutter",
+  ],
+};
+
 /** Slugs whose filter is not a category at all: they have their own branch in every chain. */
 const NON_CATEGORY_SLUGS = new Set(["internships", "remote", "fresher", "other"]);
 
@@ -157,6 +203,13 @@ export function categoryFilterSpec(rawSlug: string, enabled: boolean = CATEGORY_
         terms.push(term);
       }
     }
+  }
+  // A bridged slug is answered by its terms whatever the flag says: it has no stored rows to select, so the terms
+  // are the only honest predicate it has. Every other slug keeps the flag's answer, because for them the terms
+  // padded pages with rows that belong to another category (see CATEGORY_TITLE_FALLBACK_ENABLED).
+  const bridged = BRIDGED_SLUG_TERMS[slug] ?? BRIDGED_SLUG_TERMS[canonical] ?? [];
+  if (bridged.length) {
+    for (const term of bridged) if (!terms.includes(term)) terms.push(term);
   }
   return { categories, terms };
 }

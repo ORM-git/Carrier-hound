@@ -41,6 +41,8 @@ vi.mock("three/examples/jsm/controls/OrbitControls.js", () => ({ OrbitControls: 
   target = { set() {}, copy() {} }; addEventListener() {} update() {} dispose() {}
 } }));
 import Radar from "../JobRadarGlobe";
+const FIXTURE_CARD = { id: "fixture-job", title: "Fixture role", company: "Masked", location: "Bangalore", applyUrl: "#", verified: true, countryCode: "IN", remoteScope: "onsite", remoteEligibility: "unrestricted", jobType: "full_time", salaryText: null, sourceType: "ats", postedAt: null, discoveredAt: null, lastSeenAt: null, seniority: null };
+
 const city = { id: "bangalore", name: "Bangalore", countryCode: "IN", region: "asia_pac", coordinates: [77.59, 12.97], totalCount: 1, verifiedCount: 1, topCompanies: ["Fixture"] };
 beforeEach(() => {
   h.rendererSizes = []; h.resizeCallbacks = []; h.observedContainer = null; h.resizeDisconnect.mockReset();
@@ -54,6 +56,13 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((type: string) => type === "2d" ? context2d : null) as any);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url === "/api/jobs/pro") { h.unlock(); return { ok: true, json: async () => ({ jobs: [{ id: "fixture-job", company: "Unlocked fixture", apply_url: "https://example.invalid/apply" }] }) }; }
+    if (String(url).startsWith("/api/radar/jobs")) {
+      // The drawer reads its rows from the server route, not from jobs_public in the browser.
+      h.query();
+      const raw: any = h.publicResult ? await h.publicResult() : { data: [FIXTURE_CARD] };
+      const rows = raw.data ?? raw.jobs ?? [];
+      return { ok: true, json: async () => ({ jobs: rows, hasNextPage: Boolean(raw.count && raw.count > rows.length), page: 1, isPaid: false }) };
+    }
     return { ok: true, json: async () => ({ header: { totalActive: 1, totalVerified: 1, dataAsOf: "2026-11-28T00:00:00Z" }, countries: {}, cities: [city, { ...city, id: "delhi", name: "Delhi" }], totalJobs: 1, worldwideRemote: { totalCount: 0, verifiedCount: 0 } }) };
   }));
 });

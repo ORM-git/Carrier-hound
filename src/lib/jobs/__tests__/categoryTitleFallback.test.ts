@@ -19,12 +19,12 @@ describe("category title fallback", () => {
     expect(wholeWord("Hoteliers Association Lead", "hotel")).toBe(false);
   });
   it("clause keeps category.eq first and uses imatch with \\y boundaries, no ilike", () => {
-    const c = categoryFallbackOrClause("construction-trades")!;
+    const c = categoryFallbackOrClause("construction-trades", true)!;
     expect(c.startsWith("category.eq.construction-trades,")).toBe(true);
     expect(c).toContain("title.imatch.\\yconstruction\\y");
     expect(c).toContain("title.imatch.\\yelectrician\\y");
     expect(c).not.toContain("ilike");
-    expect(categoryFallbackOrClause("logistics")).toContain("title.imatch.\\ysupply chain\\y");
+    expect(categoryFallbackOrClause("logistics", true)).toContain("title.imatch.\\ysupply chain\\y");
   });
   it("covers the five bridged categories, the six live chips, and the group slugs a chip expands into", () => {
     expect(Object.keys(CATEGORY_TITLE_FALLBACK_TERMS).sort()).toEqual([
@@ -35,7 +35,7 @@ describe("category title fallback", () => {
       "product-marketing", "react-native", "recruiting", "retail", "sales", "security", "seo", "supply-chain",
       "talent", "transportation", "warehouse",
     ]);
-    expect(categoryFallbackOrClause("engineering")).toBeNull();
+    expect(categoryFallbackOrClause("engineering", true)).toBeNull();
   });
 
   // Owner, 11 Dec: these six fell through to `category.ilike.%slug%,title.ilike.%slug%`, a raw substring with no word
@@ -54,7 +54,7 @@ describe("category title fallback", () => {
       ["marketing", "Marketing", ["marketing"]],
     ];
     for (const [slug, title, expected] of cases) {
-      const clause = categoryFallbackOrClause(slug)!;
+      const clause = categoryFallbackOrClause(slug, true)!;
       expect(clause, slug).toContain(`category.eq.${slug}`);
       const matched = CATEGORY_TITLE_FALLBACK_TERMS[slug].filter((t) => wholeWord(title, t));
       expect(matched, `${slug} / ${title}`).toEqual(expected);
@@ -94,7 +94,7 @@ describe("category title fallback", () => {
   it("every live chip slug resolves to an explicit clause instead of the accidental else", () => {
     for (const slug of ["marketing", "sales", "finance", "product", "design", "hr"]) {
       expect(TERM_LIST_CATEGORY_SLUGS.has(slug), slug).toBe(true);
-      const clause = categoryFallbackOrClause(slug)!;
+      const clause = categoryFallbackOrClause(slug, true)!;
       // Exact category value first, then whole-word title terms: no `ilike`, no bare substring.
       expect(clause.startsWith(`category.eq.${slug},`), slug).toBe(true);
       expect(clause, slug).not.toContain("ilike");
@@ -145,7 +145,7 @@ describe("category title fallback", () => {
   // search path answered in 1.2s. It now matches its category value exactly plus platform phrases, and never a bare
   // "mobile" - "Mobile, AL" is a place, not a mobile job.
   it("mobile-dev matches its category and platform phrases, never a bare mobile", () => {
-    const c = categoryFallbackOrClause("mobile-dev")!;
+    const c = categoryFallbackOrClause("mobile-dev", true)!;
     expect(c.startsWith("category.eq.mobile-dev,")).toBe(true);
     expect(c).toContain("title.imatch.\\yios\\y");
     expect(c).toContain("title.imatch.\\yandroid\\y");

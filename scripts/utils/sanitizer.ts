@@ -219,6 +219,20 @@ export const COUNTRY_MAP: Record<string, string> = {
   'northern ireland': 'GB',
   'uk': 'GB',
   'u.k.': 'GB',
+  // Names the map was missing, found by the country_code backfill on 13 Dec: detectCountryCode("China") returned
+  // null, so every Chinese posting in the corpus was invisible to a country filter, and "Shanghai, China" with it.
+  // Hong Kong, Ivory Coast, Kazakhstan, Guatemala and the Dutch endonym were the same gap at smaller counts.
+  'china': 'CN',
+  'mainland china': 'CN',
+  'prc': 'CN',
+  'hong kong': 'HK',
+  'hong kong sar': 'HK',
+  'ivory coast': 'CI',
+  "côte d'ivoire": 'CI',
+  "cote d'ivoire": 'CI',
+  'kazakhstan': 'KZ',
+  'guatemala': 'GT',
+  'nederland': 'NL',
   'canada': 'CA',
   'germany': 'DE',
   'deutschland': 'DE',
@@ -1266,6 +1280,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
       /\btpm\b/i.test(combined) ||
       combined.includes('scrum master') ||
       combined.includes('delivery manager') ||
+      (/\b(program|programme) director\b/i.test(combined) &&
+        !/\b(school|early childhood|education|academic|faculty|university|college|student|counseling|nursing|residency)\b/i.test(titleOnly)) ||
+      combined.includes('project planner') ||
       /\bpmo\b/i.test(combined))
   ) {
     return 'program-management';
@@ -1277,6 +1294,8 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('infrastructure') ||
     combined.includes('cloud') ||
     combined.includes('platform') ||
+    combined.includes('site reliability') ||
+    /\bnetwork engineer\b/i.test(combined) ||
     // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
     (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test((title || '').toLowerCase()))
   ) {
@@ -1297,6 +1316,10 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   }
   if (
     combined.includes('product manager') ||
+    // 13 Dec: 'product owner' was reaching 'other' here while categoryTitleFallback, occupationClassifier and
+    // jobFunctionFilter all filed it under product. The program/project split moved the delivery terms out of this
+    // rule; the product owner stayed behind with no rule to claim it.
+    combined.includes('product owner') ||
     combined.includes('product management') ||
     combined.includes('head of product')
   ) {
@@ -1329,6 +1352,8 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('qa') ||
     combined.includes('quality assurance') ||
     combined.includes('test engineer') ||
+    (/\b(quality (?:supervisor|officer|manager|inspector|control|technician)|qc)\b/i.test(combined) &&
+      !/\b(construction|welding|pipe|hvac|plumbing|ndt|roofing|civil|electrical)\b/i.test(titleOnly)) ||
     combined.includes('sdit')
   ) {
     return 'qa-testing';
@@ -1344,6 +1369,7 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
       combined.includes('accountant') ||
       combined.includes('accounting') ||
       combined.includes('payroll') ||
+      /\b(fp&a|tax|credit|collections)\b/i.test(combined) ||
       combined.includes('auditor') ||
       combined.includes('bookkeep') ||
       combined.includes('controller') ||
@@ -1356,7 +1382,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   }
   if (
     combined.includes('recruiter') ||
-    combined.includes('recruiting') ||
+    (/\brecruit(?:ing|ment|er)\b/i.test(combined) &&
+      !/\b(patient|donor|investor|clinical|study|participant)\s+recruit/i.test(titleOnly) &&
+      !/\((?:open|ongoing|active)\s+recruit/i.test(titleOnly)) ||
     combined.includes('talent') ||
     combined.includes('human resources') ||
     combined.includes('hr ')
@@ -1369,7 +1397,8 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('business development') ||
     (combined.includes('real estate') && !hasTechnicalWord) ||
     combined.includes('insurance agent') ||
-    /\bbdr\b/i.test(combined)
+    /\bbdrs?\b/i.test(combined) ||
+    /\bsdrs?\b/i.test(combined)
   ) {
     return 'sales';
   }
@@ -1482,6 +1511,50 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
       titleOnly.includes('business analyst'))
   ) {
     return 'operations';
+  }
+
+  // --- Families that were landing in 'other' (12 Dec) ------------------------------------------------------
+  // Measured on a 30,000-row random sample of the 'other' bucket (239,130 of 669,053 active rows): the branches
+  // above moved 0.14% of it, so 'other' is not a near-miss pile, it is unclassified. These five families are the
+  // largest unambiguous ones in it - behavioral health and the social-care family, grocery and store crew, field and
+  // maintenance trades, travel and food service, and account management.
+  //
+  // Every branch here sits AFTER every existing one and only runs where the classifier was about to return 'other',
+  // so no row that already has a category can move. Role nouns only, whole words only, and no bare seniority word
+  // ("Manager", "Analyst", "Executive") - a title with no domain stays 'other' rather than guessing, because a wrong
+  // category is worse than an honest one. Fitness ("Personal Trainer", 5,515 rows) is the biggest family left: there
+  // is no wellness slug in the taxonomy, so it stays 'other' until the owner decides whether one should exist.
+  {
+    if (
+      /\b(behaviou?r(al)?\s+(technician|analyst|therapist|interventionist|health)|rbt|bcba|bcaba|registered\s+behaviou?r|applied\s+behaviou?r\s+analysis|social\s+work(er)?|case\s+manage?r|care\s?giver|home\s+health\s+aide|direct\s+support\s+professional|speech[- ]language\s+pathologist|speech\s+therapist|physical\s+therap(y|ist)|occupational\s+therap(y|ist)|respiratory\s+therapist|pharmacy\s+technician|medical\s+assistant|medical\s+billing|dental\s+(assistant|hygienist)|radiologic\s+technologist|sonographer|phlebotomist|paramedic|hospice|patient\s+(care|access)|aide\s+(à|a)\s+domicile|auxiliaire\s+de\s+vie)\b/i.test(titleOnly)
+    ) {
+      return 'healthcare';
+    }
+    // No "sales associate" here: the sales branch above returns sales for any title containing the word "sales", so
+    // an alternation for it in this block could never fire. A retail store's sales associate is sales by that rule,
+    // which is the existing answer and not something this block changes.
+    if (
+      /\b(deli|bakery|meat\s+(cutter|clerk|wrapper)|seafood\s+(clerk|cutter)|produce\s+(clerk|associate)|grocery\s+(clerk|associate)|in[- ]store\s+shopper|personal\s+shopper|retail\s+(clerk|associate|assistant)|customer\s+service\s+(clerk|associate)|shift\s+(leader|supervisor)|team\s+member|crew\s+member|front\s+end\s+(associate|supervisor)|checkout\s+associate|stock\s+associate|receiving\s+(clerk|associate))\b/i.test(titleOnly)
+    ) {
+      return 'retail';
+    }
+    if (
+      !/\b(software|cloud|data\s+center|network|it\s+support)\b/i.test(titleOnly) &&
+      /\b(field\s+service\s+technician|service\s+technician|maintenance\s+(technician|supervisor|worker)|hvac|welder|welding|carpenter|roof(er|ing\s+(technician|installer))|estimator|quantity\s+surveyor|superintendent|heavy\s+equipment\s+operator|construction\s+(worker|labou?rer)|electrician|plumber|pipefitter|millwright|landscap(er|ing)|groundskeeper|janitor|custodian)\b/i.test(titleOnly) &&
+      !/\b(school|district|academic)\b/i.test(titleOnly)
+    ) {
+      return 'construction-trades';
+    }
+    if (
+      /\b(travel\s+(agent|consultant|specialist|advisor|customer\s+representative)|tour\s+(guide|operator)|front\s+desk|concierge|housekeep(er|ing)|barista|waiter|waitress|bartender|line\s+cook|prep\s+cook|dishwasher|catering|food\s+service\s+worker)\b/i.test(titleOnly)
+    ) {
+      return 'hospitality';
+    }
+    if (
+      /\b(account\s+manager|key\s+account|territory\s+(manager|sales)|channel\s+(manager|sales)|sales\s+(representative|rep|consultant|specialist|executive|manager)|inside\s+sales|outside\s+sales|business\s+development\s+(representative|rep|manager|executive))\b/i.test(titleOnly)
+    ) {
+      return 'sales';
+    }
   }
 
   // Neutral fallback: unmatched titles are 'other', never 'engineering'.

@@ -8,13 +8,7 @@
  * Run negative control: npx tsx scripts/test-feature-flags-system.ts --negative-control (exits 1)
  */
 
-import {
-  FLAGS,
-  isFlagEnabled,
-  getFeatureFlagsSnapshot,
-  getFlagsByScope,
-  isKnownFeatureFlag,
-} from "../src/lib/flags/flags";
+import { FLAGS, isFlagEnabled, getFeatureFlagsSnapshot, getFlagsByScope, isKnownFeatureFlag, SHIP_ON_FLAGS } from "../src/lib/flags/flags";
 
 const isNegativeControl = process.argv.includes("--negative-control");
 
@@ -35,7 +29,12 @@ function check(name: string, cond: boolean) {
 const emptyEnv: Record<string, string | undefined> = {};
 const defaultSnapshot = getFeatureFlagsSnapshot(emptyEnv);
 check("snapshot returns an entry for every registered flag", Object.keys(defaultSnapshot).length === FLAGS.length);
-check("all default flag values evaluate to false", Object.values(defaultSnapshot).every((v) => v === false));
+// Every flag is off when the host says nothing, except the named ship-on list - and every entry there states why.
+// The invariant is the same one scripts/test-flags-registry.ts asserts; keep the two in step.
+check("all default flag values evaluate to false except the named ship-on flags",
+  FLAGS.every((f) => defaultSnapshot[f.envVar] === SHIP_ON_FLAGS.some((s) => s.envVar === f.envVar)));
+check("the ship-on list is named, small and reasoned",
+  SHIP_ON_FLAGS.length > 0 && SHIP_ON_FLAGS.length <= 3 && SHIP_ON_FLAGS.every((f) => f.reason.trim().length >= 20));
 
 // 2. Strict true rule evaluation
 const strictFlag = "NEXT_PUBLIC_BILLING_ENABLED";

@@ -6,25 +6,35 @@ import { inferJobLevel } from "@/lib/jobs/jobLevel";
 describe("inferJobLevel: one label for the card and the detail", () => {
   it("labels the title from the owner's 12 Dec report as Mid-Senior, not blank", () => {
     // The card used to draw an empty level chip for this one while the detail said Mid-Senior Level.
-    expect(inferJobLevel("Change Management and Adoption Consultant")).toBe("Mid-Senior Level");
+    expect(inferJobLevel("Change Management and Adoption Consultant")).toBe("Mid-Senior");
   });
 
   it("covers every bucket the two old copies knew between them", () => {
-    expect(inferJobLevel("Staff Frontend Engineer")).toBe("Staff / Lead");
-    expect(inferJobLevel("Principal Product Designer")).toBe("Staff / Lead");
-    expect(inferJobLevel("Lead Data Analyst")).toBe("Staff / Lead");
-    expect(inferJobLevel("Senior Backend Engineer")).toBe("Senior Level");
-    expect(inferJobLevel("Sr. QA Engineer")).toBe("Senior Level");
-    expect(inferJobLevel("Junior Developer")).toBe("Entry Level");
-    expect(inferJobLevel("Entry Level Analyst")).toBe("Entry Level");
-    expect(inferJobLevel("Associate Consultant")).toBe("Entry Level");
+    expect(inferJobLevel("Staff Frontend Engineer")).toBe("Staff");
+    expect(inferJobLevel("Principal Product Designer")).toBe("Staff");
+    expect(inferJobLevel("Lead Data Analyst")).toBe("Staff");
+    expect(inferJobLevel("Senior Backend Engineer")).toBe("Senior");
+    expect(inferJobLevel("Sr. QA Engineer")).toBe("Senior");
+    expect(inferJobLevel("Junior Developer")).toBe("Entry");
+    expect(inferJobLevel("Entry Level Analyst")).toBe("Entry");
+    expect(inferJobLevel("Associate Consultant")).toBe("Entry");
     // The old card copy did not know this bucket at all, so an internship card showed nothing.
-    expect(inferJobLevel("Software Engineering Intern")).toBe("Internship");
+    expect(inferJobLevel("Software Engineering Intern")).toBe("Intern");
   });
 
   it("defaults to Mid-Senior rather than blank, which is the app's own mid bucket", () => {
-    expect(inferJobLevel("Product Manager")).toBe("Mid-Senior Level");
-    expect(inferJobLevel("")).toBe("Mid-Senior Level");
+    expect(inferJobLevel("Product Manager")).toBe("Mid-Senior");
+    expect(inferJobLevel("")).toBe("Mid-Senior");
+  });
+
+  it("reads a director title as director, the same bucket experienceLevels classifies it as (owner, 13 Dec)", () => {
+    // The card printed "Mid-Senior" for "Account Director, Digital Natives" while the Level facet already
+    // called the same title director. Director wins over the senior/lead/associate words around it.
+    expect(inferJobLevel("Account Director, Digital Natives")).toBe("Director");
+    expect(inferJobLevel("Senior Director of Sales")).toBe("Director");
+    expect(inferJobLevel("Associate Director")).toBe("Director");
+    expect(inferJobLevel("VP of Engineering")).toBe("Director");
+    expect(inferJobLevel("Head of Design")).toBe("Director");
   });
 });
 

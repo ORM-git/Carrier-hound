@@ -2,18 +2,43 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 // A tiny chainable stand-in for the PostgREST builder: records the filters, returns the rows.
 type Row = { category: string | null };
-const state: { rows: Row[]; error: unknown; calls: string[] } = { rows: [], error: null, calls: [] };
+type CountRow = { category: string | null; job_count: number; total_jobs: number };
+const state: {
+  rows: Row[];
+  error: unknown;
+  rpcRows: CountRow[] | null;
+  rpcError: unknown;
+  calls: string[];
+} = { rows: [], error: null, rpcRows: [], rpcError: null, calls: [] };
+
 const builder = () => {
   const b: any = {
     or: (v: string) => { state.calls.push(`or:${v}`); return b; },
     eq: (k: string, v: unknown) => { state.calls.push(`eq:${k}=${v}`); return b; },
-    limit: (n: number) => { state.calls.push(`limit:${n}`); return Promise.resolve({ data: state.error ? null : state.rows, error: state.error }); },
+    order: (k: string, o: unknown) => { state.calls.push(`order:${k}:${JSON.stringify(o)}`); return b; },
+    // PostgREST caps a single response at 1,000 rows whatever the caller asks for, and says nothing about it. The
+    // stub enforces the same cap so a scan that asks for everything cannot look correct in a test.
+    limit: (n: number) => {
+      state.calls.push(`limit:${n}`);
+      return Promise.resolve({ data: state.error ? null : state.rows.slice(0, Math.min(n, 1000)), error: state.error });
+    },
+    range: (from: number, to: number) => {
+      state.calls.push(`range:${from}-${to}`);
+      const end = Math.min(to + 1, from + 1000);
+      return Promise.resolve({ data: state.error ? null : state.rows.slice(from, end), error: state.error });
+    },
   };
   return b;
 };
 vi.mock("@/lib/ai/serviceHandler", () => ({
   getRuntimeEnv: () => undefined,
-  getSupabaseAdminClient: () => ({ from: (t: string) => { state.calls.push(`from:${t}`); return { select: () => builder() }; } }),
+  getSupabaseAdminClient: () => ({
+    from: (t: string) => { state.calls.push(`from:${t}`); return { select: () => builder() }; },
+    rpc: (name: string, args: unknown) => {
+      state.calls.push(`rpc:${name}:${JSON.stringify(args)}`);
+      return Promise.resolve({ data: state.rpcError ? null : state.rpcRows, error: state.rpcError });
+    },
+  }),
 }));
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => { throw new Error("no ctx in test"); } }));
 
@@ -24,42 +49,84 @@ const call = async (qs = "") => {
   return { status: res.status, body: await res.json() };
 };
 
-afterEach(() => { state.rows = []; state.error = null; state.calls = []; });
+/** What the database function answers: one row per category, plus the total across them. */
+const counts = (entries: Array<[string, number]>): CountRow[] => {
+  const total = entries.reduce((sum, [, n]) => sum + n, 0);
+  return entries.map(([category, n]) => ({ category, job_count: n, total_jobs: total }));
+};
+
+afterEach(() => { state.rows = []; state.error = null; state.rpcRows = []; state.rpcError = null; state.calls = []; });
 
 describe("GET /api/jobs/categories", () => {
-  it("returns the data's categories, Data among them, with the taxonomy's labels", async () => {
-    state.rows = [
-      ...Array.from({ length: 5 }, () => ({ category: "engineering" })),
-      ...Array.from({ length: 3 }, () => ({ category: "data" })),
-      { category: "other" },
-      { category: "retail" },
-    ];
+  it("counts in the database, one call, and returns the data's categories with the taxonomy's labels", async () => {
+    state.rpcRows = counts([["engineering", 5], ["data", 3], ["retail", 1], ["other", 1]]);
     const { status, body } = await call();
     expect(status).toBe(200);
     expect(body.degraded).toBe(false);
+    // Exact by construction: the function groups the whole filtered set, so nothing is a floor.
+    expect(body.approximate).toBe(false);
+    expect(body.source).toBe("function");
     expect(body.categories.map((c: any) => c.id)).toEqual(["engineering", "data", "retail", "other"]);
     expect(body.categories.find((c: any) => c.id === "data")).toEqual({ id: "data", label: "Data Science & Analytics", count: 3 });
+    // One round trip, and no row scan.
+    expect(state.calls.filter((c) => c.startsWith("rpc:")).length).toBe(1);
+    expect(state.calls.some((c) => c.startsWith("range:") || c.startsWith("limit:"))).toBe(false);
   });
 
-  it("counts under the reader's own filters and the feed's visibility rule", async () => {
-    state.rows = [{ category: "hospitality" }];
+  it("returns the whole distribution, not a page of it", async () => {
+    // Eighteen categories, the number the drawer is supposed to offer.
+    const entries: Array<[string, number]> = [
+      ["engineering", 2249], ["data", 221], ["ai", 1000], ["sales", 410], ["marketing", 380],
+      ["finance", 300], ["operations", 290], ["design", 250], ["product", 240], ["hr", 200],
+      ["legal", 150], ["support", 140], ["healthcare", 130], ["education", 120], ["hospitality", 110],
+      ["retail", 100], ["construction", 90], ["other", 80],
+    ];
+    state.rpcRows = counts(entries);
+    const { body } = await call();
+    expect(body.categories).toHaveLength(18);
+    for (const [id, n] of entries) expect(body.categories.find((c: any) => c.id === id).count).toBe(n);
+    // The parts add up to the total the function reports.
+    const total = body.categories.reduce((sum: number, c: any) => sum + c.count, 0);
+    expect(total).toBe(entries.reduce((sum, [, n]) => sum + n, 0));
+  });
+
+  it("passes the reader's filters to the function, and nothing when there are none", async () => {
     await call("?countryCode=IN&jobType=full-time");
-    expect(state.calls).toContain("from:jobs_public");
-    expect(state.calls).toContain("eq:country_code=IN");
-    expect(state.calls).toContain("eq:job_type=full-time");
-    expect(state.calls).toContain("eq:is_active=true");
-    expect(state.calls.some((c) => c.startsWith("or:source_type.is.null"))).toBe(true);
+    expect(state.calls).toContain('rpc:job_category_counts:{"p_country_code":"IN","p_job_type":"full-time"}');
+    state.calls = [];
+    await call();
+    expect(state.calls).toContain('rpc:job_category_counts:{"p_country_code":null,"p_job_type":null}');
   });
 
   it("a null category counts as Other rather than vanishing", async () => {
-    state.rows = [{ category: null }, { category: "" }, { category: "data" }];
+    state.rpcRows = counts([[null as unknown as string, 2], ["data", 1]]);
     const { body } = await call();
     expect(body.categories.find((c: any) => c.id === "other").count).toBe(2);
   });
 
   it("offers no category at all when the count cannot be read, rather than a stale hand-kept list", async () => {
-    state.error = { message: "boom" };
+    state.rpcError = { message: "boom" };
     const { body } = await call();
-    expect(body).toEqual({ categories: [], degraded: true, approximate: false });
+    expect(body).toEqual({ categories: [], degraded: true, approximate: false, source: "function" });
+  });
+
+  it("a missing function is loud, and the scan it falls back to is marked as a floor", async () => {
+    // Deployment fault, not a normal path: the function has not been applied yet.
+    state.rpcError = { code: "PGRST202", message: "Could not find the function public.job_category_counts(p_country_code, p_job_type)" };
+    state.rows = [
+      ...Array.from({ length: 1200 }, () => ({ category: "engineering" })),
+      ...Array.from({ length: 1300 }, () => ({ category: "data" })),
+    ];
+    const { body } = await call();
+    expect(body.degraded).toBe(false);
+    // A scan is a floor, never a count, and it says which path answered.
+    expect(body.approximate).toBe(true);
+    expect(body.source).toBe("scan");
+    // It still reads the whole set it is allowed to read, by paging and in a stable order.
+    expect(body.categories.find((c: any) => c.id === "engineering").count).toBe(1200);
+    expect(body.categories.find((c: any) => c.id === "data").count).toBe(1300);
+    expect(state.calls.some((c) => c.startsWith("range:"))).toBe(true);
+    expect(state.calls).toContain('order:id:{"ascending":true}');
+    expect(state.calls).not.toContain("limit:60000");
   });
 });

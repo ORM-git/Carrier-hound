@@ -13,6 +13,9 @@ vi.mock("@supabase/supabase-js", () => ({
     from: (table: string) => {
       const q: any = {};
       for (const m of ["select", "or", "eq", "order", "limit", "range"]) q[m] = () => q;
+      // The reader groups locations in the database when the function is deployed and falls back to the
+      // keyed pages otherwise.
+      q.rpc = async () => ({ data: null, error: { message: "function not deployed in this fixture" } });
       q.maybeSingle = async () => (table === "radar_aggregate_cache" ? { data: h.row, error: null } : { data: null, error: null });
       q.upsert = async (rows: any[]) => { h.upserts.push(rows[0]); return { error: null }; };
       q.then = (resolve: any) => {

@@ -1,13 +1,32 @@
 name: Radar Aggregate Refresh
 
 # Rebuilds the single-row Radar aggregate (public.radar_aggregate_cache) from jobs_public.
-# The edge route can only start this build and then serve the old row, so the stored row needs a
-# scheduled writer with no request budget. Without it the Radar header goes stale and the counts
-# stop tracking ingest.
+#
+# The refresh is driven by ingest, not by a clock. Every count in the payload comes from jobs the ingest wrote, and
+# `dataAsOf` can only advance when an ingest run finishes, so the moment a refresh is worth paying for is the moment
+# an ingest completes. That is the `workflow_run` trigger below: it fires when the work happens and no scheduler can
+# skip it.
+#
+# The schedule is the backstop, and it is not the delivery path. GitHub's `schedule:` trigger stopped delivering for
+# every workflow in this repo at 11 Dec 11:28:33Z (see workers/ingest-ts-trigger/src/index.ts), so the `*/10` this
+# file used to declare never fired once: the workflow's only scheduled run in its life is 11 Dec 02:41, before the
+# outage, and it failed. Delivery is the Cloudflare worker `carrier-hound-ingest-ts-trigger`, which ticks on 7,37 and
+# dispatches this file when its newest run is older than the cadence plus slack declared for it in FALLBACK_WORKFLOWS.
+# The cron below is written to that same thirty-minute interval so the two declarations cannot drift apart; a test
+# (workers/ingest-ts-trigger/test/radar-refresh-trigger.test.ts) fails when they disagree or when a workflow this
+# trigger names is renamed.
 
 on:
+  workflow_run:
+    workflows:
+      - "Scaled Job Ingestion & Cleanup Pipeline"
+      - "Python Job Ingestion (every 6 hours)"
+    types:
+      - completed
+    branches:
+      - main
   schedule:
-    - cron: '15 */3 * * *' # Every 3 hours
+    - cron: '7,37 * * * *'
   workflow_dispatch:
 
 permissions:

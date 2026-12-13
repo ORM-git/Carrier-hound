@@ -13,6 +13,9 @@ const state = vi.hoisted(() => ({
   failWhen: null as null | ((table: string, cols: string) => boolean),
   /** A read that never settles: models a stalled database with no client-side timeout. */
   hangWhen: null as null | ((table: string, cols: string) => boolean),
+  /** Every jobs read the route issued, with the `or=` clauses it carried. The row assertion cannot see a missing
+   * filter when the fixture happens to satisfy the rest; the clause can. */
+  reads: [] as Array<{ table: string; clauses: string[] }>,
 }));
 
 /** Like PostgREST, return only the selected columns ("a, b, rel(x, y)"); "*" or aliases fall back to whole rows. */
@@ -33,6 +36,7 @@ function projectRows(rows: any[], cols: string): any[] {
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const predicates: Array<(r: any) => boolean> = [];
+    const clauses: string[] = [];
     const orders: Array<{ col: string; ascending: boolean; nullsFirst?: boolean }> = [];
     let rangeBounds: [number, number] | null = null;
     let limitCount: number | null = null;
@@ -43,6 +47,7 @@ vi.mock("@supabase/supabase-js", () => {
       if (state.failWhen?.(table, selectedCols)) return { data: null, count: null, error: { message: "injected failure" } };
       const result = runQuery();
       if (table.startsWith("jobs")) {
+        state.reads.push({ table, clauses: [...clauses] });
         result.data = projectRows(result.data, selectedCols);
         state.queries.push({ table, cols: selectedCols, count: selectedCount, rows: result.data.length, bytes: new TextEncoder().encode(JSON.stringify(result.data)).length, ids: result.data.map((r: any) => r.id) });
       }
@@ -146,6 +151,7 @@ vi.mock("@supabase/supabase-js", () => {
           if (prop === "or") {
             // Evaluate PostgREST logic trees (nested and()/or()) like Postgres, not a naive comma split.
             return (expr: string) => {
+              clauses.push(expr);
               predicates.push((r) => matchesPostgrestOr(expr, r));
               return b;
             };
@@ -383,6 +389,10 @@ beforeAll(async () => {
 
 beforeEach(() => {
   process.env.COMPANY_GROUP_ID_SECRET = "test-hmac-secret-012345678901234567890";
+  // The relaxation ladder ships on (owner 13 Dec). This file pins the STRICT contract - "these filters return only
+  // rows that satisfy them" - so the ladder is explicitly off here; the ladder's own behaviour is pinned in
+  // tierContinuation.test.ts and relaxationLadder.test.ts.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   const corpus = generateTestCorpus(320);
 
   state.users = {
@@ -566,6 +576,131 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body.degraded).toBe("pool-timeout");
         expect(body.jobs.length).toBeGreaterThan(0); // the plain pool, not the error state
         expect(elapsed).toBeLessThan(10000); // well under the client abort
+      } finally {
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+        delete (globalThis as any).__mockSupabaseClient;
+      }
+    }, 15000);
+
+    it("the degraded fallback asks the user's question: the saved role, the saved country and the relevance term all survive a timeout", async () => {
+      // Live, 13 Dec: level=entry with a saved "Senior Software Developer" answered `degraded: "pool-timeout"` with
+      // zero senior titles on every page. The strict pool timed out, and the fallback rebuilt the pool from
+      // `{} as OnboardingAnswers` - so the saved-role exceptions, the saved countries and the relevance pre-filter
+      // all vanished, and the degraded feed was the exact pre-exception query. A fallback may drop what costs time;
+      // it may not drop what carries meaning.
+      //
+      // This asserts the QUERY the fallback issues, not the rows it returns. The mock evaluates a nested `and(...)`
+      // carrying a quoted `not.imatch` as false for every row, so a row assertion here is green whether or not the
+      // filter is present (QA, 13 Dec: this test passed with main's route file swapped in, with the exception terms
+      // emptied and with the relevance clause nulled). The clause is the only thing the mock can answer honestly.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      // One read makes up the strict pool for this request, and it hangs, so it never reaches the database. The only
+      // jobs read that can settle is the one the fallback issues after the budget expires, which is what makes
+      // state.reads[0] the fallback by construction rather than a guess at which of several concurrent reads
+      // happened to arrive last.
+      const STRICT_READS = 1;
+      let jobsReads = 0;
+      // Postgrest chaining returns a NEW builder per call, so the proxy must wrap recursively or the
+      // hang is lost after the first .select()/.or().
+      const hang = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              // A thenable that resolves 60s late: the budget race must win long before this fires.
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try {
+                      Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                    } catch (e) {
+                      rej2(e);
+                    }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hang(r) : r;
+            };
+          },
+        });
+      // The fallback's own read is answered with a one-row page, so the page-filling continuation below is a
+      // property of this test rather than of how many rows the fixture happened to return. Without that, the
+      // continuation only fires when the fallback page came back short, and the read count swung between 1 and 2
+      // on a busy runner - which is a test hoping for a path rather than testing it.
+      const shortPage = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                Promise.resolve(
+                  (t as any).then((r: any) => ({ ...r, data: Array.isArray(r?.data) ? r.data.slice(0, 1) : r?.data }))
+                ).then(onF, onR);
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? shortPage(r) : r;
+            };
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) => {
+          const builder = db.from(table);
+          if (table === "jobs" || table === "jobs_public") {
+            const n = jobsReads++;
+            if (n < STRICT_READS) return hang(builder);
+            if (n === STRICT_READS) return shortPage(builder);
+          }
+          return builder;
+        },
+      };
+      state.reads.length = 0;
+      try {
+        const res = await recommendedRoute(
+          req(
+            "http://localhost/api/jobs/recommended?level=entry&roles=Senior%20Software%20Developer&locations=United%20States",
+            "tok-user-no-answers"
+          )
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        // The strict pool's reads hung and never ran, so the first jobs read that reached the table is the
+        // fallback's. (A page-filling continuation read follows it, and it legitimately skips the relevance term.)
+        expect(jobsReads).toBeGreaterThan(STRICT_READS);
+        // Two reads, asserted separately rather than as one number: the fallback's own read, then the page-filling
+        // continuation that the short page above guarantees. A future extra strict read would settle first and
+        // satisfy the assertions below while the fallback was broken, so the absence of a third read is part of the
+        // guard too.
+        const [fallback, continuation, ...extraJobsReads] = state.reads.filter((r) => r.table.startsWith("jobs"));
+        // The invariant the read count was standing in for: the FIRST read to reach the table is the fallback's own
+        // query, carrying the saved role, the saved country and the relevance term. That survives any change in how
+        // many stages fit inside the budget, which a count of reads does not.
+        expect(state.reads[0], "the first read to reach the table must be the fallback's").toBe(fallback);
+        expect(fallback, "the degraded fallback must issue its own jobs read").toBeTruthy();
+        expect(continuation, "a short fallback page must be filled by a continuation read").toBeTruthy();
+        expect(extraJobsReads, "no third jobs read: the fallback and its continuation are the whole degraded path").toEqual([]);
+        const clauses = fallback?.clauses ?? [];
+        expect(clauses.length).toBeGreaterThan(0);
+        const issued = clauses.join(" | ");
+        // The saved role the Level facet excludes rides on the level clause, where the exception is appended.
+        const levelClause = clauses.find((c) => c.includes("job_type.neq.internship"));
+        expect(levelClause).toBeTruthy();
+        expect(levelClause).toContain("title.ilike.%senior software developer%");
+        // The saved country, as the eligible superset the strict pool narrows to.
+        expect(issued).toContain("country_code.eq.US");
+        // The relevance pre-filter. "title.ilike.%software%" is a term only the relevance clause produces - the
+        // exception term is the longer "title.ilike.%senior software developer%" - so this cannot pass on the
+        // exception's coat-tails.
+        expect(issued).toContain("title.ilike.%software%");
+        const body = await res.json();
+        expect(body.degraded).toBe("pool-timeout");
       } finally {
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
         delete (globalThis as any).__mockSupabaseClient;
@@ -764,6 +899,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(res.status).toBe(200);
         expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-fallback");
         expect(res.headers.get("Server-Timing")).toContain("cheap;dur=");
+        // The phase entries the exclusion investigation needs: the pool as a whole, the arms it was read in,
+        // and scoring separately, so a slow answer can be attributed instead of guessed at.
+        const timingHeader = res.headers.get("Server-Timing") || "";
+        expect(timingHeader).toContain("pool;dur=");
+        expect(timingHeader).toContain("score;dur=");
         const body = await res.json();
         expect(body.degraded).toBe("pool-timeout-fallback");
         expect(body.jobs.length).toBe(5);
@@ -773,6 +913,66 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       } finally {
         restore();
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    // Owner, 13 Dec, measured live on an onboarded account: with excludedSkills set, the pool ran long, the cheap
+    // read served rows, and the profile gate then rejected all of them - so the reader got jobs: [] and the page
+    // painted "Couldn't load jobs" over a list that existed. The fallback rows were never selected with this
+    // profile's role or country in them, so they ship unscored instead of being ranked away.
+    it("a degraded fallback serves its rows for a profile with roles and a country, instead of ranking them all away", async () => {
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(3);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-fallback");
+        const body = await res.json();
+        expect(body.degraded).toBe("pool-timeout-fallback");
+        expect(body.jobs.length).toBe(5);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    // Owner, 13 Dec: the exclusion used to swap the base relation for the excluded-skills RPC, and from the route's
+    // own Server-Timing that pool query cost 2,149-5,500 ms against 288-404 ms on the table - one query at ten times
+    // the cost, sometimes running to its ceiling instead of finishing, which is how a filter ended up serving an
+    // empty degraded page. The exclusion now filters the fetched pool in memory. These three are the contract: a
+    // full page, none of it listing the excluded skill, and a normal (not degraded) answer - the last one is what
+    // stops a fix that "works" by falling back to the wider list.
+    it("an excluded skill drops its rows, still fills the page, and is not a degraded answer", async () => {
+      process.env.CM_EXCLUDED_SKILLS_RPC = "1";
+      try {
+        const excludedIds = new Set(
+          (state.tables.jobs as any[])
+            .filter((j) => Array.isArray(j.skills) && j.skills.some((s: string) => String(s).trim().toLowerCase() === "typescript"))
+            .map((j) => j.id)
+        );
+        expect(excludedIds.size).toBeGreaterThan(0);
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25&excludedSkills=%5B%22TypeScript%22%5D", "tok-free-with-answers")
+        );
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        // A filter that makes the pool cheap by falling back to the wider list would pass the first two and fail this.
+        expect(body.degraded).toBeFalsy();
+        expect(res.headers.get("x-cm-degraded")).toBeNull();
+        expect(body.jobs.length).toBe(25);
+        for (const job of body.jobs) expect(excludedIds.has(job.id)).toBe(false);
+        // And it actually removed something: the same request without the exclusion must serve at least one row the
+        // filtered answer does not. Without this the test passes on an unfiltered page that happens not to show a
+        // CSS job in its first 25 (mutation-proof: with the filter disabled, only this line fails).
+        const baseline = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+        );
+        const baselineIds = new Set(((await baseline.json()).jobs || []).map((j: any) => j.id));
+        expect([...baselineIds].some((id) => !body.jobs.some((j: any) => j.id === id))).toBe(true);
+      } finally {
+        delete process.env.CM_EXCLUDED_SKILLS_RPC;
       }
     }, 25000);
 
@@ -1171,6 +1371,53 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(body.personalized).toBe(true);
       expect(body.jobs[0].id).toBe("11111111-1111-4111-8111-111111111111");
       expect(typeof body.jobs[0].matchScore).toBe("number"); // signed-in Free: filter-based score from non-paid inputs
+    });
+
+    it("A saved role the Level filter excludes reaches the response, not just the query", async () => {
+      // The defect QA watched at both layers: with level=entry the pool admitted the saved "Senior Frontend
+      // Developer" row as an exception and the ranker then zeroed it (a senior title under Level = Entry), so the
+      // response dropped a row the database had returned. Both layers have to agree.
+      const savedId = "11111111-1111-4111-8111-111111111111";
+
+      // Control: the level filter alone excludes it.
+      const plain = await recommendedRoute(req("http://localhost/api/jobs/recommended?level=entry", "tok-user-no-answers"));
+      expect(plain.status).toBe(200);
+      const plainBody = await plain.json();
+      expect(plainBody.jobs.map((j: any) => j.id)).not.toContain(savedId);
+
+      // With the saved role, the exception admits it and it is scored against that role rather than the level.
+      const res = await recommendedRoute(
+        req(
+          "http://localhost/api/jobs/recommended?level=entry&roles=Senior%20Frontend%20Developer",
+          "tok-user-no-answers"
+        )
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      const row = body.jobs.find((j: any) => j.id === savedId);
+      expect(row).toBeTruthy();
+      // Scored, not exempted: the card must not describe a match that was never computed.
+      expect(typeof row.matchScore).toBe("number");
+      expect(row.matchScore).toBeGreaterThan(0);
+    });
+
+    it("The category branch (rankContinuation) keeps the saved row too", async () => {
+      // With a category chip selected the pool takes rankContinuation, which is a different ranker: the first
+      // version of this fix threaded the exceptions into rankJobsByRecommendation only, and the saved row vanished
+      // here. One test per path is the point.
+      const savedId = "11111111-1111-4111-8111-111111111111";
+      const res = await recommendedRoute(
+        req(
+          "http://localhost/api/jobs/recommended?level=entry&category=engineering&roles=Senior%20Frontend%20Developer",
+          "tok-user-no-answers"
+        )
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      const row = body.jobs.find((j: any) => j.id === savedId);
+      expect(row).toBeTruthy();
+      expect(typeof row.matchScore).toBe("number");
+      expect(row.matchScore).toBeGreaterThan(0);
     });
 
     it("Handler-level test: job salary 12000 USD period 'year' with minSalary 100000 USD must return empty", async () => {
@@ -2375,7 +2622,7 @@ describe("guest ranked-list cache (continuation-page speed fix)", () => {
 describe("guest cache with tier continuation ON (owner, 6 Dec, option b)", () => {
   afterEach(() => {
     delete process.env.__CAREERMONKE_GUEST_FEED_CACHE;
-    delete process.env.TIER_CONTINUATION_ENABLED;
+    process.env.TIER_CONTINUATION_ENABLED = "false";
   });
 
   it("guests still use the cache with TIER_CONTINUATION_ENABLED=true, keyed by the flag state", async () => {
@@ -2408,7 +2655,7 @@ describe("guest cache with tier continuation ON (owner, 6 Dec, option b)", () =>
 
     // Flag-state keying: a list cached under flag-on is not served when the flag flips off.
     process.env.__CAREERMONKE_GUEST_FEED_CACHE = "true";
-    delete process.env.TIER_CONTINUATION_ENABLED;
+    process.env.TIER_CONTINUATION_ENABLED = "false";
     state.queries = [];
     const r3 = await recommendedRoute(req(U(2)));
     expect(r3.headers.get("X-CM-Guest-Cache")).toBe("miss");
@@ -2586,9 +2833,13 @@ describe("category chips with their own branch: the predicate matches the catego
       row("hr-1", "HR Manager", "hr", "2026-12-10T10:00:00Z"),
       row("hr-2", "Christian School Teacher", "education", "2026-12-10T09:00:00Z"),
       row("hr-3", "Warehouse Hourly Associate", "logistics", "2026-12-10T08:00:00Z"),
-      row("hr-4", "Recruiter, Talent Acquisition", "other", "2026-12-10T07:00:00Z"),
-      // The mirror of the exclusion above: a row the ingest filed elsewhere but whose title is unambiguously hr must
-      // still be reachable. Without this, deleting "human resources" from the term list leaves every test green.
+      // A real hr row whose title also happens to be a term the old fallback listed. It is here so the inclusion half
+      // of this test is a stored category, the way production's 9,896 hr rows are, rather than a title match.
+      row("hr-4", "Recruiter, Talent Acquisition", "hr", "2026-12-10T07:00:00Z"),
+      // The mirror of the exclusion above, kept as evidence of the change: stored as other, titled unambiguously hr.
+      // The title fallback used to pull this row into the chip. The chip is the stored category now, so it is
+      // excluded - the same answer a real title-only row gets - and it stays in the fixture so that answer is pinned
+      // instead of being deleted along with the assertion.
       row("hr-5", "Human Resources Manager", "other", "2026-12-10T06:00:00Z"),
     ];
     state.tables.jobs_public = state.tables.jobs;
@@ -2596,7 +2847,10 @@ describe("category chips with their own branch: the predicate matches the catego
     expect(res.status).toBe(200);
     const body = await res.json();
     const ids = body.jobs.map((j: any) => j.id).sort();
-    expect(ids).toEqual(["hr-1", "hr-4", "hr-5"]);
+    // Both halves, still: real hr rows are returned (hr-1, hr-4) and the two substring false positives (hr-2, hr-3)
+    // plus the title-only row (hr-5) are not. Shrinking this to [hr-1] would have kept the test green while deleting
+    // the half that proves anything is included.
+    expect(ids).toEqual(["hr-1", "hr-4"]);
   });
 
   it("category=product excludes production roles", async () => {

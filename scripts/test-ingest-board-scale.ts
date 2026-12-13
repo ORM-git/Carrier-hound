@@ -36,7 +36,7 @@ interface ScheduledBoard {
   enabled: boolean;
 }
 
-const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'smartrecruiters', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle', 'jsonld', 'htmllist', 'kula', 'embeddedjson', 'jsonapi', 'wpjobs', 'comeet', 'paylocity', 'manatal', 'careerplug', 'softgarden', 'arbeitnow', 'remoteok', 'weworkremotely']);
+const ALLOWED_ATS = new Set(['greenhouse', 'ashby', 'lever', 'gem', 'keka', 'zoho_recruit', 'jazzhr', 'bamboohr', 'workable', 'smartrecruiters', 'rippling', 'recruitee', 'eightfold', 'pinpoint', 'breezy', 'personio', 'teamtailor', 'icims', 'successfactors', 'oracle', 'jsonld', 'htmllist', 'careerspage', 'kula', 'embeddedjson', 'jsonapi', 'wpjobs', 'comeet', 'paylocity', 'manatal', 'careerplug', 'softgarden', 'arbeitnow', 'remoteok', 'weworkremotely']);
 // Owner-approved public feeds (robots/ToS checked 9 Dec): exact URL targets only, one entry each.
 const FEED_TARGETS: Record<string, string> = {
   arbeitnow: 'https://www.arbeitnow.com/api/job-board-api',
@@ -123,7 +123,7 @@ export function validateBoardList(
       const isSfHost = ats === 'successfactors' && SF_HOST_RE.test(target) && !target.includes('..');
       const isOracleTarget = ats === 'oracle' && ORACLE_TARGET_RE.test(target);
       const isJsonApiTarget = ats === 'jsonapi' && JSONAPI_TARGET_RE.test(target) && !target.includes('..');
-      const isJsonLdTarget = (ats === 'jsonld' || ats === 'htmllist' || ats === 'embeddedjson') && JSONLD_TARGET_RE.test(target) && !target.includes('..');
+      const isJsonLdTarget = (ats === 'jsonld' || ats === 'htmllist' || ats === 'careerspage' || ats === 'embeddedjson') && JSONLD_TARGET_RE.test(target) && !target.includes('..');
       const isWpJobsTarget = ats === 'wpjobs' && WPJOBS_TARGET_RE.test(target);
       const isComeetTarget = ats === 'comeet' && COMEET_TARGET_RE.test(target);
       const isFeedTarget = FEED_TARGETS[ats] === target;
@@ -144,7 +144,7 @@ export function validateBoardList(
       if (ats === 'embeddedjson' && !isJsonLdTarget) {
         errors.push(`Entry at index ${i} (${b.id}) embeddedjson target "${target}" must be host/path of a careers page (no scheme, query or port)`);
       }
-      if (ats === 'htmllist' && !isJsonLdTarget) {
+      if ((ats === 'htmllist' || ats === 'careerspage') && !isJsonLdTarget) {
         errors.push(`Entry at index ${i} (${b.id}) htmllist target "${target}" must be host/path of a careers page (no scheme, query or port)`);
       }
       if (ats === 'jsonld' && !isJsonLdTarget) {
@@ -340,6 +340,8 @@ function runSuite() {
   for (const bad of ['https://example.com/careers', 'example.com/careers?x=1', 'example.com/careers#jobs', 'user@example.com/careers', 'example.com:8080/careers', 'example.com/../etc', 'localhost', 'example.com/a b']) {
     check(`htmllist rejects target "${bad}"`, orErrors('htmllist', bad).length > 0);
   }
+  check('careerspage host/path target is accepted', orErrors('careerspage', 'example.com/careers').length === 0, orErrors('careerspage', 'example.com/careers').join('; '));
+  check('careerspage rejects a URL target', orErrors('careerspage', 'https://example.com/careers').length > 0);
   check('host/path target is still rejected for greenhouse (htmllist exception is narrow)', orErrors('greenhouse', 'example.com/careers').length > 0);
 
   // 2e4. jsonapi target shape

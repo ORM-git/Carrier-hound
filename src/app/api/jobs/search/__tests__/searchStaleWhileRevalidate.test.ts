@@ -4,7 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 const s = vi.hoisted(() => ({ froms: 0, store: new Map<string, string>(), gets: 0, sets: 0, fail: false, pending: [] as Promise<unknown>[], withCtx: true }));
 const ROWS = [
   { id: "a1", title: "Frontend Engineer", location: "Remote", category: "software", remote: true, remote_scope: "worldwide", country_code: "US",
-    job_type: "full-time", verified: true, posted_at: "2026-01-01T00:00:00Z", created_at: "2026-01-01T00:00:00Z", first_seen_at: "2026-01-01T00:00:00Z" },
+    job_type: "full-time", verified: true, status: "active", is_active: true, source_type: "direct", posted_at: "2026-01-01T00:00:00Z", created_at: "2026-01-01T00:00:00Z", first_seen_at: "2026-01-01T00:00:00Z" },
 ];
 
 vi.mock("@supabase/supabase-js", () => {
@@ -44,7 +44,8 @@ beforeAll(async () => {
 beforeEach(() => { Object.assign(s, { froms: 0, gets: 0, sets: 0, fail: false, pending: [], withCtx: true }); s.store.clear(); });
 afterEach(() => { vi.useRealTimers(); delete process.env.SHARED_RESPONSE_CACHE_ENABLED; delete process.env.RANKING_POOL_VERSION; });
 const on = () => Object.assign(process.env, { SHARED_RESPONSE_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1" });
-const URL_ = "https://x.test/api/jobs/search?category=software&page=1";
+// pageSize 1: one fake row is a full page, which is what the cache will store (a short page is never shared).
+const URL_ = "https://x.test/api/jobs/search?category=software&page=1&pageSize=1";
 const get = async (headers: Record<string, string> = {}) => { const r = await search(new Request(URL_, { headers })); return { r, body: await r.text() }; };
 
 describe("stale-while-revalidate on /api/jobs/search", () => {

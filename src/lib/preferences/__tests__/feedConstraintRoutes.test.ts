@@ -140,6 +140,10 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   Object.assign(process.env, env, { SUPABASE_SERVICE_ROLE_KEY: "service-role-fake" });
+  // These cases pin that a saved constraint is applied before pagination: a 4-day-old job is out of a 3-day window.
+  // The relaxation ladder fills a short page with rows that relaxed a filter, including the date window, so it is off
+  // here; its row behaviour is pinned in recommended/__tests__/tierContinuation.test.ts with the flag on.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   n = 0;
   rows = [
     job("Frontend Engineer", "Acme", 2),
@@ -382,7 +386,11 @@ describe.each([
     expect(t).toContain("Editor");
     expect(titles((await call(`pageSize=50&${ex("REACT ", "react native")}`)).body)).not.toEqual(expect.arrayContaining(["Backend Engineer"]));
     expect(titles((await call(`pageSize=50&${ex("sql")}&excludeCompany=Globex`)).body)).not.toContain("Data Engineer");
-    expect(db.rpcCalls[0]).toEqual({ p_excluded: ["react"] });
+    // The recommended route no longer reads its pool through the excluded-skills RPC (owner report 13 Dec: that
+    // pool query measured 2,149-5,500 ms against 288-404 ms on the table); it filters the fetched rows instead, so
+    // the RPC must not be called there at all. The search route still applies the exclusion in the database.
+    if (_name === "recommended") expect(db.rpcCalls).toEqual([]);
+    else expect(db.rpcCalls[0]).toEqual({ p_excluded: ["react"] });
   });
   it("ABSENT or a valid empty list is a no-op and never calls the RPC", async () => {
     expect(titles((await call("pageSize=50")).body)).toEqual(ALL);

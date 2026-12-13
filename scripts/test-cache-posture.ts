@@ -608,6 +608,14 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     expectedHeaderSnippet: "private, no-cache, no-store, must-revalidate",
     needsRemediation: false,
   },
+  "src/app/api/radar/jobs/route.ts": {
+    filePath: "src/app/api/radar/jobs/route.ts",
+    authRequirement: "Public (Bearer optional; rows are masked for a non-paying reader)",
+    classification: "private/no-store",
+    hasCacheControl: false,
+    directiveProvidesNoStore: false,
+    needsRemediation: true,
+  },
   "src/app/api/radar/route.ts": {
     filePath: "src/app/api/radar/route.ts",
     authRequirement: "Public",

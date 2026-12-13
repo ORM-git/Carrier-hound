@@ -79,14 +79,9 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   const connectionHints = getConnectionHints();
-  // Inlined at build time by next.config.mjs (see the note there). Empty on a build that carries no commit,
-  // in which case the tag is simply absent rather than rendering an empty value.
-  const buildCommit = (process.env.NEXT_PUBLIC_CM_COMMIT || "").trim();
-
   return (
     <html lang="en" className="cm-inter-font scroll-smooth">
       <head>
-        {buildCommit ? <meta name="cm-commit" content={buildCommit} /> : null}
         <link rel="preload" href="/fonts/inter/inter-6.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
         {connectionHints.map((origin) => (
           <link key={`preconnect-${origin}`} rel="preconnect" href={origin} />

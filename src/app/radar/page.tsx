@@ -11,6 +11,17 @@ import { getProAccessStatus } from "@/lib/billing/subscription";
 import type { User } from "@supabase/supabase-js";
 
 // Dynamically import JobRadarGlobe with SSR disabled for Mapbox GL JS
+// NEXT_PUBLIC_CM_GLOBE_DESIGN gates the ported design. Off, the existing globe is what ships; on,
+// his new globe mounts in its place. Flipping it is a Cloudflare env change plus a redeploy.
+const CM_GLOBE_DESIGN = process.env.NEXT_PUBLIC_CM_GLOBE_DESIGN === "true";
+
+const CmGlobe = dynamic(() => import("@/components/radar/cmGlobe/CmGlobe"), {
+  ssr: false,
+  loading: () => (
+    <div className="w-full h-[calc(100vh-56px)] min-h-[540px] bg-[#070F3A]" aria-busy="true" />
+  ),
+});
+
 const JobRadarGlobe = dynamic(() => import("@/components/JobRadarGlobe"), {
   ssr: false,
   loading: () => (
@@ -126,7 +137,7 @@ export default function RadarPage() {
       mainClassName="flex-1 w-full relative bg-[#f2f3f5] overflow-hidden flex flex-col"
     >
       <RadarErrorBoundary>
-        <JobRadarGlobe />
+        {CM_GLOBE_DESIGN ? <CmGlobe /> : <JobRadarGlobe />}
       </RadarErrorBoundary>
     </LoggedInAppShell>
   );

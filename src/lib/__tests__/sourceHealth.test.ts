@@ -62,11 +62,25 @@ describe("source health classification", () => {
       expect(result.status).toBe("degraded");
       expect(result.reason).toContain("failing shard(s): 1");
     });
-    it("running, null and unknown statuses still fail the cycle", () => {
-      for (const bad of ["running", null, "weird"]) {
+    it("null and unknown statuses still fail the cycle", () => {
+      for (const bad of [null, "weird"]) {
         const result = evaluateSourceHealth(cycleRuns(["success", bad, "warning"]), cyclePolicy, cycleNow);
         expect(result.status).toBe("degraded");
       }
+    });
+    it("a running shard is in flight, not a failed one", () => {
+      // Since 13 Dec a run writes status "running" when it starts and updates the row when it ends, so a running row
+      // means "this shard has not reported yet", which is the same evidence a missing row gives. A run that never
+      // finishes still surfaces: the cycle goes overdue and reports incomplete, with the missing shard named.
+      const result = evaluateSourceHealth(cycleRuns(["success", "running", "warning"]), cyclePolicy, cycleNow);
+      expect(result.status).toBe("in_progress");
+      const overdue = evaluateSourceHealth(
+        cycleRuns(["success", "running", "warning"]),
+        { ...cyclePolicy, cycleDeadlineMinutes: 1 },
+        "2026-11-06T13:00:00.000Z"
+      );
+      expect(overdue.status).toBe("degraded");
+      expect(String(overdue.reason || "")).toMatch(/incomplete/i);
     });
     it("warning shards do not hide a missing shard once the cycle is overdue", () => {
       const runs = cycleRuns(["warning", "warning", "warning"]).slice(0, 2).map((r) => ({ ...r, coverage: { ...r.coverage!, expected_shards: 3 } }));
@@ -327,6 +341,79 @@ describe("run coverage a run records about itself", () => {
   });
 });
 
+describe("a gap is not a failure: incomplete cycles report in their own words", () => {
+  const policy = { maxFailuresInWindow: 3, staleAfterHours: 24 };
+  const nowIso = "2026-12-12T05:15:00.000Z";
+
+  // A dispatch cancelled two seconds after creation never starts a job and writes no ingest_runs row, so the check
+  // sees a cycle with missing shards rather than a cancelled run. Four such cycles past the 90-minute deadline were
+  // counted as four failures on 2026-12-12 ("intermittent: 4 of the last 6 cycles failed") when nothing had failed.
+  const at = (hourOffsetFromNow: number) =>
+    new Date(Date.parse(nowIso) - hourOffsetFromNow * 60 * 60 * 1000).toISOString();
+  // A cycle that never finished: it declared 2 shards and only one wrote a row.
+  const gapCycle = (id: string, hoursAgo: number) =>
+    [{ started_at: at(hoursAgo), finished_at: at(hoursAgo), status: "success", coverage: { cycle_id: id, shard_id: 0, expected_shards: 2 } }];
+  // A cycle that finished: both shards present.
+  const wholeCycle = (id: string, hoursAgo: number) =>
+    [0, 1].map((shard_id) => ({
+      started_at: at(hoursAgo),
+      finished_at: at(hoursAgo),
+      status: "success",
+      coverage: { cycle_id: id, shard_id, expected_shards: 2 },
+    }));
+  const failedCycle = (id: string, hoursAgo: number) =>
+    [0, 1].map((shard_id) => ({
+      started_at: at(hoursAgo),
+      finished_at: at(hoursAgo),
+      status: "failed",
+      coverage: { cycle_id: id, shard_id, expected_shards: 2 },
+    }));
+
+  it("says the cycles did not complete, and does not call them failed", () => {
+    // newest first: healthy, then four gaps, then a healthy one
+    const runs = [
+      ...wholeCycle("ok-new", 1),
+      ...gapCycle("gap-1", 2),
+      ...gapCycle("gap-2", 3),
+      ...gapCycle("gap-3", 4),
+      ...gapCycle("gap-4", 5),
+      ...wholeCycle("ok-old", 6),
+    ];
+    const result = evaluateSourceHealth(runs, policy, nowIso);
+    expect(result.status).not.toBe("degraded");
+    expect(result.reason ?? "").not.toContain("cycles failed");
+  });
+
+  it("alerts when the gaps are sustained: no complete success for longer than staleAfterHours", () => {
+    // Every cycle a gap, and the last complete success is well past the 24h stale window: a chronic outage wearing a
+    // quiet week's clothes must not read as amber forever.
+    const runs = [
+      ...gapCycle("gap-1", 30),
+      ...gapCycle("gap-2", 31),
+      ...gapCycle("gap-3", 32),
+      ...gapCycle("gap-4", 33),
+      ...wholeCycle("ok-old", 40),
+    ];
+    const result = evaluateSourceHealth(runs, policy, nowIso);
+    expect(result.status).toBe("degraded");
+    expect(result.reason ?? "").toContain("Last success is older than");
+  });
+
+  it("still reports degraded when a shard actually failed", () => {
+    const runs = [
+      ...wholeCycle("ok-new", 1),
+      ...failedCycle("bad-1", 2),
+      ...failedCycle("bad-2", 3),
+      ...failedCycle("bad-3", 4),
+      ...failedCycle("bad-4", 5),
+      ...wholeCycle("ok-old", 6),
+    ];
+    const result = evaluateSourceHealth(runs, policy, nowIso);
+    expect(result.status).toBe("degraded");
+    expect(result.reason ?? "").toContain("failed");
+  });
+});
+
 describe("intermittent failures: a flap the consecutive rule cannot see", () => {
   const flapPolicy = { maxFailuresInWindow: 3, staleAfterHours: 24 };
   const nowFlap = "2026-11-06T12:00:00.000Z";
@@ -467,5 +554,55 @@ describe("coverage records what a fire actually covered, and what that costs", (
     const cov = buildRunCoverage({ cycleId: "cycle-3", shardId: 1, totalShards: 12, isScheduledRun: true, coveredShards: [1] });
     expect(cov.cycle_completes_at_estimate).toBeNull();
     expect(cov.board_freshness_hours_estimate).toBeCloseTo(12.8, 1);
+  });
+});
+
+/**
+ * The row a run writes when it starts (13 Dec 2026).
+ *
+ * ingest_runs used to be written only at the end, so "no run has recorded" and "no run is happening" looked identical:
+ * a run that was writing tens of thousands of rows was invisible for its whole hour. The start row fixes that, and the
+ * thing that must not break is the health gate reading it as a shard that reported.
+ */
+describe("an in-flight run is not a shard that reported", () => {
+  const cycle = (shardId: number, status: string, finishedAt: string | null, extra: Record<string, unknown> = {}) => ({
+    started_at: finishedAt ?? "2026-11-06T10:00:00Z",
+    finished_at: finishedAt,
+    status,
+    per_source_counts: { coverage: { cycle_id: "cycle-1", shard_id: shardId, expected_shards: 2, ...extra } },
+  });
+
+  it("does not make a two-shard cycle complete", () => {
+    const result = evaluateSourceHealth(
+      [cycle(0, "success", "2026-11-06T10:30:00Z"), cycle(1, "running", null, { in_flight: true })],
+      { ...policy, cycleDeadlineMinutes: 180 },
+      now
+    );
+    expect(result.status).not.toBe("healthy");
+    expect(String(result.reason || "")).toMatch(/shard|incomplete|missing/i);
+  });
+
+  it("is not counted as a failed shard", () => {
+    const result = evaluateSourceHealth(
+      [cycle(0, "success", "2026-11-06T10:30:00Z"), cycle(1, "running", null, { in_flight: true })],
+      { ...policy, cycleDeadlineMinutes: 180 },
+      now
+    );
+    expect(String(result.reason || "")).not.toMatch(/failed shard/i);
+  });
+
+  it("changes nothing once the run finishes and the same row says success", () => {
+    const result = evaluateSourceHealth(
+      [cycle(0, "success", "2026-11-06T10:30:00Z"), cycle(1, "success", "2026-11-06T11:00:00Z")],
+      { ...policy, cycleDeadlineMinutes: 180 },
+      now
+    );
+    expect(result.status).toBe("healthy");
+  });
+
+  it("reports in progress, not healthy and not a crash, when every row in the window is in flight", () => {
+    const result = evaluateSourceHealth([cycle(0, "running", null, { in_flight: true })], policy, now);
+    expect(result.status).toBe("in_progress");
+    expect(result.lastSuccessAt).toBeUndefined();
   });
 });

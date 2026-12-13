@@ -18,7 +18,7 @@ describe("no expanded member falls back to the raw substring else", () => {
     expect(resolved.kind).toBe("resolved");
     // The canonical key itself is exempt: the route gives those an explicit branch before the fallback runs.
     const members = (resolved as { values: string[] }).values.slice(1);
-    expect(members.filter((v) => !categoryFallbackOrClause(v))).toEqual([]);
+    expect(members.filter((v) => !categoryFallbackOrClause(v, true))).toEqual([]);
   });
 
   it("keeps the canonical key first, so the exact category value is still matched", () => {
@@ -28,7 +28,7 @@ describe("no expanded member falls back to the raw substring else", () => {
   });
 
   it("compiles hr to category equality OR whole-phrase title matches, never a substring", () => {
-    const clause = categoryFallbackOrClause("hr")!;
+    const clause = categoryFallbackOrClause("hr", true)!;
     expect(clause.startsWith("category.eq.hr,")).toBe(true);
     expect(clause).toContain("title.imatch.\\yhuman resources\\y");
     expect(clause).not.toContain("ilike");

@@ -80,12 +80,35 @@ async function runTests() {
   assert.ok(fs.existsSync(baselinePath), ".eslint-baseline.json must exist in project root");
   const baseline = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
   assert.strictEqual(typeof baseline.maxWarnings, "number", "baseline.maxWarnings must be a number");
-  assert.strictEqual(baseline.maxWarnings, 305, "baseline.maxWarnings must match the 305 baseline warnings");
   assert.ok(
     baseline.warningCountsByRule && typeof baseline.warningCountsByRule === "object",
     "baseline must contain warningCountsByRule breakdown"
   );
-  pass(".eslint-baseline.json contains maxWarnings=305 and rule breakdown");
+  assert.ok(
+    baseline.warningCountsByFileRule && typeof baseline.warningCountsByFileRule === "object",
+    "baseline must contain warningCountsByFileRule - that is what the gate compares against"
+  );
+  // The cap is derived, not typed. A literal here breaks every time someone clears a warning, which is a good thing
+  // that this guard used to call a failure; what it should catch is a baseline whose cap and breakdown disagree.
+  const byRuleTotal = Object.values(baseline.warningCountsByRule as Record<string, number>).reduce(
+    (sum: number, n: number) => sum + n,
+    0
+  );
+  assert.strictEqual(
+    baseline.maxWarnings,
+    byRuleTotal,
+    `baseline.maxWarnings (${baseline.maxWarnings}) must equal the sum of warningCountsByRule (${byRuleTotal})`
+  );
+  const byFileRuleTotal = Object.values(baseline.warningCountsByFileRule as Record<string, Record<string, number>>).reduce(
+    (sum: number, rules) => sum + Object.values(rules).reduce((a: number, b: number) => a + b, 0),
+    0
+  );
+  assert.strictEqual(
+    byFileRuleTotal,
+    byRuleTotal,
+    `warningCountsByFileRule must sum to the same total as warningCountsByRule (${byFileRuleTotal} vs ${byRuleTotal})`
+  );
+  pass(`.eslint-baseline.json cap matches its breakdown (${byRuleTotal} warnings, ${Object.keys(baseline.warningCountsByRule).length} rules)`);
 
   // 4. package.json scripts
   console.log("\n--- 4. package.json Scripts ---");
@@ -139,7 +162,7 @@ async function runTests() {
   // Test baseline pass
   const passResult = spawnSync(
     eslintBin,
-    ["eslint", "src", "--max-warnings", "305", "--quiet"],
+    ["eslint", "src", "--max-warnings", String(baseline.maxWarnings), "--quiet"],
     {
       shell: isWindows,
       cwd: rootDir,
@@ -148,9 +171,9 @@ async function runTests() {
   assert.strictEqual(
     passResult.status,
     0,
-    `ESLint with baseline max-warnings 305 must exit with 0 (got ${passResult.status})`
+    `ESLint with the baseline cap ${baseline.maxWarnings} must exit with 0 (got ${passResult.status})`
   );
-  pass("ESLint passes cleanly (exit code 0) on existing src with max-warnings=305");
+  pass(`ESLint passes cleanly (exit code 0) on existing src with max-warnings=${baseline.maxWarnings}`);
 
   // Test that lower max-warnings triggers failure (simulating new warning on new code)
   const failResult = spawnSync(

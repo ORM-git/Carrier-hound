@@ -29,6 +29,9 @@ export interface Env {
   WORKFLOW_FILE?: string;
   TARGET_BRANCH?: string;
   STALE_MINUTES?: string;
+  /** Set by the deploy workflow's --var, so /version can answer what is running. */
+  WORKER_COMMIT?: string;
+  WORKER_BUILT_AT?: string;
 }
 
 export interface RunInfo {
@@ -163,7 +166,13 @@ export interface WorkflowRule {
 export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
   { key: "ingest", workflow: "ingest.yml", cadenceMinutes: 120, slackMinutes: 30, safety: "writes", realRun: "ingest-jobs" },
   { key: "company-logo-repair", workflow: "company-logo-repair.yml", cadenceMinutes: 30, slackMinutes: 30, safety: "writes", realRun: "any-completed" },
-  { key: "radar-refresh", workflow: "radar-refresh-cron.yml", cadenceMinutes: 180, slackMinutes: 45, safety: "writes", realRun: "any-completed" },
+  // The file declares a 7,37 cron and this entry must deliver it: GitHub's own scheduler has not fired this
+  // workflow since 11 Dec 11:28:33Z, so the worker is the clock. It used to say 180 here while the file said
+  // `*/10`, and neither number was checked against the other, which is how a ten-minute claim turned into a
+  // four-hourly refresh nobody could explain. An ingest completing also dispatches this workflow directly
+  // (workflow_run in radar-refresh-cron.yml); a run newer than cadence + slack stands this entry down, so the
+  // two triggers cannot double-fire.
+  { key: "radar-refresh", workflow: "radar-refresh-cron.yml", cadenceMinutes: 30, slackMinutes: 30, safety: "writes", realRun: "any-completed" },
   { key: "inbound-poll", workflow: "inbound-poll-cron.yml", cadenceMinutes: 240, slackMinutes: 60, safety: "writes", realRun: "any-completed" },
   // 6-hourly cron plus an hour of slack. This used to be two hours of slack, which put the backstop at eight
   // hours against a six-hour cadence: a fallback that far behind is a second schedule, not a backstop.
@@ -373,7 +382,24 @@ export default {
       })
     );
   },
-  async fetch(): Promise<Response> {
+  /**
+   * `GET /version` answers "what is running here", which nothing could answer before: the
+   * registry in this file decides how often each workflow fires, so a stale deploy silently
+   * changes the schedule while the repo says otherwise. The values come from the deploy
+   * workflow's --var; "unknown" means it was deployed by hand without them.
+   */
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/version") {
+      return new Response(
+        JSON.stringify({
+          worker: "carrier-hound-ingest-ts-trigger",
+          commit: env.WORKER_COMMIT || "unknown",
+          builtAt: env.WORKER_BUILT_AT || "unknown",
+        }),
+        { headers: { "content-type": "application/json", "cache-control": "no-store" } }
+      );
+    }
     return new Response("Not found", { status: 404 });
   },
 };

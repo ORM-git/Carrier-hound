@@ -41,6 +41,7 @@ import PhoneVideoFilters from "@/components/jobs/PhoneVideoFilters";
 import PreferencesSheet from "@/components/jobs/PreferencesSheet";
 import { activeCount as activePreferenceCount, draftFromPreferences } from "@/lib/preferences/model";
 import JobCardContent from "@/components/jobs/JobCardContent";
+import FeedRowBoundary from "@/components/jobs/FeedRowBoundary";
 import { welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
 import { phCapture } from "@/lib/analytics/posthog";
 
@@ -48,6 +49,7 @@ import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { computeFitDiagnostics, FitDiagnosticsResult, compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
 import { cardMatchScore } from "@/lib/matcher/displayScore";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
+import { computeDetailRequirementChecks } from "@/lib/matcher/detailRequirementChecks";
 // Rows 12/43 (default OFF): a card row replaced by a newer detail revision records the stale revision it superseded. No screen change.
 const SCORE_REVISION_CHECK_ENABLED = process.env.NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED === "true";
 import type { User } from "@supabase/supabase-js";
@@ -481,6 +483,12 @@ function JobsPageInner() {
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
+  // The answer carried rows, but they came from the server's degraded fallback pool: a real list, wider than the
+  // filters the reader set. Said in one line above the cards rather than passed off as their own feed.
+  const [feedWiderSet, setFeedWiderSet] = useState<boolean>(false);
+  // Entitlement could not be resolved server-side (both reads failed). Not Free: the rows carry no score and the page
+  // says so in one line instead of offering a Free "add a resume" prompt to a Pro reader (owner, 12 Dec).
+  const [entitlementUnknown, setEntitlementUnknown] = useState<boolean>(false);
   // A category the server rejected (stale or mistyped link). Not a load failure: the feed clears it, lands on a
   // usable list, and says what happened instead of offering a Retry that can never work.
   const [rejectedCategory, setRejectedCategory] = useState<string>("");
@@ -550,11 +558,13 @@ function JobsPageInner() {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const qSearch = params.get("search") || params.get("q") || "";
-    const qCategory = params.get("category") || params.get("categories") || "";
+    // "cat" is the radar filter panel's own URL name; accepted so an older radar link still filters.
+    const qCategory = params.get("category") || params.get("categories") || params.get("cat") || "";
     const qRemote = params.get("remote") === "true";
-    const qLocation = params.get("location") || "";
+    // "city" is the parameter the radar's city links shipped with before the list read location.
+    const qLocation = params.get("location") || params.get("city") || "";
     const qLevel = params.get("level") || "";
-    const qType = params.get("type") || params.get("jobType") || "";
+    const qType = params.get("type") || params.get("jobType") || (params.get("internship") === "true" ? "internship" : "");
     const qDate = params.get("datePosted") || params.get("date") || "";
     const qExp = params.get("experience") || params.get("exp") || "";
     const qWorkModel = params.get("workModel") || "";
@@ -760,11 +770,13 @@ function JobsPageInner() {
     const handlePopState = (e: PopStateEvent) => {
       const params = new URLSearchParams(window.location.search);
       const qSearch = params.get("search") || params.get("q") || "";
-      const qCategory = params.get("category") || params.get("categories") || "";
+      // "cat" is the radar filter panel's own URL name; accepted so an older radar link still filters.
+    const qCategory = params.get("category") || params.get("categories") || params.get("cat") || "";
       const qRemote = params.get("remote") === "true";
-      const qLocation = params.get("location") || "";
+      // "city" is the parameter the radar's city links shipped with before the list read location.
+    const qLocation = params.get("location") || params.get("city") || "";
       const qLevel = params.get("level") || "";
-      const qType = params.get("type") || params.get("jobType") || "";
+      const qType = params.get("type") || params.get("jobType") || (params.get("internship") === "true" ? "internship" : "");
       const qDate = params.get("datePosted") || params.get("date") || "";
       const qExp = params.get("experience") || params.get("exp") || "";
       const qCountry = params.get("country") || params.get("countryCode") || params.get("country_code") || "";
@@ -1378,7 +1390,9 @@ function JobsPageInner() {
           // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
           // overridden here.
           if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
+          setEntitlementUnknown(Boolean((res as { entitlementUnknown?: boolean }).entitlementUnknown));
           setIsDegraded(Boolean(res.isDegraded || res.error === "degraded") && !keepRowsOnScreen);
+          setFeedWiderSet(Boolean(res.widerSet));
           // A rejected request is not a load failure and not an empty result: it goes to the surface
           // that already answers it. Suspended accounts get the app's blocked-account notice (the same
           // stored flag the auth layer sets), everything else gets the page's own paywall.
@@ -2435,23 +2449,50 @@ function JobsPageInner() {
     toast.info(`Applied filter: "${preset.name}"`);
   };
 
-  // Right-panel summary rows, derived only from the live filter state.
-  const currentFilterRows: Array<[string, string]> = [
-    ["Search", search.trim()],
-    ["Country", selectedCountryCode],
-    ["Location", selectedLocation],
-    ["Category", selectedCategory ? jobFunctionLabel(selectedCategory) : ""],
-    ["Level", parseExperienceLevels(selectedLevel).map((l) => EXPERIENCE_LEVEL_LABELS[l]).join(", ")],
-    ["Job type", filterValuesLabel(JOB_TYPE_FILTER_LABELS, selectedJobType)],
-    ["Work model", filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : ""))],
-    ["Posted", selectedDatePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, selectedDatePosted) : ""],
-    ["Experience", selectedExperience],
-    ["Salary", salaryFloorLabel(selectedSalaryMin, preferences?.salaryCurrency)],
-    ["Source", selectedSourceType ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, selectedSourceType) : ""],
-    ["Excluded titles", selectedExcludedTitles.join(", ")],
-    ["Company", selectedCompany],
-    ["Hidden jobs", effectiveViewHiddenJobs ? "Shown" : ""],
-  ].filter((row): row is [string, string] => Boolean(row[1]));
+  /**
+   * Remove the saved excluded-skills list from the panel itself.
+   *
+   * Owner report, 13 Dec: with `excludedSkills=["Python"]` on every feed request the panel still said "No filters
+   * applied. Showing all listings in this tab." - a false statement about the reader's own feed, and the only way to
+   * undo the exclusion was to reopen the drawer and find it. The panel already lists filters; this row joins them and
+   * carries the way back.
+   */
+  const handleClearExcludedSkills = async () => {
+    if (!user || !preferences) return;
+    const next = { ...preferences, excludedSkills: [] };
+    try {
+      await saveUserPreferences(next, user.id);
+      // The saved event re-reads the row and re-keys the feed; setting it here stops the panel claiming it meanwhile.
+      setPreferences(next);
+      toast.success("Excluded skills cleared. Refreshing your feed.");
+    } catch {
+      toast.error("Could not clear the excluded skills.");
+    }
+  };
+
+  // Right-panel summary rows, derived only from the live filter state. A row may carry its own removal, because a
+  // filter the reader cannot see is a filter they cannot take off.
+  const currentFilterRows: Array<{ label: string; value: string; onRemove?: () => void }> = [
+    { label: "Search", value: search.trim() },
+    { label: "Country", value: selectedCountryCode },
+    { label: "Location", value: selectedLocation },
+    { label: "Category", value: selectedCategory ? jobFunctionLabel(selectedCategory) : "" },
+    { label: "Level", value: parseExperienceLevels(selectedLevel).map((l) => EXPERIENCE_LEVEL_LABELS[l]).join(", ") },
+    { label: "Job type", value: filterValuesLabel(JOB_TYPE_FILTER_LABELS, selectedJobType) },
+    { label: "Work model", value: filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : "")) },
+    { label: "Posted", value: selectedDatePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, selectedDatePosted) : "" },
+    { label: "Experience", value: selectedExperience },
+    { label: "Salary", value: salaryFloorLabel(selectedSalaryMin, preferences?.salaryCurrency) },
+    { label: "Source", value: selectedSourceType ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, selectedSourceType) : "" },
+    { label: "Excluded titles", value: selectedExcludedTitles.join(", ") },
+    {
+      label: "Excluded skills",
+      value: (preferences?.excludedSkills ?? []).join(", "),
+      onRemove: handleClearExcludedSkills,
+    },
+    { label: "Company", value: selectedCompany },
+    { label: "Hidden jobs", value: effectiveViewHiddenJobs ? "Shown" : "" },
+  ].filter((row) => Boolean(row.value));
 
   // One score per job + candidate snapshot + scoring version: remember what each card showed, and give the
   // detail the feed score, else that remembered score (reload / job not on this page), else its computed fallback.
@@ -2478,6 +2519,13 @@ function JobsPageInner() {
   }, [selectedJob]);
   // Paid-only score: entitlement is applied before any feed/remembered score reaches the detail (see detailJobForEntitlement).
   const detailJob = useMemo(() => detailJobForEntitlement(selectedJob, liveJobs, isPro, scoreSnap), [selectedJob, liveJobs, scoreSnap, isPro]);
+  // Requirement tick-cross states, computed HERE because this is where the candidate profile already lives. The detail
+  // view renders a public posting and never reads candidate.skills (scripts/test-jobs-list-detail.ts enforces it).
+  // Pro only: a Free response has skills stripped server-side, so a tick list there would cross every requirement.
+  const detailRequirementChecks = useMemo(
+    () => computeDetailRequirementChecks({ shown: detailJob ?? selectedJob, proFieldsVisible, candidateSkills: candidate?.skills }),
+    [detailJob, selectedJob, proFieldsVisible, candidate?.skills]
+  );
 
   // The listing view (not detail/loading) uses the desktop two-column grid with the right panel.
   const isListView = !detailLoading && !(detailStatus === "not-found" && !selectedJob) && !selectedJob;
@@ -2791,6 +2839,8 @@ function JobsPageInner() {
                 job={detailJob ?? selectedJob}
                 candidate={candidate}
                 resumeState={resumeState}
+                requirementChecks={detailRequirementChecks}
+                preferredCompanyTypes={preferences?.preferredIndustries ?? []}
                 user={user}
                 isPro={proFieldsVisible}
                 isSaved={savedJobIds.includes(selectedJob.id)}
@@ -3090,6 +3140,14 @@ function JobsPageInner() {
                           Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote)
                         </div>
                       )}
+                      {feedWiderSet && displayedJobs.length > 0 && (
+                        <div className="text-xs text-[#64748B] px-1 py-0.5" data-testid="feed-degraded-wider">
+                          {/* The degraded answer serves the newest rows corpus-wide, so the list is wider than the
+                              filters the reader set. Saying so is the difference between a fallback and a silent
+                              substitution; the error block above is for a degraded answer that carried no rows. */}
+                          Search is slow right now, so this list is wider than your filters.
+                        </div>
+                      )}
                       {displayedJobs.map((job, index) => {
                         const isSaved = savedJobIds.includes(job.id);
                         const staggerDelay = Math.min(index * 0.03, 0.3);
@@ -3102,8 +3160,10 @@ function JobsPageInner() {
                         const formattedJobType = formatJobType(job.type);
 
                         return (
+                          /* One card's crash stays in that card: without this a single bad value in a row reaches the
+                             route's error boundary and replaces the whole feed with "Unable to load jobs". */
+                          <FeedRowBoundary key={job.id} jobId={job.id}>
                           <motion.article
-                            key={job.id}
                             data-testid="job-card"
                             data-job-id={job.id}
                             data-tour={index === 0 ? "tour-job-details" : undefined}
@@ -3131,6 +3191,7 @@ function JobsPageInner() {
                               salaryVisible={proFieldsVisible}
                               isSaved={isSaved}
                               matchScore={matchScore}
+                              scoreUnavailable={entitlementUnknown}
                               cardZeroSkills={cardZeroSkills}
                               isRecent={isRecent}
                               postedRelative={postedRelative}
@@ -3147,6 +3208,7 @@ function JobsPageInner() {
                               handleLockedAction={handleLockedAction}
                             />
                           </motion.article>
+                          </FeedRowBoundary>
                         );
                       })}
 
@@ -3253,10 +3315,22 @@ function JobsPageInner() {
                       <p className="text-xs text-[#475569]">No filters applied. Showing all listings in this tab.</p>
                     ) : (
                       <dl className="space-y-1.5 text-xs">
-                        {currentFilterRows.map(([label, value]) => (
-                          <div key={label} className="flex items-start justify-between gap-3">
-                            <dt className="text-[#475569] shrink-0">{label}</dt>
-                            <dd className="font-semibold text-[#0F172A] text-right truncate" title={value}>{value}</dd>
+                        {currentFilterRows.map((row) => (
+                          <div key={row.label} className="flex items-start justify-between gap-3">
+                            <dt className="text-[#475569] shrink-0">{row.label}</dt>
+                            <dd className="font-semibold text-[#0F172A] text-right truncate" title={row.value}>
+                              {row.value}
+                              {row.onRemove && (
+                                <button
+                                  type="button"
+                                  onClick={row.onRemove}
+                                  aria-label={`Remove the ${row.label.toLowerCase()} filter`}
+                                  className="ml-1.5 text-[#2563EB] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded"
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </dd>
                           </div>
                         ))}
                         {savedFilterRows.map(([label, value]) => (

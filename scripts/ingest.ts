@@ -17,6 +17,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
+import { analyzeWork, refreshPlannerStats, shouldAnalyzeAfterIngest } from './lib/analyze-gate';
 import { buildDescriptionSectionModel, persistedSectionsForStorage, contractVersion as DESCRIPTION_SECTIONS_VERSION } from '../src/lib/jobs/descriptionSectionPersistence';
 import type { FetchContext, KnownJob } from './adapters/types';
 
@@ -56,6 +57,7 @@ export async function recordSourceEvidence(supabase: SupabaseClient, input: Sour
 
 import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
+import { buildRunOrder, rotationPhase } from '../src/lib/ingestion/sourceRotation';
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { loadPausedSources, partitionPaused } from '../src/lib/admin/sourceControls';
 import { runtimeFlagOn } from "../src/lib/flags/flagOverrides";
@@ -103,6 +105,7 @@ import { normalizeDateWithProvenance } from '../src/lib/jobs/dateProvenance';
 import { WORK_AUTH_REQUIREMENTS_FLAG, workAuthorizationIngestColumns } from '../src/lib/jobs/workAuthorizationRequirements';
 import { applicantCountIngestColumns, applicantKeysUniform } from '../src/lib/jobs/applicantCountIngest';
 import { orderSalaryRange } from '../src/lib/jobs/salaryRangeOrder';
+import { resolveCurrency } from '../src/lib/jobs/currencyClaim';
 import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
 import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
 import { titleWinsCategory } from './utils/categoryPrecedence';
@@ -245,6 +248,143 @@ export function resumeIndexForSlice(sliceIds: readonly string[], attemptedIds: r
     if (attempted.has(id)) last = i;
   });
   return last + 1;
+}
+
+/**
+ * Visit order (13 Dec 2026).
+ *
+ * The slice a shard walks came from a fixed config file and the deadline cuts its tail, so a source appended to the
+ * config waited behind everything wired before it. Measured on 13 Dec: 502 keka boards were appended in twelve hours,
+ * sat at the tail of every shard's slice, and 467 of them had never been attempted in any recorded run - which reads
+ * as "wired and dead" in the corpus while nothing was wrong with the board, the adapter or the ingest. The deadline is
+ * not the fix (it buys about 12-18% of capacity against a schedule already running at 97% utilisation); the fix is to
+ * stop walking the slice in config order. This orders each shard's slice never-attempted first, then longest wait
+ * first, so a newly wired source is fetched at its shard's next fire and a cut run's leftovers are the next run's
+ * head. No new table and no new write: ingest_runs.per_source_counts already records every source a run attempted.
+ */
+export const INGEST_VISIT_ORDER_FLAG = 'INGEST_VISIT_ORDER';
+
+/** Unset means on. A starvation fix must not be disabled by an omitted variable; only an explicit off value turns it off. */
+export function visitOrderEnabled(value: string | undefined | null): boolean {
+  const normalised = (value ?? '').trim().toLowerCase();
+  return !(normalised === 'off' || normalised === 'false' || normalised === '0');
+}
+
+/**
+ * How many recent runs the visit-order pass reads. A fire visits one shard, so 36 runs is three visits per shard: enough
+ * to date every source that has been visited in this cycle, at 655 KB for the whole read (measured 13 Dec 2026) - one
+ * query per shard, not one per source.
+ */
+export const VISIT_HISTORY_RUNS = 36;
+
+/**
+ * The most recent attempt time per source id, read from the runs' own per_source_counts.
+ *
+ * Keys are source ids and the value is the count that run wrote for that source; zeros are recorded too, so a source
+ * that answered with nothing is still a source that was attempted. A source missing from the index has not been
+ * attempted in the window.
+ */
+export function buildVisitIndex(rows: readonly any[]): Map<string, string> {
+  const lastAttempt = new Map<string, string>();
+  for (const row of rows) {
+    const at = String(row?.started_at ?? row?.finished_at ?? '');
+    const counts = row?.per_source_counts;
+    if (!at || !counts || typeof counts !== 'object') continue;
+    for (const key of Object.keys(counts)) {
+      if (key === 'coverage' || key === 'ai_enrichment') continue;
+      const previous = lastAttempt.get(key);
+      if (!previous || at > previous) lastAttempt.set(key, at);
+    }
+  }
+  return lastAttempt;
+}
+
+/**
+ * What a never-visited source costs before it is visited, which is the number that decides how many of them one visit can
+ * afford to promote.
+ *
+ * A source that has never been fetched has every one of its postings unseen, and the families that fetch a body per
+ * posting (bamboohr, oracle, paylocity, smartrecruiters) pay for all of them in one visit. Measured 13 Dec 2026 on three
+ * real bamboo boards at the pipeline's real 1 request/second pacing: 9 postings 9.0 s, 4 postings 4.0 s, 4 postings
+ * 4.0 s, so 1 second per unseen posting. A board's detail pass stops at 60% of its per-source timeout
+ * (descriptionFetch.detailBudget, 60 s default), which caps one board at 36 s.
+ *
+ * A never-visited keka or greenhouse board pays none of that: its postings arrive with their bodies in the list
+ * response, so it costs about a list fetch. That asymmetry is why the cap below is a cost budget and not a source count.
+ */
+export const DETAIL_PASS_TYPES: ReadonlySet<string> = new Set(['bamboohr', 'oracle', 'paylocity', 'smartrecruiters']);
+export const DETAIL_SECONDS_PER_POSTING = 1;
+export const DETAIL_SECONDS_PER_BOARD_CAP = 36;
+export const LIST_FETCH_SECONDS_PER_SOURCE = 1.5;
+
+/**
+ * How much of the 100-minute in-code deadline the never-visited block may take: 30 minutes.
+ *
+ * The block is there to stop a newly wired source waiting behind a whole slice, not to let it eat the visit. At the
+ * worst case above this promotes about 54 detail-bearing boards (1,800 / 33 s) or about 1,200 boards that carry their
+ * own bodies (1,800 / 1.5 s) in one visit, and the remaining 70 minutes walk the rest of the slice as before.
+ */
+export const NEVER_VISITED_BUDGET_SECONDS = 1_800;
+
+/**
+ * Whether this visit asked for the order and cannot apply it. A run log that cannot tell "ordered" from "order asked
+ * for and not applied" is the same silent divergence that made 446 wired boards look dead, so the branch says so.
+ */
+export function visitOrderFallback(flagOn: boolean, historyRows: number): boolean {
+  return flagOn && historyRows === 0;
+}
+
+/** Estimated seconds a never-visited source of this family costs before anything else in the slice is touched. */
+export function estimateVisitCostSeconds(source: { type: string }): number {
+  if (!DETAIL_PASS_TYPES.has(source.type)) return LIST_FETCH_SECONDS_PER_SOURCE;
+  return Math.min(JOBS_PER_SOURCE_MEASURED * DETAIL_SECONDS_PER_POSTING, DETAIL_SECONDS_PER_BOARD_CAP);
+}
+
+/**
+ * Split the never-visited sources of a slice into the ones this visit promotes and the ones it defers.
+ *
+ * At least one is always promoted, so a slice can never stall on a budget smaller than a single board's cost. Deferred
+ * sources are not dropped and do not lose their place in the queue: they are visited in a later rotation, and the count
+ * is recorded so the number of rotations is visible rather than guessed.
+ */
+export function promoteNeverVisited<T extends { id: string; type: string }>(
+  slice: readonly T[],
+  lastVisited: ReadonlyMap<string, string>,
+  budgetSeconds: number = NEVER_VISITED_BUDGET_SECONDS
+): { promoted: T[]; deferred: T[]; seconds: number } {
+  const promoted: T[] = [];
+  const deferred: T[] = [];
+  let seconds = 0;
+  for (const source of slice) {
+    if (lastVisited.has(source.id)) continue;
+    const cost = estimateVisitCostSeconds(source);
+    if (promoted.length > 0 && seconds + cost > budgetSeconds) {
+      deferred.push(source);
+      continue;
+    }
+    seconds += cost;
+    promoted.push(source);
+  }
+  return { promoted, deferred, seconds };
+}
+
+/**
+ * Order one shard's slice: never attempted in the window first, then the longest wait first, config order breaking ties.
+ * Returns a permutation - every source in, every source out, exactly once.
+ */
+export function orderSliceByVisitAge<T extends { id: string }>(
+  slice: readonly T[],
+  lastVisited: ReadonlyMap<string, string>
+): T[] {
+  return slice
+    .map((source, index) => ({ source, index, at: lastVisited.get(source.id) ?? null }))
+    .sort((a, b) => {
+      if (a.at === null && b.at !== null) return -1;
+      if (a.at !== null && b.at === null) return 1;
+      if (a.at !== null && b.at !== null && a.at !== b.at) return a.at < b.at ? -1 : 1;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.source);
 }
 
 /**
@@ -1092,18 +1232,30 @@ const KNOWN_JOB_REUSE_HOURS = 24;
 // The client is a parameter, not a module global: it is created inside main(), so a bare reference here
 // compiled to a ReferenceError at runtime and the surrounding catch turned it into a warning that
 // silently disabled detail reuse.
+export interface KnownJobPreloadCapabilities {
+  /** The jobs table has source_id, so a board's rows can be looked up by canonical source id. */
+  sourceIdColumn: boolean;
+  /** job_descriptions exists, so a stored body lives there rather than on jobs.description. */
+  jobDescriptionsTable: boolean;
+}
+
 export async function loadKnownJobsForSource(
   supabase: SupabaseClient,
-  source: SourceConfig
+  source: SourceConfig,
+  caps: KnownJobPreloadCapabilities
 ): Promise<{ known: Map<string, KnownJob>; degraded: string | null }> {
   const known = new Map<string, KnownJob>();
   // legacy schema: no reliable per-target key, so no reuse. Not a degradation - nothing was promised.
-  if (!hasSourceIdColumn) return { known, degraded: null };
+  if (!caps.sourceIdColumn) return { known, degraded: null };
   const since = new Date(Date.now() - KNOWN_JOB_REUSE_HOURS * 60 * 60 * 1000).toISOString();
   try {
+    // `description` is read from job_descriptions, not from jobs: since the description offload, the
+    // ingest never writes jobs.description (see the offload branch below), so this preload read null
+    // for every row and detail reuse was dead - SmartRecruiters refetched up to 50 details per board
+    // per run, every run. This is a fix, not a refactor.
     const { data, error } = await supabase
       .from('jobs')
-      .select('source_job_id, description, salary_min, salary_max, currency, salary_period, salary_text')
+      .select('id, source_job_id, salary_min, salary_max, currency, salary_period, salary_text')
       .eq('source_id', buildSourceId(source.type, source.target))
       .gte('last_seen_at', since)
       .limit(2000);
@@ -1112,8 +1264,31 @@ export async function loadKnownJobsForSource(
       console.warn(`   ⚠️ [Detail Reuse] ${source.name}: ${why}; fetching every detail.`);
       return { known, degraded: why };
     }
-    for (const row of (data || []) as Array<{ source_job_id: string | null } & KnownJob>) {
-      if (row.source_job_id) known.set(row.source_job_id, row);
+    const rows = (data || []) as Array<{ id: string; source_job_id: string | null } & KnownJob>;
+    const descriptionByJobId = new Map<string, string | null>();
+    if (caps.jobDescriptionsTable) {
+      const ids = rows.map((r) => r.id).filter((id): id is string => !!id);
+      // Chunked: a single `in` list of 2,000 UUIDs is a ~74KB URL and PostgREST rejects it.
+      for (let i = 0; i < ids.length; i += 200) {
+        const chunk = ids.slice(i, i + 200);
+        const { data: descRows, error: descErr } = await supabase
+          .from('job_descriptions')
+          .select('job_id, description_text')
+          .in('job_id', chunk);
+        if (descErr) {
+          const why = `known-job description preload failed (${descErr.message})`;
+          console.warn(`   ⚠️ [Detail Reuse] ${source.name}: ${why}; fetching every detail.`);
+          return { known, degraded: why };
+        }
+        for (const d of (descRows || []) as Array<{ job_id: string; description_text: string | null }>) {
+          descriptionByJobId.set(d.job_id, d.description_text);
+        }
+      }
+    }
+    for (const row of rows) {
+      if (!row.source_job_id) continue;
+      const { id, ...rest } = row;
+      known.set(row.source_job_id, { ...rest, description: descriptionByJobId.get(id) ?? null } as KnownJob);
     }
   } catch (err) {
     // Counted, not swallowed: a feature that turned itself off must not leave the run looking green.
@@ -1135,7 +1310,10 @@ export async function preloadKnownJobs(
   source: SourceConfig,
   stats: SourceStats
 ): Promise<Map<string, KnownJob>> {
-  const { known, degraded } = await loadKnownJobsForSource(supabase, source);
+  const { known, degraded } = await loadKnownJobsForSource(supabase, source, {
+    sourceIdColumn: hasSourceIdColumn,
+    jobDescriptionsTable: hasJobDescriptionsTable,
+  });
   if (degraded) recordSourceFailure(stats, new Error(degraded));
   return known;
 }
@@ -1212,6 +1390,32 @@ export function recordInsertFailure(
  * costs the run its expiry: `totalFailed` also counts the failures the budget deliberately tolerates,
  * so it must not gate this, or one tolerated row would turn expiry off for every healthy source too.
  */
+/**
+ * Whether this run may run the cleanup/expiry phase at all.
+ *
+ * Operator-scoped runs (--source, --limit, --offset, --per-source) do not: they looked at a slice, and the expiry
+ * rules judge the whole corpus. On 13 Dec 2026 a single-source diagnostic run expired 1,000 jobs corpus-wide and
+ * purged 119 that way, because only the unseen rule was gated and the other two rules ran regardless - and because
+ * the ATS preservation guard is itself switched off by skipUnseenCheck, rows a full run would have protected were
+ * expired. A run that did not look at the corpus cannot judge the corpus.
+ *
+ * Sharded runs are NOT operator-scoped: a shard cycle covers every source, and that is the shape production uses.
+ */
+export function shouldRunCleanupPhase(input: {
+  isSkipCleanup: boolean;
+  sourceFilter: string | null;
+  maxSourcesLimit: number | null;
+  offset: number;
+  maxPerSource: number | null;
+}): boolean {
+  if (input.isSkipCleanup) return false;
+  const operatorScoped = Boolean(input.sourceFilter)
+    || input.maxSourcesLimit !== null
+    || input.offset > 0
+    || input.maxPerSource !== null;
+  return !operatorScoped;
+}
+
 export function isFullRunForExpiry(input: {
   isSeedRun: boolean;
   isShardedRun: boolean;
@@ -1496,6 +1700,8 @@ export interface IngestRunRecordOptions {
   /** What this visit to its shard covered. Recorded in coverage so the next visit can resume, and so a cut run
    *  cannot read as a complete one. */
   shardProgress?: ShardProgress | null;
+  /** The row this run wrote when it started (insertRunStart). When present the run is recorded by updating it. */
+  runId?: string | null;
 }
 
 /** Coverage of one visit to one shard, in numbers rather than in shape. */
@@ -1515,6 +1721,11 @@ export interface ShardProgress {
   jobs_written: number;
   stopped_by: 'cap' | 'deadline' | null;
   complete: boolean;
+  /** How the next visit chooses its order: the fixed config order, or never-attempted-first then longest-wait-first. */
+  order?: 'config' | 'visit_age';
+  /** Never-visited sources this visit promoted to the front, and the ones it deferred to a later rotation. */
+  unvisited_promoted?: number;
+  unvisited_deferred?: number;
 }
 
 /** The cursor a previous visit left for this shard, read back from ingest_runs. */
@@ -1547,6 +1758,62 @@ export function pickShardCursor(rows: readonly any[], shardId: number | null): S
     sliceSize: Number.isSafeInteger(size) && size > 0 ? size : null,
     from: typeof top.row?.finished_at === 'string' ? top.row.finished_at : null,
   };
+}
+
+/**
+ * The row a run writes when it STARTS.
+ *
+ * The record is written at the end, so from the table alone "no run has recorded" and "no run is happening" look
+ * identical, which is the same trap as a wired board that has never been fetched: on 13 Dec a run that was writing
+ * tens of thousands of rows was invisible in ingest_runs for its whole hour. This writes status "running" with
+ * finished_at null at the start, and the run updates that same row when it ends, so there is still one row per run.
+ *
+ * A row like this must never read as a completed run. Every reader that judges whether a run happened keys on
+ * finished_at: radarAggregate orders by finished_at with nullsFirst:false, scripts/check-source-health.ts filters
+ * finished_at >= since, and src/lib/observability/sourceHealth.ts skips status "running" outright (isInFlightRun), so
+ * an in-flight row neither completes a cycle nor fails a shard. The fire guard in .github/workflows/ingest.yml reads
+ * the GitHub Actions API for running or succeeded "Ingest Jobs" jobs, not this table, so no row here can block a fire.
+ */
+export async function insertRunStart(
+  supabase: SupabaseClient | null,
+  opts: { startedAt: string; isDryRun: boolean; isShardedRun: boolean; isScheduledRun: boolean }
+): Promise<string | null> {
+  if (!hasIngestRunsTable || !supabase || opts.isDryRun) return null;
+  try {
+    const effectiveCycleId = CYCLE_ID || (opts.isShardedRun ? `cycle-${opts.startedAt}` : `standalone-${opts.startedAt}`);
+    const coverage = {
+      ...buildRunCoverage({
+        cycleId: effectiveCycleId,
+        shardId: SHARD_INDEX,
+        totalShards: TOTAL_SHARDS,
+        isScheduledRun: opts.isScheduledRun,
+        coveredShards: COVERED_SHARDS,
+        shardStartedAt: opts.startedAt,
+      }),
+      in_flight: true,
+    };
+    const row: Record<string, any> = {
+      started_at: opts.startedAt,
+      finished_at: null,
+      status: 'running',
+      companies_processed: 0,
+      total_active: 0,
+      total_verified: 0,
+      per_source_counts: { coverage },
+    };
+    if (hasCoverageColumn) row.coverage = coverage;
+    const { data, error } = await supabase.from('ingest_runs').insert([row]).select('id');
+    if (error) {
+      console.warn(`   \u26a0\ufe0f ingest_runs start row NOT written: ${error.message}`);
+      return null;
+    }
+    const id = Array.isArray(data) && data[0] && data[0].id ? String(data[0].id) : null;
+    if (id) console.log(`[Run Record] start row ${id} written (status running): an in-flight run is visible in ingest_runs.`);
+    return id;
+  } catch (err: any) {
+    console.warn(`   \u26a0\ufe0f ingest_runs start row NOT written: ${err?.message || err}`);
+    return null;
+  }
 }
 
 /**
@@ -1614,6 +1881,17 @@ export async function recordIngestRun(
     if (hasCoverageColumn) {
       runRecord.coverage = coverageWithProgress;
     }
+    if (opts.runId) {
+      const { data: updated, error: updateError } = await supabase
+        .from('ingest_runs')
+        .update(runRecord)
+        .eq('id', opts.runId)
+        .select('id');
+      if (!updateError && Array.isArray(updated) && updated.length > 0) return true;
+      console.warn(
+        `   \u26a0\ufe0f ingest_runs start row ${opts.runId} could not be updated (${updateError?.message || 'no row matched'}); writing a new row instead.`
+      );
+    }
     const { error } = await supabase.from('ingest_runs').insert([runRecord]);
     if (error) {
       console.warn(`   \u26a0\ufe0f ingest_runs record NOT written: ${error.message}`);
@@ -1626,28 +1904,28 @@ export async function recordIngestRun(
   }
 }
 
-/** Read the last visit's cursor for this shard out of ingest_runs. Best effort: anything unreadable starts at the top. */
-async function loadShardCursor(
+/**
+ * Read recent ingest_runs rows once per shard run: the visit-order pass needs the attempt history and the cursor needs
+ * the last visit's progress, and both come from the same rows. Best effort: anything unreadable means config order.
+ */
+async function loadRunHistory(
   supabase: SupabaseClient | null,
-  shardId: number | null,
   isSharded: boolean,
   dryRun: boolean
-): Promise<ShardCursor> {
-  if (!isSharded || !supabase || dryRun || shardId === null || !hasIngestRunsTable) {
-    return { lastSourceId: null, sliceSize: null, from: null };
-  }
+): Promise<any[]> {
+  if (!isSharded || !supabase || dryRun || !hasIngestRunsTable) return [];
   try {
     const { data, error } = await supabase
       .from('ingest_runs')
-      .select('finished_at,per_source_counts')
-      .order('finished_at', { ascending: false })
-      .limit(200);
-    if (error || !data) return { lastSourceId: null, sliceSize: null, from: null };
-    return pickShardCursor(data, shardId);
+      .select('started_at,finished_at,per_source_counts')
+      .order('started_at', { ascending: false })
+      .limit(VISIT_HISTORY_RUNS);
+    if (error || !data) return [];
+    return data;
   } catch {
-    // ALLOWLISTED: an unreadable cursor means this visit starts at the top, which is the behaviour before the cursor
-    // existed. Starting over costs time; resuming from a wrong index would cost sources.
-    return { lastSourceId: null, sliceSize: null, from: null };
+    // ALLOWLISTED: unreadable history means this visit walks its slice in config order, which is the behaviour before
+    // either the cursor or the visit order existed. Starting over costs time; resuming from a wrong index costs sources.
+    return [];
   }
 }
 
@@ -1803,6 +2081,14 @@ async function main() {
     return;
   }
 
+  // Before any source is fetched: the row that says this run is happening. Fail-open, like every other record here.
+  const runRowId = await insertRunStart(supabase, {
+    startedAt: new Date(startTime).toISOString(),
+    isDryRun,
+    isShardedRun,
+    isScheduledRun,
+  });
+
   let sources = loadSourcesConfig();
   if (sourceFilter) {
     sources = sources.filter((s) => s.id === sourceFilter || s.target === sourceFilter);
@@ -1819,6 +2105,18 @@ async function main() {
     return aTier - bTier;
   });
 
+  // Source-level rotation, then a weighted interleave of the tiers (owner 10 Dec). The shard cut is a time
+  // cut, so without a rotation every run restarted at the same first source and the tail of each tier was
+  // never attempted. Rotating inside a tier alone was not enough: ATS boards sort first and the ATS tier is
+  // longer than a run gets through, so the aggregator tier at the end was never reached in any run. The
+  // interleave puts one aggregator after every four ATS boards, which keeps ATS ahead while letting the
+  // aggregators be reached; the phase comes from the run id so a cancelled run can be reasoned about.
+  sources = buildRunOrder(sources, {
+    rotation: rotationPhase(process.env),
+    shards: TOTAL_SHARDS && TOTAL_SHARDS > 0 ? TOTAL_SHARDS : 1,
+    isAts: (s) => isAtsSource(s.type),
+  });
+
   // Shard partitioning: balanced modulo partition across total shards
   if (TOTAL_SHARDS && TOTAL_SHARDS > 1 && SHARD_INDEX !== null && SHARD_INDEX >= 0 && SHARD_INDEX < TOTAL_SHARDS) {
     sources = sources.filter((_, idx) => idx % TOTAL_SHARDS === SHARD_INDEX);
@@ -1828,22 +2126,63 @@ async function main() {
     sources = sources.slice(OFFSET, MAX_SOURCES_LIMIT ? OFFSET + MAX_SOURCES_LIMIT : undefined);
   }
 
-  // Coverage accounting (12 Dec 2026). The slice order comes from a fixed config file, so a cap that cuts the work
-  // list does not cost one run's tail: it costs the tail in every future cycle. Record where this visit stopped and
-  // start the next one there. The cursor rides in ingest_runs.per_source_counts.coverage.shard_progress, the row
-  // this code already writes, so it lives in the database and survives a deploy.
+  // Coverage accounting (12 Dec 2026, visit order 13 Dec 2026). The slice comes from a fixed config file, so a cap or
+  // a deadline that cuts the work list used to cost the tail in every future cycle. Two mechanisms answer that, and
+  // only one of them runs: with the visit order on, the slice is re-ordered never-attempted first then longest wait,
+  // and a cut run's leftovers are the next run's head by construction; with it off, the cursor in
+  // ingest_runs.per_source_counts.coverage.shard_progress records where this visit stopped. Both live in rows this
+  // code already writes, so they survive a deploy and need no migration.
   const sliceIds = sources.map((s) => s.id);
-  const shardCursor = await loadShardCursor(supabase, SHARD_INDEX, isShardedRun, isDryRun);
-  const resumeAt = resumeIndexFromCursor(sliceIds, shardCursor.lastSourceId);
-  if (resumeAt > 0) {
-    if (shardCursor.sliceSize !== null && shardCursor.sliceSize !== sliceIds.length) {
-      console.log(`[Shard Cursor] the visit at ${shardCursor.from} saw ${shardCursor.sliceSize} sources in shard ${SHARD_INDEX} and this one has ${sliceIds.length}; resuming after the last source it attempted, which is at ${resumeAt} today.`);
-    } else {
-      console.log(`[Shard Cursor] shard ${SHARD_INDEX} resumes at source ${resumeAt} of ${sliceIds.length}, where the visit at ${shardCursor.from} stopped.`);
+  const runHistory = await loadRunHistory(supabase, isShardedRun, isDryRun);
+  const VISIT_ORDER_ON = visitOrderEnabled(process.env[INGEST_VISIT_ORDER_FLAG]);
+  let orderedByVisitAge = false;
+  let unvisitedPromoted = 0;
+  let unvisitedDeferred = 0;
+  let resumeAt = 0;
+  if (VISIT_ORDER_ON && runHistory.length > 0) {
+    // Never attempted first, then longest wait. The cursor is not used here: it resumes at a position in an order that
+    // no longer exists, and the ordering itself is what carries a cut run's leftovers into the next visit.
+    const lastVisited = buildVisitIndex(runHistory);
+    const promotion = promoteNeverVisited(sources, lastVisited);
+    const visited = sources.filter((s) => lastVisited.has(s.id));
+    sources = [...promotion.promoted, ...orderSliceByVisitAge(visited, lastVisited), ...promotion.deferred];
+    orderedByVisitAge = true;
+    unvisitedPromoted = promotion.promoted.length;
+    unvisitedDeferred = promotion.deferred.length;
+    const oldest =
+      visited.length > 0
+        ? visited.map((s) => lastVisited.get(s.id) as string).reduce((a, b) => (a < b ? a : b))
+        : null;
+    const neverAttempted = promotion.promoted.length + promotion.deferred.length;
+    console.log(
+      `[Visit Order] ON: ${neverAttempted} of ${sliceIds.length} sources in shard ${SHARD_INDEX} have not been attempted in the last ${runHistory.length} runs. ${promotion.promoted.length} go first for an estimated ${promotion.seconds} s of detail and list work (${NEVER_VISITED_BUDGET_SECONDS} s budget), ${promotion.deferred.length} defer to a later rotation; then the rest longest-wait-first (oldest attempt in this slice: ${oldest ?? 'none'}).`
+    );
+    if (promotion.deferred.length > 0) {
+      const rotations = Math.ceil(neverAttempted / Math.max(1, promotion.promoted.length));
+      console.log(
+        `[Visit Order] ${promotion.deferred.length} never-visited sources deferred: at this budget the unvisited queue clears over about ${rotations} visits to this shard.`
+      );
     }
-    sources = sources.slice(resumeAt);
-  } else if (shardCursor.lastSourceId) {
-    console.warn(`[Shard Cursor] shard ${SHARD_INDEX} stopped last time at ${shardCursor.lastSourceId}, which is not in today's slice; starting at the top rather than resuming at a shifted index.`);
+  } else {
+    if (visitOrderFallback(VISIT_ORDER_ON, runHistory.length)) {
+      // Asked for and not applied: without this line the log cannot tell "ordered" from "order requested, no history".
+      console.warn(
+        `[Visit Order] ON but not applied: no readable ingest_runs history for shard ${SHARD_INDEX}, so this visit walks its slice in config order and resumes from the cursor.`
+      );
+    }
+    const shardCursor = pickShardCursor(runHistory, SHARD_INDEX);
+    resumeAt = resumeIndexFromCursor(sliceIds, shardCursor.lastSourceId);
+    if (resumeAt > 0) {
+      if (shardCursor.sliceSize !== null && shardCursor.sliceSize !== sliceIds.length) {
+        console.log(`[Shard Cursor] the visit at ${shardCursor.from} saw ${shardCursor.sliceSize} sources in shard ${SHARD_INDEX} and this one has ${sliceIds.length}; resuming after the last source it attempted, which is at ${resumeAt} today.`);
+      } else {
+        console.log(`[Shard Cursor] shard ${SHARD_INDEX} resumes at source ${resumeAt} of ${sliceIds.length}, where the visit at ${shardCursor.from} stopped.`);
+      }
+      sources = sources.slice(resumeAt);
+    } else if (shardCursor.lastSourceId) {
+      console.warn(`[Shard Cursor] shard ${SHARD_INDEX} stopped last time at ${shardCursor.lastSourceId}, which is not in today's slice; starting at the top rather than resuming at a shifted index.`);
+    }
+    if (!VISIT_ORDER_ON) console.log(`[Visit Order] OFF (${INGEST_VISIT_ORDER_FLAG}): this visit walks its slice in config order.`);
   }
   // The work this run has to do, measured before paused sources are dropped: that is the list the cap must cover.
   const sliceWorkSize = sources.length;
@@ -1983,6 +2322,7 @@ async function main() {
       boardRecordsOut,
       selfHealOn: SELF_HEAL_ON,
       forcedStatus: 'failed',
+      runId: runRowId,
     });
   };
 
@@ -2208,7 +2548,7 @@ async function main() {
                 // Inverted source ranges are swapped here so the min <= max CHECK (04b) never rejects a write.
                 salary_min: orderSalaryRange({ min: j.salary_min, max: j.salary_max }).min,
                 salary_max: orderSalaryRange({ min: j.salary_min, max: j.salary_max }).max,
-                currency: j.currency || 'USD',
+                currency: resolveCurrency(j),
                 category: titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title),
                 posted_at: normalizeDate(j.posted_at),
                 // Skills at write time: the adapter's own list, else a deterministic match of this row's
@@ -2583,7 +2923,20 @@ async function main() {
   await maybeFlushBookkeeping(true);
 
   // Cleanup & expiration phase
-  if (!isSkipCleanup && supabase) {
+  //
+  // An operator-scoped run (--source, --limit, --offset, --per-source) does not run cleanup at all. It was gated on
+  // the unseen rule only, and the other two rules - max posted age and expires_at - then ran corpus-wide from a run
+  // that had looked at one source: on 13 Dec a single-source run expired 1,000 jobs and purged 119 that way. A run
+  // that did not look at the corpus cannot judge the corpus. Sharded runs keep the behaviour they had, because a
+  // shard cycle does cover every source.
+  const runCleanupPhase = shouldRunCleanupPhase({
+    isSkipCleanup,
+    sourceFilter,
+    maxSourcesLimit: MAX_SOURCES_LIMIT,
+    offset: OFFSET,
+    maxPerSource: MAX_PER_SOURCE,
+  });
+  if (runCleanupPhase && supabase) {
     // Destructive safety: unseen-based expiration needs a complete, full-corpus run whose sources did not
     // cross their write-error budgets. A tolerated failed row does not cost the run its expiry.
     const isFullRun = isFullRunForExpiry({
@@ -2609,11 +2962,16 @@ async function main() {
   // Coverage in numbers. A run that did not reach the end of its slice says so here, and the next visit to this shard
   // starts where this one stopped instead of at the top.
   const sourcesLeft = Math.max(0, sliceWorkSize - sourcesAttempted);
-  const nextIndex = sourcesLeft > 0 ? resumeAt + resumeIndexForSlice(workIds, attemptedIds) : 0;
+  // With the visit order on, the next visit does not resume at an index: it takes the never-attempted sources first and
+  // then the longest wait, so recording a position here would describe a resume that will not happen.
+  const nextIndex = orderedByVisitAge ? 0 : sourcesLeft > 0 ? resumeAt + resumeIndexForSlice(workIds, attemptedIds) : 0;
   const shardProgress: ShardProgress = {
     shard_id: SHARD_INDEX,
     slice_size: sliceIds.length,
     next_index: nextIndex,
+    order: orderedByVisitAge ? 'visit_age' : 'config',
+    unvisited_promoted: unvisitedPromoted,
+    unvisited_deferred: unvisitedDeferred,
     last_source_id: nextIndex > 0 ? (sliceIds[nextIndex - 1] ?? null) : null,
     sources_attempted: sourcesAttempted,
     sources_with_rows: summary.sources.filter((row) => (row.fetched || 0) > 0).length,
@@ -2631,6 +2989,7 @@ async function main() {
     boardRecordsOut,
     selfHealOn: SELF_HEAL_ON,
     shardProgress,
+    runId: runRowId,
   });
 
   // Hand new / ineligible-logo companies to the shared logo repair loop (fail-open until the
@@ -2651,25 +3010,29 @@ async function main() {
   // migration 20261106q). Fail-open: until the migration is applied the
   // function is missing - warn and skip without failing the run.
   // Full ANALYZE of jobs costs ~6s per call and runs once per shard (700 calls observed). Autovacuum
-  // already covers small loads, so only refresh stats when this run inserted a meaningful batch.
+  // already covers small loads, so only refresh stats when this run wrote a meaningful batch of rows.
+  // Updates count: they move n_mod_since_analyze exactly as inserts do, and gating on inserts alone
+  // skipped the refresh for a shard that wrote 100 inserts and 4,446 updates (run 48637859403).
+  // The variable keeps its old name so an existing workflow env keeps working; the value is rows.
   // INGEST_ANALYZE_MIN_INSERTS=0 restores the old always-analyze behavior.
-  const analyzeMinInserts = Number.parseInt(process.env.INGEST_ANALYZE_MIN_INSERTS ?? '', 10);
-  const analyzeThreshold = Number.isFinite(analyzeMinInserts) && analyzeMinInserts >= 0 ? analyzeMinInserts : 1000;
-  const shouldAnalyze = summary.totalInserted >= analyzeThreshold;
+  const analyzeMinRows = Number.parseInt(process.env.INGEST_ANALYZE_MIN_INSERTS ?? '', 10);
+  const analyzeThreshold = Number.isFinite(analyzeMinRows) && analyzeMinRows >= 0 ? analyzeMinRows : 1000;
+  const analyzeRows = analyzeWork(summary.totalInserted, summary.totalUpdated);
+  const shouldAnalyze = shouldAnalyzeAfterIngest(summary.totalInserted, summary.totalUpdated, analyzeThreshold);
   if (supabase && !isDryRun && !shouldAnalyze) {
-    console.log(`- Skipping post-ingest ANALYZE: ${summary.totalInserted} inserts < ${analyzeThreshold} (autovacuum covers it).`);
+    console.log(`- Skipping post-ingest ANALYZE: ${analyzeRows} rows written < ${analyzeThreshold} (autovacuum covers it).`);
   }
   if (supabase && !isDryRun && shouldAnalyze) {
     try {
-      const { error: analyzeError } = await supabase.rpc('analyze_after_ingest');
-      if (analyzeError) {
-        if (/could not find|does not exist|function|PGRST202/i.test(analyzeError.message)) {
-          console.log('- Skipping post-ingest ANALYZE: analyze_after_ingest is not applied yet (migration 20261106q_analyze_after_ingest.sql).');
-        } else {
-          console.warn(`- Post-ingest ANALYZE RPC error (non-fatal): ${analyzeError.message}`);
-        }
-      } else {
-        console.log('Post-ingest ANALYZE: jobs, job_descriptions, companies refreshed.');
+      const analyzeOutcome = await refreshPlannerStats(
+        (fn) => supabase.rpc(fn),
+        (line) => console.log(line),
+        (line) => console.warn(line),
+      );
+      if (analyzeOutcome.path === 'split') {
+        console.log(`Post-ingest ANALYZE: ${analyzeOutcome.refreshed.join(', ')} refreshed.`);
+      } else if (analyzeOutcome.path === 'mixed' || analyzeOutcome.path === 'legacy') {
+        console.log(`Post-ingest ANALYZE: ${analyzeOutcome.refreshed.join(', ')} refreshed through analyze_after_ingest (the split is not applied here yet).`);
       }
     } catch (analyzeEx) {
       // ALLOWLISTED: ANALYZE only refreshes planner statistics after the writes are done. Its failure
