@@ -84,7 +84,7 @@ describe("a degraded feed answer that carries rows", () => {
   // The one numberless wider set left is the emergency deadline read: it answers without the reader's answers, so
   // nothing was scored. That row shows the explicit unavailable state, never the add-a-resume prompt, because a resume
   // cannot change a list that was never ranked against the reader.
-  it("shows the unavailable state, not the resume prompt, when a wider set carries no number", async () => {
+  it("shows no score panel at all, and no resume prompt, when a wider set carries no number", async () => {
     h.transport = async () => ({
       ...page([fixtureJob(1, { matchScore: null } as never)], false, 1),
       widerSet: true,
@@ -93,7 +93,8 @@ describe("a degraded feed answer that carries rows", () => {
     await flush();
 
     await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
-    expect(screen.queryAllByTestId("card-score-unavailable").length).toBeGreaterThan(0);
+    expect(screen.queryAllByTestId("card-score-unavailable")).toHaveLength(0);
+    expect(document.body.textContent).not.toContain("+Score");
     expect(document.body.textContent).not.toContain("Scored on your preferences");
   });
 

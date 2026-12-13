@@ -13,11 +13,13 @@ const page = fs.readFileSync(path.join(__dirname, "..", "..", "..", "app", "jobs
 afterEach(() => { cleanup(); });
 
 describe("an unknown entitlement says so instead of offering to earn a score (owner, 12 Dec)", () => {
-  it("the card has an explicit unavailable state on both surfaces", () => {
-    expect(card).toContain('data-testid="card-score-unavailable"');
-    expect(card).toContain('data-testid="mobile-card-score-unavailable"');
-    expect(card).toContain("Score unavailable");
-    expect(card).toContain("No score");
+  it("the card has no score panel at all when it has no number", () => {
+    // Owner, 13 Dec, supersedes the 12 Dec "explicit unavailable tile": a card never shows a score panel with no number
+    // in it, so there is no tile, no empty ring and no prompt wearing the score slot's clothes.
+    expect(card).not.toContain('data-testid="card-score-unavailable"');
+    expect(card).not.toContain('data-testid="mobile-card-score-unavailable"');
+    expect(card).not.toContain("Score unavailable");
+    expect(card).not.toContain("+Score");
   });
 
   // Behaviour, not source text: this used to grep for the literal branch string, so any edit to the ternary failed it
@@ -47,7 +49,7 @@ describe("an unknown entitlement says so instead of offering to earn a score (ow
 
   it("an unknown entitlement shows the unavailable state, never the add-a-resume CTA", () => {
     const { unmount } = renderCard({ scoreUnavailable: true });
-    expect(screen.getByTestId("card-score-unavailable")).toBeTruthy();
+    expect(screen.queryByTestId("card-score-unavailable")).toBeNull();
     expect(document.body.textContent).not.toContain("Scored on your preferences");
     expect(document.body.textContent).not.toContain("+Score");
     unmount();
@@ -69,6 +71,7 @@ describe("an unknown entitlement says so instead of offering to earn a score (ow
 
   it("the page turns the server's unknown flag into that state, and only that flag", () => {
     expect(page).toContain("setEntitlementUnknown(Boolean((res as { entitlementUnknown?: boolean }).entitlementUnknown))");
-    expect(page).toContain("scoreUnavailable={entitlementUnknown}");
+    // The page still tracks the flag (it drives the detail panel); the card no longer renders a slot for it.
+    expect(page).not.toContain("scoreUnavailable={entitlementUnknown}");
   });
 });

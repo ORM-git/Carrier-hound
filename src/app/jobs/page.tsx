@@ -3252,11 +3252,9 @@ function JobsPageInner() {
                         // was scored): that one shows the explicit unavailable tile, never the resume prompt, because
                         // a resume cannot change a list that was never ranked against the reader.
                         const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
-                        const scoreMissingOnWiderSet = feedWiderSet && matchScore === null;
-                        // Owner, 13 Dec: every served row shows its score. A broader-match row that somehow carries no
-                        // number must never fall through to the add-a-resume prompt - the reader's resume is not what
-                        // is missing. Only a row with no score and no resume on file keeps that prompt.
-                        const scoreSuppressed = matchScore === null && (job.tierProvenance?.tier ?? 0) > 0;
+                        // Owner, 13 Dec: a card never shows a score panel with no number in it. The card renders the ring
+                        // only when there is a number, and nothing at all otherwise - no placeholder, no empty ring, no
+                        // add-a-resume prompt dressed as a score. A row that scores zero prints 0.
                         const cardZeroSkills = Boolean(diagnostics && diagnostics.matchedSkills && diagnostics.matchedSkills.length === 0);
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
@@ -3295,8 +3293,6 @@ function JobsPageInner() {
                               salaryVisible={proFieldsVisible}
                               isSaved={isSaved}
                               matchScore={matchScore}
-                              scoreUnavailable={entitlementUnknown || scoreMissingOnWiderSet}
-                              scoreSuppressed={scoreSuppressed}
                               cardZeroSkills={cardZeroSkills}
                               isRecent={isRecent}
                               postedRelative={postedRelative}
