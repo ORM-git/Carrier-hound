@@ -2770,3 +2770,61 @@ describe("category chips with their own branch: the predicate matches the catego
     expect(body.jobs.map((j: any) => j.id)).toEqual(["pr-1"]);
   });
 });
+
+// Owner bar 13 Dec: "filter ... ek dam sahi sahi chalne chyiye". A mutation batch showed the date window had no
+// test that could fail: datePostedCutoff() could return null and all 169 tests in this directory stayed green.
+// This is that missing test. Mutation-verified by making datePostedCutoff return null.
+describe("date posted window is a hard filter the response must honour", () => {
+  const row = (over: Record<string, unknown>) => ({
+    id: "date-1",
+    title: "Frontend Engineer",
+    company: "Fixture Co",
+    location: "Remote",
+    remote: true,
+    remote_scope: "worldwide",
+    category: "engineering",
+    job_type: "full-time",
+    verified: true,
+    status: "active",
+    is_active: true,
+    salary_min: 120000,
+    salary_max: 150000,
+    currency: "USD",
+    salary_period: "year",
+    apply_url: "https://example.com/apply",
+    description: "Frontend developer role",
+    skills: ["React"],
+    created_at: new Date().toISOString(),
+    first_seen_at: new Date().toISOString(),
+    ...over,
+  });
+
+  it("keeps a row inside the window and drops one outside it", async () => {
+    const fresh = row({ id: "date-fresh", posted_at: new Date(Date.now() - 3600e3).toISOString() });
+    const stale = row({ id: "date-stale", posted_at: new Date(Date.now() - 10 * 864e5).toISOString() });
+    state.tables.jobs = [fresh, stale];
+    state.tables.jobs_public = [fresh, stale];
+
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?pageSize=50&datePosted=24h", "tok-user-no-answers")
+    );
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    const ids = json.jobs.map((j: any) => j.id);
+    expect(ids).toContain("date-fresh");
+    expect(ids).not.toContain("date-stale");
+  });
+
+  it("without a window both rows are eligible, so the test above is about the filter and not about the fixture", async () => {
+    const fresh = row({ id: "date-fresh", posted_at: new Date(Date.now() - 3600e3).toISOString() });
+    const stale = row({ id: "date-stale", posted_at: new Date(Date.now() - 10 * 864e5).toISOString() });
+    state.tables.jobs = [fresh, stale];
+    state.tables.jobs_public = [fresh, stale];
+
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=50", "tok-user-no-answers"));
+    expect(res.status).toBe(200);
+    const ids = (await res.json()).jobs.map((j: any) => j.id);
+    expect(ids).toContain("date-fresh");
+    expect(ids).toContain("date-stale");
+  });
+});
