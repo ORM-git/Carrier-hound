@@ -190,6 +190,14 @@ describe("source visibility under real PostgREST semantics", () => {
     }
     // The foreign rows the pool used to serve, named so a widening predicate shows up as a row rather than a count.
     for (const id of [103, 105, 107, 108, 301, 302]) expect(idsOf(body)).not.toContain(ID(id));
+    // And the evidence has to carry the clause itself, not just a right-looking answer: a re-record that lost this
+    // scenario would leave the assertions above passing on rows the server chose for some other reason. The clause
+    // lives inside the eligibility `or=` param, so a grep for `country_code=eq.` will not find it.
+    if (!RECORD) {
+      const carrying = Object.keys(recorded).filter((k) => k.includes("/jobs?") && k.includes("country_code.eq.IN"));
+      expect(carrying.length, "no recorded exchange carries the reader-country eligibility predicate").toBeGreaterThan(0);
+      expect(carrying.some((k) => k.includes("remote_eligibility.is.null") && k.includes("remote_eligibility.neq.country_restricted"))).toBe(true);
+    }
   });
 
   it("every recorded exchange is still exercised (no stale evidence)", () => {
