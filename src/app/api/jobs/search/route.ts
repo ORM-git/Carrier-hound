@@ -1383,6 +1383,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           );
 
       if (isPro && hasServiceKey) {
+        // One stamp per row: stampRow computes all three outputs, so calling it once per field scored the same row
+        // twice on the hottest path in the product. Both fields here use paid inputs - this branch only runs for a
+        // Pro reader with the service key.
+        const stamp = stampRow(row, displayAnswers, true, scoredAt);
         const resolvedCompanyCategory =
           row.companies?.category ||
           detectCompanyCategory(
@@ -1425,8 +1429,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           applyDestination: classifyApplyDestination(row.apply_url || ""),
           // Lean list row: description stays server-side; the single-job branch above stays complete.
           ...leanProListFields(row),
-          scoreRevision: stampRow(row, displayAnswers, true, scoredAt).scoreRevision,
-          matchScore: stampRow(row, displayAnswers, isPro, scoredAt).matchScore,
+          scoreRevision: stamp.scoreRevision,
+          matchScore: stamp.matchScore,
           postedAt: row.posted_at || row.created_at,
           firstSeenAt: row.first_seen_at ?? null,
           companyDomain: row.companies?.domain || null,
@@ -1437,6 +1441,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       }
 
       // Guest / Free preview format — ZERO paid data leakage
+      // One stamp per row, as in the Pro branch: this branch reads non-paid inputs only, so one call serves both.
+      const stamp = stampRow(row, displayAnswers, false, scoredAt);
       return withLockedFields({
         id: row.id,
         title: row.title || "Untitled Position",
@@ -1465,9 +1471,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // server-side. The card renders it; the description itself still never leaves the server.
         experience: experienceFact(row),
         skills: [],
-        scoreRevision: stampRow(row, displayAnswers, false, scoredAt).scoreRevision,
+        scoreRevision: stamp.scoreRevision,
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
-        matchScore: (isPro || userId) ? stampRow(row, displayAnswers, isPro, scoredAt).matchScore : null,
+        matchScore: (isPro || userId) ? stamp.matchScore : null,
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
