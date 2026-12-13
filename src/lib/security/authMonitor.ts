@@ -60,6 +60,12 @@ async function hash16(input: string): Promise<string> {
 
 export function getRequestIp(req?: Request): string {
   if (!req) return "unknown";
+  // cf-connecting-ip is written by Cloudflare at the edge and a client cannot set it; X-Forwarded-For's
+  // leftmost entry is whatever the caller sent, so trusting it let a caller choose the key its failures
+  // are counted against - rotate it to dodge the admin lockout, or send a known admin's address to trip
+  // the lock against them. Cloudflare's header wins when present; the others stay as fallbacks.
+  const cf = req.headers.get("cf-connecting-ip")?.trim();
+  if (cf) return cf;
   const fwd = req.headers.get("x-forwarded-for");
   if (fwd) return fwd.split(",")[0].trim() || "unknown";
   return req.headers.get("x-real-ip")?.trim() || "unknown";
