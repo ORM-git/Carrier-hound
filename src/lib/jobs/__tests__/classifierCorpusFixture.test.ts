@@ -168,7 +168,6 @@ describe("chip term map", () => {
   ['logistics', 'fleet', 'Mobile Fleet Mechanic'],
   ['logistics', 'dispatch', 'Crisis Dispatch Representative'],
   ['logistics', 'driver', 'Valet Driver'],
-  ['logistics', 'driving', 'Senior Engineer, Motion Planning and Controls, Autonomous Driving'],
   ['logistics', 'cdl', 'Regional CDL A Run--Typically Home Daily'],
   ['construction-trades', 'construction', 'Construction Project Safety Advisor - Data Center'],
   ['construction-trades', 'electrician', 'Electrician'],
@@ -750,7 +749,6 @@ describe("chip term map", () => {
   ['supply-chain', 'fleet', 'Mobile Fleet Mechanic'],
   ['supply-chain', 'dispatch', 'Crisis Dispatch Representative'],
   ['supply-chain', 'driver', 'Valet Driver'],
-  ['supply-chain', 'driving', 'Senior Engineer, Motion Planning and Controls, Autonomous Driving'],
   ['supply-chain', 'cdl', 'Regional CDL A Run--Typically Home Daily'],
   ['warehouse', 'warehouse', 'Warehouse Coordinator'],
   ['warehouse', 'fulfilment', 'Manager-  Fulfilment & Experience'],
@@ -766,7 +764,6 @@ describe("chip term map", () => {
   ['warehouse', 'fleet', 'Mobile Fleet Mechanic'],
   ['warehouse', 'dispatch', 'Crisis Dispatch Representative'],
   ['warehouse', 'driver', 'Valet Driver'],
-  ['warehouse', 'driving', 'Senior Engineer, Motion Planning and Controls, Autonomous Driving'],
   ['warehouse', 'cdl', 'Regional CDL A Run--Typically Home Daily'],
   ['transportation', 'transportation', 'Registered Nurse (RN) - Ground Transportation - Night'],
   ['transportation', 'freight', 'Freight Dispatchers Wanted (Experienced & Entry-Level) – Work From Home & Earn $8,000 to $15,000+ Per Month'],
@@ -782,10 +779,8 @@ describe("chip term map", () => {
   ['transportation', 'fulfillment', 'Fulfillment Buyer (Datacenter)'],
   ['transportation', 'distribution center', 'Distribution Center Associate'],
   ['transportation', 'driver', 'Valet Driver'],
-  ['transportation', 'driving', 'Senior Engineer, Motion Planning and Controls, Autonomous Driving'],
   ['transportation', 'cdl', 'Regional CDL A Run--Typically Home Daily'],
   ['driving', 'driver', 'Valet Driver'],
-  ['driving', 'driving', 'Senior Engineer, Motion Planning and Controls, Autonomous Driving'],
   ['driving', 'cdl', 'Regional CDL A Run--Typically Home Daily'],
   ['driving', 'logistics', 'Logistics Support'],
   ['driving', 'warehouse', 'Warehouse Coordinator'],
@@ -937,5 +932,82 @@ describe("chip term map", () => {
     const spec = categoryFilterSpec(slug, true);
     expect(spec).not.toBeNull();
     expect(matchesCategorySpec({ category: "__no_stored_row_has_this__", title }, spec!)).toBe(false);
+  });
+
+  /**
+   * 14 Dec, owner: the refusal list is right and this title was the fixture's mistake. "Senior Engineer, Motion
+   * Planning and Controls, Autonomous Driving" is an engineering role - an autonomous-driving engineer builds the
+   * vehicle's software and does not drive, route or move freight. The chip latched onto the word "driving", which is
+   * the same substring match that put non-devops jobs under devops. So the title belongs to no logistics chip, and the
+   * fixture says so instead of asserting the match.
+   */
+  const REFUSED_BY_EXCLUSION: Array<[string, string]> = [
+    ["logistics", "Senior Engineer, Motion Planning and Controls, Autonomous Driving"],
+    ["supply-chain", "Senior Engineer, Motion Planning and Controls, Autonomous Driving"],
+    ["warehouse", "Senior Engineer, Motion Planning and Controls, Autonomous Driving"],
+    ["transportation", "Senior Engineer, Motion Planning and Controls, Autonomous Driving"],
+    ["driving", "Senior Engineer, Motion Planning and Controls, Autonomous Driving"],
+  ];
+
+  it.each(REFUSED_BY_EXCLUSION)("refusal: chip %s does not claim %s", (slug, title) => {
+    const spec = categoryFilterSpec(slug, true);
+    expect(spec).not.toBeNull();
+    expect(matchesCategorySpec({ category: "__no_stored_row_has_this__", title }, spec!)).toBe(false);
+  });
+
+  /**
+   * The other direction: the exclusion must not eat a real logistics role that happens to carry "engineer". If one of
+   * these fails, the exclusion has to be narrowed to the title's head noun, not dropped.
+   */
+  const REAL_ROLES_WITH_ENGINEER: Array<[string, string, string]> = [
+    ["logistics", "logistics", "Logistics Engineer"],
+    ["logistics", "warehouse", "Warehouse Engineer"],
+    ["warehouse", "warehouse", "Warehouse Automation Engineer"],
+    ["logistics", "supply chain", "Supply Chain Engineer"],
+    ["logistics", "transportation", "Transportation Engineer"],
+    ["logistics", "fleet", "Fleet Engineer"],
+  ];
+
+  /**
+   * Roles that carry no refusal word at all, so they match on their term alone. They are here because the allowlist
+   * must not be the only reason a real role survives: if one of these starts failing, the term list moved, not the
+   * refusal rule.
+   */
+  const REAL_ROLES_PLAIN: Array<[string, string, string]> = [
+    ["supply-chain", "supply chain", "Supply Chain Analyst"],
+    ["transportation", "fleet", "Fleet Operations Manager"],
+    ["driving", "driver", "Driver Recruiter"],
+  ];
+
+  it.each(REAL_ROLES_PLAIN)("chip %s keeps a plain role: term %s matches %s", (slug, term, title) => {
+    const spec = categoryFilterSpec(slug, true);
+    expect(spec).not.toBeNull();
+    expect(spec!.terms).toContain(term);
+    expect(matchesCategorySpec({ category: "__no_stored_row_has_this__", title }, spec!)).toBe(true);
+  });
+
+  /**
+   * The other direction of the same rule, on the chip that has the refusal list: an engineering role that names a
+   * supply-chain word is refused. "Engineer II, Transportation" never reaches the refusal at all - no logistics term
+   * matches it - which is the point of testing it here: a title can be out for two different reasons and both should
+   * hold.
+   */
+  const REFUSED_ENGINEER_ROLES: Array<[string, string]> = [
+    ["logistics", "Senior Software Engineer, Logistics Platform"],
+    ["logistics", "Software Engineer, Warehouse Systems"],
+    ["logistics", "Engineer II, Transportation"],
+  ];
+
+  it.each(REFUSED_ENGINEER_ROLES)("chip %s refuses the engineering role %s", (slug, title) => {
+    const spec = categoryFilterSpec(slug, true);
+    expect(spec).not.toBeNull();
+    expect(matchesCategorySpec({ category: "__no_stored_row_has_this__", title }, spec!)).toBe(false);
+  });
+
+  it.each(REAL_ROLES_WITH_ENGINEER)("chip %s keeps a real role: term %s matches %s", (slug, term, title) => {
+    const spec = categoryFilterSpec(slug, true);
+    expect(spec).not.toBeNull();
+    expect(spec!.terms).toContain(term);
+    expect(matchesCategorySpec({ category: "__no_stored_row_has_this__", title }, spec!)).toBe(true);
   });
 });
