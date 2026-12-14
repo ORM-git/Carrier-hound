@@ -12,13 +12,16 @@
  * rung list from `planRungs` today; /api/jobs/search is the next change and will import the same function, so the two
  * routes cannot drift once both are wired:
  *
- *   date posted, job type, level, location, country
+ *   date posted, job type, level, location, category, country
  *
- * Two filters were removed from the ladder outright (owner, 13 Dec, second report on the same screenshot): the
- * CATEGORY the reader picked and the WORK MODEL they ticked. A relaxed category answered a Design search with
- * engineering jobs wearing a "Broader match" tag and a match score, and a relaxed work model answers a "Remote" chip
- * with on-site rows. Both are statements the reader made on the screen in front of them, and widening past either is
- * answering a question they did not ask. Fewer honest rows beats more rows that are not what was asked for.
+ * The WORK MODEL stays off the ladder (owner, 13 Dec, second report on the same screenshot): a relaxed work model
+ * answers a "Remote" chip with on-site rows, which is answering a question the reader did not ask. Only the terminal
+ * tail clears it, and the tail names it.
+ *
+ * The CATEGORY is the second-to-last rung, not the first (owner, 13 Dec: it may be loosened as the last rung; settled
+ * 14 Dec). A Design search answered with engineering rows from row seven, with nothing saying why, is what the 11 Dec
+ * order did wrong; the fix is to move the rung to the end rather than remove it. So the reader's own category gives
+ * way only after every softer filter has, and the feed only leaves the country after the category itself has.
  *
  * Salary is NOT on the ladder (owner, 13 Dec). It was the first rung, and relaxing it served jobs under a floor the
  * reader had set: a stated salary below the floor came back as if it were a match, which reads as a broken product and
@@ -49,6 +52,7 @@ export const LADDER_RUNGS = [
   "job_type",
   "seniority",
   "place",
+  "category",
   "other_countries",
 ] as const;
 
@@ -60,18 +64,19 @@ export const RUNG_RELAXATION: Record<LadderRung, Relaxation> = {
   job_type: "job_type",
   seniority: "seniority",
   place: "place",
+  // The tier contract calls a category relaxation `role`; the rung is the filter the reader picked.
+  category: "role",
   other_countries: "other_countries",
 };
 
 /**
- * Vocabulary for relaxations that are NOT rungs any more (owner, 13 Dec: the category and the work model stopped
- * being rungs). Kept as their own map rather than inside the rung maps, because a rung map keyed by LadderRung must
- * contain exactly the rungs - adding a key back to it is a compile error, which is the guard. A row can still carry
- * `role` (the tail's own reason, or a page cached before the change), and the card must still say what it means.
+ * Vocabulary for relaxations that are NOT rungs (owner, 13 Dec: the work model stopped being one). Kept as its own map
+ * rather than inside the rung maps, because a rung map keyed by LadderRung must contain exactly the rungs - adding a
+ * key back to it is a compile error, which is the guard. A row can still carry `work_model` (the tail's own reason, or
+ * a page cached before the change), and the card must still say what it means.
  */
 export const NON_RUNG_RELAXATION: Record<string, Relaxation> = {
   work_model: "work_model",
-  category: "role",
 };
 
 /** What the reader is told gave way. Plain nouns, because they sit on a card next to the category pill. */
@@ -80,13 +85,13 @@ export const RUNG_LABEL: Record<LadderRung, string> = {
   job_type: "Job type",
   seniority: "Level",
   place: "Location",
+  category: "Category",
   other_countries: "Country",
 };
 
 /** The label for a relaxation that is not a rung any more. Same rule as NON_RUNG_RELAXATION above. */
 export const NON_RUNG_LABEL: Record<string, string> = {
   work_model: "Work model",
-  category: "Category",
 };
 
 /** The filter that never relaxes on its own, and the word used when the reader lifts it themselves. */
@@ -114,6 +119,29 @@ export const RELAXED_PILL = "Broader match";
 export const DEGRADED_RELAXATION = "slow_search";
 
 /**
+ * Relaxation names put back into the ladder's own order, whatever order they arrive in.
+ *
+ * A page is served in score order (owner, 13 Dec: every row shows its number and the page is ordered by it), so the
+ * order the rows happen to arrive in says nothing about which filter gave way first. A summary built from the rows -
+ * the `relaxed` block, the x-cm-relaxed header - must therefore be sorted by the ladder before it is shown, or it can
+ * claim the country opened before the category did. Reasons that are not rungs keep a fixed place after them.
+ */
+const RELAXATION_ORDER: readonly string[] = [
+  ...LADDER_RUNGS.map((rung) => RUNG_RELAXATION[rung] as string),
+  SALARY_FLOOR_RELAXATION,
+  "work_model",
+  DEGRADED_RELAXATION,
+];
+
+export function orderRelaxations<T extends string>(relaxations: readonly T[]): T[] {
+  const rank = (r: string) => {
+    const i = RELAXATION_ORDER.indexOf(r);
+    return i === -1 ? RELAXATION_ORDER.length : i;
+  };
+  return [...relaxations].sort((a, b) => rank(a) - rank(b));
+}
+
+/**
  * The rungs in ladder order, restricted to the filters this request actually set. A rung is never listed for a
  * filter the reader did not apply, so the order is a subset of LADDER_RUNGS and can never relax something absent.
  */
@@ -130,11 +158,9 @@ export function rungLabels(relaxations: readonly string[] | null | undefined): s
   // Not a rung, but it is a reason a row can carry: the reader asked to see below their salary floor. The label is
   // the same word the ladder would have used, so the card reads the same either way.
   byRelaxation.set("salary", SALARY_FLOOR_LABEL);
-  // Also not rungs any more: the category and the work model stopped being rungs on 13 Dec, but a row can still
-  // carry `role` (the tail's own reason, a page cached before the change) or `work_model` (a stale page). The
-  // reader should read "Category", not the contract's internal key. These labels live in NON_RUNG_LABEL so the rung
-  // maps stay exactly the rungs.
-  byRelaxation.set("role", NON_RUNG_LABEL.category);
+  // Also not a rung: the work model stopped being one on 13 Dec, but a row can still carry `work_model` (the tail's
+  // own reason, a page cached before the change). The reader should read "Work model", not the contract's internal
+  // key. That label lives in NON_RUNG_LABEL so the rung maps stay exactly the rungs.
   byRelaxation.set("work_model", NON_RUNG_LABEL.work_model);
   return relaxations.map((r) => byRelaxation.get(r) ?? r);
 }

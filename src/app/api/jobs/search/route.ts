@@ -1394,11 +1394,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         tierProvenance = baseProvenance;
         // The tail's own accounting: what this page already served, not what the strict scan returned.
         const have = servedIds;
-        // One entry per rung, and no entry for a filter that is not one: keying this map by LadderRung is what
-        // makes "a rung that clears the category" impossible to write by accident.
+        // One entry per rung, and no entry for a filter that is not one: keying this map by LadderRung is what makes
+        // "a rung that clears a filter the reader can see and that is not a rung" impossible to write by accident.
+        // The category is a rung again (settled 14 Dec): it is planned second to last, after place, and it can never
+        // clear before place because the order comes from LADDER_RUNGS. This route does not pass a category flag to
+        // planRungs yet, so the entry below is unreachable here until the feed lane adds it - the map is complete so
+        // that a planned rung always has a recipe, not because this route steps the category today.
         const cleared: Record<LadderRung, Partial<FilterBar>> = {
           date: { date: "" },
           job_type: { jobType: "" }, seniority: { level: "", experience: "" }, place: { location: "" },
+          category: { category: "" },
           other_countries: { countryCode: "", location: "" },
         };
         const firstRungIndex = Math.max(0, startRung - 1);
