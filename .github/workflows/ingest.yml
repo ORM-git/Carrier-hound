@@ -221,6 +221,21 @@ jobs:
 
           echo "skip=${SKIP}" >> "$GITHUB_OUTPUT"
 
+
+  # The ingestion runs in its own job again. While it shared the guard's job, the guard's in-flight test
+  # (which counts jobs named "Ingest Jobs") could never see a running ingest, so a stalled or killed run
+  # had no watchdog - which is how the 14 Dec outage ran for four hours unnoticed. It also silently broke
+  # every needs.guard.outputs reference in the ingest steps, because a job cannot read its own needs.
+  ingest:
+    name: Ingest Jobs (one shard per fire)
+    needs: guard
+    if: ${{ needs.guard.outputs.skip != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: read
+      contents: read
+    steps:
       - name: Checkout Code
         uses: actions/checkout@v7
 
