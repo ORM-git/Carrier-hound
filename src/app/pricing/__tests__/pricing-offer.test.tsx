@@ -293,7 +293,10 @@ describe("pricing offer + mobile per-day design", () => {
   it("expiry ends the offer and restores the regular monthly display", async () => {
     await spinToWin();
     await act(async () => {
-      vi.advanceTimersByTime(10 * 60 * 1000 + 500);
+      // The window is 24 hours (owner, 14 Dec). Jump the clock past it and let one 250ms tick notice, instead
+      // of stepping through every tick of a day.
+      vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000 + 500);
+      vi.advanceTimersByTime(500);
     });
     const bar = container.querySelector("#cmBar")!;
     expect(bar.className).toContain("expired");
