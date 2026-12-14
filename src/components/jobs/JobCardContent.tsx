@@ -665,9 +665,12 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   fit at 390px: every value is a short chip that truncates instead of wrapping, so the
                                   card keeps the height it had, and a two-column grid would add a third row and 24px
                                   for no more readable text. Experience always draws, "0+ years" when the job states
-                                  no requirement. */}
+                                  no requirement. Chips carry 4px of horizontal padding, not 6: a 1fr column is 82px
+                                  at 360, and 6px a side left 70px of text, which clipped "Mid-Senior" (74px) and a US
+                                  range like "$120-160k" (72px). Main, 14 Dec: the box changes, the fact does not.
+                                  Nothing else in the grid moved - no font size, no column width, no row height. */}
                               <div className="grid grid-cols-3 grid-rows-2 gap-1 pt-1" style={{ gridTemplateColumns: "minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr)" }} data-testid="mobile-card-facts">
-                                {showLocation && <span className="col-start-1 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                {showLocation && <span className="col-start-1 row-start-1 h-6 px-1 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   {canSeeLocation ? (
                                     <>
                                       {/* The location is the fact the reader came for, so it gets the width first: it never
@@ -695,19 +698,19 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     <span className="filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••</span>
                                   )}
                                 </span>}
-                                {facts.jobType && <span className="col-start-2 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                {facts.jobType && <span className="col-start-2 row-start-1 h-6 px-1 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   <span className="truncate">{facts.jobType}</span>
                                 </span>}
-                                <span data-testid="mobile-card-experience" className="col-start-3 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                <span data-testid="mobile-card-experience" className="col-start-3 row-start-1 h-6 px-1 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   <span className="truncate">{facts.experience}</span>
                                 </span>
-                                <span className="col-start-1 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                <span className="col-start-1 row-start-2 h-6 px-1 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   {facts.workModel}
                                 </span>
-                                <span data-testid="mobile-card-level" className="col-start-2 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                <span data-testid="mobile-card-level" className="col-start-2 row-start-2 h-6 px-1 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   <span className="truncate">{facts.level}</span>
                                 </span>
-                                <span className="col-start-3 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate"
+                                <span className="col-start-3 row-start-2 h-6 px-1 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate"
                                   title={canSeeSalary ? (job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : facts.salary) : undefined}>
                                   {!hidePlanSlots && (canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-3 h-3 text-[#475569] shrink-0" />}
                                   {!hidePlanSlots && (canSeeSalary ? (
