@@ -1,0 +1,137 @@
+import { NextResponse } from "next/server";
+import { getRequestContext } from "@cloudflare/next-on-pages";
+import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
+import { verifyDemoSession } from "@/lib/demo/demoSession";
+import { demoFunnelEnabled, demoSigningSecret } from "@/lib/demo/demoFlag";
+import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
+import { displayCountry } from "@/lib/countries";
+import { formatJobType } from "@/lib/jobs/formatJobType";
+import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
+import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
+import { createLogger } from "@/lib/observability/logger";
+
+// Edge routes are never prerendered, so no `dynamic` export (it is rejected by the static-export CI build).
+export const runtime = "edge";
+
+const log = createLogger({ context: { route: "/api/jobs/demo" } });
+
+const NOT_FOUND = { error: "not_found" };
+
+/** Exactly the columns the card renders, and no description: the demo shows cards, and a lean row keeps the read small. */
+const DEMO_COLUMNS = [
+  "id",
+  "title",
+  "company",
+  "company_id",
+  "location",
+  "salary_text",
+  "salary_min",
+  "salary_max",
+  "currency",
+  "salary_period",
+  "remote",
+  "is_remote",
+  "remote_scope",
+  "remote_eligibility",
+  "job_type",
+  "category",
+  "country",
+  "country_code",
+  "posted_at",
+  "first_seen_at",
+  "role_category",
+  "top_keywords",
+  "apply_url",
+  "logo_url",
+].join(", ");
+
+/**
+ * One row, in the shape the card reads. `comp_masked` is false on purpose: this is the whole point of the demo, and
+ * the only route in the product that serves an unmasked row to a guest without a plan.
+ */
+function toDemoCard(row: any) {
+  return {
+    id: row.id,
+    title: row.title ?? "",
+    company: row.company ?? "",
+    company_id: row.company_id ?? null,
+    companyId: row.company_id ?? null,
+    location: row.location ?? "",
+    salary:
+      formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency || "USD", row.salary_period) ||
+      row.salary_text ||
+      "",
+    date: formatPostedDate(row.posted_at),
+    postedAt: row.posted_at ?? undefined,
+    firstSeenAt: row.first_seen_at ?? null,
+    remote: Boolean(row.remote ?? row.is_remote),
+    is_remote: Boolean(row.is_remote ?? row.remote),
+    remoteScope: row.remote_scope ?? undefined,
+    remoteEligibility: row.remote_eligibility ?? undefined,
+    country: displayCountry(row.country_code, row.country),
+    type: formatJobType(row.job_type) ?? "",
+    category: row.category ?? "",
+    role_category: row.role_category ?? null,
+    top_keywords: row.top_keywords ?? [],
+    applyUrl: row.apply_url ?? "",
+    applyDestination: classifyApplyDestination(row.apply_url),
+    logo: row.logo_url ?? null,
+    comp_masked: false,
+  };
+}
+
+/**
+ * GET /api/jobs/demo?token=...            the twelve rows, every card open (the tour)
+ * GET /api/jobs/demo?token=...&id=<jobId> one row, and only if the token named it (after the pricing return)
+ *
+ * The token is the authority: an id outside it is not found, so a guest cannot ask this route for a job the demo did
+ * not choose, and the fifteen-minute expiry bounds the window even for the twelve it did.
+ *
+ * Answers: 404 {error:"not_found"} while the flag is off, 401 {error:"invalid_token"} for a missing, forged or
+ * expired token, 404 {error:"not_in_session"} for an id the token does not name.
+ */
+export async function GET(request: Request) {
+  let cfEnv: Record<string, any> | undefined;
+  try {
+    const ctx = getRequestContext();
+    if (ctx?.env) cfEnv = ctx.env as Record<string, any>;
+  } catch {}
+
+  if (!demoFunnelEnabled(cfEnv)) {
+    return NextResponse.json(NOT_FOUND, { status: 404 });
+  }
+
+  const secret = demoSigningSecret(cfEnv);
+  if (!secret) {
+    log.error("demo read: no signing secret in the environment");
+    return NextResponse.json({ error: "not_configured" }, { status: 503 });
+  }
+
+  const url = new URL(request.url);
+  const session = await verifyDemoSession(url.searchParams.get("token") || "", { secret });
+  if (!session) {
+    return NextResponse.json({ error: "invalid_token" }, { status: 401 });
+  }
+
+  const wantedId = (url.searchParams.get("id") || "").trim();
+  if (wantedId && !session.ids.includes(wantedId)) {
+    return NextResponse.json({ error: "not_in_session" }, { status: 404 });
+  }
+  const wanted = wantedId ? [wantedId] : session.ids;
+
+  const supabaseAdmin = getSupabaseAdminClient(cfEnv);
+  const { data, error } = await supabaseAdmin.from("jobs").select(DEMO_COLUMNS).in("id", wanted);
+  if (error) {
+    log.error("demo read: row query failed", { error: String((error as any)?.message || error) });
+    return NextResponse.json({ error: "query_failed" }, { status: 500 });
+  }
+
+  // The token's order is the tour's order: the first id is the row the post-pricing step leaves open.
+  const byId = new Map<string, any>(((data || []) as any[]).map((row) => [row.id, row]));
+  const jobs = wanted.filter((id) => byId.has(id)).map((id) => toDemoCard(byId.get(id)));
+  if (jobs.length === 0) {
+    return NextResponse.json({ error: "no_demo_jobs" }, { status: 404 });
+  }
+
+  return NextResponse.json({ jobs });
+}

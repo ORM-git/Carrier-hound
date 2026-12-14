@@ -1,0 +1,148 @@
+/**
+ * The guest demo's session token: the twelve job ids a visitor may see unmasked, for fifteen minutes.
+ *
+ * Owner, 14 Dec: a guest who takes the demo sees the five follow-up steps with every card unblocked, then signs up.
+ * That data cannot come from the guest feed, which withholds location and salary from every guest, so the demo needs
+ * a scoped read of its own: the session names twelve ids and the read route serves exactly those, unmasked. The ids
+ * have to be unforgeable, because a token the browser can edit is the whole paywall - any guest could ask for any
+ * job's real salary by changing an id.
+ *
+ * So the ids are signed, not stored: HMAC-SHA256 over the payload, keyed from a secret the browser never sees. No
+ * table, no migration, nothing to clean up when the demo goes dark. The lifetime is the session's own (fifteen
+ * minutes), which is the tour plus the pricing return and nothing more.
+ *
+ * Web Crypto only: the routes run on the edge, where node:crypto is not available. The same functions run under
+ * vitest in node, so the token logic is tested without a route.
+ */
+
+/** Fifteen minutes: the tour, the pricing return, and a margin. After that the funnel falls back to sign-up. */
+export const DEMO_SESSION_TTL_SECONDS = 900;
+
+/** The twelve rows the tour shows. The read route serves nothing outside the token, so this is also its ceiling. */
+export const DEMO_SESSION_MAX_IDS = 12;
+
+/** Domain separation, so this key can never collide with another use of the same secret. */
+const KEY_LABEL = "cm-demo-session-v1";
+
+type DemoPayload = {
+  /** Version, so a later shape can be told apart rather than guessed at. */
+  v: 1;
+  /** The category the twelve were chosen for. */
+  c: string;
+  /** The twelve job ids, in the order the tour shows them. */
+  i: string[];
+  /** Expiry, epoch milliseconds. */
+  e: number;
+};
+
+const encoder = new TextEncoder();
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(value: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9_-]*$/.test(value)) return null;
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4);
+  try {
+    const binary = atob(padded);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+async function hmacKey(secret: string): Promise<CryptoKey> {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(`${KEY_LABEL}:${secret}`));
+  return crypto.subtle.importKey("raw", digest, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+}
+
+async function sign(body: string, secret: string): Promise<string> {
+  const key = await hmacKey(secret);
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(body));
+  return toBase64Url(new Uint8Array(signature));
+}
+
+/** Length-independent comparison of two signatures, so a wrong token cannot be found byte by byte. */
+function signaturesMatch(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+export interface MintDemoSessionInput {
+  ids: string[];
+  category: string;
+  /** The signing secret. Server-only; never sent to the browser. */
+  secret: string;
+  /** Epoch milliseconds, for tests. */
+  now?: number;
+}
+
+/**
+ * Signs the ids into a token. Throws on an empty set, an empty category or more than twelve ids: every one of those
+ * is a caller bug, and a token that means nothing should not be minted quietly.
+ */
+export async function mintDemoSession(input: MintDemoSessionInput): Promise<string> {
+  const { ids, category, secret, now = Date.now() } = input;
+  if (!secret) throw new Error("demo session needs a signing secret");
+  if (!category) throw new Error("demo session needs a category");
+  if (ids.length === 0) throw new Error("demo session needs at least one id");
+  if (ids.length > DEMO_SESSION_MAX_IDS) throw new Error(`demo session holds at most ${DEMO_SESSION_MAX_IDS} ids`);
+  if (ids.some((id) => typeof id !== "string" || !id)) throw new Error("demo session ids must be non-empty strings");
+  const payload: DemoPayload = { v: 1, c: category, i: ids, e: now + DEMO_SESSION_TTL_SECONDS * 1000 };
+  const body = toBase64Url(encoder.encode(JSON.stringify(payload)));
+  return `${body}.${await sign(body, secret)}`;
+}
+
+export interface VerifiedDemoSession {
+  ids: string[];
+  category: string;
+  /** Epoch milliseconds. */
+  expiresAt: number;
+}
+
+/**
+ * Returns the session the token names, or null. Null covers every refusal the caller does not need told apart: a
+ * malformed token, a forged signature, an expired one, or a payload whose shape is not this version's.
+ */
+export async function verifyDemoSession(
+  token: string,
+  options: { secret: string; now?: number }
+): Promise<VerifiedDemoSession | null> {
+  const { secret, now = Date.now() } = options;
+  if (!secret || typeof token !== "string") return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [body, signature] = parts;
+  if (!body || !signature) return null;
+
+  const expected = await sign(body, secret);
+  if (!signaturesMatch(signature, expected)) return null;
+
+  const bytes = fromBase64Url(body);
+  if (!bytes) return null;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
+  }
+  if (!payload || typeof payload !== "object") return null;
+  const record = payload as Record<string, unknown>;
+  if (record.v !== 1) return null;
+  const category = record.c;
+  const ids = record.i;
+  const expiresAt = record.e;
+  if (typeof category !== "string" || !category) return null;
+  if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) return null;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > DEMO_SESSION_MAX_IDS) return null;
+  if (ids.some((id) => typeof id !== "string" || !id)) return null;
+  if (expiresAt <= now) return null;
+  return { ids: ids as string[], category, expiresAt };
+}
