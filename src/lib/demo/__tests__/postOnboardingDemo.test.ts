@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   POST_DEMO_DECISION_CEILING_MS,
   POST_ONBOARDING_DEMO_SINCE,
+  postDemoOwnsFirstTour,
   resolvePostDemoGate,
   resolvePostDemoOwner,
   isPostOnboardingDemoDismissed,
@@ -94,5 +95,17 @@ describe("who owns the reader's first tour", () => {
   it("bounds the wait in the same family as the tour's own 2.5s anchor wait", () => {
     expect(POST_DEMO_DECISION_CEILING_MS).toBeGreaterThanOrEqual(2500);
     expect(POST_DEMO_DECISION_CEILING_MS).toBeLessThanOrEqual(5000);
+  });
+});
+
+describe("who owns the first tour once the demo has already played", () => {
+  it("keeps the legacy welcome shut for a reader who has already had the demo", () => {
+    // Measured on live: the demo completed at 1440, and the next /jobs load opened the legacy welcome.
+    expect(postDemoOwnsFirstTour({ run: false, alreadySeen: true })).toBe(true);
+    expect(postDemoOwnsFirstTour({ run: true, alreadySeen: false })).toBe(true);
+  });
+
+  it("leaves the welcome to a reader the demo never applied to", () => {
+    expect(postDemoOwnsFirstTour({ run: false, alreadySeen: false })).toBe(false);
   });
 });

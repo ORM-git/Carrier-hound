@@ -122,3 +122,15 @@ export type PostDemoDecision = "pending" | "demo" | "none";
 export function resolvePostDemoOwner(current: PostDemoDecision, next: "demo" | "none"): PostDemoDecision {
   return current === "pending" ? next : current;
 }
+
+/**
+ * Who owns this reader's first tour, once the status read has answered.
+ *
+ * "Already shown the demo" is not "the demo does not apply": it means the demo already IS this reader's first tour, so
+ * the legacy welcome is not a second act for them. Measured on live (15 Dec, 97e58c67, 1440): the demo played and
+ * completed, and the very next /jobs load opened the legacy welcome - two tours for one reader, in sequence rather
+ * than at once. 390 was clean because the legacy welcome is desktop-only.
+ */
+export function postDemoOwnsFirstTour(input: { run: boolean; alreadySeen: boolean }): boolean {
+  return input.run || input.alreadySeen;
+}
