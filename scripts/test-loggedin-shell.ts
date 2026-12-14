@@ -26,6 +26,10 @@ function run() {
 
   let railCode = fs.readFileSync(railPath, "utf-8");
   let topBarCode = fs.readFileSync(topBarPath, "utf-8");
+  // The drawer moved out of the top bar into its own component so the Radar globe's header can open the same
+  // one (14 Dec). The hamburger stays in the bar; the drawer, its 44px targets and its z-order are here.
+  const drawerPath = path.resolve(process.cwd(), "src/components/shell/AppNavDrawer.tsx");
+  const drawerCode = fs.existsSync(drawerPath) ? fs.readFileSync(drawerPath, "utf-8") : "";
   let shellContainerCode = fs.existsSync(shellContainerPath) ? fs.readFileSync(shellContainerPath, "utf-8") : "";
   let sidebarLibCode = fs.existsSync(sidebarLibPath) ? fs.readFileSync(sidebarLibPath, "utf-8") : "";
   let dashboardCode = fs.existsSync(dashboardPath) ? fs.readFileSync(dashboardPath, "utf-8") : "";
@@ -218,9 +222,9 @@ function run() {
   // Desktop rail is hidden on mobile; mobile uses hamburger navigation drawer
   const railHiddenOnMobile = railCode.includes("hidden md:flex");
   const hasHamburgerButton = topBarCode.includes("Open navigation menu") || topBarCode.includes('aria-label="Open navigation menu"');
-  const hasMobileDrawer = topBarCode.includes('id="mobile-nav-drawer"') || topBarCode.includes('aria-label="Mobile Navigation"');
-  const has44pxTouchTargets = topBarCode.includes("min-h-[44px]");
-  const hasRaisedZIndex = topBarCode.includes("z-[60]") && topBarCode.includes("z-[61]");
+  const hasMobileDrawer = drawerCode.includes('id = "mobile-nav-drawer"') || drawerCode.includes('aria-label="Mobile Navigation"');
+  const has44pxTouchTargets = topBarCode.includes("min-h-[44px]") && drawerCode.includes("min-h-[44px]");
+  const hasRaisedZIndex = drawerCode.includes("z-[60]") && drawerCode.includes("z-[61]");
   if (!railHiddenOnMobile) {
     failures.push("MOBILE FAIL: Desktop rail must be hidden on mobile (hidden md:flex).");
   } else if (!hasHamburgerButton || !hasMobileDrawer || !has44pxTouchTargets) {

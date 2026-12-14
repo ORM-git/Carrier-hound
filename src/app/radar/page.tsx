@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
 import ProLockScreen from "@/components/billing/ProLockScreen";
 import RadarErrorBoundary from "@/components/radar/RadarErrorBoundary";
-import { getAuthUser } from "@/lib/auth/session";
+import { getAuthUser, signOutUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import type { User } from "@supabase/supabase-js";
 
@@ -17,8 +17,10 @@ const CM_GLOBE_DESIGN = process.env.NEXT_PUBLIC_CM_GLOBE_DESIGN === "true";
 
 const CmGlobe = dynamic(() => import("@/components/radar/cmGlobe/CmGlobe"), {
   ssr: false,
+  // No app bar above this globe (its own dark header is the page's header), so the placeholder fills the
+  // viewport rather than leaving the 56px the bar used to take.
   loading: () => (
-    <div className="w-full h-[calc(100vh-56px)] min-h-[540px] bg-[#070F3A]" aria-busy="true" />
+    <div className="w-full h-[100svh] min-h-[540px] bg-[#070F3A]" aria-busy="true" />
   ),
 });
 
@@ -147,10 +149,29 @@ export default function RadarPage() {
       user={user}
       isPro={true}
       hideFooter
+      // The ported globe draws its own dark header, which carries the hamburger, the account menu and the
+      // plan link. Leaving the white app bar above it stacked two navbars (owner, 14 Dec: keep the dark one).
+      // Tied to the same flag as the header itself: with the flag off the old globe has no header of its own,
+      // so the bar stays and the page still has exactly one.
+      hideTopBar={CM_GLOBE_DESIGN}
       mainClassName="flex-1 w-full relative bg-[#f2f3f5] overflow-hidden flex flex-col"
     >
+      {/* The bar used to carry this page's only h1. It stays in the document, out of sight, so the page
+          still has a heading for screen readers. */}
+      <h1 className="sr-only">Live Job Radar</h1>
       <RadarErrorBoundary>
-        {CM_GLOBE_DESIGN ? <CmGlobe /> : <JobRadarGlobe />}
+        {CM_GLOBE_DESIGN ? (
+          <CmGlobe
+            user={user}
+            isPro={true}
+            onSignOut={async () => {
+              await signOutUser();
+              router.push("/");
+            }}
+          />
+        ) : (
+          <JobRadarGlobe />
+        )}
       </RadarErrorBoundary>
     </LoggedInAppShell>
   );

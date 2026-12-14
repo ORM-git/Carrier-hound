@@ -43,9 +43,13 @@ describe("mobile bottom nav removed", () => {
 
   it("the hamburger drawer keeps all six destinations", () => {
     expect(NAV_ITEMS.map((i) => i.id)).toEqual(["jobs", "resume", "tracker", "profile", "radar", "pricing"]);
+    // The drawer itself moved into its own component so the Radar globe's header can open the same one
+    // (14 Dec); the app bar still renders it, and the six destinations are still the drawer's.
+    const drawer = readFileSync("src/components/shell/AppNavDrawer.tsx", "utf8");
+    expect(drawer).toContain('id = "mobile-nav-drawer"');
+    expect(drawer).toContain("NAV_ITEMS.map");
     const topBar = readFileSync("src/components/shell/AppTopBar.tsx", "utf8");
-    expect(topBar).toContain('id="mobile-nav-drawer"');
-    expect(topBar).toContain("NAV_ITEMS.map");
+    expect(topBar).toContain("<AppNavDrawer");
   });
 
   it("/jobs emits no detail-open signal (it only existed for the bottom nav)", () => {
