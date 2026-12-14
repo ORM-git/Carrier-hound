@@ -36,12 +36,20 @@ import {
   type PreferencesDraft,
 } from "@/lib/preferences/model";
 import { focusSearchUnlessTouch } from "@/lib/ui/touchFocus";
+import { emptyUserPreferences } from "@/lib/auth/types";
+
+/** One empty row, a stable identity: no effect re-runs on a fresh object while the real row is missing. */
+const EMPTY_PREFERENCES = emptyUserPreferences();
 
 interface PreferencesSheetProps {
   isOpen: boolean;
   onClose: () => void;
-  /** The committed (last saved) preferences of the signed-in user. */
-  committed: UserPreferences;
+  /**
+   * The committed (last saved) preferences of the signed-in user, or null while that read is still in flight. Null
+   * renders the sheet's own loading state: a signed-in reader is never handed the guest sheet, and never a form that
+   * could save empty values over a row that has not arrived yet.
+   */
+  committed: UserPreferences | null;
   /** Account the committed values belong to. A change while open discards the draft and closes. */
   ownerId: string;
   /** Persists once; must reject on failure. */
@@ -345,7 +353,7 @@ function PendingControl({ label, reason }: { label: string; reason: string }) {
 export default function PreferencesSheet({
   isOpen,
   onClose,
-  committed,
+  committed: committedProp,
   ownerId,
   onSave,
   triggerRef,
@@ -355,6 +363,10 @@ export default function PreferencesSheet({
   activeCategory = "",
 }: PreferencesSheetProps) {
   const { present, exiting } = useSheetPresence(isOpen);
+  // One null-safe value for every hook below (draft, dirty check, save payload, country and currency lists): they all
+  // keep working unchanged while the row is missing, and nothing is rendered from it in that state.
+  const loading = committedProp === null;
+  const committed = committedProp ?? EMPTY_PREFERENCES;
   const [draft, setDraft] = useState<PreferencesDraft>(() => draftFromPreferences(committed));
   // Every section starts open (owner, 12 Dec): on a phone the collapsed cards read as a dead sheet - the heading
   // does not look tappable, so a reader never discovers the filters behind it. The collapse control stays; only
@@ -506,6 +518,13 @@ export default function PreferencesSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
+  // The row can land while the sheet is already open (the tap came first). Hydrating here cannot wipe an edit: while
+  // loading the form is not rendered, so there is no draft to lose.
+  useEffect(() => {
+    if (isOpen && !loading) setDraft(draftFromPreferences(committed));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, loading]);
+
   const close = () => {
     if (pendingRef.current) return;
     onClose();
@@ -554,6 +573,31 @@ export default function PreferencesSheet({
   const isDirty = JSON.stringify(draft) !== committedDraftJson;
 
   if (!present || ownerChanged) return null;
+
+  // Same chrome as the loaded sheet, no form: the reader tapped Filters and gets their own sheet immediately, while the
+  // account's saved row is still being read.
+  if (loading) {
+    return createPortal(
+      <div className="cm-sheet-preferences fixed inset-0 z-[80]" data-sheet-state={exiting ? "closing" : "open"} data-loading="true" ref={(element) => { if (element) element.inert = exiting; }} aria-hidden={exiting || undefined} data-testid="preferences-sheet">
+        <button type="button" tabIndex={-1} aria-label="Close preferences" className="cm-sheet-backdrop absolute inset-0 border-0 bg-[rgba(11,20,55,0.5)]" onClick={close} />
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          className="cm-sheet-panel absolute inset-x-0 bottom-0 flex max-h-[92dvh] flex-col rounded-t-[20px] bg-[#F1F3F7] shadow-2xl sm:inset-y-0 sm:left-auto sm:right-0 sm:max-h-none sm:w-[480px] sm:rounded-none sm:rounded-l-2xl"
+          style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+        >
+          <div className="mx-auto mb-1 mt-3 h-1.5 w-12 shrink-0 rounded-full bg-slate-300 sm:hidden" aria-hidden="true" />
+          <div className="flex shrink-0 items-center justify-between gap-2 px-5 py-2.5">
+            <h2 id={titleId} className="min-w-0 truncate text-[20px] font-bold tracking-[-0.01em] text-[#0B1437]">Preference</h2>
+            <button type="button" onClick={close} aria-label="Close preferences without saving" className="rounded-full p-2 text-[#4A5878] hover:bg-black/5"><X size={18} /></button>
+          </div>
+          <p role="status" className="px-5 py-6 text-[14px] text-[#4A5878]">Loading your saved preferences…</p>
+        </div>
+      </div>,
+      document.body
+    );
+  }
 
   const set = <K extends keyof PreferencesDraft>(key: K, value: PreferencesDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const toggleIn = <T extends string>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);

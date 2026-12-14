@@ -3129,7 +3129,7 @@ function JobsPageInner() {
               <div className="space-y-2 sm:space-y-3 lg:col-start-1">
                 {/* Desktop saved-priorities banner and "Recommended uses your saved preferences" row removed (owner, 28 Nov 09:14).
                     Saved preferences stay editable: phone Filters button and the All Filters drawer open the same sheet. */}
-                {user && preferences && (
+                {user && (
                   <PreferencesSheet
                     key={user.id}
                     ownerId={user.id}
@@ -3163,8 +3163,12 @@ function JobsPageInner() {
                   activeCount={phoneSavedFilters ? savedPreferenceCount : activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   hiddenCount={hiddenJobIds.length}
                   onOpenAllFilters={() => { yearsEpoch.current++; setAllFiltersDrawerOpen(true); }}
-                  onOpenMobileFilters={() => (phoneSavedFilters ? setPreferencesOpen(true) : setMobileFiltersOpen(true))}
-                  isMobileFiltersOpen={phoneSavedFilters ? preferencesOpen : mobileFiltersOpen}
+                  // Which sheet a tap opens follows the account, not the read: a signed-in reader always gets their saved
+                  // preferences (as the sheet's own loading state until the row lands), never the guest browse sheet. The
+                  // tap is never deferred. phoneSavedFilters still decides the badge and the trigger ref, so the count on
+                  // the Filters button does not change while the read is in flight.
+                  onOpenMobileFilters={() => (user ? setPreferencesOpen(true) : setMobileFiltersOpen(true))}
+                  isMobileFiltersOpen={user ? preferencesOpen : mobileFiltersOpen}
                   mobileFiltersTriggerRef={filtersTriggerRef}
                   allFiltersTriggerRef={allFiltersTriggerRef}
                   hasConfirmedResume={hasConfirmedResume}
