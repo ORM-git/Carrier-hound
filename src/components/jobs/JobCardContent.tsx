@@ -635,7 +635,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 {showLocation && <span className="col-start-1 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   {canSeeLocation ? (
                                     <>
-                                      <span className="truncate">{facts.location}</span>
+                                      {/* The location is the fact the reader came for, so it gets the width first: it never
+                                          shrinks below a readable prefix, and the count takes what is left. */}
+                                      <span className="truncate min-w-[7ch]">{facts.location}</span>
                                       {openings && openings.count > 1 && (
                                         <button
                                           type="button"
@@ -643,9 +645,11 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                           aria-expanded={openingsOpen}
                                           aria-label={`${openings.count} openings, show them`}
                                           onClick={(e) => { e.stopPropagation(); setOpeningsOpen((v) => !v); }}
+                                          title={`${openings.count} openings`}
                                           className="shrink-0 text-[11px] font-semibold text-[#475569] underline-offset-2"
                                         >
-                                          {openings.count} openings
+                                          {openings.count}
+                                          <span className="hidden min-[420px]:inline"> openings</span>
                                         </button>
                                       )}
                                     </>
