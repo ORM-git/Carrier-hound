@@ -252,6 +252,8 @@ export interface GetJobsResult {
    * blaming the jobs directory. Null when the route named nothing, which keeps the generic copy.
    */
   failureReason?: FeedFailureReason | null;
+  /** Set with failureReason "rate-limited": how long the route asked the caller to wait, from `Retry-After`. */
+  retryAfterMs?: number | null;
   /**
    * Set with error "unknown-category": the category the server rejected. A caller error, not a load failure - the
    * page clears the category and says so, instead of offering a Retry that can never succeed.
@@ -572,6 +574,22 @@ const DEGRADED_JOBS_RESULT: GetJobsResult = {
  * once more, because a card they can tap beats a spinner on a clock; past this the wait itself is the worse answer.
  */
 export const RATE_LIMIT_MAX_WAIT_MS = 2000;
+
+/**
+ * The answer for a rate limit the reader has to sit out: their own burst, named as one, with the wait the route
+ * asked for. It is not the degraded state - that one says the feed could not be built, and painting a reader's own
+ * request rate as our outage blames the wrong side.
+ */
+const rateLimitedResult = (retryAfterMs: number | null): GetJobsResult => ({
+  jobs: [],
+  totalCount: null,
+  nextCursor: null,
+  hasNextPage: false,
+  isDegraded: true,
+  error: "rate-limited",
+  failureReason: "rate-limited",
+  retryAfterMs,
+});
 
 /**
  * The route's own `error` string from a failed answer, or null. Read once per failed attempt: the body is gone after
@@ -1035,13 +1053,17 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             log.warn("Recommended endpoint asked for a longer wait than a reader should sit through; showing the retry card", {
               retryAfterMs: wait,
             });
-            return DEGRADED_JOBS_RESULT;
+            // The wait is the whole answer: say it is a rate limit and how long it is, so the page can hold the Retry
+            // until the route said it may ask again.
+            return rateLimitedResult(wait);
           }
           if (typeof wait === "number") await waitFor(wait, options.signal);
           if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
         }
         const secondRecommended = await attemptRecommended(false);
         if (!secondRecommended.retryable) return secondRecommended.result;
+        // A second 429 is still the reader's own burst, not a broken feed: keep it named, with its wait.
+        if (secondRecommended.rateLimited) return rateLimitedResult(secondRecommended.retryAfterMs ?? null);
         // Both attempts failed: the answer keeps the name the route gave, so the page can say which read it was.
         const failureReason = secondRecommended.failureReason ?? firstRecommended.failureReason ?? null;
         return { ...DEGRADED_JOBS_RESULT, failureReason };
@@ -1133,14 +1155,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (res.status === 429) {
           await res.json().catch(() => ({}));
           log.warn("Search route is rate limited; serving the retry state instead of a different list", { retryAfterMs: wait });
-          return {
-            jobs: [],
-            totalCount: null,
-            nextCursor: null,
-            hasNextPage: false,
-            isDegraded: true,
-            error: "degraded",
-          };
+          return rateLimitedResult(wait);
         }
       }
       // A 503 is the search route's own degraded answer - which is exactly what one transient upstream blip

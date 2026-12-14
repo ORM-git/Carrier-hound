@@ -98,6 +98,7 @@ import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
 import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
 import { feedFailureSentence, type FeedFailureReason } from "@/lib/jobs/feedFailureReason";
+import { useSecondsUntil } from "@/lib/ui/useSecondsUntil";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/lib/jobs/activeFilterCount";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
@@ -513,6 +514,9 @@ function JobsPageInner() {
   // Which read the route named when it could not build the list. A failure that says "the jobs directory" for a
   // filter or preference read tells the reader the wrong story; the card names the read instead.
   const [feedFailureReason, setFeedFailureReason] = useState<FeedFailureReason | null>(null);
+  // When the route said it will answer again (a rate limit's `Retry-After`), as an absolute instant: the card says the
+  // wait and holds its Retry until it passes.
+  const [feedRetryAtMs, setFeedRetryAtMs] = useState<number | null>(null);
   // The same name for a continuation that failed under cards already on screen: the rows stay, and the line under
   // them says which read the next page needed.
   const [loadMoreFailureReason, setLoadMoreFailureReason] = useState<FeedFailureReason | null>(null);
@@ -1395,6 +1399,10 @@ function JobsPageInner() {
     const keepRowsOnScreen = liveJobsRef.current.length > 0 && visibleKey === lastVisibleKeyRef.current;
     lastVisibleKeyRef.current = visibleKey;
     setIsDegraded(false); // a new attempt starts from "nothing has failed yet"
+    // A reason and a wait belong to the answer that carried them: a new attempt starts unnamed, so a failure that
+    // arrives without a name cannot inherit the last one's sentence.
+    setFeedFailureReason(null);
+    setFeedRetryAtMs(null);
     setLoadingJobs(!keepRowsOnScreen);
     setPage(1);
     loadedPageRef.current = 1;
@@ -1467,6 +1475,7 @@ function JobsPageInner() {
           setFeedWiderSet(Boolean(res.widerSet));
           setFeedDegradedReason(res.degradedReason ?? null);
           setFeedFailureReason(res.failureReason ?? null);
+          setFeedRetryAtMs(typeof res.retryAfterMs === "number" ? Date.now() + res.retryAfterMs : null);
           // A rejected request is not a load failure and not an empty result: it goes to the surface
           // that already answers it. Suspended accounts get the app's blocked-account notice (the same
           // stored flag the auth layer sets), everything else gets the page's own paywall.
@@ -2069,6 +2078,8 @@ function JobsPageInner() {
   // when it is the recovery the empty state is suppressed for (see the empty-state gate below).
   const showLoadMoreTail =
     canLoadMore && (displayedJobs.length > 0 || loadMoreError || autoLoadPaused);
+  // Seconds left of the wait a rate limit asked for; 0 for every other failure, and for a wait that has passed.
+  const feedRetryWaitSeconds = useSecondsUntil(feedRetryAtMs);
   // A continuation that can still produce content is in flight while the column is still empty: a client-side
   // filter hid every row. The first-page skeleton stays up until that attempt settles, so an empty column never
   // reads as "nothing here" while rows may still arrive.
@@ -3273,21 +3284,22 @@ function JobsPageInner() {
                       </div>
                       <h3 className="text-base font-bold text-[#0F172A]">Couldn&apos;t load jobs</h3>
                       <p className="text-xs text-[#475569] max-w-sm mx-auto" data-testid="feed-failure-copy">
-                        {feedFailureSentence(feedFailureReason, "card") ??
+                        {feedFailureSentence(feedFailureReason, "card", { retryInSeconds: feedRetryWaitSeconds }) ??
                           "We encountered a temporary issue querying the jobs directory. Please try again."}
                       </p>
                       <div className="pt-2">
                         <button
                           type="button"
+                          disabled={feedRetryWaitSeconds > 0}
                           onClick={() => {
                             setIsDegraded(false);
                             setLoadingJobs(true);
                             setRetryNonce((n) => n + 1);
                           }}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition cursor-pointer min-h-[44px]"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition cursor-pointer min-h-[44px] disabled:opacity-60 disabled:cursor-default"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Retry</span>
+                          <span>{feedRetryWaitSeconds > 0 ? `Retry in ${feedRetryWaitSeconds}s` : "Retry"}</span>
                         </button>
                       </div>
                     </div>
