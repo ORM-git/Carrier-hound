@@ -19,7 +19,15 @@
  *
  * Server-only. Importing this from a "use client" module would put the list in the bundle.
  */
-export const INTERNAL_EMAIL_DOMAINS: readonly string[] = ["careermonke.com"];
+// Two more domains are ours by construction and can hold no customer: example.org is IANA's reserved
+// documentation domain (QA accounts are instinct.qa.<timestamp>@example.org, a fresh one per run) and
+// mail.instinct.com is the mailbox our agents create test accounts on. Judging them by domain keeps the
+// digest list from growing by one address per test run.
+export const INTERNAL_EMAIL_DOMAINS: readonly string[] = [
+  "careermonke.com",
+  "example.org",
+  "mail.instinct.com",
+];
 
 /**
  * SHA-256 of each internal address, trimmed and lowercased: the 23 addresses the PostHog project's internal/test
@@ -79,7 +87,16 @@ export async function matchInternalEmail(
   const domain = value.slice(at + 1);
   if (domains.some((d) => domain === d || domain.endsWith(`.${d}`))) return true;
   const digest = await sha256Hex(value);
-  return digest !== null && digests.includes(digest);
+  if (digest !== null && digests.includes(digest)) return true;
+  // A plus-alias (name+tag@domain) is delivered to the same mailbox as name@domain, and our test accounts are
+  // created that way one per QA run, so the alias is judged by the mailbox it reaches. A tag on an address that
+  // is not ours stays not-ours.
+  const plus = value.indexOf("+");
+  if (plus > 0 && plus < at) {
+    const aliasDigest = await sha256Hex(value.slice(0, plus) + value.slice(at));
+    return aliasDigest !== null && digests.includes(aliasDigest);
+  }
+  return false;
 }
 
 /** True when this address is one of ours. An unavailable digest is false, never a guess. */
