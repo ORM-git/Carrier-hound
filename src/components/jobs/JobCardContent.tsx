@@ -645,7 +645,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                           onClick={(e) => { e.stopPropagation(); setOpeningsOpen((v) => !v); }}
                                           className="shrink-0 text-[11px] font-semibold text-[#475569] underline-offset-2"
                                         >
-                                          {openings.count}
+                                          {openings.count} openings
                                         </button>
                                       )}
                                     </>
