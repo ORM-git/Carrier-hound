@@ -25,6 +25,14 @@ export interface JobCardContentProps {
   job: LiveJob;
   index: number;
   isPro: boolean;
+  /**
+   * Set when the feed grouped several open requisitions into this one card (owner, 13 Dec: several identical
+   * cards for one role read as broken). The count prints in plain type beside the location and nothing prints
+   * when it is 1; the requisitions themselves open from this card and stay applyable.
+   */
+  openings?: { count: number; locations: string[] };
+  /** The requisitions behind this card, in feed order. Each keeps its own location and apply link. */
+  openingsRows?: Array<{ id: string; title?: string | null; location?: string | null; applyUrl?: string | null }>;
   /** Pro sees the real location; everyone else gets a blurred placeholder (owner, 5 Dec). Defaults to isPro. */
   locationVisible?: boolean;
   /** The plan answer is not known yet: render neither the value nor a locked placeholder for the plan-gated facts. */
@@ -95,7 +103,7 @@ function SalaryIcon({ salary, className }: { salary: string | null | undefined; 
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
@@ -119,7 +127,38 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
   const showLocation = !hidePlanSlots && (!canSeeLocation || !facts.locationRepeatsWorkModel);
   const arrivalAt = cmArrivalAt(job);
   // The panel's ticked lines. Each one is a fact the row carries; nothing is inferred.
-  const location = locationSummary(facts.location);
+  // A card that stands for several requisitions shows their deduped locations in the slot a single row uses
+  // for its own packed places: the first place, then "+N more" naming the rest (owner, 13 Dec). One row keeps
+  // exactly the string it always had.
+  const location = (() => {
+    const own = locationSummary(facts.location);
+    if (!openings || openings.locations.length <= 1) return own;
+    return { primary: openings.locations[0], extra: openings.locations.length - 1, all: openings.locations };
+  })();
+  const [openingsOpen, setOpeningsOpen] = React.useState(false);
+  // The requisitions behind this card, when it stands for more than one. Every one keeps its own location and
+  // its own apply link, so a card that says "7 openings" can always produce the seven (owner, 13 Dec).
+  const openingsList = (testId: string) => openingsOpen && (openings?.count ?? 1) > 1 && (openingsRows?.length ?? 0) > 0 ? (
+    <ul data-testid={testId} className="mt-2 space-y-1 text-[13px] font-semibold text-[#1E293B]">
+      {(openingsRows ?? []).map((req) => (
+        <li key={req.id} data-requisition-id={req.id} className="flex items-center gap-2 min-w-0">
+          <MapPin className="w-3.5 h-3.5 text-[#475569] shrink-0" />
+          <span className="truncate" title={req.location || undefined}>{req.location || "Location unlisted"}</span>
+          {req.applyUrl ? (
+            <a
+              href={req.applyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="shrink-0 text-blue-600 underline-offset-2 hover:underline"
+            >
+              Apply
+            </a>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  ) : null;
   // Applicant count: wired end to end but NOT rendered (owner, 14 Dec: no empty slot and no invented number until
   // real counts exist). jobs.applicant_count is 0 of 689,500 active rows today. The label and the payload field stay
   // so the day a source supplies a count the card only has to render applicantLabel(job.applicantCount).
@@ -264,6 +303,18 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                           {location.extra > 0 && (
                                             <span data-testid="card-location-more" className="shrink-0 text-[#2563EB] font-semibold">+{location.extra} more</span>
                                           )}
+                                          {openings && openings.count > 1 && (
+                                            <button
+                                              type="button"
+                                              data-testid="openings-toggle"
+                                              aria-expanded={openingsOpen}
+                                              aria-label={`${openings.count} openings, show them`}
+                                              onClick={(e) => { e.stopPropagation(); setOpeningsOpen((v) => !v); }}
+                                              className="shrink-0 text-[11px] font-semibold text-[#475569] underline-offset-2 hover:underline"
+                                            >
+                                              {openings.count} openings
+                                            </button>
+                                          )}
                                         </>
                                       ) : (
                                         <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
@@ -319,6 +370,8 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     ))}
                                   </div>
                                 </div>
+
+                                {openingsList("openings-list")}
 
                                 {whyBlock}
 
@@ -576,7 +629,21 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                               <div className="grid grid-cols-3 grid-rows-2 gap-1 pt-1" data-testid="mobile-card-facts">
                                 {showLocation && <span className="col-start-1 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   {canSeeLocation ? (
-                                    <span className="truncate">{facts.location}</span>
+                                    <>
+                                      <span className="truncate">{facts.location}</span>
+                                      {openings && openings.count > 1 && (
+                                        <button
+                                          type="button"
+                                          data-testid="openings-toggle-mobile"
+                                          aria-expanded={openingsOpen}
+                                          aria-label={`${openings.count} openings, show them`}
+                                          onClick={(e) => { e.stopPropagation(); setOpeningsOpen((v) => !v); }}
+                                          className="shrink-0 text-[11px] font-semibold text-[#475569] underline-offset-2"
+                                        >
+                                          {openings.count}
+                                        </button>
+                                      )}
+                                    </>
                                   ) : (
                                     <span className="filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••</span>
                                   )}
@@ -608,6 +675,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                   {facts.workModel}
                                 </span>
                               </div>
+                              {openingsList("openings-list-mobile")}
                               {whyBlock}
 
                               {isRecent && (
