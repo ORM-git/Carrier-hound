@@ -4,14 +4,15 @@ import { offerCountdown } from "@/lib/billing/offerCountdown";
 import { safeInternalPath } from "@/lib/billing/returnTo";
 
 /**
- * Owner, 14 Dec 2026: the 40% offer lasts 24 hours, not the 10 minutes it was given on 5 Dec. The percent,
- * the prices and the used/lapsed lock are untouched; only the window moved.
+ * Owner, 14 Dec 2026: the 40% offer lasts ten minutes. It was ten minutes from 5 Dec, went to 24 hours that
+ * morning, was reverted that evening, and when he saw the ten-minute countdown on his own screen he said
+ * "wohi rakho". The percent, the prices and the used/lapsed lock are untouched; only the window moved.
  */
 describe("offer window", () => {
-  it("is 24 hours, and stays inside the duration the database function accepts", () => {
-    expect(OFFER_MINUTES).toBe(1440);
-    expect(OFFER_MINUTES).toBe(24 * 60);
-    // public.issue_pricing_offer raises 'invalid offer duration' above 1440 minutes.
+  it("is ten minutes, and stays inside the duration the database function accepts", () => {
+    expect(OFFER_MINUTES).toBe(10);
+    // public.issue_pricing_offer accepts 1 to 1440 minutes.
+    expect(OFFER_MINUTES).toBeGreaterThanOrEqual(1);
     expect(OFFER_MINUTES).toBeLessThanOrEqual(1440);
   });
 });
