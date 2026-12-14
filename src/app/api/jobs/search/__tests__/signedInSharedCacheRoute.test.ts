@@ -94,6 +94,8 @@ beforeEach(() => {
     NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co", NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon-fake", SUPABASE_URL: "https://fake.supabase.co",
     SUPABASE_SERVICE_ROLE_KEY: "service-role-fake", COMPANY_GROUP_ID_SECRET: "test-hmac-secret-012345678901234567890",
     NEXT_PUBLIC_BILLING_ENABLED: "true", __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
+    // Owner, 14 Dec: the number is the resume against the job, so each fixture reader needs a parsed resume to have one.
+    NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED: "true",
   });
   delete process.env[SIGNED_IN_CACHE_FLAG];
   delete process.env.RANKING_POOL_VERSION;
@@ -113,6 +115,18 @@ beforeEach(() => {
       prefs("pro-1", ["Data Engineer"], ["python"]),
     ],
     job_descriptions: [],
+    // One parsed resume per reader, each with its own skills and level, so the two Free users really do score
+    // differently and the per-user recompute has something to recompute.
+    onboarding_resume_profiles: [
+      { user_id: "free-1", parse_status: "parsed", source_storage_path: "resumes/free-1.pdf", profile: { jobTitles: ["Backend Engineer"], skills: ["Go", "Postgres"], yearsOfExperience: 5, preferredRoles: ["Backend Engineer"] } },
+      { user_id: "free-2", parse_status: "parsed", source_storage_path: "resumes/free-2.pdf", profile: { jobTitles: ["Product Designer"], skills: ["Figma"], yearsOfExperience: 3, preferredRoles: ["Product Designer"] } },
+      { user_id: "pro-1", parse_status: "parsed", source_storage_path: "resumes/pro-1.pdf", profile: { jobTitles: ["Data Engineer"], skills: ["Python", "Spark"], yearsOfExperience: 6, preferredRoles: ["Data Engineer"] } },
+    ],
+    onboarding_resume_uploads: [
+      { user_id: "free-1", storage_path: "resumes/free-1.pdf" },
+      { user_id: "free-2", storage_path: "resumes/free-2.pdf" },
+      { user_id: "pro-1", storage_path: "resumes/pro-1.pdf" },
+    ],
   };
   Object.assign(db, { jobReads: 0, gets: 0, sets: 0, fail: false });
   db.redis.clear();
