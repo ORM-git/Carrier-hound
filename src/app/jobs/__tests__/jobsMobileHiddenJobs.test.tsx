@@ -59,15 +59,47 @@ describe("phone: Hidden Jobs removed", () => {
     expect(JSON.parse(localStorage.getItem(KEY)!)).toHaveLength(1);
   });
 
-  it("the mobile filter sheet has no Hidden Jobs switch, chip or count", async () => {
-    await mount("/jobs");
-    fireEvent.click(screen.getByRole("button", { name: "Open filter settings" }));
-    await flush();
+  // The phone reaches two different sheets from the same button, and neither may carry Hidden Jobs:
+  // a signed-in reader gets their saved preferences, a guest gets the browse filters.
+  const HIDDEN_CONTROLS = () => {
     expect(screen.queryByRole("switch", { name: /Hidden Positions/i })).toBeNull();
     expect(screen.queryByText(/View Hidden Positions|jobs currently hidden|No jobs hidden yet/)).toBeNull();
     expect(screen.queryByRole("button", { name: /hidden jobs filter/i })).toBeNull();
+  };
+
+  it("a signed-in reader opens the saved-preferences sheet, which has no Hidden Jobs switch, chip or count", async () => {
+    h.prefs = {
+      roles: [],
+      categories: [],
+      employmentTypes: [],
+      locations: [],
+      remotePreference: "any",
+      onboardingCompleted: true,
+      eligibilityFilter: true,
+      excludedSkills: [],
+      updatedAt: "2026-12-13T00:00:00.000Z",
+    };
+    await mount("/jobs");
+    fireEvent.click(screen.getByRole("button", { name: "Open filter settings" }));
+    await flush();
+    // The saved sheet, not the guest one: a signed-in reader is never handed the browse filters.
+    const sheet = within(screen.getByRole("dialog", { name: "Preference" }));
+    sheet.getByRole("button", { name: "Update" });
+    expect(sheet.queryByRole("switch", { name: /Hidden Positions/i })).toBeNull();
+    expect(sheet.queryByText(/View Hidden Positions|jobs currently hidden|No jobs hidden yet/)).toBeNull();
+    expect(sheet.queryByRole("button", { name: /hidden jobs filter/i })).toBeNull();
+  });
+
+  it("a guest opens the browse filter dialog, which has no Hidden Jobs switch, chip or count", async () => {
+    h.user = null;
+    await mount("/jobs");
+    fireEvent.click(screen.getByRole("button", { name: "Open filter settings" }));
+    await flush();
+    HIDDEN_CONTROLS();
+    const dialog = within(screen.getByRole("dialog", { name: "Filter positions" }));
+    dialog.getByRole("button", { name: "Update" });
     // Applying the sheet never turns hidden-only mode on
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Filter positions" })).getByRole("button", { name: "Update" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Update" }));
     await flush();
     expect(lastUrl()).not.toContain("hidden=true");
   });
