@@ -1,16 +1,16 @@
 // The relaxation ladder's vocabulary and order (owner, 13 Dec). Pure functions, no route, no database.
 import { describe, expect, it } from "vitest";
-import { LADDER_RUNGS, NON_RUNG_RELAXATION, RELAXED_PILL, RUNG_LABEL, RUNG_RELAXATION, planRungs, relaxedReason, rungLabels } from "@/lib/jobs/relaxationLadder";
+import { LADDER_RUNGS, NON_RUNG_RELAXATION, RELAXED_PILL, RUNG_LABEL, RUNG_RELAXATION, orderRelaxations, planRungs, relaxedReason, rungLabels } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 
 describe("rung order", () => {
-  it("is date, job type, level, location, country - and nothing the reader can see on screen", () => {
-    // Category and work model were rungs until 13 Dec and both were removed, not reordered: a relaxed category
-    // answered a Design search with engineering jobs wearing a "Broader match" tag and a match score, and a relaxed
-    // work model answered a "Remote" chip with on-site rows. Both are statements the reader made on the screen in
-    // front of them. The list still does not end - it ends the widening at those two filters instead.
-    expect([...LADDER_RUNGS]).toEqual(["date", "job_type", "seniority", "place", "other_countries"]);
-    expect([...LADDER_RUNGS]).not.toContain("category");
+  it("is date, job type, level, location, category, country - the category second to last, the work model never", () => {
+    // Settled 14 Dec: the category is a rung again, but at the end rather than the start. The 11 Dec order put it
+    // first, so a Design search answered with engineering rows from row seven; 13 Dec removed it, which also stopped
+    // it ever giving way. Now it gives way only after every softer filter has, and the feed leaves the country only
+    // after the category itself has. The work model stays out: a relaxed work model answers a "Remote" chip with
+    // on-site rows, which is a question the reader did not ask.
+    expect([...LADDER_RUNGS]).toEqual(["date", "job_type", "seniority", "place", "category", "other_countries"]);
     expect([...LADDER_RUNGS]).not.toContain("work_model");
   });
 
@@ -25,17 +25,20 @@ describe("rung order", () => {
     expect(relaxedReason(["salary"])).toBe("Shown because you asked to see jobs below your salary floor");
   });
 
-  it("never plans the reader's category or work model, whatever is asked for", () => {
-    // The rungs are gone, so no flag can bring them back: the strongest form of "the category never relaxes" is that
-    // the planner cannot emit it. A reader who picked Design & UX gets Design & UX rows, fewer of them if that is all
-    // there are, and a reader who ticked Remote never sees an on-site row.
-    expect(planRungs({ category: true } as never)).toEqual([]);
-    expect(planRungs({ category: true, work_model: true } as never)).toEqual([]);
-    expect(planRungs({ category: true, date: true } as never)).toEqual(["date"]);
+  it("plans the category last but one, and never the work model, whatever is asked for", () => {
+    // The category is planned only in its own place: after every softer filter and before country. The work model
+    // cannot be planned at all, so a reader who ticked Remote never sees an on-site row from a rung.
+    expect(planRungs({ category: true })).toEqual(["category"]);
+    expect(planRungs({ category: true, work_model: true } as never)).toEqual(["category"]);
+    expect(planRungs({ category: true, date: true })).toEqual(["date", "category"]);
+    expect(planRungs({ category: true, other_countries: true, place: true })).toEqual(["place", "category", "other_countries"]);
   });
 
-  it("keeps country last: the one thing that must not open before the category", () => {
+  it("keeps country last, with the category immediately before it", () => {
+    // The owner treats country as the hard edge: the feed may leave the country only after the category the reader
+    // picked has already given way, and even then only to worldwide/open-remote rows.
     expect(LADDER_RUNGS[LADDER_RUNGS.length - 1]).toBe("other_countries");
+    expect(LADDER_RUNGS[LADDER_RUNGS.length - 2]).toBe("category");
   });
 
   it("plans only the filters this request actually set, in ladder order", () => {
@@ -47,7 +50,10 @@ describe("rung order", () => {
   });
 
   it("maps the category rung to the tier contract's key", () => {
-    expect(NON_RUNG_RELAXATION.category).toBe("role");
+    // The rung is the filter the reader picked; the tier contract calls that relaxation `role`. The mapping lives in
+    // the rung map, so a rung can never be planned under one name and stepped under another.
+    expect(RUNG_RELAXATION.category).toBe("role");
+    expect(NON_RUNG_RELAXATION.category).toBeUndefined();
     expect(RUNG_RELAXATION.other_countries).toBe("other_countries");
     for (const rung of LADDER_RUNGS) expect(RUNG_RELAXATION[rung]).toBeTruthy();
   });
@@ -91,5 +97,17 @@ describe("the switch ships on", () => {
     for (const value of ["false", "0", "off", "no", " FALSE "]) {
       expect(ladderEnabled({ TIER_CONTINUATION_ENABLED: value })).toBe(false);
     }
+  });
+});
+
+describe("a summary is put back into ladder order", () => {
+  it("never lets the order rows arrive in claim the country opened before the category", () => {
+    // The page is served in score order, so a summary built from the rows has to be sorted by the ladder first. The
+    // live shape of this: "other_countries" arriving before "role" because the country row happened to score higher.
+    expect(orderRelaxations(["other_countries", "role"])).toEqual(["role", "other_countries"]);
+    expect(orderRelaxations(["role", "job_type", "place"])).toEqual(["job_type", "place", "role"]);
+    // Reasons that are not rungs keep a fixed place after the rungs.
+    expect(orderRelaxations(["work_model", "other_countries", "salary"])).toEqual(["other_countries", "salary", "work_model"]);
+    expect(orderRelaxations([])).toEqual([]);
   });
 });

@@ -57,7 +57,7 @@ import { combineLevelClause, levelExceptionClause, levelExceptionTerms } from "@
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
-import { planRungs, rungLabels, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
+import { planRungs, rungLabels, orderRelaxations, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
 import { markDegradedRows } from "@/lib/jobs/degradedRowMarking";
 import { readLadderTail } from "@/lib/jobs/ladderTailRead";
 import { strictContinuationCovers, strictContinuationWindow } from "@/lib/jobs/strictContinuation";
@@ -578,20 +578,26 @@ async function getHandler(
       relevanceOrClause: buildRelevancePrefilter(answers)?.orClause ?? null,
     };
 
-    // Which relaxation names to put on a terminal row: the filters this request actually set, in the settled ladder
-    // order - date, job type, seniority, place, category, other countries, country last. Work model is deliberately not
-    // here: a relaxed work model answers a "Remote" chip with on-site rows (owner, 13 Dec), and it stopped being a rung
-    // for the same reason. Category is named "role" because that is the vocabulary a row already carries for it.
-    const relaxedRungsFor = (filters: typeof strictFilters): Relaxation[] => {
-      const rungs: Relaxation[] = [];
-      if (filters.date) rungs.push("date");
-      if (filters.jobType) rungs.push("job_type");
-      if (filters.level || filters.experience) rungs.push("seniority");
-      if (filters.location) rungs.push("place");
-      if (filters.category) rungs.push("role");
-      if (filters.countryCode) rungs.push("other_countries");
-      return rungs;
-    };
+    // Which relaxation names to put on a terminal row: the filters this request actually set, in ladder vocabulary.
+    const relaxedRungsFor = (filters: typeof strictFilters): Relaxation[] => [
+      // Read from the same plan the ladder steps, in the same order (Main, 14 Dec: one order in the code, not two).
+      // This used to be its own hand-written list, which could name a terminal row in an order the stepping never
+      // took - and did: it put the category before the country while the plan had them the other way round.
+      ...planRungs({
+        date: Boolean(filters.date),
+        job_type: Boolean(filters.jobType && filters.jobType.trim() && filters.jobType.trim().toLowerCase() !== "all"),
+        seniority: Boolean(
+          (filters.level && filters.level.trim() && filters.level.trim().toLowerCase() !== "all")
+          || (filters.experience && !["all", "all experience"].includes(filters.experience.trim().toLowerCase())),
+        ),
+        place: Boolean(filters.location && filters.location.trim() && filters.location.trim().toLowerCase() !== "all"),
+        category: Boolean(filters.category && filters.category.trim() && filters.category.trim().toLowerCase() !== "all"),
+        other_countries: Boolean(filters.countryCode && filters.countryCode.trim() && filters.countryCode.trim().toLowerCase() !== "all"),
+      }).map((rung) => RUNG_RELAXATION[rung]),
+      // The one filter the terminal state clears that is not a rung: a relaxed work model answers a "Remote" chip with
+      // on-site rows, so it never steps, but the tail does clear it and the row has to say so.
+      ...(filters.workModel || filters.remoteOnly ? (["work_model"] as Relaxation[]) : []),
+    ];
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
@@ -1634,6 +1640,9 @@ async function getHandler(
         // kept the level and dropped something else.
         seniority: { filters: { level: "", experience: "" } },
         place: { filters: { location: "" }, answers: (a) => ({ ...a, locations: [] }) }, // same country, any place
+        // The reader's own category, second to last: it gives way only after every softer filter has, and only before
+        // the feed leaves the country (settled 14 Dec).
+        role: { filters: { category: "" } },
         date: { filters: { date: "" } },
         job_type: { filters: { jobType: "" } },
         // T7 (owner 9 Dec): other countries, Free and paid alike (the Free mask applies as usual); the
@@ -1652,9 +1661,13 @@ async function getHandler(
         job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
         seniority: hasLevelFilter || hasExperienceFilter,
         place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"), // saved country-level places open at T7
+        // The category gives way second to last, after place and before country (settled 14 Dec).
+        category: explicitCategory,
         other_countries: Boolean((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
           || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))),
-      });
+        // The ladder owns the rung -> relaxation name mapping, so a rung can never be planned under one name and
+        // stepped under another.
+      }).map((rung) => RUNG_RELAXATION[rung]);
       const rowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
       rowsByIdForLadder = rowsById;
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
@@ -2152,9 +2165,11 @@ async function getHandler(
     // without a warning strip. The deadline fallback is the exception and keeps its own notice: it never ranked
     // anything, so its rows cannot carry a number or a pill that would be true. A row that already carries its own
     // rungs keeps them: a relaxed row's own reason is more specific than this one.
-    const servedRelaxations = Array.from(new Set(
+    // Put back into ladder order: the page is served in score order, so the order rows arrive in says nothing about
+    // which filter gave way first, and this summary must never claim the country opened before the category.
+    const servedRelaxations = orderRelaxations(Array.from(new Set(
       paginatedJobs.map((j: any) => tierProvenance?.get(j.id)?.relaxations?.[0]).filter((r): r is Relaxation => Boolean(r)),
-    ));
+    )));
     // A (owner, 13 Dec): a degraded answer with no rows is a failure dressed as a success. Measured live on build
     // 0b3a67ed: 2 of 5 sequential and 4 of 8 concurrent personalized requests answered 200 with jobs: [] and
     // x-cm-degraded: pool-timeout-fallback, because the cheap fallback's newest rows were all removed by the reader's

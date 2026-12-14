@@ -199,8 +199,8 @@ describe("flag on", () => {
     expect(status).toBe(200);
     // One strict pool read, then the strict continuation that proves those filters are finished (owner 14 Dec:
     // the pool is a cap, not an ending), then +other_countries (worldwide remote only: the on-site US rows stay
-    // out), then the terminal continuation that keeps the list going instead of ending (owner 13 Dec). One read
-    // fewer than main: the category is not a rung (owner 13 Dec), so there is no +role read to make.
+    // out), then the terminal continuation that keeps the list going instead of ending (owner 13 Dec). No +role read
+    // here: this request sets no category filter, and a rung never relaxes something the reader did not ask for.
     expect(state.jobQueries).toBe(4);
     const prov = body.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations]);
     expect(prov.slice(0, 2).map((p: any) => p[1])).toEqual([0, 0]);
@@ -217,8 +217,8 @@ describe("flag on", () => {
     state.tables.jobs = [...state.tables.jobs, WW, ONSITE];
     state.tables.jobs_public = state.tables.jobs;
     const { body } = await call("&country_code=IN");
-    // Country still opens last, and only to worldwide/open-remote rows. The in-country off-category row that used to
-    // arrive alongside it (t2-in-sales, via the role rung) no longer arrives at all: the category is not a rung.
+    // Country still opens last, and only to worldwide/open-remote rows. t2-in-sales does not arrive because this
+    // request sets no category filter, so there is no role rung to step - not because the category cannot open.
     expect(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations])).toEqual(
       expect.arrayContaining([["t7-ww-frontend", ["other_countries"]]]),
     );
@@ -261,8 +261,8 @@ describe("flag on", () => {
   });
 });
 
-describe("owner 13 Dec: the category never opens, whatever else does", () => {
-  it("category + job type: the job type opens, the off-category row never arrives", async () => {
+describe("settled 14 Dec: the category opens last but one, and only after everything softer", () => {
+  it("category + job type: the job type opens first, then the category, and the off-category row arrives last", async () => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const strict = job("o0-full", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
     const partTime = job("o1-part", { title: "Frontend Developer", location: "Pune, India", country_code: "IN", country: "IN", job_type: "part-time" });
@@ -270,22 +270,24 @@ describe("owner 13 Dec: the category never opens, whatever else does", () => {
     state.tables.jobs = [strict, partTime, sales];
     state.tables.jobs_public = state.tables.jobs;
     const { body } = await call("&category=engineering&jobType=full-time&country_code=IN");
-    // The screenshot defect, pinned twice over. The category was the FIRST rung on 11 Dec, so Sales arrived at row
-    // seven. It was then the second-to-last rung, so it still arrived. Since 13 Dec it is not a rung at all: the job
-    // type opens, and the off-category row never appears however soft the other filters get.
+    // The screenshot defect was the category being the FIRST rung on 11 Dec, so Sales arrived at row seven. Settled
+    // 14 Dec: the category is a rung again, but second to last. The job type gives way first, the category only after
+    // it, and the off-category row arrives at that rung carrying both relaxations - so it can never appear as if it
+    // were a match for the category the reader picked.
     expect(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations])).toEqual([
       ["o0-full", []],
       ["o1-part", ["job_type"]],
+      // The tier contract's key for a category relaxation is `role`, and each tier's rows name their own rung.
+      ["o2-sales", ["role"]],
     ]);
-    expect(ids(body)).not.toContain("o2-sales");
-    expect(body.relaxed).toEqual({ rungs: ["job_type"], labels: ["Job type"] });
+    expect(body.relaxed).toEqual({ rungs: ["job_type", "role"], labels: ["Job type", "Category"] });
   });
 
-  it("a category chip with nothing softer to open ends at the strict rows rather than widening the category", async () => {
-    // The trade he asked for, stated as a test: fewer honest rows beats more rows that are not what was asked for.
-    // This reader has a category chip and nothing else, so there is no rung left to step down and the page is the
-    // strict rows. It used to widen the category here, which is exactly the behaviour that put engineering jobs at the
-    // top of a Design search.
+  it("a category chip with nothing softer keeps its own rows first, then widens once, labelled", async () => {
+    // This reader has a category chip and nothing else, so the category is the only rung. Its own rows come first and
+    // the off-category row arrives only after they run out, at its own rung, carrying the relaxation. That is the
+    // difference from 11 Dec, when the category was the first rung and engineering jobs answered a Design search from
+    // row seven: the order is now last, and the row says why it is there.
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const strict = job("g0-eng", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
     const offCategory = job("g1-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN" });
@@ -293,9 +295,40 @@ describe("owner 13 Dec: the category never opens, whatever else does", () => {
     state.tables.jobs_public = state.tables.jobs;
     const { status, body } = await call("&category=engineering", "tok-user-no-answers");
     expect(status).toBe(200);
-    expect(ids(body)).toEqual(["g0-eng"]);
-    expect(body.jobs.map((j: any) => j.tierProvenance)).toEqual([{ tier: 0, relaxations: [] }]);
-    expect(body.relaxed).toBeUndefined();
+    expect(ids(body)).toEqual(["g0-eng", "g1-sales"]);
+    expect(body.jobs.map((j: any) => j.tierProvenance)).toEqual([
+      { tier: 0, relaxations: [] },
+      { tier: 1, relaxations: ["role"] },
+    ]);
+    expect(body.relaxed).toEqual({ rungs: ["role"], labels: ["Category"] });
+  });
+
+  it("his own set's shape - marketing + IN + full-time: one batch per rung, named, and country only after category", async () => {
+    // The filter set from the owner's own screenshot (Marketing & Growth, India, full-time), rebuilt from fixtures so
+    // the batch order is visible without the database. Each row is the first of its batch and carries the rung that
+    // let it in: strict first, then job type, then category, then country. If the country ever came before the
+    // category, this order changes and the test fails.
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const strict = job("h0-strict", { title: "Growth Marketer", category: "marketing", location: "Pune, India", country_code: "IN", country: "IN", job_type: "full-time" });
+    const otherType = job("h1-part", { title: "Growth Marketer", category: "marketing", location: "Pune, India", country_code: "IN", country: "IN", job_type: "part-time" });
+    const offCategory = job("h2-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN", job_type: "full-time" });
+    const outOfCountry = job("h3-ww", { title: "Growth Marketer", category: "marketing", location: "Remote", remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide", country_code: "US", country: "US", job_type: "full-time" });
+    state.tables.jobs = [strict, otherType, offCategory, outOfCountry];
+    state.tables.jobs_public = state.tables.jobs;
+    const { status, body } = await call("&category=marketing&country_code=IN&jobType=full-time");
+    expect(status).toBe(200);
+    // The rows are served in score order, not in batch order (owner, 13 Dec: every row shows its number and the page
+    // is ordered by it), so the batch a row came from is read from its tier, and the batch ORDER is read from the
+    // plan. That is the property that matters: the country's tier number is higher than the category's, so the
+    // country could not have given way before the category did.
+    const tierOf = (id: string) => body.jobs.find((j: any) => j.id === id).tierProvenance;
+    expect(tierOf("h0-strict")).toEqual({ tier: 0, relaxations: [] });
+    expect(tierOf("h1-part")).toEqual({ tier: 1, relaxations: ["job_type"] });
+    expect(tierOf("h2-sales")).toEqual({ tier: 2, relaxations: ["role"] });
+    expect(tierOf("h3-ww")).toEqual({ tier: 3, relaxations: ["other_countries"] });
+    expect(tierOf("h2-sales").tier).toBeLessThan(tierOf("h3-ww").tier);
+    // The declared order, which is the batch order: job type, then the category, then the country.
+    expect(body.relaxed).toEqual({ rungs: ["job_type", "role", "other_countries"], labels: ["Job type", "Category", "Country"] });
   });
 
   it("ladder off: the same request is the strict page only, and no row claims a relaxation", async () => {
