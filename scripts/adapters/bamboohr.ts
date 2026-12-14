@@ -13,6 +13,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
 } from '../utils/sanitizer';
+import { placePart } from '../utils/placePart';
 
 interface BambooHRJob {
   id?: string | number;
@@ -128,9 +129,9 @@ export class BambooHRAdapter implements SourceAdapter {
       .map((j): NormalizedJob => {
         const jobId = String(j.id || j.jobOpeningId);
         const title = cleanText(j.jobOpeningName || j.title || '');
-        const locParts = [j.location?.city, j.location?.state, j.location?.country].filter(Boolean);
+        const locParts = [placePart(j.location?.city), placePart(j.location?.state), placePart(j.location?.country)].filter((p): p is string => Boolean(p));
         if (locParts.length === 0) {
-          locParts.push(...[j.atsLocation?.city, j.atsLocation?.state || j.atsLocation?.province, j.atsLocation?.country].filter(Boolean));
+          locParts.push(...[placePart(j.atsLocation?.city), placePart(j.atsLocation?.state) || placePart(j.atsLocation?.province), placePart(j.atsLocation?.country)].filter((p): p is string => Boolean(p)));
         }
         const location = cleanText(locParts.join(', ') || 'Unspecified');
         const remote = Boolean(j.isRemote) || j.locationType === 'remote' || detectRemote(title, location);
