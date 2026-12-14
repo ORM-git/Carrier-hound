@@ -193,6 +193,25 @@ describe("GET /api/jobs/demo", () => {
     expect((await outside.json()).error).toBe("not_in_session");
   });
 
+  it("says no-store on every answer, so a cached copy can never outlive the token", async () => {
+    const { body } = await mintSession();
+    db.jobRows = [jobRow(IDS[0])];
+    const { GET } = await import("../demo/route");
+    const ok = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`));
+    expect(ok.headers.get("cache-control")).toBe("no-store");
+    const refused = await GET(new Request("https://careermonke.test/api/jobs/demo?token=abc.def"));
+    expect(refused.headers.get("cache-control")).toBe("no-store");
+    const { POST } = await import("../demo/session/route");
+    const dark = await POST(
+      new Request("https://careermonke.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ category: "engineering" }),
+      })
+    );
+    expect(dark.headers.get("cache-control")).toBe("no-store");
+  });
+
   it("refuses a token it did not sign", async () => {
     const { GET } = await import("../demo/route");
     const res = await GET(new Request("https://careermonke.test/api/jobs/demo?token=abc.def"));

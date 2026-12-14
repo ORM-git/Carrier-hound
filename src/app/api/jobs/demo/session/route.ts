@@ -14,6 +14,16 @@ const log = createLogger({ context: { route: "/api/jobs/demo/session" } });
 /** Off is a 404, not a 403: while the funnel is dark the route does not exist, which is what the client falls back on. */
 const NOT_FOUND = { error: "not_found" };
 
+/**
+ * Nothing on this route is cacheable. The session names twelve rows a guest may see unmasked for fifteen minutes;
+ * a cached copy would outlive the token that authorised it, so every answer says so explicitly.
+ */
+const NO_STORE_HEADERS = { "cache-control": "no-store" };
+
+function json(body: unknown, status = 200) {
+  return NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
+}
+
 /** The category the tour picked, as the catalog hands it back. Nothing else is accepted, and nothing is guessed. */
 function readCategory(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -66,13 +76,13 @@ export async function POST(request: Request) {
   } catch {}
 
   if (!demoFunnelEnabled(cfEnv)) {
-    return NextResponse.json(NOT_FOUND, { status: 404 });
+    return json(NOT_FOUND, 404);
   }
 
   const secret = demoSigningSecret(cfEnv);
   if (!secret) {
     log.error("demo session: no signing secret in the environment");
-    return NextResponse.json({ error: "not_configured" }, { status: 503 });
+    return json({ error: "not_configured" }, 503);
   }
 
   let body: any = null;
@@ -83,12 +93,12 @@ export async function POST(request: Request) {
   }
   const category = readCategory(body?.category);
   if (!category) {
-    return NextResponse.json({ error: "bad_category" }, { status: 400 });
+    return json({ error: "bad_category" }, 400);
   }
 
   const supabaseAdmin = getSupabaseAdminClient(cfEnv);
   if (await signedInReader(request, supabaseAdmin)) {
-    return NextResponse.json({ error: "signed_in" }, { status: 401 });
+    return json({ error: "signed_in" }, 401);
   }
 
   const { data, error } = await supabaseAdmin
@@ -103,14 +113,14 @@ export async function POST(request: Request) {
 
   if (error) {
     log.error("demo session: id query failed", { category, error: String((error as any)?.message || error) });
-    return NextResponse.json({ error: "query_failed" }, { status: 500 });
+    return json({ error: "query_failed" }, 500);
   }
 
   const ids = ((data || []) as Array<{ id: string }>).map((row) => row.id).filter(Boolean);
   if (ids.length === 0) {
-    return NextResponse.json({ error: "no_demo_jobs" }, { status: 404 });
+    return json({ error: "no_demo_jobs" }, 404);
   }
 
   const token = await mintDemoSession({ ids, category, secret });
-  return NextResponse.json({ token, ids });
+  return json({ token, ids });
 }

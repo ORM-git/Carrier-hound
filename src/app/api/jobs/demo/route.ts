@@ -17,6 +17,16 @@ const log = createLogger({ context: { route: "/api/jobs/demo" } });
 
 const NOT_FOUND = { error: "not_found" };
 
+/**
+ * Nothing on this route is cacheable. The session names twelve rows a guest may see unmasked for fifteen minutes;
+ * a cached copy would outlive the token that authorised it, so every answer says so explicitly.
+ */
+const NO_STORE_HEADERS = { "cache-control": "no-store" };
+
+function json(body: unknown, status = 200) {
+  return NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
+}
+
 /** Exactly the columns the card renders, and no description: the demo shows cards, and a lean row keeps the read small. */
 const DEMO_COLUMNS = [
   "id",
@@ -98,24 +108,24 @@ export async function GET(request: Request) {
   } catch {}
 
   if (!demoFunnelEnabled(cfEnv)) {
-    return NextResponse.json(NOT_FOUND, { status: 404 });
+    return json(NOT_FOUND, 404);
   }
 
   const secret = demoSigningSecret(cfEnv);
   if (!secret) {
     log.error("demo read: no signing secret in the environment");
-    return NextResponse.json({ error: "not_configured" }, { status: 503 });
+    return json({ error: "not_configured" }, 503);
   }
 
   const url = new URL(request.url);
   const session = await verifyDemoSession(url.searchParams.get("token") || "", { secret });
   if (!session) {
-    return NextResponse.json({ error: "invalid_token" }, { status: 401 });
+    return json({ error: "invalid_token" }, 401);
   }
 
   const wantedId = (url.searchParams.get("id") || "").trim();
   if (wantedId && !session.ids.includes(wantedId)) {
-    return NextResponse.json({ error: "not_in_session" }, { status: 404 });
+    return json({ error: "not_in_session" }, 404);
   }
   const wanted = wantedId ? [wantedId] : session.ids;
 
@@ -123,15 +133,15 @@ export async function GET(request: Request) {
   const { data, error } = await supabaseAdmin.from("jobs").select(DEMO_COLUMNS).in("id", wanted);
   if (error) {
     log.error("demo read: row query failed", { error: String((error as any)?.message || error) });
-    return NextResponse.json({ error: "query_failed" }, { status: 500 });
+    return json({ error: "query_failed" }, 500);
   }
 
   // The token's order is the tour's order: the first id is the row the post-pricing step leaves open.
   const byId = new Map<string, any>(((data || []) as any[]).map((row) => [row.id, row]));
   const jobs = wanted.filter((id) => byId.has(id)).map((id) => toDemoCard(byId.get(id)));
   if (jobs.length === 0) {
-    return NextResponse.json({ error: "no_demo_jobs" }, { status: 404 });
+    return json({ error: "no_demo_jobs" }, 404);
   }
 
-  return NextResponse.json({ jobs });
+  return json({ jobs });
 }
