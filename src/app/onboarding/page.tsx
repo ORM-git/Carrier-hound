@@ -17,6 +17,7 @@ import { phCapture } from "@/lib/analytics/posthog";
 import { Loader2, AlertCircle } from "lucide-react";
 import { toast } from "react-toastify";
 import OnboardingStep1 from "@/components/onboarding/OnboardingStep1";
+import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import OnboardingStep2, { ResumeParseSummary } from "@/components/onboarding/OnboardingStep2";
 import { setFirstJobsMarker } from "@/components/onboarding/onboardingMarkers";
 import { isOnboardingActive } from "@/config/onboarding";
@@ -297,17 +298,14 @@ function OnboardingPageInner() {
   };
 
   if (checkingAuth) {
+    // Same load screen as the sign-in hand-off, so the chain reads as one app (owner, 14 Dec: "After signin - load
+    // screen").
     return (
-      <div
-        role="status"
-        aria-label="Checking account status"
-        aria-live="polite"
-        className="min-h-screen flex flex-col items-center justify-center p-4 bg-zinc-50 dark:bg-zinc-950 text-zinc-500"
-      >
-        <Loader2 className="w-8 h-8 animate-spin text-[#0020B0] lg:text-brand-600 mb-3" aria-hidden="true" />
-        <span className="text-sm font-medium">Checking account status...</span>
-        <span className="sr-only">Checking account status</span>
-      </div>
+      <AppLoadScreen
+        label="Loading your account…"
+        detail="Checking your saved preferences so we open the right step."
+        testId="onboarding-load-screen"
+      />
     );
   }
 

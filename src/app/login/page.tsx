@@ -9,6 +9,7 @@ import { getValidatedAuthUser } from "@/lib/auth/session";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { consumeSessionLost } from "@/lib/auth/sessionLoss";
 import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
+import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import { getSiteUrl } from "@/lib/siteUrl";
 import { validateEmail, friendlyAuthError } from "@/lib/auth/passwordAuth";
 import PasswordInput from "@/components/auth/PasswordInput";
@@ -52,6 +53,9 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [mode, setMode] = useState<"signin" | "forgot" | "resetSent">("signin");
   const [resendTimer, setResendTimer] = useState(0);
+  // A signed-in hand-off keeps the load screen up instead of flashing the form again while /auth/callback takes
+  // over (owner, 14 Dec, verbatim: "After signin - load screen").
+  const [enteringApp, setEnteringApp] = useState(false);
 
   // Read search params via window.location (safe for static export)
   useEffect(() => {
@@ -154,6 +158,7 @@ export default function LoginPage() {
         return;
       }
       // Same post-auth path as Google: /auth/callback applies the onboarding/returnTo routing.
+      setEnteringApp(true);
       router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`);
     } catch {
       setError(friendlyAuthError(null, "signin"));
@@ -218,7 +223,13 @@ export default function LoginPage() {
     }
   };
 
-  return (
+  return enteringApp ? (
+    <AppLoadScreen
+      label="Signing you in to Career Monke…"
+      detail="Verifying your secure credentials. This only takes a moment."
+      testId="login-load-screen"
+    />
+  ) : (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between relative overflow-x-hidden">
       <GuideHeader />
       <main
