@@ -8,7 +8,7 @@ import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } f
 import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
-import { applyRequiredYears, parseExcludedSkillParams, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -517,7 +517,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // it filters the rows it already fetched. Gating the KEYS on it made a saved exclusion silently inert in
     // production (measured 14 Dec: excluding ["Python"] returned the same 25 ids as no exclusion, three of them
     // carrying Python). The keys are kept whenever the request can be filtered at all.
-    const excludedSkillKeys = hasServiceKey ? excludedParse.keys : [];
+    // 15 Dec, live on build a0b9b090e628: the ungated version answers 500 for ANY excludedSkills value - a nonsense
+    // skill as much as a real one - while the same request without the param answers 200. That is the ef04af16 throw
+    // again, and the per-row fail-open wrapper does not catch it, so it is not in the filter: it is somewhere else
+    // that only runs when the keys are non-empty. Until that is identified, the gate is back and the route is inert
+    // for a saved exclusion, which is a wrong list but not an error card. The wrapper stays: when the gate is lifted
+    // again the filter still cannot 500 on a row.
+    const excludedSkillKeys =
+      hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
     // The throw that made this route answer 500 for any excludedSkills value on 14 Dec (ef04af16) was never
     // reproduced, and a filter must never turn a feed into an error card. So the exclusion runs behind this wrapper:
     // if it throws on a row shape we have not seen, the row is kept and the route still answers.
