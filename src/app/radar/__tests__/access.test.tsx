@@ -2,7 +2,7 @@
 import React from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const h = vi.hoisted(() => ({ user: null as any, pro: false, definitive: true, replace: vi.fn(), shell: null as any }));
+const h = vi.hoisted(() => ({ user: null as any, pro: false, definitive: true, hang: false, replace: vi.fn(), shell: null as any }));
 vi.mock("next/navigation", () => {
   const router = { replace: h.replace };
   return { useRouter: () => router };
@@ -19,7 +19,7 @@ vi.mock("@/components/billing/ProLockScreen", () => ({
 }));
 vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => h.user }));
 vi.mock("@/lib/billing/subscription", () => ({
-  getProAccessStatus: async () => ({ isPro: h.pro, isDefinitive: h.definitive }),
+  getProAccessStatus: async () => (h.hang ? new Promise(() => {}) : { isPro: h.pro, isDefinitive: h.definitive }),
 }));
 import RadarPage from "../page";
 afterEach(cleanup);
@@ -27,6 +27,7 @@ beforeEach(() => {
   h.user = { id: "fixture-owner" };
   h.pro = false;
   h.definitive = true;
+  h.hang = false;
   h.replace.mockReset();
 });
 describe("Radar route access stays closed", () => {
@@ -55,6 +56,22 @@ describe("Radar route access stays closed", () => {
     await screen.findByTestId("upgrade");
     expect(h.shell?.isPro).toBe(false);
   });
+  it("a billing read that never settles turns into the retry state, not a permanent spinner", async () => {
+    vi.useFakeTimers();
+    try {
+      h.hang = true;
+      render(<RadarPage />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4100);
+      });
+      expect(screen.getByTestId("radar-access-retry")).toBeTruthy();
+      expect(screen.queryByText(/Checking radar access/)).toBeNull();
+      expect(screen.queryByTestId("upgrade")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("renders only after confirmed Pro check", async () => {
     h.pro = true;
     render(<RadarPage />);

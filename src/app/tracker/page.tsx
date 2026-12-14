@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import AppIconRail from "@/components/shell/AppIconRail";
 import AppTopBar from "@/components/shell/AppTopBar";
+import PlanUnconfirmedPanel from "@/components/billing/PlanUnconfirmedPanel";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
 import CompanyLogo from "@/components/CompanyLogo";
 import {
@@ -298,7 +299,7 @@ export default function TrackerPage() {
     rejected: applications.filter((a) => a.stage === "rejected").length,
   };
 
-  if (isLoading || (!isPro && !isProDefinitive)) {
+  if (isLoading) {
     return (
       <LoggedInAppShell pageLabel="TRACKER" user={user} isPro={isProDefinitive ? isPro : undefined}>
         <div className="max-w-[1400px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
@@ -313,6 +314,18 @@ export default function TrackerPage() {
             ))}
           </div>
         </div>
+      </LoggedInAppShell>
+    );
+  }
+
+  // The billing answer did not land. No plan furniture and no skeleton that never fills: say we could not
+  // confirm the plan and offer the retry that resolves it. Tracker is a Pro surface (a definitively Free
+  // reader gets the lock screen below), so the board stays shut rather than painting Pro content to a reader
+  // whose plan we do not know.
+  if (!isProDefinitive) {
+    return (
+      <LoggedInAppShell pageLabel="TRACKER" user={user}>
+        <PlanUnconfirmedPanel testId="tracker-plan-retry" onRetry={() => void loadData(user?.id)} />
       </LoggedInAppShell>
     );
   }

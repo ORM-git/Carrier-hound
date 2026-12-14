@@ -60,6 +60,29 @@ describe("/tracker header and a plan it has not read", () => {
     expect(plans.every((p) => p === "unknown")).toBe(true);
   });
 
+  it("says it could not confirm the plan instead of holding a skeleton that never fills", async () => {
+    h.pro = { isPro: false, isDefinitive: false, isLoading: true };
+    render(<TrackerPage />);
+
+    await screen.findByTestId("tracker-plan-retry");
+    expect(document.querySelectorAll(".animate-pulse").length).toBe(0);
+  });
+
+  it("paints no upgrade promo while the plan is unknown, and no lock either", async () => {
+    h.pro = { isPro: false, isDefinitive: false, isLoading: true };
+    render(<TrackerPage />);
+
+    await screen.findByTestId("tracker-plan-retry");
+    expect(screen.queryByTestId("pro-lock")).toBeNull();
+  });
+
+  it("still shows the Pro lock screen to a reader we know is Free", async () => {
+    render(<TrackerPage />);
+
+    await screen.findByTestId("pro-lock");
+    expect(screen.queryByTestId("tracker-plan-retry")).toBeNull();
+  });
+
   it("hands the shell a definitive Free once the answer lands", async () => {
     render(<TrackerPage />);
 

@@ -108,13 +108,16 @@ export default function ResumePage() {
 
   const loadData = useCallback(async (userId?: string) => {
     setReadFailed(false);
+    // The plan never gates the resume. A billing read that fails or stalls used to hold this page in its
+    // skeleton for ever, because the whole load waited on it. It arrives on its own; the resume draws now.
+    void getProAccessStatus(userId)
+      .then((proRes) => {
+        setIsPro(Boolean(proRes.isPro));
+        setIsProDefinitive(Boolean(proRes.isDefinitive));
+      })
+      .catch(() => {});
     try {
-      const [proRes, cp] = await Promise.all([
-        getProAccessStatus(userId),
-        getCandidateProfile(userId),
-      ]);
-      setIsPro(proRes.isPro);
-      setIsProDefinitive(Boolean(proRes.isDefinitive));
+      const cp = await getCandidateProfile(userId);
       if (cp && cp.confirmedAt) {
         setCandidate(cp);
         setStoredResumeFile(null);
@@ -238,7 +241,7 @@ export default function ResumePage() {
   // Own Resume page, upload and manual entry are open to every signed-in user (Free and Pro).
   // Pro stays only for the AI extras (isPro is still passed to them).
   if (loading) {
-    return <ResumeSkeleton user={user} isPro={isPro} />;
+    return <ResumeSkeleton user={user} isPro={isProDefinitive ? isPro : undefined} />;
   }
 
   const isConfirmed = Boolean(candidate && candidate.confirmedAt);

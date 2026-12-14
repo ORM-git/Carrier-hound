@@ -210,7 +210,7 @@ export default function ProfilePage() {
     <LoggedInAppShell
       pageLabel="PROFILE"
       user={user}
-      isPro={isPro}
+      isPro={isProDefinitive ? isPro : undefined}
     >
       <div className="sm:hidden bg-[#F4F5F7] px-3 py-3">
         {user && <MobileProfileSources key={user.id} email={user.email} initialLinkedinUrl={typeof user.user_metadata?.linkedin_url === "string" ? user.user_metadata.linkedin_url : ""} candidate={candidate} isPro={isProDefinitive ? isPro : undefined} onProfileConfirmed={profile => {setCandidate(profile);}} />}

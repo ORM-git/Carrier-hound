@@ -12,7 +12,14 @@ vi.mock("@/lib/billing/subscription", () => billing);
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: () => {}, push: () => {} }), useSearchParams: () => new URLSearchParams(), usePathname: () => "/profile" }));
 vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => ({ id: "u-1", email: "payer@example.invalid", user_metadata: {} }) }));
 vi.mock("@/lib/resume/storage", () => ({ getCandidateProfile: async () => null, saveConfirmedCandidateProfile: vi.fn() }));
-vi.mock("@/components/shell/LoggedInAppShell", () => ({ default: ({ children }: any) => children }));
+vi.mock("@/components/shell/LoggedInAppShell", () => ({
+  default: ({ children, isPro }: any) => (
+    <div>
+      <span data-testid="profile-shell-plan">{isPro === undefined ? "unknown" : String(isPro)}</span>
+      {children}
+    </div>
+  ),
+}));
 vi.mock("@/components/profile/ProfileDrawers", () => ({ default: () => null }));
 vi.mock("@/components/profile/MobileProfileSources", () => ({
   default: ({ isPro }: any) => (
@@ -31,6 +38,20 @@ describe("/profile hands the resume surfaces a plan only when it is definitive",
     render(<ProfilePage />);
     await waitFor(() => expect(screen.getByTestId("sources-probe")).toBeTruthy());
     expect(screen.getByTestId("sources-probe").getAttribute("data-pro")).toBe("undefined");
+  });
+
+  it("the page shell paints no plan while the answer is not definitive", async () => {
+    billing.getProAccessStatus.mockResolvedValue({ isPro: false, isDefinitive: false, status: "unknown" });
+    render(<ProfilePage />);
+    await waitFor(() => expect(screen.getByTestId("profile-shell-plan")).toBeTruthy());
+    expect(screen.getByTestId("profile-shell-plan").textContent).toBe("unknown");
+  });
+
+  it("the page shell still says Free once the answer is definitive", async () => {
+    billing.getProAccessStatus.mockResolvedValue({ isPro: false, isDefinitive: true, status: "none" });
+    render(<ProfilePage />);
+    await waitFor(() => expect(screen.getByTestId("profile-shell-plan")).toBeTruthy());
+    expect(screen.getByTestId("profile-shell-plan").textContent).toBe("false");
   });
 
   it("a definitive Free answer still passes Free", async () => {
