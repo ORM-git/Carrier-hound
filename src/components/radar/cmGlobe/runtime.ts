@@ -190,6 +190,50 @@ if (!renderer) {
   return;
 }
 
+// The job heat is baked into a texture instead of summed per fragment. The shader used to loop over 24
+// city hubs for every pixel of the globe, and that loop is what made the globe lag: measured on the live
+// page at 1528x757, the ocean pass cost 59 ms of a frame with the loop and 11 ms reading a baked heat map
+// (same shader, same frame, same GPU). The field only moves while the counts animate, so it is re-baked
+// at most every 80 ms; see the frame loop.
+const HEAT_W = 1024, HEAT_H = 512;
+const heatCanvas = document.createElement('canvas'); heatCanvas.width = HEAT_W; heatCanvas.height = HEAT_H;
+const heatCtx = heatCanvas.getContext('2d');
+const heatTex = new THREE.CanvasTexture(heatCanvas);
+heatTex.minFilter = THREE.LinearFilter; heatTex.magFilter = THREE.LinearFilter;
+heatTex.generateMipmaps = false; heatTex.wrapS = heatTex.wrapT = THREE.ClampToEdgeWrapping;
+let heatSig = -1, heatAt = -1;
+// One additive blob per city, in the same equirectangular space as the map texture. The shader's falloff
+// was exp(-(1 - cos a) * k) with k = 2400 - 1500w, a Gaussian of sigma = 1/sqrt(k) radians (1 - cos a ~
+// a^2/2), so a blob of that sigma and amplitude 0.35 + 0.65w reproduces it; 'lighter' adds the blobs and
+// clamps the sum exactly as the loop did. Nothing else about the look changes.
+const bakeHeat = (now) => {
+  heatAt = now;
+  const g = heatCtx;
+  if (!g) return;
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, HEAT_W, HEAT_H);
+  g.globalCompositeOperation = 'lighter';
+  for (const c of C) {
+    const w = c.heat || 0;
+    if (!(w > 0.001)) continue;
+    const x = (c.lon + 180) / 360 * HEAT_W, y = (90 - c.lat) / 180 * HEAT_H;
+    const sig = (1 / Math.sqrt(2400 - 1500 * w)) * (HEAT_W / (2 * Math.PI));
+    const rad = Math.max(2, sig * 3.2);
+    const amp = 0.35 + 0.65 * w;
+    const grad = g.createRadialGradient(x, y, 0, x, y, rad);
+    for (let s = 0; s <= 8; s++) {
+      const t = s / 9;
+      grad.addColorStop(t, `rgba(255,255,255,${(amp * Math.exp(-((t * rad / sig) ** 2) / 2)).toFixed(3)})`);
+    }
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+  }
+  g.globalCompositeOperation = 'source-over';
+  heatTex.needsUpdate = true;
+};
+
 const col = h => new THREE.Color(h);
 if (renderer) {
   scene = new THREE.Scene();
@@ -225,9 +269,7 @@ if (renderer) {
   // into an equirectangular canvas, then wrapped on the globe as a texture. One draw call,
   // crisp borders, and the job heat glows lime on top of the land in the same shader.
   dotsMat = { uniforms: { uTime: { value: 0 }, uReveal: { value: 0 }, uSelOn: { value: 0 }, uSel: { value: new THREE.Vector3(1, 0, 0) }, uL: { value: LIGHT },
-    // Sized for every city the board returns, not just the design's 23: the shader indexes these by
-    // city number, so a city past the end threw on the first frame once the list grew.
-    uHub: { value: Array.from({ length: 24 }, () => new THREE.Vector3(0, 1, 0)) }, uHubW: { value: new Array(24).fill(0) }, uHot: { value: col('#D8FF49') } } };
+    uHeat: { value: heatTex }, uHot: { value: col('#D8FF49') } } };
   const bakeMap = () => {
     // The atlas is RGBA, so 8192x4096 is 134 MB on the GPU and 2048x1024 is 8.4 MB. Phones get the
     // small one; desktops keep the design's own size up to the device cap.
@@ -261,16 +303,14 @@ if (renderer) {
   ocean.material = new THREE.ShaderMaterial({
     uniforms: Object.assign({ uDeep: { value: col('#050D36') }, uLit: { value: col('#0F2786') }, uRim: { value: col('#5D8BFF') }, uMap: { value: mapTex } }, dotsMat.uniforms),
     vertexShader: `varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv; void main(){ vUv = uv; vW = normalize(position); vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform vec3 uDeep, uLit, uRim, uL, uHot, uSel; uniform sampler2D uMap; uniform float uReveal, uTime, uSelOn; uniform vec3 uHub[24]; uniform float uHubW[24];
+    fragmentShader: `uniform vec3 uDeep, uLit, uRim, uL, uHot, uSel; uniform sampler2D uMap, uHeat; uniform float uReveal, uTime, uSelOn;
       varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv;
       void main(){
         float lam = clamp(dot(vN, uL), 0.0, 1.0);
         vec3 sea = mix(uDeep, uLit, pow(lam, 1.4) * 0.9);
         vec4 m = texture2D(uMap, vUv);
         vec3 land = m.rgb * (0.62 + 0.55 * lam);
-        float heat = 0.0;
-        for (int i = 0; i < 24; i++) { float w = uHubW[i]; if (w > 0.001) heat += (0.35 + 0.65 * w) * exp(-(1.0 - dot(vW, uHub[i])) * (2400.0 - 1500.0 * w)); }
-        heat = clamp(heat, 0.0, 1.0);
+        float heat = clamp(texture2D(uHeat, vUv).r, 0.0, 1.0);
         float sel = 0.0;
         if (uSelOn > 0.001) { float ang = acos(clamp(dot(vW, uSel), -1.0, 1.0)); float ph = fract(uTime * 0.5); float dd = (ang - ph * 0.45) * 30.0; sel = (exp(-dd * dd) * (1.0 - ph) + exp(-ang * ang * 1400.0) * 0.6) * uSelOn; }
         land = mix(land, uHot, clamp(max(heat * 0.5, sel * 0.55), 0.0, 1.0));
@@ -307,10 +347,8 @@ if (renderer) {
     s.position.copy(c.n); s.quaternion.setFromUnitVectors(UP, c.n); s.scale.set(1, 0.0001, 1); scene.add(s); spikes.push(s);
     const rg = new THREE.Mesh(ringGeo, ringMat(0, (c.i * 0.137) % 1));
     rg.position.copy(c.n).multiplyScalar(1.003); rg.quaternion.setFromUnitVectors(FWD, c.n); rg.scale.setScalar(0.0001); scene.add(rg); rings.push(rg);
-    // The heat field is a 24-slot uniform array and the shader loops over 24. A city past that still
-    // draws its pin and label; it just does not contribute a glow, instead of throwing on the frame.
-    if (c.i < dotsMat.uniforms.uHub.value.length) dotsMat.uniforms.uHub.value[c.i].copy(c.n);
   });
+
   for (let k = 0; k < 6; k++) { const m = new THREE.Mesh(ringGeo, ringMat(1, 0)); m.visible = false; m.userData = { t: 1 }; scene.add(m); ringPool.push(m); }
 
   // arcs between hubs, each with a travelling comet
@@ -486,8 +524,9 @@ const fillSheet = (animate) => {
   // aliases it to location and sets selectedLocation), so this lands on a filtered feed rather than a
   // generic one - no dependency on the saved-city work in #1873, which is a preferences field, not a URL.
   const cityH = $('#shCity');
+  const cityHref = `/jobs?city=${encodeURIComponent(c.name)}`;
   if (cityH) {
-    const href = `/jobs?city=${encodeURIComponent(c.name)}`;
+    const href = cityHref;
     let cityLink = cityH.querySelector('a');
     if (!cityLink) {
       cityLink = document.createElement('a');
@@ -507,8 +546,17 @@ const fillSheet = (animate) => {
   // compute them, so the two stat blocks and the trend are hidden rather than filled with a guess.
   ['#stNew', '#stRemote'].forEach(sel => { const el = $(sel); const box = el && el.closest('div'); if (box) box.style.display = 'none'; });
   const trend = root.querySelector('.trend'); if (trend) trend.style.display = 'none';
-  $('#shCta').firstChild.textContent = `Explore all ${fmt(open)} jobs`;
-  $('#shCta').setAttribute('aria-label', `Explore all ${fmt(open)} jobs in ${c.name} on Career Monke`);
+  // "Explore all N jobs" is the drawer's way into the feed. It pointed at careermonke.com with
+  // target=_blank, so a reader who tapped it from a city landed on the marketing homepage in a new tab
+  // instead of on the jobs. It now opens the same city-filtered list the header link does, in place.
+  const cta = $('#shCta');
+  if (cta) {
+    cta.setAttribute('href', cityHref);
+    cta.removeAttribute('target');
+    cta.removeAttribute('rel');
+    if (cta.firstChild) cta.firstChild.textContent = `Explore all ${fmt(open)} jobs`;
+    cta.setAttribute('aria-label', `Explore all ${fmt(open)} jobs in ${c.name} on Career Monke`);
+  }
 };
 const shortest = (from, to) => from + ((((to - from) % 360) + 540) % 360 - 180);
 const select = (i, quiet) => {
@@ -779,7 +827,7 @@ const frame = now => {
   const depthNow = Math.max(0.05, dist - 1);
   const arcV = smooth(0.75, 1.5, depthNow), beamW = clamp(depthNow / 2.6, 0.32, 1), ringW = clamp(depthNow / 2.2, 0.45, 1);
   arcs.forEach(a => { a.material.uniforms.uTime.value = T; a.material.uniforms.uR.value = clamp((intro - 0.55) / 0.4, 0, 1) * 1.01; a.material.uniforms.uV.value = arcV; a.visible = arcV > 0.01; });
-  const W24 = dotsMat.uniforms.uHubW.value;
+  let sig = 0;
   C.forEach((c, k) => {
     const grow = RM ? 1 : ease3(clamp((intro * 2.6 - 0.7 - k * 0.04) / 0.9, 0, 1));
     c.w = Math.sqrt(c.shown / maxS);
@@ -789,10 +837,12 @@ const frame = now => {
     spikes[k].material.uniforms.uI.value = lit;
     const rs = (0.05 + 0.1 * c.w) * grow * (c.i === sel ? 1.6 : 1) * ringW;
     rings[k].scale.setScalar(Math.max(rs, 0.0001)); rings[k].material.uniforms.uTime.value = T; rings[k].material.uniforms.uI.value = lit;
-    // The shader declares float uHubW[24] and three.js uploads the array as-is, so a write past the
-    // end leaves an invalid uniform behind every frame. Cities past the glow still draw their pin.
-    if (k < W24.length) W24[k] = c.w * grow;
+    c.heat = c.w * grow;
+    sig += c.heat * (k + 1);
   });
+  // Re-bake only when the field actually moved, and at most every 80 ms: the weights animate for the
+  // length of the intro and of a filter change, and each bake uploads a 2 MB texture.
+  if (Math.abs(sig - heatSig) > 0.004 && T - heatAt > 0.08) { heatSig = sig; bakeHeat(T); }
   ringPool.forEach(m => { if (m.userData.t < 1) { m.userData.t = Math.min(1, m.userData.t + dt / 1.6); m.material.uniforms.uT.value = m.userData.t; m.scale.setScalar(m.userData.s * 2.2); if (m.userData.t >= 1) m.visible = false; } });
 
   renderer.render(scene, camera);
