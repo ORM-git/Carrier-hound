@@ -9,6 +9,7 @@
  *
  * Test-only: synthetic rows and a stub client, no network, no database.
  */
+import { ZERO_MATCH_DISPLAY } from "@/lib/matcher/scoring";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { getUserMock, fromMock, entitlementMock, banMock, holder } = vi.hoisted(() => ({
@@ -186,16 +187,17 @@ describe("/api/jobs/pro preference reads", () => {
   // this route stops turning it into a null. The old mapping (null + matchScoreSuppressed) made the browser-pool path
   // the last surface where a card rendered the "Not scored yet" placeholder for a row that had been scored, and it put
   // the card and the detail at odds over the same job. This test fails on that mapping.
-  it("a zero raw score prints 0 with its basis, and only a row with no score at all stays null", async () => {
+  it("a zero raw score prints the zero floor with its basis, and only a row with no score at all stays null", async () => {
     holder.client = makeClient().client;
     const read = async (id: string) => {
       const res = await GET(new Request(`https://careermonke.test/api/jobs/pro?id=${id}`, { headers: { authorization: "Bearer t" } }));
       expect(res.status).toBe(200);
       return (await res.json()).job;
     };
-    // Owner, 14 Dec: a row the salary rule excludes has no parts to measure, so its raw score is 0 and the basis
-    // says it was computed rather than missing. Only a reader with no resume has no number at all.
-    expect(await read(WISE_ID)).toMatchObject({ id: WISE_ID, matchScore: 0, scoreBasis: "computed-zero" });
+    // Owner, 14 Dec: a row the salary rule excludes has no parts to measure, so its raw score is 0 - and since the
+    // same day's "zero to nhi rakhna he 30 40 hi dedo" it prints the zero floor rather than 0. The basis now reads
+    // "computed" because a displayed zero no longer exists to be named. Only a reader with no resume has no number.
+    expect(await read(WISE_ID)).toMatchObject({ id: WISE_ID, matchScore: ZERO_MATCH_DISPLAY, scoreBasis: "computed" });
     expect((await read(WISE_ID)).matchScoreSuppressed).toBeUndefined();
     const strict = await read(JOB.id);
     expect(strict.matchScore).toBeGreaterThan(50);

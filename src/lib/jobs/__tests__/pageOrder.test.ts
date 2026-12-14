@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ZERO_MATCH_DISPLAY } from "@/lib/matcher/scoring";
 import { orderPageRows } from "../pageOrder";
 
 // Owner, 13 Dec: a row is never absent because of its SCORE. The score decides position only, so a strict-pool row that
@@ -8,7 +9,7 @@ import { orderPageRows } from "../pageOrder";
 const row = (id: string, over: Record<string, unknown> = {}) => ({ id, posted_at: "2026-12-12T00:00:00Z", ...over });
 
 describe("ordering a feed page", () => {
-  it("keeps a strict-pool row that scores exactly 0, prints 0 for it, and sorts it last in its tier", () => {
+  it("keeps a strict-pool row that scores exactly 0, prints the zero floor for it, and sorts it last in its tier", () => {
     const zero = row("zero");
     const strong = row("strong");
     const scores = new Map<string, number>([[zero.id, 0], [strong.id, 75]]);
@@ -20,10 +21,13 @@ describe("ordering a feed page", () => {
     });
     // Present, not dropped.
     expect(ordered.map((e) => e.row.id)).toEqual(["strong", "zero"]);
-    // Printed as 0, not null and not absent: the same remap every surface uses.
+    // Printed as the zero floor, not null and not absent: the same remap every surface uses. Owner, 14 Dec: "zero to
+    // nhi rakhna he 30 40 hi dedo" - the row still sorts last because its RAW score is 0, while the number it prints
+    // is the floor. This is the ordering path, which clamps rather than remaps, so it is also the path that used to
+    // read 50 for the same row; the clamp no longer carries a floor of its own.
     const zeroEntry = ordered.find((e) => e.row.id === "zero")!;
     expect(zeroEntry.raw).toBe(0);
-    expect(zeroEntry.displayed).toBe(0);
+    expect(zeroEntry.displayed).toBe(ZERO_MATCH_DISPLAY);
     // And it is last inside its tier even though both rows are tier 0.
     expect(ordered[ordered.length - 1].row.id).toBe("zero");
   });

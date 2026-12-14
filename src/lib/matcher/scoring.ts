@@ -830,10 +830,12 @@ export function displayMatchScore(job: MatchScoreEvidence & { matchScore?: numbe
 export const MATCH_SCORE_FLOOR = 50;
 export const MATCH_SCORE_CEIL = 99;
 export function clampMatchScore(score: number): number {
-  // Owner, 13 Dec: a computed zero is a zero, so the floor applies to a positive score only. Without this a raw 0
-  // that reached the display as a wire score would be lifted back to 50 after the remap below let it through.
-  const floor = score > 0 ? MATCH_SCORE_FLOOR : 0;
-  return Math.max(floor, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
+  // Bounds only. This used to lift every positive score back to MATCH_SCORE_FLOOR, which put a second floor on the
+  // same number: once the zero rule started returning ZERO_MATCH_DISPLAY (35), a zero that reached a clamping path
+  // read 50 while the same zero on a remapping path read 35 - the value depended on the surface. The curve owns the
+  // floor now (it returns the zero rule for 0 and at least MATCH_SCORE_FLOOR for anything positive), so clamping only
+  // keeps a value inside the scale.
+  return Math.max(0, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
 }
 
 /**
