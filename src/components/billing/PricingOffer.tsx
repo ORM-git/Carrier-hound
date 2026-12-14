@@ -1,22 +1,22 @@
 "use client";
 
 /**
- * Pricing offer (owner's design, 5 Dec, superseding the 4 Dec preview): the 24-hour
- * "% off expires" bar, the "Spin to unlock your personal plan!" sheet and the "You won a
- * discount" sheet, ported from the owner's HTML. His markup, styles and behavior are kept
- * as-is: brand lime/deep-navy wheel with dark labels on lime slices, segments [10,30,15,25,20,40],
- * no dismiss before the spin, "40% off" win text, "Applied automatically to every plan".
+ * Pricing offer (owner's design, 5 Dec, superseding the 4 Dec preview): the "% off applied" bar,
+ * the "Spin to unlock your personal plan!" sheet and the "You won a discount" sheet, ported from
+ * the owner's HTML. His markup, styles and behavior are kept as-is: brand lime/deep-navy wheel
+ * with dark labels on lime slices, segments [10,30,15,25,20,40], no dismiss before the spin,
+ * "40% off" win text, "Applied automatically to every plan". The bar carries no clock: a claimed
+ * offer has no time limit (owner, 14 Dec 2026) and stays good until it is used.
  *
  * Money boundary: the discount is UI/state only. CONFIG.checkoutUrl stays null and
  * nothing here touches plan prices, Razorpay amounts or the payment server. The monthly
  * reference price comes from PLAN_PRICING (the single source of truth), never hardcoded.
  *
  * The page listens for the same CustomEvents as the preview: cm:offer-claimed,
- * cm:offer-expired, cm:get-plan, cm:offer-reset.
+ * cm:get-plan, cm:offer-reset.
  */
 import React, { useEffect, useRef, useState } from "react";
 import { PLAN_PRICING } from "@/config/plans";
-import { offerCountdown } from "@/lib/billing/offerCountdown";
 import { toast } from "react-toastify";
 
 const OFFER_CSS = `
@@ -196,7 +196,8 @@ const OFFER_CSS = `
   .cm-perday s { font-size: 18px; font-weight: 600; color: var(--cm-muted); margin-left: 6px; }
   .cm-renews { margin: 8px 0 10px; font-size: 14.5px; line-height: 1.4; color: var(--cm-muted); font-weight: 500; }
   .cm-renews b { color: var(--cm-ink); font-weight: 700; }
-  .cm-timer-line { margin: 0 0 14px; font-size: 13.5px; font-weight: 700; color: var(--cm-urgent); font-variant-numeric: tabular-nums; }
+  /* No countdown any more: the offer has no time limit, so this line states it instead of ticking. */
+  .cm-timer-line { margin: 0 0 14px; font-size: 13.5px; font-weight: 700; color: var(--cm-muted); }
 
   /* Timer bar */
   .cm-bar {
@@ -209,23 +210,16 @@ const OFFER_CSS = `
   }
   .cm-bar.show { transform: none; }
   .cm-bar-label { font-size: 12px; font-weight: 700; }
-  .cm-clock { display: flex; align-items: flex-start; gap: 4px; margin-top: 2px; font-variant-numeric: tabular-nums; }
-  .cm-clock b { display: block; font-size: 26px; line-height: 1; font-weight: 800; letter-spacing: -0.02em; }
-  .cm-clock small { display: block; text-align: center; font-size: 10px; font-weight: 500; color: var(--cm-muted); margin-top: 2px; }
-  .cm-clock i { font-style: normal; font-size: 22px; line-height: 1; font-weight: 800; }
-  .cm-bar.urgent .cm-clock b, .cm-bar.urgent .cm-clock i { color: var(--cm-urgent); }
+  .cm-bar-note-line { margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--cm-muted); }
   .cm-bar-btn {
     border: 0; border-radius: 12px; padding: 13px 16px; cursor: pointer; white-space: nowrap;
     background: var(--cm-bar-btn); color: var(--cm-bar-btn-text);
     font: 800 13px var(--cm-font); letter-spacing: 0.04em; text-transform: uppercase;
   }
-  .cm-bar-expired { display: none; font-size: 14px; font-weight: 700; }
-  .cm-bar.expired .cm-bar-expired { display: block; }
-  .cm-bar.expired .cm-bar-live, .cm-bar.expired .cm-bar-btn { display: none; }
   /* Server-reported state (offer ended, or the read failed): one plain line, and no wheel that cannot pay. */
   .cm-bar-note { display: none; font-size: 13px; font-weight: 600; line-height: 1.35; }
   .cm-bar.note .cm-bar-note { display: block; }
-  .cm-bar.note .cm-bar-live, .cm-bar.note .cm-bar-expired, .cm-bar.note .cm-bar-btn { display: none; }
+  .cm-bar.note .cm-bar-live, .cm-bar.note .cm-bar-btn { display: none; }
 
   /* Entry choice (owner 7 Dec): Try your luck / Use promo code. Same sheet look as the wheel sheet. */
   #cmChoiceSheet {
@@ -256,7 +250,6 @@ const CONFIG = {
   monthly: PLAN_PRICING.monthly.price_inr, // single source of truth, never hardcoded
   daysInMonth: PLAN_PRICING.monthly.duration_days,
   autoOpenDelayMs: 1200,
-  offerMinutes: 24 * 60, // the offer really ends when the timer hits zero (owner, 14 Dec: 24 hours, not 10 minutes)
   showOncePerUser: true, // add ?resetoffer to the URL to see it again
   checkoutUrl: null as string | null, // discount is UI/state only; never a payment-amount change
   spinMs: 5400,
@@ -281,9 +274,9 @@ const GUEST_FIRST_MONTH_INR = Math.round(CONFIG.monthly * (1 - CONFIG.offer / 10
 export default function PricingOffer({ authReady, accessToken }: { authReady: boolean; accessToken: string | null }) {
   const started = useRef(false);
   /**
-   * True once the server has told us this account has no live offer (expired, used, or the read failed).
+   * True once the server has told us this account has no live offer (used, or the read failed).
    * ONE source of truth for that fact: it hides the bar's buttons through the `note` class on the bar and
-   * takes the sheets out of the layout through `hidden`, so the page can never say "your offer has expired"
+   * takes the sheets out of the layout through `hidden`, so the page can never say "your offer has been used"
    * and offer a wheel in the same breath. A second CSS rule for the sheets is how the two drift apart.
    */
   const [offerLocked, setOfferLocked] = useState(false);
@@ -318,7 +311,6 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     /* Lifecycle hygiene: every listener, timer and animation frame below is paired in this effect's cleanup. */
     const swipeDisposers: Array<() => void> = [];
     const hapticSuccessTimers: Array<ReturnType<typeof setTimeout>> = [];
-    let barHideTimer: ReturnType<typeof setTimeout> | undefined;
     let claimCloseTimer: ReturnType<typeof setTimeout> | undefined;
     let showResultTimer: ReturnType<typeof setTimeout> | undefined;
     let restoreTimer: ReturnType<typeof setTimeout> | undefined;
@@ -505,7 +497,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       wheelSheet.classList.add("show");
       runBulbs(600);
     }
-    // Only closes after the spin (via Claim, or when the offer expires)
+    // Only closes after the spin (via Claim)
     function closeWheel() {
       if (!spun || spinning) return;
       wheelSheet.classList.remove("show");
@@ -647,17 +639,16 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       );
     const announce = () => announceWith(current);
 
-    /* ----- Countdown: the offer genuinely ends at zero ----- */
+    /* ----- The bar: "% off applied", no clock (owner, 14 Dec 2026: the offer has no time limit) ----- */
     const bar = $("cmBar");
     const barNote = $("cmBarNote");
-    let timer: ReturnType<typeof setInterval> | null = null;
 
     /**
      * The server owns the offer. When it says the user's one offer is spent, or the read failed, the page says
      * so in one line and drops any displayed discount: showing 40% off that the charge will not honour is worse
      * than showing no offer, because the customer only finds out on the Razorpay sheet.
      */
-    function showOfferState(kind: "expired" | "used" | "unavailable") {
+    function showOfferState(kind: "used" | "unavailable") {
       lockedRef.current = true;
       setOfferLocked(true);
       announceEligible(false);
@@ -670,10 +661,9 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       wheelSheet.classList.remove("show");
       resultSheet.classList.remove("show");
       barNote.textContent =
-        kind === "expired" ? "Your 40% offer has expired. Regular prices apply."
-        : kind === "used" ? "Your 40% offer has already been used. Regular prices apply."
+        kind === "used" ? "Your 40% offer has already been used. Regular prices apply."
         : "We could not load your discount just now. Regular prices apply.";
-      bar.classList.remove("expired", "urgent");
+      bar.classList.remove("urgent");
       bar.classList.add("show", "note");
       setBarSpace(true);
       document.dispatchEvent(new CustomEvent("cm:offer-reset"));
@@ -685,40 +675,14 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       document.body.style.paddingTop = on ? h + "px" : "";
     }
 
-    function startTimer(expiresAt: number) {
-      if (timer) clearInterval(timer);
-      bar.classList.remove("expired", "urgent");
+    /**
+     * Show the bar for a claimed offer. Nothing ticks and nothing expires on a clock any more: the offer has
+     * no time limit (owner, 14 Dec 2026), so only the server's "used" answer takes it away.
+     */
+    function showBar() {
+      bar.classList.remove("urgent");
       bar.classList.add("show");
       setBarSpace(true);
-      const tick = () => {
-        const left = Math.max(0, expiresAt - Date.now());
-        const shown = offerCountdown(left);
-        $("cmMin").textContent = shown.primary;
-        $("cmMinUnit").textContent = shown.primaryUnit;
-        $("cmSec").textContent = shown.secondary;
-        $("cmSecUnit").textContent = shown.secondaryUnit;
-        fill("clock", shown.text);
-        bar.classList.toggle("urgent", left < 60000);
-        if (left <= 0) expire();
-      };
-      tick();
-      timer = setInterval(tick, 250);
-    }
-
-    function expire() {
-      if (timer) clearInterval(timer);
-      const saved = store.get() || {};
-      if (!isAuthed) store.set({ ...saved, expired: true });
-      bar.classList.add("expired");
-      setBarSpace(true);
-      closeResult();
-      spinning = false;
-      closeWheel();
-      document.dispatchEvent(new CustomEvent("cm:offer-expired"));
-      barHideTimer = setTimeout(() => {
-        bar.classList.remove("show");
-        setBarSpace(false);
-      }, 5000);
     }
 
     const onBarClick = () => {
@@ -810,10 +774,6 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       }, 450);
     };
 
-    // Server expiry uses expiresAt - serverNow, never the device clock alone.
-    const serverDeadline = (o: { expiresAt: string; serverNow: string }) =>
-      Date.now() + Math.max(0, new Date(o.expiresAt).getTime() - new Date(o.serverNow).getTime());
-
     async function finish() {
       runBulbs(250);
       if (isAuthed) {
@@ -829,11 +789,11 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
               current = { offer: CONFIG.offer, firstMonth: o.discountedPaise / 100, regular: o.regularPaise / 100, offerId: o.id };
               applyValues(current);
               announce();
-              startTimer(serverDeadline(o));
+              showBar();
               showResult();
               return;
             }
-            if (o && (o.status === "expired" || o.status === "used")) {
+            if (o && o.status === "used") {
               spun = spinning = false;
               spinBtn.disabled = false;
               spinBtn.textContent = "Spin";
@@ -853,10 +813,10 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           return;
         }
       }
-      const expiresAt = Date.now() + CONFIG.offerMinutes * 60000;
-      store.set({ offer: CONFIG.offer, expiresAt });
+      // Guest claim: local only, and with no deadline either (the real offer is issued by the server at login).
+      store.set({ offer: CONFIG.offer });
       announce();
-      startTimer(expiresAt);
+      showBar();
       showResult();
     }
     spinBtn.addEventListener("click", spin);
@@ -925,9 +885,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     /* Checkout rejected the offer server-side (409): hide the bar, clear any saved spin. */
     const onRevoked = () => {
       announceEligible(false);
-      if (timer) clearInterval(timer);
       store.clear();
-      bar.classList.remove("show", "expired", "urgent");
+      bar.classList.remove("show");
       setBarSpace(false);
       spun = spinning = false;
     };
@@ -938,12 +897,12 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       // A signed-out reader can always spin: the offer is local until the claim sends them to login.
       announceEligible(true);
       const saved = store.get();
-      if (saved && !saved.expired && saved.expiresAt > Date.now()) {
+      if (saved && saved.offer) {
         spun = true;
         spinBtn.textContent = "Claim my discount";
         restoreTimer = setTimeout(() => {
           announce();
-          startTimer(saved.expiresAt);
+          showBar();
         }, 0);
       }
       if (!(CONFIG.showOncePerUser && saved) && !arrivedToPay()) autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
@@ -981,11 +940,11 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           announceEligible(false); // a live offer already has its own entry in the bar
           claimedRestoreTimer = setTimeout(() => {
             announce();
-            startTimer(serverDeadline(o));
+            showBar();
           }, 0);
           return; // already claimed: bar shows, wheel stays closed
         }
-        if (o && (o.status === "used" || o.status === "expired")) {
+        if (o && o.status === "used") {
           showOfferState(o.status); // one offer per user, and this one is spent: say it, do not invite a spin
           return;
         }
@@ -997,8 +956,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     /* Full reset: clears the saved spin and puts the wheel back to the start */
     function reset() {
       store.clear();
-      if (timer) clearInterval(timer);
-      bar.classList.remove("show", "expired", "urgent");
+      bar.classList.remove("show");
       setBarSpace(false);
       spun = spinning = false;
       angle = 0;
@@ -1028,7 +986,6 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("cm:offer-revoked", onRevoked);
       hapticSuccessTimers.forEach((t) => clearTimeout(t));
-      if (barHideTimer !== undefined) clearTimeout(barHideTimer);
       if (claimCloseTimer !== undefined) clearTimeout(claimCloseTimer);
       if (showResultTimer !== undefined) clearTimeout(showResultTimer);
       if (restoreTimer !== undefined) clearTimeout(restoreTimer);
@@ -1055,22 +1012,9 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       <div className="cm-bar" id="cmBar" role="status">
         <div className="cm-bar-live">
           <div className="cm-bar-label">
-            <span data-cm="offer"></span>% off expires in
+            <span data-cm="offer"></span>% off applied
           </div>
-          <div className="cm-clock">
-            <div>
-              <b id="cmMin">24</b>
-              <small id="cmMinUnit">hr</small>
-            </div>
-            <i>:</i>
-            <div>
-              <b id="cmSec">00</b>
-              <small id="cmSecUnit">min</small>
-            </div>
-          </div>
-        </div>
-        <div className="cm-bar-expired">
-          Your <span data-cm="offer"></span>% offer has expired
+          <div className="cm-bar-note-line">No time limit · use it whenever you are ready</div>
         </div>
         <div className="cm-bar-note" id="cmBarNote" role="status"></div>
         <button className="cm-bar-btn" id="cmBarBtn" type="button">
@@ -1125,9 +1069,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           </div>
           <div className="cm-win-note">Applied automatically to every plan</div>
         </div>
-        <p className="cm-timer-line">
-          ⏱ Offer expires in <span data-cm="clock"></span>
-        </p>
+        <p className="cm-timer-line">No time limit. Use it whenever you are ready.</p>
         <button className="cm-cta" id="cmClaimBtn" type="button">
           Claim my discount
         </button>

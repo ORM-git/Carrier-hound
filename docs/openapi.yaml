@@ -474,9 +474,9 @@ paths:
       tags: [billing]
       summary: Issue the caller's one pricing offer (idempotent)
       description: >-
-        The server fixes the percent and the 10 minute expiry; the body is ignored. A second call
-        returns the existing offer and never reissues. Status is active, expired or used (the
-        user already has a paid order: the offer is for the first payment only).
+        The server fixes the percent; the body is ignored. A second call returns the existing
+        offer and never reissues. A claimed offer has no time limit (owner, 14 Dec 2026): status is
+        active until the user has a paid order, then used (the offer is for the first payment only).
       security: [{ bearerAuth: [] }]
       responses:
         "200": { description: Offer state }
