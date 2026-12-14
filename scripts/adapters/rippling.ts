@@ -1,4 +1,5 @@
 import { SourceAdapter, FetchContext } from './types';
+import { MAX_BOARD_PAGES } from './pagination';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
@@ -41,7 +42,8 @@ import {
 // honest target for rippling's ~6,105 stored rows without one is roughly 3,500-4,000, not 6,105. A posting whose
 // detail comes back empty is left without a body on purpose: there is nothing to write.
 const PAGE_SIZE = 100;
-const MAX_PAGES = 50; // 5,000 rows ceiling per board; hitting it is reported as an error page
+// Pages come from the provider's totalPages; MAX_BOARD_PAGES is the absolute ceiling, and a board that
+// hits it records an error page so the evidence layer reports page_error instead of a truncated read.
 
 export interface RipplingLocation {
   name?: string;
@@ -101,7 +103,7 @@ export class RipplingAdapter implements SourceAdapter {
     let reportedTotal: number | null = null;
 
     for (let page = 0; page < totalPages; page++) {
-      if (page >= MAX_PAGES) {
+      if (page >= MAX_BOARD_PAGES) {
         ctx?.report?.pages.push({ index: page, status: 'error', httpStatus: null, jobsReturned: 0 });
         break;
       }

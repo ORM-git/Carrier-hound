@@ -1,5 +1,6 @@
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext, KnownJob } from './types';
+import { BOARD_PAGE_SIZE, boardPageCeiling, ceilingPageAttempt } from './pagination';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
@@ -135,18 +136,20 @@ export class SmartRecruitersAdapter implements SourceAdapter {
     const budgetMs = Math.max(5_000, ctx?.timeoutMs ?? 60_000);
     const detailDeadline = startedAt + budgetMs * 0.6;
     const hardDeadline = startedAt + budgetMs * 0.9;
-    const limit = 100;
+    const limit = BOARD_PAGE_SIZE;
     let offset = 0;
     let totalFound: number | null = null;
     const allListJobs: SmartRecruitersJob[] = [];
-    const MAX_PAGES = 50; // Safety cap: max 5,000 jobs per company board
+    // Pages come from the total the provider states, so a 12,000-posting board is 120 pages rather than
+    // the old flat 50. Before the first response the total is unknown and the absolute ceiling stands.
+    let maxPages = boardPageCeiling(null);
     let pageCount = 0;
     const pageLog: { index: number; status: 'ok'; httpStatus: null; jobsReturned: number }[] = [];
     let reachedTotal = false;
     let pagingConsistent = true; // false if any page echoed a different offset than requested
 
     // Paginate through listings using offset and totalFound
-    while (pageCount < MAX_PAGES && now() < hardDeadline) {
+    while (pageCount < maxPages && now() < hardDeadline) {
       pageCount++;
       const listUrl = `https://api.smartrecruiters.com/v1/companies/${slug}/postings?limit=${limit}&offset=${offset}`;
       const data = await politeFetchJson<SmartRecruitersResponse>(listUrl);
@@ -161,6 +164,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
 
       if (typeof data.totalFound === 'number') {
         totalFound = data.totalFound;
+        maxPages = boardPageCeiling(totalFound);
       }
 
       offset += data.content.length;
@@ -187,8 +191,20 @@ export class SmartRecruitersAdapter implements SourceAdapter {
     const idsPresentAndUnique =
       allListJobs.every((j) => j && typeof j.id === 'string' && j.id.length > 0) &&
       new Set(allListJobs.map((j) => j.id)).size === allListJobs.length;
-    if (ctx && reachedTotal && pagingConsistent && idsPresentAndUnique && totalFound != null && Number.isInteger(totalFound) && totalFound === allListJobs.length) {
-      ctx.report = { pages: pageLog, reportedTotal: totalFound };
+    if (ctx) {
+      // Report the pages whether or not they add up. The evidence layer decides completeness from what
+      // is here: equal totals are complete, a short read against a stated total is total_mismatch, and a
+      // read the ceiling cut carries an error page and is page_error. Reporting nothing (the old
+      // behaviour when the cap cut a board) left the largest boards uncertified and unnamed.
+      const pages = reachedTotal && pagingConsistent && idsPresentAndUnique && totalFound != null && totalFound === allListJobs.length
+        ? pageLog
+        : pageCount >= maxPages && !reachedTotal
+        ? [...pageLog, ceilingPageAttempt(pageLog.length)]
+        : pageLog;
+      ctx.report = {
+        pages,
+        reportedTotal: totalFound != null && Number.isInteger(totalFound) ? totalFound : null,
+      };
     }
 
     const companyName = source.name.replace(/\s*\(SmartRecruiters\)$/i, '').trim();
