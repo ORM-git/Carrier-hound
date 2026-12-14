@@ -216,13 +216,19 @@ export const FIELD_TITLE_KEYWORDS: Record<string, string[]> = {
     "marketing", "marketer", "growth", "seo", "sem", "content", "brand", "social media", "communications", "copywriter",
     "demand generation", "campaign", "public relations", "community manager",
   ],
-  sales: ["sales", "account executive", "business development", "sdr", "bdr", "account manager", "partnerships"],
+  // Owner, 14 Dec: the phrase forms name sales roles ("account executive", "account manager", "account director",
+  // "key accounts"); bare "accounts" does not, and it is what made "Senior Manager, Key Accounts" and "Accounts
+  // Payable" read as a sales reader's own field.
+  sales: ["sales", "account executive", "account manager", "account director", "key accounts", "business development", "sdr", "bdr", "partnerships"],
   // Role nouns only: "financial" / "finance" alone are domain words ("Account Executive - Financial Services")
   finance: [
     "financial analyst", "finance analyst", "finance manager", "finance director", "head of finance", "finance business partner",
     "strategic finance", "financial planning", "financial controller", "financial reporting", "corporate finance",
     "accountant", "accounting", "controller", "fp&a", "auditor", "audit", "tax", "treasury", "bookkeeper", "payroll",
-    "credit analyst", "risk analyst", "investment analyst", "actuary", "actuarial", "accounts payable", "accounts receivable", "cfo",
+    "credit analyst", "risk analyst", "investment analyst", "actuary", "actuarial", "accounts payable", "accounts receivable",
+    // Bare "accounts" is accounting, not sales: without it, "Senior Manager, Key Accounts" and "Accounts Executive - US
+    // Accounting" carried no field at all and the role term scored them on the shared word.
+    "accounts", "cfo",
   ],
   legal: ["legal", "counsel", "attorney", "lawyer", "paralegal", "compliance", "contracts", "solicitor"],
   hr: ["recruiter", "recruiting", "talent acquisition", "human resources", "hr", "people operations", "people partner", "hrbp"],
