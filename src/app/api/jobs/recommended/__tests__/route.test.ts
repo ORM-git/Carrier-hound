@@ -3370,11 +3370,12 @@ describe("6. A degraded answer never ships an empty page", () => {
     // on remote_scope and country_code and the GIN trigram index on location - which admit a SUBSET of the same rows.
     // When it fills the page there is no reason to run the expensive one.
     //
-    // The budget is 5s, not the 2s it was: the pools this test hangs sit for 60s, so any budget far below that still
-    // forces the timeout the test is about, while 2s sat close enough to a loaded shard's own latency that the probe
-    // itself could miss the budget and send the route down the fallback the assertion forbids. The budget is here to
-    // prove the probe fills the page, not to race the machine it runs on.
-    process.env.RECOMMENDED_QUERY_BUDGET_MS = "5000";
+    // The budget is 3s. It has to be far below the 60s the hung pools sit for, so the timeout is still what the test
+    // proves, and clearly below this runner's own limit: at 5s the test's whole duration came to 5,020ms against
+    // vitest's 5s default, so it timed out and compared a partial result instead of the assertion below. At 2s it was
+    // the other way round - close enough to a loaded shard's latency that the probe could miss its own budget. 3s is
+    // inside both: the probe fills the page well within it, and the test finishes well inside the runner's limit.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "3000";
     const restore = await hangBudgetedPoolsButNotTheProbe(3);
     try {
       // Eight rows the probe can see, a page of five: the probe alone fills it.
