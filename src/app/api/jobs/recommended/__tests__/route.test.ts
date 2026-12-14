@@ -3407,11 +3407,13 @@ describe("6. A degraded answer never ships an empty page", () => {
       // the hang landed on, so it measured the machine. A route that pays for the full predicate reds this wherever
       // the extra read happens and however long it took.
       const clauses = state.reads.map((r) => r.clauses.join(" | "));
-      // The page was served by the indexed probe: the last read the route made carries the indexed country branch, so
-      // nothing after it had to run to fill the page.
-      expect(clauses[clauses.length - 1]).toContain("country_code.eq.IN");
-      // And no read it made carries the branch no index can serve.
+      // No read it made carries the branch no index can serve. Which branch WON is asserted deterministically in
+      // probeChoice.test.ts against the exported predicate; asserting it here by inspecting the last read only ever
+      // measured which read happened to land last, and that line broke at 2000, 3000, 4000 and 5000ms.
       expect(clauses.filter((c) => c.includes("remote_eligibility.eq.worldwide"))).toEqual([]);
+      // This test is a contract test now: it proves the route serves a page under a probe that is slower than its
+      // budget. The budget below is NOT load-bearing - do not re-tune it to make a red go away. What it protects is
+      // that a slow probe still produces rows rather than an empty page.
     } finally {
       restore();
       delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
