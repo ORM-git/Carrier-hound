@@ -124,18 +124,18 @@ describe("Match Score with a confirmed resume and real diagnostics", () => {
     expect(desktop.textContent).toContain("62%");
     const pref = screen.getByTestId("desktop-pref-subscores");
     const bars = within(pref).getAllByRole("progressbar");
-    // Owner, 13 Dec, verbatim: "sabka 6 ka 6 mat dikhaoo. only 3 dikhao overall jitna ata he and baki 3 jisme jyada
-    // hoane" - the three parts that contributed most to this row's 62: job type 100, role 80, location 67. Level (50)
-    // and recency (40) are the rest and are not named.
+    // Owner, 14 Dec (second shape): four parts, in the order the phone draws them, all four every time. The 13 Dec
+    // rule behind this assertion ("only 3 dikhao overall jitna ata he") was written for the six-part preference
+    // score; against four resume parts it dropped the lowest one, so a reader saw the number and three quarters of
+    // its explanation. Experience 50 is exactly the part it used to hide here.
     expect(bars.map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Skills sub-score", "Industry sub-score", "Seniority sub-score",
+      "Skills sub-score", "Experience sub-score", "Seniority sub-score", "Industry sub-score",
     ]);
-    const expected = [100, 80, 67];
+    const expected = [100, 50, 67, 80];
     bars.forEach((bar, i) => {
       expect(Number(bar.getAttribute("aria-valuenow"))).toBe(expected[i]);
       expect((bar.firstElementChild as HTMLElement).style.width).toBe(`${expected[i]}%`);
     });
-    expect(pref.textContent).not.toContain("Experience");
     expect(pref.textContent).not.toContain("Job type");
     expect(screen.getByTestId("desktop-match-resume-nudge")).toBeTruthy();
   });
@@ -186,11 +186,10 @@ describe("honest states: never a percentage", () => {
     // industry ARE the number, so each gets its own bar and none of them can hide behind another.
     show({ job: { ...job, matchScore: 95, scoreRevision: "v.p.abc", matchBreakdown: { skills: 40, experience: 30, seniority: 10, industry: 5, recency: 5 } } });
     const bars = screen.getByTestId("desktop-pref-subscores");
-    for (const label of ["Skills", "Experience", "Seniority"]) {
+    // All four, including the smallest: industry 5 is a part of the number and stays on screen.
+    for (const label of ["Skills", "Experience", "Seniority", "Industry"]) {
       expect(within(bars).getByText(label)).toBeTruthy();
     }
-    // Three named parts by contribution (owner, 13 Dec); industry 5 is the fourth and is not named.
-    expect(within(bars).queryByText("Industry")).toBeNull();
     expect(within(bars).queryByText("Resume")).toBeNull();
   });
 
@@ -198,9 +197,14 @@ describe("honest states: never a percentage", () => {
     // Owner, 14 Dec: "not stated" is not 0%. The tile row says so in words; the contribution bars simply do not name it.
     show({ job: { ...job, matchScore: 74, scoreRevision: "v.p.abc", matchBreakdown: { skills: 100, experience: null, seniority: 100, industry: 100, recency: 9 } } });
     const bars = screen.getByTestId("desktop-pref-subscores");
-    expect(within(bars).getAllByRole("progressbar")).toHaveLength(3);
-    expect(within(bars).queryByText("Experience")).toBeNull();
-    expect(within(bars).queryByText("Not stated")).toBeNull();
+    // The unstated part keeps its row and says so in words; what it must never do is render as a 0% bar.
+    expect(within(bars).getAllByRole("progressbar")).toHaveLength(4);
+    expect(within(bars).getByText("Experience")).toBeTruthy();
+    expect(within(bars).getByText("Not stated")).toBeTruthy();
+    const experienceBar = within(bars).getAllByRole("progressbar")
+      .find((b) => b.getAttribute("aria-label") === "Experience sub-score")!;
+    expect(experienceBar.getAttribute("aria-valuenow")).toBeNull();
+    expect(experienceBar.getAttribute("aria-valuetext")).toBe("Not stated");
   });
 
   it("shows no number or bars for Wise when widened or zero-raw, but shows the strict job's number", () => {
@@ -344,13 +348,12 @@ describe("masking", () => {
     const desktop = screen.getByTestId("desktop-match-score");
     expect(desktop.textContent).toContain("62%");
     expect(desktop.textContent).toContain("Good match");
-    // Owner, 13 Dec: the three parts that contributed most - job type, role, location - not all five.
-    for (const label of ["Skills", "Industry", "Seniority"]) {
+    // Four parts, in order, whatever their size (owner, 14 Dec). Recency is not a part of the number at all: it
+    // only breaks ties in the feed's order.
+    for (const label of ["Skills", "Experience", "Seniority", "Industry"]) {
       expect(desktop.textContent).toContain(label);
     }
-    for (const label of ["Experience", "Recency"]) {
-      expect(desktop.textContent).not.toContain(label);
-    }
+    expect(desktop.textContent).not.toContain("Recency");
     for (const label of ["Experience Level", "Role Match"]) {
       expect(desktop.textContent).not.toContain(label);
     }

@@ -23,7 +23,6 @@ import { CandidateProfile } from "@/lib/resume/types";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, isMatchScoreSuppressed, toFitInput } from "@/lib/matcher/scoring";
 import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
 import { barsHaveEvidence } from "@/lib/matcher/prefPartsEvidence";
-import { topContributionParts } from "@/lib/matcher/topParts";
 import { companySourceLabel } from "@/lib/company-profile/industryTags";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { jobDescriptionText } from "@/lib/jobs/descriptionText";
@@ -1142,9 +1141,13 @@ export default function JobDetailView({
                 {prefParts ? (
                   prefPartsHaveEvidence ? (
                   <div data-testid="desktop-pref-subscores" className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
-                    {/* Owner, 13 Dec: the overall score plus the three parts that contributed most to it - not all
-                        six. A part that contributed nothing is never one of the three (see topContributionParts). */}
-                    {topContributionParts(prefParts).map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} />)}
+                    {/* Owner, 14 Dec (second shape): the four parts the number is made of, in the same order as the
+                        phone's tiles - Skills, Experience, Seniority, Industry - and all four, every time. The 13 Dec
+                        rule that drew only the three biggest contributors belonged to the six-part score and died with
+                        it: under it this card dropped whichever part scored lowest, so the reader saw the number and
+                        three quarters of its explanation, and the part they most needed to understand was the missing
+                        one. A part the job does not state keeps its row and says so in words. */}
+                    {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} />)}
                   </div>
                   ) : (
                     // Owner, 13 Dec: the number stays, the contradiction goes. Five empty bars under a total read as an
