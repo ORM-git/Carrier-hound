@@ -1,0 +1,73 @@
+/**
+ * The empty state names the filters that are actually narrowing the list.
+ *
+ * Owner decision, 14 Dec: the copy named "search keyword, work model, or level" and never salary, so a reader whose
+ * list was emptied by a Min Salary floor was pointed at three filters that were not the cause.
+ *
+ * The labels come from activeFilterLabels, which reads the same values activeFilterGroupCount counts, so the sentence
+ * cannot name a filter that is not set.
+ */
+import { describe, expect, it } from 'vitest';
+import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from '../activeFilterCount';
+
+describe('activeFilterLabels', () => {
+  it('names a minimum salary when a floor is set', () => {
+    expect(activeFilterLabels({ salaryMin: 50000 })).toEqual(['minimum salary']);
+    expect(activeFilterLabels({ salaryMin: '50000' })).toEqual(['minimum salary']);
+  });
+
+  it('does not name a filter that is not set', () => {
+    expect(activeFilterLabels({})).toEqual([]);
+    expect(activeFilterLabels({ salaryMin: '', level: 'all', workModel: 'All' })).toEqual([]);
+  });
+
+  it('agrees with the count for every group', () => {
+    const cases = [
+      {},
+      { salaryMin: 50000 },
+      { workModel: 'remote' },
+      { workModel: 'remote', level: 'senior', salaryMin: 90000 },
+      { datePosted: '7d', jobType: 'internship' },
+      { excludedTitles: ['manager'] },
+      { requiredYears: { mode: 'inherit' } },
+      { requiredYears: { mode: 'manual' } },
+      { hidden: true },
+    ];
+    for (const values of cases) {
+      expect(activeFilterLabels(values, { yearsOn: true })).toHaveLength(
+        activeFilterGroupCount(values, { yearsOn: true }),
+      );
+    }
+  });
+});
+
+describe('emptyStateAdvice', () => {
+  it('names salary alone when salary is the only narrowing filter', () => {
+    const advice = emptyStateAdvice(activeFilterLabels({ salaryMin: 50000 }));
+    expect(advice).toBe('Try adjusting your minimum salary filter to view more opportunities.');
+    expect(advice).not.toContain('work model');
+    expect(advice).not.toContain('level');
+  });
+
+  it('names the keyword and the salary together', () => {
+    expect(emptyStateAdvice(['search keyword', ...activeFilterLabels({ salaryMin: 50000 })])).toBe(
+      'Try adjusting your search keyword or minimum salary filters to view more opportunities.',
+    );
+  });
+
+  it('lists three or more with commas and a final or', () => {
+    expect(emptyStateAdvice(['search keyword', 'work model', 'minimum salary'])).toBe(
+      'Try adjusting your search keyword, work model, or minimum salary filters to view more opportunities.',
+    );
+  });
+
+  it('still says something true with no labels at all', () => {
+    expect(emptyStateAdvice([])).toBe('Try adjusting your filters to view more opportunities.');
+  });
+
+  it('ignores empty labels', () => {
+    expect(emptyStateAdvice(['', '  ', 'minimum salary'])).toBe(
+      'Try adjusting your minimum salary filter to view more opportunities.',
+    );
+  });
+});

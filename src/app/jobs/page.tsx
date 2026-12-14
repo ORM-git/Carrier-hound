@@ -93,7 +93,7 @@ import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapabilit
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
-import { activeFilterGroupCount } from "@/lib/jobs/activeFilterCount";
+import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/lib/jobs/activeFilterCount";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
@@ -3255,7 +3255,11 @@ function JobsPageInner() {
                             ? "Mark jobs as applied to track interview stages, application dates, and notes in one place."
                             : "Try clearing or broadening your filters to view all your applied positions."
                           : hasActiveFilters
-                          ? "Try adjusting your search keyword, work model, or level filters to view more opportunities."
+                          ? emptyStateAdvice([
+                              // The keyword is not a filter group the count sees, so it is named here.
+                              ...(debouncedSearch.trim() ? ["search keyword"] : []),
+                              ...activeFilterLabels(badgeFilterValues, { yearsOn: yearsFilterReady === true }),
+                            ])
                           : savedNarrowingActive
                           ? `Your saved ${savedNarrowing.join(" and ")} narrows this list. Clear it to see the roles outside it.`
                           : "We refresh verified career site postings regularly. Try checking back shortly."}
