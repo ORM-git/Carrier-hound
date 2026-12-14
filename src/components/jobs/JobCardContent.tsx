@@ -638,6 +638,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       {/* The location is the fact the reader came for, so it gets the width first: it never
                                           shrinks below a readable prefix, and the count takes what is left. */}
                                       <span className="truncate min-w-[7ch]">{facts.location}</span>
+                                      {/* Measured on a 390px and a 430px phone: the chip is about 111-125px wide and the
+                                          location needs 104px of it, so the word never fits beside a readable place. The
+                                          phone prints the bare number with its tooltip and the location keeps its width;
+                                          the desktop branch, from 640px up, carries the full "N openings". */}
                                       {openings && openings.count > 1 && (
                                         <button
                                           type="button"
@@ -649,7 +653,6 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                           className="shrink-0 text-[11px] font-semibold text-[#475569] underline-offset-2"
                                         >
                                           {openings.count}
-                                          <span className="hidden min-[420px]:inline"> openings</span>
                                         </button>
                                       )}
                                     </>
