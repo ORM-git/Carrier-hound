@@ -1184,12 +1184,16 @@ export function detectRemote(
   if (typeof explicitFlag === 'boolean') return explicitFlag;
   const combined = `${title} ${location}`.toLowerCase();
   return (
-    combined.includes('remote') ||
+    combined.includes('remote') || // also covers remote-first, remote first, remote (EU)
     combined.includes('work from home') ||
     combined.includes('wfh') ||
-    combined.includes('anywhere') ||
+    combined.includes('anywhere') || // also covers work from anywhere
     combined.includes('telecommute') ||
-    combined.includes('distributed')
+    // A distributed team is remote. The bare word is not: "Distributed Systems Engineer" and "Distributed Computing"
+    // describe the systems, not the workplace, and were stored remote, which put them in remote-only searches.
+    combined.includes('distributed team') ||
+    combined.includes('distributed workforce') ||
+    combined.includes('fully distributed')
   );
 }
 
