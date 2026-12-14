@@ -14,8 +14,20 @@
  * reusing the old key would silently exclude exactly the people who were paying attention.
  */
 
-/** The moment this shipped. An account whose onboarding completed before it does not get the demo. */
-export const POST_ONBOARDING_DEMO_SINCE = "2026-12-15T00:00:00.000Z";
+/**
+ * The moment this shipped: the deploy time, not a calendar boundary.
+ *
+ * It is a fixed constant rather than a rolling value (main, 15 Dec) because the population it defines has to be stable
+ * and auditable: every account that finishes onboarding after this instant gets the demo once, and every account that
+ * finished before it gets nothing new. It is deliberately a little BEFORE the merge, so a reader who completes during
+ * the deploy is inside it rather than falling through a gap.
+ *
+ * The first value here was midnight UTC, which was wrong in a way worth remembering: at 19:40Z on 14 Dec that cutoff
+ * was five hours in the future, so every reader who finished onboarding that night - including the test account for
+ * the walk - completed BEFORE it and was excluded. The feature would have shipped dark, and the walk would have
+ * reported a working feature as broken.
+ */
+export const POST_ONBOARDING_DEMO_SINCE = "2026-12-14T19:30:00.000Z";
 
 /** Per-account, so two accounts in one browser each get their own once. */
 export function postOnboardingDemoKey(userId: string): string {

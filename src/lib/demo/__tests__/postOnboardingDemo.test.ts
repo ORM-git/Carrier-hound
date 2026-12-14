@@ -8,12 +8,20 @@ import {
 } from "../postOnboardingDemo";
 
 const base = { dismissed: false, hasResume: true, enabled: true };
-const justAfter = "2026-12-15T00:00:01.000Z";
+const justAfter = "2026-12-14T19:31:00.000Z";
+const justBefore = "2026-12-14T19:29:00.000Z";
 const longBefore = "2026-12-01T09:00:00.000Z";
 
 describe("who gets the post-onboarding demo", () => {
   it("runs once for a reader who finished onboarding after the change", () => {
     expect(shouldRunPostOnboardingDemo({ ...base, onboardingCompletedAt: justAfter })).toBe(true);
+  });
+
+  it("is a boundary in the right place: one minute after the ship time is in, one minute before is out", () => {
+    // The first cutoff here was midnight UTC, five hours in the future on the night it shipped, so every reader who
+    // finished onboarding that night fell on the wrong side of it. This pins the boundary to the deploy, not a date.
+    expect(shouldRunPostOnboardingDemo({ ...base, onboardingCompletedAt: justAfter })).toBe(true);
+    expect(shouldRunPostOnboardingDemo({ ...base, onboardingCompletedAt: justBefore })).toBe(false);
   });
 
   it("does not run for a long-standing reader, however the marker looks", () => {
