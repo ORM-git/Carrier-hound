@@ -18,6 +18,10 @@ const REVIEWED_WRITERS: readonly string[] = [
   "scripts/discovery.ts",
   "scripts/repair-company-logos.ts", // logo columns only
   "scripts/backfill-company-logos.ts", // logo columns only
+  // Industry columns only (industry, industry_source, industry_confidence, industry_matched_term,
+  // industry_updated_at), --apply gated, keyset-paged by id and a no-op on rows already labelled.
+  // It never writes name or domain, so the jobs.company copy rule this guard protects is untouched.
+  "scripts/backfill-company-industry.ts",
 ];
 
 export function writesCompanies(src: string): boolean {
