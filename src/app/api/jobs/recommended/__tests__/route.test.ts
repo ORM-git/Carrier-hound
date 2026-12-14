@@ -3586,7 +3586,7 @@ describe("6. A degraded answer never ships an empty page", () => {
       return () => { delete (globalThis as any).__mockSupabaseClient; };
     };
 
-  it("the indexed probe fills the page, so the fallback never pays for the full predicate", async () => {
+  it("the indexed probe fills the page, so the plain fallback read is never issued", async () => {
     // The full eligibility predicate is an OR whose branches cannot all be served by an index, so on its own it turned
     // the cheapest read in the route into a table scan. The probe uses only the indexed branches - the partial btrees
     // on remote_scope and country_code and the GIN trigram index on location - which admit a SUBSET of the same rows.
@@ -3629,6 +3629,11 @@ describe("6. A degraded answer never ships an empty page", () => {
       // the hang landed on, so it measured the machine. A route that pays for the full predicate reds this wherever
       // the extra read happens and however long it took.
       const clauses = state.reads.map((r) => r.clauses.join(" | "));
+      // Exactly one jobs read: the indexed probe. If the probe had come up short the route would have issued the
+      // plain fallback read below it, which carries the visible-source filter and no eligibility branch at all -
+      // so it lands here as a second clause. Counting reads is safe in this test because the budget seam above
+      // makes the path deterministic: the probe answers or it does not, and nothing here races a timer.
+      expect(clauses.length).toBe(1);
       // No read it made carries the branch no index can serve. Which branch WON is asserted deterministically in
       // probeChoice.test.ts against the exported predicate; asserting it here by inspecting the last read only ever
       // measured which read happened to land last, and that line broke at 2000, 3000, 4000 and 5000ms.
