@@ -95,6 +95,8 @@ import type { CompanyCategoryId } from "@/lib/preferences/advancedFilters";
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
+import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
+import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/lib/jobs/activeFilterCount";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
@@ -513,6 +515,8 @@ function JobsPageInner() {
   // The answer carried rows, but they came from the server's degraded fallback pool: a real list, wider than the
   // filters the reader set. Said in one line above the cards rather than passed off as their own feed.
   const [feedWiderSet, setFeedWiderSet] = useState<boolean>(false);
+  // Which fallback served the rows. A degraded page that names the wrong reason is its own defect.
+  const [feedDegradedReason, setFeedDegradedReason] = useState<string | null>(null);
   // Entitlement could not be resolved server-side (both reads failed). Not Free: the rows carry no score and the page
   // says so in one line instead of offering a Free "add a resume" prompt to a Pro reader (owner, 12 Dec).
   // A category the server rejected (stale or mistyped link). Not a load failure: the feed clears it, lands on a
@@ -1455,6 +1459,7 @@ function JobsPageInner() {
           const isRequestFailure = Boolean(res.error) && res.error !== "unknown-category" && res.error !== "forbidden";
           setIsDegraded(Boolean(res.isDegraded || isRequestFailure) && !keepRowsOnScreen);
           setFeedWiderSet(Boolean(res.widerSet));
+          setFeedDegradedReason(res.degradedReason ?? null);
           // A rejected request is not a load failure and not an empty result: it goes to the surface
           // that already answers it. Suspended accounts get the app's blocked-account notice (the same
           // stored flag the auth layer sets), everything else gets the page's own paywall.
@@ -2048,6 +2053,12 @@ function JobsPageInner() {
   // A continuation that can still produce content is in flight while the column is still empty: a client-side
   // filter hid every row. The first-page skeleton stays up until that attempt settles, so an empty column never
   // reads as "nothing here" while rows may still arrive.
+  // A first page that is taking longer than the bootstrap gate says so, with the same Retry the stall card
+  // carries. The stall card itself stays at its own ceiling; this only ends the silence before it.
+  const bootstrapSlow = useSettlesAfter(
+    loadingJobs && displayedJobs.length === 0 && !isDegraded,
+    FEED_BOOTSTRAP_GATE_MS
+  );
   const awaitingFirstRows =
     displayedJobs.length === 0 && !isDegraded && canLoadMore && (loadingJobs || loadingMore);
   // A stall the gate deadlines cannot see: the page-1 call can hang, and a hung fetch leaves no resource-timing
@@ -3184,6 +3195,27 @@ function JobsPageInner() {
               <div className="flex flex-col lg:flex-row gap-8 items-start w-full min-w-0 lg:col-start-1">
                 {/* Left Feed Column: about 1240px max on wide desktop, flex-1 */}
                 <div className="w-full lg:max-w-[1240px] flex-1 space-y-3 min-w-0">
+                  {bootstrapSlow && (
+                    <div
+                      data-testid="feed-bootstrap-slow"
+                      role="status"
+                      className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2"
+                    >
+                      <span>Still loading the list.</span>
+                      <button
+                        type="button"
+                        data-testid="feed-bootstrap-retry"
+                        onClick={() => {
+                          setIsDegraded(false);
+                          setLoadingJobs(true);
+                          setRetryNonce((n) => n + 1);
+                        }}
+                        className="px-2.5 py-1 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] font-bold"
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  )}
                   {rejectedCategory && !loadingJobs ? (
                     <div
                       data-testid="category-rejected-notice"
@@ -3331,12 +3363,19 @@ function JobsPageInner() {
                         </div>
                       )}
                       {feedWiderSet && displayedJobs.length > 0 && (
-                        <div className="text-xs text-[#64748B] px-1 py-0.5" data-testid="feed-degraded-wider">
-                          {/* The degraded answer serves the newest rows corpus-wide, so the list is wider than the
-                              filters the reader set. Saying so is the difference between a fallback and a silent
-                              substitution; the error block above is for a degraded answer that carried no rows. */}
-                          Search is slow right now, so this list is wider than your filters.
-                        </div>
+                        /* The degraded answer serves the newest rows corpus-wide, so the list is wider than the
+                           filters the reader set. Saying so is the difference between a fallback and a silent
+                           substitution; the error block above is for a degraded answer that carried no rows.
+                           Which fallback it was decides the sentence - the deadline fallback never ranked
+                           anything and carries no scores, so it must not be described as a widened search. */
+                        <FeedDegradedNotice
+                          reason={feedDegradedReason}
+                          onRetry={() => {
+                            setIsDegraded(false);
+                            setLoadingJobs(true);
+                            setRetryNonce((n) => n + 1);
+                          }}
+                        />
                       )}
                       {listedJobs.map((job, index) => {
                         const isSaved = savedJobIds.includes(job.id);

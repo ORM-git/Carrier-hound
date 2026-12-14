@@ -16,3 +16,10 @@ export const FEED_BOOTSTRAP_GATE_MS = 3000;
  * still allowed to finish and paint.
  */
 export const FEED_STALL_DEADLINE_MS = 30000;
+
+/**
+ * How long a small control may keep saying "checking" / "loading" before it settles on its unavailable sentence.
+ * Owner, 14 Dec: no surface may sit in a loading state indefinitely. Four seconds is past a slow read on the
+ * phone and well before a reader gives up on the control.
+ */
+export const SETTLE_BOUND_MS = 4000;
