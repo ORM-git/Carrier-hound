@@ -2430,11 +2430,17 @@ async function cheapDegradedResponse(
     // link, and the page then dropped the rows it could not prove matched. Pro gets the columns a Pro card reads; a
     // reader whose entitlement is still unknown keeps the masked shape and says the plan is unknown.
     const proShape = resolvedIsPro === true && hasServiceKey;
-    const proCols = "id, title, company, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, apply_url, logo_url, posted_at, created_at, first_seen_at, category, country, country_code";
+    const proCols = "id, title, company, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, apply_url, logo_url, posted_at, created_at, first_seen_at, category, country, country_code, skills";
     // Only the columns a masked card reads: no description, no skills, no apply_url, no company identity.
     const cols = proShape
       ? proCols
-      : "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code";
+      : "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, skills";
+    // An excluded skill the reader can see in their own filter bar is not something this answer may ignore: measured live
+    // on the globe's own path (/jobs?city=San Francisco&location=San Francisco) the drawer footer listed Terraform as
+    // excluded and the deadline answer served rows with no relation to it. The exclusion is applied to the rows in hand,
+    // the same predicate the pool uses, so the response never carries a row it should have dropped.
+    const excludedParse = parseExcludedSkillParams(params);
+    const excludedSkillKeys = hasServiceKey && excludedParse.ok ? excludedParse.keys : [];
     const slug = (params.get("category") || "").toLowerCase().trim();
     const cats = slug && slug !== "all" ? expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c)) : [];
     // The reader's filters, read here because this answer is composed outside the handler that normally parses them.
@@ -2476,7 +2482,7 @@ async function cheapDegradedResponse(
       if (locationParam) q = applyLocationPoolFilter(q, locationParam);
       if (eligibilityCodes.length > 0 || eligibilityNames.length > 0) q = q.or(eligibilityIndexedFilter(eligibilityCodes, eligibilityNames));
       if (Number.isFinite(salaryFloor) && salaryFloor > 0) q = q.gte("salary_min", salaryFloor);
-      const query = Promise.resolve(q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize));
+      const query = Promise.resolve(q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize + (excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0)));
       query.catch(() => undefined);
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -2491,7 +2497,13 @@ async function cheapDegradedResponse(
     // One read, category applied when there is one: another category's rows under this heading would be a silent
     // lie about what the user picked, so an empty cheap read is the 503 below instead.
     const result = await read(true);
-    const rows: any[] = result && !result.error && Array.isArray(result.data) ? result.data : [];
+    const fetched: any[] = result && !result.error && Array.isArray(result.data) ? result.data : [];
+    // The exclusion, applied to the rows already fetched - a job that lists an excluded skill is dropped, a job with no
+    // skill data is kept, the same rule the pool applies. A page that comes up short because of it is honest; a page that
+    // carries the excluded skill is not.
+    const rows: any[] = excludedSkillKeys.length > 0
+      ? fetched.filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
+      : fetched;
     if (rows.length === 0) {
       return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
     }

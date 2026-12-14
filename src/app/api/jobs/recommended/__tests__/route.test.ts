@@ -1241,6 +1241,43 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("the deadline answer never serves a row that lists a skill the reader excluded", async () => {
+      // Measured live on the globe's own path (/jobs?city=San Francisco&location=San Francisco): the drawer footer listed
+      // Terraform as excluded and the deadline answer served rows with no relation to it. An exclusion the reader can see
+      // in their own filter bar is not something this answer may ignore.
+      const row = (id: string, location: string, skills: string[]) => ({
+        id, title: `Marketing Manager ${id}`, company: `Company ${id}`, company_id: `co_${id}`, category: "marketing",
+        job_type: "full-time", location, country_code: "US", country: "United States", remote: false, remote_scope: "onsite",
+        remote_eligibility: null, status: "active", is_active: true, verified: true,
+        posted_at: new Date(Date.now() - 86400000).toISOString(), created_at: new Date(Date.now() - 86400000).toISOString(),
+        salary_min: 90000, salary_max: 120000, currency: "USD", salary_period: "year", salary_text: "$90k - $120k",
+        apply_url: `https://careers.example.com/${id}`, description: `Description ${id}`, skills,
+        logo_url: `https://cdn.example.com/${id}.png`,
+      });
+      // The excluded-skill rows are the newest, so an unfiltered newest-first read serves them first.
+      const excludedRows = Array.from({ length: 4 }, (_, i) => row(`ex-${i}`, "San Francisco, CA", ["Terraform", "AWS"]));
+      const cleanRows = Array.from({ length: 4 }, (_, i) => row(`ok-${i}`, "San Francisco, CA", ["SQL", "Excel"]));
+      state.tables.jobs = [...excludedRows, ...cleanRows];
+      state.tables.jobs_public = state.tables.jobs;
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const excluded = encodeURIComponent(JSON.stringify(["terraform"]));
+        const res = await recommendedRoute(
+          req(`http://localhost/api/jobs/recommended?page=1&pageSize=5&category=marketing&location=San%20Francisco&excludedSkills=${excluded}`, "tok-pro-with-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        const body = await res.json();
+        expect(body.jobs.length).toBeGreaterThan(0);
+        const served = body.jobs.map((j: any) => j.id);
+        for (const id of served) expect(String(id).startsWith("ex-")).toBe(false);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 25000);
+
     it("a fallback page in the middle does not cost the reader the page it displaced", async () => {
       // Owner, 14 Dec: the chain must not shorten because a read was slow. A fallback page's rows were never part of
       // the walk, so its answer keeps the cursor it was called with; the retry from that cursor serves the page the
