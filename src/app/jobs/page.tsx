@@ -3601,13 +3601,13 @@ function JobsPageInner() {
                             }}
                             className="group bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-4 shadow-none transition-[box-shadow,border-color] duration-200 hover:ring-[#93C5FD] focus:ring-2 focus:ring-[#93C5FD] focus:outline-none cursor-pointer min-h-fit"
                           >
+                            {/* Owner, 14 Dec: every card is open while the five steps run; after the pricing return
+                                only the top row is, and every other card is masked exactly as it is today. Without this
+                                the card lane's own demoUnlocked prop is inert and the tour shows masked cards. */}
                             <JobCardContent
                               job={job}
                               index={index}
                               isPro={proFieldsVisible}
-                              // Owner, 14 Dec: every card is open while the five steps run; after the pricing return
-                              // only the top row is, and every other card is masked exactly as it is today. Without
-                              // this the card lane's own demoUnlocked prop is inert and the tour shows masked cards.
                               demoUnlocked={Boolean(demo && demoPhase && (demoPhase === "tour" || job.id === demoOpenJobId))}
                               openings={openings.get(job.id)}
                               openingsRows={(openings.get(job.id)?.rows ?? []).map((req) => ({
