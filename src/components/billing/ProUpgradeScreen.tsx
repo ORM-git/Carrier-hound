@@ -19,11 +19,17 @@ import { PLAN_PRICING, formatPriceINR } from "@/config/plans";
 interface ProUpgradeScreenProps {
   title?: string;
   subtitle?: string;
+  /**
+   * Same-site path to send the reader back to once a payment is confirmed (owner, 14 Dec: a reader who tapped a
+   * job lands back on that job). Absent everywhere else, and the CTA is the plain /pricing link it has always been.
+   */
+  nextPath?: string;
 }
 
 export default function ProUpgradeScreen({
   title = "Unlock Career Monke Pro",
   subtitle = "Complete your membership to access full job details, and match scores.",
+  nextPath,
 }: ProUpgradeScreenProps) {
   const [selectedPlanId, setSelectedPlanId] = useState<"weekly" | "monthly" | "quarterly">("monthly");
   // Sign Out only belongs on a screen a signed-in reader is looking at: a guest who taps a locked card
@@ -168,7 +174,7 @@ export default function ProUpgradeScreen({
           className="sticky bottom-0 z-10 -mx-6 space-y-2 border-t border-line bg-surface px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:static sm:z-auto sm:mx-0 sm:mb-0 sm:border-0 sm:bg-transparent sm:px-0 sm:pb-0 sm:pt-2"
         >
           <Link
-            href="/pricing"
+            href={nextPath ? `/pricing?next=${encodeURIComponent(nextPath)}` : "/pricing"}
             className="w-full h-12 rounded-tk-lg bg-brand-600 hover:bg-brand-700 text-ink-inverse font-semibold flex items-center justify-center gap-2 shadow-tk-sm transition-colors cursor-pointer text-sm sm:text-base min-h-[48px]"
           >
             <span>View Pro Plans</span>

@@ -21,6 +21,7 @@ import {getRazorpayKeyMode} from "@/lib/billing/mode";
 import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing/PaymentProcessingNotice";
 import PricingOffer from "@/components/billing/PricingOffer";
 import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan, type OwnedPlanState } from "@/lib/billing/ownedPlan";
+import { safeInternalPath } from "@/lib/billing/returnTo";
 import { toast } from "react-toastify";
 
 // Every plan unlocks the same product: full access to job listings.
@@ -145,6 +146,13 @@ export default function PricingPage() {
   // the payment server re-validates the offerId and computes the charge.
   type ClaimedOffer = { offer: number; firstMonth: number; regular: number; offerId: string | null };
   const [offer, setOffer] = useState<ClaimedOffer | null>(null);
+  // Where a confirmed payment sends the reader (owner, 14 Dec: applying to a job leads here with
+  // ?next=<job path>). Read from the query string once on mount and only ever a same-site path.
+  const [returnTo, setReturnTo] = useState<string | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setReturnTo(safeInternalPath(new URLSearchParams(window.location.search).get("next")));
+  }, []);
   // Typed promo code: a checked code shows as an offer (same display) and is sent as promoCode instead of offerId.
   // A promo code and the spin offer are alternatives; applying one replaces the other.
   const [promoCode, setPromoCode] = useState<string | null>(null);
@@ -401,7 +409,7 @@ export default function PricingPage() {
           // Fires once the server has created the subscription, so failed order creation is not counted as a started payment.
           onOrderCreated: () => phCapture("payment_started", { plan: "monthly", mode: "subscription" }),
           onFailure: (code: string) => reportCheckoutFailure(code, "monthly", "subscription"),
-          redirectTarget: "/pricing",
+          redirectTarget: returnTo || "/pricing",
           onError: (errMsg) => {
             resetLock();
             toast.error(errMsg || "Subscription processing failed. Please try again.");
@@ -453,7 +461,7 @@ export default function PricingPage() {
           setPendingPayment(payment);
           if (pendingKey) try {sessionStorage.setItem(pendingKey, JSON.stringify({orderId:payment.orderId,paymentId:payment.paymentId}))} catch {}
         },
-        redirectTarget: "/pricing",
+        redirectTarget: returnTo || "/pricing",
         onError: (errMsg) => {
           if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
           resetLock();
@@ -546,6 +554,15 @@ export default function PricingPage() {
           </p>
         )}
       </header>
+
+      {returnTo && (
+        <p
+          data-testid="pricing-return-to-job"
+          className="-mt-6 text-center text-sm text-slate-600 dark:text-slate-400"
+        >
+          You came here from a job. Once the payment is confirmed you go straight back to it, unlocked.
+        </p>
+      )}
 
       {pendingPayment && <PaymentProcessingNotice payment={pendingPayment} />}
 

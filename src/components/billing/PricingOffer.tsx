@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Pricing offer (owner's design, 5 Dec, superseding the 4 Dec preview): the 10-minute
+ * Pricing offer (owner's design, 5 Dec, superseding the 4 Dec preview): the 24-hour
  * "% off expires" bar, the "Spin to unlock your personal plan!" sheet and the "You won a
  * discount" sheet, ported from the owner's HTML. His markup, styles and behavior are kept
  * as-is: brand lime/deep-navy wheel with dark labels on lime slices, segments [10,30,15,25,20,40],
@@ -16,6 +16,7 @@
  */
 import React, { useEffect, useRef, useState } from "react";
 import { PLAN_PRICING } from "@/config/plans";
+import { offerCountdown } from "@/lib/billing/offerCountdown";
 import { toast } from "react-toastify";
 
 const OFFER_CSS = `
@@ -255,7 +256,7 @@ const CONFIG = {
   monthly: PLAN_PRICING.monthly.price_inr, // single source of truth, never hardcoded
   daysInMonth: PLAN_PRICING.monthly.duration_days,
   autoOpenDelayMs: 1200,
-  offerMinutes: 10, // the offer really ends when the timer hits zero
+  offerMinutes: 24 * 60, // the offer really ends when the timer hits zero (owner, 14 Dec: 24 hours, not 10 minutes)
   showOncePerUser: true, // add ?resetoffer to the URL to see it again
   checkoutUrl: null as string | null, // discount is UI/state only; never a payment-amount change
   spinMs: 5400,
@@ -264,6 +265,14 @@ const CONFIG = {
 };
 // The entry choice auto-opens at most once per browser session.
 const CHOICE_SEEN_KEY = "cm_offer_choice_seen_v1";
+
+/**
+ * True when the page was opened from Apply (?next=<job path>). That reader came here to pay, so the wheel stays
+ * behind the "Try your luck" entry instead of covering the plans (owner, 14 Dec: applying to a job opens the
+ * payment screen). The discount is still reachable; it just does not ambush the payment.
+ */
+const arrivedToPay = () =>
+  typeof window !== "undefined" && Boolean(new URLSearchParams(window.location.search).get("next"));
 
 /* Signed-out fallback for the first payment: derived from the offer percent exactly as in the
    owner's HTML (round(799 x 0.6) = 479); signed-in amounts come from the server only. */
@@ -642,7 +651,6 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     const bar = $("cmBar");
     const barNote = $("cmBarNote");
     let timer: ReturnType<typeof setInterval> | null = null;
-    const pad = (n: number) => String(n).padStart(2, "0");
 
     /**
      * The server owns the offer. When it says the user's one offer is spent, or the read failed, the page says
@@ -684,11 +692,12 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       setBarSpace(true);
       const tick = () => {
         const left = Math.max(0, expiresAt - Date.now());
-        const m = Math.floor(left / 60000),
-          s = Math.floor(left / 1000) % 60;
-        $("cmMin").textContent = pad(m);
-        $("cmSec").textContent = pad(s);
-        fill("clock", `${pad(m)}:${pad(s)}`);
+        const shown = offerCountdown(left);
+        $("cmMin").textContent = shown.primary;
+        $("cmMinUnit").textContent = shown.primaryUnit;
+        $("cmSec").textContent = shown.secondary;
+        $("cmSecUnit").textContent = shown.secondaryUnit;
+        fill("clock", shown.text);
         bar.classList.toggle("urgent", left < 60000);
         if (left <= 0) expire();
       };
@@ -937,7 +946,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           startTimer(saved.expiresAt);
         }, 0);
       }
-      if (!(CONFIG.showOncePerUser && saved)) autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
+      if (!(CONFIG.showOncePerUser && saved) && !arrivedToPay()) autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
     };
     startImpl.current = (token: string | null) => {
       if (!token) {
@@ -981,7 +990,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           return;
         }
         announceEligible(true);
-        eligibleAutoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs); // no offer yet: eligible
+        if (!arrivedToPay()) eligibleAutoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs); // no offer yet: eligible
       })();
     };
 
@@ -1050,13 +1059,13 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           </div>
           <div className="cm-clock">
             <div>
-              <b id="cmMin">10</b>
-              <small>min</small>
+              <b id="cmMin">24</b>
+              <small id="cmMinUnit">hr</small>
             </div>
             <i>:</i>
             <div>
               <b id="cmSec">00</b>
-              <small>sec</small>
+              <small id="cmSecUnit">min</small>
             </div>
           </div>
         </div>
