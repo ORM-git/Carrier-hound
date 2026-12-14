@@ -38,24 +38,33 @@ describe("/auth/accept-terms", () => {
     await waitFor(() => expect(m.replace).toHaveBeenCalledWith("/jobs"));
     expect(screen.queryByTestId("accept-terms-card")?.querySelector("input")).toBeNull();
   });
-  it("a new account sees the checkbox; Continue stays disabled until it is ticked, then records and continues", async () => {
+  it("a new account finds the box already ticked and can continue straight away (owner: 'One last step should be preticked')", async () => {
     window.history.replaceState(null, "", "/auth/accept-terms?returnTo=%2Fjobs");
     render(<AcceptTermsPage />);
-    const box = await screen.findByTestId("accept-terms-checkbox");
+    const box = (await screen.findByTestId("accept-terms-checkbox")) as HTMLInputElement;
     const go = screen.getByTestId("accept-terms-continue") as HTMLButtonElement;
-    expect(go.disabled).toBe(true);
-    fireEvent.click(box);
+    expect(box.checked).toBe(true);
     expect(go.disabled).toBe(false);
     fireEvent.click(go);
     await waitFor(() => expect(m.post).toHaveBeenCalledWith("tok"));
     await waitFor(() => expect(m.replace).toHaveBeenCalledWith("/jobs"));
     expect(m.signOut).not.toHaveBeenCalled();
   });
+  it("unticking the pre-ticked box still blocks Continue", async () => {
+    window.history.replaceState(null, "", "/auth/accept-terms?returnTo=%2Fjobs");
+    render(<AcceptTermsPage />);
+    const box = await screen.findByTestId("accept-terms-checkbox");
+    const go = screen.getByTestId("accept-terms-continue") as HTMLButtonElement;
+    fireEvent.click(box);
+    expect((box as HTMLInputElement).checked).toBe(false);
+    expect(go.disabled).toBe(true);
+    fireEvent.click(go);
+    expect(m.post).not.toHaveBeenCalled();
+  });
   it("a failed save shows an error and does not continue", async () => {
     m.post.mockResolvedValueOnce(false);
     render(<AcceptTermsPage />);
-    fireEvent.click(await screen.findByTestId("accept-terms-checkbox"));
-    fireEvent.click(screen.getByTestId("accept-terms-continue"));
+    fireEvent.click(await screen.findByTestId("accept-terms-continue"));
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
     expect(m.replace).not.toHaveBeenCalled();
   });
