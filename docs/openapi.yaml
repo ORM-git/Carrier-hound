@@ -684,6 +684,49 @@ paths:
       summary: Live Suggested Searches for the jobs sidebar (saved roles for signed-in users, otherwise biggest live categories); every suggestion is count-verified non-empty
       responses:
         "200": { description: Suggestion list }
+  /api/jobs/demo:
+    get:
+      tags: [jobs]
+      summary: The twelve rows a guest demo session names, unmasked
+      description: |
+        Serves only the job ids the signed demo session token names, in the token's order, and only for the token's
+        fifteen minutes. With `id`, serves that one row if the token named it, and 404 otherwise. Answers 404
+        while NEXT_PUBLIC_GUEST_DEMO_ENABLED is not the exact string "1". Every answer is Cache-Control no-store.
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema: { type: string }
+        - name: id
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200": { description: The rows the session named }
+        "401": { description: Missing, forged or expired token }
+        "404": { description: Flag off, or an id the session did not name }
+  /api/jobs/demo/session:
+    post:
+      tags: [jobs]
+      summary: Mint the guest demo session
+      description: |
+        Names twelve active, visible-source rows for one category and signs them into a token that lasts fifteen
+        minutes. A reader with a session gets 401 rather than a demo session. Answers 404 while
+        NEXT_PUBLIC_GUEST_DEMO_ENABLED is not the exact string "1". Every answer is Cache-Control no-store.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [category]
+              properties:
+                category: { type: string }
+      responses:
+        "200": { description: The session token and the twelve ids it names }
+        "400": { description: A category this route will not query with }
+        "401": { description: A signed-in reader }
+        "404": { description: Flag off, or the category has nothing active behind it }
   /api/jobs/top10:
     post:
       tags: [jobs]

@@ -79,6 +79,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "#1144 decision: the dashboard WhyMatchPanel shows the server matchScore (as the card and detail do), else the fit score. Same layout and labels." },
   { envVar: "NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
     description: "Enables onboarding step 2 profile enrichment (LinkedIn URL and resume upload)." },
+  { envVar: "NEXT_PUBLIC_GUEST_DEMO_ENABLED", rule: "strict_one", defaultEnabled: false, scope: "public-build",
+    description: "Guest demo funnel. ON (exact \"1\"): the landing CTA opens /demo, and /api/jobs/demo/session and /api/jobs/demo serve the twelve scoped rows the tour shows, unmasked, for fifteen minutes. OFF: both demo routes answer 404 {error:\"not_found\"} and the CTA goes to /signup?next=%2Fjobs as before. One name for both sides because the landing reads it at build time and the routes read it per request: set it for the build AND the runtime in the same change, or the CTA advertises a demo the API refuses." },
   { envVar: "ALLOW_LOCALHOST_CORS", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Allows localhost origins in the Netlify functions CORS list outside development." },
   { envVar: "PUBLIC_EDGE_CACHE_DISABLED", rule: "strict_true", defaultEnabled: false, scope: "server",

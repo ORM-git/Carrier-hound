@@ -1,0 +1,221 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const cf = vi.hoisted(() => ({ env: undefined as Record<string, any> | undefined }));
+const db = vi.hoisted(() => ({
+  idRows: [] as Array<{ id: string }>,
+  jobRows: [] as any[],
+  error: null as any,
+  signedInUser: null as any,
+}));
+
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: cf.env }) }));
+
+function builder(result: () => { data: any; error: any }) {
+  const b: any = {
+    select: () => b,
+    or: () => b,
+    eq: () => b,
+    order: () => b,
+    limit: () => b,
+    in: () => b,
+    then: (resolve: any) => Promise.resolve(result()).then(resolve),
+  };
+  return b;
+}
+
+vi.mock("@/lib/ai/serviceHandler", async (importOriginal) => {
+  const actual: any = await importOriginal();
+  return {
+    ...actual,
+    getSupabaseAdminClient: () => ({
+      from: () => builder(() => ({ data: db.jobRows.length ? db.jobRows : db.idRows, error: db.error })),
+      auth: { getUser: async () => ({ data: { user: db.signedInUser } }) },
+    }),
+  };
+});
+
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => ({ auth: { getUser: async () => ({ data: { user: db.signedInUser } }) } }),
+}));
+
+const ENV_KEYS = ["NEXT_PUBLIC_GUEST_DEMO_ENABLED", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SERVICE_KEY"];
+
+const IDS = Array.from({ length: 12 }, (_, i) => `11111111-1111-1111-1111-00000000000${i % 10}`);
+const jobRow = (id: string) => ({
+  id,
+  title: "Senior Backend Engineer",
+  company: "Monke Labs",
+  company_id: "co-1",
+  location: "Toronto, ON",
+  salary_text: null,
+  salary_min: 140000,
+  salary_max: 180000,
+  currency: "USD",
+  salary_period: "year",
+  remote: true,
+  is_remote: true,
+  remote_scope: "canada",
+  remote_eligibility: "canada",
+  job_type: "full-time",
+  category: "engineering",
+  country: "Canada",
+  country_code: "CA",
+  posted_at: "2026-12-13T10:00:00.000Z",
+  first_seen_at: "2026-12-13T11:00:00.000Z",
+  role_category: "software",
+  top_keywords: ["typescript"],
+  apply_url: "https://boards.example.com/jobs/1",
+  logo_url: "https://cdn.example.com/logo.png",
+});
+
+beforeEach(() => {
+  db.idRows = IDS.map((id) => ({ id }));
+  db.jobRows = [];
+  db.error = null;
+  db.signedInUser = null;
+  cf.env = undefined;
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test-key";
+});
+
+afterEach(() => {
+  for (const k of ENV_KEYS) delete process.env[k];
+  cf.env = undefined;
+});
+
+async function mintSession() {
+  const { POST } = await import("../demo/session/route");
+  const res = await POST(
+    new Request("https://careermonke.test/api/jobs/demo/session", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ category: "engineering" }),
+    })
+  );
+  return { res, body: await res.json() };
+}
+
+describe("the demo routes while the flag is off", () => {
+  it("answers 404 not_found from both routes when the variable is unset", async () => {
+    const { res, body } = await mintSession();
+    expect(res.status).toBe(404);
+    expect(body.error).toBe("not_found");
+
+    const { GET } = await import("../demo/route");
+    const read = await GET(new Request("https://careermonke.test/api/jobs/demo?token=x.y"));
+    expect(read.status).toBe(404);
+    expect((await read.json()).error).toBe("not_found");
+  });
+
+  it("treats \"true\" as off, because the rule is strict_one", async () => {
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "true";
+    const { res } = await mintSession();
+    expect(res.status).toBe(404);
+  });
+
+  it("reads the flag from the runtime environment too, not only process.env", async () => {
+    cf.env = { NEXT_PUBLIC_GUEST_DEMO_ENABLED: "1" };
+    const { res } = await mintSession();
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("POST /api/jobs/demo/session", () => {
+  it("names twelve ids and signs them into a token", async () => {
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    const { res, body } = await mintSession();
+    expect(res.status).toBe(200);
+    expect(body.ids).toEqual(IDS);
+    expect(typeof body.token).toBe("string");
+    expect(body.token.split(".")).toHaveLength(2);
+  });
+
+  it("refuses a signed-in reader", async () => {
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    db.signedInUser = { id: "user-1" };
+    const { res, body } = await mintSession();
+    expect(res.status).toBe(401);
+    expect(body.error).toBe("signed_in");
+  });
+
+  it("refuses a category it will not query with", async () => {
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    const { POST } = await import("../demo/session/route");
+    const res = await POST(
+      new Request("https://careermonke.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ category: "'; drop table jobs; --" }),
+      })
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("answers 404 when the category has nothing active behind it", async () => {
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    db.idRows = [];
+    const { res, body } = await mintSession();
+    expect(res.status).toBe(404);
+    expect(body.error).toBe("no_demo_jobs");
+  });
+});
+
+describe("GET /api/jobs/demo", () => {
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+  });
+
+  it("serves the twelve rows the token names, in the token's order, unmasked", async () => {
+    const { body } = await mintSession();
+    db.jobRows = IDS.map(jobRow).reverse();
+    const { GET } = await import("../demo/route");
+    const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`));
+    expect(res.status).toBe(200);
+    const payload = await res.json();
+    expect(payload.jobs).toHaveLength(12);
+    expect(payload.jobs.map((j: any) => j.id)).toEqual(IDS);
+    expect(payload.jobs[0].comp_masked).toBe(false);
+    expect(payload.jobs[0].salary).toContain("140");
+    expect(payload.jobs[0].location).toBe("Toronto, ON");
+  });
+
+  it("serves one row when the id is in the token, and nothing when it is not", async () => {
+    const { body } = await mintSession();
+    db.jobRows = [jobRow(IDS[0])];
+    const { GET } = await import("../demo/route");
+    const ok = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}&id=${IDS[0]}`));
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).jobs).toHaveLength(1);
+
+    const outside = await GET(
+      new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}&id=99999999-9999-9999-9999-999999999999`)
+    );
+    expect(outside.status).toBe(404);
+    expect((await outside.json()).error).toBe("not_in_session");
+  });
+
+  it("says no-store on every answer, so a cached copy can never outlive the token", async () => {
+    const { body } = await mintSession();
+    db.jobRows = [jobRow(IDS[0])];
+    const { GET } = await import("../demo/route");
+    const ok = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`));
+    expect(ok.headers.get("cache-control")).toBe("no-store");
+    const refused = await GET(new Request("https://careermonke.test/api/jobs/demo?token=abc.def"));
+    expect(refused.headers.get("cache-control")).toBe("no-store");
+    const { POST } = await import("../demo/session/route");
+    const dark = await POST(
+      new Request("https://careermonke.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ category: "engineering" }),
+      })
+    );
+    expect(dark.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("refuses a token it did not sign", async () => {
+    const { GET } = await import("../demo/route");
+    const res = await GET(new Request("https://careermonke.test/api/jobs/demo?token=abc.def"));
+    expect(res.status).toBe(401);
+    expect((await res.json()).error).toBe("invalid_token");
+  });
+});
