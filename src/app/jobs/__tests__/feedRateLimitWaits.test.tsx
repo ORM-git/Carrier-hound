@@ -68,10 +68,21 @@ describe("a rate limit the reader has to sit out", () => {
     expect(copy).not.toContain("temporary issue");
 
     // The behaviour the copy is there for: the Retry is held for the wait the route asked for, so it cannot invite a
-    // tap that can only be refused.
-    const retry = within(card).getByRole("button") as HTMLButtonElement;
-    expect(retry.disabled).toBe(true);
-    expect(retry.textContent || "").toMatch(/Retry in \d+s/);
+    // tap that can only be refused. Asserted as a settled pair, in one waitFor, for the same reason as the test below:
+    // useSecondsUntil computes the countdown in an effect, so the paint that first shows this card renders the button
+    // with 0 seconds left and only the next commit holds it. Reading `disabled` on the first paint is a race against
+    // one effect flush, and on a loaded runner the effect lands after the assertion (shard flake, 14 Dec, expected
+    // false to be true at line 73). The claim is unchanged - the button ends up held, and it stays held because the
+    // hold is an hour long - and it still fails if the page never holds it, at the waitFor's timeout rather than at
+    // the first paint.
+    await waitFor(
+      () => {
+        const retry = within(card).getByRole("button") as HTMLButtonElement;
+        expect(retry.disabled).toBe(true);
+        expect(retry.textContent || "").toMatch(/Retry in \d+s/);
+      },
+      { timeout: 5000 }
+    );
   }, 30000);
 
   it("gives the Retry back when the wait it was given has passed", async () => {
