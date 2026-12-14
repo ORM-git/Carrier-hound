@@ -267,6 +267,13 @@ const CONFIG = {
 const CHOICE_SEEN_KEY = "cm_offer_choice_seen_v1";
 
 /**
+ * The bar's clock before the first 250ms tick paints, rendered from the same formatter and the same window the
+ * ticker uses. It used to be hardcoded to 24 hr : 00 min, which kept flashing a 24-hour window on slow devices
+ * long after the window became ten minutes (owner, 14 Dec 2026). Deriving it means it cannot disagree again.
+ */
+const INITIAL_COUNTDOWN = offerCountdown(CONFIG.offerMinutes * 60_000);
+
+/**
  * True when the page was opened from Apply (?next=<job path>). That reader came here to pay, so the wheel stays
  * behind the "Try your luck" entry instead of covering the plans (owner, 14 Dec: applying to a job opens the
  * payment screen). The discount is still reachable; it just does not ambush the payment.
@@ -1059,13 +1066,13 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           </div>
           <div className="cm-clock">
             <div>
-              <b id="cmMin">24</b>
-              <small id="cmMinUnit">hr</small>
+              <b id="cmMin">{INITIAL_COUNTDOWN.primary}</b>
+              <small id="cmMinUnit">{INITIAL_COUNTDOWN.primaryUnit}</small>
             </div>
             <i>:</i>
             <div>
-              <b id="cmSec">00</b>
-              <small id="cmSecUnit">min</small>
+              <b id="cmSec">{INITIAL_COUNTDOWN.secondary}</b>
+              <small id="cmSecUnit">{INITIAL_COUNTDOWN.secondaryUnit}</small>
             </div>
           </div>
         </div>

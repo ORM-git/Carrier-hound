@@ -235,6 +235,11 @@ describe("pricing offer + mobile per-day design", () => {
   });
 
   it("spin to win shows the timer bar and discounts every plan's first period", async () => {
+    // Before the first tick paints, the clock must already show the real window - it used to be hardcoded to
+    // "24 hr : 00 min", which flashed a 24-hour window on slow devices after the window became ten minutes.
+    expect(container.querySelector("#cmMin")!.textContent).toBe("10");
+    expect(container.querySelector("#cmMinUnit")!.textContent).toBe("min");
+    expect(container.querySelector("#cmSecUnit")!.textContent).toBe("sec");
     await spinToWin();
     expect(container.querySelector("#cmResultSheet")!.className).toContain("show");
     expect(container.querySelector("#cmBar")!.className).toContain("show");
