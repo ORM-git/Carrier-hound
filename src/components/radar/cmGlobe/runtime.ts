@@ -721,10 +721,6 @@ if (renderer) {
     // A timer task, not a frame: rAF is paused in a hidden tab and this runs a dozen times while the atlas is
     // painted, so a background /radar would never finish. One task per slice is all that is needed here.
     const breathe = () => new Promise(r => setTimeout(r, 0));
-    // The board's numbers are already running by now; give them a frame before the canvas below is allocated and
-    // painted. Allocating 8192x4096 and filling it is the heaviest single thing this page does, and on a slow
-    // machine the allocation alone is long enough to hold the first number back by a second.
-    await breathe();
     const texCap = matchMedia('(pointer: coarse)').matches ? 2048 : 8192;
     const TW = Math.min(texCap, renderer.capabilities.maxTextureSize || 4096), TH = TW / 2, k = TW / 8192;
     const cv = document.createElement('canvas'); cv.width = TW; cv.height = TH;
@@ -735,24 +731,23 @@ if (renderer) {
     const indCol = PAL[MAP.col[MAP.iIND][0]];
     g.lineJoin = g.lineCap = 'round';
     // A few hundred country polygons painted into one canvas is one long main-thread block (measured 600-700 ms on
-    // the live page) right when the reader is waiting for the globe. Painted in slices with a task boundary between
-    // them the browser can paint and answer input while it builds: same pixels, same texture, same look.
+    // the live page) right when the reader is waiting for the globe. Painted in slices of 32 countries with a task
+    // boundary between them the browser can paint and answer input while it builds: same pixels, same texture.
+    // Measured both ways on the live build: a 12 ms time budget made it worse (every yield is a timer task with a
+    // 4 ms floor, so ~160 of them added ~1.6 s of task time and the long-task count went from ~5 to ~23), which is
+    // why this is a fixed count rather than a budget.
     const nCol = MAP.col.length;
     // country fills (neighbours never share a colour)
-    // Slice by time, not by count: 32 countries is ~90 ms of work on a slow machine and ~30 ms on a fast one, so a
-    // fixed count either makes long tasks or wastes task boundaries. A slice ends when it has spent its budget.
-    let sliceAt = performance.now();
     for (let i = 0; i < nCol; i++) {
       const [c, rs] = MAP.col[i];
       if (rs.length) { g.beginPath(); rs.forEach(r => path(r, true)); g.fillStyle = PAL[c]; g.fill('evenodd'); }
-      if (performance.now() - sliceAt > 12) { sliceAt = performance.now(); await breathe(); }
+      if (i % 32 === 31) await breathe();
     }
     // coastline glow, state/province lines, then country borders
-    sliceAt = performance.now();
     for (let i = 0; i < nCol; i++) {
       const rs = MAP.col[i][1];
       if (rs.length) { g.beginPath(); rs.forEach(r => path(r, true)); g.strokeStyle = 'rgba(157,184,255,.45)'; g.lineWidth = 1.4 * k; g.stroke(); }
-      if (performance.now() - sliceAt > 12) { sliceAt = performance.now(); await breathe(); }
+      if (i % 32 === 31) await breathe();
     }
     lines(MAP.adm, 'rgba(157,184,255,.34)', 1.1);
     lines(MAP.bo, 'rgba(210,222,255,.9)', 2.2);
