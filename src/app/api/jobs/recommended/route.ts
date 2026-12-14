@@ -1551,20 +1551,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       // Salary is deliberately absent: a floor never relaxes itself (owner, 13 Dec). The only widening past it is the
       // reader's own `belowFloor=1`, applied to the strict filters above, not a tier.
       const relaxTier: Partial<Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean }>> = {
-        role: {
-          filters: { category: "" },
-          answers: (a) => ({
-            ...a, roles: [], categories: [],
-            resumeProfile: a.resumeProfile ? { ...a.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] } : a.resumeProfile,
-          }),
-        },
         // Level + Experience together are one seniority filter. This tier drops the level on purpose, and the
         // saved-role exceptions are still built from the STRICT level: that is deliberate and harmless, because a
         // tier that ignores the level has nothing for an exception to override. It would matter only if the tier
         // kept the level and dropped something else.
         seniority: { filters: { level: "", experience: "" } },
         place: { filters: { location: "" }, answers: (a) => ({ ...a, locations: [] }) }, // same country, any place
-        work_model: { filters: { workModel: "", remoteOnly: false } },
         date: { filters: { date: "" } },
         job_type: { filters: { jobType: "" } },
         // T7 (owner 9 Dec): other countries, Free and paid alike (the Free mask applies as usual); the
@@ -1574,22 +1566,18 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       const personal = isPersonalized || hasResume;
       const hasLevelFilter = Boolean(levelParam && levelParam.trim().toLowerCase() !== "all");
       const hasExperienceFilter = Boolean(experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()));
-      // The rungs this request can step down, in ladder order (softest first, category second to last, country
-      // last). Only filters the reader actually set appear, so a rung never relaxes something that was not asked for.
+      // The rungs this request can step down, in ladder order (softest first, country last). Only filters the reader
+      // actually set appear, so a rung never relaxes something that was not asked for.
       const declaredOrder: Relaxation[] = planRungs({
         date: Boolean(dateParam && datePostedCutoff(dateParam)),
-        work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
+        // No work_model rung (owner, 13 Dec, second report): a relaxed work model answers a "Remote" chip with on-site
+        // rows. The chip filters in the query, and nothing below may open it again.
         job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
         seniority: hasLevelFilter || hasExperienceFilter,
         place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"), // saved country-level places open at T7
-        // A category the reader picked is their own statement of intent, profile or not (owner, 13 Dec: "bas
-        // engineering category nahi, sab category ki baat bol raha hoon"). The `personal` gate was inherited from when
-        // this rung also carried the saved-role relevance filter, and it stranded a guest's category feed at the
-        // strict pool: no rung, so nothing to widen with. The relevance half still needs a profile.
-        category: Boolean((personal && buildRelevancePrefilter(answers)) || (categoryParam && categoryParam !== "all")),
         other_countries: Boolean((countryCodeParam && countryCodeParam.trim().toLowerCase() !== "all")
           || (personal && (Boolean(answers.country) || Boolean(answers.countryCode) || (answers.locations?.length ?? 0) > 0))),
-      }).map((rung) => (rung === "category" ? "role" : rung) as Relaxation);
+      });
       const rowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
       rowsByIdForLadder = rowsById;
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];

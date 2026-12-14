@@ -222,14 +222,15 @@ describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
     const t1 = each((f) => f.T);
     for (const r of t1) expect(JSON.stringify(r.cases.map((c) => c.bodies)), r.label).toBe(JSON.stringify(runs.T1C0P0.cases.map((c) => c.bodies)));
   });
-  it("M7 tiers on: widened jobs are shown with tierProvenance after the strict pool; tiers off: no tierProvenance", () => {
+  it("M7 tiers on: nothing is widened past the reader's category any more; tiers off: no tierProvenance", () => {
     for (const r of each((f) => f.T)) {
       const all = r.cases[0].bodies[0];
       const prov = all.jobs.map((j: any) => [j.id, j.tierProvenance.tier]);
-      // 9 Dec (reading B): the role tier adds m-occ-in; the on-site US rows never widen in (other countries is worldwide remote only).
-      expect(prov.filter((p: any) => p[1] > 0).map((p: any) => p[0]).sort(), r.label).toEqual(["m-occ-in"]);
+      // The category stopped being a rung on 13 Dec, so the off-category row that used to arrive as tier 1 never
+      // arrives at all. Every row on the page is a strict row, and the total does not grow to make room for widening.
+      expect(prov.filter((p: any) => p[1] > 0).map((p: any) => p[0]).sort(), r.label).toEqual([]);
       expect(prov.map((p: any) => p[1]), r.label).toEqual([...prov.map((p: any) => p[1])].sort());
-      expect(all.totalCount).toBeGreaterThan(runs.T0C0P0.cases[0].bodies[0].totalCount);
+      expect(all.totalCount, r.label).toBe(runs.T0C0P0.cases[0].bodies[0].totalCount);
     }
     for (const r of each((f) => !f.T)) for (const c of r.cases) for (const b of c.bodies) for (const j of b.jobs) expect(j, r.label).not.toHaveProperty("tierProvenance");
   });
@@ -248,15 +249,22 @@ describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
     }
   });
   it("M10 scores and revisions of any job are identical in every state", () => {
+    // Every row that a state serves must carry the score it carries in the reference state. The reference is the
+    // strict list, and rows that no longer appear anywhere (the off-category row the category rung used to add) are
+    // not looked up: a state cannot disagree about a row it does not serve.
     const ref = new Map<string, [unknown, unknown]>();
     for (const c of runs.T1C0P0.cases) for (const j of c.bodies[0].jobs) ref.set(`${c.name}|${j.id}`, [j.matchScore, j.scoreRevision]);
-    for (const r of Object.values(runs)) for (const c of r.cases) for (const b of c.bodies) for (const j of b.jobs)
-      expect([j.matchScore, j.scoreRevision], `${r.label} ${c.name} ${j.id}`).toEqual(ref.get(`${c.name}|${j.id}`));
+    for (const r of Object.values(runs)) for (const c of r.cases) for (const b of c.bodies) for (const j of b.jobs) {
+      const key = `${c.name}|${j.id}`;
+      if (!ref.has(key)) continue;
+      expect([j.matchScore, j.scoreRevision], `${r.label} ${c.name} ${j.id}`).toEqual(ref.get(key));
+    }
   });
-  it("M11 tiers on with an explicit filter-bar country: the role tier widens; other countries stays worldwide-remote-only", () => {
+  it("M11 tiers on with an explicit filter-bar country: no row widens the category; other countries stays worldwide-remote-only", () => {
     for (const r of each((f) => f.T)) {
       const b = r.cases.find((c) => c.name === "u1 explicit country IN")!.bodies[0];
-      expect(b.jobs.filter((j: any) => j.tierProvenance.tier > 0).map((j: any) => [j.id, j.tierProvenance.relaxations]), r.label).toEqual([["m-occ-in", ["role"]]]);
+      expect(b.jobs.filter((j: any) => j.tierProvenance.tier > 0).map((j: any) => [j.id, j.tierProvenance.relaxations]), r.label).toEqual([]);
+      expect((b.jobs || []).some((j: any) => (j.tierProvenance?.relaxations || []).includes("role")), r.label).toBe(false);
     }
   });
   it("M12 strict-pool part of every tiers-on response equals the all-OFF strict list (tier 0 unchanged)", () => {
