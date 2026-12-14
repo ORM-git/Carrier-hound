@@ -131,7 +131,9 @@ describe("ladder off: an explicit false only", () => {
       // referenceInstant joined the payload with #2126 (row 43 card-vs-detail); it is a per-response clock, not a paging field.
       // appliedEligibility (#2181) is the eligibility filter's own report, present because this reader has a country;
       // it is not a ladder field. Everything the ladder could add is still absent.
-      expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "page", "pageSize", "referenceInstant"]);
+      // appliedCategories (owner, 14 Dec) joins them for the same reason: it is what the list is about, not a ladder
+      // field. Everything the ladder could add is still absent.
+      expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "appliedCategories", "page", "pageSize", "referenceInstant"]);
       expect(typeof body.hasNextPage).toBe("boolean");
       for (const j of body.jobs) expect(j).not.toHaveProperty("tierProvenance");
     }

@@ -135,6 +135,9 @@
    ],
    "filteredOut": 0
   },
+  "appliedCategories": [
+   "engineering"
+  ],
   "page": 1,
   "pageSize": 50,
   "referenceInstant": "2026-12-01T09:00:00.000Z"
@@ -245,6 +248,9 @@
    ],
    "filteredOut": 0
   },
+  "appliedCategories": [
+   "engineering"
+  ],
   "page": 1,
   "pageSize": 3,
   "referenceInstant": "2026-12-01T09:00:00.000Z"
@@ -293,6 +299,9 @@
    ],
    "filteredOut": 0
   },
+  "appliedCategories": [
+   "engineering"
+  ],
   "page": 2,
   "pageSize": 3,
   "referenceInstant": "2026-12-01T09:00:00.000Z"
@@ -464,6 +473,9 @@
    ],
    "filteredOut": 0
   },
+  "appliedCategories": [
+   "engineering"
+  ],
   "page": 1,
   "pageSize": 50,
   "referenceInstant": "2026-12-01T09:00:00.000Z"
@@ -635,6 +647,9 @@
    ],
    "filteredOut": 0
   },
+  "appliedCategories": [
+   "engineering"
+  ],
   "page": 1,
   "pageSize": 50,
   "referenceInstant": "2026-12-01T09:00:00.000Z"
@@ -775,6 +790,9 @@
    ],
    "filteredOut": 0
   },
+  "appliedCategories": [
+   "engineering"
+  ],
   "page": 1,
   "pageSize": 50,
   "referenceInstant": "2026-12-01T09:00:00.000Z"
@@ -1002,6 +1020,7 @@
   "hasNextPage": false,
   "personalized": false,
   "isPro": false,
+  "appliedCategories": [],
   "page": 1,
   "pageSize": 50,
   "referenceInstant": "2026-12-01T09:00:00.000Z"

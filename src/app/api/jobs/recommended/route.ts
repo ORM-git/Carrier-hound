@@ -1989,6 +1989,16 @@ async function getHandler(
 
     // Format response according to entitlement (Masked for Free, Unmasked for Pro)
     tierProvenance = markDegradedRows(paginatedJobs as any[], tierProvenance, degradedReason);
+    // What this list is about, as a set: the resolved filter category, else the saved ones. Computed here because the
+    // server is the only side that knows what it actually applied.
+    const appliedCategories: string[] = categoryResolution.kind === "resolved"
+      ? [categoryResolution.key]
+      : Array.from(new Set(
+          (Array.isArray(answers?.categories) ? answers.categories : [])
+            .map((c: any) => String(c || "").trim().toLowerCase())
+            .filter((c: string) => Boolean(c) && c !== "all"),
+        ));
+
     const formattedJobs = paginatedJobs.map((row: any) => {
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = originalSalary;
@@ -2194,6 +2204,10 @@ async function getHandler(
       // The same field the search route reports, from the same function, so a reader (or a test) can see what the
       // reader's own location eligibility removed rather than guessing why the list is shorter.
       ...(appliedEligibility ? { appliedEligibility } : {}),
+      // The categories this list is actually about: the one the reader picked from the filter, or the set saved in
+      // their preferences when they picked nothing. The page orders by this and draws the boundary from it, so a
+      // saved pick and a filter pick land in one rule instead of two (owner, 14 Dec).
+      appliedCategories,
       // Unknown entitlement is its own state, not a Free verdict (owner, 12 Dec): both reads failed, so the rows are
       // unscored and the client says so in one line rather than offering a Free "add a resume" prompt to a Pro reader.
       ...(entitlementUnknown ? { entitlementUnknown: true } : {}),

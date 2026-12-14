@@ -262,6 +262,11 @@ export interface GetJobsResult {
   /** Set with error "forbidden": which existing surface the rejection belongs on. */
   forbiddenSurface?: ForbiddenSurface;
   appliedEligibility?: { countries: string[]; filteredOut: number } | null;
+  /**
+   * The categories this list is about, as a set: the one the reader picked from the filter, or the ones saved in their
+   * preferences when they picked nothing. The page orders by this and draws the boundary from it.
+   */
+  appliedCategories?: string[];
   /** A floor is applied and this page came up short: the page offers "show jobs below my floor". */
   belowFloorAvailable?: boolean;
   /** The server's own entitlement answer for this request (recommended feed). Used while the client's
@@ -1225,6 +1230,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // Same rule on the search parse path: rows in hand are the answer, and the block is for zero rows.
           isDegraded: Boolean(json.degraded) && (json.jobs || []).length === 0,
           appliedEligibility: json.appliedEligibility || null,
+          appliedCategories: Array.isArray(json.appliedCategories) ? json.appliedCategories : [],
           ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
           ...(json.degraded ? { error: "degraded" } : {}),
         };

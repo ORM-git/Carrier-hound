@@ -505,6 +505,9 @@ function JobsPageInner() {
   const [totalCount, setTotalCount] = useState<number | null>(0);
   const [totalCountScope, setTotalCountScope] = useState<"matched" | "unfiltered_estimate">("matched");
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
+  // The categories the server says this list is about. Preferred over the URL filter, because a saved pick never
+  // reaches the URL and the page would otherwise think nothing was picked (owner, 14 Dec).
+  const [appliedCategories, setAppliedCategories] = useState<string[]>([]);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
   // The answer carried rows, but they came from the server's degraded fallback pool: a real list, wider than the
@@ -1503,6 +1506,7 @@ function JobsPageInner() {
             }
           }
           setAppliedEligibility(res.appliedEligibility || null);
+          setAppliedCategories(Array.isArray(res.appliedCategories) ? res.appliedCategories : []);
           setLoadingJobs(false);
           // Page 1 is on screen; warm pages 2-3 in the background, one request after another.
           // Owner, 13 Dec: the list must never end. A degraded answer is exactly when the reader needs the next pages
@@ -1570,6 +1574,8 @@ function JobsPageInner() {
                 if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
                 hasNextPageRef.current = Boolean(res.hasNextPage);
                 setAppliedEligibility(res.appliedEligibility || null);
+                setAppliedCategories(Array.isArray(res.appliedCategories) ? res.appliedCategories : []);
+          setAppliedCategories(Array.isArray(res.appliedCategories) ? res.appliedCategories : []);
                 setIsDegraded(false);
                 setLoadingJobs(false);
               } else if (isCurrentAttempt()) {
@@ -1953,7 +1959,14 @@ function JobsPageInner() {
 
 
   // Filtered Jobs based on activeTab, client-side secondary filters, and hidden ids
-  const filteredJobs = useMemo(() => {
+    // A saved category pick never reaches the URL, so the server's answer is what decides this: the filter pick when
+  // there is one, the saved set otherwise.
+  const effectiveCategories = useMemo(
+    () => (appliedCategories.length > 0 ? appliedCategories : selectedCategory ? [selectedCategory] : []),
+    [appliedCategories, selectedCategory],
+  );
+
+const filteredJobs = useMemo(() => {
     let sourceJobs: LiveJob[];
     const isSavedTab = activeTab === "saved" || activeTab === "liked";
     const isAppliedTab = activeTab === "applied";
@@ -2052,12 +2065,13 @@ function JobsPageInner() {
 
     // Owner, 14 Dec: the category the reader picked decides what the list is; the score decides the order inside it.
     // A 58% row from another category never outranks a 32% row from the one they asked for.
-    result = orderByExactCategory(result, selectedCategory);
+    result = orderByExactCategory(result, effectiveCategories);
 
     return result;
   }, [
     liveJobs,
     activeTab,
+    effectiveCategories,
     savedApps,
     appliedApps,
     resolvedJobsMap,
@@ -2085,7 +2099,7 @@ function JobsPageInner() {
   const listedJobs = useMemo(() => displayedJobs.filter((job) => openings.has(job.id)), [displayedJobs, openings]);
   // Where the picked category stops and everything else begins. The boundary the reader sees is drawn from this, and
   // the rows after it print no score at all.
-  const categorySplit = useMemo(() => splitByExactCategory(listedJobs, selectedCategory), [listedJobs, selectedCategory]);
+  const categorySplit = useMemo(() => splitByExactCategory(listedJobs, effectiveCategories), [listedJobs, effectiveCategories]);
   // The boundary names the category the reader picked, in the words the filter chip uses.
   const categoryBoundaryLabel = useMemo(
     // jobFunctionLabel already guards against a non-string or a prototype key coming back as a React child.

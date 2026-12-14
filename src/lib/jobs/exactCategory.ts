@@ -35,15 +35,20 @@ export interface CategorySplit<T> {
  */
 export function splitByExactCategory<T extends { category?: string | null }>(
   rows: readonly T[],
-  selectedCategory: string | null | undefined,
+  selectedCategory: string | readonly string[] | null | undefined,
 ): CategorySplit<T> {
-  const wanted = categoryKey(selectedCategory);
-  // "all" is the filter's own word for "no category picked", not a category value.
-  if (!wanted || wanted === "all") return { exact: [...rows], relaxed: [], firstRelaxedIndex: -1 };
+  // A saved pick is a SET of categories (the sheet saves several), so the effective category is a set everywhere:
+  // one value from the URL filter is simply a set of one.
+  const wanted = new Set(
+    (Array.isArray(selectedCategory) ? selectedCategory : [selectedCategory])
+      .map((c) => categoryKey(c as string))
+      .filter((c) => c && c !== "all"),
+  );
+  if (wanted.size === 0) return { exact: [...rows], relaxed: [], firstRelaxedIndex: -1 };
   const exact: T[] = [];
   const relaxed: T[] = [];
   for (const row of rows) {
-    if (categoryKey(row?.category) === wanted) exact.push(row);
+    if (wanted.has(categoryKey(row?.category))) exact.push(row);
     else relaxed.push(row);
   }
   return { exact, relaxed, firstRelaxedIndex: relaxed.length > 0 ? exact.length : -1 };
@@ -52,7 +57,7 @@ export function splitByExactCategory<T extends { category?: string | null }>(
 /** Exact-category rows first, then the rest, arrival order preserved inside each group. */
 export function orderByExactCategory<T extends { category?: string | null }>(
   rows: readonly T[],
-  selectedCategory: string | null | undefined,
+  selectedCategory: string | readonly string[] | null | undefined,
 ): T[] {
   const { exact, relaxed } = splitByExactCategory(rows, selectedCategory);
   return relaxed.length > 0 ? [...exact, ...relaxed] : [...exact];

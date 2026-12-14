@@ -98,6 +98,31 @@ describe("exact category first", () => {
     expect(page).toContain('data-testid="category-boundary"');
     expect(page).toContain("More jobs outside");
     expect(page).toContain("index === categorySplit.firstRelaxedIndex &&");
-    expect(page).toContain("splitByExactCategory(listedJobs, selectedCategory)");
+    expect(page).toContain("splitByExactCategory(listedJobs, effectiveCategories)");
+  });
+
+  it("a saved set of categories counts every one of them as exact", () => {
+    // The preferences sheet saves a set, not one value. A reader who saved Retail and Design gets both above the
+    // boundary, and the marketing row below it.
+    const rows = [
+      { id: "m", category: "marketing" },
+      { id: "r", category: "retail" },
+      { id: "d", category: "design" },
+      { id: "e", category: "engineering" },
+    ];
+    const split = splitByExactCategory(rows, ["retail", "design"]);
+    expect(split.exact.map((r) => r.id)).toEqual(["r", "d"]);
+    expect(split.relaxed.map((r) => r.id)).toEqual(["m", "e"]);
+    expect(split.firstRelaxedIndex).toBe(2);
+    expect(orderByExactCategory(rows, ["Retail", "Design"]).map((r) => r.id)).toEqual(["r", "d", "m", "e"]);
+  });
+
+  it("the page takes the categories from the server, so a saved pick behaves like a filter pick", () => {
+    // The sheet writes a saved preference and never the URL, so selectedCategory is empty for that reader. The page
+    // has to order by what the server says it applied, or that reader gets neither the ordering nor the divider.
+    const page = fs.readFileSync(path.join(__dirname, "..", "..", "..", "app", "jobs", "page.tsx"), "utf8");
+    expect(page).toContain("appliedCategories");
+    expect(page).toContain("splitByExactCategory(listedJobs, effectiveCategories)");
+    expect(page).toContain("orderByExactCategory(result, effectiveCategories)");
   });
 });
