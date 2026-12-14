@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import FirstJobsWelcome from "../FirstJobsWelcome";
 import JobsProductTour, { TOUR_STEPS, FILTERS_STEP_LOCKED_DESCRIPTION } from "../JobsProductTour";
 import {
@@ -525,5 +525,29 @@ describe("the filters step, when filters are locked", () => {
     mountTour(false);
     expect(screen.getByText(/Narrow the list anytime by location, job type, work model and experience level\./)).toBeInTheDocument();
     expect(screen.queryByText(FILTERS_STEP_LOCKED_DESCRIPTION)).not.toBeInTheDocument();
+  });
+});
+
+// Live, 14 Dec, reproduced twice: with the demo feed still painting, every step's anchor was missing at activation,
+// the tour skipped each one and completed itself - and in the demo completion is the sign-up hand-off, so a guest
+// went from "pick a category" to /signup having seen nothing.
+describe("a tour that has not shown a step yet", () => {
+  afterEach(cleanup);
+
+  it("waits for the page to paint instead of completing itself", async () => {
+    const onComplete = vi.fn();
+    render(<JobsProductTour isActive onComplete={onComplete} onExit={vi.fn()} />);
+    // No anchors in the DOM at all, which is the state the demo's feed leaves behind for a moment.
+    await act(async () => {});
+    expect(onComplete).not.toHaveBeenCalled();
+
+    // The card arrives: the tour shows its first step and still does not complete.
+    const anchor = document.createElement("button");
+    anchor.setAttribute("data-tour", "tour-score");
+    document.body.appendChild(anchor);
+    window.dispatchEvent(new Event("resize"));
+    await act(async () => {});
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(screen.getByText("Your compatibility score")).toBeInTheDocument();
   });
 });

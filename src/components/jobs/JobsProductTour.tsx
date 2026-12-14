@@ -87,6 +87,14 @@ export default function JobsProductTour({
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  /**
+   * Whether any step has actually been shown yet.
+   *
+   * A tour that completes before it has shown one step is not a finished tour, and in the demo completion is the
+   * sign-up hand-off: a feed that had not painted its cards yet made the tour skip every step and take the guest
+   * straight from "pick a category" to /signup without showing them anything. Reproduced live twice on 14 Dec.
+   */
+  const hasShownStepRef = useRef(false);
 
   // Helper to determine if element is visible and connected
   const isElementVisible = useCallback((el: Element | null): boolean => {
@@ -149,6 +157,7 @@ export default function JobsProductTour({
     if (isActive) {
       previousFocusRef.current = document.activeElement as HTMLElement | null;
     } else {
+      hasShownStepRef.current = false;
       if (previousFocusRef.current?.focus) {
         previousFocusRef.current.focus();
       }
@@ -166,6 +175,12 @@ export default function JobsProductTour({
 
     const el = findVisibleTarget(activeStep.anchorSelector);
     if (!el || !isElementVisible(el)) {
+      // Nothing has been shown yet, so the page is still painting: wait for the next tick rather than skipping to the
+      // end. Only a tour that has shown at least one step may advance past a missing target or complete.
+      if (!hasShownStepRef.current) {
+        setTargetRect(null);
+        return;
+      }
       // Step disappeared: move to next or complete
       if (currentStepIndex < availableSteps.length - 1) {
         setCurrentStepIndex((prev) => prev + 1);
@@ -188,6 +203,7 @@ export default function JobsProductTour({
     }
 
     const updated = el.getBoundingClientRect();
+    hasShownStepRef.current = true;
     setTargetRect({
       top: updated.top || 100,
       left: updated.left || 40,
