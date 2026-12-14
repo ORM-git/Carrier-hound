@@ -63,6 +63,7 @@ import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import type { RequirementCheck } from "@/lib/matcher/requirementChecklist";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
 import { companyTypeFit } from "@/lib/matcher/companyTypeFit";
+import { industryFit } from "@/lib/matcher/industryFit";
 
 export const VERIFIED_SUPPORT_EMAIL = "support@careermonke.com";
 
@@ -118,8 +119,10 @@ interface JobDetailViewProps {
   resumeState?: ResumeState;
   /** One tick/cross/neutral state per requirement, computed where the candidate profile lives. Null: judge nothing. */
   requirementChecks?: RequirementCheck[] | null;
-  /** The company types the reader targets (the same ids the industry gate stores). Drives the Company type part. */
+  /** The company types the reader targets (companies.category ids). Drives the Company type part. */
   preferredCompanyTypes?: string[];
+  /** The industries (sector ids) the reader targets. Drives the Industry match part. */
+  preferredIndustries?: string[];
 }
 
 export type ResumeState = "loading" | "none" | "unconfirmed" | "confirmed";
@@ -294,6 +297,7 @@ export default function JobDetailView({
   resumeState: resumeStateProp,
   requirementChecks = null,
   preferredCompanyTypes,
+  preferredIndustries,
 }: JobDetailViewProps) {
   const isUnlocked = isPro && !job.proUnlockError;
   // Location and salary show to everyone, but only Pro sees the real value; non-Pro gets a blurred
@@ -1142,6 +1146,15 @@ export default function JobDetailView({
                       unknownLabel="Unknown"
                     />
                     <SubScoreBar label="Role Match" value={roleSubScore} isUnlocked={isUnlocked} />
+                    {/* Industry, from the company's real sector (companies.industry) against the industries the
+                        reader chose. 100/0/unknown, never a number without evidence; the label says "match"
+                        because the input is the reader's selection, not their employment history. */}
+                    <SubScoreBar
+                      label="Industry match"
+                      value={industryFit(job.company_industry, preferredIndustries).score}
+                      isUnlocked={isUnlocked}
+                      unknownLabel="Unknown"
+                    />
                   </div>
                 )}
                 {showResumeNudge && (

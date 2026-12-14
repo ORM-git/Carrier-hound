@@ -35,12 +35,13 @@ const candidate = (over: Partial<CandidateProfile> = {}): CandidateProfile => ({
   education: [], certifications: [], confirmedAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-02T00:00:00Z", ...over,
 });
 
-function show(props: { job?: LiveJob; candidate?: CandidateProfile | null; isPro?: boolean; resumeState?: ResumeState; preferredCompanyTypes?: string[] }) {
+function show(props: { job?: LiveJob; candidate?: CandidateProfile | null; isPro?: boolean; resumeState?: ResumeState; preferredCompanyTypes?: string[]; preferredIndustries?: string[] }) {
   return render(
     <JobDetailView job={props.job ?? job} candidate={props.candidate === undefined ? candidate() : props.candidate} user={null}
       isPro={props.isPro ?? true} isSaved={false} onSave={() => {}} onApply={() => {}} onBack={() => {}}
       {...(props.resumeState ? { resumeState: props.resumeState } : {})}
-      {...(props.preferredCompanyTypes ? { preferredCompanyTypes: props.preferredCompanyTypes } : {})} />,
+      {...(props.preferredCompanyTypes ? { preferredCompanyTypes: props.preferredCompanyTypes } : {})}
+      {...(props.preferredIndustries ? { preferredIndustries: props.preferredIndustries } : {})} />,
   );
 }
 const tileTexts = (section: HTMLElement) =>
@@ -67,7 +68,9 @@ describe("Match Score with a confirmed resume and real diagnostics", () => {
       `${pct(d.breakdown.skillScore, 50)}% Skill`,
       `${pct(d.breakdown.titleScore, 25)}% Role Match`,
     ]);
-    expect(document.body.textContent).not.toMatch(/industry/i);
+    // 14 Dec: the mobile tile row is unchanged (four tiles). The industry part lives on the desktop panel only, and
+    // this fixture has no company industry, so nothing here claims a sector.
+    expect(tileTexts(section)).toHaveLength(4);
   });
 
   it("overall uses the server display score when the job carries one (same rule as cards)", () => {
@@ -90,26 +93,34 @@ describe("Match Score with a confirmed resume and real diagnostics", () => {
     show({});
     const desktop = screen.getByTestId("desktop-match-score");
     const bars = within(desktop).getAllByRole("progressbar");
-    // Four parts since 13 Dec: the third named part is Company type. It is NOT "Industry" - the data is the
-    // employer's four-bucket company type, and this header's original point stands: a real part under an honest
-    // name, never a new label over the same number. This job carries no company category, so the part is unknown
-    // and the bar is 0 with the text "Unknown" - never a fabricated 0%.
+    // Five parts since 14 Dec: the third named part is still Company type, and the fifth is Industry match, which
+    // reads companies.industry (the 24-sector axis). Two different numbers under two different names - the point of
+    // the original header was never "no industry part", it was "never a new label over the same number". This job
+    // carries neither a company category nor an industry, so both parts are unknown ("Unknown"), never a made-up 0%.
     expect(bars.map((b) => b.getAttribute("aria-label"))).toEqual([
       "Experience Level sub-score",
       "Skill sub-score",
       "Company type sub-score",
       "Role Match sub-score",
+      "Industry match sub-score",
     ]);
     const expected = [
       pct(d.breakdown.experienceScore, 15),
       pct(d.breakdown.skillScore, 50),
       0,
       pct(d.breakdown.titleScore, 25),
+      // Industry match: the fixture carries no company industry, so the part is unknown - the attribute is absent
+      // (null), which Number() reads as 0 only because the test asks for it to.
+      null,
     ];
     bars.forEach((bar, i) => {
-      expect(Number(bar.getAttribute("aria-valuenow"))).toBe(expected[i]);
-      const fill = bar.firstElementChild as HTMLElement;
-      expect(fill.style.width).toBe(`${expected[i]}%`);
+      if (expected[i] === null) {
+        expect(bar.getAttribute("aria-valuenow")).toBeNull();
+      } else {
+        expect(Number(bar.getAttribute("aria-valuenow"))).toBe(expected[i]);
+        const fill = bar.firstElementChild as HTMLElement;
+        expect(fill.style.width).toBe(`${expected[i]}%`);
+      }
     });
   });
 
@@ -138,11 +149,14 @@ describe("Match Score with a confirmed resume and real diagnostics", () => {
     expect(screen.getByTestId("desktop-match-resume-nudge")).toBeTruthy();
   });
 
-  it("desktop breakdown is labelled Role Match, never Industry", () => {
+  it("desktop breakdown labels the industry part for what it measures", () => {
     show({});
     const desktop = screen.getByTestId("desktop-match-score");
     expect(desktop.textContent).toContain("Role Match");
-    expect(desktop.textContent).not.toMatch(/industry/i);
+    // 14 Dec: a real sector axis exists now, so the panel names it. The label says "match", not "experience":
+    // the input is the industries the reader selected, not their employment history.
+    expect(desktop.textContent).toContain("Industry match");
+    expect(desktop.textContent).not.toMatch(/industry experience/i);
   });
 });
 
@@ -451,5 +465,28 @@ describe("the detail never prints 0% or a verdict for a computed zero", () => {
     expect(text).not.toMatch(/0\s*%/);
     expect(text).toContain("Match details aren");
     for (const verdict of Object.values(MATCH_TIER_SENTENCE_LABEL)) expect(text).not.toContain(verdict);
+  });
+});
+
+describe("Industry match: the sector axis, from companies.industry", () => {
+  const withIndustry = (industry: string): LiveJob => ({ ...job, company_industry: industry });
+
+  it("reads 100% when the employer's sector is one the reader targets", () => {
+    show({ job: withIndustry("healthcare"), preferredIndustries: ["healthcare", "ai-ml"] });
+    const bar = screen.getByLabelText("Industry match sub-score");
+    expect(Number(bar.getAttribute("aria-valuenow"))).toBe(100);
+    expect(bar.parentElement?.textContent).toContain("100%");
+  });
+
+  it("reads 0% when the sector is known and not one the reader targets", () => {
+    show({ job: withIndustry("logistics"), preferredIndustries: ["healthcare"] });
+    expect(Number(screen.getByLabelText("Industry match sub-score").getAttribute("aria-valuenow"))).toBe(0);
+  });
+
+  it("says Unknown, never 0%, when the company has no industry", () => {
+    show({ job: withIndustry(""), preferredIndustries: ["healthcare"] });
+    const bar = screen.getByLabelText("Industry match sub-score");
+    expect(bar.getAttribute("aria-valuenow")).toBeNull();
+    expect(bar.getAttribute("aria-valuetext")).toBe("Unknown");
   });
 });

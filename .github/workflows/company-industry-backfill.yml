@@ -1,0 +1,115 @@
+name: Company industry backfill (manual, dry-run by default)
+
+# Fills public.companies.industry from the deterministic keyword classifier (scripts/backfill-company-industry.ts).
+# No model, no network: the same company always gets the same sector, so a run can be repeated and argued with.
+#
+# Why a job and not one SQL statement: the classifier is one implementation over one term dictionary. Re-expressing
+# it as SQL regexes would create the second copy of the rules that every classification fix so far has undone.
+#
+# Default is a dry run that prints coverage, the confidence split, the per-industry counts and the wall time, and
+# uploads the audit CSV. Write mode needs confirm = WRITE, a row limit, and a CSV this job uploads, so the rows can
+# be read afterwards. Run waves small and read the counts between them.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry-run counts and classifies only; write updates companies.industry'
+        required: true
+        default: 'dry-run'
+        type: choice
+        options:
+          - dry-run
+          - write
+      confirm:
+        description: 'Type WRITE to allow write mode'
+        required: false
+        default: ''
+        type: string
+      limit:
+        description: 'Companies to process this wave (1-50000)'
+        required: true
+        default: '2000'
+        type: string
+      sample:
+        description: 'Optional: classify every Nth company (0 = every company)'
+        required: false
+        default: '0'
+        type: string
+      start_after:
+        description: 'Optional: resume after this company id (from the previous wave output)'
+        required: false
+        default: ''
+        type: string
+      with_description:
+        description: 'Read one job description per unclassified company'
+        required: true
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: company-industry-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    name: Company industry (${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Validate inputs
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRM: ${{ inputs.confirm }}
+          LIMIT: ${{ inputs.limit }}
+          SAMPLE: ${{ inputs.sample }}
+        run: |
+          if ! [[ "$LIMIT" =~ ^[0-9]+$ ]] || (( LIMIT < 1 || LIMIT > 50000 )); then echo "::error::limit must be 1..50000"; exit 2; fi
+          if ! [[ "$SAMPLE" =~ ^[0-9]+$ ]]; then echo "::error::sample must be a number"; exit 2; fi
+          if [[ "$MODE" == "write" && "$CONFIRM" != "WRITE" ]]; then echo "::error::write mode needs confirm = WRITE"; exit 2; fi
+
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run the industry classifier
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          MODE: ${{ inputs.mode }}
+          LIMIT: ${{ inputs.limit }}
+          SAMPLE: ${{ inputs.sample }}
+          START_AFTER: ${{ inputs.start_after }}
+          WITH_DESCRIPTION: ${{ inputs.with_description }}
+        run: |
+          args=(--limit "$LIMIT" --csv "company-industry-${MODE}.csv")
+          if [[ "$SAMPLE" != "0" ]]; then args+=(--sample "$SAMPLE"); fi
+          if [[ -n "$START_AFTER" ]]; then args+=(--start-after "$START_AFTER"); fi
+          if [[ "$WITH_DESCRIPTION" == "false" ]]; then args+=(--no-description); fi
+          if [[ "$MODE" == "write" ]]; then args+=(--apply); fi
+          npx tsx scripts/backfill-company-industry.ts "${args[@]}"
+
+      - name: Upload the audit CSV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: company-industry-${{ inputs.mode }}
+          path: company-industry-*.csv
+          if-no-files-found: warn
+          retention-days: 30

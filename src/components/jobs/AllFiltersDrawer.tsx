@@ -18,6 +18,7 @@ import {
 } from "@/lib/jobs/filterValueLabels";
 import { normalizeTextList, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 import { COMPANY_CATEGORY_IDS, COMPANY_CATEGORY_LABELS, type CompanyCategoryId } from "@/lib/preferences/advancedFilters";
+import { INDUSTRY_IDS, INDUSTRY_LABELS, type IndustryId } from "@/lib/companies/industryTaxonomy";
 import { normalizeSkillList } from "@/lib/jobs/skillKey";
 import type { UserPreferences } from "@/lib/auth/types";
 import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
@@ -38,13 +39,18 @@ const LIST_CHIP: Record<ListKey, string> = { excludedTitles: "Not title: ", incl
 // Areas of Interests and Company Insights are saved preferences, not transient filters: the same values the
 // Preferences sheet edits and the server applies on every tab. The drawer keeps its own copy so Apply can save
 // once and cancel cleanly.
-const industryIds = (values: readonly string[] | null | undefined): CompanyCategoryId[] =>
+const companyTypeIds = (values: readonly string[] | null | undefined): CompanyCategoryId[] =>
   COMPANY_CATEGORY_IDS.filter((id) => (values ?? []).includes(id));
+// Sector ids keep the taxonomy's own order so the checkbox grid reads the same on every open.
+const sectorIds = (values: readonly string[] | null | undefined): IndustryId[] =>
+  INDUSTRY_IDS.filter((id) => (values ?? []).includes(id));
 const prefDraftFrom = (p: UserPreferences | null | undefined) => {
   const track = p?.preferenceExclusions?.roleTrack;
   return {
-    preferredIndustries: industryIds(p?.preferredIndustries),
-    excludedIndustries: industryIds(p?.excludedIndustries),
+    preferredIndustries: sectorIds(p?.preferredIndustries),
+    excludedIndustries: sectorIds(p?.excludedIndustries),
+    preferredCompanyTypes: companyTypeIds(p?.preferredCompanyTypes),
+    excludedCompanyTypes: companyTypeIds(p?.excludedCompanyTypes),
     preferredSkills: normalizeSkillList(p?.preferredSkills ?? []),
     excludedSkills: normalizeSkillList(p?.excludedSkills ?? []),
     roleTrack: (track === "ic" || track === "manager" ? track : null) as "ic" | "manager" | null,
@@ -57,6 +63,8 @@ const samePrefDraft = (a: PrefDraft, b: PrefDraft): boolean =>
   a.excludeStaffingAgencies === b.excludeStaffingAgencies &&
   a.preferredIndustries.join("|") === b.preferredIndustries.join("|") &&
   a.excludedIndustries.join("|") === b.excludedIndustries.join("|") &&
+  a.preferredCompanyTypes.join("|") === b.preferredCompanyTypes.join("|") &&
+  a.excludedCompanyTypes.join("|") === b.excludedCompanyTypes.join("|") &&
   a.preferredSkills.join("|") === b.preferredSkills.join("|") &&
   a.excludedSkills.join("|") === b.excludedSkills.join("|");
 
@@ -98,7 +106,7 @@ interface AllFiltersDrawerProps {
   /** Persists the merged preferences once; must reject on failure (Apply then keeps the drawer open). */
   onSavePreferences?: (next: UserPreferences) => Promise<void>;
   /** What the server can apply now (GET /api/jobs/capabilities). Fetched when omitted; a failure means false. */
-  capabilities?: { industryFilter?: boolean; titleExclusions?: boolean; excludedSkillsFilter?: boolean; preferredSkillsRanking?: boolean };
+  capabilities?: { industryFilter?: boolean; companyTypeFilter?: boolean; titleExclusions?: boolean; excludedSkillsFilter?: boolean; preferredSkillsRanking?: boolean };
   /** This account's plan, for the one control that only acts for Pro (preferred-skill ordering). */
   accountPlan?: "pro" | "free" | "unknown";
   /**
@@ -173,7 +181,7 @@ export default function AllFiltersDrawer({
 
   // What the server can apply right now. Never carried over: closed, a new open, a failed answer all mean false,
   // so a control is only shown when the server would honour it.
-  const NO_CAPS = { industryFilter: false, titleExclusions: false, excludedSkillsFilter: false, preferredSkillsRanking: false };
+  const NO_CAPS = { industryFilter: false, companyTypeFilter: false, titleExclusions: false, excludedSkillsFilter: false, preferredSkillsRanking: false };
   const [fetchedCaps, setFetchedCaps] = useState(NO_CAPS);
   useEffect(() => {
     setFetchedCaps(NO_CAPS);
@@ -185,6 +193,7 @@ export default function AllFiltersDrawer({
         if (cancelled) return;
         setFetchedCaps(j ? {
           industryFilter: j.industryFilter === true,
+          companyTypeFilter: j.companyTypeFilter === true,
           titleExclusions: j.titleExclusions === true,
           excludedSkillsFilter: j.excludedSkillsFilter === true,
           preferredSkillsRanking: j.preferredSkillsRanking === true,
@@ -195,6 +204,7 @@ export default function AllFiltersDrawer({
   }, [isOpen, capabilities]);
   const caps = {
     industryFilter: capabilities?.industryFilter ?? fetchedCaps.industryFilter,
+    companyTypeFilter: capabilities?.companyTypeFilter ?? fetchedCaps.companyTypeFilter,
     titleExclusions: capabilities?.titleExclusions ?? fetchedCaps.titleExclusions,
     excludedSkillsFilter: capabilities?.excludedSkillsFilter ?? fetchedCaps.excludedSkillsFilter,
     preferredSkillsRanking: capabilities?.preferredSkillsRanking ?? fetchedCaps.preferredSkillsRanking,
@@ -205,6 +215,7 @@ export default function AllFiltersDrawer({
   // the feed is the exact thing this change is meant to remove.
   const prefsEditable = Boolean(preferences && onSavePreferences);
   const industryAvailable = prefsEditable && caps.industryFilter;
+  const companyTypeAvailable = prefsEditable && caps.companyTypeFilter;
   const exclusionsAvailable = prefsEditable && caps.titleExclusions;
   const preferredSkillsAvailable = prefsEditable && caps.preferredSkillsRanking && accountPlan === "pro";
   const excludedSkillsAvailable = prefsEditable && caps.excludedSkillsFilter;
@@ -331,7 +342,10 @@ export default function AllFiltersDrawer({
 
   const yearsOn = Boolean(yearsControl?.ready && yearsControl.tabSupported && !yearsControl.checking);
 
-  const toggleIndustry = (field: "preferredIndustries" | "excludedIndustries", id: CompanyCategoryId) =>
+  const toggleIndustry = (field: "preferredIndustries" | "excludedIndustries", id: IndustryId) =>
+    setPrefDraft((p) => ({ ...p, [field]: p[field].includes(id) ? p[field].filter((x) => x !== id) : [...p[field], id] }));
+
+  const toggleCompanyType = (field: "preferredCompanyTypes" | "excludedCompanyTypes", id: CompanyCategoryId) =>
     setPrefDraft((p) => ({ ...p, [field]: p[field].includes(id) ? p[field].filter((x) => x !== id) : [...p[field], id] }));
 
   // Add/remove a free-text preference list (skills). Values are normalized and capped exactly as the sheet saves them.
@@ -399,6 +413,8 @@ export default function AllFiltersDrawer({
               ...preferences,
               preferredIndustries: prefDraft.preferredIndustries,
               excludedIndustries: prefDraft.excludedIndustries,
+              preferredCompanyTypes: prefDraft.preferredCompanyTypes,
+              excludedCompanyTypes: prefDraft.excludedCompanyTypes,
               preferredSkills: prefDraft.preferredSkills,
               excludedSkills: prefDraft.excludedSkills,
               preferenceExclusions: {
@@ -889,32 +905,67 @@ export default function AllFiltersDrawer({
             <section data-section="interests" aria-label="Areas of Interests" className="space-y-4">
               {sectionHead("Areas of Interests")}
               {industryAvailable && (
-                <div className={CARD}>
+                <div className={CARD} data-testid="industry-filter">
                   <span className={LABEL}>Industry: include only</span>
-                  <p className="text-[11px] leading-snug text-[#8A94AE]">Covers jobs whose company has a known category. Jobs without one are never matched by Include and are never hidden by Exclude.</p>
+                  <p className="text-[11px] leading-snug text-[#8A94AE]">Covers jobs whose company has a known industry. Jobs without one are never matched by Include and are never hidden by Exclude.</p>
                   <div className="grid grid-cols-2 gap-2">
-                    {COMPANY_CATEGORY_IDS.map((id) => (
+                    {INDUSTRY_IDS.map((id) => (
                       <label key={`inc-${id}`} className={OPTION_BASE}>
                         <input
                           type="checkbox"
                           checked={prefDraft.preferredIndustries.includes(id)}
                           onChange={() => toggleIndustry("preferredIndustries", id)}
-                          aria-label={`Include ${COMPANY_CATEGORY_LABELS[id]}`}
+                          aria-label={`Include ${INDUSTRY_LABELS[id]}`}
+                          className={CHECK}
+                        />
+                        <span>{INDUSTRY_LABELS[id]}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <span className={LABEL}>Excluded Industry</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {INDUSTRY_IDS.map((id) => (
+                      <label key={`exc-${id}`} className={OPTION_BASE}>
+                        <input
+                          type="checkbox"
+                          checked={prefDraft.excludedIndustries.includes(id)}
+                          onChange={() => toggleIndustry("excludedIndustries", id)}
+                          aria-label={`Exclude ${INDUSTRY_LABELS[id]}`}
+                          className={CHECK}
+                        />
+                        <span>{INDUSTRY_LABELS[id]}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {companyTypeAvailable && (
+                <div className={CARD} data-testid="company-type-filter">
+                  <span className={LABEL}>Company type: include only</span>
+                  <p className="text-[11px] leading-snug text-[#8A94AE]">The employer's kind (MNC, product company, startup), not its sector. Jobs whose company has no type are never matched by Include and never hidden by Exclude.</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {COMPANY_CATEGORY_IDS.map((id) => (
+                      <label key={`ct-inc-${id}`} className={OPTION_BASE}>
+                        <input
+                          type="checkbox"
+                          checked={prefDraft.preferredCompanyTypes.includes(id)}
+                          onChange={() => toggleCompanyType("preferredCompanyTypes", id)}
+                          aria-label={`Include company type ${COMPANY_CATEGORY_LABELS[id]}`}
                           className={CHECK}
                         />
                         <span>{COMPANY_CATEGORY_LABELS[id]}</span>
                       </label>
                     ))}
                   </div>
-                  <span className={LABEL}>Excluded Industry</span>
+                  <span className={LABEL}>Excluded company type</span>
                   <div className="grid grid-cols-2 gap-2">
                     {COMPANY_CATEGORY_IDS.map((id) => (
-                      <label key={`exc-${id}`} className={OPTION_BASE}>
+                      <label key={`ct-exc-${id}`} className={OPTION_BASE}>
                         <input
                           type="checkbox"
-                          checked={prefDraft.excludedIndustries.includes(id)}
-                          onChange={() => toggleIndustry("excludedIndustries", id)}
-                          aria-label={`Exclude ${COMPANY_CATEGORY_LABELS[id]}`}
+                          checked={prefDraft.excludedCompanyTypes.includes(id)}
+                          onChange={() => toggleCompanyType("excludedCompanyTypes", id)}
+                          aria-label={`Exclude company type ${COMPANY_CATEGORY_LABELS[id]}`}
                           className={CHECK}
                         />
                         <span>{COMPANY_CATEGORY_LABELS[id]}</span>

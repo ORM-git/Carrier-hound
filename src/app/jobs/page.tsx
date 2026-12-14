@@ -87,7 +87,8 @@ import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, next
 /** Pages a single reader gesture may pull beyond the lookahead while the feed keeps yielding rows. */
 const PAGE_GESTURE_CEILING = 6;
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
-import { COMPANY_CATEGORY_LABELS, normalizeIndustryList } from "@/lib/preferences/advancedFilters";
+import { COMPANY_CATEGORY_LABELS, normalizeCompanyTypes } from "@/lib/preferences/advancedFilters";
+import { INDUSTRY_LABELS, normalizeIndustryIds, type IndustryId } from "@/lib/companies/industryTaxonomy";
 import type { CompanyCategoryId } from "@/lib/preferences/advancedFilters";
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
@@ -110,7 +111,7 @@ const PaywallModal = dynamic(() => import("@/components/PaywallModal"), { ssr: f
 
 // Handed to the All Filters drawer while the capability answer is not known (in flight or failed): every control that
 // depends on it is then offered as unavailable, so the drawer never reads a stale yes.
-const NO_CAPABILITIES = { industryFilter: false, titleExclusions: false, excludedSkillsFilter: false, preferredSkillsRanking: false } as const;
+const NO_CAPABILITIES = { industryFilter: false, companyTypeFilter: false, titleExclusions: false, excludedSkillsFilter: false, preferredSkillsRanking: false } as const;
 
 const GUEST_HIDDEN_JOBS_KEY = "cm_hidden_jobs_guest";
 
@@ -2575,34 +2576,48 @@ function JobsPageInner() {
     }
   };
 
-  const appliedPreferredIndustries = user && activeTab === "recommended" && sortBy === "match" &&
-    savedFeedConstraintsEnforced() && serverCapabilities?.industryFilter === true &&
+  const appliedCompanyTypes = user && activeTab === "recommended" && sortBy === "match" &&
+    savedFeedConstraintsEnforced() && serverCapabilities?.companyTypeFilter === true &&
     preferences?.advancedPreferencesAvailable !== false
-    ? normalizeIndustryList(preferences?.preferredIndustries)
+    ? normalizeCompanyTypes(preferences?.preferredCompanyTypes)
     : [];
 
-  const handleRemovePreferredIndustry = async (industry: CompanyCategoryId) => {
+  // Saved industries (the sector axis). Shown in the same panel and removed the same way, so a filter the reader
+  // saved is a filter they can see and take off.
+  const appliedIndustries = user && activeTab === "recommended" && sortBy === "match" &&
+    savedFeedConstraintsEnforced() && serverCapabilities?.industryFilter === true &&
+    preferences?.advancedPreferencesAvailable !== false
+    ? normalizeIndustryIds(preferences?.preferredIndustries)
+    : [];
+
+  const removeFromSavedList = async (column: "preferred_company_types" | "preferred_industries", value: string, failureMessage: string) => {
     if (!user) return;
     try {
       const client = createClient();
-      const { data, error } = await client.from("user_preferences").select("preferred_industries").eq("user_id", user.id).single();
+      const { data, error } = await client.from("user_preferences").select(column).eq("user_id", user.id).single();
       if (error) throw error;
-      const current: string[] = data?.preferred_industries ?? [];
-      const next = current.filter((value) => value !== industry);
+      const current: string[] = (data as Record<string, string[] | null> | null)?.[column] ?? [];
+      const next = current.filter((entry) => entry !== value);
       if (next.length !== current.length) {
         // Compare the saved list so a concurrent edit is not silently overwritten. PostgREST accepts
         // a PostgreSQL array literal for equality; quote all elements, including any unknown old values.
-        const currentLiteral = `{${current.map((value) => `"${value.replace(/["\\]/g, "\\$&")}"`).join(",")}}`;
+        const currentLiteral = `{${current.map((entry) => `"${entry.replace(/["\\]/g, "\\$&")}"`).join(",")}}`;
         const result = await client.from("user_preferences")
-          .update({ preferred_industries: next }).eq("user_id", user.id)
-          .eq("preferred_industries", currentLiteral).select("preferred_industries").single();
+          .update({ [column]: next }).eq("user_id", user.id)
+          .eq(column, currentLiteral).select(column).single();
         if (result.error) throw result.error;
       }
       window.dispatchEvent(new Event("careermonke_preferences_updated"));
     } catch {
-      toast.error("Could not remove that saved industry. Try again.");
+      toast.error(failureMessage);
     }
   };
+
+  const handleRemoveCompanyType = (companyType: CompanyCategoryId) =>
+    removeFromSavedList("preferred_company_types", companyType, "Could not remove that saved company type. Try again.");
+
+  const handleRemoveIndustry = (industry: IndustryId) =>
+    removeFromSavedList("preferred_industries", industry, "Could not remove that saved industry. Try again.");
 
   // Right-panel summary rows, derived only from the live filter state. A row may carry its own removal, because a
   // filter the reader cannot see is a filter they cannot take off.
@@ -2986,7 +3001,8 @@ function JobsPageInner() {
                 candidate={candidate}
                 resumeState={resumeState}
                 requirementChecks={detailRequirementChecks}
-                preferredCompanyTypes={preferences?.preferredIndustries ?? []}
+                preferredCompanyTypes={preferences?.preferredCompanyTypes ?? []}
+                preferredIndustries={preferences?.preferredIndustries ?? []}
                 user={user}
                 isPro={proFieldsVisible}
                 isSaved={savedJobIds.includes(selectedJob.id)}
@@ -3491,7 +3507,7 @@ function JobsPageInner() {
                         "No filters applied. Showing all listings in this tab.", which is a claim about the reader's
                         filters - false beside a list narrowed by entitlement (the Pro-only hidden view) and false for
                         a reader whose only filters are saved ones. Rows when there are filters, silence when there are none. */}
-                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 && appliedPreferredIndustries.length === 0 ? null : (
+                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 && appliedCompanyTypes.length === 0 && appliedIndustries.length === 0 ? null : (
                       <dl className="space-y-1.5 text-xs">
                         {currentFilterRows.map((row) => (
                           <div key={row.label} className="flex items-start justify-between gap-3">
@@ -3511,13 +3527,26 @@ function JobsPageInner() {
                             </dd>
                           </div>
                         ))}
-                        {appliedPreferredIndustries.map((industry) => (
-                          <div key={industry} className="flex items-start justify-between gap-3">
+                        {appliedCompanyTypes.map((companyType) => (
+                          <div key={`ct-${companyType}`} className="flex items-start justify-between gap-3">
+                            <dt className="text-[#475569] shrink-0">Company type (saved)</dt>
+                            <dd className="font-semibold text-[#0F172A] text-right truncate">
+                              {COMPANY_CATEGORY_LABELS[companyType]}
+                              <button type="button" onClick={() => void handleRemoveCompanyType(companyType)}
+                                aria-label={`Remove ${COMPANY_CATEGORY_LABELS[companyType]} from saved company types`}
+                                className="ml-1.5 text-[#2563EB] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded">
+                                ×
+                              </button>
+                            </dd>
+                          </div>
+                        ))}
+                        {appliedIndustries.map((industry) => (
+                          <div key={`ind-${industry}`} className="flex items-start justify-between gap-3">
                             <dt className="text-[#475569] shrink-0">Industry (saved)</dt>
                             <dd className="font-semibold text-[#0F172A] text-right truncate">
-                              {COMPANY_CATEGORY_LABELS[industry]}
-                              <button type="button" onClick={() => void handleRemovePreferredIndustry(industry)}
-                                aria-label={`Remove ${COMPANY_CATEGORY_LABELS[industry]} from saved industries`}
+                              {INDUSTRY_LABELS[industry]}
+                              <button type="button" onClick={() => void handleRemoveIndustry(industry)}
+                                aria-label={`Remove ${INDUSTRY_LABELS[industry]} from saved industries`}
                                 className="ml-1.5 text-[#2563EB] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded">
                                 ×
                               </button>
