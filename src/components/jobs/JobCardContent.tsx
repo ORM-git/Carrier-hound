@@ -47,6 +47,13 @@ export interface JobCardContentProps {
   planUnknown?: boolean;
   /** Pro sees salary when present; everyone else gets a blurred placeholder. Defaults to isPro. (owner, 5 Dec) */
   salaryVisible?: boolean;
+  /**
+   * The signed-in reader has no resume yet (owner, 14 Dec, on a live card: "Isme likho ki upload your resume to get
+   * the score"). A row the scorer never saw then carries one line telling them what to do about it, because the ring's
+   * short state is something they cannot act on. Undefined or false means the reader has a resume, or we do not know
+   * yet - the card keeps its plain state and prompts nobody.
+   */
+  resumeMissing?: boolean;
   isSaved: boolean;
   matchScore: number | null;
   /** Entitlement could not be resolved, so no score exists for this row. Says so instead of offering to earn one. */
@@ -110,7 +117,7 @@ function SalaryIcon({ salary, className }: { salary: string | null | undefined; 
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, demoUnlocked = false, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, resumeMissing = false, demoUnlocked = false, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
@@ -125,6 +132,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   const salaryFull = job.salary_original && job.salary_original !== job.salary
     ? `${facts.salary} (original: ${job.salary_original})`
     : facts.salary;
+  // The resume prompt. Only a signed-in reader with no resume, on a row the scorer never saw: a row that was scored
+  // (a real 0 included) is an answer, and an unknown plan is a different state that a resume cannot change. The ring
+  // keeps its short state; this line is the sentence, at a width that holds it without an ellipsis.
+  const showResumePrompt = Boolean(signedIn && resumeMissing && !scoreUnavailable && !scoreIsComputed(matchScore, job.scoreBasis));
   // The phone chip holds 115px of text at 360; "Ahmedabad, Gujarat, India" needs 183px and was cut to "Ahmedabad, G...".
   // The chip prints the city and the detail keeps the full place (Main, 14 Dec). Never blank: the city, then the
   // country the row carries, then the row's own first place, then facts.location's "Unlisted".
@@ -412,6 +423,12 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 {openingsList("openings-list")}
 
                                 {whyBlock}
+
+                                {showResumePrompt && (
+                                  <p data-testid="card-resume-prompt" className="mt-2 text-[12px] leading-5 text-[#475569]">
+                                    Upload your resume to get the score.
+                                  </p>
+                                )}
 
                                 {/* Horizontal divider 2: thin 1px light gray line */}
                                 <div className="border-b border-[#E2E8F0]" />
@@ -743,6 +760,12 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                               </div>
                               {openingsList("openings-list-mobile")}
                               {whyBlock}
+
+                              {showResumePrompt && (
+                                <p data-testid="card-resume-prompt-mobile" className="mt-2 text-[12px] leading-5 text-[#475569]">
+                                  Upload your resume to get the score.
+                                </p>
+                              )}
 
                               {isRecent && (
                                 <span data-mobile-early="true" className="mt-1.5 self-start h-6 px-2.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#EFF6FF] text-[#1E40AF] shadow-[0_0_0_1px_rgba(37,99,235,0.18),0_1px_9px_rgba(37,99,235,0.42)] inline-flex items-center">
