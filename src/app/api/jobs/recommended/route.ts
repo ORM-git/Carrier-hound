@@ -13,7 +13,7 @@ import { COMPANY_FILTERS_FLAG, COMPANY_FILTERS_RPC, companyFiltersArgs, companyF
 import { applyLocationPoolFilter } from "@/lib/jobs/locationFilter";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
-import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
+import { applyExcludedCompanyIds, applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, parseExcludedCompanyIds } from "@/lib/preferences/feedConstraints";
 import { loadDisplayScoreAnswers, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
