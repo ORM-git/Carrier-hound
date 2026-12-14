@@ -3,6 +3,8 @@ import {
   hasOnboardingAnswers,
   scoreJobRecommendation,
   rankJobsByRecommendation,
+  unstatedSidesFor,
+  SCORE_PART_MAX,
   OnboardingAnswers,
 } from "@/lib/jobs/recommendations";
 import {
@@ -83,13 +85,37 @@ describe("Deterministic Recommendation Scoring Engine", () => {
     });
 
     it("a part the job does not state is excluded from the mix rather than scored as zero", () => {
-      // Same resume, same job, but one posting states its level and the other does not. The unstated one is not marked
-      // down for the missing sentence: its number comes from the parts it does state.
-      const stated = scoreJobRecommendation({ title: "Senior Frontend Engineer", category: "engineering", seniority: "senior", description: "React." }, answers, now);
-      const unstated = scoreJobRecommendation({ title: "Frontend Engineer", category: "engineering", description: "React." }, answers, now);
+      // Rewritten 14 Dec with the one-sided experience rule. The part used to be "stated" whenever the job stated a
+      // LEVEL, because it scored the resume against the midpoint of that level: a posting that asked for no years still
+      // produced an experience score, and a reader above the midpoint was zeroed on a row whose own years chip read
+      // "0+ years". Stated now means the job states years. Same resume, same job, one posting says "5+ years" and the
+      // other says nothing: the silent one leaves the part out of the mix instead of being marked down for the missing
+      // sentence. If this assertion ever passes with the level-driven rule again, the chip and the tile have started
+      // disagreeing about whether the job stated a requirement.
+      const stated = scoreJobRecommendation({ title: "Senior Frontend Engineer", category: "engineering", seniority: "senior", description: "React. 5+ years of experience required." }, answers, now);
+      const unstated = scoreJobRecommendation({ title: "Senior Frontend Engineer", category: "engineering", seniority: "senior", description: "React." }, answers, now);
       expect(stated.breakdown.stated.experience).toBe(true);
       expect(unstated.breakdown.stated.experience).toBe(false);
       expect(unstated.score).toBeGreaterThan(0);
+    });
+
+    it("experience is one-sided: meeting or beating the stated years is full credit, only a shortfall costs", () => {
+      // The symmetric rule this replaces punished a reader for being more experienced than the posting asked for, which
+      // is the seniority part's question. 4 years against "2+ years" and against "4+ years" are both full credit; the
+      // same 4 years against "10+ years" is a 6-year shortfall, which is the bottom of the ramp.
+      const ask = (desc: string) => scoreJobRecommendation({ title: "Frontend Engineer", category: "engineering", description: desc }, answers, now);
+      expect(ask("React. 2+ years of experience.").breakdown.experienceScore).toBe(SCORE_PART_MAX.experience);
+      expect(ask("React. 4+ years of experience.").breakdown.experienceScore).toBe(SCORE_PART_MAX.experience);
+      expect(ask("React. 10+ years of experience.").breakdown.experienceScore).toBe(0);
+      expect(ask("React. 6+ years of experience.").breakdown.experienceScore).toBeGreaterThan(0);
+      expect(ask("React. 6+ years of experience.").breakdown.experienceScore).toBeLessThan(SCORE_PART_MAX.experience);
+    });
+
+    it("a job that states no years leaves the experience part unstated and names the job as the silent side", () => {
+      const silent = scoreJobRecommendation({ title: "Senior Frontend Engineer", category: "engineering", seniority: "senior", description: "React." }, answers, now);
+      expect(silent.breakdown.stated.experience).toBe(false);
+      expect(unstatedSidesFor(silent.breakdown).experience).toBe("job");
+      expect(silent.reasons.join(" ")).toContain("does not state how many years");
     });
 
     it("recency is not part of the number: a fresh and an old copy of the same job score the same", () => {

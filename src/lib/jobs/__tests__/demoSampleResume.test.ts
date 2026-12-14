@@ -29,7 +29,7 @@ describe("guest demo sample resume", () => {
 
   it("a profile scores its own field above another field - the honest pairing the demo needs", () => {
     const engineeringJob = { title: "Backend Engineer", category: "engineering", seniority: "mid", description: "TypeScript, Node.js, SQL and AWS." };
-    const marketingJob = { title: "Digital Marketing Executive", category: "marketing", seniority: "mid", description: "SEO, paid ads and email campaigns." };
+    const marketingJob = { title: "Digital Marketing Executive", category: "marketing", seniority: "mid", description: "SEO, paid ads and email campaigns. 3+ years of experience.", skills: ["SEO", "Google Ads", "Email Marketing"] };
     const eng = scoreJobRecommendation(engineeringJob, demoSampleAnswers("engineering"), now);
     const mkt = scoreJobRecommendation(marketingJob, demoSampleAnswers("marketing"), now);
     expect(eng.score).toBeGreaterThan(scoreJobRecommendation(marketingJob, demoSampleAnswers("engineering"), now).score);
@@ -57,12 +57,12 @@ describe("guest demo sample resume", () => {
 
   it("scores through the same scorer as a real reader, and a fitting job scores above a mismatched one", () => {
     const fitting = scoreJobRecommendation(
-      { title: "Digital Marketing Executive", category: "marketing", seniority: "mid", description: "SEO, paid ads and email campaigns." },
+      { title: "Digital Marketing Executive", category: "marketing", seniority: "mid", description: "SEO, paid ads and email campaigns. 3+ years of experience.", skills: ["SEO", "Google Ads", "Email Marketing"] },
       demoSampleAnswers(),
       now
     );
     const mismatched = scoreJobRecommendation(
-      { title: "Staff Backend Engineer", category: "engineering", seniority: "staff", description: "Go, Kubernetes and distributed systems." },
+      { title: "Staff Backend Engineer", category: "engineering", seniority: "staff", description: "Go, Kubernetes and distributed systems. 8+ years of experience.", skills: ["Go", "Kubernetes", "gRPC"] },
       demoSampleAnswers(),
       now
     );
@@ -72,6 +72,10 @@ describe("guest demo sample resume", () => {
     expect(fitting.breakdown.stated.skills).toBe(true);
     expect(mismatched.breakdown.stated.skills).toBe(true);
     expect(fitting.breakdown.stated.seniority).toBe(false);
+    // Both jobs state their years as of 14 Dec, because the experience part reads the requirement the job states rather
+    // than the midpoint of its level: a description with no years leaves that part unstated, and with the sample's titles
+    // stating no level either, the fitting job scored 0 and this test stopped measuring a fit at all.
+    expect(fitting.breakdown.stated.experience).toBe(true);
   });
 
   it("is identifiable, so a caller can never mistake it for a reader's own answers", () => {

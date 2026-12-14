@@ -743,7 +743,13 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
  * seniority, industry), each skipped when the job does not state it, with no preference parts and no base. 6 was the
  * display curve alone; this changes the number itself, so a cached row scored under 6 cannot be reused under 7.
  */
-export const MATCH_SCORE_VERSION = 7;
+/**
+ * 8 (owner, 14 Dec): the experience part reads the years the job asks for, one-sided, from the same source that draws
+ * the card's years chip; a job that states no years leaves the part unstated instead of being scored against the
+ * midpoint of its level. A degree row inside experience_json no longer counts as employment, so the years themselves
+ * move. The number a row gets changes, so a cached row scored under 7 cannot be reused under 8.
+ */
+export const MATCH_SCORE_VERSION = 8;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {

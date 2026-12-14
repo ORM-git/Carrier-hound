@@ -79,6 +79,33 @@ describe("profileFromCandidateRow maps the Resume-page door onto the ranking sig
     expect(profileFromCandidateRow({})).toEqual(EMPTY_RESUME_PROFILE);
     expect(profileFromCandidateRow(null)).toEqual(EMPTY_RESUME_PROFILE);
   });
+
+  it("a degree row inside experience_json is not employment", () => {
+    // Measured on a real account, 14 Dec: a "B.Tech" row with 2014-2018 dates sat in experience_json beside the jobs.
+    // Counting it merged the ranges into one run from 2014 and produced 12.6 years for a resume that says 8.4, and put
+    // "B.Tech" in the titles that feed the level and field readings. The real job here ends in 2024, so the degree must
+    // not stretch the total back to 2014.
+    const withDegree = profileFromCandidateRow(
+      candidateRow({
+        experience_json: [
+          { role: "Data Analyst", startDate: "2020-01", endDate: "2024-01" },
+          { role: "B.Tech", company: "Computer Science and Engineering", startDate: "2014-08", endDate: "2018-05" },
+        ],
+      })
+    );
+    const withoutDegree = profileFromCandidateRow(candidateRow());
+    expect(withDegree.yearsOfExperience).toBe(withoutDegree.yearsOfExperience);
+    expect(withDegree.jobTitles).toEqual(["Data Analyst"]);
+    expect(withDegree.jobTitles.join(" ")).not.toContain("B.Tech");
+  });
+
+  it("keeps a job whose title looks like an abbreviation: MS Dynamics Developer is a job", () => {
+    const profile = profileFromCandidateRow(
+      candidateRow({ experience_json: [{ role: "MS Dynamics Developer", startDate: "2021-01", endDate: "2024-01" }] })
+    );
+    expect(profile.jobTitles).toEqual(["MS Dynamics Developer"]);
+    expect(profile.yearsOfExperience).toBeGreaterThan(2.5);
+  });
 });
 
 describe("loadResumeProfileForRanking reads both doors", () => {
