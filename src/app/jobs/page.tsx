@@ -44,6 +44,7 @@ import { activeCount as activePreferenceCount, draftFromPreferences } from "@/li
 import JobCardContent from "@/components/jobs/JobCardContent";
 import FeedRowBoundary from "@/components/jobs/FeedRowBoundary";
 import { welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
+import { trackFilterChanged } from "@/lib/analytics/filters";
 import { phCapture } from "@/lib/analytics/posthog";
 
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
@@ -2864,6 +2865,7 @@ function JobsPageInner() {
   };
 
   const handleFilterChange = (patch: Partial<JobFilterValues>) => {
+    trackFilterChanged("/jobs");
     dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
     if (patch.countryCode !== undefined) setSelectedCountryCode(patch.countryCode);
     if (patch.location !== undefined) setSelectedLocation(patch.location);
@@ -2889,7 +2891,7 @@ function JobsPageInner() {
 
   const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
     dismissSaved(SAVED_CONTROL_KEYS);
-    phCapture("filter_changed", { path: "/jobs" });
+    trackFilterChanged("/jobs");
     setSelectedCountryCode(updated.countryCode || "");
     setSelectedLocation(updated.location);
     setSelectedCategory(updated.category);
