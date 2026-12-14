@@ -124,8 +124,9 @@ export default function OnboardingStep2({
   const [resumeName, setResumeName] = useState<string | null>(initialResumeName);
   const [resumeParse, setResumeParse] = useState<ResumeParseSummary | null>(initialResumeParse);
   const [resumeSkipped, setResumeSkipped] = useState(false);
-  // Owner, 14 Dec, verbatim: "Skip resume and LinkedIn upload = trigger popup 'Are you sure? AI match us 70% more
-  // accurate after resume upload'". Nothing saved yet is the skip path, so it asks before it leaves the step.
+  // Owner, 14 Dec: "Skip resume and LinkedIn upload = trigger popup 'Are you sure? ...'". Nothing saved yet is the
+  // skip path, so it asks before it leaves the step. The copy is his, minus the "AI match" framing he approved
+  // dropping on 14 Dec: matching here is rule-based, and the launch-scope guard keeps "AI" off product pages.
   const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
   const [resumeUploading, setResumeUploading] = useState(initialUploading);
   const [pendingUploadName, setPendingUploadName] = useState<string | null>(
@@ -870,7 +871,7 @@ export default function OnboardingStep2({
               id="skip-upload-confirm-body"
               className="text-sm leading-relaxed text-zinc-600 dark:text-zinc-400"
             >
-              AI match us 70% more accurate after resume upload
+              Your match is 70% more accurate after a resume upload.
             </p>
             <div className="flex flex-col-reverse sm:flex-row sm:justify-center gap-2 pt-1">
               <button
