@@ -2044,7 +2044,8 @@ function JobsPageInner() {
   const categorySplit = useMemo(() => splitByExactCategory(listedJobs, selectedCategory), [listedJobs, selectedCategory]);
   // The boundary names the category the reader picked, in the words the filter chip uses.
   const categoryBoundaryLabel = useMemo(
-    () => (selectedCategory ? (JOB_FUNCTION_VALUE_LABELS[selectedCategory] || selectedCategory) : ""),
+    // jobFunctionLabel already guards against a non-string or a prototype key coming back as a React child.
+    () => (selectedCategory ? jobFunctionLabel(selectedCategory) : ""),
     [selectedCategory],
   );
   // The continuation tail (sentinel, "Loading Positions...", Retry / Load More) belongs under cards. With nothing
