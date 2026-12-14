@@ -42,17 +42,16 @@ afterEach(cleanup);
 
 describe("match score panel: one scorer for the total and its bars", () => {
   it("server score on the row: the bars are that score's own parts, not the resume fit sub-scores", () => {
-    const breakdown = { role: 0, location: 100, level: 100, jobType: 100, recency: 100 };
+    // Owner, 14 Dec (second shape): the parts are the four resume questions, always four, never a variable count.
+    const breakdown = { skills: 100, experience: 100, seniority: 100, industry: 100, recency: 100 };
     show(base({ matchScore: 92, matchBreakdown: breakdown }));
 
-    // The preference parts replace the resume fit tiles: one scorer on screen.
+    // The resume parts replace the resume fit tiles: one scorer on screen.
     expect(screen.getByTestId("mobile-pref-score")).toBeTruthy();
     expect(screen.queryByTestId("mobile-match-score")).toBeNull();
 
-    // Owner, 13 Dec, verbatim: "sabka 6 ka 6 mat dikhaoo. only 3 dikhao overall jitna ata he and baki 3 jisme jyada
-    // hoane". The total first, then the THREE parts that contributed most - location, level and job type at 100 each.
-    // Role is 0 on this row, so it is not one of the three: a zero part explains nothing and must never take a slot.
-    expect(tileValues()).toEqual([92, 100, 100, 100]);
+    // The total first, then the four parts that make it up - all four, in order, whatever their size.
+    expect(tileValues()).toEqual([92, 100, 100, 100, 100]);
 
     // The desktop bar row names the same three parts, by contribution.
     const bars = within(screen.getByTestId("desktop-pref-subscores"));
@@ -98,10 +97,10 @@ describe("match score panel: one scorer for the total and its bars", () => {
   });
 
   it("locked viewer with a server score keeps the masked tiles", () => {
-    show(base({ matchScore: 92, scoreRevision: "rev1.f.1", matchBreakdown: { role: 0, location: 100, level: 100, jobType: 100, recency: 100 } }), false);
+    show(base({ matchScore: 92, scoreRevision: "rev1.f.1", matchBreakdown: { skills: 100, experience: 100, seniority: 100, industry: 100, recency: 100 } }), false);
     expect(screen.queryByTestId("mobile-pref-score")).toBeNull();
     const tiles = screen.getAllByTestId(/match-tile/);
-    expect(tiles).toHaveLength(4);
+    expect(tiles).toHaveLength(5); // the total plus the four parts, masked
     expect(tiles[1].textContent).toContain("••%");
   });
 });

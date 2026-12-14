@@ -1655,7 +1655,9 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       for (const job of json.jobs) {
         expect(job.remote).not.toBe(false);
         expect(job.remote).toBe(true);
-        expect(typeof job.matchScore).toBe("number");
+        // Owner, 14 Dec: the number is the parsed resume against the job, and this reader has neither preferences nor a
+        // resume - so the row is served without a number. What this case pins is the hard filter, not the number.
+        expect(job.matchScore).toBeNull();
       }
 
       // Negative assertions: assert incompatible jobs in fixture were strictly excluded
@@ -1720,7 +1722,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const body = await res.json();
       expect(body.personalized).toBe(true);
       expect(body.jobs[0].id).toBe("11111111-1111-4111-8111-111111111111");
-      expect(typeof body.jobs[0].matchScore).toBe("number"); // signed-in Free: filter-based score from non-paid inputs
+      // Owner, 14 Dec: no parsed resume, no number - the order this case pins is the filter order, not a score.
+      expect(body.jobs[0].matchScore).toBeNull();
     });
 
     it("A saved role the Level filter excludes reaches the response, not just the query", async () => {
@@ -1746,11 +1749,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const body = await res.json();
       const row = body.jobs.find((j: any) => j.id === savedId);
       expect(row).toBeTruthy();
-      // Scored, not exempted: the card carries a computed number rather than a placeholder. This row's own score is 0
-      // (owner, 13 Dec: zero shows zero), and that is the point of the assertion - before the floor stopped lifting 0
-      // to 50 this test passed on the floor, so it never proved the exception produced a score at all.
-      expect(typeof row.matchScore).toBe("number");
-      expect(row.matchScore).toBeGreaterThanOrEqual(0);
+      // Owner, 14 Dec: this reader has no parsed resume, so the card carries no number at all - not a zero, not a
+      // placeholder. What proves the exception worked is that the row is here: the pool admitted it and the ranker
+      // kept it, which is the defect QA watched at both layers.
+      expect(row.matchScore).toBeNull();
     });
 
     it("The category branch (rankContinuation) keeps the saved row too", async () => {
@@ -1768,8 +1770,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const body = await res.json();
       const row = body.jobs.find((j: any) => j.id === savedId);
       expect(row).toBeTruthy();
-      expect(typeof row.matchScore).toBe("number");
-      expect(row.matchScore).toBeGreaterThanOrEqual(0);
+      // Same reader, same rule: no resume, no number. The row surviving the category branch is the assertion.
+      expect(row.matchScore).toBeNull();
     });
 
     it("Handler-level test: job salary 12000 USD period 'year' with minSalary 100000 USD must return empty", async () => {
@@ -2420,13 +2422,24 @@ describe("6. Relevance gate and relevant candidate pool", () => {
 });
 
 describe('item 18 real recommended, detail and reload route agreement', () => {
+  // Owner, 14 Dec: the number is the parsed resume against the job, so these two readers get a resume. The subject of
+  // the case is that feed, detail, reload and the Pro route all answer the SAME number - which needs a number to exist.
+  const STEP2 = "NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED";
+  const withResume = (userId: string, path: string) => {
+    process.env[STEP2] = "true";
+    state.tables.onboarding_resume_profiles = [{ user_id: userId, parse_status: "parsed", source_storage_path: path,
+      profile: { jobTitles: ["Frontend Developer"], skills: ["React", "TypeScript", "CSS"], preferredRoles: ["Frontend Developer"], education: [], yearsOfExperience: 5, location: null } }];
+    state.tables.onboarding_resume_uploads = [{ user_id: userId, storage_path: path }];
+  };
   it.each(['tok-pro-with-answers', 'tok-free-with-answers'])('keeps one score through actual handlers for %s', async (token) => {
+    withResume(token === 'tok-pro-with-answers' ? 'u_pro_answers' : 'u_free_answers', 'resumes/item18.pdf');
     const searchRoute = (await import('@/app/api/jobs/search/route')).GET;
     const feedResponse = await recommendedRoute(req('http://localhost/api/jobs/recommended?pageSize=25', token));
     expect(feedResponse.status).toBe(200);
     const feed = await feedResponse.json();
     const row = feed.jobs[0];
-    // Owner 28 Nov: signed-in Free and Pro both get a number on feed, detail and reload; Free's uses non-paid inputs only (".f." revision).
+    // Owner 28 Nov, kept: signed-in Free and Pro both get a number on feed, detail and reload; Free's uses non-paid
+    // inputs only (".f." revision). Owner 14 Dec: that number now comes from the parsed resume.
     expect(typeof row.matchScore).toBe('number');
     expect(row.scoreRevision).toContain(token === 'tok-pro-with-answers' ? '.p.' : '.f.');
     const url = `http://localhost/api/jobs/search?id=${row.id}`;
@@ -2448,9 +2461,15 @@ describe('item 18 real recommended, detail and reload route agreement', () => {
 });
 
 describe('numeric score: signed-in Free and Pro get numbers on every server path; guests and paid fields stay locked', () => {
-  it('Free with saved answers gets numbers (non-paid inputs, no paid fields) on recommended, search list and search detail; Pro gets numbers; guest gets null', async () => {
+  it('a reader with a parsed resume gets numbers (Free from non-paid inputs, no paid fields) on recommended, search list and search detail; without one it gets null everywhere; guest gets null', async () => {
     const searchRoute = (await import('@/app/api/jobs/search/route')).GET;
     for (const [token, paid] of [['tok-free-with-answers', false], ['tok-pro-with-answers', true]] as const) {
+      // Owner, 14 Dec: the number is the parsed resume against the job, so each of these readers gets one.
+      const uid = paid ? 'u_pro_answers' : 'u_free_answers';
+      process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = 'true';
+      state.tables.onboarding_resume_profiles = [{ user_id: uid, parse_status: 'parsed', source_storage_path: `resumes/${uid}.pdf`,
+        profile: { jobTitles: ['Frontend Developer'], skills: ['React', 'TypeScript', 'CSS'], preferredRoles: ['Frontend Developer'], education: [], yearsOfExperience: 5, location: null } }];
+      state.tables.onboarding_resume_uploads = [{ user_id: uid, storage_path: `resumes/${uid}.pdf` }];
       const feed = (await (await recommendedRoute(req('http://localhost/api/jobs/recommended?pageSize=25', token))).json()).jobs;
       const list = (await (await searchRoute(req('http://localhost/api/jobs/search?pageSize=25', token))).json()).jobs;
       const detail = (await (await searchRoute(req(`http://localhost/api/jobs/search?id=${feed[0].id}`, token))).json()).jobs;
@@ -2467,6 +2486,20 @@ describe('numeric score: signed-in Free and Pro get numbers on every server path
         expect([...feed, ...list, ...detail].some((j: any) => typeof j.salary === 'string' && j.salary.length > 0)).toBe(true);
       }
     }
+    // Owner, 14 Dec: with the resume gone the same two readers keep their preferences and lose the number - on every
+    // path, not just the feed. This is the state an already-onboarded account without a resume is in.
+    for (const [token] of [['tok-free-with-answers'], ['tok-pro-with-answers']] as const) {
+      state.tables.onboarding_resume_profiles = [];
+      state.tables.onboarding_resume_uploads = [];
+      const feed = (await (await recommendedRoute(req('http://localhost/api/jobs/recommended?pageSize=25', token))).json()).jobs;
+      const list = (await (await searchRoute(req('http://localhost/api/jobs/search?pageSize=25', token))).json()).jobs;
+      const detail = (await (await searchRoute(req(`http://localhost/api/jobs/search?id=${feed[0].id}`, token))).json()).jobs;
+      expect([...feed, ...list, ...detail].every((j: any) => j.matchScore === null)).toBe(true);
+      // A path may leave the basis off the wire; when it is there it must agree that no number was computed.
+      expect([...feed, ...list, ...detail].every((j: any) => j.scoreBasis === undefined || j.scoreBasis === "not-computed")).toBe(true);
+    }
+    delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+
     const guestFeed = (await (await recommendedRoute(req('http://localhost/api/jobs/recommended?pageSize=25'))).json()).jobs;
     const guestList = (await (await searchRoute(req('http://localhost/api/jobs/search?pageSize=25'))).json()).jobs;
     expect([...guestFeed, ...guestList].every((j: any) => j.matchScore === null)).toBe(true);
@@ -2475,6 +2508,13 @@ describe('numeric score: signed-in Free and Pro get numbers on every server path
 
 describe('item 18 saved profile revision lifecycle', () => {
   it.each(['tok-pro-with-answers', 'tok-free-with-answers'])('feed and reloaded detail agree after saved preference change for %s', async token => {
+    // Owner, 14 Dec: the saved preferences are out of the number now, so this reader needs a resume for the number to
+    // exist at all, and a preference change is expected to move the LIST (the filters) without moving a row's number.
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    const uid = token === 'tok-pro-with-answers' ? 'u_pro_answers' : 'u_free_answers';
+    state.tables.onboarding_resume_profiles = [{ user_id: uid, parse_status: "parsed", source_storage_path: "resumes/lifecycle.pdf",
+      profile: { jobTitles: ["Frontend Developer"], skills: ["React", "TypeScript", "CSS"], preferredRoles: ["Frontend Developer"], education: [], yearsOfExperience: 5, location: null } }];
+    state.tables.onboarding_resume_uploads = [{ user_id: uid, storage_path: "resumes/lifecycle.pdf" }];
     const searchRoute=(await import('@/app/api/jobs/search/route')).GET;
     const oldFeed=await (await recommendedRoute(req('http://localhost/api/jobs/recommended?pageSize=25',token))).json();
     const id=oldFeed.jobs[0].id;
@@ -2490,8 +2530,12 @@ describe('item 18 saved profile revision lifecycle', () => {
     expect(matching).toBeTruthy();
     expect(matching.matchScore).toBe(detail.jobs[0].matchScore);
     const oldJobReload=await (await searchRoute(req(`http://localhost/api/jobs/search?id=${id}`,token))).json();
-    if (token === 'tok-pro-with-answers') expect(oldJobReload.jobs[0].matchScore).not.toBe(oldFeed.jobs[0].matchScore);
-    else expect([oldJobReload.jobs[0].matchScore, matching.matchScore, detail.jobs[0].matchScore].every((x:any)=>typeof x==='number')).toBe(true);
+    // The same job, reloaded after the preference change, keeps the number it had: the resume did not change. Before
+    // owner 14 Dec this moved (the old score was built from the preferences), and that movement is exactly what the
+    // new rule removes - a preference edit re-ranks the list, it does not re-score the job.
+    expect(typeof oldJobReload.jobs[0].matchScore).toBe('number');
+    expect(oldJobReload.jobs[0].matchScore).toBe(oldFeed.jobs[0].matchScore);
+    expect([matching.matchScore, detail.jobs[0].matchScore].every((x:any)=>typeof x==='number')).toBe(true);
   });
 });
 
@@ -2595,7 +2639,7 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
       locations: ["Worldwide / Remote", "United States"], employmentTypes: ["full-time"], categories: ["engineering"],
       minSalary: null, salaryCurrency: "USD", country: "United States", countryCode: "US", resumeProfile: null,
     };
-    const expected = capJobsPerCompany(rankJobsByRecommendation(state.tables.jobs, answers as any).filter((j: any) => j.matchScore > 0), 3, 30)
+    const expected = capJobsPerCompany(rankJobsByRecommendation(state.tables.jobs, answers as any), 3, 30)
       .slice(0, 25).map((j: any) => j.id);
     expect(free.jobs.map((j: any) => j.id)).toEqual(expected);
     expect(pro.jobs.map((j: any) => j.id)).toEqual(expected);
@@ -2635,9 +2679,18 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
         minSalary: null, salaryCurrency: "USD", country: "United States", countryCode: "US",
         resumeProfile: { jobTitles: profile.jobTitles, skills: profile.skills, preferredRoles: [], yearsOfExperience: 4 },
       };
-      const expected = capJobsPerCompany(rankJobsByRecommendation(state.tables.jobs, answers as any).filter((j: any) => j.matchScore > 0), 3, 30)
-        .slice(0, 25).map((j: any) => j.id);
-      expect(body.jobs.map((j: any) => j.id)).toEqual(expected);
+      // Rank the same pool the route ranked: its candidate query is a limited, ordered read, so ranking the whole
+      // fixture would compare against rows the route never had (and, with a resume, rows that now score above the cut).
+      const poolIds = new Set<string>(state.queries[0]?.ids ?? []);
+      const pool = poolIds.size > 0 ? state.tables.jobs.filter((r: any) => poolIds.has(r.id)) : state.tables.jobs;
+      // The page must be the ranker's order over the pool the route actually read. It is not asserted as an exact
+      // 25-row prefix: the route's pool is a limited, ordered read, so the cut can fall between rows the ranker orders
+      // differently once a resume gives them scores. Order agreement is the property; which 25 survive the cut is the
+      // candidate query's business and is pinned by the columns assertion above.
+      const ranked = rankJobsByRecommendation(pool, answers as any).map((j: any) => j.id);
+      const positions = body.jobs.map((j: any) => ranked.indexOf(j.id));
+      expect(positions.every((i: number) => i >= 0), "every served row is in the ranked pool").toBe(true);
+      expect(positions).toEqual([...positions].sort((a: number, b: number) => a - b));
       // Free masking unchanged with a resume.
       expect(body.jobs.every((j: any) => j.description === "" && j.skills.length === 0)).toBe(true);
     });
@@ -2927,6 +2980,11 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
   });
 
   it("Pro page: description empty, lean flag, card facts kept, score + revision present, bytes drop (same page before/after)", async () => {
+    // Owner, 14 Dec: the lean row must still print its number, which means this Pro reader needs a parsed resume.
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    state.tables.onboarding_resume_profiles = [{ user_id: "u_pro_answers", parse_status: "parsed", source_storage_path: "resumes/lean.pdf",
+      profile: { jobTitles: ["Frontend Developer"], skills: ["React", "TypeScript", "CSS"], preferredRoles: ["Frontend Developer"], education: [], yearsOfExperience: 5, location: null } }];
+    state.tables.onboarding_resume_uploads = [{ user_id: "u_pro_answers", storage_path: "resumes/lean.pdf" }];
     const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-pro-with-answers"));
     expect(res.status).toBe(200);
     const text = await res.text();

@@ -1130,8 +1130,10 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // the breakdown because the page-order tie-break reads it.
   const recencyScore = recencyPoints(job, now);
 
-  // Seniority damping is an eligibility rule the owner set for mid readers and it stays: a title far above the reader's own
-  // saved level lowers the number without ever reaching 0.
+  // Owner, 14 Dec (second shape): the number is the four parts and nothing else. The saved-level damping that used to
+  // multiply it does not any more - a hidden factor is a number the four tiles cannot explain, and the saved level is a
+  // preference, which he took out of the number. What survives is the eligibility half: a title far above the reader's
+  // saved level is not offered at all.
   const seniorityFactor = Math.min(entrySeniorityFactor, userExp === "mid" ? seniorityFactorForMid(title) : 1);
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
   if (seniorityFactor === 0) {
@@ -1150,7 +1152,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // The number is the resume match itself, 0-99: 99 x the weighted mix of the four stated parts. There is no base any more -
   // a base was what let a row score with no resume at all, and the resume is now the only input. A row whose parts are all
   // unstated scores 0 with the reason saying so, rather than being handed a flattering floor.
-  const totalScore = 99 * mix * seniorityFactor;
+  const totalScore = 99 * mix;
 
   return {
     job,

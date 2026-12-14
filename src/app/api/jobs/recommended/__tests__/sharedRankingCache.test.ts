@@ -2,6 +2,9 @@
 // Mocked Supabase and an in-memory Redis adapter only; never a network, credential or real cache.
 // The flag-off golden (fixtures/recommended-flag-off.golden.json) was produced by running the "golden" test below
 // against unmodified origin/main with GOLDEN_WRITE=<path>; the branch must reproduce it byte for byte.
+// Re-baselined for the resume-driven score (MATCH_SCORE_VERSION 7, owner 14 Dec): its fixture readers have saved
+// preferences and no parsed resume, so their matchScore is null and scoreBasis/scoreRevision follow. Nothing the cache
+// itself stores or returns changed - the cache is keyed on the score revision, which is why the bump shows up here.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
