@@ -1568,7 +1568,11 @@ async function getHandler(
             const need = Math.max(0, pageSize - admitted.length);
             if (need > 0 && lastStrict) {
               const terminalOutcome = await withQueryBudget(
-                buildPoolQuery(answers, true, false, { cursor: { postedAt: (lastStrict as any).posted_at ?? null, id: String(lastStrict.id) }, from: 0, to: need, keyset: true }, TERMINAL_FILTERS),
+                // The reader's saved answers carry their own country and places, and those are filters too: passing
+                // `answers` unchanged here kept the terminal read inside India, which is why the first version of this
+                // change answered nothing for a reader with a saved country and the feed still ended (measured live on
+                // e4947140: 25 + 23 rows, hasNextPage false). Cleared the same way the other-countries rung clears them.
+                buildPoolQuery({ ...answers, locations: [], country: null, countryCode: null }, true, false, { cursor: { postedAt: (lastStrict as any).posted_at ?? null, id: String(lastStrict.id) }, from: 0, to: need, keyset: true }, TERMINAL_FILTERS),
                 Math.min(1200, TIER_QUERY_CAP_MS),
               );
               const terminalRows = terminalOutcome.kind === "ok" && !terminalOutcome.result?.error
