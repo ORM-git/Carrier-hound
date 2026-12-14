@@ -7,7 +7,7 @@ import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
-import { applyRequiredYears, parseExcludedSkillParams, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -493,12 +493,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     }
     // Owner 9 Dec: until the service key + owner readiness flag are in place the saved excluded skills are IGNORED
     // (never a 503): a saved preference must not degrade anyone's feed. Same rule as industries below.
-    // Owner 14 Dec: the readiness flag gates the RPC, not the filter. Exclusions are applied to rows this route has
-    // already fetched, so the keys apply whenever the param is present - gating them on the flag made the filter
-    // silently inert the moment it was switched off (measured: excluding ["Python"] returned the same 25 ids as no
-    // exclusion, three of them carrying Python). The service key stays in the condition: the skills column is only
-    // selected on the table it can read.
-    const excludedSkillKeys = hasServiceKey ? excludedParse.keys : [];
+    // PARTIAL REVERT of #2299, search route only (owner 14 Dec, live measurement at ef04af16): this route answers
+    // 500 for any excludedSkills value while the recommended route answers 200 on the same param. Its in-memory
+    // exclusion path has never run cleanly in production - with the flag on it died at a packaging error, with the
+    // flag off the keys were empty and the path was skipped - so the ungated version throws on something the local
+    // tests' mocked env does not reproduce. Restoring the gate returns this route to inert: no filter, but no error
+    // card for a reader who saved an exclusion. The flag-gates-the-RPC-not-the-filter rule still holds on the
+    // recommended route, where it is proven; the search route gets it back once the throw is fixed with a test that
+    // reproduces it under production-shaped env.
+    const excludedSkillKeys =
+      hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
     // Excluded skills are applied to the rows this route already fetched, never by swapping the base relation for
     // the jobs_without_excluded_skills RPC. Owner report 13 Dec, measured live on an onboarded Free account: the
     // RPC read answered 3.6-4.4 s for 25 rows against ~0.3 s for the same read on the table, because PostgREST wraps

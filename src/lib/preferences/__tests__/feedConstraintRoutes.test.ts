@@ -435,7 +435,11 @@ describe.each([
     delete process.env.CM_EXCLUDED_SKILLS_RPC;
     const off = await call(`pageSize=50&${ex("react")}`);
     expect(off.status).toBe(200);
-    expect(titles(off.body)).toEqual(ALL.filter((t) => t !== "Frontend Engineer"));
+    // Search is a partial revert of #2299: its in-memory path throws on something production's env has and this
+    // mock does not, so it stays gated and inert until that throw is fixed. Recommended applies the filter.
+    expect(titles(off.body)).toEqual(
+      _name === "search" ? ALL : ALL.filter((t) => t !== "Frontend Engineer")
+    );
     // Without a service key the skills column cannot be read, so the param is ignored and the feed is never refused.
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(200);
