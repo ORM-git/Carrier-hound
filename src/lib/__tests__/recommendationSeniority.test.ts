@@ -8,9 +8,13 @@ const mid: OnboardingAnswers = {
   experienceLevel: "mid",
   remotePreference: "remote",
   employmentTypes: ["full-time"],
-  resumeProfile: { jobTitles: ["Frontend Engineer"], skills: ["React"], preferredRoles: ["Frontend Engineer"], yearsOfExperience: 5 },
+  resumeProfile: { jobTitles: ["Senior Frontend Engineer"], skills: ["React"], preferredRoles: ["Frontend Engineer"], yearsOfExperience: 5 },
 };
-const job = (id: string, title: string) => ({ id, title, remote: true, location: "Remote", job_type: "full-time", category: "engineering", skills: ["React"], posted_at: new Date().toISOString() });
+// Rewritten 14 Dec: the rows state their years and the fixture reader's title states a level. The experience part
+// reads the years a job states rather than the midpoint of its level, so a row with no years leaves that part unstated
+// and a reader whose titles state no level leaves the seniority part unstated - with only skills and field left, every
+// row tied at the top and this file stopped measuring seniority at all.
+const job = (id: string, title: string) => ({ id, title, remote: true, location: "Remote", job_type: "full-time", category: "engineering", skills: ["React"], description: "React. 5+ years of experience.", posted_at: new Date().toISOString() });
 
 describe("seniority factor for mid-level preference", () => {
   it("derives the factor from title keywords", () => {
@@ -31,8 +35,8 @@ describe("seniority factor for mid-level preference", () => {
     const staff = scoreJobRecommendation(job("d", "Staff Frontend Engineer"), mid).score;
     expect(staff).toBeGreaterThan(0);
     // Owner, 14 Dec: the saved level no longer damps the number - the four parts are the whole of it - so the claim is
-    // the plain one: a Staff title earns less than the on-level row for the same reader, because its Experience part
-    // is measured against a level the resume is short of. It is admitted, not scaled down.
+    // the plain one: a Staff title earns less than the on-level row for the same reader, because the Seniority part
+    // reads it as one step above a senior-titled resume. It is admitted, not scaled down.
     expect(staff).toBeLessThan(onLevel);
   });
 
