@@ -43,11 +43,13 @@ export function applyRequiredYears<Q extends OrQuery<Q>>(query: Q, range: Requir
 
 // --- Excluded skills -------------------------------------------------------------------------------
 // Exact skills only (jobs.skills, never title or top_keywords), same key as saving (skillKey). A job with no
-// stated skills is kept. Membership is decided in the database by the jobs_without_excluded_skills RPC BEFORE
-// paging, never by filtering a fetched page. Free and Pro both get the filter; the skills payload itself
-// stays masked as before. Off until the owner applies the migration and sets the readiness flag.
+// stated skills is kept. The feed routes apply this to the rows they have already fetched, so it needs no
+// database function and no readiness flag: the one precondition is the service key, because `skills` is only
+// selected on the table that key can read. Free and Pro both get the filter; the skills payload itself stays
+// masked as before. (Owner 14 Dec: the RPC that was meant to do this in the database was never applied, so the
+// control saved and did nothing. There is no third state now - the filter is the reader's the moment the param
+// is present.)
 export const EXCLUDED_SKILLS_PARAM = "excludedSkills";
-export const EXCLUDED_SKILLS_RPC = "jobs_without_excluded_skills";
 
 export function appendExcludedSkillParams(params: URLSearchParams, skills: readonly string[] | null | undefined): void {
   const list = normalizeSkillList(skills ?? []);
@@ -86,16 +88,11 @@ export function parseExcludedSkillParams(params: URLSearchParams): ExcludedSkill
   return { ok: true, keys };
 }
 
-/** Owner readiness flag: the RPC must be applied and cost-checked before this is set. */
-export function excludedSkillsRpcReady(value: string | undefined | null): boolean {
-  return value === "1";
-}
-
 // --- Server capability (what the server can honestly apply right now) ------------------------------
 export interface AdvancedCapabilities {
   /** Saved constraints are applied to the feed at all (the owner gate). With this false nothing below applies. */
   savedConstraintsApplied: boolean;
-  /** Excluded skills are applied: RPC applied + readiness flag + service key. Same for Free and Pro. */
+  /** Excluded skills are applied: the service key is present, so the routes can read and filter on `skills`. */
   excludedSkillsFilter: boolean;
   /**
    * Industry include/exclude is applied: RPC applied + readiness flag + service key. Real companies.industry
@@ -153,7 +150,6 @@ export interface AdvancedCapabilities {
 export function computeAdvancedCapabilities(input: {
   enforced: boolean;
   hasServiceKey: boolean;
-  excludedSkillsRpcFlag: string | undefined | null;
   preferredSkillsRankingFlag: string | undefined | null;
   industryFilterRpcFlag?: string | undefined | null;
   companyTypeFilterRpcFlag?: string | undefined | null;
@@ -170,7 +166,7 @@ export function computeAdvancedCapabilities(input: {
 }): AdvancedCapabilities {
   return {
     savedConstraintsApplied: input.enforced,
-    excludedSkillsFilter: input.enforced && input.hasServiceKey && excludedSkillsRpcReady(input.excludedSkillsRpcFlag),
+    excludedSkillsFilter: input.enforced && input.hasServiceKey,
     industryFilter: input.enforced && input.hasServiceKey && industryFilterRpcReady(input.industryFilterRpcFlag),
     companyTypeFilter: input.enforced && input.hasServiceKey && companyTypeFilterRpcReady(input.companyTypeFilterRpcFlag),
     preferredSkillsRanking: input.enforced && input.hasServiceKey && input.preferredSkillsRankingFlag === "1",

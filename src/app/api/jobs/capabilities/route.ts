@@ -37,7 +37,6 @@ export async function GET() {
   const caps = computeAdvancedCapabilities({
     enforced,
     hasServiceKey,
-    excludedSkillsRpcFlag: getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv),
     preferredSkillsRankingFlag: getRuntimeEnv("CM_PREFERRED_SKILLS_RANKING", cfEnv),
     industryFilterRpcFlag: getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv),
     companyTypeFilterRpcFlag: getRuntimeEnv("CM_COMPANY_TYPE_FILTER_RPC", cfEnv),

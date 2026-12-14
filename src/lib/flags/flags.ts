@@ -147,8 +147,6 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/recommended and /api/jobs/search relax one filter at a time when the strict pool runs short, in the ladder order (salary, date, work model, job type, level, location, category, country), and mark every widened row. OFF (explicit false) = the feed ends at the strict pool, as before." },
   { envVar: "CONTINUATION_POOL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended builds a continuation pool when no cached ids exist." },
-  { envVar: "CM_EXCLUDED_SKILLS_RPC", rule: "strict_one", defaultEnabled: false, scope: "server",
-    description: "Owner readiness flag: saved excluded skills are filtered via the RPC on search/recommended. Set only after the RPC is applied and cost-checked." },
   { envVar: "CM_PREFERRED_SKILLS_RANKING", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "Owner decision: saved preferred skills feed ranking (also needs the saved-constraints gate and service key). Global, not per account." },
   { envVar: "PREFERENCE_EXCLUSIONS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",

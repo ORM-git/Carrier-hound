@@ -14,7 +14,7 @@ describe("GET /api/jobs/capabilities", () => {
     expect(m.runtime).toBe("edge");
     expect((m as Record<string, unknown>).dynamic).toBeUndefined();
   });
-  it("reads the server flags on every request: off by default, on only with gate + service key + RPC flag", async () => {
+  it("reads the server flags on every request: off by default, excluded skills on with gate + service key alone", async () => {
     const { GET } = await import("../capabilities/route");
     let r = await GET();
     expect(await r.json()).toEqual({ savedConstraintsApplied: false, excludedSkillsFilter: false, preferredSkillsRanking: false, requiredYearsFilter: false, industryFilter: false, companyTypeFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: false, countryEqualityOnly: false });
@@ -22,12 +22,17 @@ describe("GET /api/jobs/capabilities", () => {
     process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS = "true";
     process.env.SUPABASE_SERVICE_ROLE_KEY = "x";
     r = await GET();
-    expect((await r.json()).excludedSkillsFilter).toBe(false);
-    process.env.CM_EXCLUDED_SKILLS_RPC = "1";
+    // Owner 14 Dec: there is no RPC and no readiness flag to wait for - the filter runs over rows the routes already
+    // fetched, so the gate and the service key are the whole condition. This boolean is also what removes the
+    // "saved, but not applied" notice in the filters panel.
+    expect((await r.json()).excludedSkillsFilter).toBe(true);
     process.env.CM_PREFERRED_SKILLS_RANKING = "1";
     expect(await (await GET()).json()).toEqual({ savedConstraintsApplied: true, excludedSkillsFilter: true, preferredSkillsRanking: true, requiredYearsFilter: true, industryFilter: false, companyTypeFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: true, countryEqualityOnly: false });
+    // The old RPC flag is inert: setting it or clearing it changes nothing about the capability.
+    process.env.CM_EXCLUDED_SKILLS_RPC = "1";
+    expect((await (await GET()).json()).excludedSkillsFilter).toBe(true);
     delete process.env.CM_EXCLUDED_SKILLS_RPC;
-    expect((await (await GET()).json()).excludedSkillsFilter).toBe(false);
+    expect((await (await GET()).json()).excludedSkillsFilter).toBe(true);
     // Company type: its own readiness flag plus the service key, the same gate as the others. The flag alone
     // must not publish it, or the saved company-type UI would unlock against a query that cannot apply it.
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
