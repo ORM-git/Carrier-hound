@@ -2,9 +2,9 @@
 // rankingEquivalence.test.ts. Do not edit or import from app code.
 //
 // Re-frozen on 14 Dec 2026 at MATCH_SCORE_VERSION 4, for the deliberate role-dominant formula change (base 30, role
-// weight 40, other parts 14, interaction 11, additive freshness). The previous freeze was of the pre-optimization
-// implementation, and this file's job is to catch the next edit to the scorer that nobody mirrors here, so it is
-// re-frozen whenever the formula changes on purpose - never edited to make a comparison pass.
+// weight 40, other parts 14, interaction 11, additive freshness, additive saved-skills term). The previous freeze was
+// of the pre-optimization implementation, and this file's job is to catch the next edit to the scorer that nobody
+// mirrors here, so it is re-frozen whenever the formula changes on purpose - never edited to make a comparison pass.
 /* eslint-disable */
 /**
  * src/lib/jobs/recommendations.ts
@@ -1097,9 +1097,12 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   const roleNorm = Math.min(1, roleScore / 40);
   // Freshness carries its own additive term instead of a share of otherNorm: at a fifth of 18 points it moved the
   // displayed number by under a point, so two identical postings a week apart printed the same score.
-  const otherPoints = locationScore + experienceScore + jobTypeScore + resume.score + preferredSkillsScore;
-  const otherNorm = Math.min(1, otherPoints / 81);
-  const blended = SCORE_BASE + 40 * roleNorm + 14 * otherNorm + 11 * roleNorm * otherNorm + recencyScore;
+  const otherPoints = locationScore + experienceScore + jobTypeScore + resume.score;
+  const otherNorm = Math.min(1, otherPoints / 75);
+  // Saved preferred skills keep their own additive term (0-6). Pooled with the other parts they were worth about a
+  // third of a point, which quietly retired a feature the reader opted into. The role term is still the only route
+  // into the 70s and 80s: off-role with every other part maxed, freshness and saved skills included, tops out at 55.
+  const blended = SCORE_BASE + 40 * roleNorm + 14 * otherNorm + 11 * roleNorm * otherNorm + recencyScore + preferredSkillsScore;
   // Seniority damping sits above the base, so a title far above the reader's level lowers the score without ever
   // reaching 0 - a director title used to multiply the whole total by 0 and print 0%.
   const totalScore = SCORE_BASE + (blended - SCORE_BASE) * seniorityFactor;
