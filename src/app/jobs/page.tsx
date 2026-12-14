@@ -647,22 +647,11 @@ function JobsPageInner() {
   // The funnel he described: view jobs, sign up, onboarding and resume, then the demo, then pricing, and if they come
   // back, one job open and the rest masked. So this demo runs for a signed-in reader who has just finished onboarding,
   // over their own scored rows - it is not the guest demo, and it never runs before sign-up.
-  // "tour" while it is showing, "open" once they are back from pricing (the one-open feed), null otherwise.
-  const [postDemo, setPostDemo] = useState<"tour" | "open" | null>(null);
+  // "tour" while it is showing, null otherwise. The return state after pricing is not a client state at all: the
+  // server records that the demo finished and the feed opens row 0 from that record.
+  const [postDemo, setPostDemo] = useState<"tour" | null>(null);
   const postDemoCheckedRef = useRef(false);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    // Coming back from pricing: the one-open state, which is the only way into it - it is not reachable before the
-    // reader has seen pricing (main's call, 15 Dec, matching what the owner described).
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("postDemo") === "open") {
-      setPostDemo("open");
-      params.delete("postDemo");
-      const qs = params.toString();
-      window.history.replaceState({}, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
-      postDemoCheckedRef.current = true;
-    }
-  }, []);
+
 
 
   // Step 1: the category is the only thing the demo asks for, and the feed it opens is that category's.
@@ -1306,9 +1295,21 @@ function JobsPageInner() {
   }, [user?.id, isPro, hasConfirmedResume]);
   // Completion hands off to pricing and spends the one showing; coming back is the one-open feed.
   const finishPostDemoToPricing = useCallback(() => {
+    // Two records, on purpose. The local one keeps this browser from offering the tour again; the SERVER one is what
+    // the feed's one-open-card state is keyed to, so a browser cannot ask for an unmasked row by adding a parameter.
     if (user?.id) markPostOnboardingDemoSeen(user.id);
     setPostDemo(null);
-    router.push(`/pricing?next=${encodeURIComponent("/jobs?postDemo=open")}`);
+    (async () => {
+      try {
+        const { data: { session } } = await createClient().auth.getSession();
+        if (!session) return;
+        await fetch("/api/demo/post-onboarding", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+        });
+      } catch {}
+    })();
+    router.push("/pricing");
   }, [user?.id, router]);
   const endPostDemo = useCallback(() => {
     if (user?.id) markPostOnboardingDemoSeen(user.id);
@@ -3756,7 +3757,10 @@ function JobsPageInner() {
                                 // card once the reader is back from pricing. Nothing else changes for anyone: with
                                 // postDemo null this is the same expression it was before.
                                 postDemo === "tour" ||
-                                (postDemo === "open" && index === 0)
+                                // The return state: the server opens exactly one row for an account that finished the
+                                // demo, and that row arrives unmasked (comp_masked false) to a free reader. Nothing here
+                                // decides it; the payload does.
+                                (!isPro && job.comp_masked === false)
                               }
                               openings={openings.get(job.id)}
                               openingsRows={(openings.get(job.id)?.rows ?? []).map((req) => ({
