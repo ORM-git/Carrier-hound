@@ -435,11 +435,13 @@ describe.each([
     delete process.env.CM_EXCLUDED_SKILLS_RPC;
     const off = await call(`pageSize=50&${ex("react")}`);
     expect(off.status).toBe(200);
-    // Both routes apply it now, and they apply the same rule. Search used to stay gated and inert here because its
-    // in-memory path threw on something production's env has and this mock does not; the keys are no longer gated on
-    // the flag (which only decides whether the database RPC may run), and the throw is caught per row inside the
-    // filter instead of turning the request into a 500 - so a row it cannot read is kept, not served as an error card.
-    expect(titles(off.body)).toEqual(ALL.filter((t) => t !== "Frontend Engineer"));
+    // Search stays gated and inert, and it is not a rule about the flag: lifting the gate on 15 Dec made the live
+    // route answer 500 for ANY excludedSkills value (measured on build a0b9b090e628, a nonsense skill as much as a
+    // real one, while the same request without the param answered 200). The throw is somewhere other than the per-row
+    // filter, which is fail-open and cannot produce that. Recommended applies the filter and is unaffected.
+    expect(titles(off.body)).toEqual(
+      _name === "search" ? ALL : ALL.filter((t) => t !== "Frontend Engineer")
+    );
     // Without a service key the skills column cannot be read, so the param is ignored and the feed is never refused.
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(200);
