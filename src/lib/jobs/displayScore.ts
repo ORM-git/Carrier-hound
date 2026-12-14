@@ -96,7 +96,8 @@ export interface MatchBreakdown {
   /** The two parts of the total that are not preference parts. Null when that part was not measured at all. */
   resume?: number | null; preferredSkills?: number | null;
 }
-const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency: 5, resume: 15, preferredSkills: 6 } as const;
+// Owner, 14 Dec: the Resume tile is skills (0-33) + field (0-12) from the parsed resume, not the old 0-15 bonus.
+const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency: 5, resume: 45, preferredSkills: 6 } as const;
 
 /**
  * The preference parts of the same score sharedDisplayScore returns, each as a whole % of its own maximum (role 40,
