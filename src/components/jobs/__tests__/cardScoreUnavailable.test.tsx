@@ -98,7 +98,7 @@ describe("the card's score states", () => {
   it("Pro, a 0 the wire marks not-computed: the placeholder, not 0%", () => {
     renderCard({ job: { ...fixtureJob(1), scoreBasis: "not-computed" }, matchScore: 0 });
     expect(body()).toContain("Not scored yet");
-    expect(body()).not.toMatch(/0%/);
+    expect(body()).not.toMatch(/(?<![0-9])0\s*%/);
   });
 
   it("entitlement unknown with a real score: the number still prints", () => {

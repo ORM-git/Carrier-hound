@@ -452,7 +452,7 @@ describe("the detail never prints 0% or a verdict for a computed zero", () => {
   it("a score of exactly 0 shows the existing unscored wording, not 0%", () => {
     show({ job: { ...job, matchScore: 0, scoreRevision: "v.f.abc", matchBreakdown: { role: 0, location: 0, level: 0, jobType: 0, recency: 0 } }, isPro: false, candidate: null, resumeState: "none" });
     const text = document.body.textContent || "";
-    expect(text).not.toMatch(/0\s*%/);
+    expect(text).not.toMatch(/(?<![0-9])0\s*%/);
     expect(text).toContain("Match details aren");
     for (const verdict of Object.values(MATCH_TIER_SENTENCE_LABEL)) expect(text).not.toContain(verdict);
   });

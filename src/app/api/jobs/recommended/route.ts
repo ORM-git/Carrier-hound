@@ -38,6 +38,7 @@ import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin,
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { orderByExactCategory } from "@/lib/jobs/exactCategory";
+import { isLimitedInformationScore } from "@/lib/matcher/scoring";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
@@ -2004,6 +2005,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           // har time har job ke liye dikhna chahiye"). The tier still decides the position, so a broader row can print
           // a higher number below an exact one; the card's "Broader match" pill is what explains that.
           matchScore: sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt),
+          // Owner, 14 Dec: a row whose own score falls below the band prints a floored number, so the card says the
+          // number is a floor rather than a measurement.
+          scoreLimited: isLimitedInformationScore(sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt)),
           scoreBasis: scoreBasisOf(sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt)),
           scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswersFor(row)),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
@@ -2040,6 +2044,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
         // The tier no longer suppresses the number here either: every served row on a signed-in answer carries one.
         matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null,
+        scoreLimited: (isPro || isSignedIn) ? isLimitedInformationScore(sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt)) : false,
         scoreBasis: scoreBasisOf((isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null),
         scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),

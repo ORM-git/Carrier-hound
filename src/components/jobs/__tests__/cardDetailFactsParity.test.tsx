@@ -183,7 +183,7 @@ describe("a card prints only a score the feed's order used", () => {
     // server score prints 0, and no "+Score" pill or add-a-resume panel is left to stand in for it.
     renderCard(base, null);
     // Owner, 13 Dec: the card never prints 0 - a computed 0 and a placeholder 0 look the same to the reader.
-    expect(document.body.textContent || "").not.toMatch(/0%/);
+    expect(document.body.textContent || "").not.toMatch(/(?<![0-9])0\s*%/);
     expect(document.body.textContent || "").toContain("Not scored yet");
     expect(document.body.textContent || "").not.toContain("+Score");
     expect(document.body.textContent || "").not.toContain("Scored on your preferences");

@@ -39,7 +39,7 @@ describe("the AI tools panel prints no percentage and no verdict for a computed 
   it("a score of exactly 0 shows neither the number nor a verdict", () => {
     const { container } = show(0);
     const text = container.textContent || "";
-    expect(text).not.toMatch(/0\s*%/);
+    expect(text).not.toMatch(/(?<![0-9])0\s*%/);
     for (const verdict of Object.values(MATCH_TIER_SENTENCE_LABEL)) expect(text).not.toContain(verdict);
   });
 

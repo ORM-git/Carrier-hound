@@ -3,7 +3,7 @@ import { normalizeUserCountries } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import type { OnboardingResumeProfile } from "@/lib/onboarding/resumeProfile";
-import { remapMatchScore } from "@/lib/matcher/scoring";
+import { liftIntoBand, remapMatchScore } from "@/lib/matcher/scoring";
 import { normalizeSkillList } from "./skillKey";
 import { savedFeedConstraintsEnforcedFor } from "@/lib/preferences/feedConstraints";
 
@@ -86,7 +86,11 @@ export function sharedRawScore(row: any, answers: OnboardingAnswers | null, incl
 
 export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
   const raw = sharedRawScore(row, answers, includePaidInputs, now);
-  return raw === null ? null : remapMatchScore(raw);
+  if (raw === null) return null;
+  // Owner, 14 Dec: a job he can see is not a zero match, so a row that computes below 40 prints a number in the 40-60
+  // band instead. This is the one place a raw score becomes a wire score, so the lift happens here and only here;
+  // clampMatchScore stays pure rounding, which is what keeps the number stable across the surfaces that clamp again.
+  return liftIntoBand(remapMatchScore(raw));
 }
 
 // `level` is null when the reader has saved no seniority level: a part that was never set is not a 0% match, and the

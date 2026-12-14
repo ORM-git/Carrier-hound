@@ -816,6 +816,45 @@ export function displayMatchScore(job: MatchScoreEvidence & { matchScore?: numbe
 // matches all read 50 and the number stopped distinguishing anything. The scale is 0-99 and a low score prints low.
 export const MATCH_SCORE_FLOOR = 0;
 export const MATCH_SCORE_CEIL = 99;
+
+/**
+ * Owner, 14 Dec: "jisme zero araha he usme kuch kuch karke 40 se 60 ka score dedoo". A job he can see is not a zero
+ * match for him, so a row that computes below 40 prints a number in the 40-60 band instead, and carries the
+ * limited-information mark, because that number is a floor rather than a measurement.
+ *
+ * The map is deterministic and monotone over the whole scale, not just inside the band:
+ *
+ *   raw  0 -> 40     raw 34 -> 51     raw 39 -> 53     raw 40 -> 53
+ *   raw 59 -> 60     raw 60 -> 60     raw 77 -> 77     raw 95 -> 95
+ *
+ * A straight lift of only the below-40 rows (39 -> 59, 40 -> 40) would put a worse row above a better one, which is
+ * the inversion the owner's own rule against a row "reaching 40 because the city matched" exists to prevent. So the
+ * compression runs to 60, and every row at 60 or above is untouched. Today nothing computes between 40 and 59, so
+ * this and a literal below-40 lift print the same numbers on his feed; the difference only shows up later, and this
+ * way it cannot invert.
+ */
+export const LIMITED_INFO_BAND_START = 40;
+export const LIMITED_INFO_BAND_END = 60;
+
+/** True when the row's own computed score is below the band, i.e. the printed number is the floor and not a fit. */
+export function isLimitedInformationScore(score: number | null | undefined): boolean {
+  return typeof score === "number" && Number.isFinite(score) && score < LIMITED_INFO_BAND_START;
+}
+
+/**
+ * The band a row is lifted into: 0 -> 40, just under 60 -> 60, and everything at 60 or above untouched.
+ *
+ * Applied ONCE, where a raw score becomes the wire score (sharedDisplayScore), never inside clampMatchScore: a lift
+ * that also ran on an already-lifted number would shift it a second time, and every surface here clamps more than once
+ * on its way to the screen. clampMatchScore stays pure rounding so a score that has been through the band is stable.
+ */
+export function liftIntoBand(score: number): number {
+  const bounded = Math.max(0, Math.min(MATCH_SCORE_CEIL, score));
+  if (bounded >= LIMITED_INFO_BAND_END) return bounded;
+  const span = LIMITED_INFO_BAND_END - LIMITED_INFO_BAND_START;
+  return LIMITED_INFO_BAND_START + (bounded / LIMITED_INFO_BAND_END) * span;
+}
+
 export function clampMatchScore(score: number): number {
   return Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
 }

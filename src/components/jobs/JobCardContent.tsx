@@ -43,6 +43,8 @@ export interface JobCardContentProps {
   matchScore: number | null;
   /** Entitlement could not be resolved, so no score exists for this row. Says so instead of offering to earn one. */
   scoreUnavailable?: boolean;
+  /** The printed number is the floor for a low-information row, not a measurement of fit (owner, 14 Dec). */
+  scoreLimited?: boolean;
   /**
    * Whether the reader is signed in. Owner, 14 Dec, verbatim: "every card carries a score, including Broader match and
    * other-category cards. No card may render without a number." A signed-in reader gets a number for every row that was
@@ -102,7 +104,7 @@ function SalaryIcon({ salary, className }: { salary: string | null | undefined; 
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, scoreLimited = false, signedIn = true, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
@@ -524,6 +526,11 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         ? <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">{verdict}</div>
                                         : null;
                                     })()}
+                                    {scoreLimited && (
+                                      <div data-testid="card-score-limited" className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mt-1">
+                                        Limited info
+                                      </div>
+                                    )}
 
                                     {/* Ticked lines live INSIDE the panel, under the band, where the reference puts
                                         them ("H1B Sponsor Likely", "Growth Opportunities"). A line prints only on a

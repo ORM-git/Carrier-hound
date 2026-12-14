@@ -3431,6 +3431,7 @@ function JobsPageInner() {
                               planUnknown={planUnknown}
                               isSaved={isSaved}
                               matchScore={matchScore}
+                              scoreLimited={(job as any).scoreLimited === true}
                               signedIn={Boolean(user)}
                               scoreUnavailable={entitlementUnknown}
                               isRecent={isRecent}
