@@ -7,7 +7,8 @@ import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } 
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { createClient } from "../supabase/client";
 import { wireJobType } from "@/lib/jobs/formatJobType";
-import { appendExcludedSkillParams, appendIndustryParams, normalizeIndustryList, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
+import { appendExcludedSkillParams, appendIndustryParams, appendCompanyTypeParams, normalizeCompanyTypes, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
+import { normalizeIndustryIds } from "@/lib/companies/industryTaxonomy";
 import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
 import { normalizeSkillList } from "./skillKey";
 import type { ScoreBasis } from "./scoreBasis";
@@ -70,6 +71,8 @@ export interface LiveJob {
   category: string;
   role_category?: RoleCategory | string | null;
   company_category?: CompanyCategory | string | null;
+  /** companies.industry: the sector id (24-value closed list), null when the company has not been classified. */
+  company_industry?: string | null;
   top_keywords?: string[];
   remote: boolean;
   is_remote?: boolean;
@@ -765,11 +768,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   const excludedSkills = savedInputsApply
     ? normalizeSkillList(preferences?.excludedSkills)
     : [];
-  // Saved industries (real companies.category ids): same gate and scope as excluded skills.
+  // Saved industries (real companies.industry sector ids) and saved company types (real companies.category ids):
+  // same gate and scope as excluded skills. Two axes, one predicate: the RPC takes both.
   const industryGate = savedInputsApply;
-  const industriesInclude = industryGate ? normalizeIndustryList(preferences?.preferredIndustries) : [];
-  const industriesExclude = industryGate ? normalizeIndustryList(preferences?.excludedIndustries) : [];
-  const industriesActive = industriesInclude.length > 0 || industriesExclude.length > 0;
+  const industriesInclude = industryGate ? normalizeIndustryIds(preferences?.preferredIndustries) : [];
+  const industriesExclude = industryGate ? normalizeIndustryIds(preferences?.excludedIndustries) : [];
+  const companyTypesInclude = industryGate ? normalizeCompanyTypes(preferences?.preferredCompanyTypes) : [];
+  const companyTypesExclude = industryGate ? normalizeCompanyTypes(preferences?.excludedCompanyTypes) : [];
+  const industriesActive = industriesInclude.length > 0 || industriesExclude.length > 0 || companyTypesInclude.length > 0 || companyTypesExclude.length > 0;
   // Owner 9 Dec exclusions (clearance/citizen/IC-manager/staffing): same gate; the server ignores them while its flag is off.
   const prefExclusions = industryGate ? preferences?.preferenceExclusions : undefined;
   const effectiveDatePosted = stricterDatePosted(datePosted, feedConstraints.datePosted) ?? undefined;
@@ -852,6 +858,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         appendRequiredYearsParams(recParams, requiredYears);
         appendExcludedSkillParams(recParams, excludedSkills);
         appendIndustryParams(recParams, industriesInclude, industriesExclude);
+        appendCompanyTypeParams(recParams, companyTypesInclude, companyTypesExclude);
         appendPreferenceExclusionParams(recParams, prefExclusions);
         if (experience && experience !== "all" && experience.toLowerCase() !== "all experience") recParams.set("experience", experience);
         if (salaryMin) recParams.set("salaryMin", String(salaryMin));
@@ -1023,6 +1030,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       appendRequiredYearsParams(params, requiredYears);
       appendExcludedSkillParams(params, excludedSkills);
       appendIndustryParams(params, industriesInclude, industriesExclude);
+      appendCompanyTypeParams(params, companyTypesInclude, companyTypesExclude);
       appendPreferenceExclusionParams(params, prefExclusions);
       if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
       if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);

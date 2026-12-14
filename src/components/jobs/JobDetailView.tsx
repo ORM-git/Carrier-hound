@@ -120,7 +120,7 @@ interface JobDetailViewProps {
   resumeState?: ResumeState;
   /** One tick/cross/neutral state per requirement, computed where the candidate profile lives. Null: judge nothing. */
   requirementChecks?: RequirementCheck[] | null;
-  /** The company types the reader targets (the same ids the industry gate stores). Drives the Company type part. */
+  /** The company types the reader targets (companies.category ids). Drives the Company type part. */
   preferredCompanyTypes?: string[];
 }
 

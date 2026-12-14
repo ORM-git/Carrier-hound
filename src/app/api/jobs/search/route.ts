@@ -7,7 +7,7 @@ import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
-import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -261,7 +261,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // description is selected server-side only, to derive the card's experience chip from the job's own text
     // (experienceFact). It is still never sent to a non-Pro client: the response sets description: "".
     const selectColumns = (isPro && hasServiceKey)
-      ? "*, companies(name, logo_url, category, canonical_domain, domain)"
+      ? "*, companies(name, logo_url, category, industry, canonical_domain, domain)"
       : hasServiceKey
       ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, role_category, top_keywords, is_remote, description"
       : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, role_category, top_keywords, is_remote";
@@ -274,7 +274,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       const cleanId = sanitizeSearchQuery(idParam).trim();
       // description is read server-side for the experience chip and never returned (the response sets description: "").
       const singleColumns = (isPro && hasServiceKey)
-        ? "*, companies(name, logo_url, category, canonical_domain, domain)"
+        ? "*, companies(name, logo_url, category, industry, canonical_domain, domain)"
         : hasServiceKey
         ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote, description"
         : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote";
@@ -340,6 +340,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           );
       const singleRoleCategory =
         jobRow.role_category || detectRoleCategory(jobRow.title, jobRow.category, isPro ? jobRow.skills : null);
+      // The company's industry (the sector axis). No heuristic fallback: unlike category, there is no
+      // name-based detector for 24 sectors, and a guess here would be shown to the reader as fact.
+      const singleCompanyIndustry = isPro && !isInactive ? (jobRow.companies?.industry ?? null) : null;
       const singleCompanyCategory =
         isPro && !isInactive
           ? (jobRow.companies?.category ||
@@ -368,6 +371,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         category: jobRow.category || "other",
         role_category: singleRoleCategory,
         company_category: singleCompanyCategory,
+        company_industry: singleCompanyIndustry,
         ...(isPro && !isInactive ? {
           company_domain: singleDomain,
           canonical_domain: singleDomain,
@@ -505,18 +509,26 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const selectColumnsWithSkills =
       needsSkillsForExclusion && !selectColumns.includes("skills") ? `${selectColumns}, skills` : selectColumns;
 
-    // Industry include/exclude: real companies.category only, decided in the database before paging. While the
-    // owner flag / gate / service key is not ready the saved industry params are IGNORED (never a 503): a saved
-    // industry must not degrade anyone's feed, and the sheet already says it is "saved, not applied". Two relation
-    // RPCs cannot be combined, so industry together with excluded skills fails closed (retryable) once the flag is on.
+    // Industry include/exclude (the 24-sector axis over companies.industry) and company type include/exclude (the
+    // four-bucket axis over companies.category): decided in the database before paging, by one RPC that takes both.
+    // While the owner flag / gate / service key is not ready the saved params are IGNORED (never a 503): a saved
+    // filter must not degrade anyone's feed, and the sheet already says it is "saved, not applied". Excluded skills
+    // is a second relation RPC and cannot be combined with this one, so the pair fails closed (retryable).
     const industryParse = parseIndustryParams(searchParams);
     if (!industryParse.ok) {
       return NextResponse.json({ ok: false, error: "Invalid industries" }, { status: 400 });
     }
+    const companyTypeParse = parseCompanyTypeParams(searchParams);
+    if (!companyTypeParse.ok) {
+      return NextResponse.json({ ok: false, error: "Invalid company types" }, { status: 400 });
+    }
     const industryReady = hasServiceKey && industryFilterRpcReady(getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv));
+    const companyTypeReady = hasServiceKey && companyTypeFilterRpcReady(getRuntimeEnv("CM_COMPANY_TYPE_FILTER_RPC", cfEnv));
     const industryInclude = industryReady ? industryParse.include : [];
     const industryExclude = industryReady ? industryParse.exclude : [];
-    const industryActive = industryInclude.length > 0 || industryExclude.length > 0;
+    const companyTypesInclude = companyTypeReady ? companyTypeParse.include : [];
+    const companyTypesExclude = companyTypeReady ? companyTypeParse.exclude : [];
+    const industryActive = industryInclude.length > 0 || industryExclude.length > 0 || companyTypesInclude.length > 0 || companyTypesExclude.length > 0;
     if (industryActive && excludedSkillKeys.length > 0) {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -623,7 +635,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     ) => {
       const relationRpc = industryActive;
       let query = (industryActive
-        ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, countMode ? { count: countMode } : undefined)
+        ? (supabaseAdmin as any).rpc(
+            INDUSTRY_FILTER_RPC,
+            { p_include: industryInclude, p_exclude: industryExclude, p_type_include: companyTypesInclude, p_type_exclude: companyTypesExclude },
+            countMode ? { count: countMode } : undefined
+          )
         : supabaseAdmin.from(targetTable))
         .select(selectOverride ?? selectColumnsWithSkills, countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
@@ -1628,6 +1644,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             8
           );
 
+      const resolvedCompanyIndustry = isPro && hasServiceKey ? (row.companies?.industry ?? null) : null;
       if (isPro && hasServiceKey) {
         const resolvedCompanyCategory =
           row.companies?.category ||
@@ -1656,6 +1673,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           category: row.category || "other",
           role_category: resolvedRoleCategory,
           company_category: resolvedCompanyCategory,
+          company_industry: resolvedCompanyIndustry,
           company_domain: resolvedDomain,
           canonical_domain: resolvedDomain,
           domain: resolvedDomain,

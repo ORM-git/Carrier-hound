@@ -11,7 +11,8 @@ import type { UserPreferences } from "@/lib/auth/types";
 import { getCountryName } from "@/lib/countries";
 import { isExperienceLevelFilterActive, parseExperienceLevels } from "@/lib/jobs/experienceLevels";
 import { normalizeSkillList, skillKey } from "@/lib/jobs/skillKey";
-import { normalizeIndustryList } from "@/lib/preferences/advancedFilters";
+import { normalizeCompanyTypes } from "@/lib/preferences/advancedFilters";
+import { normalizeIndustryIds } from "@/lib/companies/industryTaxonomy";
 import { isRequiredYearsRangeActive, normalizeRequiredYearsRange } from "@/lib/jobs/requiredYears";
 import { categoriesForRoles } from "@/lib/onboarding/roleCategories";
 import { isTitlelessCategoryValue } from "@/lib/jobs/jobFunctions";
@@ -50,6 +51,10 @@ export interface PreferencesDraft {
   requiredYearsMax: number | null;
   preferredSkills: string[];
   excludedSkills: string[];
+  /** The four-bucket employer type (companies.category). Labelled "Company type" in the UI. */
+  preferredCompanyTypes: string[];
+  excludedCompanyTypes: string[];
+  /** The sector axis (companies.industry): the 24 ids in src/lib/companies/industryTaxonomy.ts. */
   preferredIndustries: string[];
   excludedIndustries: string[];
   /** Owner 9 Dec exclusions (PREFERENCE_EXCLUSIONS_ENABLED): cleared/citizen-only jobs, IC vs manager titles, staffing agencies. */
@@ -81,8 +86,10 @@ export function draftFromPreferences(p: UserPreferences): PreferencesDraft {
     requiredYearsMax: normalizeRequiredYearsRange({ min: p.requiredYearsMin, max: p.requiredYearsMax }).max,
     preferredSkills: [...(p.preferredSkills || [])],
     excludedSkills: [...(p.excludedSkills || [])],
-    preferredIndustries: normalizeIndustryList(p.preferredIndustries),
-    excludedIndustries: normalizeIndustryList(p.excludedIndustries),
+    preferredCompanyTypes: normalizeCompanyTypes(p.preferredCompanyTypes),
+    excludedCompanyTypes: normalizeCompanyTypes(p.excludedCompanyTypes),
+    preferredIndustries: normalizeIndustryIds(p.preferredIndustries),
+    excludedIndustries: normalizeIndustryIds(p.excludedIndustries),
     excludeClearance: p.preferenceExclusions?.excludeClearance === true,
     excludeCitizenOnly: p.preferenceExclusions?.excludeCitizenOnly === true,
     roleTrack: p.preferenceExclusions?.roleTrack === "ic" || p.preferenceExclusions?.roleTrack === "manager" ? p.preferenceExclusions.roleTrack : null,
@@ -133,8 +140,10 @@ export function preferencesFromDraft(committed: UserPreferences, d: PreferencesD
           requiredYearsMax: years.max,
           preferredSkills: normalizeSkillList(d.preferredSkills),
           excludedSkills: normalizeSkillList(d.excludedSkills),
-          preferredIndustries: normalizeIndustryList(d.preferredIndustries),
-          excludedIndustries: normalizeIndustryList(d.excludedIndustries),
+          preferredCompanyTypes: normalizeCompanyTypes(d.preferredCompanyTypes),
+          excludedCompanyTypes: normalizeCompanyTypes(d.excludedCompanyTypes),
+          preferredIndustries: normalizeIndustryIds(d.preferredIndustries),
+          excludedIndustries: normalizeIndustryIds(d.excludedIndustries),
           preferenceExclusions: {
             excludeClearance: d.excludeClearance === true,
             excludeCitizenOnly: d.excludeCitizenOnly === true,
@@ -148,7 +157,7 @@ export function preferencesFromDraft(committed: UserPreferences, d: PreferencesD
 
 export interface ValidationResult {
   ok: boolean;
-  errors: Partial<Record<"minSalary" | "salaryCurrency" | "companies" | "requiredYears" | "skills" | "industries", string>>;
+  errors: Partial<Record<"minSalary" | "salaryCurrency" | "companies" | "requiredYears" | "skills" | "industries" | "companyTypes", string>>;
 }
 
 export function validateDraft(d: PreferencesDraft): ValidationResult {
@@ -169,6 +178,10 @@ export function validateDraft(d: PreferencesDraft): ValidationResult {
   const industryConflicts = d.preferredIndustries.filter((i) => d.excludedIndustries.includes(i));
   if (industryConflicts.length) {
     errors.industries = "An industry can't be both included and excluded. Remove it from one list.";
+  }
+  const companyTypeConflicts = d.preferredCompanyTypes.filter((t) => d.excludedCompanyTypes.includes(t));
+  if (companyTypeConflicts.length) {
+    errors.companyTypes = "A company type can't be both included and excluded. Remove it from one list.";
   }
   const conflicts = companyConflicts(d);
   if (conflicts.length) {
@@ -206,7 +219,7 @@ export function groupCounts(d: PreferencesDraft, constraintsApplied: boolean, ad
       place + (isExperienceLevelFilterActive(d.experienceLevel) ? parseExperienceLevels(d.experienceLevel).length : 0) + (c ? one(d.datePosted) : 0) +
       (c && advancedAvailable && isRequiredYearsRangeActive({ min: d.requiredYearsMin, max: d.requiredYearsMax }) ? 1 : 0),
     compensation: one(d.minSalary && d.salaryCurrency),
-    interests: advancedAvailable ? d.preferredSkills.length + (c ? d.excludedSkills.length : 0) + d.preferredIndustries.length + (c ? d.excludedIndustries.length : 0) : 0, // other Interests controls are pending a job-side data source
+    interests: advancedAvailable ? d.preferredSkills.length + (c ? d.excludedSkills.length : 0) + d.preferredIndustries.length + (c ? d.excludedIndustries.length : 0) + d.preferredCompanyTypes.length + (c ? d.excludedCompanyTypes.length : 0) : 0, // other Interests controls are pending a job-side data source
     company: c ? d.includedCompanies.length + d.excludedCompanies.length : 0,
   };
 }

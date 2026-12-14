@@ -8,7 +8,7 @@ import { fixtureJob, flush, h, installBrowserStandIns, page, resetHarness } from
 
 const policy = vi.hoisted(() => ({ ready: true, update: vi.fn(), select: vi.fn(), refresh: vi.fn(async () => true) }));
 vi.mock("@/lib/jobs/useRequiredYearsCapability", () => ({ useRequiredYearsCapability: () => ({
-  ready: null, checking: false, capabilities: { industryFilter: policy.ready }, refresh: policy.refresh,
+  ready: null, checking: false, capabilities: { industryFilter: policy.ready, companyTypeFilter: policy.ready }, refresh: policy.refresh,
 }) }));
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
 vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
@@ -75,14 +75,14 @@ describe("Current filters panel lists saved preferences", () => {
     expect(p.getByText("Remote anywhere")).toBeTruthy();
   });
 
-  it("shows applied industries by name and only removes the clicked saved value", async () => {
+  it("shows applied company types by name and only removes the clicked saved value", async () => {
     vi.stubEnv("NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS", "true");
-    h.prefs = { preferredIndustries: ["HIGH_PRODUCT_YC", "OTHER_STARTUPS"], excludedIndustries: ["MNC_BIGTECH"] };
-    const readScope = vi.fn(() => ({ single: async () => ({ data: { preferred_industries: ["HIGH_PRODUCT_YC", "OTHER_STARTUPS", "FUTURE_TYPE"] }, error: null }) }));
+    h.prefs = { preferredCompanyTypes: ["HIGH_PRODUCT_YC", "OTHER_STARTUPS"], excludedCompanyTypes: ["MNC_BIGTECH"] };
+    const readScope = vi.fn(() => ({ single: async () => ({ data: { preferred_company_types: ["HIGH_PRODUCT_YC", "OTHER_STARTUPS", "FUTURE_TYPE"] }, error: null }) }));
     policy.select.mockReturnValue({ eq: readScope });
     const compare = vi.fn(() => ({ select: () => ({ single: async () => {
-      h.prefs = { ...h.prefs, preferredIndustries: ["OTHER_STARTUPS", "FUTURE_TYPE"] };
-      return { data: { preferred_industries: [...h.prefs.preferredIndustries] }, error: null };
+      h.prefs = { ...h.prefs, preferredCompanyTypes: ["OTHER_STARTUPS", "FUTURE_TYPE"] };
+      return { data: { preferred_company_types: [...h.prefs.preferredCompanyTypes] }, error: null };
     } }) }));
     const writeScope = vi.fn(() => ({ eq: compare }));
     policy.update.mockReturnValue({ eq: writeScope });
@@ -93,15 +93,15 @@ describe("Current filters panel lists saved preferences", () => {
     expect(p.getByText("Startups")).toBeTruthy();
     expect(p.queryByText("HIGH_PRODUCT_YC")).toBeNull();
     expect(policy.update).not.toHaveBeenCalled();
-    fireEvent.click(p.getByRole("button", { name: "Remove Product / YC from saved industries" }));
+    fireEvent.click(p.getByRole("button", { name: "Remove Product / YC from saved company types" }));
     await waitFor(() => expect(p.queryByText("Product / YC")).toBeNull());
     expect(p.getByText("Startups")).toBeTruthy();
     expect(policy.update).toHaveBeenCalledTimes(1);
-    expect(policy.update).toHaveBeenCalledWith({ preferred_industries: ["OTHER_STARTUPS", "FUTURE_TYPE"] });
+    expect(policy.update).toHaveBeenCalledWith({ preferred_company_types: ["OTHER_STARTUPS", "FUTURE_TYPE"] });
     expect(readScope).toHaveBeenCalledWith("user_id", "u1");
     expect(writeScope).toHaveBeenCalledWith("user_id", "u1");
-    expect(compare).toHaveBeenCalledWith("preferred_industries", '{"HIGH_PRODUCT_YC","OTHER_STARTUPS","FUTURE_TYPE"}');
-    expect(h.prefs.excludedIndustries).toEqual(["MNC_BIGTECH"]);
+    expect(compare).toHaveBeenCalledWith("preferred_company_types", '{"HIGH_PRODUCT_YC","OTHER_STARTUPS","FUTURE_TYPE"}');
+    expect(h.prefs.excludedCompanyTypes).toEqual(["MNC_BIGTECH"]);
   });
 
   it("does not claim a saved industry is applied when the server does not support it", async () => {
