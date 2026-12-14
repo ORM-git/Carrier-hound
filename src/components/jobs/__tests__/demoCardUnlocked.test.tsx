@@ -69,7 +69,7 @@ describe("a demo-unlocked card", () => {
     expect(screen.queryByText("Verified Employer")).toBeNull();
     expect(screen.getAllByTestId("company-logo").every((el) => el.getAttribute("data-locked") === "no")).toBe(true);
     expect(screen.getAllByText(/Mumbai/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/₹18L/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/₹18-24L/).length).toBeGreaterThan(0);
     expect(screen.queryByLabelText("Location locked")).toBeNull();
     expect(screen.queryByLabelText("Salary locked")).toBeNull();
   });

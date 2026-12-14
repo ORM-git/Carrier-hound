@@ -12,6 +12,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import type { LiveJob } from "@/lib/jobs/service";
 import JobDetailView from "@/components/jobs/JobDetailView";
 import JobCardContent from "@/components/jobs/JobCardContent";
+import { cityLabel } from "@/lib/jobs/locationParts";
+import { salaryCellLabel } from "@/lib/jobs/salaryCell";
 
 vi.mock("@/components/CookieNotice", () => ({ useCookieNoticeHeight: () => 0 }));
 vi.mock("@/components/CompanyLogo", () => ({ default: () => null }));
@@ -84,6 +86,23 @@ function cardFacts(testId = "mobile-card-facts"): string[] {
   return Array.from(grid.children).map((el) => (el.textContent || "").trim()).filter(Boolean);
 }
 
+/**
+ * Main, 14 Dec: the phone card prints two facts in a compact spelling the detail does not use - the city instead of
+ * the whole postal line (the chip holds 115px at 360 and "Ahmedabad, Gujarat, India" needs 183px), and the compact
+ * salary (src/lib/jobs/salaryCell.ts, because the salary cell holds 70-79px). Every other fact, and every fact on the
+ * laptop grid, must still print exactly what the detail prints. This maps the detail's facts into the phone card's
+ * spelling so the parity rule is still checked fact for fact rather than loosened to "roughly the same".
+ */
+function phoneSpelling(detail: string[], job: LiveJob): string[] {
+  const place = cityLabel(job.location, job.country) || "Unlisted";
+  const salary = salaryCellLabel(job.salary) || "Unlisted";
+  return detail.map((f) => {
+    if (f === (job.location?.trim() || "Unlisted")) return place;
+    if (f === (job.salary?.trim() || "Unlisted")) return salary;
+    return f;
+  });
+}
+
 afterEach(cleanup);
 
 describe("card and detail print the same facts", () => {
@@ -105,14 +124,14 @@ describe("card and detail print the same facts", () => {
     // Owner, 14 Dec: the card's grid is three columns by two rows - location / job type / experience on the first
     // row, work model / level / salary on the second. The set of facts still matches the detail exactly.
     expect(card).toEqual([
-      "Delhi, India",
+      "Delhi",
       "Full-time",
       expect.stringMatching(/^7\+ yrs/),
       "Remote",
       "Director",
       "Unlisted",
     ]);
-    expect([...card].sort()).toEqual([...detail].sort());
+    expect([...card].sort()).toEqual(phoneSpelling(detail, base).sort());
     // The laptop grid prints the same six facts in the same order. Owner, 14 Dec: three columns by two rows -
     // location, job type, experience / work model, level, salary.
     const desktop = cardFacts("card-facts-desktop");
@@ -124,7 +143,9 @@ describe("card and detail print the same facts", () => {
       "Director",
       "Unlisted",
     ]);
-    expect([...desktop].sort()).toEqual([...card].sort());
+    // The laptop grid prints the detail's values verbatim; the phone grid prints the two compact spellings, so it is
+    // compared through phoneSpelling above rather than against the laptop grid.
+    expect([...desktop].sort()).toEqual([...detail].sort());
   });
 
   it("salary unknown: both say Unlisted, neither draws a blank", () => {
@@ -146,7 +167,7 @@ describe("card and detail print the same facts", () => {
 
     expect(detail).toContain("Mid-Senior");
     expect(card).toContain("Mid-Senior");
-    expect([...card].sort()).toEqual([...detail].sort());
+    expect([...card].sort()).toEqual(phoneSpelling(detail, noLevel).sort());
   });
 
   it("a level the title does state reads the same on both", () => {
@@ -158,7 +179,7 @@ describe("card and detail print the same facts", () => {
     const card = cardFacts();
     // A director title reads director on both (owner, 13 Dec: "Account Director" was drawing Mid-Senior).
     expect(detail).toContain("Director");
-    expect([...card].sort()).toEqual([...detail].sort());
+    expect([...card].sort()).toEqual(phoneSpelling(detail, senior).sort());
   });
 
   it("a job that states no years prints 0+ years on both, never a blank cell", () => {
@@ -170,7 +191,7 @@ describe("card and detail print the same facts", () => {
     const card = cardFacts();
     expect(detail).toContain("0+ years");
     expect(card).toContain("0+ years");
-    expect([...card].sort()).toEqual([...detail].sort());
+    expect([...card].sort()).toEqual(phoneSpelling(detail, noYears).sort());
   });
 });
 

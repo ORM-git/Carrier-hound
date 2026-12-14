@@ -61,7 +61,11 @@ describe("a salary floor and the rows it keeps", () => {
     await mount("/jobs?salaryMin=50000");
 
     const card = screen.getAllByTestId("job-card")[0];
-    expect(card.textContent).toContain("₹12L");
+    // The rule this test protects is that a row with a salary never prints "Unlisted", and it still holds. The literal
+    // "₹12L" was yesterday's spelling: the card's salary cell holds about 74px at 360, so it prints the compact form of
+    // the same value ("₹12-18L", src/lib/jobs/salaryCell.ts) and keeps the full string in the cell's title. Asserting
+    // the compact spelling still fails if the salary disappears, which is the defect the test was written for.
+    expect(card.textContent).toContain("₹12-18L");
     expect(card.textContent).not.toContain("Unlisted");
   });
 });

@@ -27,8 +27,11 @@ it('card: only Pro sees the real salary; guest and Free get a blurred placeholde
   expect(screen.queryByText('$100,000 - $200,000 /yr')).toBeNull();
   expect(screen.getAllByLabelText('Salary locked').length).toBeGreaterThan(0);
   cleanup();
-  card(base, true);
-  expect(screen.getAllByText('$100,000 - $200,000 /yr').length).toBeGreaterThan(0);
+  const pro = card(base, true);
+  // Owner, 14 Dec: the card's salary cell holds about 79px of text, so it prints the compact spelling of the
+  // same value (src/lib/jobs/salaryCell.ts). The full string is still on the card, in the cell's title.
+  expect(screen.getAllByText('$100-200k').length).toBeGreaterThan(0);
+  expect(pro.container.querySelector('[title="$100,000 - $200,000 /yr"]')).not.toBeNull();
   expect(screen.queryByLabelText('Salary locked')).toBeNull();
 });
 it('card: Pro with no salary gets the honest Unlisted state; non-Pro still gets the placeholder', () => {

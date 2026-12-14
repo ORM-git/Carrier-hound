@@ -20,11 +20,14 @@ vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.f
 
 import JobsPage from "@/app/jobs/page";
 
-const SALARY = "₹12L - ₹18L";
+// The wire carries "₹12L - ₹18L"; the card prints the compact spelling of the same value in its salary cell
+// (src/lib/jobs/salaryCell.ts: the cell holds about 74px at 360). Matching what the card actually prints keeps the
+// negative cases below meaningful - if the Pro value leaked while the plan was unread, they would find it.
+const SALARY_CELL = "₹12-18L";
 const settle = () => waitFor(() => expect(screen.queryByText("Loading Positions...")).toBeNull(), { timeout: 10000 });
 const lockedSalary = () => screen.queryAllByLabelText("Salary locked").length;
 const lockedLocation = () => screen.queryAllByLabelText("Location locked").length;
-const salaryValues = () => screen.queryAllByText(SALARY).length;
+const salaryValues = () => screen.queryAllByText(SALARY_CELL).length;
 
 beforeEach(() => {
   resetHarness();
