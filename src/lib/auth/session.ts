@@ -348,6 +348,7 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
         Object.assign(prefs, await readAdvancedColumns(supabase, userId));
         Object.assign(prefs, await readIndustryColumns(supabase, userId));
         Object.assign(prefs, await readPreferenceExclusionColumns(supabase, userId));
+        Object.assign(prefs, await readIncludedSkillsColumns(supabase, userId));
         writePrefsCache(prefs, userId);
         return prefs;
       }
