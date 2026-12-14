@@ -225,7 +225,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     className="w-[56px] h-[56px] sm:w-[72px] sm:h-[72px] rounded-lg shrink-0 object-contain p-1 border border-[#E2E8F0] bg-white"
                                   />
 
-                                  <div className="min-w-0 flex-1 space-y-1">
+                                  <div
+                                    data-tour={index === 0 ? "tour-company" : undefined}
+                                    className="min-w-0 flex-1 space-y-1">
                                     {/* Top row: small colored pill tags (posted time & early applicant) left aligned, options menu at right */}
                                     <div className="flex items-center justify-between gap-2 min-h-[22px]">
                                       <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
@@ -291,7 +293,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     shape changed. Reading order: location, work model / job type, level /
                                     experience, salary. A location string that itself lists several places shows the
                                     first and "+N more" (src/lib/jobs/locationParts.ts). */}
-                                <div data-testid="card-facts-desktop" className="grid grid-cols-2 grid-rows-3 gap-x-6 gap-y-2 text-[13px] font-semibold text-[#1E293B]">
+                                <div data-tour={index === 0 ? "tour-card-facts" : undefined} data-testid="card-facts-desktop" className="grid grid-cols-2 grid-rows-3 gap-x-6 gap-y-2 text-[13px] font-semibold text-[#1E293B]">
                                   {/* Row 1, Col 1: Location (blurred placeholder for non-Pro; the real value never enters their DOM) */}
                                   {showLocation && (
                                     <div className="flex items-center gap-1.5 min-w-0 truncate h-5" title={canSeeLocation && location.extra > 0 ? location.all.join(" · ") : undefined}>
@@ -416,7 +418,6 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       />
                                   <button
                                     type="button"
-                                    data-tour={index === 0 ? "tour-save" : undefined}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       handleSaveJob(job);
@@ -439,7 +440,6 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         e.stopPropagation();
                                         handleSelectJob(job);
                                       }}
-                                      data-tour={index === 0 ? "tour-job-apply" : undefined}
                                       className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
                                     >
                                       <span>Apply</span>
@@ -452,7 +452,6 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         e.stopPropagation();
                                         handleLockedAction(e, job.id);
                                       }}
-                                      data-tour={index === 0 ? "tour-job-apply" : undefined}
                                       className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
                                     >
                                       <Lock className="w-3.5 h-3.5" />
@@ -491,6 +490,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 }
                                 return (
                                 <div
+                                  data-tour={index === 0 ? "tour-score" : undefined}
                                   className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#0B1630] via-[#0F2146] to-[#0A1B3D] text-white border border-blue-950/40 p-3 self-stretch my-0.5 mr-0.5 flex flex-col items-center justify-between min-h-[196px] text-center shadow-inner">
                                   <div className="flex flex-col items-center w-full pt-1">
                                     {/* Laptop only (owner, 28 Nov): full circle, track + arc driven by the real score.
