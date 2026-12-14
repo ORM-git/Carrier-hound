@@ -64,9 +64,12 @@ const JOB = {
   companies: { name: "Acme", logo_url: null, category: "MNC_BIGTECH", canonical_domain: "acme.test", domain: "acme.test" },
 };
 
+// Deliberately a row the scorer hard-excludes, so the computed-zero path is exercised by a real zero rather than by
+// an off-role row: the pay ceiling sits under the reader's minimum salary.
 const WISE = { ...JOB, id: WISE_ID, title: "FP&A Analyst (Finance Business Partnering)",
   company: "Wise", company_id: null, category: "finance", location: "Hyderabad, India", skills: [],
-  description: "2-4+ years of relevant Finance Experience.", job_type: "full-time" };
+  description: "2-4+ years of relevant Finance Experience.", job_type: "full-time",
+  salary_max: 500000, salary_min: 400000, currency: "INR", salary_period: "yearly" };
 
 /** Stub PostgREST builder. `failFolded` rejects only the wide preference select, forcing the fallback path. */
 function makeClient(opts: { failFolded?: boolean } = {}) {

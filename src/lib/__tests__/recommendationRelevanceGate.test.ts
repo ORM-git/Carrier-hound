@@ -73,10 +73,14 @@ const PROFILES: Record<string, { answers: OnboardingAnswers; onRole: RegExp }> =
 };
 
 describe("relevance gate", () => {
-  it("the audit case: Commercial Counsel scores 0 for a backend developer, however well location/seniority match", () => {
+  it("the audit case: Commercial Counsel stays off-role for a backend developer, and scores in the 30s-40s", () => {
+    // The gate no longer zeroes the row: relevance decides whether the feed admits it (see the ranked-feed cases
+    // below), and the score describes how well it fits. Off-role with location, level and job type matching lands in
+    // the 40s at most, and never at 0, because a computed 0 is indistinguishable from "not scored".
     const res = scoreJobRecommendation(remoteJob("c", "Commercial Counsel", "engineering"), PROFILES.backend.answers);
-    expect(res.score).toBe(0);
-    expect(res.reasons.join(" ")).toMatch(/Not relevant/);
+    expect(res.score).toBeGreaterThanOrEqual(30);
+    expect(res.score).toBeLessThan(50);
+    expect(res.reasons.join(" ")).toMatch(/No overlap with your target role/);
   });
 
   for (const [name, { answers, onRole }] of Object.entries(PROFILES)) {
@@ -237,7 +241,7 @@ describe("one scoring path across surfaces", () => {
     };
     const answers = answersFromCandidate(candidate, null);
     expect(answers.roles).toEqual(["Backend Engineer"]);
-    expect(scoreJobRecommendation(remoteJob("c", "Commercial Counsel", "engineering"), answers).score).toBe(0);
+    expect(scoreJobRecommendation(remoteJob("c", "Commercial Counsel", "engineering"), answers).score).toBeGreaterThanOrEqual(30);
     expect(scoreJobRecommendation(remoteJob("b", "Senior Backend Engineer", "engineering"), answers).score).toBeGreaterThan(0);
     // Saved target roles win over the resume title
     expect(answersFromCandidate(candidate, { roles: ["Data Engineer"] }).roles).toEqual(["Data Engineer"]);

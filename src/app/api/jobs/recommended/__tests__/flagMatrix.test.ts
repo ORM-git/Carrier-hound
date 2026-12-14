@@ -3,6 +3,9 @@
 // set/unset = 8 states. #1001 has no flag (pure validator, not on this path) and is checked as a constant.
 // The all-OFF baseline artifact (fixtures/flag-matrix-all-off.golden.json) was captured from pre-wiring main with
 // GOLDEN_WRITE=<path> -t "baseline". Mocked Supabase + in-memory Redis only; no network, flag change or real DB.
+// Re-baselined once, for the role-dominant score formula (MATCH_SCORE_VERSION 4): 22 of the 29 job scores in it moved,
+// e.g. u1/all 81.46 -> 78, 78.1 -> 72, 66.79 -> 51. The flags are unchanged; the scorer they sit in front of changed,
+// which is what this file has to pin from now on.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -126,7 +129,8 @@ beforeAll(async () => {
 afterAll(() => { vi.useRealTimers(); for (const k of ENV) delete process.env[k]; });
 
 const golden = () => readFileSync(join(__dirname, "fixtures", "flag-matrix-all-off.golden.json"), "utf8");
-// The goldens were generated on main, before the paging contract (QA live, 11 Dec): every path now carries
+// The goldens were generated on main (and re-baselined for the score formula, see the header), before the paging
+// contract (QA live, 11 Dec): every path now carries
 // hasNextPage as a boolean, and nextCursor where the cursor paths have one. They are stripped from both sides so the
 // comparison still pins main's body, and the contract itself is asserted separately below rather than re-baselined
 // into the golden.
