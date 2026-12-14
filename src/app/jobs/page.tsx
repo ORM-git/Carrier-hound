@@ -704,6 +704,12 @@ function JobsPageInner() {
     // A stale remote=true next to Remote + Hybrid/Onsite (written by the old handlers) is not a Remote-only link.
     if (qRemote && (!qWorkModel || isRemoteOnlyWorkModel(qWorkModel))) setRemoteOnly(true);
     if (qLocation) setSelectedLocation(qLocation);
+    // The globe's city link (?city=..., written by /radar) is an explicit act, not a saved default: the reader
+    // picked that city on the map. A saved Country=IN narrowing it is a contradiction - San Francisco plus IN
+    // matches nothing, so the drawer's "Explore all 32,409 jobs" landed on an empty feed. The saved row itself is
+    // not changed and every other route still applies it; this navigation stops applying it, exactly as if the
+    // reader had removed the chip. "all" is the value the bar and the route already read as "no constraint".
+    if (params.get("city")) setDismissedSaved((prev) => (prev.includes("countryCode") ? prev : [...prev, "countryCode"]));
     if (qLevel) setSelectedLevel(qLevel);
     if (qType) setSelectedJobType(qType);
     if (qDate) setSelectedDatePosted(qDate);

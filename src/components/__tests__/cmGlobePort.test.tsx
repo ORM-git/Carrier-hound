@@ -377,6 +377,38 @@ describe("the ported globe builds and draws real cities", () => {
     expect(cta?.textContent).toContain("Explore all");
   }, 30000);
 
+  it("with no city open the footer CTA opens the feed, not the marketing homepage in a new tab", async () => {
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { container } = render(<CmGlobe />);
+    await waitFor(() => expect(container.querySelectorAll(".pin").length).toBe(CITIES.length), { timeout: 4000 });
+    const cta = container.querySelector("#shCta") as HTMLAnchorElement | null;
+    // It shipped as href="https://careermonke.com" target="_blank" from the prototype: the globe's own way
+    // into the feed sent a reader who had not picked a city to the marketing homepage in a new tab.
+    expect(cta?.getAttribute("href")).toBe("/jobs");
+    expect(cta?.getAttribute("target")).toBeNull();
+  }, 30000);
+
+  it("a pin clicked while the atlas is still painting opens the drawer and throws nothing", async () => {
+    // The window this covers: the renderer exists, the scene is mid-build (the atlas bake is awaited in slices),
+    // and a reader clicks a pin. select() used to copy an undefined city vector into the selection ring here and
+    // throw out of the listener - invisible to the test body, which is why the run exited non-zero with every
+    // test green. Errors thrown inside a listener reach the window, so they are collected and asserted here.
+    const errors: unknown[] = [];
+    const onErr = (e: any) => errors.push(e?.error ?? e?.message ?? e);
+    window.addEventListener("error", onErr);
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { container } = render(<CmGlobe />);
+    await waitFor(() => expect(h.renderers.length).toBeGreaterThan(0), { timeout: 4000 });
+    const pin = container.querySelectorAll<HTMLButtonElement>(".pin")[0];
+    pin.click();
+    await waitFor(() => expect(container.querySelector("#sheet")?.getAttribute("aria-hidden")).toBe("false"), { timeout: 4000 });
+    expect(container.querySelector("#shCity")?.textContent).toContain("San Francisco");
+    expect(pin.classList.contains("on")).toBe(true);
+    await new Promise((r) => setTimeout(r, 120));
+    window.removeEventListener("error", onErr);
+    expect(errors).toEqual([]);
+  }, 30000);
+
   it("draws every city the board returns, not only the design's original list", async () => {
     const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
     const { container } = render(<CmGlobe />);
@@ -498,11 +530,18 @@ describe("the ported globe builds and draws real cities", () => {
     // The filter path runs: the chip stays pressed and the rank list is rebuilt for every city.
     expect(chip!.getAttribute("aria-pressed")).toBe("true");
     await waitFor(() => expect(container.querySelectorAll("#rank li").length).toBe(CITIES.length), { timeout: 4000 });
+    // The teardown this test is about is the scene's, so the scene has to exist: the chip answers before the
+    // globe is built now (that is the point of binding first), and unmounting earlier would test nothing.
+    await waitFor(() => expect(h.renders).toBeGreaterThan(0), { timeout: 4000 });
 
     const owed = globeListeners();
     unmount();
+    // React 18 keeps one delegated listener on document (selection tracking) for the root it renders into, and
+    // it outlives the root. It is the renderer's, not the globe's, so it is not what this test is about; every
+    // listener the globe binds is still required to be gone.
+    const isReactDelegated = (a: { target: any; type: string }) => a.target === document && a.type === "selectionchange";
     const left = owed.filter(
-      (a) => !h.removed.some((r) => r.target === a.target && r.type === a.type && r.fn === a.fn)
+      (a) => !isReactDelegated(a) && !h.removed.some((r) => r.target === a.target && r.type === a.type && r.fn === a.fn)
     );
     expect(left.map((l) => `${l.type}:${(l.target as any)?.id || (l.target as any)?.className || "?"}`)).toEqual([]);
     expect(h.disposed).toBeGreaterThan(0);
