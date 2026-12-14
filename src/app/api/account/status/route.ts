@@ -97,8 +97,24 @@ export async function GET(req: Request) {
   // 2. Evaluate onboarding completion
   const completed = await checkAccountOnboardingCompleted(supabaseAdmin, userId);
 
+  // WHEN it completed, so the post-onboarding demo can be limited to readers who finish onboarding after it shipped
+  // (owner, 15 Dec). Null when the row or the column is missing: the demo then does not run, which is the safe side.
+  let onboardingCompletedAt: string | null = null;
+  try {
+    const { data: profile } = await supabaseAdmin
+      .from("profiles")
+      .select("onboarding_completed_at")
+      .eq("user_id", userId)
+      .maybeSingle();
+    const at = profile?.onboarding_completed_at;
+    if (typeof at === "string" && Number.isFinite(Date.parse(at))) onboardingCompletedAt = at;
+  } catch (err: any) {
+    log.warn("onboarding_completed_at read failed; the post-onboarding demo will not run", { error: err?.message });
+  }
+
   return jsonResponse({
     onboardingCompleted: completed,
+    onboardingCompletedAt,
     deletionPending: false,
     accountState: "active",
   });
