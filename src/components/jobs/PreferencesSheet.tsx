@@ -692,7 +692,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
         {titlelessRows.length > 0 && (
           <div role="group" aria-label="Categories" className="mb-2 rounded-2xl bg-white px-4 pb-1 pt-2.5" data-testid="titleless-categories">
             <p className="text-[14px] font-semibold text-[#0B1437]">Categories</p>
-            <p className="pb-1 text-[12px] text-[#8A94AE]">These have no job titles to pick from, so they are listed as categories.</p>
+            <p className="pb-1 text-[12px] text-[#8A94AE]">Pick a category to see every job in it, without choosing a role.</p>
             {titlelessRows.map((id) => {
               const checked = draft.directCategories.includes(id);
               return (
