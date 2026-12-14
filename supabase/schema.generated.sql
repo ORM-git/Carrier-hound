@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
--- Freshness Header: Generated on 2026-12-13
--- Migrations Count: 123
+-- Freshness Header: Generated on 2026-12-14
+-- Migrations Count: 126
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -16214,4 +16214,398 @@ grant all on public.category_rewrite_runs to service_role;
 --   -- undo:      drop table if exists public.category_rewrite_runs;
 -- Nothing else references the table: no foreign keys point at it, no function reads it, and the backfill treats a
 -- missing table as "not recorded" and carries on.
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261214a_company_stage.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261214a_company_stage
+-- Company stage: Early / Growth / Late / Public, derived only from evidence we
+-- actually hold. NOT applied by deploy - the owner runs it.
+--
+-- WHY THIS SHAPE
+-- There is no funding data and no headcount column in this database: companies
+-- has no size field, and company_profile_facts holds 0 rows today. So nothing is
+-- invented. A company gets a stage only when one of two evidence sources says so,
+-- and the row records which one:
+--   employee_count_range  a company_profile_facts fact (official site / report),
+--                         banded by the upper bound of the stated headcount.
+--   posting_funding_mention  the company's own active postings name a funding
+--                         stage ("we raised a Series B", "publicly traded on the
+--                         NASDAQ"). The strongest single mention wins; the count
+--                         of postings that mention it is kept as evidence.
+-- Every other company stays NULL = unknown. Nothing defaults to a stage.
+--
+-- MEASURED BEFORE WRITING THIS (14 Dec 2026, production):
+--   companies 31,262; company_profile_facts 0 rows; 0 of 1,000 sampled active
+--   postings mentioned a funding round, IPO or listing. Expect near-zero coverage
+--   on the day it runs; the point is that the column, the derivation and the
+--   audit trail exist, and coverage becomes real the day size data lands.
+--
+-- RUN ORDER: 1) PRE-CHECK  2) this file  3) POST-CHECK  4) coverage query
+-- ============================================================================
+
+-- PRE-CHECK (expect 0 rows, 0 columns):
+--   SELECT column_name FROM information_schema.columns
+--    WHERE table_schema='public' AND table_name='companies'
+--      AND column_name IN ('stage','stage_source','stage_derived_at');
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
+ALTER TABLE public.companies
+  ADD COLUMN IF NOT EXISTS stage text,
+  ADD COLUMN IF NOT EXISTS stage_source text,
+  ADD COLUMN IF NOT EXISTS stage_derived_at timestamptz;
+
+DO $$ BEGIN
+  ALTER TABLE public.companies ADD CONSTRAINT companies_stage_check
+    CHECK (stage IS NULL OR stage IN ('early','growth','late','public'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  ALTER TABLE public.companies ADD CONSTRAINT companies_stage_source_check
+    CHECK (stage_source IS NULL OR stage_source IN ('employee_count_range','posting_funding_mention'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- A stage is only meaningful with its source, and vice versa.
+DO $$ BEGIN
+  ALTER TABLE public.companies ADD CONSTRAINT companies_stage_source_paired
+    CHECK ((stage IS NULL) = (stage_source IS NULL));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+CREATE INDEX IF NOT EXISTS companies_stage_idx ON public.companies (stage) WHERE stage IS NOT NULL;
+
+-- ----------------------------------------------------------------------------
+-- 1. Headcount band, from a fresh employee_count_range fact.
+--    Bands follow the stated upper bound: <=50 early, <=500 growth, >500 late.
+--    A band with no readable number is left alone rather than guessed.
+-- ----------------------------------------------------------------------------
+WITH band AS (
+  SELECT f.company_id,
+         (SELECT max(NULLIF(replace(x, ',', ''), '')::int)
+            FROM unnest(string_to_array(regexp_replace(f.fact_value, '[^0-9]+', ' ', 'g'), ' ')) AS x
+           WHERE NULLIF(replace(x, ',', ''), '') ~ '^[0-9]{1,7}$') AS upper_bound
+    FROM public.company_profile_facts f
+   WHERE f.fact_key = 'employee_count_range'
+     AND f.fact_status = 'fresh'
+)
+UPDATE public.companies c
+   SET stage = CASE WHEN b.upper_bound <= 50 THEN 'early'
+                    WHEN b.upper_bound <= 500 THEN 'growth'
+                    ELSE 'late' END,
+       stage_source = 'employee_count_range',
+       stage_derived_at = now()
+  FROM band b
+ WHERE c.id = b.company_id
+   AND b.upper_bound IS NOT NULL;
+
+-- ----------------------------------------------------------------------------
+-- 2. Funding wording in the company's own postings.
+--    Only the company's own board rows count (source_type is not an aggregator),
+--    and only an explicit mention of a round or a listing counts. The most
+--    advanced mention decides the stage; ties keep the strongest evidence.
+--    Cheap prefilter first (ILIKE) so the regex runs on a small set.
+-- ----------------------------------------------------------------------------
+WITH posting AS (
+  SELECT j.company_id,
+         coalesce(NULLIF(j.description, ''), jd.description_text) AS body
+    FROM public.jobs j
+    LEFT JOIN public.job_descriptions jd ON jd.job_id = j.id
+   WHERE j.is_active = true
+     AND j.status = 'active'
+     AND j.company_id IS NOT NULL
+     AND (j.source_type IS NULL OR j.source_type <> 'aggregator')
+     AND coalesce(NULLIF(j.description, ''), jd.description_text) ILIKE ANY (ARRAY[
+           '%series a%','%series b%','%series c%','%series d%','%series e%','%series f%',
+           '%seed round%','%seed-stage%','%seed stage%','%pre-seed%','%pre ipo%','%pre-ipo%',
+           '%publicly traded%','%nasdaq%','%nyse%','%listed on%','%ipo%'])
+),
+scored AS (
+  SELECT company_id,
+         CASE
+           WHEN body ~* '\m(publicly traded|nasdaq|nyse|listed on the (nasdaq|nyse|lse)|stock exchange)\M' THEN 'public'
+           WHEN body ~* '\m(series [c-f]|pre-?ipo|ipo)\M' THEN 'late'
+           WHEN body ~* '\mseries b\M' THEN 'growth'
+           WHEN body ~* '\m(series a|seed round|seed-stage|seed stage|pre-seed|seed funded)\M' THEN 'early'
+           ELSE NULL
+         END AS stage
+    FROM posting
+),
+ranked AS (
+  SELECT company_id,
+         stage,
+         count(*) AS mentions,
+         row_number() OVER (
+           PARTITION BY company_id
+           ORDER BY CASE stage WHEN 'public' THEN 4 WHEN 'late' THEN 3 WHEN 'growth' THEN 2 WHEN 'early' THEN 1 ELSE 0 END DESC,
+                    count(*) DESC
+         ) AS rn
+    FROM scored
+   WHERE stage IS NOT NULL
+   GROUP BY company_id, stage
+)
+UPDATE public.companies c
+   SET stage = r.stage,
+       stage_source = 'posting_funding_mention',
+       stage_derived_at = now()
+  FROM ranked r
+ WHERE c.id = r.company_id
+   AND r.rn = 1
+   AND c.stage IS NULL;   -- never overwrite the official-site band with posting wording
+
+COMMIT;
+
+-- POST-CHECK (expect 3 columns, 0 rows):
+--   SELECT column_name FROM information_schema.columns
+--    WHERE table_schema='public' AND table_name='companies'
+--      AND column_name IN ('stage','stage_source','stage_derived_at');
+--   SELECT count(*) FROM public.companies WHERE (stage IS NULL) <> (stage_source IS NULL);
+--
+-- COVERAGE (this is the number the filter waits for; run it and keep it):
+--   SELECT coalesce(stage,'unknown') AS stage, coalesce(stage_source,'none') AS source, count(*)
+--     FROM public.companies GROUP BY 1,2 ORDER BY 3 DESC;
+--   SELECT count(*) FILTER (WHERE stage IS NOT NULL)::numeric / count(*)::numeric AS known_share
+--     FROM public.companies;
+--   -- and the share of ACTIVE JOBS whose company has a known stage, which is what a reader would feel:
+--   SELECT count(*) FILTER (WHERE c.stage IS NOT NULL)::numeric / count(*)::numeric
+--     FROM public.jobs j LEFT JOIN public.companies c ON c.id = j.company_id
+--    WHERE j.is_active = true;
+--
+-- RE-DERIVE (idempotent: clears what this migration wrote, then re-runs the two steps above):
+--   UPDATE public.companies SET stage = NULL, stage_source = NULL, stage_derived_at = NULL
+--    WHERE stage_source IN ('employee_count_range','posting_funding_mention');
+--
+-- ROLLBACK (safe while nothing reads the columns):
+--   ALTER TABLE public.companies
+--     DROP CONSTRAINT IF EXISTS companies_stage_check,
+--     DROP CONSTRAINT IF EXISTS companies_stage_source_check,
+--     DROP CONSTRAINT IF EXISTS companies_stage_source_paired;
+--   DROP INDEX IF EXISTS public.companies_stage_idx;
+--   ALTER TABLE public.companies
+--     DROP COLUMN IF EXISTS stage, DROP COLUMN IF EXISTS stage_source, DROP COLUMN IF EXISTS stage_derived_at;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261214b_company_staffing_agency.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261214b_company_staffing_agency
+-- Exclude staffing agencies, as a flag on the company instead of a list rebuilt
+-- inside every request. NOT applied by deploy - the owner runs it.
+--
+-- WHY
+-- Today the exclusion is a hardcoded list of 19 agency names matched against
+-- jobs.company on every request (src/lib/jobs/preferenceExclusions.ts). That
+-- misses agencies whose trading name differs from the parent, misses agency
+-- domains entirely, and cannot be audited or counted: nothing can answer "how
+-- many companies does this hide". A boolean on companies can.
+--
+-- DERIVATION (three sources, strongest recorded; nothing inferred from industry
+-- or headcount, and a consultancy is NOT an agency unless one of these says so):
+--   name_list        the company name contains a known agency name on word
+--                    boundaries, or the name itself says staffing/recruitment.
+--   domain_list      canonical_domain is a known agency domain.
+--   posting_wording  the company's own postings say it is a staffing or
+--                    recruitment agency ("we are a staffing agency").
+-- Anything else stays false = not an agency = visible.
+--
+-- RUN ORDER: 1) PRE-CHECK 2) this file 3) POST-CHECK 4) the count query
+-- ============================================================================
+
+-- PRE-CHECK (expect 0 rows):
+--   SELECT column_name FROM information_schema.columns
+--    WHERE table_schema='public' AND table_name='companies'
+--      AND column_name IN ('is_staffing_agency','staffing_agency_source','staffing_agency_derived_at');
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
+ALTER TABLE public.companies
+  ADD COLUMN IF NOT EXISTS is_staffing_agency boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS staffing_agency_source text,
+  ADD COLUMN IF NOT EXISTS staffing_agency_derived_at timestamptz;
+
+DO $$ BEGIN
+  ALTER TABLE public.companies ADD CONSTRAINT companies_staffing_agency_source_check
+    CHECK (staffing_agency_source IS NULL OR staffing_agency_source IN ('name_list','domain_list','posting_wording'));
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- Flagged companies are the small set; the index makes "hide the flagged ones" cheap.
+CREATE INDEX IF NOT EXISTS companies_staffing_agency_idx ON public.companies (is_staffing_agency) WHERE is_staffing_agency;
+
+-- 1. Name: a known agency name on word boundaries, or the name saying staffing/recruitment itself.
+UPDATE public.companies c
+   SET is_staffing_agency = true,
+       staffing_agency_source = 'name_list',
+       staffing_agency_derived_at = now()
+ WHERE c.is_staffing_agency = false
+   AND (
+     c.name ~* '\y(robert half|randstad|adecco|manpower|kelly services|hays|michael page|page personnel|kforce|teksystems|insight global|aerotek|apex systems|cybercoders|allegis|robert walters|huxley|computer futures|experis|akkodis|modis|collabera|lancesoft|spectraforce|artech|judge group|gi group|teamlease|team lease|quess|abc consultants|pride technologies|eclerx)\y'
+     OR c.name ~* '\y(staffing|recruitment|recruiting|recruiters|talent solutions|manpower services|hr solutions)\y'
+   );
+
+-- 2. Domain: the agency's own site.
+UPDATE public.companies c
+   SET is_staffing_agency = true,
+       staffing_agency_source = coalesce(c.staffing_agency_source, 'domain_list'),
+       staffing_agency_derived_at = now()
+ WHERE c.is_staffing_agency = false
+   AND lower(regexp_replace(coalesce(c.canonical_domain, c.domain, ''), '^www\.', '')) = ANY (ARRAY[
+     'roberthalf.com','randstad.com','randstadusa.com','adeccogroup.com','adecco.com','manpowergroup.com','manpower.com',
+     'kellyservices.com','hays.com','michaelpage.com','kforce.com','teksystems.com','insightglobal.com','aerotek.com',
+     'apexsystems.com','cybercoders.com','allegisgroup.com','robertwalters.com','huxley.com','computerfutures.com',
+     'experis.com','akkodis.com','modis.com','collabera.com','lancesoft.com','spectraforce.com','artechinfo.com',
+     'judge.com','gi-group.com','teamlease.com','quesscorp.com','abcconsultants.com','pridetechgroup.com'
+   ]);
+
+-- 3. Posting wording: the company says it is an agency in its own posting.
+--    Only explicit self-description counts; "our client" alone is a consultancy
+--    pattern as often as an agency one, so it is not used.
+UPDATE public.companies c
+   SET is_staffing_agency = true,
+       staffing_agency_source = coalesce(c.staffing_agency_source, 'posting_wording'),
+       staffing_agency_derived_at = now()
+ WHERE c.is_staffing_agency = false
+   AND EXISTS (
+     SELECT 1 FROM public.jobs j
+      WHERE j.company_id = c.id
+        AND j.is_active = true
+        AND coalesce(NULLIF(j.description, ''), '') ~* '\y(we are a staffing agency|we are a recruitment agency|we are a recruiting agency|staffing agency|recruitment agency|recruiting agency|staffing firm|recruitment firm)\y'
+   );
+
+COMMIT;
+
+-- POST-CHECK (expect 3 columns, 0 rows):
+--   SELECT column_name FROM information_schema.columns
+--    WHERE table_schema='public' AND table_name='companies'
+--      AND column_name IN ('is_staffing_agency','staffing_agency_source','staffing_agency_derived_at');
+--   SELECT count(*) FROM public.companies WHERE is_staffing_agency AND staffing_agency_source IS NULL;
+--
+-- HOW MANY IT FLAGS (this is the number to report; also the share of active jobs it hides):
+--   SELECT coalesce(staffing_agency_source,'none') AS source, count(*) FROM public.companies GROUP BY 1 ORDER BY 2 DESC;
+--   SELECT count(*) FILTER (WHERE c.is_staffing_agency)::numeric / count(*)::numeric AS share_of_active_jobs
+--     FROM public.jobs j LEFT JOIN public.companies c ON c.id = j.company_id WHERE j.is_active = true;
+--   SELECT name, staffing_agency_source FROM public.companies WHERE is_staffing_agency ORDER BY name LIMIT 50;
+--
+-- RE-DERIVE (idempotent):
+--   UPDATE public.companies SET is_staffing_agency = false, staffing_agency_source = NULL, staffing_agency_derived_at = NULL
+--    WHERE staffing_agency_source IS NOT NULL;
+--   then re-run steps 1-3 above.
+--
+-- ROLLBACK (while CM_COMPANY_FILTERS_RPC is off):
+--   DROP FUNCTION IF EXISTS public.jobs_matching_company_filters(text[], text[], text[], text[], boolean);
+--   ALTER TABLE public.companies DROP CONSTRAINT IF EXISTS companies_staffing_agency_source_check;
+--   DROP INDEX IF EXISTS public.companies_staffing_agency_idx;
+--   ALTER TABLE public.companies
+--     DROP COLUMN IF EXISTS is_staffing_agency,
+--     DROP COLUMN IF EXISTS staffing_agency_source,
+--     DROP COLUMN IF EXISTS staffing_agency_derived_at;
+
+-- ============================================================================
+-- The filter side: the industry RPC (both axes, as 20261214a_company_industry.sql
+-- declares it), plus the agency flag, in one relation. Two relation-returning RPCs
+-- cannot be combined in one PostgREST request, so the agency exclusion joins that
+-- function instead of becoming a third.
+-- Unknown is kept: a job with no company row is never hidden by either.
+-- ============================================================================
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+
+-- The industry RPC's body, plus the agency flag. Its two axes are kept exactly as 20261214a_company_industry.sql
+-- declares them (industry over companies.industry, company type over companies.category), so this function is a
+-- drop-in replacement for it and the route can switch with one flag.
+DROP FUNCTION IF EXISTS public.jobs_matching_company_filters(text[], text[], text[], text[], boolean);
+
+CREATE OR REPLACE FUNCTION public.jobs_matching_company_filters(
+  p_include_industries text[],
+  p_exclude_industries text[],
+  p_type_include text[],
+  p_type_exclude text[],
+  p_exclude_staffing boolean
+)
+RETURNS SETOF public.jobs
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = ''
+AS $$
+DECLARE
+  valid_industries text[] := ARRAY[
+    'cybersecurity','ai-ml','pharma-biotech','healthcare','banking-fintech','semiconductors','telecom',
+    'chemical-materials','automotive-ev','energy-utilities','logistics','manufacturing','retail-ecommerce',
+    'food-agri','travel-hospitality','real-estate-construction','media-entertainment','education-edtech',
+    'hr-recruiting','legal-professional','government-nonprofit','it-services','software-saas'
+  ];
+  valid_types text[] := ARRAY['MNC_BIGTECH','HIGH_PRODUCT_YC','OTHER_STARTUPS','INDIAN_IT_AND_OTHER'];
+BEGIN
+  IF (p_include_industries IS NOT NULL AND NOT (p_include_industries <@ valid_industries))
+     OR (p_exclude_industries IS NOT NULL AND NOT (p_exclude_industries <@ valid_industries)) THEN
+    RAISE EXCEPTION 'invalid industry list' USING ERRCODE = '22023';
+  END IF;
+  IF (p_type_include IS NOT NULL AND NOT (p_type_include <@ valid_types))
+     OR (p_type_exclude IS NOT NULL AND NOT (p_type_exclude <@ valid_types)) THEN
+    RAISE EXCEPTION 'invalid company type list' USING ERRCODE = '22023';
+  END IF;
+
+  -- Include axes: only jobs whose company carries a real value in the list.
+  -- Exclude axes and the agency flag: a company with no value, or no company at all, is KEPT
+  -- (unknown is not a match, and an exclusion must never hide a row we cannot judge).
+  RETURN QUERY
+    SELECT j.*
+    FROM public.jobs j
+    LEFT JOIN public.companies c ON c.id = j.company_id
+    WHERE j.status = 'active'
+      AND j.is_active = true
+      AND (j.source_type IS NULL OR j.source_type <> 'jobspy')
+      AND (coalesce(cardinality(p_include_industries), 0) = 0 OR c.industry = ANY (p_include_industries))
+      AND (coalesce(cardinality(p_exclude_industries), 0) = 0 OR c.industry IS NULL OR NOT (c.industry = ANY (p_exclude_industries)))
+      AND (coalesce(cardinality(p_type_include), 0) = 0 OR c.category = ANY (p_type_include))
+      AND (coalesce(cardinality(p_type_exclude), 0) = 0 OR c.category IS NULL OR NOT (c.category = ANY (p_type_exclude)))
+      AND (coalesce(p_exclude_staffing, false) = false OR c.id IS NULL OR c.is_staffing_agency = false);
+END $$;
+REVOKE ALL ON FUNCTION public.jobs_matching_company_filters(text[], text[], text[], text[], boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.jobs_matching_company_filters(text[], text[], text[], text[], boolean) TO service_role;
+COMMIT;
+
+-- POST-CHECK:
+--   SELECT count(*) FROM public.jobs_matching_company_filters(ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], false);   -- = active job count
+--   SELECT count(*) FROM public.jobs_matching_company_filters(ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], ARRAY[]::text[], true);    -- <= the line above
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261214c_user_preferences_included_skills.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261214c_user_preferences_included_skills
+-- Include skills: the mirror of the existing excluded_skills column.
+-- NOT applied by deploy - the owner runs it.
+--
+-- A job is kept when it lists at least one included skill. A job that lists no
+-- skills cannot match an include, so it is left out - the control says so.
+-- The filter itself is applied in memory by /api/jobs/search and
+-- /api/jobs/recommended from jobs.skills (the same list Exclude already reads),
+-- gated by CM_INCLUDED_SKILLS=1. This migration only stores the reader's list.
+--
+-- RUN ORDER: 1) PRE-CHECK  2) this file  3) POST-CHECK
+-- ============================================================================
+
+-- PRE-CHECK (expect 0):
+--   SELECT count(*) FROM information_schema.columns
+--    WHERE table_schema='public' AND table_name='user_preferences' AND column_name='included_skills';
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+ALTER TABLE public.user_preferences ADD COLUMN IF NOT EXISTS included_skills text[];
+COMMIT;
+
+-- POST-CHECK (expect 1 column, 0 rows):
+--   SELECT column_name FROM information_schema.columns
+--    WHERE table_schema='public' AND table_name='user_preferences' AND column_name='included_skills';
+--   SELECT count(*) FROM public.user_preferences WHERE included_skills IS NOT NULL AND cardinality(included_skills) > 50;
+--
+-- COVERAGE OF THE FILTER ITSELF (what an include can match today, measured 14 Dec 2026):
+--   SELECT count(*) FILTER (WHERE skills IS NOT NULL AND cardinality(skills) > 0)::numeric / count(*)::numeric AS jobs_with_skills
+--     FROM public.jobs WHERE is_active = true;   -- measured 33.6% on a 3,000-job sample
+--
+-- ROLLBACK:
+--   ALTER TABLE public.user_preferences DROP COLUMN IF EXISTS included_skills;
 
