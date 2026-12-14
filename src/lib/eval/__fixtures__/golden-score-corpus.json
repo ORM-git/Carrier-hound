@@ -211,6 +211,21 @@
       "description": "",
       "skills": [],
       "salary_text": null
+    },
+    {
+      "id": "g13",
+      "title": "Frontend Engineer",
+      "company": "Fixture Co",
+      "category": "engineering",
+      "location": "Remote",
+      "remote": true,
+      "skills": [
+        "React",
+        "TypeScript",
+        "GraphQL"
+      ],
+      "description": "React, TypeScript and GraphQL. 3+ years of experience required.",
+      "posted_at": "2026-12-12T00:00:00Z"
     }
   ],
   "profiles": [
@@ -756,6 +771,38 @@
       "score": 0,
       "label": "low",
       "fitScore": 5,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g13",
+      "profile": "fe-senior-remote",
+      "score": 99,
+      "label": "high",
+      "fitScore": 100,
+      "fitLabel": "high"
+    },
+    {
+      "job": "g13",
+      "profile": "data-mid-berlin",
+      "score": 37.125,
+      "label": "moderate",
+      "fitScore": 25,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g13",
+      "profile": "entry-any",
+      "score": 31.984615384615385,
+      "label": "low",
+      "fitScore": 36,
+      "fitLabel": "moderate"
+    },
+    {
+      "job": "g13",
+      "profile": "empty-profile",
+      "score": 0,
+      "label": "low",
+      "fitScore": 18,
       "fitLabel": "low"
     }
   ]
