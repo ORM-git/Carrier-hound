@@ -814,6 +814,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           page: String(page),
           pageSize: String(pageSize),
         });
+        // The feed's continuation cursor. The page hands back the server's nextCursor and passes it in as `cursor`;
+        // without this line the recommended branch dropped it on the floor and paged by number into a list the server
+        // rebuilds per request. Measured live on 5a19dcf5: nine feed requests from the browser, not one with a cursor,
+        // and the list stalled at 131 cards while the server was returning a working cursor on every page.
+        if (cursor) recParams.set("cursor", cursor);
         if (preferences?.roles?.length) recParams.set("roles", preferences.roles.join(","));
         if (preferences?.experienceLevel) recParams.set("experienceLevel", preferences.experienceLevel);
         // A saved Work model the reader removed arrives as workModel="all". It is not a hard filter, so there is
