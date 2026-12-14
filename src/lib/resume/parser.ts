@@ -764,7 +764,11 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
           nextLine && !split.institution && !headingSection(nextLine) && !nextLine.match(/^(experience|skills|projects)/i) && nextLine.length < 80 && INSTITUTION_RE.test(nextLine)
         );
         const year = split.year;
-        const institution = split.institution || (isNextLineInstitution ? nextLine.trim() : (inEducationSection ? "University / College" : ""));
+        // Owner, 15 Dec: this wrote the literal "University / College" into the institution field when a degree line
+        // named no institution, so the review screen showed a placeholder as if it were data - the same shape as an
+        // invented phone number, and it would follow the reader into applications. An unknown institution is now empty
+        // and flagged for review (needsReview already covers it), which is what the reader can act on.
+        const institution = split.institution || (isNextLineInstitution ? nextLine.trim() : "");
 
         const eduItem: EducationItem = {
           id: `edu-${education.length + 1}`,

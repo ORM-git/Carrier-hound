@@ -46,6 +46,16 @@ Engineer - Acme (2018 - 2021)
     expect(noPhone.phone).toBe("");
   });
 
+  it("never writes a placeholder into a field: an unknown institution stays empty and flagged", () => {
+    // Live on 15 Dec the review screen showed "University / College" in the institution field for a document whose
+    // education line named a degree but no college. That string was written by the parser as data.
+    const p = profileOf(RESUME);
+    const edu = (p.education || [])[0] || {};
+    expect(String(edu.institution || "")).not.toBe("University / College");
+    expect(edu.institution || "").toBe("");
+    expect(edu.needsReview).toBe(true);
+  });
+
   it("never puts a section heading in the headline", () => {
     const p = profileOf(RESUME);
     expect(p.headline.toLowerCase()).not.toBe("summary");
