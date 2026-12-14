@@ -334,10 +334,24 @@ describe("Step 2 Skip Both and Finish", () => {
     fireEvent.click(skipRes);
     expect(screen.getAllByText("Skipped")).toHaveLength(2);
 
-    // Finish button
+    // Finish button: skipping both now asks first (owner, 14 Dec: "Skip resume and LinkedIn upload = trigger
+    // popup 'Are you sure? ...'").
     const finishBtn = screen.getByTestId("btn-onboarding-finish");
     expect(finishBtn.textContent).toBe("Skip for now & Continue to Jobs");
     fireEvent.click(finishBtn);
+    expect(onFinish).not.toHaveBeenCalled();
+    const dialog = screen.getByTestId("skip-upload-confirm");
+    expect(dialog.textContent).toContain("Are you sure?");
+    expect(dialog.textContent).toContain("Your match is 70% more accurate after a resume upload.");
+
+    // "Let me upload" returns to the step and finishes nothing.
+    fireEvent.click(screen.getByTestId("skip-upload-confirm-cancel"));
+    expect(screen.queryByTestId("skip-upload-confirm")).toBeNull();
+    expect(onFinish).not.toHaveBeenCalled();
+
+    // "Skip anyway" is the only path that finishes with nothing saved.
+    fireEvent.click(finishBtn);
+    fireEvent.click(screen.getByTestId("skip-upload-confirm-continue"));
     expect(onFinish).toHaveBeenCalledTimes(1);
   });
 });
@@ -525,8 +539,11 @@ describe("Step 2 phone: one bottom-right 'Skip for now' for LinkedIn and CV", ()
     expect(screen.getByTestId("resume-dropzone-mobile")).toBeTruthy();
     expect(finishBtn().textContent).toBe("Skip for now");
     fireEvent.click(finishBtn());
-    expect(onFinish).toHaveBeenCalledTimes(1);
+    // Skipping both asks first (owner, 14 Dec); nothing is sent until the reader confirms.
+    expect(onFinish).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("skip-upload-confirm-continue"));
+    expect(onFinish).toHaveBeenCalledTimes(1);
   });
 
   it("one field filled: saving LinkedIn still works, the action becomes Finish and the CV is skipped", async () => {
@@ -799,6 +816,8 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
     expect(onResumeSaved).not.toHaveBeenCalled();
     expect(finish().textContent).toBe("Skip for now");
     fireEvent.click(finish());
+    // The skip confirmation still lets a reader through after a failed upload.
+    fireEvent.click(screen.getByTestId("skip-upload-confirm-continue"));
     expect(onFinish).toHaveBeenCalledTimes(1);
   });
 
