@@ -300,6 +300,12 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     };
     applyValues(current);
 
+    /* Whether this reader can still reach the wheel. The pricing page renders its own "Try your luck"
+       entry from this, so the discount is reachable on demand after the once-per-session sheet has
+       been dismissed. False once the server says the offer is spent, lapsed, or unreadable. */
+    const announceEligible = (eligible: boolean) =>
+      document.dispatchEvent(new CustomEvent("cm:offer-eligible", { detail: { eligible } }));
+
     /* Lifecycle hygiene: every listener, timer and animation frame below is paired in this effect's cleanup. */
     const swipeDisposers: Array<() => void> = [];
     const hapticSuccessTimers: Array<ReturnType<typeof setTimeout>> = [];
@@ -519,12 +525,14 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     }
     window.addEventListener("resize", syncSheetCentre);
 
-    function openChoice() {
+    function openChoice(force = false) {
       if (lockedRef.current) return;
-      try {
-        if (sessionStorage.getItem(CHOICE_SEEN_KEY)) return;
-        sessionStorage.setItem(CHOICE_SEEN_KEY, "1");
-      } catch {}
+      if (!force) {
+        try {
+          if (sessionStorage.getItem(CHOICE_SEEN_KEY)) return;
+          sessionStorage.setItem(CHOICE_SEEN_KEY, "1");
+        } catch {}
+      }
       syncSheetCentre();
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
@@ -552,6 +560,10 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     const usePromoBtn = $("cmUsePromoBtn");
     tryLuckBtn.addEventListener("click", onTryLuck);
     usePromoBtn.addEventListener("click", onUsePromo);
+    /* The pricing page's own entry, outside this widget's sheets: a click is an explicit request, so it
+       reopens the choice even in a session that already saw it once. */
+    const onPageTryLuck = () => openChoice(true);
+    document.addEventListener("cm:try-luck", onPageTryLuck);
 
     /* Issue #1515: three exits, because the sheet covers the Buy button and its only
        previous exits were the two choices. The sheet is a sibling of the scrim, so a
@@ -640,6 +652,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     function showOfferState(kind: "expired" | "used" | "unavailable") {
       lockedRef.current = true;
       setOfferLocked(true);
+      announceEligible(false);
       // A page left open from before this state was known must not hand out a claim either.
       document.body.classList.remove("cm-locked");
       document.body.style.overflow = "";
@@ -902,6 +915,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
 
     /* Checkout rejected the offer server-side (409): hide the bar, clear any saved spin. */
     const onRevoked = () => {
+      announceEligible(false);
       if (timer) clearInterval(timer);
       store.clear();
       bar.classList.remove("show", "expired", "urgent");
@@ -912,6 +926,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
 
     /* Start: signed-in users get the server's one offer; guests get the local flow. */
     const localStart = () => {
+      // A signed-out reader can always spin: the offer is local until the claim sends them to login.
+      announceEligible(true);
       const saved = store.get();
       if (saved && !saved.expired && saved.expiresAt > Date.now()) {
         spun = true;
@@ -921,7 +937,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           startTimer(saved.expiresAt);
         }, 0);
       }
-      if (!(CONFIG.showOncePerUser && saved)) autoOpenTimer = setTimeout(openChoice, CONFIG.autoOpenDelayMs);
+      if (!(CONFIG.showOncePerUser && saved)) autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
     };
     startImpl.current = (token: string | null) => {
       if (!token) {
@@ -953,6 +969,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           applyValues(current);
           spun = true;
           spinBtn.textContent = "Claim my discount";
+          announceEligible(false); // a live offer already has its own entry in the bar
           claimedRestoreTimer = setTimeout(() => {
             announce();
             startTimer(serverDeadline(o));
@@ -963,7 +980,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           showOfferState(o.status); // one offer per user, and this one is spent: say it, do not invite a spin
           return;
         }
-        eligibleAutoOpenTimer = setTimeout(openChoice, CONFIG.autoOpenDelayMs); // no offer yet: eligible
+        announceEligible(true);
+        eligibleAutoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs); // no offer yet: eligible
       })();
     };
 
@@ -995,6 +1013,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       spinBtn.removeEventListener("click", spin);
       tryLuckBtn.removeEventListener("click", onTryLuck);
       usePromoBtn.removeEventListener("click", onUsePromo);
+      document.removeEventListener("cm:try-luck", onPageTryLuck);
       choiceCloseBtn.removeEventListener("click", onChoiceClose);
       scrim.removeEventListener("click", onScrimClick);
       document.removeEventListener("keydown", onKeyDown);
@@ -1108,4 +1127,4 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       <canvas id="cmConfetti"></canvas>
     </div>
   );
-}
+    }
