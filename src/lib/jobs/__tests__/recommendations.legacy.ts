@@ -4,7 +4,8 @@
 // Re-frozen on 14 Dec 2026 at MATCH_SCORE_VERSION 7, for the resume-led scoring change of that day: the number is the
 // parsed resume compared against the job on four parts - skills, experience, seniority, industry - each skipped when
 // the job does not state it, with no preference parts, no base and no saved-level damping (that stays as an
-// eligibility rule only). This file's job is to catch the next edit to the scorer that nobody mirrors here, so it is
+// eligibility rule only). The continuation relaxes the relevance gate through its own option instead of blanking the
+// reader's resume. This file's job is to catch the next edit to the scorer that nobody mirrors here, so it is
 // re-frozen whenever the formula changes on purpose - never edited to make a comparison pass.
 /**
  * src/lib/jobs/recommendations.ts
@@ -25,12 +26,12 @@
  */
 
 
-import { isJobEligible, normalizeUserCountries, type NormalizedUserCountries } from "../eligibility";
-import { isEarlyCareerJob, isDirectorTitle, parseExperienceLevels, CANONICAL_EXPERIENCE_LEVELS, type CanonicalExperienceLevel } from "../experienceLevels";
+import { isJobEligible, normalizeUserCountries, type NormalizedUserCountries } from ".././eligibility";
+import { isEarlyCareerJob, isDirectorTitle, parseExperienceLevels, CANONICAL_EXPERIENCE_LEVELS, type CanonicalExperienceLevel } from ".././experienceLevels";
 import { detectPayPeriod, parseSalary } from "../../salary/parser";
 import { convertCurrency } from "../../salary/fx";
 import type { CandidateProfile } from "../../resume/types";
-import { skillKey } from "../skillKey";
+import { skillKey } from ".././skillKey";
 
 export interface OnboardingAnswers {
   roles?: string[];
@@ -493,16 +494,6 @@ const GATE_GENERIC_TOKENS = new Set([
   "assistant", "administrator", "remote", "contract", "full", "time", "part", "level", "entry", "mid",
 ]);
 
-/**
- * Title nouns that name a generic role slot rather than a role.
- *
- * Owner, 14 Dec: a sales reader (SDR / BDR / Account Executive) scored "Accounts Executive - US Accounting" at 82
- * because "executive" and "account" are tokens of their own saved role, so a title from another field carried the role
- * term. These words are not role evidence on their own; they still count beside a real role token, which is the
- * difference between "Sales Executive" for a sales reader and "Accounts Executive" for the same reader.
- */
-const ROLE_GENERIC_TITLE_NOUNS = new Set(["executive", "officer", "associate", "manager", "specialist"]);
-
 const MAX_PROFILE_SKILLS = 40;
 const MAX_PREFILTER_SKILLS = 15;
 // SQL prefilter cap (owner P0, 6 Dec): only the top 3 saved roles feed the SQL OR. A term-level cap is
@@ -918,16 +909,9 @@ function scorePrepared(job: JobScoringCandidate, p: PreparedAnswers, now: number
 }
 
 function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now: number): ScoredJobResult {
-  const { answers, userRemote, userExp, userLocations } = p;
+  const { answers, userExp, userLocations } = p;
   const reasons: string[] = [];
   const title = (job.title || "").toLowerCase();
-  const category = (job.category || "").toLowerCase();
-  const location = (job.location || "").toLowerCase();
-  const country = (job.country || "").toLowerCase();
-  const countryCode = (job.country_code || "").toLowerCase();
-  const isRemote = isRemoteJob(job);
-  const remoteScope = (job.remote_scope || job.remoteScope || "").toLowerCase();
-  const jobType = (job.job_type || "").toLowerCase();
 
   // --- HARD FILTERS & STRONG RANKING SIGNALS ---
 
@@ -1195,7 +1179,7 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
    * It is scored, not exempted: an exempted row would carry a matchScore that means nothing and the card would
    * describe a match that was never computed.
    */
-  options?: { roleExceptions?: string[] }
+  options?: { roleExceptions?: string[]; relaxRelevance?: boolean }
 ): (T & { _matchScore?: number; matchScore?: number })[] {
   if (!Array.isArray(jobs) || jobs.length === 0) {
     return [];
@@ -1274,8 +1258,13 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
     // be one thing - an off-role row scored 0 and the check above dropped it. The score no longer zeroes an off-role
     // row (it describes the match instead, see scoreJobRecommendation), so the admission rule is stated here, on the
     // same profile the score was built from, to keep the ranked feed's membership exactly as it was.
-    if (!isRelevantPrepared(job, baseHere.relevance)) continue;
-    if (fullHere && !isRelevantPrepared(job, fullHere.relevance)) continue;
+    // The role/field relevance gate. The continuation relaxes it (that is the whole point of the tier), and it does so
+    // here rather than by blanking the reader's roles and resume: blanking the resume to loosen the gate also deleted
+    // the score, so the same job read 0 in the tail and 88 in the feed.
+    if (!options?.relaxRelevance) {
+      if (!isRelevantPrepared(job, baseHere.relevance)) continue;
+      if (fullHere && !isRelevantPrepared(job, fullHere.relevance)) continue;
+    }
     // Work model: "remote" is additive (see scoreJobRecommendation); only "onsite" (not open to remote) excludes.
     if (base.userRemote === "onsite" && isRemoteJob(job)) continue;
     qualifyingScored.push(fullScored);
@@ -1324,16 +1313,18 @@ export function rankContinuation<T extends JobScoringCandidate = JobScoringCandi
   options?: { roleExceptions?: string[] }
 ): (T & { _matchScore?: number; matchScore?: number })[] {
   if (!answers || jobs.length === 0) return jobs.length ? [...jobs] : [];
+  // Owner, 14 Dec: the continuation relaxes the reader's PREFERENCES - that is what it is for - but the resume is the
+  // number, not a preference. Blanking its titles and skills here left the ranker with no resume at all, so the same
+  // job scored 0 in the tail and its four parts in the feed: a reader cannot tell those two rankers apart, and a 0
+  // next to an 88 for one job reads as a bug because it is one. The relevance gate this used to loosen no longer
+  // excludes a row (a row with no overlap is a weak match, not a zero one), so the resume passes through untouched.
   const relaxed: OnboardingAnswers = {
     ...answers,
     roles: [],
     categories: [],
     preferredSkills: undefined,
-    resumeProfile: answers.resumeProfile
-      ? { ...answers.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] }
-      : answers.resumeProfile,
   };
-  const ranked = rankJobsByRecommendation(jobs, relaxed, now, options);
+  const ranked = rankJobsByRecommendation(jobs, relaxed, now, { ...options, relaxRelevance: true });
   // No score gate here either: rankJobsByRecommendation already decided relevance, and a row is never absent from the
   // continuation because of the number it printed (owner, 13 Dec).
   return ranked;

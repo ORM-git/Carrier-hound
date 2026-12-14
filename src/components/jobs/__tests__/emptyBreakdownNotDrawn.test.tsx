@@ -67,12 +67,11 @@ describe("an empty breakdown is not drawn", () => {
     render(detail(realJob, true));
     expect(screen.queryByTestId("desktop-pref-subscores")).not.toBeNull();
     expect(screen.queryByTestId("mobile-pref-score")).not.toBeNull();
-    // Owner, 14 Dec (second shape): the tiles are the resume's four parts, not the preference filters.
-    // The three that contributed most are named (owner, 13 Dec); industry 80 is the fourth on this row.
-    for (const label of ["Skills", "Experience", "Seniority"]) {
+    // Owner, 14 Dec (second shape): the tiles are the resume's four parts, not the preference filters - and always
+    // four, whatever their size. Industry was the fourth of the "top three" before; it has its own tile now.
+    for (const label of ["Skills", "Experience", "Seniority", "Industry"]) {
       expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     }
-    expect(screen.queryAllByText("Industry").length).toBe(0);
     expect(screen.queryAllByText("Role").length).toBe(0);
     expect(screen.queryAllByText("Location").length).toBe(0);
   });

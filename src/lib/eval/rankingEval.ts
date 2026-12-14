@@ -4,7 +4,6 @@
  */
 import { capJobsPerCompany } from "../jobs/capping";
 import {
-  hasOnboardingAnswers,
   rankJobsByRecommendation,
   type JobScoringCandidate,
   type OnboardingAnswers,

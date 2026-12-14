@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEMO_SAMPLE_PROFILES,
   DEMO_SAMPLE_RESUME,
   demoSampleAnswers,
   isDemoSampleAnswers,

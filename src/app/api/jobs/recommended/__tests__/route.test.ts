@@ -2672,7 +2672,6 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
       expect(state.queries[0].cols).toMatch(/\bdescription\b/);
       expect(state.queries[0].cols).toMatch(/\bskills\b/);
       const { rankJobsByRecommendation } = await import("@/lib/jobs/recommendations");
-      const { capJobsPerCompany } = await import("@/lib/jobs/capping");
       const answers = {
         roles: ["Frontend Developer"], experienceLevel: "senior", remotePreference: "remote",
         locations: ["Worldwide / Remote", "United States"], employmentTypes: ["full-time"], categories: ["engineering"],
