@@ -31,17 +31,21 @@ export interface OpeningSummary<T = ListableJob> {
   rows: T[];
 }
 
-const norm = (v: string | null | undefined) => (v ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+// A row can arrive malformed - a number where a string belongs - and this runs inside the page's render, so it
+// must coerce rather than assume: one bad row may not take the whole feed down with it (jobsMalformedRowNoErrorPage
+// pins exactly that).
+const asText = (v: unknown): string => (typeof v === "string" ? v : v === null || v === undefined ? "" : String(v));
+const norm = (v: unknown) => asText(v).trim().toLowerCase().replace(/\s+/g, " ");
 
 function splitLocations(job: ListableJob): string[] {
-  const raw = (job.location ?? "").trim();
+  const raw = asText(job.location).trim();
   if (raw) {
     for (const sep of [";", " | ", " / "]) {
       if (raw.includes(sep)) return raw.split(sep).map((p) => p.trim()).filter(Boolean);
     }
     return [raw];
   }
-  const country = (job.country ?? "").trim();
+  const country = asText(job.country).trim();
   return country ? [country] : [];
 }
 
