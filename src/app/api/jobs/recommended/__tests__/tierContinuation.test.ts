@@ -420,3 +420,40 @@ describe("owner 14 Dec: the client's cursor is the anchor, not the page number",
     expect(nextBody.nextCursor).not.toBe(cursor);
   });
 });
+
+// Owner, 14 Dec: the feed must not end, and it must not repeat either. When the reader's filters are genuinely
+// finished, the list continues in its terminal state - every filter dropped except the salary floor - read by the same
+// keyset anchor, so the walk never returns to a window it already served and never stops while the corpus has rows.
+describe("owner 14 Dec: the terminal state is read by the cursor too, so the list neither ends nor repeats", () => {
+  const rowAt = (i: number) => new Date(base - i * 60_000).toISOString();
+  const uuid = (i: number) => `00000000-0000-4000-9000-${String(i).padStart(12, "0")}`;
+  const strictRows = Array.from({ length: 30 }, (_, i) =>
+    job(uuid(i), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: rowAt(i), created_at: rowAt(i) }),
+  );
+  const otherCategory = Array.from({ length: 30 }, (_, i) =>
+    job(uuid(100 + i), { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN", posted_at: rowAt(100 + i), created_at: rowAt(100 + i) }),
+  );
+  beforeEach(() => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    state.tables.jobs = [...strictRows, ...otherCategory];
+    state.tables.jobs_public = state.tables.jobs;
+  });
+
+  it("a cursor at the end of the strict rows continues into the terminal state, marked, and does not repeat", async () => {
+    const lastStrict = encodeURIComponent(`t1|${rowAt(29)}|${uuid(29)}`);
+    const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=9&cursor=${lastStrict}&category=engineering`, { headers: { Authorization: "Bearer tok-free" } }));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    // Rows from the other category, which the ladder had to widen to, and nothing the reader already had.
+    expect(body.jobs.length).toBeGreaterThan(0);
+    expect(body.jobs.map((j: any) => j.id)).toEqual(otherCategory.slice(0, body.jobs.length).map((j) => j.id));
+    for (const j of body.jobs) {
+      expect(j.tierProvenance.relaxations).toContain("role");
+      expect(j.tierProvenance.tier).toBeGreaterThan(0);
+    }
+    expect(body.relaxed?.rungs).toContain("role");
+    // A fresh anchor, so the next request walks forward instead of re-reading this window.
+    expect(body.nextCursor).toBeTruthy();
+    expect(body.nextCursor).not.toBe(decodeURIComponent(lastStrict));
+  });
+});

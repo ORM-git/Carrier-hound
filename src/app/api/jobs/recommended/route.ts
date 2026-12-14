@@ -556,6 +556,18 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       relevanceOrClause: buildRelevancePrefilter(answers)?.orClause ?? null,
     };
 
+    // Which relaxation names to put on a terminal row: the filters this request actually set, in ladder vocabulary.
+    const relaxedRungsFor = (filters: typeof strictFilters): Relaxation[] => {
+      const rungs: Relaxation[] = [];
+      if (filters.date) rungs.push("date");
+      if (filters.workModel || filters.remoteOnly) rungs.push("work_model");
+      if (filters.jobType) rungs.push("job_type");
+      if (filters.level || filters.experience) rungs.push("seniority");
+      if (filters.location) rungs.push("place");
+      if (filters.category) rungs.push("role");
+      if (filters.countryCode) rungs.push("other_countries");
+      return rungs;
+    };
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
@@ -1425,6 +1437,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // was 11 Dec - engineering posted before that had never been asked for. So a page past the pool is read from the
     // STRICT filters by keyset, anchored on the pool's oldest row, and no rung may relax until that read comes back
     // short. A short read is the only evidence the reader's own filters are genuinely finished.
+    // Every filter gives way in the terminal state, except the salary floor: a stated floor is not something the feed
+    // gets to overrule. One definition, used by the page-number terminal block and by the cursor terminal read below.
+    const TERMINAL_FILTERS = {
+      ...strictFilters,
+      category: "", remoteOnly: false, countryCode: "", location: "", jobType: "", level: "", experience: "",
+      workModel: "", date: "",
+    };
     let strictContinuationRows: any[] = [];
     let strictContinuationHasNext = false;
     let strictContinuationCovered = false;
@@ -1478,6 +1497,27 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             strictContinuationCovered = true;
             skipTierContinuation = true;
             cursorPageServed = true;
+          } else if (feedCursor) {
+            // The strict filters are finished below this anchor. The reader's filters have genuinely run out, so the
+            // feed continues in its terminal state - every filter dropped except the salary floor - read by the SAME
+            // keyset anchor, so it cannot repeat a window and it cannot end while the corpus has rows. Every row it
+            // adds says which filters gave way, and the relaxation names are the ones this request actually set.
+            const terminalOutcome = await withQueryBudget(
+              buildPoolQuery(answers, true, false, { cursor: { postedAt: feedCursor.at, id: feedCursor.id }, from: 0, to: pageSize, keyset: true }, TERMINAL_FILTERS),
+              Math.min(1200, TIER_QUERY_CAP_MS),
+            );
+            const terminalRows = terminalOutcome.kind === "ok" && !terminalOutcome.result?.error
+              ? admitRows(terminalOutcome.result?.data || []).slice(0, pageSize)
+              : [];
+            if (terminalRows.length > 0) {
+              strictContinuationRows = terminalRows;
+              strictContinuationCovered = true;
+              skipTierContinuation = true;
+              cursorPageServed = true;
+              const givenWay = relaxedRungsFor(strictFilters);
+              if (!tierProvenance) tierProvenance = new Map();
+              for (const row of terminalRows) tierProvenance.set(String(row.id), { tier: 1, relaxations: givenWay });
+            }
           }
         } else {
           log.warn("Strict continuation query failed; the ladder decides as before");
@@ -1637,11 +1677,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     if (tierContinuationOn && !dbPaging && !cachedIds && !strictContinuationCovered && !cursorPageServed && to + 1 > composedLength) {
       // Every filter gives way here EXCEPT the salary floor: a terminal page is still the reader's feed, and a stated
       // floor is not something the feed gets to overrule. Only `belowFloor=1` (which has already cleared it above) can.
-      const terminalFilters = {
-        ...strictFilters,
-        category: "", remoteOnly: false, countryCode: "", location: "", jobType: "", level: "", experience: "",
-        workModel: "", date: "",
-      };
+      const terminalFilters = TERMINAL_FILTERS;
       const oldest = cappedJobs.reduce((acc: any, j: any) => {
         if (!acc) return j;
         const at = (j as any).posted_at as string | null;
