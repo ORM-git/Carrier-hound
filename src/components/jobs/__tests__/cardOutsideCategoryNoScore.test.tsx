@@ -59,5 +59,10 @@ describe("a row outside the picked category prints no score", () => {
     expect(page).toContain('data-testid="category-boundary"');
     expect(page).toContain("More jobs outside");
     expect(page).toContain("scoreHidden={outsideCategory}");
+    // The divider is drawn only where a boundary exists: the split reports -1 when nothing was relaxed and when no
+    // category was picked, and the element is gated on that index, so an all-exact list and a guest with no category
+    // both render no divider.
+    expect(page).toContain("index === categorySplit.firstRelaxedIndex &&");
+    expect(page).toContain("splitByExactCategory(listedJobs, selectedCategory)");
   });
 });

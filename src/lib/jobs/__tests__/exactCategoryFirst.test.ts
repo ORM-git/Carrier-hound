@@ -50,6 +50,29 @@ describe("exact category first", () => {
     expect(split.relaxed.map((r) => r.score)).toEqual([58, 39, 39]);
   });
 
+  it("reports no boundary at all when every row is in the picked category", () => {
+    // A list where nothing was relaxed must not draw a divider: there is nothing to divide.
+    const allDesign = LIVE_ROWS.filter((r) => r.category === "design");
+    const split = splitByExactCategory(allDesign, "design");
+    expect(split.exact).toHaveLength(3);
+    expect(split.relaxed).toHaveLength(0);
+    expect(split.firstRelaxedIndex).toBe(-1);
+    expect(orderByExactCategory(allDesign, "design")).toEqual(allDesign);
+  });
+
+  it("puts every exact row above the boundary on a long list, not just a few", () => {
+    // The live list: 25 design rows and 24 others. The first off-category row has to land at 25, not at 4.
+    const rows = [
+      ...Array.from({ length: 25 }, (_, i) => ({ id: `d${i}`, category: "design", score: 30 + i })),
+      ...Array.from({ length: 24 }, (_, i) => ({ id: `o${i}`, category: i % 2 ? "engineering" : "other", score: 60 - i })),
+    ];
+    const split = splitByExactCategory(rows, "design");
+    expect(split.firstRelaxedIndex).toBe(25);
+    const ordered = orderByExactCategory(rows, "design");
+    expect(ordered.slice(0, 25).every((r) => r.category === "design")).toBe(true);
+    expect(ordered.slice(25).every((r) => r.category !== "design")).toBe(true);
+  });
+
   it("moves nothing when no category was picked", () => {
     for (const none of ["", null, undefined, "all"] as (string | null | undefined)[]) {
       const split = splitByExactCategory(LIVE_ROWS, none);
