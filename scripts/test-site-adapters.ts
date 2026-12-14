@@ -73,9 +73,9 @@ assert(mph.every((j) => j.title.length > 3), 'every row has a title');
 assert(new Set(mph.map((j) => j.source_job_id)).size === mph.length, 'source_job_id is unique per role');
 assert(mph.every((j) => j.source === 'mphatek' && j.source_type === 'direct'), 'source and source_type set');
 assert(mph.every((j) => j.apply_url === mphatekSite.url), 'apply_url is the careers page (application is by email)');
-assert(mph.every((j) => j.description.includes('@mphatek.com')), 'description carries the address the page prints');
+assert(mph.every((j) => (j.description ?? '').includes('@mphatek.com')), 'description carries the address the page prints');
 assert(mph.some((j) => j.location === 'Abu Dhabi, UAE'), 'location comes from the row, not the title');
-assert(mph.some((j) => /Experience:/.test(j.description)), 'experience line carried from the block');
+assert(mph.some((j) => /Experience:/.test(j.description ?? '')), 'experience line carried from the block');
 assert(mph.every((j) => j.posted_at === null), 'posted_at stays null: the page states no date');
 assert(mph.every((j) => j.salary_min === null && j.salary_max === null && j.salary_text === null), 'no salary is invented');
 
@@ -88,7 +88,7 @@ assert(asc.every((j) => j.title.length > 3), 'every row has a title');
 assert(asc.every((j) => /^https?:\/\//.test(j.apply_url) && j.apply_url !== ascenthrSite.url), 'apply_url is the role page, not the list page');
 assert(asc.every((j) => j.location !== 'Unspecified'), 'every row states a location');
 assert(asc.some((j) => j.location === 'Kuala Lumpur, Malaysia'), 'location read from the row');
-assert(asc.every((j) => j.posted_at === null || !Number.isNaN(Date.parse(j.posted_at))), 'posted_at is ISO where the page prints a date');
+assert(asc.every((j) => typeof j.posted_at !== 'string' || !Number.isNaN(Date.parse(j.posted_at))), 'posted_at is ISO where the page prints a date');
 assert(asc.filter((j) => j.posted_at).length >= 6, 'the printed date is kept as posted_at');
 assert(new Set(asc.map((j) => j.apply_url)).size === asc.length, 'no duplicate apply URLs');
 
@@ -116,7 +116,7 @@ assert(cap.length === 4, `4 roles parsed (got ${cap.length})`);
 assert(cap.every((j) => j.title.length > 3), 'every row has a title');
 assert(cap.every((j) => j.apply_url.startsWith('https://www.capitalnumbers.com/careers/')), 'apply_url is the role page under /careers/');
 assert(cap.some((j) => j.location === 'Hyderabad'), 'location read from the row');
-assert(cap.some((j) => /Experience: 6 - 8 Years/.test(j.description)), 'experience column carried');
+assert(cap.some((j) => /Experience: 6 - 8 Years/.test(j.description ?? '')), 'experience column carried');
 assert(cap.every((j) => j.remote_scope !== undefined), 'remote_scope always set from the mode-of-work column');
 assert(cap.every((j) => j.salary_min === null), 'no salary is invented');
 
@@ -128,7 +128,7 @@ assert(flex.length === 29, `FlexTrade: 29 roles across its seven department tabl
 assert(flex.every((j) => !/(\bClient Services)\s+\1/.test(j.title)), 'FlexTrade titles do not carry the department tag pasted on twice');
 assert(flex.some((j) => j.title === 'Technical Analyst (C++)'), 'FlexTrade title is the anchor text, not the anchor plus its department span');
 assert(flex.every((j) => j.apply_url.startsWith('https://careers.flextrade.com/o/')), 'FlexTrade apply_url is the role page');
-assert(flex.every((j) => /Department: /.test(j.description)), 'FlexTrade department comes from the table caption');
+assert(flex.every((j) => /Department: /.test(j.description ?? '')), 'FlexTrade department comes from the table caption');
 assert(flex.some((j) => j.location === 'Pune, Mahārāshtra India'), 'FlexTrade location read per row');
 
 const deq = dequeSite.parse(fixture(dequeSite.fixture));
@@ -140,13 +140,13 @@ assert(deq.some((j) => j.location === 'Remote; Based in India'), 'Deque location
 const ads = adscreySite.parse(fixture(adscreySite.fixture));
 assert(ads.length === 12, `Adscrey: 12 roles (got ${ads.length})`);
 assert(ads.every((j) => j.apply_url.startsWith('https://adscrey.com/pages/')), 'Adscrey apply_url is the role page');
-assert(ads.some((j) => /Experience: 2-3 Years/.test(j.description)), 'Adscrey experience column carried');
+assert(ads.some((j) => /Experience: 2-3 Years/.test(j.description ?? '')), 'Adscrey experience column carried');
 assert(ads.some((j) => j.location === 'Gurgaon'), 'Adscrey location read per row');
 
 const ege = egearzSite.parse(fixture(egearzSite.fixture));
 assert(ege.length === 6, `Egearz: 6 roles, all sharing the page URL because apply is an on-page modal (got ${ege.length})`);
 assert(ege.every((j) => j.apply_url === egearzSite.url), 'Egearz apply_url falls back to the careers page, not a javascript: link');
-assert(ege.some((j) => /Education: BE in Electronics/.test(j.description)), 'Egearz education column carried');
+assert(ege.some((j) => /Education: BE in Electronics/.test(j.description ?? '')), 'Egearz education column carried');
 assert(ege.some((j) => j.location === 'Voltix Semicon - Pune'), 'Egearz location read per row');
 assert(new Set(ege.map((j) => j.source_job_id)).size === ege.length, 'rows sharing one apply URL still get distinct ids');
 
