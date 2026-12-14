@@ -24,6 +24,7 @@ import { evaluateCompanyProfileFreshness } from "@/lib/company-profile/enrichmen
 import { isEligibleCompanyJob, sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
+import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/pro" } });
 
@@ -111,16 +112,6 @@ async function verifyProUser(req: Request) {
   return { error: null, status: 200, user, isPro: true };
 }
 
-function resolveDescription(jobDescription: any, descriptionText: any): string {
-  if (typeof jobDescription === "string" && jobDescription.trim().length > 0) {
-    return jobDescription;
-  }
-  if (typeof descriptionText === "string" && descriptionText.trim().length > 0) {
-    return descriptionText;
-  }
-  return "";
-}
-
 /**
  * One read of the preference row for the whole request: the display-score columns, the preferred-skill list
  * and the salary currency all live on that row. Returns ok:false on any error so the caller can fall back to
@@ -160,29 +151,6 @@ async function readSalaryCurrency(supabaseAdmin: any, userId: string): Promise<s
   } catch {
     return undefined;
   }
-}
-
-async function loadJobDescriptionsMap(supabaseAdmin: any, ids: string[]): Promise<Map<string, string>> {
-  const map = new Map<string, string>();
-  const validIds = Array.from(new Set(ids.filter(Boolean)));
-  if (validIds.length === 0) return map;
-
-  try {
-    const { data: descRows } = await (supabaseAdmin as any)
-      .from("job_descriptions")
-      .select("job_id, description_text")
-      .in("job_id", validIds);
-
-    if (Array.isArray(descRows)) {
-      for (const row of descRows) {
-        if (row?.job_id && typeof row.description_text === "string") {
-          map.set(row.job_id, row.description_text);
-        }
-      }
-    }
-  } catch {}
-
-  return map;
 }
 
 async function loadCompanyProfiles(supabaseAdmin: any, jobs: any[], currentJobId?: string) {

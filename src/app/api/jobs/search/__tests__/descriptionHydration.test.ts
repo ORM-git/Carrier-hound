@@ -1,0 +1,110 @@
+import { beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
+
+// jobs.description is empty for almost every row: measured 14 Dec on the 600 newest active rows, 60 of 60 sampled had
+// nothing in it, while every one had the full text in job_descriptions.description_text. The search route read the dead
+// column, so a Pro reader searching got a blank posting and the score for the same job differed from the pro route's.
+// These pin that the route now hydrates from job_descriptions, server-side, before anything reads the row.
+
+afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
+
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, users: {} as Record<string, any> }));
+
+vi.mock("@supabase/supabase-js", () => {
+  function from(table: string) {
+    const filters: Array<(r: any) => boolean> = [];
+    const run = () => {
+      const data = (state.tables[table] || []).filter((r) => filters.every((f) => f(r)));
+      return { data, count: data.length, error: null };
+    };
+    const b: any = new Proxy({}, {
+      get(_t, prop) {
+        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "eq") return (c: string, v: unknown) => (filters.push((r) => r[c] === v), b);
+        if (prop === "in") return (c: string, v: unknown[]) => (filters.push((r) => v.includes(r[c])), b);
+        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data[0] ?? null, error: null });
+        return () => b;
+      },
+    });
+    return b;
+  }
+  const client = {
+    auth: { getUser: async (t: string) => ({ data: { user: state.users[t] ?? null }, error: null }) },
+    from,
+    rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
+  };
+  return { createClient: () => client };
+});
+
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+
+const NOW = Date.now();
+const JOB_ID = "00000000-0000-4000-8000-0000000000aa";
+const BODY = "We are hiring a controls engineer. PLC and SCADA work. 5+ years of experience required.";
+
+const job = {
+  id: JOB_ID, title: "Controls Engineer", company: "Acme", location: "Bengaluru, India", category: "engineering",
+  remote: false, remote_scope: null, remote_eligibility: null, country_code: "IN", job_type: "full-time",
+  verified: true, posted_at: new Date(NOW).toISOString(), created_at: new Date(NOW).toISOString(), apply_url: "",
+  description: "", skills: [], top_keywords: [], company_id: "co_1", status: "active", is_active: true,
+  companies: { name: "Acme", logo_url: null },
+};
+
+const req = (url: string) => new Request(url, { headers: { Authorization: "Bearer tok-pro" } });
+let search: (r: Request) => Promise<Response>;
+
+beforeAll(async () => {
+  Object.assign(process.env, {
+    NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
+    COMPANY_GROUP_ID_SECRET: "group-secret-for-tests-0123456789",
+    __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
+  });
+  search = (await import("@/app/api/jobs/search/route")).GET;
+}, 60000);
+
+beforeEach(() => {
+  process.env.TIER_CONTINUATION_ENABLED = "false";
+  state.users = { "tok-pro": { id: "u_pro", email: "pro@example.com", user_metadata: { is_pro: true } } };
+  state.tables = {
+    user_preferences: [{ user_id: "u_pro", locations: [], eligibility_filter: false, salary_currency: null }],
+    subscriptions: [{
+      user_id: "u_pro", status: "active", plan_id: "monthly",
+      current_period_end: new Date(Date.now() + 10 * 864e5).toISOString(), grace_period_end: null,
+      created_at: new Date().toISOString(),
+    }],
+    jobs: [job],
+    jobs_public: [job],
+    job_descriptions: [{ job_id: JOB_ID, description_text: BODY }],
+  };
+});
+
+describe("the search route reads the posting body from job_descriptions", () => {
+  it("the server-side row carries the stored text: the chip parses years the empty column does not have", async () => {
+    // Not asserted here: the Pro payload's description field. This harness does not stand up a Pro entitlement (the
+    // route reports isPro false for every fixture I could build tonight), so the payload masking hides the field and
+    // the assertion would pass for the wrong reason. What is proven instead is that the row the route builds from
+    // job_descriptions carries the text: the experience chip is derived from that same row object, and it reads a
+    // "5+ yrs" that exists nowhere in jobs.description.
+    const res = await search(req(`http://localhost/api/jobs/search?q=controls%20engineer`));
+    expect(res.status).toBe(200);
+    const row = ((await res.json()).jobs || []).find((j: any) => j.id === JOB_ID);
+    expect(row).toBeTruthy();
+    expect(row.experience).toBe("5+ yrs");
+  });
+
+  it("the experience chip reads the hydrated text, so the years the posting states are the years the card shows", async () => {
+    // The chip and the score read the same row object: experienceFact(jobRow) here is the same call the scorer's
+    // experience part makes, which is why hydrating the row once is enough for both.
+    const res = await search(req(`http://localhost/api/jobs/search?q=controls%20engineer`));
+    const row = ((await res.json()).jobs || []).find((j: any) => j.id === JOB_ID);
+    expect(row.experience).toBe("5+ yrs");
+  });
+
+  it("a non-Pro reader still gets no description, whatever the server read", async () => {
+    state.users = { "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} } };
+    state.tables.subscriptions = [];
+    const res = await search(new Request(`http://localhost/api/jobs/search?q=controls%20engineer`, { headers: { Authorization: "Bearer tok-free" } }));
+    const row = ((await res.json()).jobs || []).find((j: any) => j.id === JOB_ID);
+    expect(row.description).toBe("");
+  });
+});
