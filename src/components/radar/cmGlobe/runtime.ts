@@ -152,215 +152,60 @@ const renderRank = () => {
 };
 renderRank();
 
+// The drawer's footer CTA exists from the markup, pointed at the marketing homepage in a new tab. It is this
+// globe's way into the feed, so with no city open it opens the feed; fillSheet() swaps in the city's own link.
+{ const cta = $('#shCta'); if (cta) { cta.setAttribute('href', '/jobs'); cta.removeAttribute('target'); cta.removeAttribute('rel'); } }
+
+/* ---------- board numbers ---------- */
+// The board's numbers are DOM, and they used to be written only from the frame loop - so nothing appeared until
+// the whole WebGL scene had been built (map atlas, shaders, first frame). Measured on the live page, that put
+// 4.9 s between /api/radar answering and the first number. They now run on their own clock from the moment the
+// aggregate lands, and the frame loop only reads c.shown (for the pins and the heat field): it writes no text
+// and never forces a layout.
+let boardRaf = 0, boardOrigin = 0;
+// Pin label sizes: read once the numbers stop changing, never per frame (offsetWidth is a forced layout).
+const measure = () => { C.forEach(c => { c.pw = c.el.offsetWidth || c.pw; c.ph = c.el.offsetHeight || c.ph; }); };
+let lastTotal = '', measured = false;
+const boardNow = () => (performance.now() - boardOrigin) / 1000;
+const animateBoard = () => {
+  if (boardRaf) return;
+  boardOrigin = performance.now();
+  const step = (now) => {
+    boardRaf = 0;
+    const B = (now - boardOrigin) / 1000;
+    let running = false;
+    for (const c of C) {
+      const k = clamp((B - c.t0) / c.dur, 0, 1);
+      c.shown = c.from + (c.to - c.from) * ease3(k);
+      if (k < 1) running = true;
+      const txt = fmt(c.shown);
+      if (txt !== c.lastTxt) {
+        c.num.textContent = txt; c.lastTxt = txt; c.el.setAttribute('aria-label', `${c.name}, ${txt} jobs`);
+        if (c.rk) { c.rk.textContent = txt; c.rkLast = txt; }
+      }
+    }
+    const kTotal = clamp((B - 0.5) / 2.2, 0, 1);
+    if (kTotal < 1) running = true;
+    let sum = 0; for (const c of C) sum += c.shown;
+    const tt = fmt(Math.max(SITE_TOTAL || sum, sum) * (SITE_TOTAL ? ease3(kTotal) : 1));
+    if (tt !== lastTotal) { $('#total').textContent = tt; lastTotal = tt; }
+    // The pins size themselves from their own text, so they are measured once it stops changing - not on every
+    // frame, which used to force a layout per frame for the whole 2.2 s of the count.
+    if (running) boardRaf = requestAnimationFrame(step); else measure();
+  };
+  boardRaf = requestAnimationFrame(step);
+};
+animateBoard();
+// Let the numbers paint before the atlas is baked: the count is the answer the reader came for, and the bake is
+// a few hundred ms of main-thread work that used to sit in front of it.
+await new Promise((r) => setTimeout(r, 0));
+
 /* ---------- toast ---------- */
 let toastT = 0;
 const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2400); };
 
-/* ---------- three.js scene ---------- */
-const ll = (lat, lon, r = 1) => { const p = (90 - lat) * D2R, t = (lon + 180) * D2R; return new THREE.Vector3(-r * Math.sin(p) * Math.cos(t), r * Math.cos(p), r * Math.sin(p) * Math.sin(t)); };
 let LABELS = null;
 let renderer, scene, camera, ocean, dotsMat, ray, ringPool = [], spikes = [], rings = [], arcs = [], dotLv = [];
-// Map data: countries from world-atlas 50m (Natural Earth, public domain); states/provinces from datamaps (MIT, Natural Earth);
-// India boundary from leaflet-india-boundary (ODbL, (c) OpenStreetMap contributors). Coordinates are delta-encoded lon/lat x100.
-const loader = $('#loader');
-const MAP = await mapPromise;
-if (cancelled) return;
-const fail = msg => { $('#loadTxt').textContent = msg; loader.querySelector('i').style.display = 'none'; };
-try {
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
-  renderer.setClearColor(0x000000, 0);
-} catch {
-  renderer = null;
-}
-if (!renderer) {
-  // A device without WebGL gets the design's own message in the loader and the React fallback, and the
-  // effect ends here: no frame loop, no listeners, nothing left to tear down.
-  const message = 'This browser could not start WebGL, so the 3D globe cannot draw here.';
-  fail(message);
-  onError(message);
-  return;
-}
-
-// The job heat is baked into a texture instead of summed per fragment. The shader used to loop over 24
-// city hubs for every pixel of the globe, and that loop is what made the globe lag: measured on the live
-// page at 1528x757, the ocean pass cost 59 ms of a frame with the loop and 11 ms reading a baked heat map
-// (same shader, same frame, same GPU). The field only moves while the counts animate, so it is re-baked
-// at most every 80 ms; see the frame loop.
-const HEAT_W = 1024, HEAT_H = 512;
-const heatCanvas = document.createElement('canvas'); heatCanvas.width = HEAT_W; heatCanvas.height = HEAT_H;
-const heatCtx = heatCanvas.getContext('2d');
-const heatTex = new THREE.CanvasTexture(heatCanvas);
-heatTex.minFilter = THREE.LinearFilter; heatTex.magFilter = THREE.LinearFilter;
-heatTex.generateMipmaps = false; heatTex.wrapS = heatTex.wrapT = THREE.ClampToEdgeWrapping;
-let heatSig = -1, heatAt = -1;
-// One additive blob per city, in the same equirectangular space as the map texture. The shader's falloff
-// was exp(-(1 - cos a) * k) with k = 2400 - 1500w, a Gaussian of sigma = 1/sqrt(k) radians (1 - cos a ~
-// a^2/2), so a blob of that sigma and amplitude 0.35 + 0.65w reproduces it; 'lighter' adds the blobs and
-// clamps the sum exactly as the loop did. Nothing else about the look changes.
-const bakeHeat = (now) => {
-  heatAt = now;
-  const g = heatCtx;
-  if (!g) return;
-  g.globalCompositeOperation = 'source-over';
-  g.fillStyle = '#000';
-  g.fillRect(0, 0, HEAT_W, HEAT_H);
-  g.globalCompositeOperation = 'lighter';
-  for (const c of C) {
-    const w = c.heat || 0;
-    if (!(w > 0.001)) continue;
-    const x = (c.lon + 180) / 360 * HEAT_W, y = (90 - c.lat) / 180 * HEAT_H;
-    const sig = (1 / Math.sqrt(2400 - 1500 * w)) * (HEAT_W / (2 * Math.PI));
-    const rad = Math.max(2, sig * 3.2);
-    const amp = 0.35 + 0.65 * w;
-    const grad = g.createRadialGradient(x, y, 0, x, y, rad);
-    for (let s = 0; s <= 8; s++) {
-      const t = s / 9;
-      grad.addColorStop(t, `rgba(255,255,255,${(amp * Math.exp(-((t * rad / sig) ** 2) / 2)).toFixed(3)})`);
-    }
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = grad;
-    g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
-  }
-  g.globalCompositeOperation = 'source-over';
-  heatTex.needsUpdate = true;
-};
-
-const col = h => new THREE.Color(h);
-if (renderer) {
-  scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(35, 1, 0.1, 200);
-  ray = new THREE.Raycaster();
-  const LIGHT = new THREE.Vector3(-0.45, 0.55, 0.7).normalize();
-
-  ocean = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), new THREE.ShaderMaterial({
-    uniforms: { uDeep: { value: col('#050D36') }, uLit: { value: col('#14309A') }, uRim: { value: col('#5D8BFF') }, uL: { value: LIGHT } },
-    vertexShader: `varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform vec3 uDeep, uLit, uRim, uL; varying vec3 vN; varying vec3 vV; void main(){ float lam = clamp(dot(vN, uL), 0.0, 1.0); vec3 c = mix(uDeep, uLit, pow(lam, 1.4) * 0.9); float fr = pow(1.0 - max(dot(vN, vV), 0.0), 3.0); c += uRim * fr * 0.7; gl_FragColor = vec4(c, 1.0); }`
-  }));
-  scene.add(ocean);
-
-  const atm = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 48), new THREE.ShaderMaterial({
-    uniforms: { uC: { value: col('#5A86FF') } }, side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform vec3 uC; varying vec3 vN; varying vec3 vV; void main(){ float f = dot(vN, vV); float a = pow(clamp(-f * 1.9, 0.0, 1.0), 2.6); gl_FragColor = vec4(uC, a * 0.78); }`
-  }));
-  atm.scale.setScalar(1.17);
-  scene.add(atm);
-
-  // stars
-  { const n = 1400, pos = new Float32Array(n * 3), s = new Float32Array(n), rr = new Float32Array(n), r = R(42);
-    for (let i = 0; i < n; i++) { const v = new THREE.Vector3(r() * 2 - 1, r() * 2 - 1, r() * 2 - 1).normalize().multiplyScalar(30 + r() * 30); pos.set([v.x, v.y, v.z], i * 3); s[i] = 0.6 + r() ** 3 * 2.2; rr[i] = r(); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aS', new THREE.BufferAttribute(s, 1)); g.setAttribute('aR', new THREE.BufferAttribute(rr, 1));
-    const m = new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uPR: { value: renderer.getPixelRatio() } }, transparent: true, depthWrite: false,
-      vertexShader: `uniform float uTime, uPR; attribute float aS, aR; varying float vA; void main(){ vA = 0.3 + 0.7 * abs(sin(uTime * 0.5 + aR * 40.0)); gl_PointSize = aS * uPR; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: `varying float vA; void main(){ vec2 p = gl_PointCoord * 2.0 - 1.0; float r = dot(p, p); if (r > 1.0) discard; gl_FragColor = vec4(0.82, 0.88, 1.0, vA * (1.0 - r) * 0.75); }` });
-    scene.add(new THREE.Points(g, m)); scene.userData.stars = m; }
-
-  // Political map: countries, state/province lines and India's boundary are painted once
-  // into an equirectangular canvas, then wrapped on the globe as a texture. One draw call,
-  // crisp borders, and the job heat glows lime on top of the land in the same shader.
-  dotsMat = { uniforms: { uTime: { value: 0 }, uReveal: { value: 0 }, uSelOn: { value: 0 }, uSel: { value: new THREE.Vector3(1, 0, 0) }, uL: { value: LIGHT },
-    uHeat: { value: heatTex }, uHot: { value: col('#D8FF49') } } };
-  const bakeMap = () => {
-    // The atlas is RGBA, so 8192x4096 is 134 MB on the GPU and 2048x1024 is 8.4 MB. Phones get the
-    // small one; desktops keep the design's own size up to the device cap.
-    const texCap = matchMedia('(pointer: coarse)').matches ? 2048 : 8192;
-    const TW = Math.min(texCap, renderer.capabilities.maxTextureSize || 4096), TH = TW / 2, k = TW / 8192;
-    const cv = document.createElement('canvas'); cv.width = TW; cv.height = TH;
-    const g = cv.getContext('2d'), sx = TW / 360, sy = TH / 180;
-    const path = (q, close) => { let x = 0, y = 0; for (let i = 0; i < q.length; i += 2) { x += q[i]; y += q[i + 1]; const X = (x / 100 + 180) * sx, Y = (90 - y / 100) * sy; i ? g.lineTo(X, Y) : g.moveTo(X, Y); } if (close) g.closePath(); };
-    const lines = (arr, style, w) => { g.beginPath(); arr.forEach(q => path(q, false)); g.strokeStyle = style; g.lineWidth = w * k; g.stroke(); };
-    const PAL = ['#2347C8', '#2D54D6', '#1D3CB0', '#3862E2', '#2649BF', '#3159D8'];
-    const indCol = PAL[MAP.col[MAP.iIND][0]];
-    g.lineJoin = g.lineCap = 'round';
-    // country fills (neighbours never share a colour)
-    MAP.col.forEach(([c, rs]) => { if (!rs.length) return; g.beginPath(); rs.forEach(r => path(r, true)); g.fillStyle = PAL[c]; g.fill('evenodd'); });
-    // coastline glow, state/province lines, then country borders
-    MAP.col.forEach(([, rs]) => { if (!rs.length) return; g.beginPath(); rs.forEach(r => path(r, true)); g.strokeStyle = 'rgba(157,184,255,.45)'; g.lineWidth = 1.4 * k; g.stroke(); });
-    lines(MAP.adm, 'rgba(157,184,255,.34)', 1.1);
-    lines(MAP.bo, 'rgba(210,222,255,.9)', 2.2);
-    // India as depicted by the Government of India: all of J&K and Ladakh, incl. Aksai Chin
-    g.save(); g.beginPath(); path(MAP.cq, true); g.clip();
-    g.beginPath(); MAP.cf.forEach(r => path(r, true)); g.fillStyle = indCol; g.fill(); g.strokeStyle = indCol; g.lineWidth = 3.5 * k; g.stroke();
-    g.restore();
-    lines(MAP.ind, 'rgba(157,184,255,.5)', 1.2);
-    lines(MAP.cl, 'rgba(210,222,255,.9)', 2.2);
-    const tex = new THREE.CanvasTexture(cv);
-    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    return tex;
-  };
-  const mapTex = bakeMap();
-  ocean.material = new THREE.ShaderMaterial({
-    uniforms: Object.assign({ uDeep: { value: col('#050D36') }, uLit: { value: col('#0F2786') }, uRim: { value: col('#5D8BFF') }, uMap: { value: mapTex } }, dotsMat.uniforms),
-    vertexShader: `varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv; void main(){ vUv = uv; vW = normalize(position); vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform vec3 uDeep, uLit, uRim, uL, uHot, uSel; uniform sampler2D uMap, uHeat; uniform float uReveal, uTime, uSelOn;
-      varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv;
-      void main(){
-        float lam = clamp(dot(vN, uL), 0.0, 1.0);
-        vec3 sea = mix(uDeep, uLit, pow(lam, 1.4) * 0.9);
-        vec4 m = texture2D(uMap, vUv);
-        vec3 land = m.rgb * (0.62 + 0.55 * lam);
-        float heat = clamp(texture2D(uHeat, vUv).r, 0.0, 1.0);
-        float sel = 0.0;
-        if (uSelOn > 0.001) { float ang = acos(clamp(dot(vW, uSel), -1.0, 1.0)); float ph = fract(uTime * 0.5); float dd = (ang - ph * 0.45) * 30.0; sel = (exp(-dd * dd) * (1.0 - ph) + exp(-ang * ang * 1400.0) * 0.6) * uSelOn; }
-        land = mix(land, uHot, clamp(max(heat * 0.5, sel * 0.55), 0.0, 1.0));
-        vec3 c = mix(sea, land, m.a * uReveal);
-        float fr = pow(1.0 - max(dot(vN, vV), 0.0), 3.0);
-        c += uRim * fr * 0.7;
-        gl_FragColor = vec4(c, 1.0);
-      }`
-  });
-  // label anchors: countries (k=0) and states/provinces (k=1)
-  const REN = { 'N.W.F.P.': 'Khyber Pakhtunkhwa', 'Sind': 'Sindh', 'Baluchistan': 'Balochistan', 'F.C.T.': 'Islamabad', 'F.A.T.A.': '' };
-  LABELS = MAP.lb.map(([x, y, a, kd, name]) => [x, y, a, kd, name in REN ? REN[name] : name]).filter(l => l[4]).map(([x, y, a, kd, name]) => ({ n: ll(y / 100, x / 100, 1.002), a, kd, name, w: name.length * (kd ? 6.4 : 7.6) + 10 }));
-
-  // spikes + base rings per city
-  const spikeGeo = new THREE.CylinderGeometry(0.003, 0.0062, 1, 10, 1, true); spikeGeo.translate(0, 0.5, 0);
-  const ringGeo = new THREE.PlaneGeometry(1, 1);
-  const UP = new THREE.Vector3(0, 1, 0), FWD = new THREE.Vector3(0, 0, 1);
-  const ringMat = (burst, ph) => new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uPh: { value: ph }, uI: { value: 1 }, uT: { value: 0 }, uBurst: { value: burst }, uC: { value: col('#D8FF49') } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `uniform float uTime, uPh, uI, uT, uBurst; uniform vec3 uC; varying vec2 vUv;
-      void main(){ vec2 p = vUv * 2.0 - 1.0; float r = length(p); if (r > 1.0) discard; float a;
-        if (uBurst > 0.5) { a = smoothstep(0.1, 0.0, abs(r - uT)) * pow(1.0 - uT, 1.4); }
-        else { float t = fract(uTime * 0.45 + uPh); a = smoothstep(0.07, 0.0, abs(r - t)) * (1.0 - t) * 0.8 + smoothstep(0.42, 0.0, r) * 0.55; }
-        gl_FragColor = vec4(uC, a * uI); }`
-  });
-  C.forEach(c => {
-    c.n = ll(c.lat, c.lon, 1);
-    const s = new THREE.Mesh(spikeGeo, new THREE.ShaderMaterial({
-      uniforms: { uC: { value: col('#D8FF49') }, uI: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-      vertexShader: `varying float vY; void main(){ vY = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: `uniform vec3 uC; uniform float uI; varying float vY; void main(){ gl_FragColor = vec4(mix(vec3(1.0), uC, 0.78 + vY * 0.22), pow(clamp(1.0 - vY, 0.0, 1.0), 1.5) * 0.85 * uI); }`
-    }));
-    s.position.copy(c.n); s.quaternion.setFromUnitVectors(UP, c.n); s.scale.set(1, 0.0001, 1); scene.add(s); spikes.push(s);
-    const rg = new THREE.Mesh(ringGeo, ringMat(0, (c.i * 0.137) % 1));
-    rg.position.copy(c.n).multiplyScalar(1.003); rg.quaternion.setFromUnitVectors(FWD, c.n); rg.scale.setScalar(0.0001); scene.add(rg); rings.push(rg);
-  });
-
-  for (let k = 0; k < 6; k++) { const m = new THREE.Mesh(ringGeo, ringMat(1, 0)); m.visible = false; m.userData = { t: 1 }; scene.add(m); ringPool.push(m); }
-
-  // arcs between hubs, each with a travelling comet
-  const PAIRS = [['San Francisco', 'New York'], ['New York', 'London'], ['London', 'Berlin'], ['London', 'Bangalore'], ['Bangalore', 'Singapore'], ['Singapore', 'Sydney'], ['Singapore', 'Tokyo'], ['San Francisco', 'Tokyo'], ['New York', 'São Paulo'], ['London', 'Tel Aviv'], ['Berlin', 'Warsaw'], ['Delhi NCR', 'Dubai'], ['London', 'Lagos'], ['Paris', 'Nairobi'], ['Austin', 'Mexico City'], ['San Francisco', 'Sydney'], ['Amsterdam', 'Bangalore'], ['Seattle', 'Seoul']];
-  PAIRS.forEach(([a, b], k) => {
-    const ia = byName(a), ib = byName(b);
-    if (ia < 0 || ib < 0) return;
-    const A = C[ia].n, B = C[ib].n, ang = A.angleTo(B), sn = Math.sin(ang), alt = 0.03 + 0.34 * ang / Math.PI, pts = [];
-    for (let j = 0; j <= 48; j++) { const t = j / 48; const v = A.clone().multiplyScalar(Math.sin((1 - t) * ang) / sn).add(B.clone().multiplyScalar(Math.sin(t * ang) / sn)); pts.push(v.multiplyScalar(1.002 + alt * Math.sin(Math.PI * t))); }
-    const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 96, 0.0024, 6, false), new THREE.ShaderMaterial({
-      uniforms: { uTime: { value: 0 }, uSp: { value: 0.16 + (k % 5) * 0.025 }, uPh: { value: (k * 0.29) % 1 }, uA: { value: col('#86A6FF') }, uB: { value: col('#D8FF49') }, uR: { value: 0 }, uV: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      vertexShader: `varying float vU; void main(){ vU = uv.x; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: `uniform float uTime, uSp, uPh, uR, uV; uniform vec3 uA, uB; varying float vU;
-        void main(){ float head = fract(uTime * uSp + uPh) * 1.5 - 0.25; float d = head - vU; float tr = d > 0.0 ? smoothstep(0.3, 0.0, d) : 0.0;
-          float a = (0.12 + tr * 0.95) * smoothstep(0.0, 0.05, vU) * smoothstep(1.0, 0.95, vU) * step(vU, uR) * uV; gl_FragColor = vec4(mix(uA, uB, tr), a); }`
-    }));
-    scene.add(m); arcs.push(m);
-  });
-}
-
 /* ---------- camera + layout state ---------- */
 let W = 1, H = 1, desk = true, fitD = 4, tanH = Math.tan(17.5 * D2R), zMin = 0.42;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -392,6 +237,16 @@ const aimOffset = () => {
 };
 const ro = new ResizeObserver(layout); ro.observe(stage);
 
+// A route change that landed while the aggregate was in flight leaves nothing to bind: these nodes are detached.
+if (cancelled) return;
+// Every listener this block binds is registered through on(), so a route change that lands before the scene
+// exists can still unbind all of them (the full teardown is assigned once the scene and the frame loop are up).
+const bound = [];
+const on = (t, type, fn, opts) => { t.addEventListener(type, fn, opts); bound.push([t, type, fn, opts]); };
+dispose = () => { for (const [t, type, fn, opts] of bound) { try { t.removeEventListener(type, fn, opts); } catch {} } bound.length = 0; cancelAnimationFrame(boardRaf); };
+// Interactions are bound before anything heavy is built. The atlas bake and the first frame are the most
+// expensive work on this page, and a pin or a chip must answer during them: the reader can already see the
+// board. (Every handler below touches the scene only when it is called, and by then the scene exists.)
 /* ---------- selection, drawer ---------- */
 const sheet = $('#sheet');
 sheet.inert = true;
@@ -560,7 +415,11 @@ const select = (i, quiet) => {
   fillSheet(true); renderJobs(true);
   tgt.lat = clamp(c.lat, -55, 70); tgt.lon = shortest(cam.lon, c.lon); tgt.zoom = cityZoom();
   vel.lat = vel.lon = 0; follow = 2.4; flyUntil = T + 2; aimOffset();
-  if (dotsMat) dotsMat.uniforms.uSel.value.copy(c.n);
+  // The selection ring is a 3D object: it can only take a position once the scene has built the city's unit
+  // vector. The atlas bake is awaited between the scene's creation and those vectors, so a pin clicked during
+  // it used to copy `undefined` into the uniform and throw out of the listener. The drawer below is the answer
+  // the reader asked for; only the ring waits for the scene.
+  if (dotsMat && c.n) dotsMat.uniforms.uSel.value.copy(c.n);
   burst(c);
   try { history.replaceState(null, '', '#' + c.slug); } catch {}
   if (!quiet) stopTour();
@@ -579,12 +438,13 @@ const setFilter = f => {
   // The role chip is this globe's filter control; a press is a filter change on /radar.
   trackFilterChanged("/radar");
   document.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === f)));
-  C.forEach(c => { c.from = c.shown; c.to = countFor(c, f); c.t0 = T; c.dur = 0.8; });
+  C.forEach(c => { c.from = c.shown; c.to = countFor(c, f); c.t0 = boardNow(); c.dur = 0.8; });
   renderRank();
+  animateBoard();
   if (sel >= 0) { fillSheet(true); renderJobs(true); }
 };
 const onChipsClick = e => { const b = e.target.closest('.chip'); if (b) { stopTour(); setFilter(b.dataset.f); } };
-$('#chips').addEventListener('click', onChipsClick);
+on($('#chips'), 'click', onChipsClick);
 
 /* ---------- tour ---------- */
 const tourBtn = $('#tour');
@@ -597,7 +457,7 @@ const setTourIcon = () => {
 };
 const stopTour = () => { if (tourOn) { tourOn = false; setTourIcon(); } };
 const onTourbtnClick = () => { tourOn = !tourOn; setTourIcon(); if (tourOn) { tourIdx = 0; tourAt = T; } };
-tourBtn.addEventListener('click', onTourbtnClick);
+on(tourBtn, 'click', onTourbtnClick);
 
 /* ---------- pointer: drag, inertia, pinch, pick ---------- */
 const ptrs = new Map(); let drag = null, pinch = 0;
@@ -609,7 +469,9 @@ const pickAt = (x, y) => {
   ray.setFromCamera(new THREE.Vector2(x / W * 2 - 1, -(y / H) * 2 + 1), camera);
   const hit = ray.intersectObject(ocean)[0]; if (!hit) return -1;
   const p = hit.point.clone().normalize(); let bc = Math.cos(7 * D2R);
-  C.forEach(c => { const d = p.dot(c.n); if (d > bc) { bc = d; best = c.i; } });
+  // A city whose unit vector the scene has not built yet (the atlas bake is awaited before them) has no point
+  // on the sphere to measure against; it simply cannot be picked.
+  C.forEach(c => { if (!c.n) return; const d = p.dot(c.n); if (d > bc) { bc = d; best = c.i; } });
   return best;
 };
 const onStagePointerdown = e => {
@@ -620,7 +482,7 @@ const onStagePointerdown = e => {
   if (ptrs.size === 1) { drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, ts: e.timeStamp, moved: false, pin: e.target.closest('.pin') }; vel.lat = vel.lon = 0; }
   else { const [a, b] = [...ptrs.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); if (drag) drag.moved = true; }
 };
-stage.addEventListener('pointerdown', onStagePointerdown);
+on(stage, 'pointerdown', onStagePointerdown);
 const onStagePointermove = e => {
   if (!ptrs.has(e.pointerId)) { const t = e.target.closest('.pin'); hover = t ? +t.dataset.i : -1; return; }
   ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -635,7 +497,7 @@ const onStagePointermove = e => {
   follow = 22; flyUntil = 0;
   drag.x = e.clientX; drag.y = e.clientY; drag.ts = e.timeStamp;
 };
-stage.addEventListener('pointermove', onStagePointermove);
+on(stage, 'pointermove', onStagePointermove);
 const endPtr = e => {
   if (!ptrs.has(e.pointerId)) return;
   ptrs.delete(e.pointerId);
@@ -646,52 +508,52 @@ const endPtr = e => {
     drag = null; pinch = 0; follow = 9;
   } else pinch = 0;
 };
-stage.addEventListener('pointerup', endPtr); stage.addEventListener('pointercancel', endPtr);
+on(stage, 'pointerup', endPtr); on(stage, 'pointercancel', endPtr);
 const onStagePointerleave = () => { if (!drag) hover = -1; };
-stage.addEventListener('pointerleave', onStagePointerleave);
+on(stage, 'pointerleave', onStagePointerleave);
 const onPinselClick = e => { const p = e.target.closest('.pin'); if (p && e.detail === 0) select(+p.dataset.i); };
-pinsEl.addEventListener('click', onPinselClick);
+on(pinsEl, 'click', onPinselClick);
 const onStageWheel = e => { e.preventDefault(); stopTour(); idle = 0; tgt.zoom = clamp(tgt.zoom * Math.exp(e.deltaY * 0.0012), zMin, 1.6); follow = Math.max(follow, 8); };
-stage.addEventListener('wheel', onStageWheel, { passive: false });
+on(stage, 'wheel', onStageWheel, { passive: false });
 const onZinClick = () => { tgt.zoom = clamp(tgt.zoom * 0.78, zMin, 1.6); follow = 6; idle = 0; };
-$('#zin').addEventListener('click', onZinClick);
+on($('#zin'), 'click', onZinClick);
 const onZoutClick = () => { tgt.zoom = clamp(tgt.zoom * 1.28, zMin, 1.6); follow = 6; idle = 0; };
-$('#zout').addEventListener('click', onZoutClick);
+on($('#zout'), 'click', onZoutClick);
 const onHomeClick = () => { stopTour(); if (sel >= 0) closeSheet(); tgt.zoom = 1; tgt.lat = 22; follow = 3; flyUntil = T + 1.5; };
-$('#home').addEventListener('click', onHomeClick);
+on($('#home'), 'click', onHomeClick);
 
 /* ---------- drawer events ---------- */
-$('#shClose').addEventListener('click', closeSheet);
+on($('#shClose'), 'click', closeSheet);
 const onShshareClick = () => {
   const c = C[sel]; if (!c) return;
   const txt = `${fmt(c.to)} open roles in ${c.name} right now on Career Monke`;
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(() => toast(`Copied: "${txt}"`), () => toast('Copying is blocked here. The city link ends in #' + c.slug));
   else toast('Copying is blocked here. The city link ends in #' + c.slug);
 };
-$('#shShare').addEventListener('click', onShshareClick);
+on($('#shShare'), 'click', onShshareClick);
 const onDocumentqueryselClick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', String(x === b))); renderJobs(false); };
 const tabsEl = document.querySelector('.tabs');
-if (tabsEl) tabsEl.addEventListener('click', onDocumentqueryselClick);
+if (tabsEl) on(tabsEl, 'click', onDocumentqueryselClick);
 let y0 = null, dy = 0; const head = $('#shHead');
   const onHeadPointerdown = e => { if (desk || e.target.closest('button')) return; y0 = e.clientY; dy = 0; sheet.style.transition = 'none'; try { head.setPointerCapture(e.pointerId); } catch {} };
-head.addEventListener('pointerdown', onHeadPointerdown);
+on(head, 'pointerdown', onHeadPointerdown);
   const onHeadPointermove = e => { if (y0 === null) return; dy = Math.max(0, e.clientY - y0); sheet.style.transform = `translateY(${dy}px)`; };
-head.addEventListener('pointermove', onHeadPointermove);
+on(head, 'pointermove', onHeadPointermove);
   const up = () => { if (y0 === null) return; y0 = null; sheet.style.transition = ''; if (dy > 90) closeSheet(); else sheet.style.transform = ''; };
-  head.addEventListener('pointerup', up);
-  head.addEventListener('pointercancel', up);
+  on(head, 'pointerup', up);
+  on(head, 'pointercancel', up);
 
 /* ---------- board, list toggle ---------- */
 const onRankelClick = e => { const b = e.target.closest('button'); if (b) select(+b.dataset.i); };
-rankEl.addEventListener('click', onRankelClick);
+on(rankEl, 'click', onRankelClick);
 const onRankelPointerover = e => { const b = e.target.closest('button'); hover = b ? +b.dataset.i : -1; };
-rankEl.addEventListener('pointerover', onRankelPointerover);
+on(rankEl, 'pointerover', onRankelPointerover);
 const onRankelPointerleave = () => { hover = -1; };
-rankEl.addEventListener('pointerleave', onRankelPointerleave);
+on(rankEl, 'pointerleave', onRankelPointerleave);
 const onLmlistClick = () => { app.classList.add('list'); $('#lmList').setAttribute('aria-pressed', 'true'); $('#lmMap').setAttribute('aria-pressed', 'false'); };
-$('#lmList').addEventListener('click', onLmlistClick);
+on($('#lmList'), 'click', onLmlistClick);
 const onLmmapClick = () => { app.classList.remove('list'); $('#lmList').setAttribute('aria-pressed', 'false'); $('#lmMap').setAttribute('aria-pressed', 'true'); };
-$('#lmMap').addEventListener('click', onLmmapClick);
+on($('#lmMap'), 'click', onLmmapClick);
 
 /* ---------- search ---------- */
 const qEl = $('#q'), sugg = $('#sugg'); let sIdx = -1, sItems = [];
@@ -720,20 +582,20 @@ const runSearch = () => {
 };
 const closeSugg = () => { sugg.classList.remove('on'); qEl.setAttribute('aria-expanded', 'false'); };
 const choose = it => { if (!it) return; qEl.value = it.k === 'c' ? it.c.name : it.co; closeSugg(); qEl.blur(); select(it.c.i); };
-qEl.addEventListener('input', runSearch); const onQelFocus = () => { stopTour(); runSearch(); };
-qEl.addEventListener('focus', onQelFocus);
+on(qEl, 'input', runSearch); const onQelFocus = () => { stopTour(); runSearch(); };
+on(qEl, 'focus', onQelFocus);
 const onQelKeydown = e => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sIdx = clamp(sIdx + (e.key === 'ArrowDown' ? 1 : -1), 0, sItems.length - 1); sugg.querySelectorAll('button').forEach((b, k) => b.classList.toggle('act', k === sIdx)); }
   else if (e.key === 'Enter') { e.preventDefault(); choose(sItems[Math.max(0, sIdx)]); }
   else if (e.key === 'Escape') { closeSugg(); qEl.blur(); }
 };
-qEl.addEventListener('keydown', onQelKeydown);
+on(qEl, 'keydown', onQelKeydown);
 const onSuggPointerdown = e => e.preventDefault();
-sugg.addEventListener('pointerdown', onSuggPointerdown);
+on(sugg, 'pointerdown', onSuggPointerdown);
 const onSuggClick = e => { const b = e.target.closest('button'); if (b) choose(sItems[+b.dataset.k]); };
-sugg.addEventListener('click', onSuggClick);
+on(sugg, 'click', onSuggClick);
 const onQelBlur = () => { clearTimeout(blurT); blurT = setTimeout(closeSugg, 120); };
-qEl.addEventListener('blur', onQelBlur);
+on(qEl, 'blur', onQelBlur);
 
 /* ---------- keyboard ---------- */
 const onKeydown = e => {
@@ -745,9 +607,227 @@ const onKeydown = e => {
   if (e.key === '-') tgt.zoom = clamp(tgt.zoom * 1.25, zMin, 1.6);
 };
 // Both of these live on window, so they outlive the component unless they are removed by name.
-window.addEventListener('keydown', onKeydown);
+on(window, 'keydown', onKeydown);
 const fromHash = () => { const s = location.hash.slice(1); const c = C.find(x => x.slug === s); if (c && c.i !== sel) select(c.i, true); else if (!s && sel >= 0) closeSheet(); };
-window.addEventListener('hashchange', fromHash);
+on(window, 'hashchange', fromHash);
+
+/* ---------- three.js scene ---------- */
+const ll = (lat, lon, r = 1) => { const p = (90 - lat) * D2R, t = (lon + 180) * D2R; return new THREE.Vector3(-r * Math.sin(p) * Math.cos(t), r * Math.cos(p), r * Math.sin(p) * Math.sin(t)); };
+// Map data: countries from world-atlas 50m (Natural Earth, public domain); states/provinces from datamaps (MIT, Natural Earth);
+// India boundary from leaflet-india-boundary (ODbL, (c) OpenStreetMap contributors). Coordinates are delta-encoded lon/lat x100.
+const loader = $('#loader');
+const MAP = await mapPromise;
+if (cancelled) return;
+const fail = msg => { $('#loadTxt').textContent = msg; loader.querySelector('i').style.display = 'none'; };
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.setClearColor(0x000000, 0);
+} catch {
+  renderer = null;
+}
+if (!renderer) {
+  // A device without WebGL gets the design's own message in the loader and the React fallback, and the
+  // effect ends here: no frame loop, no listeners, nothing left to tear down.
+  const message = 'This browser could not start WebGL, so the 3D globe cannot draw here.';
+  fail(message);
+  onError(message);
+  return;
+}
+
+// The job heat is baked into a texture instead of summed per fragment. The shader used to loop over 24
+// city hubs for every pixel of the globe, and that loop is what made the globe lag: measured on the live
+// page at 1528x757, the ocean pass cost 59 ms of a frame with the loop and 11 ms reading a baked heat map
+// (same shader, same frame, same GPU). The field only moves while the counts animate, so it is re-baked
+// at most every 80 ms; see the frame loop.
+const HEAT_W = 1024, HEAT_H = 512;
+const heatCanvas = document.createElement('canvas'); heatCanvas.width = HEAT_W; heatCanvas.height = HEAT_H;
+const heatCtx = heatCanvas.getContext('2d');
+const heatTex = new THREE.CanvasTexture(heatCanvas);
+heatTex.minFilter = THREE.LinearFilter; heatTex.magFilter = THREE.LinearFilter;
+heatTex.generateMipmaps = false; heatTex.wrapS = heatTex.wrapT = THREE.ClampToEdgeWrapping;
+let heatSig = -1, heatAt = -1;
+// One additive blob per city, in the same equirectangular space as the map texture. The shader's falloff
+// was exp(-(1 - cos a) * k) with k = 2400 - 1500w, a Gaussian of sigma = 1/sqrt(k) radians (1 - cos a ~
+// a^2/2), so a blob of that sigma and amplitude 0.35 + 0.65w reproduces it; 'lighter' adds the blobs and
+// clamps the sum exactly as the loop did. Nothing else about the look changes.
+const bakeHeat = (now) => {
+  heatAt = now;
+  const g = heatCtx;
+  if (!g) return;
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, HEAT_W, HEAT_H);
+  g.globalCompositeOperation = 'lighter';
+  for (const c of C) {
+    const w = c.heat || 0;
+    if (!(w > 0.001)) continue;
+    const x = (c.lon + 180) / 360 * HEAT_W, y = (90 - c.lat) / 180 * HEAT_H;
+    const sig = (1 / Math.sqrt(2400 - 1500 * w)) * (HEAT_W / (2 * Math.PI));
+    const rad = Math.max(2, sig * 3.2);
+    const amp = 0.35 + 0.65 * w;
+    const grad = g.createRadialGradient(x, y, 0, x, y, rad);
+    for (let s = 0; s <= 8; s++) {
+      const t = s / 9;
+      grad.addColorStop(t, `rgba(255,255,255,${(amp * Math.exp(-((t * rad / sig) ** 2) / 2)).toFixed(3)})`);
+    }
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+  }
+  g.globalCompositeOperation = 'source-over';
+  heatTex.needsUpdate = true;
+};
+
+const col = h => new THREE.Color(h);
+if (renderer) {
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(35, 1, 0.1, 200);
+  ray = new THREE.Raycaster();
+  const LIGHT = new THREE.Vector3(-0.45, 0.55, 0.7).normalize();
+
+  ocean = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), new THREE.ShaderMaterial({
+    uniforms: { uDeep: { value: col('#050D36') }, uLit: { value: col('#14309A') }, uRim: { value: col('#5D8BFF') }, uL: { value: LIGHT } },
+    vertexShader: `varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform vec3 uDeep, uLit, uRim, uL; varying vec3 vN; varying vec3 vV; void main(){ float lam = clamp(dot(vN, uL), 0.0, 1.0); vec3 c = mix(uDeep, uLit, pow(lam, 1.4) * 0.9); float fr = pow(1.0 - max(dot(vN, vV), 0.0), 3.0); c += uRim * fr * 0.7; gl_FragColor = vec4(c, 1.0); }`
+  }));
+  scene.add(ocean);
+
+  const atm = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 48), new THREE.ShaderMaterial({
+    uniforms: { uC: { value: col('#5A86FF') } }, side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform vec3 uC; varying vec3 vN; varying vec3 vV; void main(){ float f = dot(vN, vV); float a = pow(clamp(-f * 1.9, 0.0, 1.0), 2.6); gl_FragColor = vec4(uC, a * 0.78); }`
+  }));
+  atm.scale.setScalar(1.17);
+  scene.add(atm);
+
+  // stars
+  { const n = 1400, pos = new Float32Array(n * 3), s = new Float32Array(n), rr = new Float32Array(n), r = R(42);
+    for (let i = 0; i < n; i++) { const v = new THREE.Vector3(r() * 2 - 1, r() * 2 - 1, r() * 2 - 1).normalize().multiplyScalar(30 + r() * 30); pos.set([v.x, v.y, v.z], i * 3); s[i] = 0.6 + r() ** 3 * 2.2; rr[i] = r(); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('aS', new THREE.BufferAttribute(s, 1)); g.setAttribute('aR', new THREE.BufferAttribute(rr, 1));
+    const m = new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uPR: { value: renderer.getPixelRatio() } }, transparent: true, depthWrite: false,
+      vertexShader: `uniform float uTime, uPR; attribute float aS, aR; varying float vA; void main(){ vA = 0.3 + 0.7 * abs(sin(uTime * 0.5 + aR * 40.0)); gl_PointSize = aS * uPR; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `varying float vA; void main(){ vec2 p = gl_PointCoord * 2.0 - 1.0; float r = dot(p, p); if (r > 1.0) discard; gl_FragColor = vec4(0.82, 0.88, 1.0, vA * (1.0 - r) * 0.75); }` });
+    scene.add(new THREE.Points(g, m)); scene.userData.stars = m; }
+
+  // Political map: countries, state/province lines and India's boundary are painted once
+  // into an equirectangular canvas, then wrapped on the globe as a texture. One draw call,
+  // crisp borders, and the job heat glows lime on top of the land in the same shader.
+  dotsMat = { uniforms: { uTime: { value: 0 }, uReveal: { value: 0 }, uSelOn: { value: 0 }, uSel: { value: new THREE.Vector3(1, 0, 0) }, uL: { value: LIGHT },
+    uHeat: { value: heatTex }, uHot: { value: col('#D8FF49') } } };
+  const bakeMap = async () => {
+    // The atlas is RGBA, so 8192x4096 is 134 MB on the GPU and 2048x1024 is 8.4 MB. Phones get the
+    // small one; desktops keep the design's own size up to the device cap.
+    const texCap = matchMedia('(pointer: coarse)').matches ? 2048 : 8192;
+    const TW = Math.min(texCap, renderer.capabilities.maxTextureSize || 4096), TH = TW / 2, k = TW / 8192;
+    const cv = document.createElement('canvas'); cv.width = TW; cv.height = TH;
+    const g = cv.getContext('2d'), sx = TW / 360, sy = TH / 180;
+    const path = (q, close) => { let x = 0, y = 0; for (let i = 0; i < q.length; i += 2) { x += q[i]; y += q[i + 1]; const X = (x / 100 + 180) * sx, Y = (90 - y / 100) * sy; i ? g.lineTo(X, Y) : g.moveTo(X, Y); } if (close) g.closePath(); };
+    const lines = (arr, style, w) => { g.beginPath(); arr.forEach(q => path(q, false)); g.strokeStyle = style; g.lineWidth = w * k; g.stroke(); };
+    const PAL = ['#2347C8', '#2D54D6', '#1D3CB0', '#3862E2', '#2649BF', '#3159D8'];
+    const indCol = PAL[MAP.col[MAP.iIND][0]];
+    g.lineJoin = g.lineCap = 'round';
+    // A few hundred country polygons painted into one canvas is one long main-thread block (measured 600-700 ms on
+    // the live page) right when the reader is waiting for the globe. Painted in slices with a task boundary between
+    // them the browser can paint and answer input while it builds: same pixels, same texture, same look.
+    // A timer task, not a frame: rAF is paused in a hidden tab and this runs a dozen times while the atlas is
+    // painted, so a background /radar would never finish. One task per slice is all that is needed here.
+    const breathe = () => new Promise(r => setTimeout(r, 0));
+    const nCol = MAP.col.length;
+    // country fills (neighbours never share a colour)
+    for (let i = 0; i < nCol; i++) {
+      const [c, rs] = MAP.col[i];
+      if (rs.length) { g.beginPath(); rs.forEach(r => path(r, true)); g.fillStyle = PAL[c]; g.fill('evenodd'); }
+      if (i % 32 === 31) await breathe();
+    }
+    // coastline glow, state/province lines, then country borders
+    for (let i = 0; i < nCol; i++) {
+      const rs = MAP.col[i][1];
+      if (rs.length) { g.beginPath(); rs.forEach(r => path(r, true)); g.strokeStyle = 'rgba(157,184,255,.45)'; g.lineWidth = 1.4 * k; g.stroke(); }
+      if (i % 32 === 31) await breathe();
+    }
+    lines(MAP.adm, 'rgba(157,184,255,.34)', 1.1);
+    lines(MAP.bo, 'rgba(210,222,255,.9)', 2.2);
+    // India as depicted by the Government of India: all of J&K and Ladakh, incl. Aksai Chin
+    g.save(); g.beginPath(); path(MAP.cq, true); g.clip();
+    g.beginPath(); MAP.cf.forEach(r => path(r, true)); g.fillStyle = indCol; g.fill(); g.strokeStyle = indCol; g.lineWidth = 3.5 * k; g.stroke();
+    g.restore();
+    lines(MAP.ind, 'rgba(157,184,255,.5)', 1.2);
+    lines(MAP.cl, 'rgba(210,222,255,.9)', 2.2);
+    const tex = new THREE.CanvasTexture(cv);
+    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    return tex;
+  };
+  const mapTex = await bakeMap();
+  ocean.material = new THREE.ShaderMaterial({
+    uniforms: Object.assign({ uDeep: { value: col('#050D36') }, uLit: { value: col('#0F2786') }, uRim: { value: col('#5D8BFF') }, uMap: { value: mapTex } }, dotsMat.uniforms),
+    vertexShader: `varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv; void main(){ vUv = uv; vW = normalize(position); vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform vec3 uDeep, uLit, uRim, uL, uHot, uSel; uniform sampler2D uMap, uHeat; uniform float uReveal, uTime, uSelOn;
+      varying vec3 vN; varying vec3 vV; varying vec3 vW; varying vec2 vUv;
+      void main(){
+        float lam = clamp(dot(vN, uL), 0.0, 1.0);
+        vec3 sea = mix(uDeep, uLit, pow(lam, 1.4) * 0.9);
+        vec4 m = texture2D(uMap, vUv);
+        vec3 land = m.rgb * (0.62 + 0.55 * lam);
+        float heat = clamp(texture2D(uHeat, vUv).r, 0.0, 1.0);
+        float sel = 0.0;
+        if (uSelOn > 0.001) { float ang = acos(clamp(dot(vW, uSel), -1.0, 1.0)); float ph = fract(uTime * 0.5); float dd = (ang - ph * 0.45) * 30.0; sel = (exp(-dd * dd) * (1.0 - ph) + exp(-ang * ang * 1400.0) * 0.6) * uSelOn; }
+        land = mix(land, uHot, clamp(max(heat * 0.5, sel * 0.55), 0.0, 1.0));
+        vec3 c = mix(sea, land, m.a * uReveal);
+        float fr = pow(1.0 - max(dot(vN, vV), 0.0), 3.0);
+        c += uRim * fr * 0.7;
+        gl_FragColor = vec4(c, 1.0);
+      }`
+  });
+  // label anchors: countries (k=0) and states/provinces (k=1)
+  const REN = { 'N.W.F.P.': 'Khyber Pakhtunkhwa', 'Sind': 'Sindh', 'Baluchistan': 'Balochistan', 'F.C.T.': 'Islamabad', 'F.A.T.A.': '' };
+  LABELS = MAP.lb.map(([x, y, a, kd, name]) => [x, y, a, kd, name in REN ? REN[name] : name]).filter(l => l[4]).map(([x, y, a, kd, name]) => ({ n: ll(y / 100, x / 100, 1.002), a, kd, name, w: name.length * (kd ? 6.4 : 7.6) + 10 }));
+
+  // spikes + base rings per city
+  const spikeGeo = new THREE.CylinderGeometry(0.003, 0.0062, 1, 10, 1, true); spikeGeo.translate(0, 0.5, 0);
+  const ringGeo = new THREE.PlaneGeometry(1, 1);
+  const UP = new THREE.Vector3(0, 1, 0), FWD = new THREE.Vector3(0, 0, 1);
+  const ringMat = (burst, ph) => new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uPh: { value: ph }, uI: { value: 1 }, uT: { value: 0 }, uBurst: { value: burst }, uC: { value: col('#D8FF49') } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform float uTime, uPh, uI, uT, uBurst; uniform vec3 uC; varying vec2 vUv;
+      void main(){ vec2 p = vUv * 2.0 - 1.0; float r = length(p); if (r > 1.0) discard; float a;
+        if (uBurst > 0.5) { a = smoothstep(0.1, 0.0, abs(r - uT)) * pow(1.0 - uT, 1.4); }
+        else { float t = fract(uTime * 0.45 + uPh); a = smoothstep(0.07, 0.0, abs(r - t)) * (1.0 - t) * 0.8 + smoothstep(0.42, 0.0, r) * 0.55; }
+        gl_FragColor = vec4(uC, a * uI); }`
+  });
+  C.forEach(c => {
+    c.n = ll(c.lat, c.lon, 1);
+    const s = new THREE.Mesh(spikeGeo, new THREE.ShaderMaterial({
+      uniforms: { uC: { value: col('#D8FF49') }, uI: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      vertexShader: `varying float vY; void main(){ vY = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `uniform vec3 uC; uniform float uI; varying float vY; void main(){ gl_FragColor = vec4(mix(vec3(1.0), uC, 0.78 + vY * 0.22), pow(clamp(1.0 - vY, 0.0, 1.0), 1.5) * 0.85 * uI); }`
+    }));
+    s.position.copy(c.n); s.quaternion.setFromUnitVectors(UP, c.n); s.scale.set(1, 0.0001, 1); scene.add(s); spikes.push(s);
+    const rg = new THREE.Mesh(ringGeo, ringMat(0, (c.i * 0.137) % 1));
+    rg.position.copy(c.n).multiplyScalar(1.003); rg.quaternion.setFromUnitVectors(FWD, c.n); rg.scale.setScalar(0.0001); scene.add(rg); rings.push(rg);
+  });
+
+  for (let k = 0; k < 6; k++) { const m = new THREE.Mesh(ringGeo, ringMat(1, 0)); m.visible = false; m.userData = { t: 1 }; scene.add(m); ringPool.push(m); }
+
+  // arcs between hubs, each with a travelling comet
+  const PAIRS = [['San Francisco', 'New York'], ['New York', 'London'], ['London', 'Berlin'], ['London', 'Bangalore'], ['Bangalore', 'Singapore'], ['Singapore', 'Sydney'], ['Singapore', 'Tokyo'], ['San Francisco', 'Tokyo'], ['New York', 'São Paulo'], ['London', 'Tel Aviv'], ['Berlin', 'Warsaw'], ['Delhi NCR', 'Dubai'], ['London', 'Lagos'], ['Paris', 'Nairobi'], ['Austin', 'Mexico City'], ['San Francisco', 'Sydney'], ['Amsterdam', 'Bangalore'], ['Seattle', 'Seoul']];
+  PAIRS.forEach(([a, b], k) => {
+    const ia = byName(a), ib = byName(b);
+    if (ia < 0 || ib < 0) return;
+    const A = C[ia].n, B = C[ib].n, ang = A.angleTo(B), sn = Math.sin(ang), alt = 0.03 + 0.34 * ang / Math.PI, pts = [];
+    for (let j = 0; j <= 48; j++) { const t = j / 48; const v = A.clone().multiplyScalar(Math.sin((1 - t) * ang) / sn).add(B.clone().multiplyScalar(Math.sin(t * ang) / sn)); pts.push(v.multiplyScalar(1.002 + alt * Math.sin(Math.PI * t))); }
+    const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 96, 0.0024, 6, false), new THREE.ShaderMaterial({
+      uniforms: { uTime: { value: 0 }, uSp: { value: 0.16 + (k % 5) * 0.025 }, uPh: { value: (k * 0.29) % 1 }, uA: { value: col('#86A6FF') }, uB: { value: col('#D8FF49') }, uR: { value: 0 }, uV: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      vertexShader: `varying float vU; void main(){ vU = uv.x; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `uniform float uTime, uSp, uPh, uR, uV; uniform vec3 uA, uB; varying float vU;
+        void main(){ float head = fract(uTime * uSp + uPh) * 1.5 - 0.25; float d = head - vU; float tr = d > 0.0 ? smoothstep(0.3, 0.0, d) : 0.0;
+          float a = (0.12 + tr * 0.95) * smoothstep(0.0, 0.05, vU) * smoothstep(1.0, 0.95, vU) * step(vU, uR) * uV; gl_FragColor = vec4(mix(uA, uB, tr), a); }`
+    }));
+    scene.add(m); arcs.push(m);
+  });
+}
 
 /* ---------- live feed ---------- */
 // His file ran this ticker off a 3-second timer that announced an invented company and role, and
@@ -757,26 +837,22 @@ window.addEventListener('hashchange', fromHash);
 
 /* ---------- frame loop ---------- */
 const tip = renderer ? new THREE.Vector3() : null, pv = renderer ? new THREE.Vector3() : null;
-let lastTotal = '', firstFrame = true, measured = false;
-const measure = () => { C.forEach(c => { c.pw = c.el.offsetWidth || c.pw; c.ph = c.el.offsetHeight || c.ph; }); };
+let firstFrame = true;
+// The loader's removal timer, held so the teardown can cancel it like every other timer this effect starts.
+let loaderT = 0;
 let lastHover = -2;
 const frame = now => {
+  // A route change during the atlas bake lands here: the scene is still being built when the component is gone,
+  // so the loop must stop itself rather than keep drawing into a detached canvas.
+  if (cancelled) { cancelAnimationFrame(frameRaf); return; }
   const dt = Math.min(0.05, last ? (now - last) / 1000 : 0.016); last = now; T += dt; idle += dt;
   if (intro < 1) intro = Math.min(1, intro + dt / 2.6);
 
-  // counts
-  let maxS = 1, total = 0, lenChanged = false;
-  for (const c of C) {
-    const k = clamp((T - c.t0) / c.dur, 0, 1); c.shown = c.from + (c.to - c.from) * ease3(k);
-    maxS = Math.max(maxS, c.shown); total += c.shown;
-    const txt = fmt(c.shown);
-    if (txt !== c.lastTxt) { if (txt.length !== c.lastTxt.length) lenChanged = true; c.num.textContent = txt; c.lastTxt = txt; c.el.setAttribute('aria-label', `${c.name}, ${txt} jobs`); }
-    if (c.rk && c.rkLast !== txt) { c.rk.textContent = txt; c.rkLast = txt; }
-  }
-  const kTotal = clamp((T - 0.5) / 2.2, 0, 1);
-  const tt = fmt(Math.max(SITE_TOTAL || total, total) * (SITE_TOTAL ? ease3(kTotal) : 1));
-  if (tt !== lastTotal) { $('#total').textContent = tt; lastTotal = tt; }
-  if (lenChanged || !measured) { measure(); measured = true; }
+  // counts: advanced by animateBoard() on its own clock (they start when the data lands, not when the first frame
+  // does). The frame loop only reads them, so it writes no text and never forces a layout.
+  let maxS = 1;
+  for (const c of C) { maxS = Math.max(maxS, c.shown); }
+  if (!measured) { measure(); measured = true; }
 
   // feed + tour
   if (tourOn && T >= tourAt) { const order = [...C].sort((a, b) => b.to - a.to).slice(0, 9); select(order[tourIdx % order.length].i, true); tourIdx++; tourAt = T + 5.5; }
@@ -824,13 +900,21 @@ const frame = now => {
     c.heat = c.w * grow;
     sig += c.heat * (k + 1);
   });
-  // Re-bake only when the field actually moved, and at most every 80 ms: the weights animate for the
-  // length of the intro and of a filter change, and each bake uploads a 2 MB texture.
-  if (Math.abs(sig - heatSig) > 0.004 && T - heatAt > 0.08) { heatSig = sig; bakeHeat(T); }
+  // Re-bake only when the field actually moved, and at most every 150 ms: the weights animate for the length of
+  // the intro and of a filter change, and each bake uploads a 1 MB texture. 80 ms re-baked the same field ~30
+  // times over one intro for no visible difference.
+  if (Math.abs(sig - heatSig) > 0.004 && T - heatAt > 0.15) { heatSig = sig; bakeHeat(T); }
   ringPool.forEach(m => { if (m.userData.t < 1) { m.userData.t = Math.min(1, m.userData.t + dt / 1.6); m.material.uniforms.uT.value = m.userData.t; m.scale.setScalar(m.userData.s * 2.2); if (m.userData.t >= 1) m.visible = false; } });
 
   renderer.render(scene, camera);
-  if (firstFrame) { firstFrame = false; loader.classList.add('off'); if (location.hash) { clearTimeout(hashT); hashT = setTimeout(fromHash, RM ? 0 : 1600); } }
+  if (firstFrame) {
+    firstFrame = false;
+    loader.classList.add('off');
+    // The label used to stay in the document at opacity 0 for the life of the page, so "Loading the globe" was
+    // still in the DOM (and in the page's text) long after the globe was live. Take it out once the fade ends.
+    loaderT = setTimeout(() => { loaderT = 0; if (!cancelled) loader.remove(); }, 800);
+    if (location.hash) { clearTimeout(hashT); hashT = setTimeout(fromHash, RM ? 0 : 1600); }
+  }
 
   // pins: projected after render, same frame, one transform each
   const cd = camera.position.clone().normalize();
@@ -857,7 +941,8 @@ const frame = now => {
     if (!mini) kept.push({ x, y, w, h });
     if (mini !== c.mini) { c.el.classList.toggle('mini', mini); c.mini = mini; }
     if (c.flip !== c.fl) { c.el.classList.toggle('l', c.flip); c.fl = c.flip; }
-    c.el.style.transform = `translate3d(${c.sx.toFixed(1)}px,${c.sy.toFixed(1)}px,0) translate(${c.flip ? '-100%' : '0'},-50%) scale(${c.sc.toFixed(3)})`;
+    const tf = `translate3d(${c.sx.toFixed(1)}px,${c.sy.toFixed(1)}px,0) translate(${c.flip ? '-100%' : '0'},-50%) scale(${c.sc.toFixed(3)})`;
+    if (tf !== c.tf) { c.el.style.transform = tf; c.tf = tf; }
   }
   // map labels: country names, then state names once zoomed in; they never cover a job pin
   if (LABELS) {
@@ -882,7 +967,8 @@ const frame = now => {
       if (el._t !== L.name) { el.textContent = L.name; el._t = L.name; }
       if (el._k !== L.kd) { el.className = 'lab ' + (L.kd ? 's' : 'c'); el._k = L.kd; }
       el.style.opacity = clamp((f - 0.35) / 0.25, 0, 1).toFixed(2);
-      el.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-50%)`;
+      const ltf = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-50%)`;
+      if (ltf !== el._tf) { el.style.transform = ltf; el._tf = ltf; }
       if (el.style.visibility !== 'visible') el.style.visibility = 'visible';
     }
     for (let i = used; i < labPool.length; i++) if (labPool[i].style.visibility !== 'hidden') labPool[i].style.visibility = 'hidden';
@@ -931,6 +1017,8 @@ frameRaf = requestAnimationFrame(frame);
     window.removeEventListener('hashchange', fromHash);
     cancelAnimationFrame(frameRaf);
     cancelAnimationFrame(countRaf);
+    cancelAnimationFrame(boardRaf);
+    if (loaderT) clearTimeout(loaderT);
     if (blurT) clearTimeout(blurT);
     if (hashT) clearTimeout(hashT);
     if (jobsT) clearTimeout(jobsT);

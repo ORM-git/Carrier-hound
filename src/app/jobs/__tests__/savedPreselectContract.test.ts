@@ -22,6 +22,18 @@ describe("jobs page saved preselection", () => {
     expect(src).not.toContain('<SavedPrioritiesNote where="bar"');
     expect(src).toMatch(/savedPriorities=\{[\s\S]{0,200}setPreferencesOpen\(true\)/);
   });
+  it("a city picked on the globe drops the saved country for that navigation, and nothing else", () => {
+    // The globe's city link (?city=...) is an explicit act: the reader picked that city on the map. A saved
+    // Country=IN narrowing San Francisco is a contradiction - it matched nothing, so the drawer's "Explore all
+    // 32,409 jobs" landed on an empty feed. Only the country key is dismissed, and only when city= is present:
+    // the saved row is untouched and every other route still applies it.
+    expect(src).toMatch(/if \(params\.get\("city"\)\) setDismissedSaved\(\(prev\) => \(prev\.includes\("countryCode"\)/);
+    // The city itself still reaches the feed as a location, and the saved country is dismissed rather than
+    // rewritten: nothing in this branch sets a filter value or a URL parameter.
+    expect(src).toMatch(/const qLocation = params\.get\("location"\) \|\| params\.get\("city"\)/);
+    expect(src).not.toMatch(/params\.get\("city"\)[^\n]*setSelectedCountryCode/);
+  });
+
   it("dismisses explicit controls, but resets the session back to saved display", () => {
     expect(src).toMatch(/handleFilterChange[\s\S]{0,120}dismissSaved\(/);
     expect(src).toMatch(/handleResetFilters = \(\) => \{\s*resetSessionFilters\(\)/);

@@ -890,8 +890,15 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (preferences?.employmentTypes?.length && !explicitJobType && !isExplicitClear(jobType)) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
         const prefMinSalary = preferences?.minSalary ?? (preferences as any)?.min_salary ?? salaryMin;
         if (prefMinSalary) recParams.set("minSalary", String(prefMinSalary));
-        const prefCountry = (preferences as any)?.country ?? (preferences as any)?.countryCode ?? countryCode;
-        if (prefCountry && prefCountry !== "all") recParams.set("countryCode", String(prefCountry));
+        // An explicit clear (countryCode="all", what the bar sends when a saved country is removed) must not be
+        // undone here. The route reads countryCode before country_code, so sending the saved row beside the clear
+        // answered the saved country and the dismissal never applied: a reader who picked San Francisco on the
+        // globe still got their saved Country=IN and an empty feed. With the clear sent alone, the route's own
+        // countryCleared branch (recommended/route.ts) drops the saved country for that request.
+        if (!isExplicitClear(countryCode)) {
+          const prefCountry = (preferences as any)?.country ?? (preferences as any)?.countryCode ?? countryCode;
+          if (prefCountry && prefCountry !== "all") recParams.set("countryCode", String(prefCountry));
+        }
         if (category && category !== "all") recParams.set("category", category);
         if (remoteOnly) recParams.set("remoteOnly", "true");
         if (location && location !== "all") recParams.set("location", location);
