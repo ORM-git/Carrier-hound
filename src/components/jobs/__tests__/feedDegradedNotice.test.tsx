@@ -32,4 +32,17 @@ describe("the line above a degraded list", () => {
 
     expect(screen.getByTestId("feed-degraded-wider").textContent).toMatch(/wider than your filters/i);
   });
+
+  it("names the preview fallback as a list the reader did not ask for", () => {
+    // A 5xx on the search is answered from the general list: defensible, but it must not pass itself off as the
+    // search the reader ran. Same line, same register, its own words.
+    const onRetry = vi.fn();
+    render(<FeedDegradedNotice reason="preview-fallback" onRetry={onRetry} />);
+
+    expect(screen.getByTestId("feed-degraded-preview").textContent).toMatch(/could not be loaded from your search/i);
+    expect(screen.getByTestId("feed-degraded-preview").textContent).toMatch(/recent jobs instead/i);
+    expect(screen.queryByText(/wider than your filters/i)).toBeNull();
+    fireEvent.click(screen.getByTestId("feed-degraded-retry"));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
 });

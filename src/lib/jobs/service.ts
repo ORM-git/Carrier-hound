@@ -838,6 +838,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     isRequiredYearsRangeActive(requiredYears)
   );
   const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || identityFiltersActive || !candidate || relevanceTerms.length === 0);
+  // Why the preview list below is being served *instead of* the search the reader asked for. Null on the ordinary
+  // preview path (a guest browsing with no server): there the list is the answer, not a fallback. A failure sets it,
+  // and the list then renders with the notice above it rather than passing itself off as the reader's search.
+  let previewFallback: "preview-fallback" | null = null;
   if (shouldUseServer) {
     try {
       let token: string | undefined;
@@ -1232,6 +1236,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // Two reads of the same 200 and neither body could be read. The search itself is not the thing that
         // failed, but there is nothing to show, so the degraded state is now the honest one.
         log.warn("Server search answered 200 twice with an unreadable body, falling back to public preview query.");
+        previewFallback = "preview-fallback";
       } else if (res.status === 400) {
         const badBody: any = await res.json().catch(() => null);
         if (badBody?.code === "UNKNOWN_CATEGORY") {
@@ -1259,11 +1264,16 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           error: "bad-request",
         };
       } else {
+        // Any other status is the server failing to answer the search (a 5xx, a gateway error). The preview list below
+        // is a defensible answer - an error page is worse - but it is not the list the reader asked for, so it is
+        // marked as the fallback it is and says so above the rows.
         log.warn(`Server search responded with status ${res.status}, falling back to public preview query.`);
+        previewFallback = "preview-fallback";
       }
     } catch (searchErr) {
       if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
       log.warn("Server search failed, falling back to public preview query:", { error: searchErr });
+      previewFallback = "preview-fallback";
     }
   }
 
@@ -1848,6 +1858,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         totalCount: count,
         nextCursor: null,
         ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
+        // The reader asked for a search and this is a general list served because that search could not be answered.
+        // Marked the way every other fallback answer is marked: `isDegraded` says the answer came from a fallback (so
+        // the page renders these rows instead of re-filtering them against filters the query never applied), and
+        // `widerSet` plus the reason raise the notice line above the list. Not an error: the rows are the answer, and
+        // the notice is what stops them passing for the search the reader ran.
+        ...(previewFallback
+          ? { isDegraded: true, widerSet: true, degradedReason: previewFallback }
+          : {}),
         // A feed that cannot prove it is finished must not say it is finished. With no count, a full page means
         // there is more to ask for and a short page means there is not.
         hasNextPage: moreAfterMatches ?? (count === null ? filteredJobs.length >= pageSize : (page * pageSize) < count),
