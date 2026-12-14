@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampMatchScore, displayMatchScore, displayScoreFromRankedRow, remapMatchScore } from "@/lib/matcher/scoring";
+import { MATCH_SCORE_FLOOR, ZERO_MATCH_DISPLAY, clampMatchScore, displayMatchScore, displayScoreFromRankedRow, remapMatchScore } from "@/lib/matcher/scoring";
 import { sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 
 describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", () => {
@@ -16,11 +16,11 @@ describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", ()
   it("a positive raw score never displays below the 50 floor", () => {
     for (const raw of [0.5, 1, 3, 12, 30, 55, 78]) expect(remapMatchScore(raw)).toBeGreaterThanOrEqual(50);
   });
-  it("a computed zero still shows zero", () => {
-    // Owner, 13 Dec: a row whose relevance is genuinely zero prints 0, not the floor. The floor applies to a positive
-    // score only, so this stays true with the curve restored.
-    expect(remapMatchScore(0)).toBe(0);
-    expect(remapMatchScore(-5)).toBe(0);
+  it("a computed zero shows the zero floor, not 0", () => {
+    // Superseded on 14 Dec by the owner's "zero to nhi rakhna he 30 40 hi dedo": the 13 Dec rule that a genuine zero
+    // prints 0 is gone, and an exact zero now returns ZERO_MATCH_DISPLAY. Nothing else on the curve moved.
+    expect(remapMatchScore(0)).toBe(ZERO_MATCH_DISPLAY);
+    expect(remapMatchScore(-5)).toBe(ZERO_MATCH_DISPLAY);
   });
   it("clamps above the scale and never leaves 0-99", () => {
     expect(remapMatchScore(100)).toBe(99);
@@ -42,19 +42,24 @@ describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", ()
   it("keeps raw order for different raw scores 0.5 apart in the low range", () => {
     expect(remapMatchScore(20.5)).toBeGreaterThan(remapMatchScore(20));
   });
-  it("clampMatchScore is idempotent and floors a positive score", () => {
+  it("clampMatchScore is idempotent and bounds only - the curve owns the floor", () => {
     for (const raw of [0, 3, 12, 30, 55, 78, 90, 100]) {
       const once = clampMatchScore(remapMatchScore(raw));
       expect(clampMatchScore(once)).toBe(once);
     }
-    // A 3-point raw score prints 50, the floor. A computed 0 still prints 0.
-    expect(clampMatchScore(3)).toBe(50);
+    // A 3-point raw score prints 50 because the CURVE floors it there, and clamping leaves that alone. Clamping used to
+    // lift it too, which meant a zero read 35 on a remapping path and 50 on a clamping one - the same row printing two
+    // numbers depending on the surface. The clamp no longer has a floor of its own.
+    expect(remapMatchScore(3)).toBeGreaterThanOrEqual(MATCH_SCORE_FLOOR);
+    expect(clampMatchScore(3)).toBe(3);
+    expect(clampMatchScore(ZERO_MATCH_DISPLAY)).toBe(ZERO_MATCH_DISPLAY);
     expect(clampMatchScore(0)).toBe(0);
   });
   it("a server score is only clamped (no second remap); the browser fit fallback is remapped", () => {
     expect(displayMatchScore({ matchScore: remapMatchScore(30) }, null)).toBe(67);
     expect(displayMatchScore({}, { score: 78 })).toBe(95);
-    expect(displayMatchScore({}, { score: 0 })).toBe(0);
+    // The fallback is remapped, so a zero fallback goes through the zero rule like every other path.
+    expect(displayMatchScore({}, { score: 0 })).toBe(ZERO_MATCH_DISPLAY);
   });
   it("a title a step above the reader's level is damped toward the base, not to 0", () => {
     // Owner, 14 Dec: the saved-level damping is out of the number, so this is no longer about damping at all. A Staff

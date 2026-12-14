@@ -7,7 +7,7 @@ vi.mock("@/lib/onboarding/resumeParse", () => ({ loadResumeProfileForRanking: vi
 vi.mock("@/config/onboarding", () => ({ isOnboardingStep2EnabledServer: () => true }));
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "../displayScore";
 import { scoreJobRecommendation } from "../recommendations";
-import { clampMatchScore, remapMatchScore } from "@/lib/matcher/scoring";
+import { ZERO_MATCH_DISPLAY, remapMatchScore } from "@/lib/matcher/scoring";
 
 const NOW = new Date("2026-11-26T00:00:00Z").getTime();
 const row = (title: string) => ({ id: "j", title, remote: true, remote_scope: "worldwide", job_type: "full-time", country_code: "US", location: "Remote", posted_at: "2026-11-20T00:00:00Z", description: "Build UIs", skills: ["react"] });
@@ -29,12 +29,13 @@ describe("display score parity for a multi-level saved profile (feed card, detai
       }
     });
   }
-  it("raw eligibility/rank 0 is shown as 0, and a positive raw keeps the display floor", async () => {
+  it("raw eligibility/rank 0 is shown as the zero floor, and a positive raw keeps the display floor", async () => {
     const answers = await loadDisplayScoreAnswers(db(prefs("director")), "u");
     const raw = scoreJobRecommendation(row("Junior Frontend Engineer"), answers!, NOW).score;
     const shown = sharedDisplayScore(row("Junior Frontend Engineer"), answers, true, NOW)!;
-    // Owner, 13 Dec 20:20: a computed zero shows 0 rather than the floor. Everything else is unchanged.
-    expect(shown).toBe(raw > 0 ? Math.max(50, remapMatchScore(raw)) : 0);
+    // Superseded on 14 Dec (owner: "zero to nhi rakhna he 30 40 hi dedo"): a computed zero now shows the zero floor
+    // instead of 0. A positive raw is unchanged - the curve's own floor of 50 still applies to it.
+    expect(shown).toBe(raw > 0 ? Math.max(50, remapMatchScore(raw)) : ZERO_MATCH_DISPLAY);
     expect(shown).toBe(remapMatchScore(raw));
   });
   it("a changed saved selection changes the shown score on every surface together", async () => {
