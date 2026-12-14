@@ -135,7 +135,11 @@ describe("/api/jobs/recommended", () => {
     // continuation runs one more pool query past the last composed row (owner, 13 Dec: the list must not end). It is
     // not a rung - no filter was set, so planRungs is empty - and it returns nothing here, which is why the ids above
     // are unchanged. Candidates + terminal continuation + Pro hydration.
-    expect(reads.map((q) => q.table)).toEqual(["jobs", "jobs", "jobs"]);
+    // Four reads now: candidates, the strict continuation past the pool (14 Dec: the strict filters are finished by
+    // keyset before any rung relaxes, so this read carries the same strict filters and the same source filter),
+    // the ladder's terminal continuation, and Pro hydration. The count moved; the point of this test did not - every
+    // one of them carries the source filter, which the assertion below still holds them to.
+    expect(reads.map((q) => q.table)).toEqual(["jobs", "jobs", "jobs", "jobs"]);
     expect(reads.every((q) => q.ors.includes(VISIBLE_SOURCE_FILTER))).toBe(true);
   });
 }
@@ -145,8 +149,9 @@ describe("/api/jobs/recommended", () => {
     const { GET } = await import("@/app/api/jobs/recommended/route");
     const body = await (await GET(req("/api/jobs/recommended?pageSize=10"))).json();
     expect(ids(body)).toEqual([GH, NUL, ARB]);
-    // Same extra read as the signed-in branch above: the terminal continuation query, for the same reason.
-    expect(jobReads().map((q) => q.table)).toEqual(["jobs_public", "jobs_public"]);
+    // Same two extra reads as the signed-in branch above: the strict continuation past the pool, then the terminal
+    // continuation, for the same reasons.
+    expect(jobReads().map((q) => q.table)).toEqual(["jobs_public", "jobs_public", "jobs_public"]);
     expect(jobReads()[0].ors).toContain(VISIBLE_SOURCE_FILTER);
     expect(jobReads().every((q) => q.ors.includes(VISIBLE_SOURCE_FILTER))).toBe(true);
   });

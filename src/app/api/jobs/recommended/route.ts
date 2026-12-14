@@ -57,6 +57,7 @@ import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
 import { planRungs, rungLabels, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
+import { strictContinuationCovers, strictContinuationWindow } from "@/lib/jobs/strictContinuation";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
@@ -1410,7 +1411,60 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // What is actually left of this request's tier budget, not a slice computed from scratch: the deadline above already
     // accounts for the total budget and any clamp the request picked up.
     const tierBudgetLeftMs = Math.max(0, tierDeadline - Date.now());
-    const skipTierContinuation = dbPaging || cappedJobs.length > to + 1 || tierBudgetLeftMs <= 0;
+    let skipTierContinuation = dbPaging || cappedJobs.length > to + 1 || tierBudgetLeftMs <= 0;
+    // Owner, 14 Dec: "ek engineering catagory ke jobs jab tak khatam nhi hota he tab tak dikhate raho ... filters halki
+    // halki loose karte hue". The strict pool is a CAP, not an ending: it is the newest RECOMMENDED_POOL_SIZE rows that
+    // match the strict filters. Measured on the deployed build (0cc2834), category=engineering answered 40 pages of
+    // engineering and then page 41 answered sales and marketing rows with rung "role", while the pool's own oldest row
+    // was 11 Dec - engineering posted before that had never been asked for. So a page past the pool is read from the
+    // STRICT filters by keyset, anchored on the pool's oldest row, and no rung may relax until that read comes back
+    // short. A short read is the only evidence the reader's own filters are genuinely finished.
+    let strictContinuationRows: any[] = [];
+    let strictContinuationHasNext = false;
+    let strictContinuationCovered = false;
+    if (tierContinuationOn && !dbPaging && !cachedIds && !skipTierContinuation && cappedJobs.length > 0) {
+      const window = strictContinuationWindow({ from, to, composed: cappedJobs.length });
+      const anchorRow = cappedJobs.reduce((acc: any, j: any) => {
+        if (!acc) return j;
+        const at = (j as any).posted_at as string | null;
+        const accAt = (acc as any).posted_at as string | null;
+        if (!at) return accAt ? j : (String(j.id) < String(acc.id) ? j : acc);
+        if (!accAt) return acc;
+        if (at < accAt) return j;
+        if (at === accAt && String(j.id) < String(acc.id)) return j;
+        return acc;
+      }, null);
+      if (window && anchorRow) {
+        const strictOutcome = await withQueryBudget(
+          buildPoolQuery(
+            answers, false, false,
+            { cursor: { postedAt: ((anchorRow as any).posted_at as string | null) ?? null, id: String(anchorRow.id) }, from: window.from, to: window.from + window.take - 1, keyset: true },
+            strictFilters,
+          ),
+          Math.min(1200, TIER_QUERY_CAP_MS),
+        );
+        if (strictOutcome.kind === "ok" && !strictOutcome.result?.error) {
+          const rawStrict: any[] = strictOutcome.result?.data || [];
+          // The probe row is counted before any filtering: a probe that is a row this page already shows is still
+          // proof the strict filters had more rows, and reading the end early is the failure this whole change is
+          // about. Excluded rows are dropped after, and the short read that follows is honest.
+          strictContinuationHasNext = rawStrict.length > window.take;
+          const admitted = admitRows(rawStrict);
+          // A read that fills the page is rows the reader asked for, and no rung runs. A read that comes up short is
+          // the proof those filters are finished, and the page is composed exactly as it was before this change: the
+          // ladder relaxes from there, and every row it adds says which filter gave way. Serving a partial strict read
+          // as well would put rows the reader asked for next to rows we widened to, in an order neither of them
+          // earned, for the one page where the two meet.
+          if (strictContinuationCovers(admitted.length, window.need)) {
+            strictContinuationRows = admitted.slice(0, window.need);
+            strictContinuationCovered = true;
+            skipTierContinuation = true;
+          }
+        } else {
+          log.warn("Strict continuation query failed; the ladder decides as before");
+        }
+      }
+    }
     if (strictSlow && !skipTierContinuation) {
       log.warn("Strict pool slow; continuing with the rest of the tier budget", {
         strictMs, thresholdMs: STRICT_SLOW_MS, tierBudgetLeftMs,
@@ -1561,7 +1615,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // No rung count guard and no degraded guard (owner, 13 Dec: "list rukna nhi chyiye"): with no rung the terminal state
     // is the unfiltered feed itself, and a degraded pool that came back short needs the continuation most. A feed that
     // ends is the defect this exists to fix.
-    if (tierContinuationOn && !dbPaging && !cachedIds && to + 1 > composedLength) {
+    if (tierContinuationOn && !dbPaging && !cachedIds && !strictContinuationCovered && to + 1 > composedLength) {
       // Every filter gives way here EXCEPT the salary floor: a terminal page is still the reader's feed, and a stated
       // floor is not something the feed gets to overrule. Only `belowFloor=1` (which has already cleared it above) can.
       const terminalFilters = {
@@ -1594,7 +1648,9 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           // skill's rows came back here and the filter looked like it did nothing (a page of 25, all of them React).
           const rawTerminal = admitRows(rawTerminalAll);
           ladderTailHasNext = rawTerminal.length >= take;
-          const seen = new Set<string>(cappedJobs.map((j: any) => j.id));
+          // Rows the strict continuation already served are not re-served here, and they keep their own provenance:
+          // they are what the reader asked for, and this read is the one that drops every filter.
+          const seen = new Set<string>([...cappedJobs.map((j: any) => j.id), ...strictContinuationRows.map((j: any) => String(j.id))]);
           ladderTailRows = rawTerminal.filter((j: any) => !seen.has(j.id)).slice(0, need);
           if (ladderTailRows.length > 0 && !tierProvenance) {
             // The rung queries were skipped (a slow strict pool): the composed rows are still strict matches, and the
@@ -1710,6 +1766,16 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             : poolWindowServed
               ? displayOrdered(cappedJobs).slice(0, pageSize)
               : displayOrdered(cappedJobs).slice(from, to + 1);
+      // Strict rows past the pool are served in the query's own order, appended after the page like the tail's rows:
+      // re-sorting them into tier 0 would let a score move a row across a page boundary, and a row served twice is
+      // worse than a row served in recency order. Nothing on these rows is marked, because nothing about them relaxed.
+      if (strictContinuationRows.length > 0 && !poolWindowServed) {
+        // Rows the reader asked for, appended after the page like the tail's rows: re-sorting them into tier 0 would
+        // let a score move a row across a page boundary, and a row served twice is worse than a row served in recency
+        // order. Nothing on these rows is marked, because nothing about them relaxed.
+        paginatedJobs = [...paginatedJobs, ...strictContinuationRows];
+        totalCount = Math.max(totalCount, from + paginatedJobs.length + (strictContinuationHasNext ? 1 : 0));
+      }
       if (tailActive) {
         // Owner, 11 Dec review: tail rows already came from a query that selected their columns. Hydrating them
         // stripped them to the narrow detail set ("Untitled Position" over "Verified Employer"), and the refill could

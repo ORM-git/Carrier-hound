@@ -187,9 +187,10 @@ describe("flag on", () => {
   it("continues past the exhausted strict pool into the declared tiers, one filter each, with provenance, in order", async () => {
     const { status, body } = await call();
     expect(status).toBe(200);
-    // strict, +role, +other_countries (worldwide remote only: the on-site US rows stay out), then the terminal
-    // continuation that keeps the list going instead of ending (owner 13 Dec).
-    expect(state.jobQueries).toBe(4);
+    // One strict pool read, then the strict continuation that proves those filters are finished (owner 14 Dec:
+    // the pool is a cap, not an ending), then +role, +other_countries (worldwide remote only: the on-site US rows
+    // stay out), then the terminal continuation that keeps the list going instead of ending (owner 13 Dec).
+    expect(state.jobQueries).toBe(5);
     const prov = body.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations]);
     expect(prov.slice(0, 2).map((p: any) => p[1])).toEqual([0, 0]);
     expect(prov.slice(2)).toEqual([["t2-in-sales", 1, ["role"]]]);
@@ -226,7 +227,7 @@ describe("flag on", () => {
     // Budget 6000, not 2000: at 2000 the tier budget (1334ms) sat inside this case's own 3000ms bound, so the
     // case passed with the cap mutated out. The fixture must be able to fail.
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "6000";
-    state.hangJobsQueryNo = 2; // the first rung query
+    state.hangJobsQueryNo = 3; // the first rung query (1: strict pool, 2: strict continuation)
     const started = Date.now();
     const { status, body } = await call();
     const elapsed = Date.now() - started;
@@ -238,7 +239,7 @@ describe("flag on", () => {
   });
 
   it("a failed widened-tier query serves the strict pool instead of failing", async () => {
-    state.failJobsQueryNo = 2;
+    state.failJobsQueryNo = 3; // the first rung query (1: strict pool, 2: strict continuation)
     const { status, body } = await call();
     expect(status).toBe(200);
     expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
@@ -339,4 +340,50 @@ describe("no end-of-results message and no score changes", () => {
       expect(rest).toEqual(j);
     }
   });
+});
+
+// Owner, 14 Dec: "ek engineering catagory ke jobs jab tak khatam nhi hota he tab tak dikhate raho filters halki halki
+// loose karte hue". Measured on the deployed build (0cc2834) with category=engineering: pages 1-40 were engineering,
+// page 41 was sales and marketing with rung "role", and the pool's own oldest row was 11 Dec - engineering posted
+// before that had never been asked for. The pool is a cap (RECOMMENDED_POOL_SIZE newest matching rows), so running
+// out of pool is not the same as running out of jobs, and the ladder may only relax on the second.
+describe("owner 14 Dec: the strict filters are finished before anything relaxes", () => {
+  // 1,030 strict engineering rows, so the pool (newest 1,000) leaves a segment behind it: page 41 needs 25 rows from
+  // that segment, page 42 needs only the 5 that are left there.
+  const postedAt = (i: number) => new Date(base - i * 60_000).toISOString();
+  const corpus = Array.from({ length: 1030 }, (_, i) =>
+    job(`e${String(i).padStart(4, "0")}`, { title: `Backend Engineer ${i}`, posted_at: postedAt(i), created_at: postedAt(i) }),
+  );
+  // 60 rows of another category, older than every engineering row: what the ladder may widen to once the engineering
+  // corpus is genuinely finished, and nothing before that.
+  const otherCategory = Array.from({ length: 60 }, (_, i) =>
+    job(`s${String(i).padStart(4, "0")}`, { title: `Account Executive ${i}`, category: "sales", posted_at: postedAt(1030 + i), created_at: postedAt(1030 + i) }),
+  );
+  const deep = async (page: number) => {
+    const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=${page}&category=engineering`, {
+      headers: { Authorization: "Bearer tok-user-no-answers" },
+    }));
+    return { status: res.status, body: await res.json() };
+  };
+  beforeEach(() => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    state.tables.jobs = [...corpus, ...otherCategory];
+    state.tables.jobs_public = state.tables.jobs;
+  });
+
+  it("a page past the pool is engineering rows read by keyset, not other categories", async () => {
+    const { status, body } = await deep(41);
+    expect(status).toBe(200);
+    expect(body.jobs).toHaveLength(25);
+    // The failure this pins: every row is the category the reader set, so nothing needed relaxing and nothing is
+    // marked as relaxed.
+    expect(new Set(body.jobs.map((j: any) => j.category))).toEqual(new Set(["engineering"]));
+    for (const j of body.jobs) expect(j).not.toHaveProperty("tierProvenance");
+    expect(body.relaxed).toBeUndefined();
+    // Exactly two reads: the capped pool, then one strict continuation. No rung was asked.
+    expect(state.jobQueries).toBe(2);
+    // The rows are the ones just past the pool, in the query's own order - no re-read of the pool and no gap.
+    expect(ids(body)).toEqual(corpus.slice(1000, 1025).map((j) => j.id));
+  });
+
 });
