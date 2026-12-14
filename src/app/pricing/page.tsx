@@ -540,6 +540,20 @@ export default function PricingPage() {
     <div data-cm-align="pricing-column" className="w-full max-w-5xl mx-auto px-4 pt-12 min-[0px]:pt-[49px] pb-8 flex flex-col gap-12 cm-pricing-font">
       {/* Header */}
       <header className="text-center max-w-2xl mx-auto">
+        {/* A way back to the feed without paying (main, 15 Dec). A reader who has just seen the demo and the plans has
+            no other exit that does not involve buying: the page carries ?next but nothing followed it, so the one step
+            the funnel depends on - coming back to the feed - had no control. Honours ?next when the arrival carried
+            one, otherwise the jobs feed. */}
+        <div className="mb-4 text-left">
+          <Link
+            href={returnTo || "/jobs"}
+            data-testid="pricing-back-to-jobs"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] rounded-md"
+          >
+            <span aria-hidden="true">&larr;</span>
+            Back to jobs
+          </Link>
+        </div>
         <h1 className="text-3xl font-semibold text-[#090E34] dark:text-white tracking-tight leading-tight">
           Plans and pricing
         </h1>
