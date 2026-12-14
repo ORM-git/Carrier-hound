@@ -493,6 +493,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // cost stops growing with depth - measured on jobs_public: 40th page 1,274 ms by OFFSET, 45 ms by cursor,
     // against 24 ms for the first page either way). A cursor request has no meaningful page, so from/to must not slice.
     const tailCursor = tailOn ? parseFeedTailCursor(searchParams.get("cursor")) : null;
+    // A cursor from the feed page's own load-more, on the paths that are not db-paged or tail-paged. The client has
+    // always sent it (src/app/jobs/page.tsx stores nextCursor and hands it back); this route ignored it on the ranked
+    // path and answered by page number instead, which is how pages 3..7 of a personalized feed came back as the same
+    // window: the composed list is rebuilt per request, and a page number is not an anchor in it. Measured live on
+    // 2ed60974 with his saved roles: page 3, 4, 5, 6 and 7 were one window, hasNextPage true throughout.
+    const feedCursor = !dbPaging && !tailOn ? parseFeedTailCursor(searchParams.get("cursor")) : null;
     const tailPageByCursor = Boolean(tailCursor);
     // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
     // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
@@ -1422,9 +1428,15 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     let strictContinuationRows: any[] = [];
     let strictContinuationHasNext = false;
     let strictContinuationCovered = false;
-    if (tierContinuationOn && !dbPaging && !cachedIds && !skipTierContinuation && cappedJobs.length > 0) {
-      const window = strictContinuationWindow({ from, to, composed: cappedJobs.length });
-      const anchorRow = cappedJobs.reduce((acc: any, j: any) => {
+    let cursorPageServed = false;
+    if (tierContinuationOn && !dbPaging && !cachedIds && (!skipTierContinuation || feedCursor) && (cappedJobs.length > 0 || feedCursor)) {
+      // A cursor page is a keyset page: the anchor is the row the client last served, so the read is the same
+      // whatever page number it sent, and nothing above the anchor is re-read. Without one, the anchor is the pool's
+      // oldest row and the offset is what earlier pages of that segment already served.
+      const window = feedCursor
+        ? { from: 0, take: pageSize + 1, need: pageSize }
+        : strictContinuationWindow({ from, to, composed: cappedJobs.length });
+      const anchorRow = feedCursor ? { id: feedCursor.id, posted_at: feedCursor.at } : cappedJobs.reduce((acc: any, j: any) => {
         if (!acc) return j;
         const at = (j as any).posted_at as string | null;
         const accAt = (acc as any).posted_at as string | null;
@@ -1459,6 +1471,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             strictContinuationRows = admitted.slice(0, window.need);
             strictContinuationCovered = true;
             skipTierContinuation = true;
+          } else if (feedCursor && admitted.length > 0) {
+            // A cursor page serves exactly what the anchor found, even when that is a short page: repeating the last
+            // window to fill it is the defect this exists to remove.
+            strictContinuationRows = admitted;
+            strictContinuationCovered = true;
+            skipTierContinuation = true;
+            cursorPageServed = true;
           }
         } else {
           log.warn("Strict continuation query failed; the ladder decides as before");
@@ -1615,7 +1634,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // No rung count guard and no degraded guard (owner, 13 Dec: "list rukna nhi chyiye"): with no rung the terminal state
     // is the unfiltered feed itself, and a degraded pool that came back short needs the continuation most. A feed that
     // ends is the defect this exists to fix.
-    if (tierContinuationOn && !dbPaging && !cachedIds && !strictContinuationCovered && to + 1 > composedLength) {
+    if (tierContinuationOn && !dbPaging && !cachedIds && !strictContinuationCovered && !cursorPageServed && to + 1 > composedLength) {
       // Every filter gives way here EXCEPT the salary floor: a terminal page is still the reader's feed, and a stated
       // floor is not something the feed gets to overrule. Only `belowFloor=1` (which has already cleared it above) can.
       const terminalFilters = {
@@ -1757,7 +1776,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
       paginatedJobs = ordered.slice(from, to + 1);
     } else {
       // A cursor page is tail rows only: from/to describe a page number this request does not have.
-      paginatedJobs = tailPageByCursor
+      paginatedJobs = tailPageByCursor || cursorPageServed
         ? []
         : dbPaging
           ? dbPageRows

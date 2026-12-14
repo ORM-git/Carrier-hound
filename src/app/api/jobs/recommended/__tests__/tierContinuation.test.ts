@@ -387,3 +387,36 @@ describe("owner 14 Dec: the strict filters are finished before anything relaxes"
   });
 
 });
+
+// Owner, 14 Dec, after the live capture: the signed-in feed stopped at ~100 cards because pages 3..7 of a personalized
+// request were the SAME window while hasNextPage stayed true. The composed list is rebuilt per request, so a page
+// number is not an anchor in it; the cursor the client already sends and stores is. Measured live on 2ed60974 with his
+// saved roles: page 3, 4, 5, 6 and 7 all returned 9a49fb63..46e1b1fa, and page 3 started on the same row page 2 ended
+// with when the page size was 20 - an off-by-one on a slice boundary of a list that was rebuilt from scratch.
+describe("owner 14 Dec: the client's cursor is the anchor, not the page number", () => {
+  const rowAt = (i: number) => new Date(base - i * 60_000).toISOString();
+  const corpus = Array.from({ length: 60 }, (_, i) =>
+    // Real uuid shape: the cursor parser validates the id, and a fixture id it rejects would test the parser.
+    job(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: rowAt(i), created_at: rowAt(i) }),
+  );
+  beforeEach(() => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+  });
+
+  it("a page sent with a cursor starts below that cursor, whatever page number it carries", async () => {
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
+    const firstBody = await first.json();
+    expect(firstBody.jobs.map((j: any) => j.id)).toEqual(corpus.slice(0, 25).map((j) => j.id));
+    const cursor = firstBody.nextCursor as string;
+    expect(cursor).toBeTruthy();
+
+    // Page 5 with page 1's cursor: the anchor decides, so this is rows 25..49 - not the empty window page 5 would be.
+    const next = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=5&cursor=${encodeURIComponent(cursor)}&category=engineering`, { headers: { Authorization: "Bearer tok-free" } }));
+    const nextBody = await next.json();
+    expect(nextBody.jobs.map((j: any) => j.id)).toEqual(corpus.slice(25, 50).map((j) => j.id));
+    // Nothing the reader has already been shown comes back, and the new cursor is the last row served.
+    expect(nextBody.nextCursor).not.toBe(cursor);
+  });
+});
