@@ -598,19 +598,26 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         </span>
                                       );
                                     }
-                                    // Mobile score: the reference's outlined pill carrying the number, no ring and no
-                                    // band label (owner, 14 Dec, matching the phone capture). It replaces the 56px
-                                    // capsule ring that used to sit here.
+                                    // Owner, 14 Dec: "wo pop karna hai neon me" - the phone card carries the same
+                                    // gauge as the laptop, glow included, in place of the outlined pill he had before.
+                                    // The band label stays: the number is the measurement, the band is what it means.
+                                    const mobileTier = cardScore > 0 ? matchTier(cardScore) : null;
+                                    const mobileVerdict = mobileTier ? MATCH_TIER_CARD_LABEL[mobileTier] : null;
                                     return (
-                                    <span
+                                    <div
                                       data-testid="mobile-card-score"
-                                      className="inline-flex items-center justify-center h-[26px] min-w-[48px] px-2 rounded-full border border-[#CBD5E1] bg-white text-[12px] font-bold text-[#0F172A] leading-none"
+                                      className="flex flex-col items-center gap-1 shrink-0"
                                       role="img"
                                       title={scoreDescription || `Fit Match: ${cardScore}%`}
                                       aria-label={scoreDescription || `Fit Match: ${cardScore}%`}
                                     >
-                                      {cardScore}%
-                                    </span>
+                                      <CircularMatchRing score={cardScore} size={44} strokeWidth={3.5} shape="circle" glow />
+                                      {scoreDescription ? (
+                                        <span data-testid="mobile-card-score-band" className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">PREVIEW</span>
+                                      ) : mobileVerdict ? (
+                                        <span data-testid="mobile-card-score-band" className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">{mobileVerdict}</span>
+                                      ) : null}
+                                    </div>
                                     );
                                   })()}
 
@@ -767,6 +774,7 @@ function CircularMatchRing({
   strokeWidth = 4.5,
   light = false,
   shape = "capsule",
+  glow = false,
 }: {
   score: number;
   size?: number;
@@ -776,6 +784,13 @@ function CircularMatchRing({
   light?: boolean;
   /** Desktop ring (pre-#726): full circle; the mobile reference stays a capsule. */
   shape?: "capsule" | "circle";
+  /**
+   * Owner, 14 Dec: "wo pop karna hai neon me" - the phone card carries the same gauge as the laptop, and the glow is
+   * the reason he asked for it. A lime arc on a white card has nothing to glow against, so the glow variant sits on a
+   * small dark plate (the same gradient as the laptop panel) and the arc carries a lime drop shadow. The number and
+   * the arc are unchanged; only what is behind them is.
+   */
+  glow?: boolean;
 }) {
   const displayScore = Math.min(100, Math.max(0, score));
   const textClass = size >= 75 ? "text-2xl font-black" : size >= 65 ? "text-xl font-black" : size >= 50 ? "text-[16px] font-bold" : "text-[13px] font-bold";
@@ -786,17 +801,25 @@ function CircularMatchRing({
     const radius = (size - strokeWidth) / 2;
     const circumference = 2 * Math.PI * radius;
     const offset = circumference - (displayScore / 100) * circumference;
+    // A glowing ring is read against the dark plate, so it takes the light-on-dark text even when the card is white.
+    const onDark = !light || glow;
     return (
       <div
-        className="relative inline-flex items-center justify-center shrink-0"
+        className={`relative inline-flex items-center justify-center shrink-0 rounded-full${
+          glow
+            ? " bg-gradient-to-b from-[#0B1630] via-[#0F2146] to-[#0A1B3D] shadow-[0_0_0_1px_rgba(216,255,73,0.22),0_0_12px_rgba(216,255,73,0.30)]"
+            : ""
+        }`}
         style={{ width: size, height: size }}
       >
-        <svg aria-hidden="true" className="w-full h-full -rotate-90" viewBox={`0 0 ${size} ${size}`}>
+        {/* overflow-visible so the lime drop shadow below paints as a ring: clipped to the SVG's square viewport it
+            reads as a pale box behind the gauge, which is the opposite of a glow. */}
+        <svg aria-hidden="true" className="w-full h-full -rotate-90 overflow-visible" viewBox={`0 0 ${size} ${size}`}>
           <circle
             cx={size / 2}
             cy={size / 2}
             r={radius}
-            stroke={light ? "#DBEAFE" : "#1E293B"}
+            stroke={onDark ? "#1E293B" : "#DBEAFE"}
             strokeWidth={strokeWidth}
             fill="transparent"
           />
@@ -811,10 +834,11 @@ function CircularMatchRing({
             strokeLinecap="round"
             fill="transparent"
             className="transition-all duration-300 ease-out"
+            style={glow ? { filter: "drop-shadow(0 0 2px rgba(216,255,73,0.95)) drop-shadow(0 0 6px rgba(216,255,73,0.6))" } : undefined}
           />
         </svg>
         <div className="absolute inset-0 flex items-center justify-center">
-          <span className={`${textClass} ${light ? "text-[#0F172A]" : "text-white"} leading-none tracking-tight`}>
+          <span className={`${textClass} ${onDark ? "text-white" : "text-[#0F172A]"} leading-none tracking-tight`}>
             {displayScore}<span className="text-[0.6em] font-semibold ml-px">%</span>
           </span>
         </div>
