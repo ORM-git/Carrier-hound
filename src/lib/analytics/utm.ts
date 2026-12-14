@@ -32,6 +32,29 @@ const UTM_KEYS: ReadonlyArray<[keyof Attribution, string]> = [
   ["utmContent", "utm_content"],
 ];
 
+/**
+ * UTM params for this page view. A gated route redirects to /login?returnTo=/jobs%3Futm_source=... and the
+ * landing CTAs carry ?next=..., so when the top level has no UTM, read it out of the nested destination
+ * instead of dropping it.
+ */
+function utmParams(search: string): URLSearchParams {
+  const params = new URLSearchParams(search);
+  if (UTM_KEYS.some(([, key]) => params.get(key))) return params;
+  const nested = params.get("returnTo") || params.get("next");
+  if (nested) {
+    const at = nested.indexOf("?");
+    if (at >= 0) {
+      try {
+        const inner = new URLSearchParams(nested.slice(at + 1));
+        if (UTM_KEYS.some(([, key]) => inner.get(key))) return inner;
+      } catch {
+        // fall through to the top-level params
+      }
+    }
+  }
+  return params;
+}
+
 /** Returns the stored attribution for this session, if any. */
 export function getAttribution(): Attribution | null {
   try {
@@ -54,7 +77,7 @@ export function captureAttribution(pathname: string): void {
     if (typeof window === "undefined") return;
     if (window.sessionStorage.getItem(ATTRIBUTION_STORAGE_KEY)) return;
 
-    const params = new URLSearchParams(window.location.search);
+    const params = utmParams(window.location.search);
     const attribution: Attribution = { capturedAt: new Date().toISOString() };
     let hasUtm = false;
     for (const [field, key] of UTM_KEYS) {

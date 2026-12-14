@@ -3,6 +3,7 @@
 import { createElement, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { COOKIE_CONSENT_EVENT } from "@/components/CookieNotice";
+import { captureAttribution, getAttribution } from "@/lib/analytics/utm";
 import {
   afterLoadAndIdle,
   initPostHog,
@@ -10,6 +11,7 @@ import {
   internalTrafficProperties,
   phCapture,
   phIdentify,
+  phRegister,
   phReset,
 } from "@/lib/analytics/posthog";
 import { createClient } from "@/lib/supabase/client";
@@ -61,6 +63,25 @@ function PostHogProviderInner() {
       window.removeEventListener(COOKIE_CONSENT_EVENT, onConsent);
     };
   }, []);
+
+  // Campaign attribution for the whole session, registered before any pageview: the UTM the visitor arrived
+  // with becomes a super property, so it rides the session's first $pageview (the ad click itself) and every
+  // later event, including when posthog-js's own URL parse would miss it (a redirect folded the query into
+  // returnTo=, or the visitor moved on before init). Declared above the pageview effect on purpose: effects run
+  // in declaration order, and register must land first.
+  useEffect(() => {
+    if (!ready) return;
+    captureAttribution(window.location.pathname);
+    const a = getAttribution();
+    if (!a) return;
+    const props: Record<string, string> = {};
+    if (a.utmSource) props.utm_source = a.utmSource;
+    if (a.utmMedium) props.utm_medium = a.utmMedium;
+    if (a.utmCampaign) props.utm_campaign = a.utmCampaign;
+    if (a.utmTerm) props.utm_term = a.utmTerm;
+    if (a.utmContent) props.utm_content = a.utmContent;
+    if (Object.keys(props).length > 0) phRegister(props);
+  }, [ready]);
 
   // Manual pageview per app-router route change (autocapture of clicks is handled by the
   // library itself). Query string comes from window.location, not useSearchParams, so the
