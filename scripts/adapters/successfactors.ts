@@ -2,8 +2,10 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
+import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 import {
   cleanText,
+  cleanAndTruncateDescription,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -11,12 +13,23 @@ import {
   detectRemoteEligibility,
 } from '../utils/sanitizer';
 
-// DRAFT, flag OFF, no board rows. SAP SuccessFactors "Career Site Builder" public search page (server-rendered HTML), on the
+// NOTE: this header used to say "DRAFT, flag OFF, no board rows". That was wrong, and it is recorded here so nobody
+// deletes working code on the strength of it: 13 tenants are enabled in scripts/config/companies-scheduled.json and
+// the source carries 3,083 active rows with no body (owner's count, 13 Dec 2026), so the adapter does run.
+//
+// SAP SuccessFactors "Career Site Builder" public search page (server-rendered HTML), on the
 // employer's OWN domain (jobs.atos.net, jobs.heromotocorp.com, careers.payu.in, ...), NOT on successfactors.com:
 //   GET https://{host}/search/?q=&startrow={n}   -> <tr class="data-row"> rows with jobTitle-link, jobLocation, jobDate, optional department/facility,
 //   and the stated total in "Results <b>1 - 50</b> of <b>422</b>". Page size is set by the site (10, 25, 50 and 100 seen) so the walk advances by rows returned.
 // Shape confirmed live 2026-12-02 on jobs.atos.net (422), jobs.heromotocorp.com (91), jobs.mahindracareers.com (578), careers.payu.in (150), jobs.volvogroup.com (359).
 // No description on the list and no pay. posted_at comes from the stated jobDate only (formats "Dec 2, 2026" and "2 Dec 2026"); absent stays null.
+//
+// The body is a SECOND REQUEST PER POSTING, the posting's own page. Verified 13 Dec 2026 on 12 tenants (atos,
+// heromotocorp, payu, volvogroup, mahindracareers, commscope, zalaris, tatapower, swissre, anz, lupin, tataelectronics):
+// every detail page carries a div.jobdescription with 2.4k-7.3k chars of text. careers.payu.in is the one tenant whose
+// postings really are placeholders (the div says "to be uploaded"), which is the source's content, not a parse failure.
+// Each tenant host's robots.txt allows /job/ (only /applybutton/, /talentcommunity/, /services/ and similar are
+// disallowed), and every tenant host is already in ROBOTS_OWN_HOSTS so its own robots.txt governs it.
 // The same engine can also render client-side (zalaris, careerswith-us, tatapower, commscope returned no rows): that is a failure, never "0 jobs".
 // robots.txt is read from the tenant's own host (politeFetch ROBOTS_OWN_HOSTS). SourceConfig.target is the bare host, e.g. "jobs.atos.net".
 const MAX_PAGES = 200;
@@ -98,10 +111,38 @@ export function parseSfTotal(html: string): number | null {
   return m ? Number(m[1].replace(/,/g, '')) : null;
 }
 
+/**
+ * The posting body out of a detail page: the inner HTML of the element carrying class="jobdescription".
+ * The element is a <span> on every tenant measured (atos, payu, swissre, ...), not a <div>, so the tag name is
+ * read from the match and the close is found by counting that same tag - a fixed "div" would either overrun or
+ * stop at the enclosing div's close.
+ */
+export function parseSfDetail(html: string): string | null {
+  const open = /<(\w+)[^>]*class="jobdescription"[^>]*>/i.exec(html);
+  if (!open) return null;
+  const tag = open[1].toLowerCase();
+  const from = open.index + open[0].length;
+  const re = new RegExp(`<(/?)${tag}\\b`, 'gi');
+  re.lastIndex = from;
+  let depth = 1;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    if (m[1] === '/') depth--;
+    else depth++;
+    if (depth === 0) return html.slice(from, m.index).trim() || null;
+  }
+  return null;
+}
+
 export class SuccessFactorsAdapter implements SourceAdapter {
   readonly type = 'successfactors';
+  /** Detail fetches are one request per posting, so reuse whatever the pipeline already stored. */
+  readonly preloadsKnownJobs = true;
+  /** Bounded per board: a tenant can carry 547 postings (mahindracareers) and each host is paced at 1s. */
+  maxDetailFetchesPerBoard = 50;
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
+    const startedAt = (ctx?.now ?? Date.now)();
     const host = source.target.trim().toLowerCase();
     if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) throw new Error('successfactors: target must be a bare host like "jobs.example.com"');
     const all: SfRow[] = [];
@@ -131,7 +172,36 @@ export class SuccessFactorsAdapter implements SourceAdapter {
     const companyName = source.name.replace(/\s*\(SuccessFactors\)$/i, '').trim();
     const slug = host.replace(/\./g, '-');
     const nowIso = new Date().toISOString();
-    return all.filter((j) => !SF_DUMMY_TITLE.test(j.title)).map((j): NormalizedJob => {
+    const kept = all.filter((j) => !SF_DUMMY_TITLE.test(j.title));
+
+    // One GET per posting for the body. Only postings the pipeline has never seen are fetched here;
+    // a stored row without a body is backlog for the backfill, never retried inside the hourly shard.
+    const budget = detailBudget(ctx, startedAt);
+    const stats = emptyDetailStats();
+    const descriptionById = new Map<string, string>();
+    for (const j of kept) {
+      const known = ctx?.knownJobs?.get(`${slug}-${j.id}`);
+      if (known) {
+        if (isStubDescription(known.description)) stats.backlog++;
+        else stats.reused++;
+        continue;
+      }
+      if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
+        stats.deferred++;
+        continue;
+      }
+      stats.fetched++;
+      try {
+        const page = await politeFetchText(new URL(j.href, `https://${host}`).toString());
+        const desc = cleanAndTruncateDescription(parseSfDetail(page || ''), 4000);
+        if (desc) descriptionById.set(j.id, desc);
+      } catch {
+        // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
+      }
+    }
+    logDetailPass(source.name, stats);
+
+    return kept.map((j): NormalizedJob => {
       const location = cleanText(j.location || 'Unspecified');
       const remote = detectRemote(j.title, location);
       const url = new URL(j.href, `https://${host}`).toString();
@@ -149,7 +219,7 @@ export class SuccessFactorsAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(j.title, undefined),
         seniority: detectSeniority(j.title),
-        description: '',
+        description: descriptionById.get(j.id) ?? '',
         apply_url: url,
         source_url: url,
         salary_text: null,

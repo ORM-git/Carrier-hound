@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useId } from "react";
 import { SUPPORTED_COUNTRIES } from "@/lib/countries";
+import { TRUSTED_CITIES } from "@/lib/geo/cities";
+import { normaliseLocationInput } from "@/lib/jobs/locationFilter";
 import type { ExplicitYears } from "@/lib/jobs/requiredYears";
 import {
   MapPin,
@@ -113,9 +115,14 @@ export default function JobFilterBar({
   isPro = true,
   savedDisplay,
 }: JobFilterBarProps) {
+  // The sort trigger names the sort that is ON (audit, 13 Dec: it kept reading "Recommended" after Most recent was
+  // chosen, while its aria-label read "Sort by Recommended: Most recent" - the control disagreed with itself).
+  const sortTriggerLabel = filters.sort === "newest" ? "Most recent" : "Recommended";
+
   // Popover state
   const [activePopover, setActivePopover] = useState<string | null>(null);
   const [draftFilters, setDraftFilters] = useState<JobFilterValues>(filters);
+  const cityInputId = useId();
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
@@ -211,6 +218,20 @@ export default function JobFilterBar({
   const isSaved = (k: "countryCode" | "jobType" | "workModel") => savedKeys.includes(k);
   const savedTitle = "From your saved preferences. It ranks your results; confirm it to filter strictly.";
 
+  const cityText = normaliseLocationInput(draftFilters.location);
+  // Only new, recognizable prefixes need completion. Keep existing and unlisted free-text places valid.
+  const citySuggestions = activePopover === "location" && cityText.length >= 3 && !cityText.includes(",") &&
+    cityText !== normaliseLocationInput(filters.location) &&
+    !TRUSTED_CITIES.some((city) => [city.name, ...(city.aliases ?? [])].some((name) => normaliseLocationInput(name) === cityText))
+    ? TRUSTED_CITIES.flatMap((city) => {
+        const match = [city.name, ...(city.aliases ?? [])].find((name) => normaliseLocationInput(name).startsWith(cityText));
+        if (!match) return [];
+        const label = match === city.name ? match : match.replace(/(^|\s)\p{L}/gu, (letter) => letter.toUpperCase());
+        return [{ id: city.id, label, country: city.countryCode }];
+      }).slice(0, 5)
+    : [];
+  const incompleteCity = citySuggestions.length > 0;
+
   // Formatted labels for chips
   const levelInfo = formatMultiLabel(filters.level, "Level", EXPERIENCE_LEVEL_LABELS);
   const jobTypeInfo = formatMultiLabel(shown.jobType, "Job type", JOB_TYPE_FILTER_LABELS);
@@ -246,11 +267,11 @@ export default function JobFilterBar({
             type="button"
             ref={(el) => { triggerRefs.current["sort_mobile"] = el; }}
             onClick={() => handleOpenPopover("sort_mobile")}
-            aria-label={`Sort by Recommended: ${filters.sort === "match" ? "Top matched" : "Most recent"}`}
+            aria-label={`Sort by: ${sortTriggerLabel}`}
             className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] rounded-full border border-[#CBD5E1] bg-white text-[#0F172A] text-xs font-semibold hover:bg-[#F1F5F9] transition cursor-pointer shadow-2xs"
           >
             <ArrowUpDown className="w-3.5 h-3.5 text-[#475569]" />
-            <span>Recommended</span>
+            <span>{sortTriggerLabel}</span>
             <ChevronDown className="w-3 h-3 text-[#475569]" />
           </button>
           {activePopover === "sort_mobile" && (
@@ -360,10 +381,11 @@ export default function JobFilterBar({
 
                   {/* City or Area Input */}
                   <div className="pt-2 border-t border-[#E2E8F0] space-y-1">
-                    <label className="text-[11px] font-semibold text-[#475569]">Or search specific city / area</label>
+                    <label htmlFor={cityInputId} className="text-[11px] font-semibold text-[#475569]">Or search specific city / area</label>
                     <div className="relative">
                       <Search className="w-3.5 h-3.5 text-[#94A3B8] absolute left-2.5 top-1/2 -translate-y-1/2" />
                       <input
+                        id={cityInputId}
                         aria-label="Search city or area"
                         type="text"
                         placeholder="e.g. San Francisco, London, Berlin"
@@ -372,6 +394,21 @@ export default function JobFilterBar({
                         className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-[#CBD5E1] text-[12px] focus:outline-none focus:ring-2 focus:ring-[#93C5FD]"
                       />
                     </div>
+                    {incompleteCity && (
+                      <div role="group" aria-label="City suggestions" className="space-y-1">
+                        <p className="text-[#475569]">Choose a suggestion or finish typing the city or area.</p>
+                        <ul className="space-y-1">
+                          {citySuggestions.map(({ id, label, country }) => (
+                            <li key={id}>
+                              <button type="button" onClick={() => setDraftFilters((prev) => ({ ...prev, location: label }))}
+                                className="w-full text-left px-2 py-1 rounded-lg hover:bg-[#EFF6FF] focus-visible:ring-2 focus-visible:ring-[#93C5FD]">
+                                {label} <span className="text-[#475569]">({country})</span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </div>
 
                   {/* Popover Footer Actions */}
@@ -385,8 +422,9 @@ export default function JobFilterBar({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleConfirm({ countryCode: draftFilters.countryCode || "", location: draftFilters.location })}
-                      className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition shadow-xs"
+                      disabled={incompleteCity}
+                      onClick={() => handleConfirm({ countryCode: draftFilters.countryCode || "", location: draftFilters.location.trim() })}
+                      className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       Confirm
                     </button>
@@ -642,11 +680,11 @@ export default function JobFilterBar({
               type="button"
               onClick={() => handleOpenPopover("sort")}
               aria-expanded={activePopover === "sort"}
-              aria-label={`Sort by Recommended: ${filters.sort === "match" ? "Top matched" : "Most recent"}`}
+              aria-label={`Sort by: ${sortTriggerLabel}`}
               className="h-8 px-2 lg:px-2.5 rounded-lg border border-[#CBD5E1] bg-white text-[#0F172A] text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 hover:bg-[#F8FAFC] cursor-pointer shadow-2xs shrink-0 whitespace-nowrap"
             >
               <ArrowUpDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
-              <span className="truncate max-w-[90px] sm:max-w-[130px]">Recommended</span>
+              <span className="truncate max-w-[90px] sm:max-w-[130px]">{sortTriggerLabel}</span>
               <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
@@ -1194,7 +1232,24 @@ export default function JobFilterBar({
           </div>
           )}
 
-          {/* Hidden Jobs Toggle Chip */}
+          {/* Hidden Jobs Toggle Chip (Pro-only; owner, 13 Dec - it drew a Lock icon and stayed clickable) */}
+          {!isPro ? (
+            <button
+              type="button"
+              disabled
+              aria-label="Hidden Jobs: Pro feature"
+              title="Hidden Jobs is a Pro feature"
+              className="h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 sm:gap-1.5 shadow-2xs shrink-0 whitespace-nowrap bg-white border-[#CBD5E1] text-[#94A3B8] cursor-not-allowed"
+            >
+              <Lock className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+              <span className="whitespace-nowrap">Hidden Jobs</span>
+              {hiddenCount > 0 && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full font-bold bg-slate-200 text-slate-700 shrink-0">
+                  {hiddenCount}
+                </span>
+              )}
+            </button>
+          ) : (
           <button
             type="button"
             onClick={() => onChange({ hidden: !filters.hidden })}
@@ -1213,6 +1268,8 @@ export default function JobFilterBar({
               </span>
             )}
           </button>
+
+          )}
 
           {/* All Filters Button */}
           <button
@@ -1235,9 +1292,12 @@ export default function JobFilterBar({
       </div>
 
       {/* =================================================================== */}
-      {/* 3. ACTIVE FILTERS STRIP (When activeCount > 0)                       */}
+      {/* 3. ACTIVE FILTERS STRIP (When anything is applied, including Search) */}
       {/* =================================================================== */}
-      {activeCount > 0 && (
+      {/* Two counts, two meanings: the badge counts drawer filters (activeCount) and must not include the keyword,
+          because the badge labels the drawer; the strip shows everything applied, and Search is a chip on it with its
+          own remove button, so a search-only state must not hide the strip that carries it. */}
+      {(activeCount > 0 || Boolean(search?.trim())) && (
         // Real touch targets stay inside each chip, including when rows wrap.
         // Desktop only: on mobile the Filters count badge is the summary (the strip is removed there).
         <div data-testid="active-filters-strip" className="hidden md:flex flex-wrap items-center gap-2 pt-1 border-t border-[#E2E8F0] text-xs">

@@ -37,6 +37,14 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   finance: ["finance", "financial", "accountant", "accounting", "controller", "treasury", "fp&a", "financial analyst", "bookkeeper"],
   // Phrases only: a bare "product" is what turned "production" into a product job.
   product: ["product manager", "product owner", "product management", "product lead", "product analyst", "product designer", "head of product", "product operations", "product marketing", "director of product", "vp product"],
+  // 13 Dec: the delivery family the classifier now sends here. Product manager is NOT in this list - it stays a
+  // product title, and a chip term that disagrees with the classifier is how a row becomes unexplainable.
+  "program-management": ["program manager", "programme manager", "program management", "programme management",
+    "technical program manager", "technical programme manager", "technical program", "tpm", "scrum master", "scrum",
+    "delivery manager", "delivery lead", "delivery management", "pmo", "project coordinator", "project planner",
+    "program coordinator", "programme coordinator", "project lead", "program lead", "project administrator",
+    "program administrator", "project specialist", "release train engineer",
+    "projektleiter", "projektmanager", "projektmanagement"],
   design: ["designer", "design", "ux", "ui", "graphic design", "product design", "visual design", "interaction design", "design lead", "design system"],
   hr: ["human resources", "human resource", "recruiter", "recruiting", "recruitment", "talent acquisition", "people operations", "people ops", "people partner", "head of people", "talent partner", "hr", "hrbp", "hr manager", "hr generalist", "payroll", "compensation", "employee relations", "learning and development", "hris"],
   // Owner, 11 Dec: mobile-dev was the last live chip with no branch anywhere, so it fell to the same raw
@@ -127,7 +135,7 @@ export function applyCategoryFallback(query: any, slug: string, enabled: boolean
  * existed, false after. Two implementations that agree today are the defect; this is the single spec both sides are
  * meant to read, and the catalog side of that is the follow-up patch named on countCategories below.
  */
-export type CategoryFilterSpec = { categories: string[]; terms: string[] };
+export type CategoryFilterSpec = { categories: string[]; terms: string[]; exclude: string[]; allow: string[] };
 
 /** Values the data uses for a chip whose taxonomy entry does not list them (there is no "engineering" canonical). */
 const EXTRA_CATEGORY_VALUES: Record<string, string[]> = {
@@ -141,6 +149,103 @@ const PILL_CATEGORY_VALUES: Record<string, string[]> = {
   tech: ["engineering", "devops", "ai", "software"],
 };
 
+/**
+ * Slugs the taxonomy declares but ingestion never writes, so no stored row can ever carry them.
+ *
+ * `cyber-security` and `mobile-dev` are canonical slugs (src/lib/taxonomy.ts) that detectCategory never emits:
+ * security titles land in `devops`, mobile titles in `engineering`. The strict value match therefore returns nothing,
+ * and the never-empty widening that keeps the feed from dead-ending then fills the page with other categories' jobs -
+ * measured live on 13 Dec: category=cyber-security answered 25 rows from ai, devops, engineering, other, product and
+ * program-management, and category=mobile-dev answered construction-trades, healthcare and marketing. Wrong jobs
+ * under a category URL are worse than none, because they look like an answer.
+ *
+ * These two are answered instead from the rows that really exist, by whole-word title terms and nothing else. The
+ * terms are deliberately specific: no bare "security" (that is every guard and every building) and no bare "mobile"
+ * (that is "Mobile, AL" and "Mobile Home Sales"). Measured over all 681,276 active rows with these exact terms and
+ * this exact matcher: cyber-security 4,680 rows (4,151 stored devops, 529 other), mobile-dev 799 (775 engineering,
+ * 24 other), and zero physical-security rows - no Security Guard, Security Officer, Armed Security Floater or
+ * Security Technician.
+ *
+ * This is a bridge, not a taxonomy: whether security and mobile become real selectable categories is the owner's
+ * decision, and when he makes it these lists are what the ingest rules get.
+ */
+const BRIDGED_SLUG_TERMS: Record<string, string[]> = {
+  "cyber-security": [
+    "security engineer", "security analyst", "information security", "infosec", "appsec", "cyber", "cybersecurity",
+    "soc analyst", "penetration test", "security architect", "security consultant", "security specialist",
+    "security operations", "threat", "vulnerability", "red team", "blue team",
+  ],
+  "mobile-dev": [
+    "mobile developer", "mobile engineer", "mobile app", "ios developer", "ios engineer",
+    "android developer", "android engineer", "react native", "flutter",
+  ],
+};
+
+/**
+ * Title terms that disqualify a row a chip's terms just matched: the occupation on the card is a different one. A
+ * phrase list can only say "this title is mine", never "that title is not", and the 13 Dec term review left logistics
+ * matching other occupations' titles through "warehouse", "freight" and "inventory":
+ * Warehouse Installer, Sales Manager Freight Forwarding, Sr. Inventory Accountant.
+ *
+ * Applied inside the title branch of the feed query's OR, as `and(title.imatch.<term>, title.not.imatch.<refusal>)`,
+ * so it can only refuse a row a term just matched: a stored-category row keeps its place, which is what the JS twin
+ * does too. A top-level `.not()` was the first shape and it was wrong - it ANDs to the whole OR, so it also removed
+ * rows whose stored value is the chip's own, and the count then disagreed with the page.
+ *
+ * What this list moved is measured in the commit that added it, not here: a count in a comment cannot be dated or
+ * re-run, and one that disagrees with its own commit is worse than no count at all.
+ */
+const CATEGORY_TITLE_EXCLUDE_TERMS: Record<string, string[]> = {
+  // "operator" and "technician" are deliberately absent: a forklift operator and a warehouse technician are logistics
+  // jobs, and a top-level NOT on those words refuses them. Refusing a real role to make the chip look purer is the
+  // trade this exercise exists to avoid, and a sample of what remains cannot see it - the sample measures what is
+  // left, not what was refused.
+  //
+  // "controller" and "cdl" are absent for the same reason, measured the same way: an inventory controller is a
+  // stock-control role and "Dockworker Part-Time No CDL" is a warehouse job that the word "cdl" refused through its
+  // own negation. Nine more words that removed 0 or 1 rows came out too - a list carrying words that never fire is a
+  // list the next person cannot reason about.
+  logistics: [
+    // A different occupation that carries the supply-chain word in its title. Every word here passed the per-word
+    // gate - the rows it removes were read, and at least eleven of twelve were a different occupation.
+    "engineer", "engineering", "developer", "architect", "software", "scientist",
+    "sales", "account executive", "account manager", "business development",
+    "accountant", "accounting", "auditor",
+    // "driver" is deliberately absent: it is one of this chip's own title terms, so listing it as an exclusion
+    // cancels the term and drops every driver title from the chip - "Valet Driver", "Truck Driver", "Dockworker".
+    // The corpus fixture caught it: five chips stopped matching "Valet Driver" the moment this line existed.
+  ],
+};
+
+/**
+ * Role compounds that bypass the refusal words above.
+ *
+ * 14 Dec, owner: the refusal list is right and the titles it was eating were the mistake. "Logistics Engineer" is a
+ * logistics role and "Warehouse Automation Engineer" is a warehouse role, but both carry "engineer", which the refusal
+ * list refuses. A phrase list of the real compounds is the smallest honest fix: it names titles that exist in real
+ * postings, and it says nothing about the ones that should still be refused ("Senior Software Engineer, Logistics
+ * Platform", "Engineer II, Transportation").
+ *
+ * The phrases are matched as substrings, which is why each one is a whole compound and not a single word: "logistics
+ * engineer" cannot turn up inside a different occupation the way "engineer" can.
+ *
+ * If this list starts growing past a handful per chip, the refusal word is doing the wrong job and the rule needs
+ * fixing rather than listing more exceptions to it.
+ */
+const CATEGORY_TITLE_ALLOW_PHRASES: Record<string, string[]> = {
+  logistics: [
+    "logistics engineer",
+    "warehouse engineer",
+    "supply chain engineer",
+    "transportation engineer",
+    "fleet engineer",
+  ],
+  warehouse: [
+    "warehouse engineer",
+    "warehouse automation engineer",
+  ],
+};
+
 /** Slugs whose filter is not a category at all: they have their own branch in every chain. */
 const NON_CATEGORY_SLUGS = new Set(["internships", "remote", "fresher", "other"]);
 
@@ -151,7 +256,7 @@ const NON_CATEGORY_SLUGS = new Set(["internships", "remote", "fresher", "other"]
 export function categoryFilterSpec(rawSlug: string, enabled: boolean = CATEGORY_TITLE_FALLBACK_ENABLED): CategoryFilterSpec | null {
   const slug = (rawSlug || "").trim().toLowerCase();
   if (!slug || slug === "all" || NON_CATEGORY_SLUGS.has(slug)) return null;
-  if (PILL_CATEGORY_VALUES[slug]) return { categories: [...PILL_CATEGORY_VALUES[slug]], terms: [] };
+  if (PILL_CATEGORY_VALUES[slug]) return { categories: [...PILL_CATEGORY_VALUES[slug]], terms: [], exclude: [], allow: [] };
   const canonical = resolveCategorySlug(slug) ?? slug;
   const values = new Set<string>([slug, canonical]);
   for (const v of expandCategoryFilter([canonical])) values.add(v);
@@ -172,15 +277,61 @@ export function categoryFilterSpec(rawSlug: string, enabled: boolean = CATEGORY_
       }
     }
   }
-  return { categories, terms };
+  // A bridged slug is answered by its terms whatever the flag says: it has no stored rows to select, so the terms
+  // are the only honest predicate it has. Every other slug keeps the flag's answer, because for them the terms
+  // padded pages with rows that belong to another category (see CATEGORY_TITLE_FALLBACK_ENABLED).
+  const bridged = BRIDGED_SLUG_TERMS[slug] ?? BRIDGED_SLUG_TERMS[canonical] ?? [];
+  if (bridged.length) {
+    for (const term of bridged) if (!terms.includes(term)) terms.push(term);
+  }
+  // The exclusions are keyed the same way the terms are, so a chip and the value it expands into cannot disagree
+  // about what it refuses.
+  const exclude: string[] = [];
+  for (const key of [slug, canonical, ...categories]) {
+    for (const term of CATEGORY_TITLE_EXCLUDE_TERMS[key] ?? []) {
+      if (!exclude.includes(term)) exclude.push(term);
+    }
+  }
+  // The allow phrases are keyed the same way, so a chip and the value it expands into cannot disagree about which
+  // role compounds it keeps.
+  const allow: string[] = [];
+  for (const key of [slug, canonical, ...categories]) {
+    for (const phrase of CATEGORY_TITLE_ALLOW_PHRASES[key] ?? []) {
+      if (!allow.includes(phrase)) allow.push(phrase);
+    }
+  }
+  return { categories, terms, exclude, allow };
 }
 
 /** The PostgREST `or()` clause for a spec: category values, then whole-word title terms. Never an `ilike`. */
 export function categoryFilterOrClause(spec: CategoryFilterSpec): string {
+  const refuse = categoryFilterNotClause(spec);
   return [
     ...spec.categories.map((v) => `category.eq.${v}`),
-    ...spec.terms.map((t) => `title.imatch.\\y${t}\\y`),
+    // 14 Dec: the one place an ilike is right. These are whole role compounds ("logistics engineer"), not single
+    // words, so a substring match cannot pull in another occupation the way a bare "engineer" would; and the phrase
+    // has to survive the refusal above, which a NOT cannot be told to except.
+    ...spec.allow.map((p) => `title.ilike.%${p}%`),
+    // The refusal sits INSIDE the title branch, not as a NOT on the whole query. Outside it, `.not("title", "imatch")`
+    // ANDs to everything the OR returned, so a row stored as logistics whose title reads "Truck Driver" disappeared
+    // from the page while the JS twin kept it - a count that disagrees with the page. Inside the branch, the refusal
+    // only touches rows that matched a title term, which is the asymmetry the design intends and the twin already has.
+    ...spec.terms.map((t) =>
+      refuse
+        ? `and(title.imatch.\\y${t}\\y,title.not.imatch.${refuse})`
+        : `title.imatch.\\y${t}\\y`,
+    ),
   ].join(",");
+}
+
+/**
+ * The PostgREST pattern for a spec's exclusions, or null when it has none. categoryFilterOrClause nests it inside each
+ * title branch so it can only refuse a row a term just matched: applied as a top-level NOT it would also remove rows
+ * whose stored category is the chip's own, which the JS twin keeps.
+ */
+export function categoryFilterNotClause(spec: CategoryFilterSpec): string | null {
+  if (!spec.exclude?.length) return null;
+  return `\\y(${spec.exclude.join("|")})\\y`;
 }
 
 const termRegexCache = new Map<string, RegExp>();
@@ -196,10 +347,14 @@ function termRegex(term: string): RegExp {
 /** The JS twin of the clause above: does this row belong to the category the spec describes? */
 export function matchesCategorySpec(row: { category?: string | null; title?: string | null }, spec: CategoryFilterSpec): boolean {
   const category = (row.category || "").trim().toLowerCase();
-  if (spec.categories.includes(category)) return true;
-  if (spec.terms.length === 0) return false;
   const title = row.title || "";
-  return spec.terms.some((t) => termRegex(t).test(title));
+  if (spec.categories.includes(category)) return true;
+  // A real role compound is the chip's row whatever the refusal list says about one of its words.
+  const lowered = title.toLowerCase();
+  if (spec.allow.some((p) => lowered.includes(p))) return true;
+  if (spec.terms.length === 0) return false;
+  if (!spec.terms.some((t) => termRegex(t).test(title))) return false;
+  return !spec.exclude.some((t) => termRegex(t).test(title));
 }
 
 /**
@@ -249,8 +404,9 @@ export function countCategories(
 
   for (const row of rows) {
     const hits = new Set<number>();
+    const byValue = new Set<number>();
     const category = (row.category || "").trim().toLowerCase();
-    for (const index of byCategory.get(category) ?? []) hits.add(index);
+    for (const index of byCategory.get(category) ?? []) { hits.add(index); byValue.add(index); }
     const title = (row.title || "").toLowerCase();
     if (title) {
       for (const word of title.split(/[^a-z0-9+#&]+/)) {
@@ -260,6 +416,16 @@ export function countCategories(
           if (title.includes(entry.phrase)) hits.add(entry.index);
         }
       }
+    }
+    // An exclusion only ever refuses a title match: a row whose stored value is the chip's own is the chip's row,
+    // whatever its title says, exactly as the feed's NOT filter sits outside the category.eq branch.
+    for (const index of Array.from(hits)) {
+      if (byValue.has(index)) continue;
+      const spec = specs[index].spec!;
+      // A role compound on the chip's allowlist keeps the row, and also adds it when the title carries the phrase but
+      // no single term: the phrase is the chip's own definition of the role, the same as in the feed's clause.
+      if (spec.allow.length && spec.allow.some((p) => title.includes(p))) { hits.add(index); continue; }
+      if (spec.exclude.length && spec.exclude.some((t) => termRegex(t).test(row.title || ""))) hits.delete(index);
     }
     for (const index of hits) counts[specs[index].slug] += 1;
   }

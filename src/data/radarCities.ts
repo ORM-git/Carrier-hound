@@ -44,7 +44,8 @@ export interface RadarTelemetryPayload {
   header: {
     totalActive: number;
     totalVerified: number;
-    dataAsOf: string;
+    /** Finish of the newest completed ingest, or null when there is no completed ingest to name. */
+    dataAsOf: string | null;
   };
   cities: RadarCityAggregate[];
   countries: Record<string, RadarCountryAggregate>;

@@ -317,6 +317,36 @@ describe("PreferencesSheet", () => {
     expect(lastSaved(onSave).roles).toEqual(["Data Engineer"]);
   });
 
+  // 13 Dec, owner: every category offers role titles. The five that had none (retail, hospitality, logistics,
+  // construction-trades, education) are panes now; Other deliberately is not, and this pins both halves at the DOM
+  // level rather than only in the data.
+  it("the categories that had no titles offer role pills, and Other is still the one titleless row", () => {
+    const { onSave } = setup({ roles: [] });
+    openGroup("Basic");
+    fireEvent.click(screen.getByRole("button", { name: /Choose job functions|Add job function/ }));
+    fireEvent.change(screen.getByLabelText("Search job functions"), { target: { value: "cashier" } });
+    const cashier = screen.getByRole("checkbox", { name: "Cashier" });
+    expect(cashier).toBeTruthy();
+    fireEvent.click(cashier);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    update();
+    const saved = lastSaved(onSave);
+    // The pill saves the role and the category it belongs to, so the filter it drives is the category.
+    expect(saved.roles).toEqual(["Cashier"]);
+    expect(saved.categories).toContain("retail");
+  });
+
+  it("Other keeps the category row and its copy; the five that gained roles left that group", () => {
+    setup({ roles: [] });
+    openGroup("Basic");
+    fireEvent.click(screen.getByRole("button", { name: /Choose job functions|Add job function/ }));
+    const group = screen.getByTestId("titleless-categories");
+    expect(within(group).getByText("Other")).toBeTruthy();
+    expect(within(group).queryByText("Retail")).toBeNull();
+    expect(within(group).queryByText("Education")).toBeNull();
+    expect(within(group).getByText(/These have no job titles to pick from/)).toBeTruthy();
+  });
+
   it("header stays on one row at 320: title truncates, badge and Update never shrink", () => {
     setup({ roles: ["A", "B"] });
     const h2 = screen.getByRole("heading", { name: "Preference" });
@@ -750,5 +780,82 @@ describe("the empty-field hints no longer claim a requirement the save ignores",
     update();
     await act(async () => { await Promise.resolve(); });
     expect(onSave).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Owner, 13 Dec "kardo": six categories carry no job titles, so the role list cannot express them and the
+// signed-in phone could not reach them at all (Other alone held 75 feed rows). They are selectable rows in the
+// Job Function section, writing the category itself - never a role named after it.
+describe("PreferencesSheet titleless categories", () => {
+  const SIX = ["Other", "Education", "Logistics", "Construction & Skilled Trades", "Hospitality", "Retail"];
+  const categoryGroup = () => within(screen.getByRole("group", { name: "Categories" }));
+
+  // 13 Dec, owner: the five that had no role titles now offer them, so only Other is still a bare category row.
+  // This used to assert all six were rows; the assertion is rewritten rather than deleted, and the five are now
+  // covered by the pill tests above.
+  it("offers Other as the only category row and saves it, with no invented role", async () => {
+    const { onSave } = setup({ roles: [] });
+    openGroup("Basic");
+    fireEvent.click(screen.getByRole("button", { name: "Choose job functions" }));
+    expect(categoryGroup().getByRole("checkbox", { name: "Other" })).toBeTruthy();
+    for (const label of SIX.filter((l) => l !== "Other")) {
+      expect(categoryGroup().queryByRole("checkbox", { name: label })).toBeNull();
+    }
+    fireEvent.click(categoryGroup().getByRole("checkbox", { name: "Other" }));
+    expect((categoryGroup().getByRole("checkbox", { name: "Other" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByTestId("job-function-chips").textContent).toContain("Other");
+    await act(async () => update());
+    const saved = lastSaved(onSave);
+    expect(saved.categories).toEqual(["other"]);
+    expect(saved.roles).toEqual([]);
+  });
+
+  it("reopens with a saved category checked, and removing its pill clears it", async () => {
+    const { onSave } = setup({ roles: [], categories: ["other"] });
+    openGroup("Basic");
+    expect(screen.getByTestId("job-function-chips").textContent).toContain("Other");
+    fireEvent.click(screen.getByRole("button", { name: "Add job function" }));
+    expect((categoryGroup().getByRole("checkbox", { name: "Other" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Other" }));
+    await act(async () => update());
+    expect(lastSaved(onSave).categories).toEqual([]);
+  });
+
+  // A reader who saved one of the five as a whole category before 13 Dec keeps it: the sheet no longer shows a
+  // checkbox for it, but the chip is there and the save carries it. Narrowing the model instead would delete a
+  // preference somebody had set without ever telling them.
+  it("keeps a saved whole-category choice for one of the five that gained roles", async () => {
+    const { onSave } = setup({ roles: [], categories: ["retail"] });
+    openGroup("Basic");
+    expect(screen.getByTestId("job-function-chips").textContent).toContain("Retail");
+    fireEvent.click(screen.getByRole("button", { name: "Add job function" }));
+    expect(categoryGroup().queryByRole("checkbox", { name: "Retail" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await act(async () => update());
+    expect(lastSaved(onSave).categories).toEqual(["retail"]);
+  });
+
+  it("the category search narrows the rows and the pills, and a match keeps the empty state away", () => {
+    setup({ roles: [] });
+    openGroup("Basic");
+    fireEvent.click(screen.getByRole("button", { name: "Choose job functions" }));
+    fireEvent.change(screen.getByLabelText("Search job functions"), { target: { value: "housek" } });
+    // Hospitality is a pane now, so the search finds its pills rather than a category row.
+    expect(screen.getByRole("checkbox", { name: "Housekeeping" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Categories" })).toBeNull();
+    expect(screen.queryByText("No matching roles in our list.")).toBeNull();
+  });
+
+  it("keeps the saved roles' own categories alongside a picked one", async () => {
+    const { onSave } = setup({ roles: ["Frontend Developer"] });
+    openGroup("Basic");
+    fireEvent.click(screen.getByRole("button", { name: "Add job function" }));
+    fireEvent.click(categoryGroup().getByRole("checkbox", { name: "Other" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await act(async () => update());
+    expect(lastSaved(onSave).categories).toEqual(["engineering", "other"]);
+    expect(lastSaved(onSave).roles).toEqual(["Frontend Developer"]);
   });
 });

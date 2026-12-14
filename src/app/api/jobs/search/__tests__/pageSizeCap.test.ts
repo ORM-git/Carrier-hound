@@ -4,6 +4,8 @@ import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 
 const seen = vi.hoisted(() => ({ ranges: [] as Array<[number, number]>, limits: [] as number[] }));
 
+const AUTH = { Authorization: "Bearer tok-in" };
+
 vi.mock("@supabase/supabase-js", () => {
   function from(_table: string) {
     const b: any = new Proxy({}, {
@@ -18,7 +20,7 @@ vi.mock("@supabase/supabase-js", () => {
     return b;
   }
   const client = {
-    auth: { getUser: async () => ({ data: { user: null }, error: { message: "invalid" } }) },
+    auth: { getUser: async (token: string) => (token ? { data: { user: { id: "u-in" } }, error: null } : { data: { user: null }, error: { message: "invalid" } }) },
     from,
     rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
   };
@@ -43,12 +45,12 @@ const widest = () => Math.max(0, ...seen.ranges.map(([a, z]) => z - a + 1), ...s
 
 describe("search pageSize cap", () => {
   it("pageSize=100 is served as at most 50 rows (+1 lookahead)", async () => {
-    await search(new Request("https://x.test/api/jobs/search?category=engineering&pageSize=100"));
+    await search(new Request("https://x.test/api/jobs/search?category=engineering&pageSize=100", { headers: AUTH }));
     expect(widest()).toBeGreaterThan(0);
     expect(widest()).toBeLessThanOrEqual(51);
   });
   it("a non-numeric pageSize falls back to the default instead of NaN", async () => {
-    const res = await search(new Request("https://x.test/api/jobs/search?category=engineering&pageSize=abc"));
+    const res = await search(new Request("https://x.test/api/jobs/search?category=engineering&pageSize=abc", { headers: AUTH }));
     expect(res.status).toBe(200);
     expect(widest()).toBeLessThanOrEqual(51);
   });

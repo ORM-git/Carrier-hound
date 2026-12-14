@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
   CANONICAL_EXPERIENCE_LEVELS,
+  EXPERIENCE_LEVEL_LABELS,
   applyExperienceLevelQuery,
   buildExperienceLevelOrClause,
   classifyJobExperienceLevel,
@@ -53,6 +56,31 @@ const ALL_SUBSETS: CanonicalExperienceLevel[][] = [];
 for (let mask = 1; mask < 1 << CANONICAL_EXPERIENCE_LEVELS.length; mask++) {
   ALL_SUBSETS.push(CANONICAL_EXPERIENCE_LEVELS.filter((_, i) => mask & (1 << i)));
 }
+
+describe("every level label the product can show or save parses to a canonical level", () => {
+  // A label the UI can store and the scorer cannot parse is a silent zero: parseExperienceLevels returns [], the whole
+  // experience block is skipped, and every job shows Level 0% (13 Dec). The settings select stores the canonical value,
+  // so the values below are the contract; the display labels are included because a future surface might store what it
+  // shows, and that must not become a zero either.
+  it("parses every option value the settings select can write", () => {
+    const settings = readFileSync(join(process.cwd(), "src/app/settings/page.tsx"), "utf8");
+    // Only the seniority select: the page has other selects, and their option values are not levels.
+    const values = Array.from(settings.matchAll(/<option value="([^"]*)">\s*([^<]*)<\/option>/g))
+      .filter(([, value, label]) => value !== "" && /Internship|Entry-Level|Mid-Level|Senior \(|Lead \/ Staff/.test(label))
+      .map(([, value]) => value);
+    expect(values.length).toBeGreaterThanOrEqual(5);
+    for (const value of values) expect(parseExperienceLevels(value), value).not.toHaveLength(0);
+  });
+  it("parses every label it displays, and every canonical value", () => {
+    for (const label of Object.values(EXPERIENCE_LEVEL_LABELS)) expect(parseExperienceLevels(label), label).not.toHaveLength(0);
+    for (const canonical of CANONICAL_EXPERIENCE_LEVELS) expect(parseExperienceLevels(canonical), canonical).toEqual([canonical]);
+  });
+  it("the job-level vocabulary the detail page prints is not a saved value, but it parses too", () => {
+    for (const label of ["Intern", "Entry", "Mid-Senior", "Senior", "Staff", "Director"]) {
+      expect(parseExperienceLevels(label), label).not.toHaveLength(0);
+    }
+  });
+});
 
 describe("parseExperienceLevels", () => {
   it("normalizes, dedupes and orders comma-separated levels", () => {

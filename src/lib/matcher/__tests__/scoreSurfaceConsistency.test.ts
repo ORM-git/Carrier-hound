@@ -104,10 +104,17 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
 
   it("search list and Pro detail call the same score and revision functions at one reference instant", () => {
     const search = src("src/app/api/jobs/search/route.ts"), pro = src("src/app/api/jobs/pro/route.ts");
-    expect(search).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt),");
+    expect(search).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),");
     expect(search).toContain("matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),");
-    expect(pro).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt),");
-    expect(pro).toContain("matchScore: sharedDisplayScore(row, displayAnswers, true, scoredAt),");
+    expect(pro).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),");
+    // #2175 moved the Pro detail off sharedDisplayScore and onto the same raw scorer plus the same remap, with an
+    // explicit null for a non-positive raw instead of the 50 that remapMatchScore(0) used to print. The property this
+    // guards is unchanged - one number from the same inputs at one instant - so the assertion follows the call site
+    // rather than being dropped: the detail still scores through sharedRawScore and still remaps with the list's own
+    // function, and only a rejected row differs, by design. Brittleness worth naming: this is a source-text check, so
+    // the next call-site move breaks it again; the behavioural proof of the same property is jobDetailMatchScore.
+    expect(pro).toContain("sharedRawScore(row, answers, true, scoredAt)");
+    expect(pro).toContain("raw != null && raw > 0 ? remapMatchScore(raw) : null");
   });
 });
 
@@ -174,11 +181,15 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
       expect(getMatchThresholdLabel(n)).toBe("Good match");
       expect(cardLabel(n)).toBe("GOOD MATCH");
     }
-    for (const n of [0, 49, 59]) {
+    for (const n of [49, 59]) {
       expect(matchTier(n)).toBe("fair");
       expect(getMatchThresholdLabel(n)).toBe("Fair match");
       expect(cardLabel(n)).toBe("FAIR MATCH");
     }
+    // Owner, 13 Dec: a 0 carries no verdict on any surface. The tier table still maps it to "fair", but nothing renders
+    // a label for it - the why-match helper returns null and the card never reaches its verdict branch for a 0.
+    expect(matchTier(0)).toBe("fair");
+    expect(getMatchThresholdLabel(0)).toBeNull();
     expect(detailLabel(null)).toBeNull();
   });
 
@@ -213,7 +224,10 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
   });
 
   it("KEPT (owner): /api/jobs/recommended falls back to raw onboarding answers when displayAnswers is null; search and Pro detail do not", () => {
-    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("sharedDisplayScore(row, displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null), isPro, scoredAt)");
+    // The fallback now lives in one helper (displayAnswersFor) so the printed score and the stamped revision always use
+    // the same answers object, which is the whole point of the stricter revision.
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("const baseDisplayAnswers = displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null);");
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("matchScore: sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt),");
     expect(src("src/app/api/jobs/pro/route.ts")).not.toContain("displayAnswers ||");
   });
 });

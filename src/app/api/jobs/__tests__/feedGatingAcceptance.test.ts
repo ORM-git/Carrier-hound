@@ -153,6 +153,9 @@ beforeEach(() => {
   db.users = {
     "tok-free": { id: "free-1", email: "free@example.com", user_metadata: { is_pro: true } }, // client-editable claim must not unlock
     "tok-pro": { id: "pro-1", email: "pro@example.com", user_metadata: {} },
+    // A signed-in reader with no preferences row: the relevance gate has nothing to apply, so this is the one
+    // signed-in case that must see exactly the guest list.
+    "tok-free-noanswers": { id: "free-noanswers", email: "noanswers@example.com", user_metadata: {} },
   };
   db.sessionToken = null;
   seed();
@@ -215,16 +218,38 @@ describe("A1 owner matrix per route x audience (all flags ON)", () => {
   });
 });
 
-describe("A2 identical job ids across guest / Free / Pro", () => {
+// Owner, 13 Dec, the restated invariant:
+// - A row is never absent because of its SCORE. Every drop after admission is gone (route displayOrdered, rankPool,
+//   rankContinuation, the dashboard list); a zero-scoring row prints 0 and sorts last in its tier.
+// - Personalisation MAY remove a row for a reason, and relevance is a reason: a signed-in reader with answers is entitled
+//   to a feed that excludes jobs their own answers rule out. That is the feature, not a bug.
+// - The entitlement promise is Free vs Pro: paying must never change which jobs you can see, so those two tiers must
+//   return identical ids. Guest vs signed-in may differ, because a guest gave no answers for the gate to apply.
+describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reader with no answers", () => {
   const PUBLIC = ["title", "location", "postedAt", "firstSeenAt", "country", "type", "remote", "remoteScope", "category"];
   it.each(ROUTE_NAMES)("%s: same ids; guest vs Free differ only in salary + score; Pro shares every public field", async (route) => {
     const [g, f, p] = await Promise.all(TIERS.map(async (t) => byId((await ROUTES[route](t)).body)));
     expect(Object.keys(g).sort()).toEqual(ALL);
     expect(Object.keys(f).sort()).toEqual(ALL);
     expect(Object.keys(p).sort()).toEqual(ALL);
+    // The entitlement promise: Free and Pro see the same jobs. Not the same fields - the fields are the product - but
+    // the same ids, always.
+    expect(ids((await ROUTES[route]("free")).body)).toEqual(ids((await ROUTES[route]("pro")).body));
+    // And a signed-in reader with no answers sees exactly the guest list, because there is nothing to gate on.
+    const { GET: getRoute } = await import(route === "search" ? "@/app/api/jobs/search/route" : "@/app/api/jobs/recommended/route");
+    const qs = route === "search" ? "limit=10" : "pageSize=10";
+    const noAnswersRes = await getRoute(req(`/api/jobs/${route}?${qs}`, "tok-free-noanswers"));
+    expect(ids(await noAnswersRes.json())).toEqual(ids((await ROUTES[route]("guest")).body));
     const drop = (j: any, keys: string[]) => Object.fromEntries(Object.entries(j).filter(([k]) => !keys.includes(k)));
+    // The allowance is every field that carries the score, not just its number: the revision now covers the answers the
+    // score was computed over (13 Dec), and the breakdown is the same score's parts, so a signed-in reader's revision and
+    // breakdown differ from a guest's by construction. Nothing outside the score may differ - the id set, and every
+    // public field, is asserted below and above unchanged.
+    // scoreBasis (13 Dec) is the same score's own provenance - it says whether the number was computed, absent or a
+    // zero - so it belongs in the allowance by the rule above, not as a new exemption.
+    const SCORE_KEYS = ["matchScore", "scoreRevision", "matchBreakdown", "scoreBasis"];
     for (const id of ALL) {
-      expect(drop(f[id], [...SALARY_KEYS, "matchScore"])).toEqual(drop(g[id], [...SALARY_KEYS, "matchScore"]));
+      expect(drop(f[id], [...SALARY_KEYS, ...SCORE_KEYS])).toEqual(drop(g[id], [...SALARY_KEYS, ...SCORE_KEYS]));
       for (const k of PUBLIC) expect(p[id][k], `${route} ${id} ${k}`).toEqual(f[id][k]);
       expect(p[id].salary).toBe(f[id].salary);
     }
@@ -270,19 +295,22 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
     "%s / %s: %s", async (route, tier, _n, qs, want) => {
       const { status, body } = await ROUTES[route](tier, qs);
       expect(status).toBe(200);
-      // Owner 9 Dec (reading B): on recommended with tiers on, an explicit datePosted relaxes as its own
-      // continuation tier (T6) once the strict list is exhausted, so the 48h-old row follows as a date-tier row.
-      const wantIds = route === "recommended" && _n.startsWith("datePosted") ? [...want, IDC] : want;
+      // Owner 9 Dec (reading B) and 13 Dec: an explicit datePosted relaxes as its own rung once the strict list is
+      // exhausted, so the 48h-old row follows as a date-rung row. That is now true of BOTH routes - the search route
+      // gained the same ladder (#2016) - so this asserts the shipped behaviour on each rather than exempting one.
+      const wantIds = _n.startsWith("datePosted") ? [...want, IDC] : want;
       expect(ids(body)).toEqual([...wantIds].sort());
     });
 
-  it.each(["free", "pro"] as const)("recommended / %s: the relaxed datePosted row is continuation-only, with date provenance (owner 9 Dec, T6)", async (tier) => {
-    const { body } = await ROUTES.recommended(tier, { datePosted: "24h" });
-    const idc = body.jobs.find((j: any) => j.id === IDC);
-    expect(idc.tierProvenance.tier).toBeGreaterThan(0);
-    expect(idc.tierProvenance.relaxations).toEqual(["date"]);
-    for (const j of body.jobs.filter((x: any) => x.id !== IDC)) expect(j.tierProvenance.tier).toBe(0);
-  });
+  it.each(ROUTE_NAMES.flatMap((route) => (["free", "pro"] as const).map((tier) => [route, tier] as const)))(
+    "%s / %s: the relaxed datePosted row is continuation-only, with date provenance (owner 9 Dec T6, 13 Dec both routes)",
+    async (route, tier) => {
+      const { body } = await ROUTES[route](tier, { datePosted: "24h" });
+      const idc = body.jobs.find((j: any) => j.id === IDC);
+      expect(idc.tierProvenance.tier).toBeGreaterThan(0);
+      expect(idc.tierProvenance.relaxations).toEqual(["date"]);
+      for (const j of body.jobs.filter((x: any) => x.id !== IDC)) expect(j.tierProvenance.tier).toBe(0);
+    });
 
   it.each(ROUTE_NAMES)("%s: includeCompany without the service key never broadens and never narrows for Free", async (route) => {
     // While the gate is on the constraint is dropped before the service-key check, so the request answers 200

@@ -18,6 +18,8 @@
  */
 import * as THREE from 'three';
 import { useEffect } from 'react';
+import { createClient } from '@/lib/supabase/client';
+import { logoCandidatesFor } from '@/components/CompanyLogo';
 
 export function useCmGlobe(
   rootRef: React.RefObject<HTMLElement | null>,
@@ -32,10 +34,10 @@ export function useCmGlobe(
     // nodes and keep asking for frames that nobody can see.
     let cancelled = false;
     (async () => {
-  // The design's 23 cities, in its own order, kept only where our registry has the city; counts and
-  // coordinates are the live aggregate's. Dubai, Mexico City, Lagos and Nairobi are absent from the
-  // registry, so they are not drawn rather than drawn with an invented number.
-  const DESIGN_CITIES = ['San Francisco','New York','London','Bangalore','Singapore','Berlin','Delhi NCR','São Paulo','Tokyo','Sydney','Warsaw','Mumbai','Tel Aviv','Seattle','Paris','Austin','Amsterdam','Toronto','Dubai','Seoul','Mexico City','Lagos','Nairobi'];
+  // Every city the aggregate resolves, the design's own order first. The port used to draw only the
+  // design's 23 names, which dropped 18 real cities and understated the board by 56,239 roles; a city
+  // the registry does not resolve is still dropped rather than drawn with an invented number.
+  const DESIGN_CITIES = ['San Francisco','New York','London','Bangalore','Singapore','Berlin','Delhi NCR','São Paulo','Tokyo','Sydney','Warsaw','Mumbai','Tel Aviv','Seattle','Paris','Austin','Amsterdam','Toronto','Seoul','Washington DC','Los Angeles','Boston','Chicago','Denver','Munich','Vancouver','Pune','Dublin','Hyderabad','Zurich','Madrid','Chennai','Montreal','Barcelona','Stockholm','Melbourne','Belgrade'];
   // The map is the largest asset the page loads (716 KB raw, 264 KB gzipped), so it is fetched here,
   // behind the mount, and in parallel with the aggregate instead of after it.
   const mapPromise = fetch('/globe/cm-world-map.json').then(r => {
@@ -85,6 +87,10 @@ const initialsOf = (name) => String(name || 'CM').split(' ').map(w => w[0]).join
 // City list. live=1: count taken from the current globe recording. live=0: sample city.
 // Real cities only: the design's 23, minus the four our registry has no entry for (Dubai, Mexico
 // City, Lagos, Nairobi). Counts and coordinates come from /api/radar; nothing here is invented.
+// The card's headline is the board's total, not the sum of the pins: most roles are remote or in
+// locations the globe does not pin, so a city sum would understate the product by more than 3x.
+const SITE_TOTAL = Number(agg?.header?.totalActive) || 0;
+const CITY_SUM = cities.reduce((a, c) => a + (Number(c.totalCount) || 0), 0);
 const C = cities.map((c, i) => ({
   i, id: c.id, name: c.name, lat: c.lat, lon: c.lon, base: c.totalCount, verified: c.verifiedCount,
   cc: c.countryCode, region: c.region || '',
@@ -93,6 +99,12 @@ const C = cities.map((c, i) => ({
   mini: null, lastTxt: '', pw: 120, ph: 40, sx: 0, sy: 0, flip: false,
 }));
 $('#ncity').textContent = C.length;
+// His sentence said 13 cities were live and the rest sample data. Every city here is a live count, so
+// it now says what is true and names the gap between the pins and the headline.
+{
+  const fine = $('#board .fine');
+  if (fine) fine.textContent = `Counts for all ${C.length} cities come from the live board and together carry ${fmt(CITY_SUM)} of these roles. The rest are remote or in locations this globe does not pin.`;
+}
 // -1 when the city is not in the list: four of the design's 23 cities have no registry entry, so
 // nothing may index C with a name that is not there.
 const byName = n => { const c = C.find(x => x.name === n); return c ? c.i : -1; };
@@ -211,6 +223,8 @@ if (renderer) {
   // into an equirectangular canvas, then wrapped on the globe as a texture. One draw call,
   // crisp borders, and the job heat glows lime on top of the land in the same shader.
   dotsMat = { uniforms: { uTime: { value: 0 }, uReveal: { value: 0 }, uSelOn: { value: 0 }, uSel: { value: new THREE.Vector3(1, 0, 0) }, uL: { value: LIGHT },
+    // Sized for every city the board returns, not just the design's 23: the shader indexes these by
+    // city number, so a city past the end threw on the first frame once the list grew.
     uHub: { value: Array.from({ length: 24 }, () => new THREE.Vector3(0, 1, 0)) }, uHubW: { value: new Array(24).fill(0) }, uHot: { value: col('#D8FF49') } } };
   const bakeMap = () => {
     // The atlas is RGBA, so 8192x4096 is 134 MB on the GPU and 2048x1024 is 8.4 MB. Phones get the
@@ -291,7 +305,9 @@ if (renderer) {
     s.position.copy(c.n); s.quaternion.setFromUnitVectors(UP, c.n); s.scale.set(1, 0.0001, 1); scene.add(s); spikes.push(s);
     const rg = new THREE.Mesh(ringGeo, ringMat(0, (c.i * 0.137) % 1));
     rg.position.copy(c.n).multiplyScalar(1.003); rg.quaternion.setFromUnitVectors(FWD, c.n); rg.scale.setScalar(0.0001); scene.add(rg); rings.push(rg);
-    dotsMat.uniforms.uHub.value[c.i].copy(c.n);
+    // The heat field is a 24-slot uniform array and the shader loops over 24. A city past that still
+    // draws its pin and label; it just does not contribute a glow, instead of throwing on the frame.
+    if (c.i < dotsMat.uniforms.uHub.value.length) dotsMat.uniforms.uHub.value[c.i].copy(c.n);
   });
   for (let k = 0; k < 6; k++) { const m = new THREE.Mesh(ringGeo, ringMat(1, 0)); m.visible = false; m.userData = { t: 1 }; scene.add(m); ringPool.push(m); }
 
@@ -351,17 +367,35 @@ let tab = 'best', jobsT = 0;
 // The city's real jobs, fetched from the route that filters on the base table with the same city
 // bucket the pin counts. Masked per viewer server-side; no client-side invention.
 const JOBS = new Map();
+// The route masks company, location and salary unless the request carries the reader's access token and that
+// reader is Pro (route.ts:111-124). The old globe sent it (JobRadarGlobe.tsx:584-599) and the port did not, so
+// every reader - paying ones included - saw "Verified Employer". One read per page, cached.
+let tokenPromise = null;
+const sessionToken = () => {
+  if (!tokenPromise) {
+    tokenPromise = (async () => {
+      try {
+        const { data } = await createClient().auth.getSession();
+        return data?.session?.access_token || null;
+      } catch { return null; }
+    })();
+  }
+  return tokenPromise;
+};
 const loadJobs = async (c) => {
   // The route resolves a registry id or a display name. A slug ("san-francisco") answers 400
   // UNKNOWN_CITY, which is why every multi-word city used to open an empty drawer.
   const key = c.id || c.slug;
   if (JOBS.has(key)) return JOBS.get(key);
-  const res = await fetch(`/api/radar/jobs?city=${encodeURIComponent(key)}&pageSize=12`, { headers: { Accept: 'application/json' } });
+  const token = await sessionToken();
+  const res = await fetch(`/api/radar/jobs?city=${encodeURIComponent(key)}&pageSize=12`, {
+    headers: token ? { Accept: 'application/json', Authorization: `Bearer ${token}` } : { Accept: 'application/json' },
+  });
   if (!res.ok) throw new Error(`jobs ${res.status}`);
   const payload = await res.json();
   const jobs = (payload.jobs || []).map((j) => ({
     id: j.id, title: j.title, co: j.company, area: j.location, mode: j.remoteScope === 'remote' ? 'Remote' : (j.remoteScope === 'hybrid' ? 'Hybrid' : 'On-site'),
-    type: (j.jobType || 'full_time').replace('_', ' '), pay: j.salaryText || '', posted: j.postedAt,
+    type: j.jobType || '', pay: j.salaryText || '', posted: j.postedAt, domain: j.domain ?? null, logoUrl: j.logoUrl ?? null, companyLogoUrl: j.companyLogoUrl ?? null,
     hrs: j.postedAt ? Math.max(1, Math.round((Date.now() - Date.parse(j.postedAt)) / 36e5)) : null,
     verified: !!j.verified, lg: LOGO[hash(j.company || 'Career Monke') % LOGO.length],
   }));
@@ -385,25 +419,49 @@ const renderJobs = async (skeleton) => {
   if (cancelled) return;
   if (tab === 'remote') list = list.filter(j => j.mode === 'Remote');
   if (tab === 'new') list = [...list].sort((a, b) => (a.hrs ?? 9e9) - (b.hrs ?? 9e9));
-  list = list.slice(0, 6);
+  // The route sends twelve. The drawer used to render six of them and print the city's whole count beside it,
+  // which promised a list nobody could reach. Show what was fetched and say only that.
+  list = list.slice(0, 12);
   ul.replaceChildren(...(list.length ? list.map((j, k) => {
     const li = mk('li', 'job');
     li.style.setProperty('--i', String(k));
-    li.tabIndex = 0;
     const logo = mk('span', 'logo');
     logo.style.background = j.lg[0];
     logo.style.color = j.lg[1];
     say(logo, initialsOf(j.co));
+    // The same candidate chain CompanyLogo uses: stored logo -> job logo -> domain mark. The initials stay
+    // underneath, so a failed or absent image leaves the tile readable instead of blank.
+    const cands = logoCandidatesFor({ company: j.co, logoUrl: j.logoUrl, companyLogoUrl: j.companyLogoUrl, domain: j.domain }).candidates;
+    if (cands.length) {
+      // eslint-disable-next-line @next/next/no-img-element -- built as a node, not JSX; the drawer is imperative DOM
+      const img = document.createElement('img');
+      img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+      img.onerror = () => img.remove();
+      img.src = cands[0];
+      logo.append(img);
+    }
     const tags = mk('div', 'tags');
-    tags.append(say(mk('span'), j.mode), say(mk('span'), j.type));
+    tags.append(say(mk('span'), j.mode));
+    // job_type is a raw column and 506,274 of 680k rows hold the literal "job". Print a type only when it says
+    // something a reader can use; the mislabelled rows are an ingest question, not a drawer one.
+    const TYPE_LABEL = { 'full-time': 'Full-time', 'part-time': 'Part-time', contract: 'Contract', internship: 'Internship' };
+    if (TYPE_LABEL[j.type]) tags.append(say(mk('span'), TYPE_LABEL[j.type]));
     if (j.pay) tags.append(say(mk('span', 'pay'), j.pay));
     if (j.hrs != null) tags.append(say(mk('span', 'ago'), ago(j.hrs)));
     const body = mk('div');
     body.append(say(mk('h3'), j.title), say(mk('p'), j.area ? `${j.co}, ${j.area}` : j.co), tags);
     li.append(logo, body);
+    // The whole card opens the job. /job-detail?id=<id> is the route the dashboard already links to, so a
+    // reader lands on that role rather than on a generic feed. Only the opaque id goes in the URL: a card
+    // showing "Verified Employer" must not carry the employer's name anywhere, including its link.
+    const link = document.createElement('a');
+    link.className = 'joblink';
+    link.href = `/job-detail?id=${encodeURIComponent(j.id)}`;
+    link.setAttribute('aria-label', `${j.title} at ${j.co}`);
+    li.append(link);
     return li;
   }) : [say(mk('li', 'empty'), 'No open roles in this city right now.')]));
-  $('#shShowing').textContent = `Showing ${list.length} of ${fmt(C[sel].to)} roles`;
+  $('#shShowing').textContent = `${list.length} roles shown`;
 };
 let countRaf = 0, frameRaf = 0, blurT = 0, hashT = 0;
 const countUp = (el, to, pre = '', suf = '') => {
@@ -422,7 +480,24 @@ const countUp = (el, to, pre = '', suf = '') => {
 const fillSheet = (animate) => {
   const c = C[sel]; if (!c) return;
   const open = c.to;
-  $('#shCity').textContent = c.name; $('#shRegion').textContent = c.region || '';
+  // The city in the drawer header opens the feed filtered to it. /jobs reads ?city= today (page.tsx:560
+  // aliases it to location and sets selectedLocation), so this lands on a filtered feed rather than a
+  // generic one - no dependency on the saved-city work in #1873, which is a preferences field, not a URL.
+  const cityH = $('#shCity');
+  if (cityH) {
+    const href = `/jobs?city=${encodeURIComponent(c.name)}`;
+    let cityLink = cityH.querySelector('a');
+    if (!cityLink) {
+      cityLink = document.createElement('a');
+      cityLink.className = 'citylink';
+      cityH.textContent = '';
+      cityH.appendChild(cityLink);
+    }
+    cityLink.textContent = c.name;
+    cityLink.href = href;
+    cityLink.setAttribute('aria-label', `Open jobs in ${c.name}`);
+  }
+  $('#shRegion').textContent = c.region || '';
   // Two numbers we can back: open roles and verified employers' roles. The design's "new this
   // week" and "remote %" and its 12-week trend were generated, so they are not shown.
   if (animate) countUp($('#stOpen'), open); else $('#stOpen').textContent = fmt(open);
@@ -553,10 +628,6 @@ $('#shShare').addEventListener('click', onShshareClick);
 const onDocumentqueryselClick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', String(x === b))); renderJobs(false); };
 const tabsEl = document.querySelector('.tabs');
 if (tabsEl) tabsEl.addEventListener('click', onDocumentqueryselClick);
-const onJobsClick = e => { if (e.target.closest('.job')) toast('In the app, this opens the full role'); };
-$('#jobs').addEventListener('click', onJobsClick);
-const onJobsKeydown = e => { if (e.key === 'Enter' && e.target.closest('.job')) toast('In the app, this opens the full role'); };
-$('#jobs').addEventListener('keydown', onJobsKeydown);
 let y0 = null, dy = 0; const head = $('#shHead');
   const onHeadPointerdown = e => { if (desk || e.target.closest('button')) return; y0 = e.clientY; dy = 0; sheet.style.transition = 'none'; try { head.setPointerCapture(e.pointerId); } catch {} };
 head.addEventListener('pointerdown', onHeadPointerdown);
@@ -666,7 +737,9 @@ const frame = now => {
     if (txt !== c.lastTxt) { if (txt.length !== c.lastTxt.length) lenChanged = true; c.num.textContent = txt; c.lastTxt = txt; c.el.setAttribute('aria-label', `${c.name}, ${txt} jobs`); }
     if (c.rk && c.rkLast !== txt) { c.rk.textContent = txt; c.rkLast = txt; }
   }
-  const tt = fmt(total); if (tt !== lastTotal) { $('#total').textContent = tt; lastTotal = tt; }
+  const kTotal = clamp((T - 0.5) / 2.2, 0, 1);
+  const tt = fmt(Math.max(SITE_TOTAL || total, total) * (SITE_TOTAL ? ease3(kTotal) : 1));
+  if (tt !== lastTotal) { $('#total').textContent = tt; lastTotal = tt; }
   if (lenChanged || !measured) { measure(); measured = true; }
 
   // feed + tour
@@ -712,7 +785,9 @@ const frame = now => {
     spikes[k].material.uniforms.uI.value = lit;
     const rs = (0.05 + 0.1 * c.w) * grow * (c.i === sel ? 1.6 : 1) * ringW;
     rings[k].scale.setScalar(Math.max(rs, 0.0001)); rings[k].material.uniforms.uTime.value = T; rings[k].material.uniforms.uI.value = lit;
-    W24[k] = c.w * grow;
+    // The shader declares float uHubW[24] and three.js uploads the array as-is, so a write past the
+    // end leaves an invalid uniform behind every frame. Cities past the glow still draw their pin.
+    if (k < W24.length) W24[k] = c.w * grow;
   });
   ringPool.forEach(m => { if (m.userData.t < 1) { m.userData.t = Math.min(1, m.userData.t + dt / 1.6); m.material.uniforms.uT.value = m.userData.t; m.scale.setScalar(m.userData.s * 2.2); if (m.userData.t >= 1) m.visible = false; } });
 
@@ -799,8 +874,6 @@ frameRaf = requestAnimationFrame(frame);
     $('#shClose')?.removeEventListener('click', closeSheet);
     $('#shShare')?.removeEventListener('click', onShshareClick);
     tabsEl?.removeEventListener('click', onDocumentqueryselClick);
-    $('#jobs')?.removeEventListener('click', onJobsClick);
-    $('#jobs')?.removeEventListener('keydown', onJobsKeydown);
     head?.removeEventListener('pointerdown', onHeadPointerdown);
     head?.removeEventListener('pointermove', onHeadPointermove);
     head?.removeEventListener('pointerup', up);

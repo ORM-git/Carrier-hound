@@ -217,7 +217,8 @@ export function getCountryName(countryCode?: string | null): string | null {
  * reserved XX remote-anywhere sentinel, instead of the historical OR of the code and a location-text match.
  * ON = country_code.in.(<codes>,XX): ingest writes XX for a bare or region-only remote, so remote-anywhere
  * rows still match every country search, while a null country_code matches nothing and no location text is
- * compared. OFF = today's clause, byte for byte.
+ * compared. OFF = today's clause, byte for byte. ON only reaches countries in COUNTRY_EQUALITY_SAFE_CODES;
+ * every other country keeps today's clause even with the flag on.
  */
 export const COUNTRY_EQUALITY_FLAG = "CM_COUNTRY_EQUALITY_ONLY";
 
@@ -228,6 +229,42 @@ export const COUNTRY_EQUALITY_FLAG = "CM_COUNTRY_EQUALITY_ONLY";
  */
 export function countryEqualityOnly(env?: Record<string, string | undefined>): boolean {
   return isFlagEnabled(COUNTRY_EQUALITY_FLAG, env);
+}
+
+/**
+ * The countries where the country rule may reach equality. Everything outside this list keeps the historical
+ * location-text clause: the rule can only take a country as far as the miss share somebody measured, and
+ * adding a code here is a measurement, not a preference.
+ *
+ * Two measurements of that share exist, and they disagree on magnitude while agreeing on the set. The share
+ * is how much of a country's matches the location-text branch adds beyond country_code equality.
+ *   - 13 Dec, measured by the agent on the live table (active, 679,502 rows):
+ *     US 0.33%, IN 0.62%, AE 1.77%, GB 2.80%, AU 3.58%.
+ *   - Earlier run, same corpus, instrument not in this repo and not recoverable:
+ *     US 0.71%, IN 0.75%, AE 1.84%, GB 3.25%, DE 3.67%, CA 4.98%, SG 5.82%, AU 11.40%.
+ * The ordering and the three lowest are the same either way, which is why the set is these three. The older
+ * figures are two to three times larger and were NOT contradicted by a re-run of their own instrument; if
+ * someone finds them later, they are the superseded set, not the correct one.
+ *
+ * Measure this on `jobs`, never on `jobs_public`: the public view blanks `location`, so every active row
+ * reads location = '' through it and the text branch measures exactly zero - by construction, not because
+ * the clause does nothing. A measurement taken on the view "proves" the equality change is free.
+ */
+export const COUNTRY_EQUALITY_SAFE_CODES = ["US", "IN", "AE"] as const;
+
+const COUNTRY_EQUALITY_SAFE = new Set<string>(COUNTRY_EQUALITY_SAFE_CODES);
+
+/**
+ * The one predicate every clause builder asks: the flag is on, there is at least one code, none of them
+ * blank, and every code asked for is in the measured-safe set. A mixed list keeps the historical clause for
+ * all of it - the equality rule is also what lets the saved-country read split into two indexable arms, so
+ * half-equality would mean a third query shape for no measured gain.
+ */
+export function countryEqualityApplies(codes: string[], equalityOnly: boolean): boolean {
+  if (!equalityOnly || codes.length === 0) return false;
+  const norm = codes.map((c) => (c ?? "").trim().toUpperCase());
+  if (norm.some((c) => c === "")) return false;
+  return norm.every((c) => COUNTRY_EQUALITY_SAFE.has(c));
 }
 
 /**
@@ -276,7 +313,7 @@ export const SAVED_COUNTRY_REMOTE_CLAUSES = [
  */
 export function savedCountriesOrClause(codes: string[], equalityOnly: boolean): string | null {
   if (codes.length === 0) return null;
-  if (equalityOnly) {
+  if (countryEqualityApplies(codes, equalityOnly)) {
     // The saved countries plus the remote-anywhere sentinel in ONE in-list, plus the boolean remote/worldwide
     // flags. No location text anywhere.
     return [
@@ -301,11 +338,12 @@ export function savedCountriesOrClause(codes: string[], equalityOnly: boolean): 
  * The arms overlap by construction: a remote job that also carries a saved country code satisfies both.
  * A caller that merges them must dedupe by id (see mergePoolArms), or the pool carries that card twice.
  *
- * Only the equality rule has a country arm worth indexing. With the rule off the country half is a
- * case-insensitive location match, no index serves it, and the caller keeps the single or().
+ * Only the equality rule has a country arm worth indexing. With the rule off - or with any saved code
+ * outside COUNTRY_EQUALITY_SAFE_CODES - the country half is a case-insensitive location match, no index
+ * serves it, and the caller keeps the single or().
  */
 export function savedCountriesSplitArms(codes: string[], equalityOnly: boolean): { countryCodes: string[]; remoteClause: string } | null {
-  if (!equalityOnly || codes.length === 0) return null;
+  if (!countryEqualityApplies(codes, equalityOnly)) return null;
   return {
     countryCodes: [...codes, COUNTRY_REMOTE_ANYWHERE_CODE],
     remoteClause: SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES.join(","),
@@ -321,7 +359,7 @@ export type ExplicitCountryConstraint =
  * Otherwise the historical clause, or equality when the text resolves to no country name.
  */
 export function explicitCountryConstraint(codes: string[], raw: string, equalityOnly: boolean): ExplicitCountryConstraint {
-  if (equalityOnly && codes.length > 0) {
+  if (countryEqualityApplies(codes, equalityOnly)) {
     return { kind: "or", expr: `country_code.in.(${[...codes, COUNTRY_REMOTE_ANYWHERE_CODE].join(",")})` };
   }
   const ors = codes.map((c) => getCountryFilterClause(c)).filter(Boolean) as string[];
@@ -339,13 +377,27 @@ export type CountryFilter = { kind: "or"; expr: string } | { kind: "eq"; code: s
 export function countryFilter(countryCode: string, equalityOnly: boolean): CountryFilter {
   const normalized = countryCode.trim().toUpperCase();
   if (!normalized) return { kind: "eq", code: normalized };
-  if (equalityOnly) {
+  if (countryEqualityApplies([normalized], equalityOnly)) {
     // The picked country plus the remote-anywhere sentinel, as one in-list: both halves are equality, so the
     // composite country index can serve them (measured 3.9k buffers vs 21k for an OR with IS NULL).
     return { kind: "or", expr: `country_code.in.(${normalized},${COUNTRY_REMOTE_ANYWHERE_CODE})` };
   }
   const orExpr = getCountryFilterClause(normalized);
   return orExpr ? { kind: "or", expr: orExpr } : { kind: "eq", code: normalized };
+}
+
+/**
+ * The code-only arm of the country rule: `country_code.eq.<CODE>` and nothing else.
+ *
+ * getCountryFilterClause is the pool filter - it also narrows on location text so "India" cannot mean Indiana.
+ * The eligibility predicate expresses a different rule and must not inherit that narrowing: a row whose
+ * country_code says IN is eligible for an India reader whether or not its location text repeats the name. This
+ * variant exists so that rule still lives here, in the one module allowed to spell a country clause, instead of
+ * being written by hand in eligibilityPredicate.ts (countryClauseScan.test.ts enforces that).
+ */
+export function getCountryCodeClause(countryCode: string): string | null {
+  const code = (countryCode || "").trim().toUpperCase();
+  return code ? `country_code.eq.${code}` : null;
 }
 
 export function getCountryFilterClause(countryCode: string): string | null {

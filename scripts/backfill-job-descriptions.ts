@@ -5,8 +5,9 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { extractSkillsFromJob } from '../src/lib/matcher/scoring';
 import { planDuplicateExpiry, type DedupeRow } from '../src/lib/jobs/highVolumeEnrichment';
-import { cleanAndTruncateDescription, slugify } from './utils/sanitizer';
+import { cleanAndTruncateDescription, dedupeSlug } from './utils/sanitizer';
 import { politeFetchJson } from './utils/polite-fetch';
+import { isStubDescription } from './adapters/descriptionFetch';
 import { SourceConfig } from './types';
 
 dotenv.config();
@@ -20,6 +21,8 @@ const args = process.argv.slice(2);
 const isDryRun = args.includes('--dry') || args.includes('-d');
 const limitIdx = args.findIndex((a) => a === '--limit' || a === '-l');
 const MAX_LIMIT = limitIdx !== -1 && args[limitIdx + 1] ? parseInt(args[limitIdx + 1], 10) : null;
+const sourceIdx = args.findIndex((a) => a === '--sources');
+const SOURCES_PATH = sourceIdx !== -1 && args[sourceIdx + 1] ? args[sourceIdx + 1] : null;
 const BATCH_SIZE = 100;
 // Duplicate expiry is dry-run unless explicitly enabled, capped per run, and refuses >1% of active jobs.
 const EXPIRE_DUPLICATES = args.includes('--expire-duplicates') && !isDryRun;
@@ -42,14 +45,15 @@ function getSupabaseClient(): SupabaseClient {
 }
 
 /**
- * Checks if a description text is a short placeholder/stub.
+ * The server-side predicate for "this row still needs a description".
+ *
+ * Kept as one exported constant so the drain and its test filter identically. The length floor
+ * itself is applied in JS by `isStubDescription` from adapters/descriptionFetch, because PostgREST
+ * cannot express `char_length(description) < 400`; that one definition is the shared 400-character
+ * floor rather than this file's old 150-character copy.
  */
-function isStubDescription(desc: string | null | undefined): boolean {
-  if (!desc || desc.trim().length === 0) return true;
-  if (desc.includes('Apply directly via employer careers portal')) return true;
-  if (desc.trim().length < 150) return true;
-  return false;
-}
+export const STUB_DESCRIPTION_FILTER =
+  'description.is.null,description.ilike.%Apply directly via employer careers portal%';
 
 /**
  * Stage 1: Duplicate expiry on existing active rows.
@@ -136,26 +140,41 @@ async function deduplicateExistingJobs(supabase: SupabaseClient): Promise<number
  * Thousands of jobs already have full description text in job_descriptions table,
  * but were not copied to jobs.description due to historical offloading.
  */
-async function backfillFromJobDescriptionsTable(supabase: SupabaseClient): Promise<number> {
+export async function backfillFromJobDescriptionsTable(
+  supabase: SupabaseClient,
+  opts: { maxLimit?: number | null; dryRun?: boolean } = {}
+): Promise<number> {
   console.log('\n--- STAGE 2: Backfill from job_descriptions table ---');
+  const limit = opts.maxLimit === undefined ? MAX_LIMIT : opts.maxLimit;
+  const dryRun = opts.dryRun === undefined ? isDryRun : opts.dryRun;
   let backfilledCount = 0;
-  let offset = 0;
+
+  // Keyset on id, not offset. The filter this drain reads is the same predicate the drain removes
+  // rows from, so a growing offset over a shrinking result set silently skipped about half of every
+  // backlog it touched: batch 1 filled rows 0-99, those rows left the filter, and offset 100 then
+  // returned what had been rows 200-299. Keyset advances by the last id it saw, which no write can
+  // move, and ORDER BY id makes the page order stable even where ids are not contiguous.
+  let lastId: string | null = null;
 
   while (true) {
-    if (MAX_LIMIT && backfilledCount >= MAX_LIMIT) break;
+    if (limit && backfilledCount >= limit) break;
 
-    // Fetch batch of jobs with null or stub descriptions
-    const { data: stubJobs, error } = await supabase
+    let query = supabase
       .from('jobs')
       .select('id, title, company, category, description')
-      .or('description.is.null,description.ilike.%Apply directly via employer careers portal%')
-      .range(offset, offset + BATCH_SIZE - 1);
+      .or(STUB_DESCRIPTION_FILTER)
+      .order('id', { ascending: true })
+      .limit(BATCH_SIZE);
+    if (lastId !== null) query = query.gt('id', lastId);
+
+    const { data: stubJobs, error } = await query;
 
     if (error) {
       console.error('Error fetching stub jobs:', error.message);
       break;
     }
     if (!stubJobs || stubJobs.length === 0) break;
+    lastId = stubJobs[stubJobs.length - 1].id as string;
 
     const jobIds = stubJobs.map((j) => j.id);
     const { data: descRows } = await supabase
@@ -176,7 +195,7 @@ async function backfillFromJobDescriptionsTable(supabase: SupabaseClient): Promi
           category: job.category,
         });
 
-        if (!isDryRun) {
+        if (!dryRun) {
           const { error: updErr } = await supabase
             .from('jobs')
             .update({
@@ -196,8 +215,7 @@ async function backfillFromJobDescriptionsTable(supabase: SupabaseClient): Promi
       }
     }
 
-    console.log(`Processed batch ${offset / BATCH_SIZE + 1}: ${batchUpdates} jobs backfilled from job_descriptions.`);
-    offset += BATCH_SIZE;
+    console.log(`Processed batch after ${lastId}: ${batchUpdates} jobs backfilled from job_descriptions.`);
     if (stubJobs.length < BATCH_SIZE) break;
   }
 
@@ -213,7 +231,13 @@ async function backfillFromAtsApis(supabase: SupabaseClient): Promise<number> {
   let atsBackfilledCount = 0;
 
   // Load seed companies
-  const seedConfigPath = path.resolve(__dirname, 'config/companies-seed.json');
+  // The sources this stage may fetch from. Defaults to the seed list: widening it to the scheduled
+  // config is a deliberate step (--sources scripts/config/companies-scheduled.json), not something a
+  // script that has never run on a schedule should do on its first scheduled run.
+  const seedConfigPath = SOURCES_PATH
+    ? path.resolve(process.cwd(), SOURCES_PATH)
+    : path.resolve(__dirname, 'config/companies-seed.json');
+  console.log(`   [ATS Backfill] Sources: ${seedConfigPath}`);
   if (!fs.existsSync(seedConfigPath)) {
     console.warn('companies-seed.json not found, skipping Stage 3.');
     return 0;
@@ -292,7 +316,7 @@ async function backfillFromAtsApis(supabase: SupabaseClient): Promise<number> {
       const urlMap = new Map(remoteJobsWithDesc.map((r) => [r.apply_url, r.description]));
       const idMap = new Map(remoteJobsWithDesc.map((r) => [r.source_job_id, r.description]));
       const roleMap = new Map(
-        remoteJobsWithDesc.map((r) => [`${slugify(r.title)}::${slugify(r.location)}`, r.description])
+        remoteJobsWithDesc.map((r) => [`${dedupeSlug(r.title)}::${dedupeSlug(r.location)}`, r.description])
       );
 
       let companyUpdated = 0;
@@ -300,7 +324,7 @@ async function backfillFromAtsApis(supabase: SupabaseClient): Promise<number> {
         const matchedDesc =
           urlMap.get(dj.apply_url) ||
           idMap.get(dj.source_job_id) ||
-          roleMap.get(`${slugify(dj.title)}::${slugify(dj.location)}`);
+          roleMap.get(`${dedupeSlug(dj.title)}::${dedupeSlug(dj.location)}`);
 
         if (matchedDesc && !isStubDescription(matchedDesc)) {
           const skills = extractSkillsFromJob({
@@ -355,21 +379,26 @@ async function markRemainingStubsClearly(supabase: SupabaseClient): Promise<numb
 
   const CLEAR_MARKER = '[Direct apply via employer portal] Full description available at official posting.';
 
-  let offset = 0;
+  let lastId: string | null = null;
   while (true) {
     if (MAX_LIMIT && markedCount >= MAX_LIMIT) break;
 
-    const { data: stubs, error } = await supabase
+    let query = supabase
       .from('jobs')
       .select('id, title, category, description')
-      .or('description.is.null,description.ilike.%Apply directly via employer careers portal%')
-      .range(offset, offset + BATCH_SIZE - 1);
+      .or(STUB_DESCRIPTION_FILTER)
+      .order('id', { ascending: true })
+      .limit(BATCH_SIZE);
+    if (lastId !== null) query = query.gt('id', lastId);
+
+    const { data: stubs, error } = await query;
 
     if (error) {
       console.error('Error querying remaining stubs:', error.message);
       break;
     }
     if (!stubs || stubs.length === 0) break;
+    lastId = stubs[stubs.length - 1].id as string;
 
     const toMarkIds: string[] = [];
     for (const j of stubs) {
@@ -407,7 +436,6 @@ async function markRemainingStubsClearly(supabase: SupabaseClient): Promise<numb
       markedCount += toMarkIds.length;
     }
 
-    offset += BATCH_SIZE;
     if (stubs.length < BATCH_SIZE) break;
   }
 
@@ -443,7 +471,10 @@ async function main() {
   console.log('======================================================\n');
 }
 
-main().catch((err) => {
-  console.error('Fatal Backfill Failure:', err);
-  process.exit(1);
-});
+const isDirectRun = Boolean(process.argv[1]) && path.resolve(process.argv[1] as string) === path.resolve(__filename);
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error('Fatal Backfill Failure:', err);
+    process.exit(1);
+  });
+}

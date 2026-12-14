@@ -2,11 +2,13 @@
  * scripts/test-search-track-rate-limits.ts
  *
  * Test suite for:
- * 1. GET /api/jobs/search per-IP rate limiting (60/min, 429 with Retry-After)
+ * 1. GET /api/jobs/search per-IP rate limiting (FEED_RATE_LIMIT, 429 with Retry-After)
  * 2. GET /api/jobs/search query length capping at 100 characters
  * 3. POST /api/track per-IP rate limiting (30/min, 429 with Retry-After)
  * 4. POST /api/track client-supplied userId ignored (derived from session only)
  * 5. Negative control verifying failure (non-zero exit) under legacy behavior
+ * 6. The limiter under test is pinned and asserted, and the shared (production) store path is covered with an
+ *    injected client instead of being left to whichever environment the suite happens to run in
  */
 
 import assert from "node:assert";
@@ -111,7 +113,10 @@ async function main() {
   const {
     _resetSearchRateLimitStore,
     _resetTrackRateLimitStore,
+    _resetRateLimitClient,
+    checkSharedRateLimit,
     SEARCH_RATE_LIMIT,
+    FEED_RATE_LIMIT,
     TRACK_RATE_LIMIT,
   } = await import("../src/lib/api/sharedRateLimit");
 
@@ -157,13 +162,61 @@ async function main() {
   console.log("================================================================================");
 
   // ---------------------------------------------------------------------------
-  // Test 1: Search route rate limiting (60/min, 429 with Retry-After)
+  // Test 0: the suite proves which limiter it is exercising, and covers the store it is not
   // ---------------------------------------------------------------------------
-  console.log("\n[TEST 1] GET /api/jobs/search rate limiting (60 req/min)...");
+  // The route suites below assert the budget logic, which runs on the in-memory limiter here. That has to be
+  // stated, not inherited: a machine with real Supabase credentials, or CI's placeholder ones, must not quietly
+  // switch this suite onto a different limiter than the one it claims to test.
+  console.log("\n[TEST 0] Rate limiter wiring (memory path pinned, shared path covered explicitly)...");
+  _resetRateLimitClient();
+  const memoryProbe = await checkSharedRateLimit("probe:ip:test-0", 5, 60, () => ({
+    allowed: false,
+    retryAfter: 7,
+    currentCount: 6,
+  }));
+  assert.strictEqual(
+    memoryProbe.source,
+    "memory",
+    `This suite must run against the in-memory limiter; got '${memoryProbe.source}'`
+  );
+  assert.strictEqual(memoryProbe.allowed, false, "The in-memory fallback's verdict must be returned");
+  assert.strictEqual(memoryProbe.retryAfter, 7);
+
+  // The shared store is what production uses. Cover it explicitly with an injected client, so the branch that
+  // answers on live is asserted here too instead of only being reached in a deployed environment.
+  let rpcCalls = 0;
+  const sharedClient = {
+    rpc: async (fn: string, args: any) => {
+      rpcCalls += 1;
+      assert.strictEqual(fn, "check_rate_limit", "The limiter must call the check_rate_limit RPC");
+      assert.ok(args.p_max_requests > 0 && args.p_window_seconds > 0, "RPC must receive the budget and window");
+      return { data: [{ allowed: false, retry_after: 12, current_count: 99 }], error: null };
+    },
+  };
+  const sharedProbe = await checkSharedRateLimit(
+    "probe:ip:test-0-shared",
+    5,
+    60,
+    () => ({ allowed: true, retryAfter: 0, currentCount: 0 }),
+    { client: sharedClient }
+  );
+  assert.strictEqual(sharedProbe.source, "shared", `An injected store must be used; got '${sharedProbe.source}'`);
+  assert.strictEqual(sharedProbe.allowed, false, "The shared store's verdict must win over the in-memory fallback");
+  assert.strictEqual(sharedProbe.retryAfter, 12, "The shared store's retryAfter must be returned");
+  assert.strictEqual(sharedProbe.currentCount, 99);
+  assert.strictEqual(rpcCalls, 1, "One request must cost one RPC");
+  console.log("  [PASS] in-memory path pinned, shared-store verdict honoured through the check_rate_limit RPC");
+
+  // ---------------------------------------------------------------------------
+  // Test 1: Search route rate limiting (FEED_RATE_LIMIT, 429 with Retry-After)
+  // The feed routes use the reader-rate budget, not the stricter SEARCH_RATE_LIMIT that the
+  // suggest endpoints keep, so the loop and the 429 boundary follow the limit the route applies.
+  // ---------------------------------------------------------------------------
+  console.log(`\n[TEST 1] GET /api/jobs/search rate limiting (${FEED_RATE_LIMIT.maxRequests} req/min)...`);
   _resetSearchRateLimitStore();
   const searchIp = "198.51.100.1";
 
-  for (let i = 1; i <= SEARCH_RATE_LIMIT.maxRequests; i++) {
+  for (let i = 1; i <= FEED_RATE_LIMIT.maxRequests; i++) {
     const req = new Request("http://localhost:3000/api/jobs/search?q=engineer", {
       headers: { "x-forwarded-for": searchIp },
     });
@@ -175,12 +228,16 @@ async function main() {
     );
   }
 
-  // 61st request should be rate-limited with HTTP 429
+  // The request after the budget must be rate-limited with HTTP 429
   const limitedReq = new Request("http://localhost:3000/api/jobs/search?q=engineer", {
     headers: { "x-forwarded-for": searchIp },
   });
   const limitedRes = await searchGet(limitedReq);
-  assert.strictEqual(limitedRes.status, 429, `Request #61 must return 429, got ${limitedRes.status}`);
+  assert.strictEqual(
+    limitedRes.status,
+    429,
+    `Request #${FEED_RATE_LIMIT.maxRequests + 1} must return 429, got ${limitedRes.status}`
+  );
 
   const retryAfterHeader = limitedRes.headers.get("Retry-After");
   assert.ok(retryAfterHeader, "429 response must include Retry-After header");
@@ -196,7 +253,7 @@ async function main() {
   });
   const differentIpRes = await searchGet(differentIpReq);
   assert.strictEqual(differentIpRes.status, 200, "Different IP should not be rate-limited");
-  console.log("  [PASS] 60 requests allowed, 61st returned 429 with Retry-After, IP isolated");
+  console.log(`  [PASS] ${FEED_RATE_LIMIT.maxRequests} requests allowed, ${FEED_RATE_LIMIT.maxRequests + 1}th returned 429 with Retry-After, IP isolated`);
 
   // ---------------------------------------------------------------------------
   // Test 2: Search query capped at 100 characters

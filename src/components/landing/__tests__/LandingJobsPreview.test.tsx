@@ -12,9 +12,14 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 describe("actual-card landing preview", () => {
   it("starts arcs at zero, fills to the owner-selected values, and cleans its animation timer", () => {
     const view = render(<LandingJobsPreview />);
-    expect(view.container.querySelectorAll('[aria-label="Preview score: 0%, not your personal match"]')).toHaveLength(2);
+    // Owner, 13 Dec: a card never prints 0, and this illustration never passes through the card's zero state at all -
+    // it starts from a positive arc so the ring and its label are drawn from the first frame, then fills.
+    expect(view.container.querySelectorAll('[aria-label="Preview score: 1%, not your personal match"]')).toHaveLength(2);
+    expect(view.container.textContent).not.toContain("0%");
+    expect(view.container.textContent).not.toContain("Not scored yet");
     act(() => vi.advanceTimersByTime(80));
     expect(view.container.querySelector('[aria-label="Preview score: 95%, not your personal match"]')).not.toBeNull();
+    expect(view.container.textContent).not.toContain("Not scored yet");
     view.unmount(); expect(vi.getTimerCount()).toBe(0);
   });
   it("uses final values immediately for reduced motion", () => {

@@ -3,9 +3,13 @@
 // panel - labelled "(saved)" - so the panel never claims "No filters applied" while the bar shows them.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { fixtureJob, flush, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
 
+const policy = vi.hoisted(() => ({ ready: true, update: vi.fn(), select: vi.fn(), refresh: vi.fn(async () => true) }));
+vi.mock("@/lib/jobs/useRequiredYearsCapability", () => ({ useRequiredYearsCapability: () => ({
+  ready: null, checking: false, capabilities: { industryFilter: policy.ready }, refresh: policy.refresh,
+}) }));
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
 vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
 vi.mock("@/lib/billing/subscription", async () => (await import("./jobsHarness")).billingMock());
@@ -13,7 +17,13 @@ vi.mock("@/lib/tracker/storage", async () => (await import("./jobsHarness")).tra
 vi.mock("@/lib/resume/storage", async () => (await import("./jobsHarness")).resumeStorageMock());
 vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigationMock());
 vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
-vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
+vi.mock("@/lib/supabase/client", async () => {
+  const fixture = (await import("./jobsHarness")).supabaseClientMock();
+  return { createClient: () => ({ ...fixture.createClient(), from: (table: string) => {
+    if (table !== "user_preferences") return fixture.createClient().from();
+    return { select: policy.select, update: policy.update };
+  } }) };
+});
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 
 import JobsPage from "@/app/jobs/page";
@@ -36,6 +46,9 @@ const panel = () => {
 beforeAll(installBrowserStandIns);
 beforeEach(() => {
   resetHarness();
+  policy.ready = true;
+  policy.select.mockReset();
+  policy.update.mockReset();
   h.desktop = true;
   localStorage.clear();
   sessionStorage.clear();
@@ -45,6 +58,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
   window.history.replaceState(null, "", "/jobs");
 });
 
@@ -61,20 +75,74 @@ describe("Current filters panel lists saved preferences", () => {
     expect(p.getByText("Remote anywhere")).toBeTruthy();
   });
 
-  it("keeps 'No filters applied' when there is nothing saved and nothing explicit", async () => {
+  it("shows applied industries by name and only removes the clicked saved value", async () => {
+    vi.stubEnv("NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS", "true");
+    h.prefs = { preferredIndustries: ["HIGH_PRODUCT_YC", "OTHER_STARTUPS"], excludedIndustries: ["MNC_BIGTECH"] };
+    const readScope = vi.fn(() => ({ single: async () => ({ data: { preferred_industries: ["HIGH_PRODUCT_YC", "OTHER_STARTUPS", "FUTURE_TYPE"] }, error: null }) }));
+    policy.select.mockReturnValue({ eq: readScope });
+    const compare = vi.fn(() => ({ select: () => ({ single: async () => {
+      h.prefs = { ...h.prefs, preferredIndustries: ["OTHER_STARTUPS", "FUTURE_TYPE"] };
+      return { data: { preferred_industries: [...h.prefs.preferredIndustries] }, error: null };
+    } }) }));
+    const writeScope = vi.fn(() => ({ eq: compare }));
+    policy.update.mockReturnValue({ eq: writeScope });
+
+    await mount("/jobs");
+    const p = panel();
+    expect(p.getByText("Product / YC")).toBeTruthy();
+    expect(p.getByText("Startups")).toBeTruthy();
+    expect(p.queryByText("HIGH_PRODUCT_YC")).toBeNull();
+    expect(policy.update).not.toHaveBeenCalled();
+    fireEvent.click(p.getByRole("button", { name: "Remove Product / YC from saved industries" }));
+    await waitFor(() => expect(p.queryByText("Product / YC")).toBeNull());
+    expect(p.getByText("Startups")).toBeTruthy();
+    expect(policy.update).toHaveBeenCalledTimes(1);
+    expect(policy.update).toHaveBeenCalledWith({ preferred_industries: ["OTHER_STARTUPS", "FUTURE_TYPE"] });
+    expect(readScope).toHaveBeenCalledWith("user_id", "u1");
+    expect(writeScope).toHaveBeenCalledWith("user_id", "u1");
+    expect(compare).toHaveBeenCalledWith("preferred_industries", '{"HIGH_PRODUCT_YC","OTHER_STARTUPS","FUTURE_TYPE"}');
+    expect(h.prefs.excludedIndustries).toEqual(["MNC_BIGTECH"]);
+  });
+
+  it("does not claim a saved industry is applied when the server does not support it", async () => {
+    vi.stubEnv("NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS", "true");
+    policy.ready = false;
+    h.prefs = { preferredIndustries: ["HIGH_PRODUCT_YC"] };
+    await mount("/jobs");
+    expect(panel().queryByText("Product / YC")).toBeNull();
+  });
+
+  // Owner, 13 Dec: with nothing applied the panel is silent. It used to print "No filters applied. Showing all
+  // listings in this tab.", which is a claim the panel cannot make when the list is narrowed by entitlement.
+  it("renders no rows and no claim when there is nothing saved and nothing explicit", async () => {
     h.prefs = {};
     await mount("/jobs");
     const p = panel();
-    expect(p.getByText(/No filters applied\. Showing all listings in this tab\./)).toBeTruthy();
+    expect(p.queryByText(/No filters applied/)).toBeNull();
+    expect(p.queryByText(/Showing all listings/)).toBeNull();
     expect(p.queryByText(/\(saved\)/)).toBeNull();
   });
 
-  it("shows no saved rows for a signed-out visitor", async () => {
+  it("shows no saved rows and makes no claim for a signed-out visitor", async () => {
     h.user = null;
     await mount("/jobs");
     const p = panel();
-    expect(p.getByText(/No filters applied/)).toBeTruthy();
+    expect(p.queryByText(/No filters applied/)).toBeNull();
     expect(p.queryByText(/\(saved\)/)).toBeNull();
+  });
+
+  it("Clear all resets the session's filters and leaves the saved priorities listed", async () => {
+    // Audit, 13 Dec: Clear all dropped the saved Country and Job type from the sidebar until a reload restored
+    // them, while the drawer's copy promises "clearing one does not change your saved priorities".
+    await mount("/jobs?category=design&remote=true&type=contract");
+    const before = panel();
+    expect(before.getByText("Country (saved)")).toBeTruthy();
+    fireEvent.click(before.getByText("Clear all"));
+    await act(async () => { await flush(); });
+    const after = panel();
+    expect(after.getByText("Country (saved)")).toBeTruthy();
+    expect(after.getByText("Job type (saved)")).toBeTruthy();
+    expect(h.calls.at(-1)).toMatchObject({ remoteOnly: false, jobType: "full-time", workModel: "" });
   });
 
   it("an explicit filter replaces its saved row; the country is never listed twice", async () => {

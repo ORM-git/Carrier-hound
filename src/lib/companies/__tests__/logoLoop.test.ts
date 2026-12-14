@@ -219,7 +219,8 @@ describe("no logo anywhere -> stable initials, not rescanned every run", () => {
     await enqueueCompanyLogos(sbClient() as any, [TS_ID]);
     const [c] = await claim();
     const out = await repairCompanyLogo(c, deps({ resolve: async () => null }));
-    expect(out).toMatchObject({ status: "missing", reason: expect.stringMatching(/^no-source/) });
+    // No domain, no jobs: this is the discovery problem, not the image problem (split 13 Dec 2026).
+    expect(out).toMatchObject({ status: "missing", reason: expect.stringMatching(/^no-domain/) });
     const [row] = await one<any>("SELECT logo_url, logo_status, logo_next_attempt_at > now() + interval '30 minutes' AS later FROM companies");
     expect(row).toMatchObject({ logo_url: null, logo_status: "missing", later: true }); // UI renders initials
     for (let run = 0; run < 3; run++) expect(await claim()).toHaveLength(0); // later sweeps skip it

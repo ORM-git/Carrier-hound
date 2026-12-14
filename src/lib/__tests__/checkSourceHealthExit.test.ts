@@ -108,6 +108,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
+
 });
 
 describe("scripts/check-source-health.ts exit codes", () => {
@@ -192,6 +193,24 @@ describe("scripts/check-source-health.ts exit codes", () => {
   );
 
   it(
+    "a radar payload that makes no freshness claim while ingest is current exits 1",
+    async () => {
+      // The state the null-dataAsOf change makes reachable by design: ingest is producing data, and the payload
+      // answers without saying when its counts are from. Before the "missing" verdict this read as "insufficient"
+      // and the run exited 0 - a check that could not fire on the case it exists for.
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = null;
+      const r = await runCli();
+      const rec = record(r);
+      expect(rec.radarFreshness.status).toBe("missing");
+      expect(rec.radarFreshness.lagHours).toBeNull();
+      expect(r.stderr).toContain("carries no dataAsOf");
+      expect(r.code).toBe(1);
+    },
+    120_000
+  );
+
+  it(
     "a radar payload inside the threshold does not fail the run",
     async () => {
       // The negative control for the case above: the same fixture moved inside 6h must pass, so a suite that
@@ -202,6 +221,29 @@ describe("scripts/check-source-health.ts exit codes", () => {
       const rec = record(r);
       expect(rec.radarFreshness.status).toBe("ok");
       expect(r.code).toBe(0);
+    },
+    120_000
+  );
+  it(
+    "a window holding only a run still in flight says so, and never prints the healthy line",
+    async () => {
+      // Since 13 Dec a run writes its ingest_runs row when it starts (status "running", finished_at null), so the health
+      // cron can sample a window whose only row is that one. The gate judged nothing, so it must not print
+      // "Source health is healthy": that is the line someone reads at 3am and believes.
+      rows = [
+        {
+          started_at: hoursAgo(0.5),
+          finished_at: null as unknown as string,
+          status: "running",
+          per_source_counts: { coverage: { cycle_id: "cycle-inflight", shard_id: 3, expected_shards: 12, in_flight: true } },
+        },
+      ];
+      radarDataAsOf = hoursAgo(0.5);
+      const r = await runCli();
+      expect(r.code).toBe(2);
+      expect(r.stderr).toContain("in flight");
+      expect(r.stderr).toContain("freshness has not been judged");
+      expect(r.stdout).not.toContain("Source health is healthy");
     },
     120_000
   );

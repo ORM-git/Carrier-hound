@@ -185,6 +185,25 @@ describe("POST /api/onboarding/linkedin", () => {
     expect(state.admin.calls.updateUserById).toHaveLength(0);
   });
 
+  // A reader who wants the URL off their profile had no path to remove it: the validator refused an empty string with
+  // "Please enter your LinkedIn profile URL.", so the field cleared, the save was refused, and the stored value stayed.
+  it("clears a saved URL when the field is submitted empty or whitespace, writing null to the same key", async () => {
+    state.admin = makeAdmin({ linkedinUrl: "https://www.linkedin.com/in/jane-doe" });
+    for (const empty of ["", "   "]) {
+      state.admin.calls.updateUserById.length = 0;
+      const res = await postLinkedIn(linkedInReq({ linkedinUrl: empty }));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, linkedinUrl: null });
+      expect(state.admin.calls.updateUserById).toEqual([{ id: USER_ID, attrs: { user_metadata: { linkedin_url: null } } }]);
+    }
+  });
+
+  it("returns 500 and leaves the URL alone when clearing fails", async () => {
+    state.admin = makeAdmin({ linkedinUrl: "https://www.linkedin.com/in/jane-doe", updateUserError: { message: "boom" } });
+    const res = await postLinkedIn(linkedInReq({ linkedinUrl: "" }));
+    expect(res.status).toBe(500);
+  });
+
   it("returns 500 when the Supabase update fails", async () => {
     state.admin = makeAdmin({ updateUserError: { message: "boom" } });
     const res = await postLinkedIn(linkedInReq({ linkedinUrl: "https://www.linkedin.com/in/jane-doe" }));

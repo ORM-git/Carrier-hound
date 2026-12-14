@@ -80,10 +80,33 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
 
   // The globe is stale even though ingest is healthy: the refresh is not picking up what ingest finished. Read from the
   // live payload, so a refresh run that completed and wrote nothing cannot hide here.
+  // The payload is serving counts while making no freshness claim, and ingest is completing normally: the site cannot
+  // say when its data is from. Distinct from `behind`, which is a measured lag, and from `insufficient`, which means
+  // there was nothing to judge - this verdict exists so the check can fire at all in that state.
+  if (input.radarFreshness?.status === "missing") {
+    const r = input.radarFreshness;
+    const summary = `radar payload carries no dataAsOf while ingest is current (threshold ${r.thresholdHours}h): ${r.reason}`;
+    return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
+  }
+
   if (input.radarFreshness?.status === "behind") {
     const r = input.radarFreshness;
     const summary = `radar payload is ${r.lagHours}h behind the newest completed ingest (threshold ${r.thresholdHours}h): ${r.reason}`;
     return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
+  }
+
+  // A window that holds only runs still in flight (status "running", finished_at null) is not "no data" and it is
+  // certainly not healthy: the run is happening and the freshness question has not been judged yet. It goes ahead of the
+  // freshness verdict because with no completed run there is nothing for freshness to be measured from, and a stale
+  // per-source record is the one case that still outranks it, which is why the guard is here.
+  if (health.status === "in_progress" && freshness.staleSources.length === 0) {
+    const reason = String(health.reason || "a run is still in flight");
+    return {
+      exitCode: 2,
+      notice: `source-health in progress: ${reason}`,
+      error: `[SOURCE-HEALTH-UNAVAILABLE] ${reason}; per-source freshness has not been judged yet.`,
+      alert: { kind: "unavailable", summary: `${reason}; per-source freshness has not been judged yet` },
+    };
   }
 
   if (freshness.status === "degraded") {

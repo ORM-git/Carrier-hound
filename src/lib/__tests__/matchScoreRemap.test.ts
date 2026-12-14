@@ -2,17 +2,19 @@ import { describe, expect, it } from "vitest";
 import { clampMatchScore, displayMatchScore, displayScoreFromRankedRow, remapMatchScore } from "@/lib/matcher/scoring";
 import { sharedDisplayScore } from "@/lib/jobs/displayScore";
 
-describe("score remap (owner 9 Dec: 0 -> 50, 78 -> 95, 100 -> 99, floor 50)", () => {
+describe("score remap (owner 13 Dec: 0 -> 0, 78 -> 95, 100 -> 99, floor 50 above zero)", () => {
   it("hits the three anchor points", () => {
-    expect(remapMatchScore(0)).toBe(50);
+    // Owner, 13 Dec 20:20: a computed zero shows 0. The anchors above it are untouched.
+    expect(remapMatchScore(0)).toBe(0);
     expect(remapMatchScore(78)).toBe(95);
     expect(remapMatchScore(100)).toBe(99);
   });
-  it("is monotone and never below 50 or above 99", () => {
+  it("is monotone, shows 0 for a zero raw score, and stays in the 50-99 band above it", () => {
     let prev = -1;
     for (let r = -5; r <= 110; r += 0.5) {
       const v = remapMatchScore(r);
-      expect(v).toBeGreaterThanOrEqual(50);
+      if (r <= 0) expect(v).toBe(0);
+      else expect(v).toBeGreaterThanOrEqual(50);
       expect(v).toBeLessThanOrEqual(99);
       expect(v).toBeGreaterThanOrEqual(prev);
       prev = v;
@@ -21,21 +23,23 @@ describe("score remap (owner 9 Dec: 0 -> 50, 78 -> 95, 100 -> 99, floor 50)", ()
   it("keeps raw order for different raw scores 0.5 apart in the low range", () => {
     expect(remapMatchScore(20.5)).toBeGreaterThan(remapMatchScore(20));
   });
-  it("clampMatchScore is idempotent on a remapped score and floors at 50", () => {
+  it("clampMatchScore is idempotent on a remapped score, floors a positive score at 50 and leaves 0 alone", () => {
     for (const raw of [0, 12, 30, 55, 78, 90, 100]) {
       const once = clampMatchScore(remapMatchScore(raw));
       expect(clampMatchScore(once)).toBe(once);
     }
     expect(clampMatchScore(3)).toBe(50);
+    expect(clampMatchScore(0)).toBe(0);
   });
   it("a server score is only clamped (no second remap); the browser fit fallback is remapped", () => {
     expect(displayMatchScore({ matchScore: remapMatchScore(30) }, null)).toBe(Math.round(remapMatchScore(30)));
     expect(displayMatchScore({}, { score: 78 })).toBe(95);
-    expect(displayMatchScore({}, { score: 0 })).toBe(50);
+    // A zero fit is a zero fit: the fallback is remapped, and the remap no longer lifts 0 to the floor.
+    expect(displayMatchScore({}, { score: 0 })).toBe(0);
   });
-  it("a seniority hard-zero row shows 50, not 0", () => {
+  it("a seniority hard-zero row shows 0, not 50", () => {
     const row = { id: "a", title: "Senior Backend Engineer", location: "Remote", remote: true, job_type: "full-time", category: "engineering", posted_at: new Date().toISOString() };
-    expect(sharedDisplayScore(row, { roles: ["backend"], experienceLevel: "entry" } as never, false)).toBe(50);
+    expect(sharedDisplayScore(row, { roles: ["backend"], experienceLevel: "entry" } as never, false)).toBe(0);
   });
 });
 

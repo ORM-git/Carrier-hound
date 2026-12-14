@@ -17,16 +17,45 @@
 /** "truthy_words": true, 1, yes or on, case-insensitive after trim (AI_GLOBAL_DISABLE). */
 /** "strict_one": only the exact string "1" (CM_EXCLUDED_SKILLS_RPC, CM_PREFERRED_SKILLS_RANKING). */
 /** "one_or_true": exactly "1" or "true" (the AI streaming flags). */
-export type FlagRule = "strict_true" | "truthy_words" | "strict_one" | "one_or_true";
+/** "off_by_explicit_false": on unless the value is explicitly false-y. For behaviour that ships with the deploy. */
+export type FlagRule = "strict_true" | "truthy_words" | "strict_one" | "one_or_true" | "off_by_explicit_false";
 
 export interface FlagDefinition {
   envVar: string;
   rule: FlagRule;
-  /** Value when the variable is unset. Always false today. */
+  /**
+   * Value when the variable is unset. The literal `false`, always. A flag that must ship ON is named in
+   * SHIP_ON_FLAGS with its reason; it is never expressed by widening this type, because a type that was `false` for
+   * a reason becomes a suggestion the moment it is `boolean`.
+   */
   defaultEnabled: false;
   /** Where the flag is read. Public flags are inlined at build time. */
   scope: "server" | "public-build";
   description: string;
+}
+
+/**
+ * The flags that ship ON, and the instruction behind each one.
+ *
+ * This is the only way a flag is on when the host says nothing. It is a named list rather than a widened type so a
+ * reader can see that exactly one flag behaves this way and why, and so adding a second one is a visible act with a
+ * sentence attached to it.
+ */
+export const SHIP_ON_FLAGS: readonly { envVar: string; reason: string }[] = [
+  {
+    envVar: "TIER_CONTINUATION_ENABLED",
+    // Owner, 13 Dec, on two screenshots of a filtered feed that ended: "khatam nhi hona chyiye ... ek engineering
+    // catagory ke jobs jab tak khatam nhi hota he tab tak dikhate raho filters halki halki loose karte hue". The feed
+    // must not end; it relaxes one filter at a time instead, and says which one on every row it widens.
+    reason: "The feed must never end: it relaxes one filter at a time instead, in the ladder order, marking every widened row (owner, 13 Dec).",
+  },
+];
+
+const SHIP_ON = new Set(SHIP_ON_FLAGS.map((f) => f.envVar));
+
+/** True when this flag is ON while the host environment says nothing about it. */
+export function shipsOn(envVar: string): boolean {
+  return SHIP_ON.has(envVar);
 }
 
 export const FLAGS: readonly FlagDefinition[] = [
@@ -76,20 +105,12 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Rows 24/15: title-only occupation code (taxonomy slugs) in ingestion output (if 20261204f is applied) and in /api/jobs/search rows + occupationFacets. No UI reads it." },
   { envVar: "WORK_AUTH_REQUIREMENTS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Row 29: stated sponsorship/citizenship/clearance/work-authorisation on the Pro job detail response, and in ingestion if 20261204e is applied. Never used by filters or ranking; no UI reads it." },
-  { envVar: "RECOMMENDED_GUEST_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "/api/jobs/recommended: guest (no Authorization) responses are shared in Upstash for up to 120 s, keyed by the full query, so repeat guest visits skip the database. Needs RANKING_POOL_VERSION and Upstash. A hit is served before the per-IP rate limit. Personalised previews (any matchScore), degraded answers and signed-in requests are never stored." },
   { envVar: "STATS_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/stats: the anonymous body (jobsToday, updatedAt, newToday) and the verified signed-in aggregate body are cached 45 s in Upstash so repeat visits skip the Supabase counts. Neither body has per-user data. Needs Upstash credentials; without them nothing is cached. OFF = counts run per request, as before." },
   { envVar: "SEARCH_SKIP_VERIFIED_FIRST_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/search: first pages (and their date-only cursors) of match-sort requests with an unindexed filter (job type, work model, location text, company, source, experience) skip the slow verified-first query and run in date order, then put verified rows first inside the returned window. Same as the existing timeout fallback, without the ~15 s wait. A verified row older than the window is no longer pulled to the top. OFF = verified-first query with the timeout fallback, as before." },
   { envVar: "SEARCH_ID_FIRST_PAGE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/search: the plain list query runs in two passes - pass 1 runs the identical filtered/ordered query selecting only id (index-only scan), pass 2 fetches the page's rows by id with the full column list and re-sorts them into the id order. Rows, order, cursor, hasNextPage and count are unchanged. For sparse filter shapes (e.g. country IN + job type + work model over ~489k rows) that would otherwise heap-fetch every candidate and hit the 15 s statement timeout. Never applies to multi-word keyword queries, the excluded-skills/industry RPC paths, stable-pagination session pages, or the eligibility-windowed branch. OFF = single 26-column query, as before." },
-  { envVar: "SHARED_RESPONSE_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "Row 73: guest-only shared response cache for /api/jobs/search; also needs RANKING_POOL_VERSION and Upstash. Signed-in requests always bypass." },
-  { envVar: "SEARCH_CACHE_BEFORE_LIMITER_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "/api/jobs/search: a fresh guest shared-cache hit is returned before the per-IP rate limit, so it makes no database call. Needs SHARED_RESPONSE_CACHE_ENABLED, RANKING_POOL_VERSION and Upstash. Misses, stale entries and signed-in requests still go through the limiter. OFF = limiter first, as before." },
-  { envVar: "SEARCH_EDGE_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "/api/jobs/search: guest first-page 200 responses (no Authorization header, no id, no cursor, page 1) get Cache-Control public s-maxage=30 stale-while-revalidate=60 so a Cloudflare Cache Rule can serve them from the edge. Signed-in, deep-page and session responses are untouched. Needs a Cache Rule that bypasses requests with an Authorization header. OFF = no header, as before." },
   { envVar: "SIGNED_IN_SHARED_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Task 10 (#1152): signed-in Free/Pro share cached user-independent search rows per tier; matchScore and every per-user field are recomputed after the read. Needs RANKING_POOL_VERSION and Upstash." },
   { envVar: "LOCK_LOCATION_SALARY_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
@@ -119,8 +140,11 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/ai/stream asks the provider for a streamed completion and assembles it server-side before sanitizing." },
   { envVar: "SHARED_RANKING_CACHE_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Row 73: shared ranked-list cache on /api/jobs/recommended for signed-in users; needs RANKING_POOL_VERSION and is skipped while either continuation flag is on." },
-  { envVar: "TIER_CONTINUATION_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
-    description: "/api/jobs/recommended widens through later tiers when the first pool runs short." },
+  // Owner, 13 Dec: the feed relaxes filters one at a time instead of ending, on both job routes. Ships on: an unset
+  // or unrecognised value is ON, and only an explicit false turns it off, so the behaviour does not depend on a host
+  // env var nobody can read from the worker. Order and labels live in src/lib/jobs/relaxationLadder.ts.
+  { envVar: "TIER_CONTINUATION_ENABLED", rule: "off_by_explicit_false", defaultEnabled: false, scope: "server",
+    description: "/api/jobs/recommended and /api/jobs/search relax one filter at a time when the strict pool runs short, in the ladder order (salary, date, work model, job type, level, location, category, country), and mark every widened row. OFF (explicit false) = the feed ends at the strict pool, as before." },
   { envVar: "CONTINUATION_POOL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended builds a continuation pool when no cached ids exist." },
   { envVar: "CM_EXCLUDED_SKILLS_RPC", rule: "strict_one", defaultEnabled: false, scope: "server",
@@ -158,9 +182,11 @@ export function isFlagEnabled(
   const def = getFlagDefinition(envVar);
   if (!def) throw new Error(`Unknown feature flag: ${envVar}`);
   const raw = env[envVar];
-  if (typeof raw !== "string") return def.defaultEnabled;
+  // Unset: the registry default, unless this flag is named in SHIP_ON_FLAGS.
+  if (typeof raw !== "string") return def.defaultEnabled || shipsOn(envVar);
   if (def.rule === "strict_true") return raw === "true";
   if (def.rule === "strict_one") return raw === "1";
+  if (def.rule === "off_by_explicit_false") return !["false", "0", "off", "no"].includes(raw.trim().toLowerCase());
   if (def.rule === "one_or_true") return raw === "1" || raw === "true";
   const v = raw.trim().toLowerCase();
   return v === "true" || v === "1" || v === "yes" || v === "on";

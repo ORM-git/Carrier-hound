@@ -117,6 +117,46 @@ describe("the service key is required, not assumed", () => {
   });
 });
 
+// The paid gate on the two logo fields. Without these cases the route can be un-gated and the whole suite stays green,
+// because nothing else reads domain or logoUrl - which is how a paid field quietly becomes public.
+describe("the paid gate on the logo fields", () => {
+  const withLogos = {
+    ...row,
+    canonical_domain: "acme.example",
+    logo_url: "https://cdn.acme.example/logo.png",
+  };
+
+  it("a paid reader gets the row's domain and logo url", async () => {
+    h.rows = [withLogos];
+    h.isPro = true;
+    // The paid branch is only reached with a bearer token: the route reads the entitlement from the user the token
+    // resolves to, so a test without one would assert the free branch and call it paid.
+    const res = await call("city=sf-bay", "tok-paid");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const job = body.jobs.find((j: any) => j.id === "job-1");
+    expect(job).toBeTruthy();
+    expect(job.domain).toBe("acme.example");
+    expect(job.logoUrl).toBe("https://cdn.acme.example/logo.png");
+    // The columns have to be selected, or the paid branch has nothing to return.
+    expect(h.selectCols).toContain("canonical_domain");
+    expect(h.selectCols).toContain("logo_url");
+  });
+
+  it("a free reader gets neither field, so the gate cannot be dropped without this going red", async () => {
+    h.rows = [withLogos];
+    h.isPro = false;
+    const res = await call("city=sf-bay");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const job = body.jobs.find((j: any) => j.id === "job-1");
+    expect(job).toBeTruthy();
+    // Present and null rather than absent: the shape is stable for the card, the value is what is paid for.
+    expect(job.domain).toBeNull();
+    expect(job.logoUrl).toBeNull();
+  });
+});
+
 describe("radar city bucket", () => {
   it("matches the pin's bucket: the display name plus word-bounded aliases", () => {
     const bucket = radarCityBucket("sf-bay");
@@ -170,6 +210,50 @@ describe("GET /api/radar/jobs", () => {
     expect(body.jobs[0].salaryText).toBe("$180k");
     expect(body.jobs[0].location).toBe("Oakland, CA");
     expect(body.isPaid).toBe(true);
+  });
+
+  it("fills the drawer's logo slots from the company row, which is where the mark actually lives", async () => {
+    // AECOM in production: companies.domain = aecom.com and a mirrored PNG, while all 3,084 active jobs carry a
+    // null jobs.logo_url and a null canonical_domain. The chain got nothing and the panel drew a green "A".
+    h.isPro = true;
+    h.rows = [
+      {
+        ...row,
+        logo_url: null,
+        canonical_domain: null,
+        companies: { logo_url: "https://cdn.test/aecom.png", domain: "aecom.com" },
+      },
+    ];
+    const body = await (await call("city=sf-bay", "token")).json();
+    expect(body.jobs[0].companyLogoUrl).toBe("https://cdn.test/aecom.png");
+    expect(body.jobs[0].domain).toBe("aecom.com");
+    // The job-level slot stays the job-level value: the chain's own precedence decides which one renders.
+    expect(body.jobs[0].logoUrl).toBeNull();
+  });
+
+  it("keeps the job-level logo when the company has none, and the job domain when it is the only one", async () => {
+    h.isPro = true;
+    h.rows = [
+      { ...row, logo_url: "https://jobs.test/acme.png", canonical_domain: "acme.test", companies: null },
+    ];
+    const body = await (await call("city=sf-bay", "token")).json();
+    expect(body.jobs[0].logoUrl).toBe("https://jobs.test/acme.png");
+    expect(body.jobs[0].companyLogoUrl).toBeNull();
+    expect(body.jobs[0].domain).toBe("acme.test");
+  });
+
+  it("masks the company logo and domain for a viewer who is not paying", async () => {
+    h.rows = [
+      {
+        ...row,
+        canonical_domain: "aecom.com",
+        companies: { logo_url: "https://cdn.test/aecom.png", domain: "aecom.com" },
+      },
+    ];
+    const body = await (await call("city=sf-bay")).json();
+    // A logo names the employer the mask is hiding, so it is gated with the name.
+    expect(body.jobs[0].companyLogoUrl).toBeNull();
+    expect(body.jobs[0].domain).toBeNull();
   });
 
   it("reports hasNextPage from the extra row", async () => {

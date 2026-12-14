@@ -9,7 +9,12 @@
 
 export type MatchTier = "strong" | "good" | "fair";
 
-/** The single threshold table. 80 and above is strong, 60 and above is good, anything else is fair. */
+/** The single threshold table. 80 and above is strong, 60 and above is good, anything else is fair.
+ *
+ * Unchanged on 13 Dec: a move to 65 was written, measured and reverted. It read downward - a 62%
+ * card said "Fair" where it used to say "Good" - and the owner's direction is that a reader should
+ * feel they have options. The boundaries get cut once the raw-to-display calibration is settled, and
+ * against the final distribution rather than today's. */
 export function matchTier(score: number | null | undefined): MatchTier | null {
   if (score === null || score === undefined || !Number.isFinite(score)) return null;
   if (score >= 80) return "strong";

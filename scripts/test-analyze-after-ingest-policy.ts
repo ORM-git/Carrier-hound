@@ -47,21 +47,24 @@ check(
 check("rollback documented", /ROLLBACK[\s\S]*DROP FUNCTION IF EXISTS public\.analyze_after_ingest/i.test(sql));
 
 const ingest = fs.readFileSync("scripts/ingest.ts", "utf8");
+const gate = fs.readFileSync("scripts/lib/analyze-gate.ts", "utf8");
 check(
-  "ingest calls analyze_after_ingest via rpc",
-  ingest.includes("supabase.rpc('analyze_after_ingest')")
+  "the policy calls the split functions and keeps the legacy call as the fallback",
+  gate.includes("'analyze_jobs_stats'") &&
+    gate.includes("'analyze_secondary_stats'") &&
+    gate.includes("'analyze_after_ingest'")
 );
 check(
   "call is guarded to live runs (not --dry)",
-  /if \(supabase && !isDryRun && shouldAnalyze\) \{\s*try \{\s*const \{ error: analyzeError \}/.test(ingest)
+  /if \(supabase && !isDryRun && shouldAnalyze\) \{\s*try \{\s*const analyzeOutcome = await refreshPlannerStats\(/.test(ingest)
 );
 check(
-  "ingest skips ANALYZE cleanly until migration applied",
-  /not applied yet \(migration 20261106q/.test(ingest)
+  "ingest skips ANALYZE cleanly until the functions are applied",
+  /not applied yet \(migration 20261106q/.test(gate)
 );
 check(
   "ingest ANALYZE failure is non-fatal",
-  /Post-ingest ANALYZE RPC error \(non-fatal\)/.test(ingest)
+  /Post-ingest ANALYZE RPC error \(non-fatal\)/.test(gate) && /Post-ingest ANALYZE failed \(non-fatal\)/.test(ingest)
 );
 
 const runner = fs.readFileSync("scripts/suite-runner.ts", "utf8");

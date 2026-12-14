@@ -5,11 +5,25 @@ import { COUNTRY_REMOTE_ANYWHERE_CODE } from '@/lib/countries';
  */
 
 /**
+ * Removes <script> and <style> blocks together with their contents.
+ *
+ * Shared by stripHtml and cleanAndTruncateDescription so the two agree about what "strip" means: before this,
+ * stripHtml removed only the tags and left the code behind, so "<script>alert(1)</script>x" became "alert(1) x"
+ * while cleanAndTruncateDescription returned "x". A block whose closing tag is missing is left alone on purpose -
+ * dropping the rest of a description because of one stray "<script" would lose more than it protects.
+ */
+function stripScriptAndStyleBlocks(html: string): string {
+  return html
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '');
+}
+
+/**
  * Strips HTML tags and unescapes common HTML entities into clean plain text.
  */
 export function stripHtml(input: string | null | undefined): string {
   if (!input) return '';
-  let text = input;
+  let text = stripScriptAndStyleBlocks(input);
 
   // Replace block elements and <br> with newlines
   text = text.replace(/<(?:br|\/p|\/div|\/li|h[1-6]|\/h[1-6])\s*\/?>/gi, '\n');
@@ -44,10 +58,14 @@ export function stripHtml(input: string | null | undefined): string {
 export function cleanText(input: string | null | undefined, maxLength?: number): string {
   if (!input) return '';
   const cleaned = input.trim();
-  if (maxLength && cleaned.length > maxLength) {
-    return cleaned.slice(0, maxLength).trim() + '...';
-  }
-  return cleaned;
+  if (maxLength === undefined || maxLength === null) return cleaned;
+  // maxLength is a real cap: the returned string, ellipsis included, is never longer than it. 0 is a real zero, and
+  // so is anything else that cannot describe a length - a caller that wants no limit passes nothing. Before this,
+  // maxLength 5 returned 8 characters (slice then append "...") and maxLength 0 meant "unlimited".
+  if (!Number.isFinite(maxLength) || maxLength <= 0) return '';
+  if (cleaned.length <= maxLength) return cleaned;
+  if (maxLength <= 3) return cleaned.slice(0, maxLength); // no room for an ellipsis
+  return cleaned.slice(0, maxLength - 3).trimEnd() + '...';
 }
 
 /**
@@ -56,11 +74,8 @@ export function cleanText(input: string | null | undefined, maxLength?: number):
  */
 export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = 4000): string | null {
   if (!raw || !raw.trim()) return null;
-  // Remove script and style tags completely
-  let text = raw.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
-  text = text.replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '');
-  // Strip HTML
-  text = stripHtml(text);
+  // Remove script and style blocks with their contents, then strip the remaining markup
+  let text = stripHtml(stripScriptAndStyleBlocks(raw));
   if (!text) return null;
   if (text.length > maxChars) {
     const cut = Math.max(0, maxChars - 3);
@@ -1173,12 +1188,16 @@ export function detectRemote(
   if (typeof explicitFlag === 'boolean') return explicitFlag;
   const combined = `${title} ${location}`.toLowerCase();
   return (
-    combined.includes('remote') ||
+    combined.includes('remote') || // also covers remote-first, remote first, remote (EU)
     combined.includes('work from home') ||
     combined.includes('wfh') ||
-    combined.includes('anywhere') ||
+    combined.includes('anywhere') || // also covers work from anywhere
     combined.includes('telecommute') ||
-    combined.includes('distributed')
+    // A distributed team is remote. The bare word is not: "Distributed Systems Engineer" and "Distributed Computing"
+    // describe the systems, not the workplace, and were stored remote, which put them in remote-only searches.
+    combined.includes('distributed team') ||
+    combined.includes('distributed workforce') ||
+    combined.includes('fully distributed')
   );
 }
 
@@ -1225,6 +1244,42 @@ export {
 export type { CompanyCategory, RoleCategory } from '../../src/lib/jobs/highVolumeEnrichment';
 
 /**
+ * A date string that already names its zone is read as written; anything else is read as UTC.
+ * Numeric offsets and a trailing Z are also caught earlier by normalizeDateWithProvenance; this covers the named
+ * zones ("Jan 15, 2026 10:30 PST") that reach the legacy path, because appending " UTC" to one of those would
+ * override the zone it names.
+ */
+const EXPLICIT_ZONE_SUFFIX = /(?:[zZ]|[+-]\d{2}:?\d{2}|[A-Za-z]{2,5})\s*$/;
+
+/**
+ * Parses a non-ISO date string in a fixed zone. "Jan 15, 2026" is not an instant on its own; read as local time it
+ * was midnight in the runner's zone, so two scrapers on different machines disagreed about the same posting date.
+ * Here it is midnight UTC, matching the naive-ISO rule.
+ */
+function parseLegacyDateInUtc(input: string): Date | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  const withZone = EXPLICIT_ZONE_SUFFIX.test(trimmed) ? trimmed : `${trimmed} UTC`;
+  const parsed = new Date(withZone);
+  if (!isNaN(parsed.getTime())) return parsed;
+  // Last resort: a format V8 reads without a zone suffix but rejects with one. Rebuild the same wall clock in UTC so
+  // the answer still does not depend on where the scraper runs.
+  const local = new Date(trimmed);
+  if (isNaN(local.getTime())) return null;
+  return new Date(
+    Date.UTC(
+      local.getFullYear(),
+      local.getMonth(),
+      local.getDate(),
+      local.getHours(),
+      local.getMinutes(),
+      local.getSeconds(),
+      local.getMilliseconds()
+    )
+  );
+}
+
+/**
  * Normalizes a supplied source date. Missing or invalid dates stay null, never ingestion time.
  */
 export function normalizeDate(input: string | number | Date | null | undefined): string | null {
@@ -1234,16 +1289,10 @@ export function normalizeDate(input: string | number | Date | null | undefined):
   const r = normalizeDateWithProvenance(input);
   if (r.iso !== null) return r.iso;
   if (r.tzProvenance === 'unsupported-format' && typeof input === 'string') {
-    // Legacy fallback for non-ISO formats (US-style, month names): keep the pre-contract
-    // behavior so no currently-accepted source date silently becomes unknown.
-    try {
-      const parsed = new Date(input);
-      if (!isNaN(parsed.getTime())) {
-        return parsed.toISOString();
-      }
-    } catch {
-      // Invalid source dates are unknown, not the time this adapter ran.
-    }
+    // Legacy fallback for non-ISO formats (US-style, month names): keep the pre-contract behavior so no
+    // currently-accepted source date silently becomes unknown - but resolve it in UTC, never in the runner's zone.
+    const parsed = parseLegacyDateInUtc(input);
+    if (parsed) return parsed.toISOString();
   }
   return null;
 }
@@ -1271,30 +1320,109 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   // before the devops rule on purpose: a "Technical Program Manager, Infrastructure" is a program role, and the
   // platform/infrastructure terms used to claim it first. Construction keeps its own project managers - a site
   // project manager is construction, not delivery.
+  // 13 Dec, owner-visible decision on the counts: the DELIVERY family moves here, the PRODUCT-MANAGER family stays in
+  // product. Measured on jobs_public before this rule: product holds 4,620 delivery titles and 5,743 product-manager
+  // titles, so the earlier version of this change - which moved product manager too - would have gutted product and
+  // filled this category with work that is not delivery.
+  //
+  // Dual titles are settled by this branch running before the product rule, not by a first-word heuristic: a title
+  // that names a delivery role anywhere is delivery. The five rows that made this a decision rather than a guess are
+  // pinned in src/lib/jobs/__tests__/programManagementCategory.test.ts with their categories, so a future reader does
+  // not have to trust that the rule was arbitrary.
   if (
     !/construction/i.test((title || '').toLowerCase()) &&
     (combined.includes('program manager') ||
+      combined.includes('programme manager') ||
       combined.includes('program management') ||
+      combined.includes('programme management') ||
+      combined.includes('technical program') ||
       combined.includes('project manager') ||
       combined.includes('project management') ||
       /\btpm\b/i.test(combined) ||
-      combined.includes('scrum master') ||
+      // Bare "scrum": "Scrum Master" is the common title, "Scrum Product Owner" is still a delivery role.
+      combined.includes('scrum') ||
       combined.includes('delivery manager') ||
-      /\bpmo\b/i.test(combined))
+      combined.includes('delivery lead') ||
+      combined.includes('delivery management') ||
+      (/\b(program|programme) director\b/i.test(combined) &&
+        !/\b(school|early childhood|education|academic|faculty|university|college|student|counseling|nursing|residency)\b/i.test(titleOnly)) ||
+      combined.includes('project planner') ||
+      /\bpmo\b/i.test(combined) ||
+      // Coordinator, lead, administrator and specialist titles are delivery unless a technical word says otherwise:
+      // "Project Lead Engineer" and "Sr. Technical Project Lead (Silicon Engineering)" are engineering roles, and 23
+      // of the 207 project-lead titles in the corpus carry a technical word.
+      (!hasTechnicalWord &&
+        (combined.includes('project coordinator') ||
+          combined.includes('program coordinator') ||
+          combined.includes('programme coordinator') ||
+          combined.includes('project lead') ||
+          combined.includes('program lead') ||
+          combined.includes('project administrator') ||
+          combined.includes('program administrator') ||
+          combined.includes('project specialist'))) ||
+      combined.includes('release train engineer') ||
+      // German delivery titles: "Projektleiter*in" and "Projektmanager" are project managers, and an English-only
+      // list left 16 of them in product. "Projektmanagement" covers "im Projektmanagement-Umfeld".
+      combined.includes('projektleiter') ||
+      combined.includes('projektmanager') ||
+      combined.includes('projektmanagement'))
   ) {
     return 'program-management';
   }
 
-  if (
+  // 14 Dec: 'cloud', 'platform' and 'infrastructure' only mean DevOps when the title also names a technical role or
+  // an IT object. Measured on jobs_public - 56,308 active rows in devops/data/design/product, classified by title -
+  // the three words alone were pulling in "Cloud Sales Executive" (sales), "Platform Marketing Lead" (marketing),
+  // "Director, Legal Counsel - Critical Infrastructure" (legal), "Strategic Advisor - Bridges and Transportation
+  // Infrastructure" (other) and every "St. Cloud, Minnesota" clinical role (healthcare). Requiring the second signal
+  // moves 1,805 rows out of devops: 979 into a named category and 826 into `other`, so devops goes 18,802 -> 16,997.
+  // Of the 1,805 that leave, 58 still carry a technical word and 57 of those are product-manager titles (the 58th is
+  // a construction program manager), which is where they belong. The five role words below are unchanged because
+  // each of them is the role rather than a word that can turn up in a sales or legal title.
+  // The cost is a leadership title that says nothing else technical: "Infrastructure Lead", "Director of
+  // Infrastructure" and "Infrastructure Manager" now land in `other`. That is the honest bucket for a title with no
+  // other content, and those rows are the description's job at ingest, not another keyword here.
+  const devopsStrongSignal =
     combined.includes('devops') ||
     /\bsre\b/i.test(combined) ||
-    combined.includes('infrastructure') ||
-    combined.includes('cloud') ||
-    combined.includes('platform') ||
+    combined.includes('site reliability') ||
+    /\bnetwork engineer\b/i.test(combined);
+  const devopsLooseWord = combined.includes('infrastructure') || combined.includes('cloud') || combined.includes('platform');
+  const devopsItContext =
+    /\b(engineer|engineering|developer|programmer|architect|administrator|admin|sysadmin|sre|reliability|operations|ops|technician|operational|devops|automation|specialist|analyst)\b/i.test(
+      titleOnly
+    ) ||
+    /\b(it|compute|storage|network|networking|virtualisation|virtualization|linux|kubernetes|k8s|aws|azure|gcp|oracle|database|dba|security|server|data cent(er|re)|hosting|vmware|terraform|openshift|technical|software|systems?|infra)\b/i.test(
+      titleOnly
+    );
+  // A product, program or project title stays a delivery role: "Technical Product Manager, Platform" matched on
+  // 'platform' plus the word 'technical', and it is a product role. The exclusion moves 60 more rows to `product`.
+  const devopsDeliveryTitle = /\b(product|program|programme|project) (manager|owner|lead|management)\b/i.test(titleOnly);
+  if (
+    devopsStrongSignal ||
+    (devopsLooseWord && devopsItContext && !devopsDeliveryTitle) ||
     // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
-    (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test((title || '').toLowerCase()))
+    (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test(titleOnly))
   ) {
     return 'devops';
+  }
+  // 13 Dec: a title that names an engineering discipline AND says design is an engineering role, not a visual one.
+  // "Structural Design Engineer" (nine rows, plus "Civil Structural Design Engineer - Nuclear") was landing in
+  // `design` while "Site Civil Engineer - Steel Structures" landed in `engineering` - the same discipline, decided by
+  // whether the word "design" appears. Measured on jobs_public: 3,606 active rows in `design` carry an
+  // engineering-design title, 1,404 civil/structural/mechanical and 787 hardware/electrical. The hardware rows stay in
+  // engineering rather than opening `electrical-engineering`, which exists in the taxonomy but holds zero active rows:
+  // 787 rows is 5.9% of one category, not worth a new destination.
+  const engineeringDesignTitle =
+    /\b(?:civil|structural|mechanical|electrical|electronic|hardware|pcb|vlsi|asic|fpga|analog|analogue|semiconductor|embedded|circuit|silicon|chassis|hvac|piping|thermal|geotechnical|facade|tooling|jig|fixture)\b/i.test(
+      titleOnly
+    );
+  // The title must also say design. Two rows in the corpus name an engineering discipline without saying design and
+  // are not engineering roles: "Director, UX - Hardware" is a UX role that mentions hardware, and "Master - Elektro- und
+  // Informationstechnik Analog Chipdesign" does not contain the word design at all (Chipdesign is one word). Requiring
+  // the design word keeps both in design, and it is what makes this a rule rather than a keyword match.
+  if (engineeringDesignTitle && /\b(design|designer|designs|drafting|draftsman|\bcad\b|\bbim\b)\b/i.test(titleOnly)) {
+    return 'engineering';
   }
   if (
     combined.includes('design') ||
@@ -1309,10 +1437,24 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   ) {
     return 'design';
   }
+  // 13 Dec: the product-manager family stays here and the delivery family left for program-management above. These
+  // are the titles a reader who picks Product expects to see; 'technical product manager' is one of them, which is why
+  // it must not be caught by the bare-tpm term in the branch above.
   if (
     combined.includes('product manager') ||
+    // 13 Dec: 'product owner' was reaching 'other' here while categoryTitleFallback, occupationClassifier and
+    // jobFunctionFilter all filed it under product. The program/project split moved the delivery terms out of this
+    // rule; the product owner stayed behind with no rule to claim it.
+    combined.includes('product owner') ||
     combined.includes('product management') ||
-    combined.includes('head of product')
+    combined.includes('product lead') ||
+    combined.includes('head of product') ||
+    combined.includes('director of product') ||
+    combined.includes('vp product') ||
+    combined.includes('vp of product') ||
+    combined.includes('product analyst') ||
+    combined.includes('product operations') ||
+    combined.includes('chief product officer')
   ) {
     return 'product';
   }
@@ -1330,6 +1472,29 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   ) {
     return 'marketing';
   }
+  // 13 Dec: "data center" is a building, not a discipline. Measured on jobs_public before this rule: 1,132 active
+  // rows in `data` are data-center technicians and facilities roles, and the phrase hits 1,769 rows across ten
+  // categories (292 engineering, 105 devops, 79 design, 77 program-management, 44 ai, 38 product).
+  // Deliberately one phrase and not a place-word list: warehouse->logistics (2,079 rows), store->retail (2,828),
+  // hotel/kitchen->hospitality (1,478) and site->engineering (824) all land correctly today, and a blacklist would
+  // eat "site reliability" (503 devops rows) and "data warehouse" (53) along with the contamination. 'data' is the
+  // only word in this taxonomy that names both a discipline and a building.
+  // It sits here, immediately before the data branch, rather than at the top of the function on purpose: a title that
+  // names a stronger discipline first keeps it. "Construction Project Safety Advisor - Data Center" is construction
+  // work at a data center, and the corpus fixture pins that it must not become a data role.
+  // A construction title at a data center is construction work: "Construction Project Safety Advisor - Data Center" is
+  // a safety role on a construction site that happens to be a data center. Decided here as its own case, not as an
+  // exclusion on the rule below, because the construction-trades branch that owns this shape sits after the data branch
+  // and would never see the title.
+  // The rule only fires when the title also names a facility role, so a job that is really another discipline keeps it:
+  // "Recruiter, Data Center Infrastructure" is not claimed here.
+  const dataCenterRole =
+    /\b(technicians?|engineers?|operators?|managers?|facilit\w+|specialists?|supervisors?|leads?|directors?|coordinators?|associates?|apprentices?|mechanics?|electricians?|planners?|administrators?|admin|staff|analysts?|advisors?|consultants?)\b/i.test(
+      titleOnly
+    );
+  if (/\bdata cent(?:er|re)\b/i.test(titleOnly) && dataCenterRole) {
+    return /\bconstruction\b/i.test(titleOnly) ? 'construction-trades' : 'operations';
+  }
   if (
     combined.includes('data ') ||
     combined.includes('data engineer') ||
@@ -1343,6 +1508,8 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('qa') ||
     combined.includes('quality assurance') ||
     combined.includes('test engineer') ||
+    (/\b(quality (?:supervisor|officer|manager|inspector|control|technician)|qc)\b/i.test(combined) &&
+      !/\b(construction|welding|pipe|hvac|plumbing|ndt|roofing|civil|electrical)\b/i.test(titleOnly)) ||
     combined.includes('sdit')
   ) {
     return 'qa-testing';
@@ -1358,6 +1525,7 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
       combined.includes('accountant') ||
       combined.includes('accounting') ||
       combined.includes('payroll') ||
+      /\b(fp&a|tax|credit|collections)\b/i.test(combined) ||
       combined.includes('auditor') ||
       combined.includes('bookkeep') ||
       combined.includes('controller') ||
@@ -1370,7 +1538,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   }
   if (
     combined.includes('recruiter') ||
-    combined.includes('recruiting') ||
+    (/\brecruit(?:ing|ment|er)\b/i.test(combined) &&
+      !/\b(patient|donor|investor|clinical|study|participant)\s+recruit/i.test(titleOnly) &&
+      !/\((?:open|ongoing|active)\s+recruit/i.test(titleOnly)) ||
     combined.includes('talent') ||
     combined.includes('human resources') ||
     combined.includes('hr ')
@@ -1383,7 +1553,8 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('business development') ||
     (combined.includes('real estate') && !hasTechnicalWord) ||
     combined.includes('insurance agent') ||
-    /\bbdr\b/i.test(combined)
+    /\bbdrs?\b/i.test(combined) ||
+    /\bsdrs?\b/i.test(combined)
   ) {
     return 'sales';
   }
@@ -1557,4 +1728,100 @@ export function slugify(text: string | null | undefined): string {
     .replace(/[^\w\s-]/g, '')
     .replace(/[\s_-]+/g, '-')
     .replace(/^-+|-+$/g, '');
+}
+
+/** Letters that do not decompose into a base letter plus a combining mark, so NFKD alone cannot fold them. */
+const LATIN_ASCII_FOLD: Record<string, string> = {
+  'ß': 'ss',
+  'æ': 'ae',
+  'œ': 'oe',
+  'ø': 'o',
+  'đ': 'd',
+  'ð': 'd',
+  'þ': 'th',
+  'ł': 'l',
+  'ı': 'i',
+  'ŋ': 'n',
+  'ħ': 'h',
+  'ŧ': 't',
+  'ĸ': 'k',
+  'ſ': 's',
+  'ǆ': 'dz',
+  'ǉ': 'lj',
+  'ǌ': 'nj',
+};
+
+const CYRILLIC_ASCII_FOLD: Record<string, string> = {
+  'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ё': 'e', 'ж': 'zh', 'з': 'z',
+  'и': 'i', 'й': 'i', 'к': 'k', 'л': 'l', 'м': 'm', 'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r',
+  'с': 's', 'т': 't', 'у': 'u', 'ф': 'f', 'х': 'kh', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh',
+  'щ': 'shch', 'ъ': '', 'ы': 'y', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya',
+};
+
+const GREEK_ASCII_FOLD: Record<string, string> = {
+  'α': 'a', 'β': 'b', 'γ': 'g', 'δ': 'd', 'ε': 'e', 'ζ': 'z', 'η': 'i', 'θ': 'th', 'ι': 'i',
+  'κ': 'k', 'λ': 'l', 'μ': 'm', 'ν': 'n', 'ξ': 'x', 'ο': 'o', 'π': 'p', 'ρ': 'r', 'σ': 's',
+  'ς': 's', 'τ': 't', 'υ': 'y', 'φ': 'f', 'χ': 'ch', 'ψ': 'ps', 'ω': 'o',
+};
+
+/**
+ * FNV-1a over UTF-16 code units, base36. Deterministic across runs and machines, no dependency, short enough to
+ * keep a key readable. Used only to keep two different originals from folding to the same ASCII.
+ */
+function stableSlugSuffix(normalized: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < normalized.length; i++) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36).padStart(7, '0');
+}
+
+/**
+ * Key for matching two listings of the same role across sources. Dedupe only: this is not a slug and must not be
+ * persisted as one.
+ *
+ * Why it exists next to slugify: slugify drops every non-ASCII letter, so "Café", "Caf" and "Café Ltd" all key to
+ * "caf", and the role map in scripts/backfill-job-descriptions.ts could pair a job with another company's
+ * description. slugify itself cannot be changed to fix that: its output is persisted (scripts/discovery.ts derives
+ * company slugs from names, those land in company_boards.slug and, through boardSourceId, in jobs.source_id), so a
+ * different slug for the same company would create a second board and duplicate its jobs. This key changes nothing
+ * that is stored; it only decides which two listings match during a backfill run.
+ *
+ * Behaviour:
+ * - NFKD folds the accent off: "Café" -> "cafe".
+ * - A table covers the Latin letters that do not decompose (ß, ø, æ, đ, þ, ł, ...) and the Cyrillic and Greek
+ *   alphabets: "Москва" -> "moskva", "Αθήνα" -> "athina".
+ * - Anything with no ASCII mapping (CJK, Arabic, Devanagari, ...) is dropped, and the key falls back to a short
+ *   deterministic FNV-1a suffix.
+ * - Whenever the input is not pure ASCII, that suffix is appended, so an accented name and its ASCII twin never
+ *   share a key: "Café" -> "cafe-0u94yqz" against "Cafe" -> "cafe". The suffix is stable across runs, case and
+ *   Unicode composition (NFC and NFD of one name give one key).
+ * - Pure ASCII input returns exactly what slugify returns, so ASCII keys are unchanged.
+ */
+export function dedupeSlug(text: string | null | undefined): string {
+  if (!text) return '';
+  if (!/[^\x00-\x7F]/.test(text)) return slugify(text);
+  const normalized = text.normalize('NFKD');
+  let folded = '';
+  for (const ch of normalized) {
+    if (/^\p{M}$/u.test(ch)) continue; // combining mark from the decomposition
+    const lower = ch.toLowerCase();
+    if (/^[a-z0-9]$/.test(lower) || lower === '_' || lower === '-' || /\s/.test(lower)) {
+      folded += lower;
+      continue;
+    }
+    const mapped = LATIN_ASCII_FOLD[lower] ?? CYRILLIC_ASCII_FOLD[lower] ?? GREEK_ASCII_FOLD[lower];
+    if (mapped !== undefined) {
+      folded += mapped;
+      continue;
+    }
+    // Punctuation, and letters with no ASCII mapping at all, disappear exactly as slugify drops them.
+  }
+  const base = folded
+    .replace(/[^\w\s-]/g, '')
+    .replace(/[\s_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const suffix = stableSlugSuffix(normalized.toLowerCase());
+  return base ? `${base}-${suffix}` : suffix;
 }

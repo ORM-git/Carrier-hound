@@ -25,14 +25,42 @@ describe("the clause and the JS twin come from the same definition", () => {
   it.each(slugs)("%s: every term in the clause matches its own word and nothing longer", (slug) => {
     const spec = categoryFilterSpec(slug, true)!;
     const clause = categoryFilterOrClause(spec);
-    expect(clause).not.toContain("ilike");
+    // 14 Dec: the clause used to contain no ilike at all, because a substring match on a single word is how "DevOps"
+    // became operations. The one ilike now allowed is a whole role compound from the chip's allowlist ("logistics
+    // engineer"), which cannot sit inside a different occupation the way a bare word can. Every single-word term is
+    // still an imatch on a word boundary, and this assertion keeps that true.
+    for (const bad of clause.split(",").filter((c) => c.includes("ilike"))) {
+      const phrase = bad.slice(bad.indexOf("%") + 1, bad.lastIndexOf("%"));
+      expect(spec.allow, `ilike on a phrase that is not an allowlist compound: ${phrase}`).toContain(phrase);
+      expect(phrase.split(/\s+/).length, `allowlist phrase is a single word: ${phrase}`).toBeGreaterThan(1);
+    }
     // The clause is built from the same term list the twin reads, so a term can never be in one and not the other.
     for (const term of spec.terms) {
       expect(clause).toContain(`title.imatch.\\y${term}\\y`);
-      expect(matchesCategorySpec({ category: "unrelated", title: `Senior ${term} Lead` }, spec), `${slug}/${term}`).toBe(true);
+      // A title can match a term and still be refused: the exclusion list sits inside the title branch of the OR, so
+      // a row whose title carries a term AND a refusal word is out. The twin has to agree with that, not with the term.
+      const refused = spec.exclude.some((e) => wholeWord(`Senior ${term} Lead`, e));
+      expect(matchesCategorySpec({ category: "unrelated", title: `Senior ${term} Lead` }, spec), `${slug}/${term}`).toBe(!refused);
       // Whole words only: a term cannot match as the middle of a longer word.
       expect(matchesCategorySpec({ category: "unrelated", title: `Pre${term.replace(/\s+/g, "")}ish` }, spec), `${slug}/${term}`).toBe(false);
     }
+  });
+
+  it("an exclusion refuses a title that matched a term, and loses to a stored value", () => {
+    const logistics = categoryFilterSpec("logistics", true)!;
+    // "warehouse" is the chip's own term; "engineer" is on its exclusion list. A title carrying both is refused by the
+    // twin, while the clause keeps the term and nests the refusal inside it.
+    expect(logistics.terms).toContain("warehouse");
+    expect(logistics.exclude).toContain("engineer");
+    expect(categoryFilterOrClause(logistics)).toContain("title.imatch.\\ywarehouse\\y");
+    expect(matchesCategorySpec({ category: "unrelated", title: "Warehouse Accountant" }, logistics)).toBe(false);
+    // The stored value still wins: the exclusion is a title-match rule, not a category rule.
+    expect(matchesCategorySpec({ category: "logistics", title: "Warehouse Accountant" }, logistics)).toBe(true);
+    // And a real role compound on the allowlist keeps its row despite carrying the refusal word.
+    expect(matchesCategorySpec({ category: "unrelated", title: "Warehouse Engineer" }, logistics)).toBe(true);
+    // 14 Dec: a driver title is not refused. "driver" reaches this chip through a bridged key, and excluding it
+    // cancelled the term itself - "Valet Driver" and "Truck Driver" left the chip. The corpus fixture caught it.
+    expect(matchesCategorySpec({ category: "unrelated", title: "Truck Driver" }, logistics)).toBe(true);
   });
 
   it("a row belongs to its stored category without any title match", () => {
@@ -156,9 +184,19 @@ describe("every chip the picker can offer resolves to a usable predicate", () =>
     // category is the default, because the fallback is what padded a healthcare page with design rows. The term
     // lists stay in the tree and stay tested - they are the one-line revert if a chip ever needs the bridge again -
     // so this pins both directions: off means no terms, and on still means the list it had.
-    for (const chip of ["ai", "data", "operations", "customer-support", "legal", "healthcare", "cyber-security", "mobile-dev", "hr", "product", "design", "sales", "finance", "marketing", "logistics", "construction-trades"]) {
+    for (const chip of ["ai", "data", "operations", "customer-support", "legal", "healthcare", "hr", "product", "design", "sales", "finance", "marketing", "logistics", "construction-trades"]) {
       expect(categoryFilterSpec(chip)!.terms.length, chip).toBe(0);
       expect(categoryFilterSpec(chip, true)!.terms.length, chip).toBeGreaterThan(0);
+    }
+  });
+
+  it("the two slugs with no stored rows carry terms even with the flag off, and only those two", () => {
+    // 13 Dec: cyber-security and mobile-dev are canonical slugs ingestion never writes, so the exact-value filter
+    // answered with nothing and the never-empty widening filled the page with other categories' jobs. They are
+    // bridged on purpose (categoryBridgedSlugs.test.ts pins what may and may not match); every other chip keeps the
+    // 12 Dec answer above, which is what stops this becoming the general fallback again.
+    for (const chip of ["cyber-security", "mobile-dev"]) {
+      expect(categoryFilterSpec(chip)!.terms.length, chip).toBeGreaterThan(0);
     }
   });
 

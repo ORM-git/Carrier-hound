@@ -140,6 +140,10 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   Object.assign(process.env, env, { SUPABASE_SERVICE_ROLE_KEY: "service-role-fake" });
+  // These cases pin that a saved constraint is applied before pagination: a 4-day-old job is out of a 3-day window.
+  // The relaxation ladder fills a short page with rows that relaxed a filter, including the date window, so it is off
+  // here; its row behaviour is pinned in recommended/__tests__/tierContinuation.test.ts with the flag on.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   n = 0;
   rows = [
     job("Frontend Engineer", "Acme", 2),
@@ -364,7 +368,7 @@ describe.each([
 describe.each([
   ["recommended", recommended],
   ["search", search],
-])("/api/jobs/%s excluded skills (database RPC before paging; Free and Pro alike)", (_name, call) => {
+])("/api/jobs/%s excluded skills (dropped in memory, never through the RPC; Free and Pro alike)", (_name, call) => {
   const ex = (...v: string[]) => `excludedSkills=${encodeURIComponent(JSON.stringify(v))}`;
   beforeEach(() => {
     db.rpcCalls.length = 0;
@@ -382,7 +386,13 @@ describe.each([
     expect(t).toContain("Editor");
     expect(titles((await call(`pageSize=50&${ex("REACT ", "react native")}`)).body)).not.toEqual(expect.arrayContaining(["Backend Engineer"]));
     expect(titles((await call(`pageSize=50&${ex("sql")}&excludeCompany=Globex`)).body)).not.toContain("Data Engineer");
-    expect(db.rpcCalls[0]).toEqual({ p_excluded: ["react"] });
+    // Neither route decides this in the database any more. Both read the table and drop the rows that list an
+    // excluded skill, so the RPC that used to do it is never called: measured live 13 Dec, it answered 3.6-4.4 s for
+    // 25 rows through PostgREST against ~0.3 s for the same read on the table, and on the search route it left a
+    // partial page (an exclusion matching nothing returned 1 job where no exclusion returned 8). The assertions above
+    // are the behaviour this must keep: exact matches only, React does not hide React Native, empty and unknown
+    // skills are kept, and it ANDs with the other filters.
+    expect(db.rpcCalls).toEqual([]);
   });
   it("ABSENT or a valid empty list is a no-op and never calls the RPC", async () => {
     expect(titles((await call("pageSize=50")).body)).toEqual(ALL);
@@ -499,11 +509,12 @@ describe("client serializer: saved excluded skills", () => {
   };
   const prefs = { roles: [], categories: [], employmentTypes: [], locations: [], remotePreference: "any", dailyDigestOptIn: false, onboardingCompleted: true, updatedAt: "2026-11-25T00:00:00Z", excludedSkills: [" React ", "react", "SQL"] };
   afterEach(() => { delete process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS; });
-  it("gate off: never sent. gate on: sent once, keyed and deduped, personalized feed only", async () => {
+  it("gate off: never sent. gate on: sent once, keyed and deduped, on both sorts", async () => {
     expect((await capture({ sortBy: "match", preferences: prefs })).searchParams.get("excludedSkills")).toBeNull();
     process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS = "true";
     expect(JSON.parse((await capture({ sortBy: "match", preferences: prefs })).searchParams.get("excludedSkills")!)).toEqual(["React", "SQL"]);
-    expect((await capture({ sortBy: "newest", preferences: prefs })).searchParams.get("excludedSkills")).toBeNull();
+    // A sort reorders the same filters. Most recent still excludes the same saved skills.
+    expect(JSON.parse((await capture({ sortBy: "newest", preferences: prefs })).searchParams.get("excludedSkills")!)).toEqual(["React", "SQL"]);
     expect((await capture({ sortBy: "match", preferences: { ...prefs, advancedPreferencesAvailable: false } })).searchParams.get("excludedSkills")).toBeNull();
   });
 });
@@ -548,13 +559,16 @@ describe("/api/jobs/recommended preferred skills: ranking only, Pro only effect,
     expect(freeCard.matchScore).toBe(freeOff);
     expect(freeDetail.matchScore).toBe(freeCard.matchScore);
   });
-  it("gate OFF with the flag ON: no boost anywhere and no preferred-skills read at all", async () => {
+  it("gate OFF with the flag ON: no boost anywhere, and the only read carrying the column is the one the prepool already makes", async () => {
     process.env.CM_PREFERRED_SKILLS_RANKING = "1";
     delete process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS;
     db.preferredReads = 0;
     const o = await order("tok-pro");
     expect(o.indexOf("CX Developer")).toBeGreaterThan(o.indexOf("Editor"));
-    expect(db.preferredReads).toBe(0);
+    // Owner, 14 Dec: the prepool reads the preferences row once and that select carries preferred_skills, so the column
+    // always arrives on a read the request was already making. The gate's guarantee is that it adds no read of its own
+    // and no boost - 1 here, the shared read, not a second dedicated one. The next test pins that the gate ON stays 1.
+    expect(db.preferredReads).toBe(1);
   });
   it("one read per request; a failed read means no boost (same rank and display), never an error", async () => {
     process.env.CM_PREFERRED_SKILLS_RANKING = "1";

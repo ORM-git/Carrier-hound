@@ -53,6 +53,65 @@ const SALARIES: Record<string, unknown>[] = [
   { salary_max: 3000 }, { salary_min: 2000000, currency: "INR" }, { salary_text: "€60,000 - €70,000" },
 ];
 
+// ---------------------------------------------------------------- clause comparison
+/**
+ * The prefilter's rendered clause is the one field that may legitimately differ between current and legacy: it used to
+ * be one leading-wildcard ILIKE arm per term and is now a single escaped `imatch` alternation. Comparing the string
+ * would then fail on every improvement and pass on every regression, which is the wrong way round. So the clause is
+ * compared by what it SELECTS over a probe set, and every other field of the prefilter object is still compared
+ * object-for-object above.
+ */
+const CLAUSE_PROBE = [
+  ...TITLES,
+  "Backend Engineer", "Back-end Engineer", "Back end Engineer", "Backend Developer",
+  "C++ Developer", "C Developer", "C# Engineer", "Node.js Engineer", "Nodejs Engineer", "Node Engineer",
+  ".NET Developer", "NET Developer", "Ingeniero de Software Sénior", "Développeur Full-Stack (Node.js)",
+  "Data Analyst", "Product Analyst", "Reporting Analyst", "Registered Nurse", "HR Business Partner",
+  "UX Researcher", "Account Executive", "Executive Assistant", "SQL Analyst", "Español Support Engineer",
+  "distributed-systems engineer", "Growth Engineer", "Statistician", "",
+];
+
+/** Titles a clause's title predicate selects. Understands both shapes it has ever had. */
+function selectedTitles(clause: string | null | undefined): string[] {
+  if (!clause) return [];
+  const parts: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let current = "";
+  for (const ch of clause) {
+    if (ch === '"') quoted = !quoted;
+    if (!quoted) {
+      if (ch === "(") depth++;
+      else if (ch === ")") depth--;
+      else if (ch === "," && depth === 0) {
+        parts.push(current);
+        current = "";
+        continue;
+      }
+    }
+    current += ch;
+  }
+  parts.push(current);
+
+  const substrings: string[] = [];
+  let alternation: RegExp | null = null;
+  for (const part of parts) {
+    const ilike = /^title\.ilike\.%(.*)%$/.exec(part);
+    if (ilike) {
+      substrings.push(ilike[1].toLowerCase());
+      continue;
+    }
+    const imatch = /^title\.imatch\."\((.*)\)"$/.exec(part);
+    if (imatch) alternation = new RegExp(imatch[1], "i");
+  }
+  const matches = (title: string) => {
+    if (alternation) return alternation.test(title);
+    const lower = title.toLowerCase();
+    return substrings.some((term) => lower.includes(term));
+  };
+  return CLAUSE_PROBE.filter(matches);
+}
+
 function makeJobs(n: number) {
   return Array.from({ length: n }, (_, i) => {
     const [location, remote, remote_scope, country_code, remote_eligibility] = LOCATIONS[(i * 7) % LOCATIONS.length];
@@ -193,7 +252,20 @@ describe("ranking equivalence with the pre-optimization implementation", () => {
     expect(nonEmpty).toBeGreaterThan(cases.length / 2);
   });
 
+  it("the clause comparison can tell two clauses apart", () => {
+    // Without this, a helper that returned [] for everything would make the comparison above pass on any change.
+    const clause = current.buildRelevancePrefilter({ roles: ["Backend Engineer"], skills: [] } as any);
+    expect(clause).not.toBeNull();
+    const picked = selectedTitles(clause!.orClause);
+    expect(picked.length).toBeGreaterThan(0);
+    expect(picked).toContain("Backend Engineer");
+    expect(picked).toContain("Senior Software Engineer");
+    expect(picked).not.toContain("Registered Nurse");
+    expect(picked).not.toContain("Account Executive");
+  });
+
   it("exported helpers return identical results per job", () => {
+    let clausesCompared = 0;
     for (const a of cases.filter((c, i) => c && i % 4 === 0) as OnboardingAnswers[]) {
       for (const job of jobs) {
         expect(current.scoreJobRecommendation(job, a)).toStrictEqual(legacy.scoreJobRecommendation(job, a));
@@ -204,8 +276,16 @@ describe("ranking equivalence with the pre-optimization implementation", () => {
       // against the legacy output with the same cap applied, so drift in everything EXCEPT the
       // intentional cap still fails here.
       const legacyCapped = legacy.buildRelevancePrefilter({ ...a, roles: (a.roles || []).slice(0, 3) });
-      expect(current.buildRelevancePrefilter(a)).toStrictEqual(legacyCapped);
+      const got = current.buildRelevancePrefilter(a);
+      // Everything but the rendered clause stays object-for-object, so drift anywhere else still fails here.
+      expect({ ...got, orClause: "" }).toStrictEqual({ ...legacyCapped, orClause: "" });
+      // And the clause itself has to select the same titles, which is the property the string used to stand in for.
+      expect(selectedTitles(got?.orClause), JSON.stringify(a)).toStrictEqual(selectedTitles(legacyCapped?.orClause));
+      if (got?.orClause) clausesCompared++;
     }
+    // Guard against a vacuous comparison: a case with no clause selects nothing from both sides and would pass without
+    // comparing anything at all.
+    expect(clausesCompared).toBeGreaterThan(0);
     for (const t of [...TITLES, null, "HR Business Partner", "UX Researcher"]) {
       expect(current.fieldsForTitle(t)).toStrictEqual(legacy.fieldsForTitle(t));
     }

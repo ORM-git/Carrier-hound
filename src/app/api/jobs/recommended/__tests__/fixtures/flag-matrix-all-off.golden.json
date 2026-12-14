@@ -29,7 +29,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 81.46,
-    "scoreRevision": "3.f.c3b22a03"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-strict-2",
@@ -59,7 +60,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 78.1,
-    "scoreRevision": "3.f.530ba306"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.530ba306.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -88,7 +90,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
-    "scoreRevision": "3.f.a7e151f0"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.a7e151f0.a-b962d3d7"
    },
    {
     "id": "m-twin-known",
@@ -118,14 +121,23 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
-    "scoreRevision": "3.f.d5d6d505"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.d5d6d505.a-b962d3d7"
    }
   ],
   "totalCount": 4,
+  "hasNextPage": false,
   "personalized": true,
   "isPro": false,
+  "appliedEligibility": {
+   "countries": [
+    "India"
+   ],
+   "filteredOut": 0
+  },
   "page": 1,
-  "pageSize": 50
+  "pageSize": 50,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "u1 page 1 of 2": {
   "jobs": [
@@ -157,7 +169,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 81.46,
-    "scoreRevision": "3.f.c3b22a03"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-strict-2",
@@ -187,7 +200,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 78.1,
-    "scoreRevision": "3.f.530ba306"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.530ba306.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -216,14 +230,24 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
-    "scoreRevision": "3.f.a7e151f0"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.a7e151f0.a-b962d3d7"
    }
   ],
   "totalCount": 4,
+  "nextCursor": "t1|2026-11-29T09:00:00.000Z|m-twin-unknown",
+  "hasNextPage": true,
   "personalized": true,
   "isPro": false,
+  "appliedEligibility": {
+   "countries": [
+    "India"
+   ],
+   "filteredOut": 0
+  },
   "page": 1,
-  "pageSize": 3
+  "pageSize": 3,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "u1 page 2 of 2": {
   "jobs": [
@@ -255,14 +279,23 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
-    "scoreRevision": "3.f.d5d6d505"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.d5d6d505.a-b962d3d7"
    }
   ],
   "totalCount": 4,
+  "hasNextPage": false,
   "personalized": true,
   "isPro": false,
+  "appliedEligibility": {
+   "countries": [
+    "India"
+   ],
+   "filteredOut": 0
+  },
   "page": 2,
-  "pageSize": 3
+  "pageSize": 3,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "u1 last 7 days": {
   "jobs": [
@@ -294,7 +327,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 81.46,
-    "scoreRevision": "3.f.c3b22a03"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-strict-2",
@@ -324,7 +358,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 78.1,
-    "scoreRevision": "3.f.530ba306"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.530ba306.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -353,7 +388,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
-    "scoreRevision": "3.f.a7e151f0"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.a7e151f0.a-b962d3d7"
    },
    {
     "id": "m-twin-known",
@@ -383,7 +419,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
-    "scoreRevision": "3.f.d5d6d505"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.d5d6d505.a-b962d3d7"
    },
    {
     "id": "m-occ-in",
@@ -412,15 +449,24 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 50,
-    "scoreRevision": "3.f.bc1e0f5"
+    "matchScore": 0,
+    "scoreBasis": "computed-zero",
+    "scoreRevision": "3.f.bc1e0f5.a-b962d3d7"
    }
   ],
   "totalCount": 4,
+  "hasNextPage": false,
   "personalized": true,
   "isPro": false,
+  "appliedEligibility": {
+   "countries": [
+    "India"
+   ],
+   "filteredOut": 0
+  },
   "page": 1,
-  "pageSize": 50
+  "pageSize": 50,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "u1 explicit country IN": {
   "jobs": [
@@ -452,7 +498,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 81.46,
-    "scoreRevision": "3.f.c3b22a03"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-strict-2",
@@ -482,7 +529,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 78.1,
-    "scoreRevision": "3.f.530ba306"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.530ba306.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -511,7 +559,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
-    "scoreRevision": "3.f.a7e151f0"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.a7e151f0.a-b962d3d7"
    },
    {
     "id": "m-twin-known",
@@ -541,7 +590,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
-    "scoreRevision": "3.f.d5d6d505"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.d5d6d505.a-b962d3d7"
    },
    {
     "id": "m-occ-in",
@@ -570,15 +620,24 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 50,
-    "scoreRevision": "3.f.bc1e0f5"
+    "matchScore": 0,
+    "scoreBasis": "computed-zero",
+    "scoreRevision": "3.f.bc1e0f5.a-b962d3d7"
    }
   ],
   "totalCount": 4,
+  "hasNextPage": false,
   "personalized": true,
   "isPro": false,
+  "appliedEligibility": {
+   "countries": [
+    "India"
+   ],
+   "filteredOut": 0
+  },
   "page": 1,
-  "pageSize": 50
+  "pageSize": 50,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "u2 all": {
   "jobs": [
@@ -610,7 +669,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 81.46,
-    "scoreRevision": "3.f.c3b22a03"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-strict-2",
@@ -640,7 +700,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 78.1,
-    "scoreRevision": "3.f.530ba306"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.530ba306.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -669,7 +730,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
-    "scoreRevision": "3.f.a7e151f0"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.a7e151f0.a-b962d3d7"
    },
    {
     "id": "m-twin-known",
@@ -699,14 +761,23 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": 66.79,
-    "scoreRevision": "3.f.d5d6d505"
+    "scoreBasis": "computed",
+    "scoreRevision": "3.f.d5d6d505.a-b962d3d7"
    }
   ],
   "totalCount": 4,
+  "hasNextPage": false,
   "personalized": true,
   "isPro": false,
+  "appliedEligibility": {
+   "countries": [
+    "India"
+   ],
+   "filteredOut": 0
+  },
   "page": 1,
-  "pageSize": 50
+  "pageSize": 50,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  },
  "guest all": {
   "jobs": [
@@ -738,7 +809,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.c3b22a03"
+    "scoreBasis": "not-computed",
+    "scoreRevision": "3.f.c3b22a03.a-none"
    },
    {
     "id": "m-occ-in",
@@ -768,7 +840,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.bc1e0f5"
+    "scoreBasis": "not-computed",
+    "scoreRevision": "3.f.bc1e0f5.a-none"
    },
    {
     "id": "m-geo-us",
@@ -798,7 +871,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.6052b0e"
+    "scoreBasis": "not-computed",
+    "scoreRevision": "3.f.6052b0e.a-none"
    },
    {
     "id": "m-twin-unknown",
@@ -827,7 +901,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.a7e151f0"
+    "scoreBasis": "not-computed",
+    "scoreRevision": "3.f.a7e151f0.a-none"
    },
    {
     "id": "m-twin-known",
@@ -857,7 +932,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.d5d6d505"
+    "scoreBasis": "not-computed",
+    "scoreRevision": "3.f.d5d6d505.a-none"
    },
    {
     "id": "m-strict-2",
@@ -887,7 +963,8 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.530ba306"
+    "scoreBasis": "not-computed",
+    "scoreRevision": "3.f.530ba306.a-none"
    },
    {
     "id": "m-occ-us",
@@ -917,13 +994,16 @@
     "logoUrl": null,
     "logo_url": null,
     "matchScore": null,
-    "scoreRevision": "3.f.4755cc04"
+    "scoreBasis": "not-computed",
+    "scoreRevision": "3.f.4755cc04.a-none"
    }
   ],
   "totalCount": 7,
+  "hasNextPage": false,
   "personalized": false,
   "isPro": false,
   "page": 1,
-  "pageSize": 50
+  "pageSize": 50,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
  }
 }

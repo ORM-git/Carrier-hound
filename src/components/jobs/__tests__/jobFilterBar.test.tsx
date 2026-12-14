@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import JobFilterBar, { JobFilterValues } from "../JobFilterBar";
 
 describe("JobFilterBar - Chip Labels and Unclipped Popovers", () => {
@@ -16,11 +16,11 @@ describe("JobFilterBar - Chip Labels and Unclipped Popovers", () => {
     sort: "match",
   };
 
-  const renderFilterBar = (overrideFilters?: Partial<JobFilterValues>) => {
+  const renderFilterBar = (overrideFilters?: Partial<JobFilterValues>, onChange = vi.fn()) => {
     return render(
       <JobFilterBar
         filters={{ ...defaultFilters, ...overrideFilters }}
-        onChange={vi.fn()}
+        onChange={onChange}
         onClearAll={vi.fn()}
         activeCount={0}
         hiddenCount={0}
@@ -74,6 +74,36 @@ describe("JobFilterBar - Chip Labels and Unclipped Popovers", () => {
 
     fireEvent.click(locationBtn);
     expect(screen.getByRole("dialog", { name: /filter by location/i })).toBeInTheDocument();
+  });
+
+  it("suggests Bengaluru and does not apply the prefix Bengal", () => {
+    const onChange = vi.fn();
+    renderFilterBar(undefined, onChange);
+    fireEvent.click(screen.getByLabelText(/location filter/i));
+    const dialog = within(screen.getByRole("dialog", { name: "Filter by Location" }));
+    const input = dialog.getByRole("textbox", { name: "Search city or area" });
+    fireEvent.change(input, { target: { value: "Bengal" } });
+    const confirm = dialog.getByRole("button", { name: "Confirm" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole("button", { name: "Bengaluru (IN)" }));
+    expect(input).toHaveValue("Bengaluru");
+    expect(confirm).not.toBeDisabled();
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    expect(onChange).toHaveBeenCalledWith({ countryCode: "", location: "Bengaluru" });
+  });
+
+  it("keeps free text available for places outside the suggestion list", () => {
+    const onChange = vi.fn();
+    renderFilterBar(undefined, onChange);
+    fireEvent.click(screen.getByLabelText(/location filter/i));
+    const dialog = within(screen.getByRole("dialog", { name: "Filter by Location" }));
+    fireEvent.change(dialog.getByRole("textbox", { name: "Search city or area" }), { target: { value: "Bhubaneswar" } });
+    expect(dialog.queryByRole("group", { name: "City suggestions" })).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "Confirm" }));
+    expect(onChange).toHaveBeenCalledWith({ countryCode: "", location: "Bhubaneswar" });
   });
 
   it("visibly opens the Job Category filter popover on click", () => {

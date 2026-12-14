@@ -132,7 +132,7 @@ export const CM_GLOBE_MARKUP = `<body>
   <p class="tsub">open roles across <span id="ncity">23</span> cities, from 2.8 million jobs scanned every day</p>
   <h3>Top hiring cities</h3>
   <ol class="rank" id="rank"></ol>
-  <p class="fine">Counts for 13 cities come from your current globe. The other cities, and all roles and companies, are sample data.</p>
+  <p class="fine">Counts for every city on this globe come from the live board.</p>
   <p class="fine" style="margin-top:4px;font-size:12px;opacity:.85">Map: Natural Earth, datamaps. India boundary &copy; OpenStreetMap contributors.</p>
 </aside>
 <div class="lm" role="group" aria-label="View"><button id="lmList" aria-pressed="false">List</button><button id="lmMap" aria-pressed="true">Map</button></div>
@@ -274,7 +274,7 @@ export const CM_GLOBE_MARKUP = `<body>
       <button role="tab" aria-selected="false" data-t="remote">Remote</button>
     </div>
     <ul class="jobs" id="jobs"></ul>
-    <p class="note">Roles and companies here are sample data for this prototype.</p>
+    <p class="note">Roles and companies here come from the live board.</p>
   </div>
   <div class="sh-foot"><span id="shShowing">Showing 0 roles</span><a class="cta" id="shCta" href="https://careermonke.com" target="_blank" rel="noopener">Explore all jobs<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a></div>
 </section>

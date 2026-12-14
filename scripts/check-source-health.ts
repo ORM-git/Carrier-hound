@@ -80,8 +80,25 @@ async function main() {
     .limit(50);
   if (error) throw new Error(`ingest_runs query failed: ${error.message}`);
 
+  // A run that is in flight has finished_at null, so the window above (which filters on finished_at) cannot see it: an
+  // empty window during a run would read as "no data" when the truth is "the run is happening". Ask for in-flight rows
+  // directly and let that be the verdict when nothing has completed yet.
+  const { data: inFlightRows } = await client
+    .from("ingest_runs")
+    .select("started_at,status")
+    .eq("status", "running")
+    .order("started_at", { ascending: false })
+    .limit(5);
+  const inFlight = (inFlightRows ?? []).filter((r: any) => r && r.status === "running");
+
   const nowIso = new Date().toISOString();
-  const result = evaluateSourceHealth(data ?? [], { maxFailuresInWindow: MAX_FAILURES_IN_WINDOW, staleAfterHours: STALE_AFTER_HOURS }, nowIso);
+  const result =
+    (data ?? []).length === 0 && inFlight.length > 0
+      ? {
+          status: "in_progress" as const,
+          reason: `No completed ingest run in the window; ${inFlight.length} run(s) still in flight, newest started ${inFlight[0].started_at}.`,
+        }
+      : evaluateSourceHealth(data ?? [], { maxFailuresInWindow: MAX_FAILURES_IN_WINDOW, staleAfterHours: STALE_AFTER_HOURS }, nowIso);
   const freshness = evaluateSourceFreshness(
     data ?? [],
     { expectedSources: EXPECTED_SOURCES, sourceStaleAfterHours: SOURCE_STALE_AFTER_HOURS },

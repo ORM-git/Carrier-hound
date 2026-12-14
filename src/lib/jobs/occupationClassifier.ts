@@ -35,6 +35,10 @@ const PHRASES: ReadonlyArray<readonly [string, string]> = [
   ["ios", "mobile-dev"], ["android", "mobile-dev"], ["mobile", "mobile-dev"], ["flutter", "mobile-dev"],
   ["quality assurance", "qa-testing"], ["test engineer", "qa-testing"], ["sdet", "qa-testing"], ["qa", "qa-testing"],
   ["product manager", "product"], ["product owner", "product"], ["product management", "product"],
+  // 13 Dec: the delivery family, which the classifier sends to program-management and these maps must follow.
+  ["program manager", "program-management"], ["project manager", "program-management"], ["technical program", "program-management"],
+  ["tpm", "program-management"], ["scrum master", "program-management"], ["delivery manager", "program-management"],
+  ["pmo", "program-management"], ["project coordinator", "program-management"], ["project lead", "program-management"],
   ["product designer", "design"], ["ux", "design"], ["ui", "design"], ["designer", "design"],
   ["product marketing", "marketing"], ["growth", "marketing"], ["seo", "marketing"], ["marketing", "marketing"],
   ["accountant", "finance"], ["accounting", "finance"], ["controller", "finance"], ["payroll", "finance"], ["finance", "finance"], ["financial analyst", "finance"],

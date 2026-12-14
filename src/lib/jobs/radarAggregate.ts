@@ -295,12 +295,18 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
     // rebuild and a frozen row look identical on the wire. Reading one as the other declared the radar broken
     // twice in one night (13 Dec 2026) while it was rebuilding correctly and serving counts newer than its
     // own `dataAsOf`.
+    // The rule for this field: a timestamp says what it can support, and says nothing when it cannot. `dataAsOf`
+    // is the finish of the newest COMPLETED ingest. When there is no such row - the table is empty, every row is
+    // still in flight, or the read failed - the answer is null, not the wall clock. `new Date()` there reported the
+    // freshest possible data from no evidence at all, which is the same shape of claim as a 0% score over "Fair
+    // match": the payload asserted something it could not support. Null is the honest value, and every reader of
+    // this field already has to handle it (`evaluateRadarFreshness` returns "insufficient" rather than "ok").
     const computedAt = new Date().toISOString();
     const payload = {
       header: {
         totalActive,
         totalVerified,
-        dataAsOf: latestRun?.finished_at || computedAt,
+        dataAsOf: latestRun?.finished_at ?? null,
         computedAt,
       },
       cities: formattedCities,

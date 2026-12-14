@@ -27,6 +27,8 @@
  *   npx tsx scripts/backfill-job-category.ts --apply --csv /tmp/category-backfill.csv
  *   npx tsx scripts/backfill-job-category.ts --apply --limit 40000 --csv /tmp/wave1.csv
  *   npx tsx scripts/backfill-job-category.ts --apply --start-after <id printed by the previous wave> --limit 40000
+ *   npx tsx scripts/backfill-job-category.ts --from product --limit 2000        # dry run of a split's leftovers
+ *   npx tsx scripts/backfill-job-category.ts --from product --to program-management --apply --csv /tmp/wave1.csv --limit 2000
  *
  * Run it in waves and read the counts between them: a wrong rule shows up in the first wave rather than after the
  * whole bucket.
@@ -39,6 +41,7 @@ import * as fs from "fs";
 import * as dotenv from "dotenv";
 import { detectCategory } from "./utils/sanitizer";
 import { detectRoleCategory } from "../src/lib/jobs/highVolumeEnrichment";
+import { withRecordedRun, recordRunEnd } from "./utils/categoryRewriteRun";
 
 dotenv.config({ path: ".env.local" });
 
@@ -52,6 +55,17 @@ const csvArg = args.indexOf("--csv");
 const CSV = csvArg >= 0 ? args[csvArg + 1] : null;
 const startArg = args.indexOf("--start-after");
 const START_AFTER = startArg >= 0 ? args[startArg + 1] : null;
+// Which stored category to re-derive. Default 'other': the bucket this script was written for. A split like the
+// 12 Dec program-management change leaves rows behind in the category they used to belong to, and those rows are
+// not in 'other' at all, so the pass that fills 'other' can never reach them. --from names that category.
+const fromArg = args.indexOf("--from");
+const FROM = (fromArg >= 0 ? String(args[fromArg + 1] || "") : "other").trim().toLowerCase() || "other";
+// Optionally, the only destination this wave may write. A split is a one-way move: 'product -> program-management'
+// must not also re-derive every other answer a product row's title suggests, because some of those are a different
+// defect (the devops branch runs before the product branch, so "Product Manager, Platform" reads as devops). Without
+// --to a wave moves wherever the classifier points, which is right for filling 'other' and wrong for a split.
+const toArg = args.indexOf("--to");
+const TO = (toArg >= 0 ? String(args[toArg + 1] || "") : "").trim().toLowerCase();
 
 function client() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -82,13 +96,16 @@ async function countByCategory(supabase: any): Promise<Record<string, number>> {
   return out;
 }
 
+
 const pct = (n: number, d: number) => (d ? ((100 * n) / d).toFixed(2) : "0.00") + "%";
 
 async function main() {
   const supabase = client();
   const before = await countByCategory(supabase);
   const otherBefore = before.other || 0;
+  const fromBefore = before[FROM] || 0;
   console.log(`active rows: ${before.__total}, category=other: ${otherBefore} (${pct(otherBefore, before.__total)})`);
+  if (FROM !== "other") console.log(`re-deriving category=${FROM}: ${fromBefore} active rows`);
   console.log(APPLY ? "MODE: apply" : "MODE: dry run (nothing is written; pass --apply to write)");
 
   let scanned = 0;
@@ -109,83 +126,110 @@ async function main() {
     console.log(`audit CSV: ${CSV}`);
   }
 
-  for (;;) {
-    if (scanned >= LIMIT) break;
-    let q = supabase
-      .from("jobs")
-      .select("id, title, category, skills")
-      .eq("is_active", true)
-      .eq("category", "other")
-      .order("id", { ascending: true })
-      .limit(BATCH);
-    if (lastId) q = q.gt("id", lastId);
+  // Recorded only once the run is certain to start: an --apply with no CSV exits above, and an orphan 'running' row
+  // would be worse than none. The body runs inside withRecordedRun, so a throw anywhere below closes the row as
+  // 'failed' with its message instead of leaving it 'running' forever.
+  await withRecordedRun(
+    supabase,
+    {
+      actor: "scripts/backfill-job-category.ts",
+      mode: APPLY ? "apply" : "dry",
+      before,
+      startAfter: START_AFTER,
+      rowLimit: Number.isFinite(LIMIT) ? LIMIT : null,
+    },
+    async (runId) => {
 
-    const { data: rows, error } = await q;
-    if (error) {
-      console.error("Read failed:", error.message);
-      process.exit(1);
-    }
-    if (!rows || rows.length === 0) break;
-
-    // Classify the whole batch first, then write it grouped: one UPDATE per (category, role_category) instead of one
-    // per row. Measured on the first wave, a per-row update managed about 3 rows a second while the classifier reads
-    // 770, so the round trip, not the rules, is what a full pass costs. The CSV lines for the batch are written before
-    // any of its updates, so the record always precedes the change.
-    const groups = new Map<string, { category: string; roleCategory: string | null; ids: string[] }>();
-    const lines: string[] = [];
-    for (const row of rows) {
+    for (;;) {
       if (scanned >= LIMIT) break;
-      lastId = String(row.id);
-      scanned++;
-      const next = detectCategory(row.title || "");
-      if (next === "other" || next === row.category) {
-        unchanged++;
-        continue;
-      }
-      moved++;
-      destination[next] = (destination[next] || 0) + 1;
-      if (samples.length < 15) samples.push({ title: row.title || "", to: next });
-      const roleCategory = detectRoleCategory(row.title || "", next, row.skills || null) || null;
-      const key = `${next}\u0000${roleCategory || ""}`;
-      const g = groups.get(key) || { category: next, roleCategory, ids: [] };
-      g.ids.push(String(row.id));
-      groups.set(key, g);
-      if (APPLY) lines.push(`${row.id},other,${next},${next},"${String(row.title || "").replace(/"/g, '""')}"`);
-    }
+      let q = supabase
+        .from("jobs")
+        .select("id, title, category, skills")
+        .eq("is_active", true)
+        .eq("category", FROM)
+        .order("id", { ascending: true })
+        .limit(BATCH);
+      if (lastId) q = q.gt("id", lastId);
 
-    if (APPLY && lines.length) {
-      fs.appendFileSync(CSV!, lines.join("\n") + "\n");
-      for (const g of groups.values()) {
-        const patch: Record<string, unknown> = { category: g.category };
-        if (g.roleCategory) patch.role_category = g.roleCategory;
-        const { error: upErr } = await supabase.from("jobs").update(patch).in("id", g.ids).eq("category", "other");
-        if (upErr) {
-          console.error(`Update failed for ${g.category} (${g.ids.length} rows):`, upErr.message);
-          process.exit(1);
+      const { data: rows, error } = await q;
+      if (error) throw new Error(`Read failed: ${error.message}`);
+      if (!rows || rows.length === 0) break;
+
+      // Classify the whole batch first, then write it grouped: one UPDATE per (category, role_category) instead of one
+      // per row. Measured on the first wave, a per-row update managed about 3 rows a second while the classifier reads
+      // 770, so the round trip, not the rules, is what a full pass costs. The CSV lines for the batch are written before
+      // any of its updates, so the record always precedes the change.
+      const groups = new Map<string, { category: string; roleCategory: string | null; ids: string[] }>();
+      const lines: string[] = [];
+      for (const row of rows) {
+        if (scanned >= LIMIT) break;
+        lastId = String(row.id);
+        scanned++;
+        const next = detectCategory(row.title || "");
+        if (next === "other" || next === row.category || (TO && next !== TO)) {
+          unchanged++;
+          continue;
+        }
+        moved++;
+        destination[next] = (destination[next] || 0) + 1;
+        if (samples.length < 15) samples.push({ title: row.title || "", to: next });
+        const roleCategory = detectRoleCategory(row.title || "", next, row.skills || null) || null;
+        const key = `${next}\u0000${roleCategory || ""}`;
+        const g = groups.get(key) || { category: next, roleCategory, ids: [] };
+        g.ids.push(String(row.id));
+        groups.set(key, g);
+        if (APPLY) lines.push(`${row.id},${row.category},${next},${next},"${String(row.title || "").replace(/"/g, '""')}"`);
+      }
+
+      if (APPLY && lines.length) {
+        fs.appendFileSync(CSV!, lines.join("\n") + "\n");
+        for (const g of groups.values()) {
+          const patch: Record<string, unknown> = { category: g.category };
+          if (g.roleCategory) patch.role_category = g.roleCategory;
+          const { error: upErr } = await supabase.from("jobs").update(patch).in("id", g.ids).eq("category", FROM);
+          if (upErr) throw new Error(`Update failed for ${g.category} (${g.ids.length} rows): ${upErr.message}`);
         }
       }
     }
-  }
 
-  console.log(`\nlast id processed: ${lastId} (pass --start-after ${lastId} to continue in the next wave)`);
-  console.log(`scanned ${scanned} rows with category=other: ${moved} would move (${pct(moved, scanned)}), ${unchanged} stay other`);
-  for (const [to, n] of Object.entries(destination).sort((a, b) => b[1] - a[1])) {
-    console.log(`  -> ${to}: ${n}`);
-  }
-  if (samples.length) {
-    console.log("\nfirst rows (title -> category):");
-    for (const s of samples) console.log(`  ${s.title}  ->  ${s.to}`);
-  }
+    console.log(`\nlast id processed: ${lastId} (pass --start-after ${lastId} to continue in the next wave)`);
+    console.log(`scanned ${scanned} rows with category=${FROM}: ${moved} would move (${pct(moved, scanned)}), ${unchanged} keep their category`);
+    for (const [to, n] of Object.entries(destination).sort((a, b) => b[1] - a[1])) {
+      console.log(`  -> ${to}: ${n}`);
+    }
+    if (samples.length) {
+      console.log("\nfirst rows (title -> category):");
+      for (const s of samples) console.log(`  ${s.title}  ->  ${s.to}`);
+    }
 
-  if (APPLY) {
-    const after = await countByCategory(supabase);
-    const otherAfter = after.other || 0;
-    console.log(`\nafter: category=other ${otherAfter} (${pct(otherAfter, after.__total)}), was ${otherBefore} (${pct(otherBefore, before.__total)})`);
-    console.log(`other moved by ${otherBefore - otherAfter} rows`);
-  } else {
-    const projected = otherBefore - Math.round((moved / Math.max(scanned, 1)) * otherBefore);
-    console.log(`\nprojected if applied to all of it: category=other ~${projected} (${pct(projected, before.__total)})`);
-  }
+    if (APPLY) {
+      const after = await countByCategory(supabase);
+      const otherAfter = after.other || 0;
+      const fromAfter = after[FROM] || 0;
+      console.log(`\nafter: category=other ${otherAfter} (${pct(otherAfter, after.__total)}), was ${otherBefore} (${pct(otherBefore, before.__total)})`);
+      console.log(`other moved by ${otherBefore - otherAfter} rows`);
+      if (FROM !== "other") console.log(`category=${FROM} moved by ${fromBefore - fromAfter} rows (${fromBefore} -> ${fromAfter})`);
+      await recordRunEnd(supabase, runId, {
+        status: "completed",
+        rows_considered: scanned,
+        rows_changed: moved,
+        after_counts: after,
+        destination_counts: destination,
+      });
+    } else {
+      if (FROM === "other") {
+        const projected = otherBefore - Math.round((moved / Math.max(scanned, 1)) * otherBefore);
+        console.log(`\nprojected if applied to all of it: category=other ~${projected} (${pct(projected, before.__total)})`);
+      }
+      await recordRunEnd(supabase, runId, {
+        status: "completed",
+        rows_considered: scanned,
+        rows_changed: moved,
+        destination_counts: destination,
+      });
+      }
+    }
+  );
 }
 
 main().catch((e) => {

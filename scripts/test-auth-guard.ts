@@ -45,6 +45,10 @@ async function runAuthGuardSuite() {
   console.log("Test 1: Verifying guest requests to protected routes are redirected server-side...");
 
   const protectedTestCases = [
+    // Owner, 13 Dec 15:04, asked whether the View Jobs path stays open to guests: "login jaroori he". /jobs and its
+    // query-string form moved here from the public list below; /jobs.html is gated by the alias rule.
+    { path: "/jobs", expectedReturnTo: "/jobs" },
+    { path: "/jobs?location=Remote&level=Senior", expectedReturnTo: "/jobs?location=Remote&level=Senior" },
     { path: "/resume", expectedReturnTo: "/resume" },
     { path: "/tracker", expectedReturnTo: "/tracker" },
     { path: "/profile", expectedReturnTo: "/profile" },
@@ -100,8 +104,6 @@ async function runAuthGuardSuite() {
 
   const publicTestCases = [
     "/",
-    "/jobs",
-    "/jobs?location=Remote&level=Senior",
     "/job-search",
     "/job-detail",
     "/remote",

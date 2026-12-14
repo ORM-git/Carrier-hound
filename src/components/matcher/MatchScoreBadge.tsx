@@ -79,6 +79,11 @@ export default function MatchScoreBadge({
     );
   }
 
+  // Owner, 13 Dec: a computed 0 is not a score worth a chip. No chip at all reads as "no score yet"; a chip reading
+  // "0% Match" (or just "Match") reads as broken. The null case above keeps its resume prompt - that is not a score
+  // chip - but a zero never becomes one.
+  if (score === 0) return null;
+
   // The one displayed score (scoring.ts displayMatchScore): the job's server score when the row carries one,
   // else the remapped fit fallback. Same job object and candidate print the same number as the feed card and
   // the detail header, instead of this component's own raw fit score.

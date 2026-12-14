@@ -32,6 +32,13 @@ export interface RouterReplaceMatch {
  * Every entry MUST have a one-line comment justifying why `replace` (not `push`) is required.
  */
 export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
+  // The LinkedIn save on a dead session sends the reader to /login with the profile as the return path (2 sites):
+  // replace, not push, so Back does not land on the profile that just refused the write.
+  {
+    file: "src/components/profile/MobileProfileSources.tsx",
+    expectedCount: 2,
+    requiredSnippets: ['router.replace("/login?returnTo=/profile")'],
+  },
   // Non-admin SSR guard fallback (2 sites) replaces unauthorized `/admin` entry so Back does not loop
   {
     file: "src/app/admin/layout.tsx",

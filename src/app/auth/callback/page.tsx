@@ -130,7 +130,23 @@ export default function AuthCallbackPage() {
       }
     }, CALLBACK_DEADLINE_MS);
 
+    // A failure raised by the provider arrives as ?error=... instead of a code - most often a stale or missing
+    // OAuth state, which is what a second tab produces when both tabs start a sign-in and one callback is consumed
+    // first (owner report 13 Dec: "OAuth state not found or expired" as a full-page error). It is recoverable by
+    // signing in again, so it goes back to /login with the retry copy this page already uses, never to the error
+    // state: a reader should not be stranded on a full-page error for a sign-in they can simply repeat.
+    const RETRY_MESSAGE = "Could not complete sign-in. Please try again.";
+    const backToLogin = () =>
+      finish(`/login?returnTo=${encodeURIComponent(next)}&error=${encodeURIComponent(RETRY_MESSAGE)}`);
+
     const handleAuth = async () => {
+      // 0. The provider's own error, before any exchange is attempted.
+      if (params.get("error")) {
+        console.error("[Auth Callback] provider error:", params.get("error"), params.get("error_description") || "");
+        backToLogin();
+        return;
+      }
+
       // 1. token_hash confirmation (works from any browser; no stored verifier needed)
       if (tokenHash && otpType) {
         if (!EMAIL_OTP_TYPES.has(otpType)) {
@@ -235,8 +251,8 @@ export default function AuthCallbackPage() {
     function onUnexpected(err: unknown) {
       console.error("[Auth Callback] sign-in did not complete:", err instanceof Error ? err.message : err);
       if (cancelled || navigated || signedIn) return; // a signed-in user is still routed by the deadline
-      resolved = true;
-      setFailed(true);
+      // Not the error state: an unexpected throw is a failed attempt, and the reader can make another one.
+      backToLogin();
     }
 
     handleAuth().catch(onUnexpected);

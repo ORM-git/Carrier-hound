@@ -8,3 +8,14 @@
 
 /_next/static/*
   Cache-Control: public, max-age=31536000, immutable
+
+# Globe textures (issue #1598). These are 378-658KB each and were served with
+# "max-age=14400, must-revalidate", so every visit revalidated ~1MB against the origin;
+# a cold revalidation measured 18s per asset. Filenames are not content-hashed and there are
+# five hardcoded references to them, and a texture has already been replaced in place once
+# (8acc2728), so a year of immutable would strand a stale texture in browsers with no way to
+# bust it. A week caps the staleness, and a day of stale-while-revalidate keeps the first
+# visit after an update instant: the browser serves the old copy and refreshes behind it.
+# Content-hashed names or ?v= URLs are the correct long-term answer and are a separate change.
+/globe/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400

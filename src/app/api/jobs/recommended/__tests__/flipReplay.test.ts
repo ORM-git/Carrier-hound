@@ -1,6 +1,9 @@
 // Offline replays of the owner flip-verification checklists in docs/proposed/owner_decision_pack.md.
 // Each test is named after a checklist step ("995.2", "1000.3", "1001.1") and asserts that step's documented
 // expected result. Mocked Supabase + in-memory Redis only; no network, credential, flag change or real database.
+// NOTE: this import block is specific to THIS file - it reads the owner decision pack from disk and the ranked
+// snapshot lifecycle, and most route tests need neither. Three new route tests copied the whole block tonight and
+// inherited five imports they never called, which the lint ratchet then failed. Copy only what you call.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -105,6 +108,9 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
   for (const f of FLAGS) delete process.env[f];
+  // The ladder ships on (owner 13 Dec). These replays are the recorded strict-pool bodies, so the ladder is
+  // explicitly off here; 995.2-995.5 turn it on for the widening cases.
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   state.jobQueries = []; state.redis.clear(); state.redisCalls = []; state.delayFirstJobsMs = 0;
   state.tables = {
     jobs: JOBS, jobs_public: JOBS, subscriptions: [],
@@ -114,7 +120,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); for (const f of FLAGS) delete process.env[f]; });
 
 describe("#995 tier continuation (TIER_CONTINUATION_ENABLED)", () => {
-  it("995.1 baseline (flag unset): strict pool only, no tierProvenance", async () => {
+  it("995.1 baseline (ladder off): strict pool only, no tierProvenance", async () => {
     const b = await call();
     expect(ids(b).sort()).toEqual(["t0-known", "t0-unknown"]);
     expect(b.totalCount).toBe(2);
@@ -149,11 +155,11 @@ describe("#995 tier continuation (TIER_CONTINUATION_ENABLED)", () => {
       expect([twin.matchScore, twin.scoreRevision]).toEqual([j.matchScore, j.scoreRevision]);
     }
   });
-  it("995.6 flip back (unset): output equals the 995.1 baseline byte for byte", async () => {
+  it("995.6 flip back (explicit false): output equals the 995.1 baseline byte for byte", async () => {
     const before = JSON.stringify(await call());
     process.env.TIER_CONTINUATION_ENABLED = "true";
     await call();
-    delete process.env.TIER_CONTINUATION_ENABLED;
+    process.env.TIER_CONTINUATION_ENABLED = "false";
     expect(JSON.stringify(await call())).toBe(before);
   });
 });
@@ -185,11 +191,13 @@ describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING
     await call();
     expect(state.jobQueries).toEqual(["by-id"]);
   });
-  it("1000.4 flip back (unset): no cache calls and the flag-off body", async () => {
+  it("1000.4 flip back (both off): no cache calls and the flag-off body", async () => {
     const off = JSON.stringify(await call());
     Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-42" });
     await call();
     for (const f of FLAGS) delete process.env[f];
+    // The ladder ships on now, so "everything off" is an explicit false for it, not an absent variable.
+    process.env.TIER_CONTINUATION_ENABLED = "false";
     state.redisCalls = [];
     expect(JSON.stringify(await call())).toBe(off);
     expect(state.redisCalls).toEqual([]);

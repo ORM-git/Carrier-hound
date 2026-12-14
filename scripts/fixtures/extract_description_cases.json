@@ -1,0 +1,40 @@
+{
+  "_note": "SYNTHETIC cases for scripts/analysis/extract_description.py (86-list row 26). Not real postings. 'expect' is a test label; the evaluator never reads it.",
+  "cases": [
+    {
+      "id": "clean-multi-section",
+      "description": "About us\nAcme builds payment rails for small shops.\n\nResponsibilities\n- Design ledger services\n- Review pull requests\n\nRequirements\n- 3+ years of Go\n- PostgreSQL in production\n\nNice to have\n- Kafka\n\nBenefits:\n- Health insurance\n- Remote stipend",
+      "expect": { "status": "split", "sections": { "about": 1, "responsibilities": 2, "requirements": 2, "preferred": 1, "benefits": 2 }, "boilerplate": [] }
+    },
+    {
+      "id": "html-residue",
+      "description": "&lt;h2&gt;What you&#39;ll do&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;Ship &amp;amp; maintain APIs&lt;/li&gt;&lt;li&gt;Own on-call&lt;/li&gt;&lt;/ul&gt;&lt;script&gt;track()&lt;/script&gt;&lt;h3&gt;Qualifications&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;TypeScript&lt;/li&gt;&lt;/ul&gt;&lt;style&gt;p{color:red}&lt;/style&gt;",
+      "expect": { "status": "split", "sections": { "responsibilities": 2, "requirements": 1 }, "droppedBlocks": ["script", "style"], "residue": [] }
+    },
+    {
+      "id": "boilerplate-footer",
+      "description": "<p><strong>Requirements</strong></p><ul><li>SQL</li><li>Python</li></ul><p>Acme is an Equal Opportunity Employer. We consider applicants without regard to race, religion or age.</p><ul><li>Reasonable accommodations are available on request</li></ul><p>We use cookies to improve this page. See our Privacy Notice.</p>",
+      "expect": { "status": "split", "sections": { "requirements": 2 }, "boilerplateKinds": ["eeo", "legal", "cookie"] }
+    },
+    {
+      "id": "no-headings",
+      "description": "We are hiring an analyst who has strong requirements-gathering skills and enjoys our great benefits. You will own reporting.",
+      "expect": { "status": "unsplit", "reason": "no explicit heading markers" }
+    },
+    {
+      "id": "inline-heading-prose",
+      "description": "<p>Qualifications: Go and PostgreSQL.</p><p>Benefits: health coverage and paid leave.</p>",
+      "expect": { "status": "unsplit", "reason": "no explicit heading markers" }
+    },
+    {
+      "id": "heading-without-items",
+      "description": "Responsibilities\nYou will own the reporting stack end to end and work closely with finance.",
+      "expect": { "status": "unsplit", "reason": "explicit headings found but no list items under them" }
+    },
+    {
+      "id": "empty",
+      "description": "   ",
+      "expect": { "status": "unsplit", "reason": "empty description" }
+    }
+  ]
+}

@@ -1,9 +1,14 @@
-// Row 71 tier continuation wired into /api/jobs/recommended behind TIER_CONTINUATION_ENABLED (default off).
+// Row 71 tier continuation in /api/jobs/recommended, behind TIER_CONTINUATION_ENABLED (ships on; an explicit
+// false turns it off). Owner, 13 Dec: the rung order is src/lib/jobs/relaxationLadder.ts, category second to last.
 // Mocked Supabase only (same evaluation approach as route.test.ts); never a real database.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, failJobsQueryNo: 0 }));
+const state = vi.hoisted(() => ({
+  tables: {} as Record<string, any[]>, jobQueries: 0, failJobsQueryNo: 0, hangJobsQueryNo: 0,
+  // A jobs read that answers late, so the route's own "is the strict pool slow" arithmetic can be exercised.
+  slowJobsQueryNo: 0, slowMs: 0,
+}));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
@@ -14,6 +19,8 @@ vi.mock("@supabase/supabase-js", () => {
       if (table.startsWith("jobs")) {
         state.jobQueries += 1;
         if (state.failJobsQueryNo === state.jobQueries) return { data: null, error: { message: "injected tier failure" } };
+        // A query that never settles: the shape a statement timeout or a stalled connection takes here.
+        if (state.hangJobsQueryNo === state.jobQueries) return new Promise(() => {}) as any;
       }
       let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
       data.sort((a, b) => {
@@ -30,7 +37,14 @@ vi.mock("@supabase/supabase-js", () => {
     };
     const b: any = new Proxy({}, {
       get(_t, prop) {
-        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "then") {
+          return (res: any, rej: any) => {
+            const out = run();
+            const delay = state.slowJobsQueryNo === state.jobQueries ? state.slowMs : 0;
+            const settled = delay > 0 ? new Promise((r) => setTimeout(() => r(out), delay)) : Promise.resolve(out);
+            return settled.then(res, rej);
+          };
+        }
         if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
@@ -44,7 +58,13 @@ vi.mock("@supabase/supabase-js", () => {
     return b;
   }
   const client = {
-    auth: { getUser: async (t: string) => (t === "tok-free" ? { data: { user: { id: "u1", email: "u1@example.com", user_metadata: {} } }, error: null } : { data: { user: null }, error: { message: "invalid" } }) },
+    auth: { getUser: async (t: string) => {
+      // tok-user-no-answers is the reader with no onboarding answers and no resume, which the guest-shaped cases need
+      // now that a guest is refused before the feed is built (owner, 13 Dec: "login jaroori he").
+      if (t === "tok-free") return { data: { user: { id: "u1", email: "u1@example.com", user_metadata: {} } }, error: null };
+      if (t === "tok-user-no-answers") return { data: { user: { id: "u_no_answers", email: "no-answers@example.com", user_metadata: {} } }, error: null };
+      return { data: { user: null }, error: { message: "invalid" } };
+    } },
     from,
   };
   return { createClient: () => client };
@@ -81,21 +101,25 @@ beforeAll(async () => {
 }, 30000);
 
 beforeEach(() => {
-  delete process.env.TIER_CONTINUATION_ENABLED;
+  process.env.TIER_CONTINUATION_ENABLED = "false";
   state.jobQueries = 0;
   state.failJobsQueryNo = 0;
+  state.hangJobsQueryNo = 0;
+  state.slowJobsQueryNo = 0;
+  state.slowMs = 0;
+  delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
   const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
   state.tables = {
     jobs, jobs_public: jobs, subscriptions: [],
     user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }],
   };
 });
-afterEach(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
+afterEach(() => { process.env.TIER_CONTINUATION_ENABLED = "false"; });
 
-describe("flag off (default)", () => {
-  it("unset or false: strict pool only, one pool query, no field beyond the paging contract", async () => {
-    for (const v of [undefined, "false", "1", "TRUE"]) {
-      if (v === undefined) delete process.env.TIER_CONTINUATION_ENABLED; else process.env.TIER_CONTINUATION_ENABLED = v;
+describe("ladder off: an explicit false only", () => {
+  it("false, 0, off and no serve the strict pool only, one pool query, no field beyond the paging contract", async () => {
+    for (const v of ["false", "0", "off", "no"]) {
+      process.env.TIER_CONTINUATION_ENABLED = v;
       state.jobQueries = 0;
       const { status, body } = await call();
       expect(status).toBe(200);
@@ -104,10 +128,56 @@ describe("flag off (default)", () => {
       expect(state.jobQueries).toBe(1);
       // The paging contract (QA live, 11 Dec): hasNextPage is present and boolean on every path, so the feed page can
       // read it as evidence instead of getting undefined. Nothing else is added when the flag is off.
-      expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "page", "pageSize"]);
+      // referenceInstant joined the payload with #2126 (row 43 card-vs-detail); it is a per-response clock, not a paging field.
+      // appliedEligibility (#2181) is the eligibility filter's own report, present because this reader has a country;
+      // it is not a ladder field. Everything the ladder could add is still absent.
+      expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "page", "pageSize", "referenceInstant"]);
       expect(typeof body.hasNextPage).toBe("boolean");
       for (const j of body.jobs) expect(j).not.toHaveProperty("tierProvenance");
     }
+  });
+});
+
+describe("ladder on without an env var", () => {
+  // Owner, 13 Dec: it ships with the deploy, so an unset or unrecognised value is ON. Only an explicit false turns
+  // it off (src/lib/flags/flags.ts, rule off_by_explicit_false).
+  it("unset, empty or an unrecognised value still widens and marks the widened rows", async () => {
+    for (const v of [undefined, "", "1", "TRUE", "yes"]) {
+      if (v === undefined) delete process.env.TIER_CONTINUATION_ENABLED; else process.env.TIER_CONTINUATION_ENABLED = v;
+      const { body } = await call();
+      expect(body.jobs.find((j: any) => j.id === "t2-in-sales")?.tierProvenance).toEqual({ tier: 1, relaxations: ["role"] });
+      expect(body.relaxed?.rungs).toEqual(["role"]);
+    }
+  });
+});
+
+// Owner, 13 Dec: he photographed three cards under a saved Full-time filter on the match sort, signed in with a
+// resume. The cache was ruled out, the flag was measured ON for guests, and what was left was this guard: the ladder
+// was skipped outright when the strict pool took longer than STRICT_SLOW_MS. A slow pool that came back short is the
+// case that most needs the ladder, so latency now buys a smaller tier budget instead of no tiers.
+describe("a slow strict pool still continues", () => {
+  beforeEach(() => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    // Budget 4000 -> reserve 1333 -> tier budget 2667 -> the slow threshold is 1333ms. The strict pool sleeps 1500ms,
+    // so it is slow by the route's own arithmetic and still leaves ~1167ms for rungs.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "4000";
+    state.slowJobsQueryNo = 1;
+    state.slowMs = 1500;
+  });
+  afterEach(() => { delete process.env.RECOMMENDED_QUERY_BUDGET_MS; });
+
+  it("continues from a short, slow strict pool instead of ending the page", async () => {
+    const { status, body } = await call();
+    expect(status).toBe(200);
+    // The strict rows are kept, not discarded to save time...
+    expect(ids(body)).toEqual(expect.arrayContaining(["t0-known", "t0-unknown"]));
+    // ...and the ladder still runs, so the page is not left at the two strict rows.
+    expect(ids(body).length).toBeGreaterThan(2);
+    expect(body.relaxed?.rungs?.length).toBeGreaterThan(0);
+    expect(state.jobQueries).toBeGreaterThan(1);
+    // Which path produced the short page: the strict pool hit its own cap, so the answer says so. The point is that
+    // "degraded" and "still filling the page" are not opposites - it is degraded AND continued.
+    expect(body.degraded).toBe("pool-timeout");
   });
 });
 
@@ -117,7 +187,9 @@ describe("flag on", () => {
   it("continues past the exhausted strict pool into the declared tiers, one filter each, with provenance, in order", async () => {
     const { status, body } = await call();
     expect(status).toBe(200);
-    expect(state.jobQueries).toBe(3); // strict, +role, +other_countries (worldwide remote only: the on-site US rows stay out)
+    // strict, +role, +other_countries (worldwide remote only: the on-site US rows stay out), then the terminal
+    // continuation that keeps the list going instead of ending (owner 13 Dec).
+    expect(state.jobQueries).toBe(4);
     const prov = body.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations]);
     expect(prov.slice(0, 2).map((p: any) => p[1])).toEqual([0, 0]);
     expect(prov.slice(2)).toEqual([["t2-in-sales", 1, ["role"]]]);
@@ -148,6 +220,23 @@ describe("flag on", () => {
     expect(pages).toEqual(all);
   });
 
+  it("a rung that never settles still serves the strict page, inside its own cap", async () => {
+    // Owner, 13 Dec: a widened row is a bonus, never a reason to lose the rows already in hand. Before the per-rung
+    // cap this spent the whole tier budget and the request answered at its deadline with no rows.
+    // Budget 6000, not 2000: at 2000 the tier budget (1334ms) sat inside this case's own 3000ms bound, so the
+    // case passed with the cap mutated out. The fixture must be able to fail.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "6000";
+    state.hangJobsQueryNo = 2; // the first rung query
+    const started = Date.now();
+    const { status, body } = await call();
+    const elapsed = Date.now() - started;
+    delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    expect(status).toBe(200);
+    // The strict rows are on the page whatever the rung did.
+    expect(ids(body).slice(0, 2).sort()).toEqual(["t0-known", "t0-unknown"]);
+    expect(elapsed).toBeLessThan(3000);
+  });
+
   it("a failed widened-tier query serves the strict pool instead of failing", async () => {
     state.failJobsQueryNo = 2;
     const { status, body } = await call();
@@ -157,10 +246,62 @@ describe("flag on", () => {
   });
 });
 
+describe("owner 13 Dec: the category holds until everything softer has opened", () => {
+  it("category + job type: the job type opens first, the category only after it, and both are named", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const strict = job("o0-full", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
+    const partTime = job("o1-part", { title: "Frontend Developer", location: "Pune, India", country_code: "IN", country: "IN", job_type: "part-time" });
+    const sales = job("o2-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN" });
+    state.tables.jobs = [strict, partTime, sales];
+    state.tables.jobs_public = state.tables.jobs;
+    const { body } = await call("&category=engineering&jobType=full-time&country_code=IN");
+    // The screenshot defect, pinned: Finance/Other/Sales rows used to arrive at tier 1 because the category was the
+    // first rung. Now the job type opens first, the off-category row is last, and every widened row says why.
+    expect(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations])).toEqual([
+      ["o0-full", []],
+      ["o1-part", ["job_type"]],
+      ["o2-sales", ["role"]],
+    ]);
+    expect(body.relaxed).toEqual({ rungs: ["job_type", "role"], labels: ["Job type", "Category"] });
+  });
+
+  it("a guest with only a category chip continues past the strict pool: no profile, no resume, still widened", async () => {
+    // Owner, 13 Dec: "bas engineering category nahi, sab category ki baat bol raha hoon" - every category, and by
+    // intent every reader. This reader has no onboarding answers and no resume, so `personal` is false; the category
+    // rung used to require it, which left this feed with no rung at all and an end-of-list after the strict rows.
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const strict = job("g0-eng", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
+    const offCategory = job("g1-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN" });
+    state.tables.jobs = [strict, offCategory];
+    state.tables.jobs_public = state.tables.jobs;
+    // A guest can no longer reach this route (owner, 13 Dec: "login jaroori he"); the reader this case is about has no
+    // onboarding answers and no resume, which is what tok-user-no-answers is, so the subject survives the conversion.
+    const { status, body } = await call("&category=engineering", "tok-user-no-answers");
+    expect(status).toBe(200);
+    expect(ids(body)).toEqual(["g0-eng", "g1-sales"]);
+    expect(body.jobs.map((j: any) => j.tierProvenance)).toEqual([
+      { tier: 0, relaxations: [] },
+      { tier: 1, relaxations: ["role"] },
+    ]);
+    expect(body.relaxed).toEqual({ rungs: ["role"], labels: ["Category"] });
+  });
+
+  it("ladder off: the same request is the strict page only, and no row claims a relaxation", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "false";
+    const strict = job("o0-full", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
+    const sales = job("o2-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN" });
+    state.tables.jobs = [strict, sales];
+    state.tables.jobs_public = state.tables.jobs;
+    const { body } = await call("&category=engineering&jobType=full-time&country_code=IN");
+    expect(body.jobs.map((j: any) => j.id)).toEqual(["o0-full"]);
+    expect(body.relaxed).toBeUndefined();
+  });
+});
+
 describe("row 50: unknown requirements pass unchanged", () => {
   it("the unknown twin is shown with the same score and treatment as the known twin, and no label", async () => {
-    for (const flag of [undefined, "true"]) {
-      if (flag) process.env.TIER_CONTINUATION_ENABLED = flag; else delete process.env.TIER_CONTINUATION_ENABLED;
+    for (const flag of ["false", "true"]) {
+      process.env.TIER_CONTINUATION_ENABLED = flag ?? "false";
       const { body } = await call();
       const known = body.jobs.find((j: any) => j.id === "t0-known");
       const unknown = body.jobs.find((j: any) => j.id === "t0-unknown");
@@ -178,8 +319,8 @@ describe("row 50: unknown requirements pass unchanged", () => {
 describe("no end-of-results message and no score changes", () => {
   const END = /end.?of.?results|no more (results|jobs)|endMessage|end_message|isEnd|reachedEnd|exhausted/i;
   it("no response shape carries an end message or flag", async () => {
-    for (const flag of [undefined, "true"]) {
-      if (flag) process.env.TIER_CONTINUATION_ENABLED = flag; else delete process.env.TIER_CONTINUATION_ENABLED;
+    for (const flag of ["false", "true"]) {
+      process.env.TIER_CONTINUATION_ENABLED = flag ?? "false";
       for (const qs of ["", "&page=9", "&country_code=IN"]) {
         const { body } = await call(qs);
         expect(JSON.stringify(body)).not.toMatch(END);
@@ -187,6 +328,7 @@ describe("no end-of-results message and no score changes", () => {
     }
   });
   it("scores and revisions of identical jobs are identical with the flag on and off", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "false";
     const off = (await call()).body.jobs;
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const on = (await call()).body.jobs;
