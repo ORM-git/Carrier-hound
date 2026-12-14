@@ -844,15 +844,10 @@ export default function OnboardingStep2({
       </div>
 
       {/* Skip confirmation. One dialog for both breakpoints: the phone and the desktop trees both call handleFinish,
-          and the reader sees the same question either way. */}
+          and the reader sees the same question either way. No click-outside dismissal: a stray tap should not throw
+          away a confirmation the reader has not answered, so the two buttons are the whole answer. */}
       {skipConfirmOpen && (
-        <div
-          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-900/60"
-          role="presentation"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setSkipConfirmOpen(false);
-          }}
-        >
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-900/60">
           <div
             role="dialog"
             aria-modal="true"
