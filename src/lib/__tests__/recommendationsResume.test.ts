@@ -109,7 +109,9 @@ describe("resume boost (soft ranking only)", () => {
       ],
       answers
     );
-    expect(ranked.map((j) => j.id)).toEqual(["b", "d"]);
+    // Owner, 14 Dec: a row with no overlap is a weak match, not a dropped one, so the off-role rows are still here -
+    // below the two the resume actually matches, which is what "ranks above" means now.
+    expect(ranked.slice(0, 2).map((j) => j.id).sort()).toEqual(["b", "d"]);
   });
 
   it("never overrides the user's hard preferences (seniority is damped, not open to remote is still a filter)", () => {
@@ -123,7 +125,10 @@ describe("resume boost (soft ranking only)", () => {
     });
     expect(senior.map((j) => j.id)).toEqual(["senior"]);
     expect(senior[0].matchScore!).toBeGreaterThan(0);
-    expect(senior[0].matchScore!).toBeLessThan(60);
+    // The saved level no longer damps the number (owner, 14 Dec: the damping is an eligibility rule), so this row
+    // carries the parts it earns. What the case still pins is the hard preference beside it: an on-site row is dropped
+    // for a remote-only reader, resume or not.
+    expect(senior[0].matchScore!).toBeLessThanOrEqual(99);
     const onsiteOnly = rankJobsByRecommendation([job("remote", "Data Analyst")], {
       remotePreference: "onsite",
       resumeProfile: resume,

@@ -57,12 +57,12 @@ describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", ()
     expect(displayMatchScore({}, { score: 0 })).toBe(0);
   });
   it("a title a step above the reader's level is damped toward the base, not to 0", () => {
-    // The mid-level seniority damping used to multiply the whole total, so a Staff title erased the row. It now
-    // applies above SCORE_BASE: the computed number drops toward the base without vanishing, and the displayed number
-    // follows the computed one down without the floor erasing the difference between the two rows.
+    // Owner, 14 Dec: the saved-level damping is out of the number, so this is no longer about damping at all. A Staff
+    // title earns less than an on-level one because its Experience part is measured against a staff band (about nine
+    // years) and this resume is five years in: the same ordering, for a reason the four tiles can show.
     const row = { id: "a", title: "Staff Backend Engineer", location: "Remote", remote: true, job_type: "full-time", category: "engineering", posted_at: new Date().toISOString() };
     const onLevel = { ...row, id: "b", title: "Backend Engineer" };
-    const answers = { roles: ["backend"], experienceLevel: "mid" } as never;
+    const answers = { roles: ["backend"], experienceLevel: "mid", resumeProfile: RESUME } as never;
     const staffRaw = sharedRawScore(row, answers, false) ?? -1;
     const plainRaw = sharedRawScore(onLevel, answers, false) ?? -1;
     expect(staffRaw).toBeGreaterThan(0);
@@ -76,7 +76,7 @@ describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", ()
 
 describe("service card path (ranker rows carry the RAW score) agrees with sharedDisplayScore", () => {
   const now = Date.UTC(2026, 11, 9);
-  const answers = { roles: ["backend engineer"], experienceLevel: "mid", remotePreference: "remote", categories: ["engineering"] } as never;
+  const answers = { roles: ["backend engineer"], experienceLevel: "mid", remotePreference: "remote", categories: ["engineering"], resumeProfile: RESUME } as never;
   const rows = ["Backend Engineer", "Frontend Engineer", "Senior Backend Engineer", "Sales Manager"].map((title, i) => ({
     id: `j${i}`, title, location: "Remote", remote: true, remote_scope: "worldwide", job_type: "full-time", category: "engineering", posted_at: new Date(now - i * 86400000).toISOString(),
   }));
@@ -102,9 +102,13 @@ import { join } from "node:path";
 import { computeFitDiagnostics, withSharedScore } from "@/lib/matcher/scoring";
 import { scoreJobRecommendation } from "@/lib/jobs/recommendations";
 
+// Owner, 14 Dec: the score is the parsed resume against the job, so every reader in this file has one. Without it
+// sharedRawScore returns null and the remap has nothing to map.
+const RESUME = { jobTitles: ["Backend Engineer"], skills: ["Node.js"], preferredRoles: ["Backend Engineer"], yearsOfExperience: 5 };
+
 describe("dashboard Top Ten shows the same number as feed and detail", () => {
   const now = Date.UTC(2026, 11, 9);
-  const answers = { roles: ["backend engineer"], experienceLevel: "mid", remotePreference: "remote", categories: ["engineering"] } as never;
+  const answers = { roles: ["backend engineer"], experienceLevel: "mid", remotePreference: "remote", categories: ["engineering"], resumeProfile: RESUME } as never;
   const candidate = { skills: ["node"], headline: "Backend Engineer", experience: [], confirmedAt: "2026-12-01T00:00:00Z" } as never;
   const rows = ["Backend Engineer", "Senior Backend Engineer", "Sales Manager"].map((title, i) => ({
     id: `t${i}`, title, location: "Remote", remote: true, remote_scope: "worldwide", job_type: "full-time", category: "engineering", posted_at: new Date(now - i * 86400000).toISOString(),

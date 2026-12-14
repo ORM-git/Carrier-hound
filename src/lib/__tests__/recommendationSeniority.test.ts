@@ -1,13 +1,16 @@
 import { describe, it, expect } from "vitest";
 import { scoreJobRecommendation, rankJobsByRecommendation, seniorityFactorForMid, OnboardingAnswers } from "@/lib/jobs/recommendations";
 
+// Owner, 14 Dec: the score is the parsed resume against the job, so the fixture reader has one, and the fixture job
+// states the parts a real posting states (a field and its skills) - otherwise every row scores nothing.
 const mid: OnboardingAnswers = {
   roles: ["Frontend Engineer"],
   experienceLevel: "mid",
   remotePreference: "remote",
   employmentTypes: ["full-time"],
+  resumeProfile: { jobTitles: ["Frontend Engineer"], skills: ["React"], preferredRoles: ["Frontend Engineer"], yearsOfExperience: 5 },
 };
-const job = (id: string, title: string) => ({ id, title, remote: true, location: "Remote", job_type: "full-time", posted_at: new Date().toISOString() });
+const job = (id: string, title: string) => ({ id, title, remote: true, location: "Remote", job_type: "full-time", category: "engineering", skills: ["React"], posted_at: new Date().toISOString() });
 
 describe("seniority factor for mid-level preference", () => {
   it("derives the factor from title keywords", () => {
@@ -27,8 +30,10 @@ describe("seniority factor for mid-level preference", () => {
     expect(scoreJobRecommendation(job("c", "Director of Frontend Engineering"), mid).score).toBe(0);
     const staff = scoreJobRecommendation(job("d", "Staff Frontend Engineer"), mid).score;
     expect(staff).toBeGreaterThan(0);
-    // Damping now halves the distance from the base rather than the whole score, so the bound is stated the same way.
-    expect(staff).toBeLessThanOrEqual(30 + (onLevel - 30) / 2 + 1);
+    // Owner, 14 Dec: the saved level no longer damps the number - the four parts are the whole of it - so the claim is
+    // the plain one: a Staff title earns less than the on-level row for the same reader, because its Experience part
+    // is measured against a level the resume is short of. It is admitted, not scaled down.
+    expect(staff).toBeLessThan(onLevel);
   });
 
   it("ranks on-level jobs first and drops executive titles from the feed", () => {

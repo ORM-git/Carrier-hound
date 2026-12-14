@@ -95,7 +95,9 @@ describe("loadResumeProfileForRanking reads both doors", () => {
     console.log(`RESUME_PAGE_DOOR after  raw=${after.score} reasons=${JSON.stringify(after.reasons)}`);
 
     expect(after.score).toBeGreaterThan(before.score);
-    expect(after.reasons.join(" | ")).toMatch(/Matches your resume/);
+    // Owner, 14 Dec: the reason names the part it measured - the resume's skills against the job's list - instead of
+    // a generic "matches your resume".
+    expect(after.reasons.join(" | ")).toMatch(/Your resume covers 3 of this job's 3 listed skills/);
   });
 
   it("onboarding wins when both doors hold a resume", async () => {
