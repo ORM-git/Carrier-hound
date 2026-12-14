@@ -10,6 +10,7 @@
  */
 
 import { assertCanonicalSourceIds } from "../../src/lib/jobs/highVolumeEnrichment";
+import { CATEGORY_MODEL_VERSION, detectCategory } from "./sanitizer";
 
 /** True only for "column does not exist" (Postgres 42703 / PostgREST PGRST204), not for transient errors. */
 export function isMissingColumnError(err: any): boolean {
@@ -153,12 +154,32 @@ export async function findExistingJobs<T extends JobIdentityRow>(
  * (keeping their source), new rows are inserted. With allowUpdates=false existing rows are skipped.
  * Throws on any error so the caller's rollback/abort handling runs.
  */
+/**
+ * Stamp category provenance on rows that carry a category and do not already state where it came from.
+ *
+ * `category_model_version` is always known - it is the rules version in force at write time. `category_source` is
+ * only knowable when the adapter said so, which the highest-volume adapters now do; for the rest this records
+ * "rules" when the rules reproduce the stored value and "unattributed" when they do not. That third value is the
+ * honest one: it says the row was not classified by this rules version, without inventing which signal did it.
+ */
+export function stampCategoryProvenance<T extends Record<string, any>>(rows: T[]): T[] {
+  for (const row of rows as Array<Record<string, any>>) {
+    if (row.category == null) continue;
+    if (row.category_model_version == null) row.category_model_version = CATEGORY_MODEL_VERSION;
+    if (row.category_source == null) {
+      row.category_source = detectCategory(String(row.title ?? ""), []) === row.category ? "rules" : "unattributed";
+    }
+  }
+  return rows;
+}
+
 export async function writeJobsByCanonicalIdentity<T extends JobIdentityRow & Record<string, any>>(
   supabase: any,
   rows: T[],
   opts: { allowUpdates: boolean }
 ): Promise<{ inserted: number; updated: number; skippedExisting: number }> {
   assertCanonicalSourceIds(rows);
+  stampCategoryProvenance(rows as unknown as Array<Record<string, any>>);
   const existing = await findExistingJobs(supabase, rows, { canonical: true });
 
   const updates: Array<Record<string, any>> = [];

@@ -1251,6 +1251,36 @@ export function normalizeDate(input: string | number | Date | null | undefined):
 /**
  * Classifies job role into category tags compatible with CareerMonke frontend pills.
  */
+/**
+ * The version of the category rules in this file. Bump it whenever a rule changes: it is written to
+ * `jobs.category_model_version` on every classified row so a wrong category can be traced to the rules that produced
+ * it. Before this existed, `category_source` and `category_model_version` were null on all 689,468 active rows and
+ * "why is this row devops" could only be answered by re-reading the rule text and guessing.
+ */
+export const CATEGORY_MODEL_VERSION = "2026-12-14.1";
+
+export type CategorySource = "rules" | "source" | "unattributed";
+
+/**
+ * One classification plus the provenance of it. Prefer this over calling detectCategory and writing the category
+ * alone: a category without its source and version cannot be audited.
+ *
+ * `sourceCategory` is what the board itself said, when the adapter has one. It wins over the rules, which is why the
+ * provenance has to say so - a source-labelled category is not the classifier's opinion.
+ */
+export function classifyCategory(
+  title: string = '',
+  tags: string[] = [],
+  sourceCategory?: string | null
+): { category: string; category_source: CategorySource; category_model_version: string } {
+  const fromSource = typeof sourceCategory === "string" && sourceCategory.trim().length > 0;
+  return {
+    category: fromSource ? (sourceCategory as string) : detectCategory(title, tags),
+    category_source: fromSource ? "source" : "rules",
+    category_model_version: CATEGORY_MODEL_VERSION,
+  };
+}
+
 export function detectCategory(title: string = '', tags: string[] = []): string {
   const combined = `${title} ${tags.join(' ')}`.toLowerCase();
   const titleOnly = (title || '').toLowerCase();
@@ -1339,19 +1369,29 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('site reliability') ||
     /\bnetwork engineer\b/i.test(combined);
   const devopsLooseWord = combined.includes('infrastructure') || combined.includes('cloud') || combined.includes('platform');
-  const devopsItContext =
-    /\b(engineer|engineering|developer|programmer|architect|administrator|admin|sysadmin|sre|reliability|operations|ops|technician|operational|devops|automation|specialist|analyst)\b/i.test(
-      titleOnly
-    ) ||
+  // A department tag can confirm a devops role; it cannot create one out of a title that names no IT object. Every ATS
+  // adapter feeds the source's department into `tags` (lever passes team+department, workable/ashby/bamboohr pass
+  // department, smartrecruiters passes function+department), so a team called "Cloud" made "Staff Instrumentation &
+  // Controls Engineer, Deployment" devops on the word 'engineer' alone. Measured 14 Dec: 2,391 of 21,170 active devops
+  // rows carry no devops word in their own title, and that is how they got there.
+  const devopsLooseWordInTitle = /infrastructure|cloud|platform/.test(titleOnly);
+  const devopsItObjectInTitle =
     /\b(it|compute|storage|network|networking|virtualisation|virtualization|linux|kubernetes|k8s|aws|azure|gcp|oracle|database|dba|security|server|data cent(er|re)|hosting|vmware|terraform|openshift|technical|software|systems?|infra)\b/i.test(
       titleOnly
     );
+  const devopsItContext =
+    /\b(engineer|engineering|developer|programmer|architect|administrator|admin|sysadmin|sre|reliability|operations|ops|technician|operational|devops|automation|specialist|analyst)\b/i.test(
+      titleOnly
+    ) || devopsItObjectInTitle;
+  // The loose word counts from a tag only when the title names an IT object. When the title says the loose word
+  // itself, the role word above is corroboration enough.
+  const devopsLooseCorroborated = devopsLooseWordInTitle ? devopsItContext : devopsItObjectInTitle;
   // A product, program or project title stays a delivery role: "Technical Product Manager, Platform" matched on
   // 'platform' plus the word 'technical', and it is a product role. The exclusion moves 60 more rows to `product`.
   const devopsDeliveryTitle = /\b(product|program|programme|project) (manager|owner|lead|management)\b/i.test(titleOnly);
   if (
     devopsStrongSignal ||
-    (devopsLooseWord && devopsItContext && !devopsDeliveryTitle) ||
+    (devopsLooseWord && devopsLooseCorroborated && !devopsDeliveryTitle) ||
     // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
     (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test(titleOnly))
   ) {

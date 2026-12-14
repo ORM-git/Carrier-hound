@@ -71,6 +71,7 @@ export class WorkableAdapter implements SourceAdapter {
         // Workable row stored posted_at null and sorted to the bottom of the feed (found 11 Dec 2026 on 64 boards).
         const postedAt = normalizeDate(j.publishedOn || j.published || j.published_on || j.created_at);
         const category = source.category || detectCategory(title, [j.department || '']);
+        const category_source = source.category ? 'source' : 'rules';
         const seniority = detectSeniority(title);
         const countryCode = j.countryCode ? j.countryCode.toUpperCase() : detectCountryCode(location);
         const remoteEligibility = detectRemoteEligibility(location, remote);
@@ -100,6 +101,7 @@ export class WorkableAdapter implements SourceAdapter {
           currency: 'USD',
           salary_period: 'yearly',
           category,
+          category_source,
           posted_at: postedAt,
           discovered_at: nowIso,
           last_seen_at: nowIso,
