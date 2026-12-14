@@ -70,6 +70,7 @@ import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
 import { orderPageRows } from "@/lib/jobs/pageOrder";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
+import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -103,6 +104,7 @@ const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 /** Cards a signed-in feed may serve past its matches, the same budget the browser tail used. */
 // The tail used to stop after 200 cards past the pool (FEED_TAIL_CARD_BUDGET), so a matched set larger than
 // 1,000 hit a wall at 1,200 however far the reader scrolled. Owner, 12 Dec: the list must not finish. The
+
 // bound that remains is per request - a page asks for the rows it needs plus one probe - so no single call
 // can run away, while a session can walk as far as it likes.
 /**
@@ -1283,7 +1285,7 @@ async function getHandler(
           );
           const probeRows = probe.kind === "ok" && !probe.result?.error && Array.isArray(probe.result?.data) ? probe.result.data : [];
           serverTiming.push(`cheapprobe;dur=${Date.now() - probeStart}`);
-          if (probeRows.length >= neededRows) {
+          if (probeFillsThePage(probeRows.length, neededRows)) {
             cheapOutcome = probe as { kind: "ok"; result: any };
             cheap = probeRows;
           }
