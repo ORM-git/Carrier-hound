@@ -174,18 +174,22 @@ function run() {
     detailCode.includes('!hasConfirmedResume ? "none"') &&
     (detailCode.includes('diagnostics && matchScore !== null ? "ready"') || detailCode.includes('diagnostics && hasComputedScore ? "ready"'));
   // Owner-approved copy, 9 Dec: the old line claimed a score nobody had ("Upload your resume to see
-  // your real match"). Both unconfirmed and no-resume states now say what is true, and both still
-  // link to /resume. The guard keeps its point: no percentage without a confirmed resume, and a
-  // /resume CTA present.
+  // your real match"). Both unconfirmed and no-resume states say what is true, and both still link to
+  // /resume. The guard keeps its point: no percentage without a confirmed resume, and a /resume CTA
+  // present.
+  // Copy updated 14 Dec (#2370), owner's words: the reader is told to upload a resume to get the score
+  // rather than told they already have one "scored on your preferences". Only the two sentences changed;
+  // the condition above still forbids a percentage without a confirmed resume, the /resume link is still
+  // required, and the old false claim is still forbidden below.
   const hasDetailUploadCta =
-    detailCode.includes("Scored on your preferences. Confirm your resume to sharpen it.") &&
-    detailCode.includes("Scored on your preferences. Add a resume to sharpen it.") &&
+    detailCode.includes("Confirm your resume to get the score.") &&
+    detailCode.includes("Upload your resume to get the score.") &&
     detailCode.includes('href="/resume"') &&
     !detailCode.includes("Upload your resume to see your real match");
   if (!hasDetailResumeCondition || !hasDetailUploadCta) {
-    failures.push('DETAIL MATCH FAIL: Match breakdown must only render score with confirmed resume, otherwise the honest preferences copy ("Scored on your preferences. ...") linking to /resume.');
+    failures.push('DETAIL MATCH FAIL: Match breakdown must only render score with confirmed resume, otherwise the honest preferences copy ("Confirm/Upload your resume to get the score.") linking to /resume.');
   } else {
-    console.log('  [PASS] detail match breakdown: strictly requires confirmed resume; renders "Scored on your preferences. ..." linking to /resume when unconfirmed');
+    console.log('  [PASS] detail match breakdown: strictly requires confirmed resume; renders "Confirm/Upload your resume to get the score." linking to /resume when unconfirmed');
   }
 
   // 2f. Requirements and Benefits only if data exists

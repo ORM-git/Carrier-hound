@@ -256,9 +256,15 @@ describe("honest states: never a percentage", () => {
   it("no resume: the prompt says what the score is, on phone and desktop", () => {
     show({ candidate: null, resumeState: "none" });
     noNumbers();
-    expect(screen.getByTestId("mobile-match-resume-prompt").textContent).toContain("Scored on your preferences");
-    // The desktop state is the locked panel, whose approved title names the same fact.
-    expect(screen.getByTestId("desktop-match-resume-prompt").textContent).toContain("Your score is built from your preferences");
+    // Owner, 14 Dec: the score is the resume and nothing else, and he rejected role/location/job type/recency as inputs.
+    // The old copy promised a preference-based score the reader could "sharpen", which described a model we no longer
+    // run and sat above a block that renders no number at all. Both widths now say the one true thing: no resume, no
+    // score. The wording matches the card's family so the two surfaces do not tell a reader different stories.
+    expect(screen.getByTestId("mobile-match-resume-prompt").textContent).toContain("Upload your resume to get the score");
+    expect(screen.getByTestId("mobile-match-resume-prompt").textContent).not.toContain("preferences");
+    expect(screen.getByTestId("desktop-match-resume-prompt").textContent).toContain("Upload your resume to get the score");
+    expect(screen.getByTestId("desktop-match-resume-prompt").textContent).not.toContain("preferences");
+    expect(screen.getByTestId("desktop-match-resume-prompt").textContent).not.toContain("job type");
   });
 
   it("unconfirmed resume: asks to confirm, does not score", () => {
