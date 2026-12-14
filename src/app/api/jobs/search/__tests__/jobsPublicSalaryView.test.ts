@@ -81,7 +81,7 @@ describe("20261203a jobs_public salary gate", () => {
     for (const id of [IDA, IDB]) for (const c of SALARY_COLS) expect(jobs[id][c], `${who} ${id} ${c}`).toBeNull();
   });
 
-  it.each(["free", "pro"] as const)("%s: salary when present, NULL (UI: Not disclosed) when absent", async (who) => {
+  it.each(["free", "pro"] as const)("%s: salary when present, NULL (UI: Unlisted) when absent", async (who) => {
     const jobs = await asAudience(who);
     expect(jobs[IDA].salary_text).toBe("$123,456 - $123,999 /yr");
     expect(Number(jobs[IDA].salary_min)).toBe(123456);

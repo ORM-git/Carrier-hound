@@ -16,7 +16,7 @@ import { isDuplicateWorkModelLocation, workModelDetailLabel } from "./workModel"
 
 /** What a surface says when the source does not carry the fact. Never a blank chip. */
 export const UNKNOWN_LOCATION = "Unlisted";
-export const UNKNOWN_SALARY = "Not disclosed";
+export const UNKNOWN_SALARY = "Unlisted";
 /**
  * Owner, 13 Dec: "Jiska experience nahi he, 0+ experience likh dena". A job that states no years still draws the
  * chip. It fires only when experienceFact read the row and found nothing - never as a stand-in for a row whose

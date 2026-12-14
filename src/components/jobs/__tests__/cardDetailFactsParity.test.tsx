@@ -100,41 +100,40 @@ describe("card and detail print the same facts", () => {
       "Remote",
       "Director",
       expect.stringMatching(/^7\+ yrs/),
-      "Not disclosed",
+      "Unlisted",
     ]);
-    // Owner, 13 Dec: salary moves to row 1 column 3 and the work model takes the cell it left in row 2, so the
-    // card's grid order is location / job type / salary then level / experience / work model. The set of facts
-    // still has to match the detail exactly.
+    // Owner, 14 Dec: the card's grid is three columns by two rows - location / job type / experience on the first
+    // row, work model / level / salary on the second. The set of facts still matches the detail exactly.
     expect(card).toEqual([
       "Delhi, India",
       "Full-time",
-      "Not disclosed",
-      "Director",
       expect.stringMatching(/^7\+ yrs/),
       "Remote",
+      "Director",
+      "Unlisted",
     ]);
     expect([...card].sort()).toEqual([...detail].sort());
-    // The desktop grid prints the same six facts. Owner, 14 Dec: it is now two columns by three rows in the
-    // reference's reading order - location, work model / job type, level / experience, salary.
+    // The laptop grid prints the same six facts in the same order. Owner, 14 Dec: three columns by two rows -
+    // location, job type, experience / work model, level, salary.
     const desktop = cardFacts("card-facts-desktop");
     expect(desktop).toEqual([
       "Delhi, India",
-      "Remote",
       "Full-time",
-      "Director",
       expect.stringMatching(/^7\+ yrs/),
-      "Not disclosed",
+      "Remote",
+      "Director",
+      "Unlisted",
     ]);
     expect([...desktop].sort()).toEqual([...card].sort());
   });
 
-  it("salary unknown: both say Not disclosed, neither draws a blank", () => {
+  it("salary unknown: both say Unlisted, neither draws a blank", () => {
     renderCard({ ...base, salary: "" } as LiveJob);
-    expect(cardFacts()).toContain("Not disclosed");
+    expect(cardFacts()).toContain("Unlisted");
     expect(cardFacts().some((f) => f === "")).toBe(false);
     cleanup();
     renderDetail({ ...base, salary: "" } as LiveJob);
-    expect(detailFacts()).toContain("Not disclosed");
+    expect(detailFacts()).toContain("Unlisted");
   });
 
   it("level not stated in the title: both read the same bucket, not blank on one side", () => {
