@@ -62,12 +62,25 @@ function levelSignal(title?: string | null, jobType?: string | null): { level: C
 
 // Experience context that must appear within the same fragment for a number of years to count.
 const EXPERIENCE_WORD = /experienc/i;
-// Company-history sentences are not candidate requirements (QA 6 Dec): "we/our/company" or the
-// phrase "over the years" marks the sentence as about the employer, so its years are skipped.
-const COMPANY_HISTORY_WORD = /(?<![a-z0-9_])(?:company|we|our)(?![a-z0-9_])|over the years/i;
+// Company-history sentences are not candidate requirements (QA 6 Dec, refined 14 Dec): the years have
+// to be predicated on the employer. "Operating for over 20 years, we specialize in..." and "We have 15
+// years of experience building teams" are about the company; "We need 5-8 years of experience" is about
+// the candidate and must still count, so a bare "we" is not enough to skip a sentence.
+const COMPANY_HISTORY_WORD = new RegExp(
+  String.raw`over\s+the\s+years` +
+    String.raw`|\b(?:founded|established|in\s+business|of\s+operation|operating\s+(?:for|since))\b` +
+    String.raw`|\bserving\s+(?:clients|customers)\b` +
+    String.raw`|\b(?:our|the)\s+(?:company|team|firm|agency|group)\b` +
+    String.raw`|\bwe(?:'ve|\s+(?:have|had|are|were|boast|boasts|bring|brings|gained|accumulated))\b`,
+  "i"
+);
 const YEAR_WORD = String.raw`(?:years?|yrs?)`;
+// "5-8 years of product design work" is a requirement about the candidate even though it never says the
+// word "experience": the years are attached to a body of work. The employer's age never reads this way
+// ("Operating for over 20 years, we specialize in..."), so this widens the candidate side only.
+const WORK_CONTEXT = new RegExp(String.raw`${YEAR_WORD}\s+of\s+[a-z][a-z\s/-]{0,40}?\bwork\b`, "i");
 
-interface YearsHit { min: number | null; max: number | null; sourceText: string }
+interface YearsHit { min: number | null; max: number | null; sourceText: string; start: number; end: number }
 
 function yearsHits(description: string): YearsHit[] {
   const hits: YearsHit[] = [];
@@ -82,6 +95,9 @@ function yearsHits(description: string): YearsHit[] {
       read: (m) => ({ min: Number(m[1]), max: null }) },
     { re: new RegExp(String.raw`(?:up to|maximum of|max\.?)\s*(\d{1,2})\s*${YEAR_WORD}`, "gi"),
       read: (m) => ({ min: null, max: Number(m[1]) }) },
+    // A plain "5 years of experience": the experience word is the context, so it counts on its own.
+    { re: new RegExp(String.raw`(\d{1,2})\s*${YEAR_WORD}\s+of\s+experience`, "gi"),
+      read: (m) => ({ min: Number(m[1]), max: Number(m[1]) }) },
   ];
   for (const { re, read } of patterns) {
     let m: RegExpExecArray | null;
@@ -91,14 +107,18 @@ function yearsHits(description: string): YearsHit[] {
       const window = description.slice(Math.max(0, at - 80), Math.min(description.length, at + match[0].length + 80));
       // The experience word must sit inside the same sentence-ish window as the number.
       const sentence = window.split(/(?<=[.!?\n])/).find((s) => s.includes(match[0])) ?? window;
-      if (!EXPERIENCE_WORD.test(sentence)) continue;
+      const context = description.slice(Math.max(0, at - 24), Math.min(description.length, at + match[0].length + 60));
+      if (!EXPERIENCE_WORD.test(sentence) && !WORK_CONTEXT.test(context)) continue;
       if (COMPANY_HISTORY_WORD.test(sentence)) continue;
       const { min, max } = read(match);
       if (min === null && max === null) continue;
       if ((min !== null && (min < 0 || min > 60)) || (max !== null && (max < 0 || max > 60))) continue;
-      // A hit already covered by a wider match on the same span is skipped (e.g. "3-5 years" also matching "5 years").
-      if (hits.some((h) => h.sourceText.includes(match[0]) || match[0].includes(h.sourceText))) continue;
-      hits.push({ min, max, sourceText: match[0] });
+      // A hit already covered by a wider match on the same span is skipped, by span overlap: "3-5 years"
+      // and "Up to 4 years" are read by their own pattern, so the plain "N years of experience" pattern
+      // must not read their number a second time (it would turn "up to 4" into a 4+ floor).
+      const end = at + match[0].length;
+      if (hits.some((h) => at < h.end && h.start < end)) continue;
+      hits.push({ min, max, sourceText: match[0], start: at, end });
       if (match[0] === "") re.lastIndex++; // guard against zero-width loops
     }
   }

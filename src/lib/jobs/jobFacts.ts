@@ -13,6 +13,7 @@
 import { formatJobType } from "./formatJobType";
 import { inferJobLevel } from "./jobLevel";
 import { isDuplicateWorkModelLocation, workModelDetailLabel } from "./workModel";
+import { seniorityExperience } from "./seniorityExperience";
 
 /** What a surface says when the source does not carry the fact. Never a blank chip. */
 export const UNKNOWN_LOCATION = "Unlisted";
@@ -53,9 +54,6 @@ interface FactSource {
   max_experience_years?: unknown;
 }
 
-/** "5-8 years of product design" must not render as the cut-off "5-8 years of": "of" needs "experience" after it. */
-const EXPERIENCE_IN_TEXT = /(\d+\+?\s*(?:-\s*\d+\+?)?)\s*years?(?:\s*of\s+experience|\s*experience|\s*exp\b)?/i;
-
 /**
  * The chip is about 70px of text at 390px, so the label is the shortest honest form (owner, 13 Dec: "7+ years exp"
  * truncated to "7+ years ..."). "7+ yrs", "5-8 yrs", "5 yrs", "up to 3 yrs".
@@ -68,16 +66,15 @@ function shortYears(lo: number | null, hi: number | null): string {
   return "";
 }
 
-/** "7+" | "5-8" | "5" as it appears in the text, read into the same short label. */
-function shortYearsFromText(match: string): string {
-  const core = match.trim();
-  const range = core.match(/^(\d+)\s*-\s*(\d+)/);
-  if (range) return shortYears(Number(range[1]), Number(range[2]));
-  const open = core.match(/^(\d+)\s*\+/);
-  if (open) return shortYears(Number(open[1]), null);
-  const exact = core.match(/^(\d+)/);
-  if (exact) return shortYears(Number(exact[1]), Number(exact[1]));
-  return core;
+/**
+ * Years the posting itself states. Read by the one extractor ingest uses (seniorityExperience), which
+ * requires the years claim to be about the candidate: "Operating for over 20 years, we specialize in..."
+ * is the employer's age, not a requirement, and must not become a chip (QA 14 Dec, Anovia job
+ * 0f9491a3-8d94-4256-9575-0122c496779d: card "0+ years", detail "20 yrs").
+ */
+function statedYearsFromText(job: FactSource): string {
+  const years = seniorityExperience({ title: job.title, type: job.type, description: job.description }).years;
+  return shortYears(years.min, years.max);
 }
 
 /**
@@ -90,8 +87,8 @@ export function experienceFact(job: FactSource | null | undefined): string | nul
   const direct = typeof job.experience === "string" ? job.experience.trim() : "";
   if (direct) return direct;
 
-  const match = typeof job.description === "string" ? job.description.match(EXPERIENCE_IN_TEXT) : null;
-  if (match) return shortYearsFromText(match[1]);
+  const fromText = typeof job.description === "string" ? statedYearsFromText(job) : "";
+  if (fromText) return fromText;
 
   const lo = typeof job.min_experience_years === "number" ? job.min_experience_years : null;
   const hi = typeof job.max_experience_years === "number" ? job.max_experience_years : null;
