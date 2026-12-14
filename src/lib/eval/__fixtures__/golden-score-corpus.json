@@ -1,5 +1,5 @@
 {
-  "scoreVersion": 8,
+  "scoreVersion": 9,
   "now": "2026-11-25T00:00:00Z",
   "jobs": [
     {
@@ -616,8 +616,8 @@
     {
       "job": "g08",
       "profile": "fe-senior-remote",
-      "score": 21.21428571428571,
-      "label": "low",
+      "score": 42.42857142857143,
+      "label": "moderate",
       "fitScore": 45,
       "fitLabel": "moderate"
     },

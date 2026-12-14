@@ -346,13 +346,20 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
   const haystack = `${(job.title || "").toLowerCase()} | ${description.toLowerCase()}`;
   const matched: string[] = [];
   for (const { skill, re } of resume.skills) if (re.test(haystack)) matched.push(skill);
+  // Owner, 14 Dec: a stated zero is only legitimate when the job stated something. A posting that lists its own skills
+  // and matches none of yours has answered the question - that zero is above, and it stays. A posting that lists no
+  // skills and whose text never mentions yours has said nothing about them; scoring that silence as 0 of 35 is the same
+  // absence-of-evidence error the experience part had, and it is the larger part. Measured on 600 newest rows: 373 list
+  // no skills (62%), and all 373 produced a stated 0. Silence now leaves the part unstated and names the job, so the
+  // number is composed of the parts that carry evidence instead of filling the biggest one with a guess.
+  if (matched.length === 0) {
+    return notStated("This job lists no skills of its own and does not mention any of yours", "job");
+  }
   const points = Math.min(max, Math.round(matched.length * (max / 8)));
   return {
     points,
     stated: true,
-    reason: matched.length > 0
-      ? `Found in the posting: ${matched.slice(0, 3).join(", ")} (the job lists no skills of its own)`
-      : "None of your resume's skills appear in this posting",
+    reason: `Found in the posting: ${matched.slice(0, 3).join(", ")} (the job lists no skills of its own)`,
   };
 }
 

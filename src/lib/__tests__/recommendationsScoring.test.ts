@@ -111,6 +111,42 @@ describe("Deterministic Recommendation Scoring Engine", () => {
       expect(ask("React. 6+ years of experience.").breakdown.experienceScore).toBeLessThan(SCORE_PART_MAX.experience);
     });
 
+    it("a job that lists no skills and mentions none of yours leaves the skills part unstated, not a zero", () => {
+      // Owner, 14 Dec: a stated zero is only legitimate when the job stated something. Measured on the 600 newest rows,
+      // 373 list no skills of their own (62%) and every one of them produced a stated 0 of 35 - the largest part filled
+      // with a guess about a posting that said nothing. Silence is unstated now, and names the job as the silent side.
+      const silent = scoreJobRecommendation(
+        { title: "Controls Engineer", category: "engineering", description: "PLC programming and industrial controls." },
+        answers,
+        now
+      );
+      expect(silent.breakdown.stated.skills).toBe(false);
+      expect(unstatedSidesFor(silent.breakdown).skills).toBe("job");
+      expect(silent.reasons.join(" ")).toContain("lists no skills of its own");
+    });
+
+    it("a description that does mention one of your skills still earns the part", () => {
+      // The rule must not turn the scan off: a positive match still counts, and still pays.
+      const found = scoreJobRecommendation(
+        { title: "Controls Engineer", category: "engineering", description: "PLC work with a React dashboard for the operator console." },
+        answers,
+        now
+      );
+      expect(found.breakdown.stated.skills).toBe(true);
+      expect(found.breakdown.skillsScore).toBeGreaterThan(0);
+    });
+
+    it("a job that lists its own skills and matches none of yours is still a real zero", () => {
+      // The other side of the rule: the employer asked, the answer is no.
+      const explicit = scoreJobRecommendation(
+        { title: "Controls Engineer", category: "engineering", skills: ["PLC", "SCADA", "Ladder Logic"], description: "Industrial controls." },
+        answers,
+        now
+      );
+      expect(explicit.breakdown.stated.skills).toBe(true);
+      expect(explicit.breakdown.skillsScore).toBe(0);
+    });
+
     it("a job that states no years leaves the experience part unstated and names the job as the silent side", () => {
       const silent = scoreJobRecommendation({ title: "Senior Frontend Engineer", category: "engineering", seniority: "senior", description: "React." }, answers, now);
       expect(silent.breakdown.stated.experience).toBe(false);
