@@ -3548,7 +3548,9 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
     const firstBody = await first.json();
     expect(first.status).toBe(200);
-    expect(puts.length).toBe(1);
+    // Through a thrown message rather than toBe(1) so that a failure names every write that landed: under shard order a
+    // second put has appeared here, and the URL it carries is the only thing that says which request wrote it.
+    if (puts.length !== 1) throw new Error(`expected exactly 1 pool cache write, got ${puts.length}: ${JSON.stringify(puts)}`);
     expect(first.headers.get("Server-Timing")).toContain("poolcache");
 
     const readsOnMiss = state.queries.length;
