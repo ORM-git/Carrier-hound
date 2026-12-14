@@ -16,14 +16,18 @@ import Signup from "../page";
 afterEach(() => { cleanup(); vi.clearAllMocks(); sessionStorage.clear(); vi.unstubAllGlobals(); });
 
 describe("signup Google button and the Terms acknowledgement", () => {
-  it("the box starts unticked and Create account stays disabled until it is ticked", async () => {
+  // The box starts unticked. The button is NOT disabled for it (main, 15 Dec): a disabled button fires no submit, so
+  // the sentence handleEmailSubmit sets for an unticked box could never be read. The tap reaches the handler and the
+  // handler says what is missing.
+  it("the box starts unticked, and tapping Create account says the box must be ticked", async () => {
     render(<Signup />);
     const box = (await screen.findByTestId("signup-terms-checkbox")) as HTMLInputElement;
     expect(box.checked).toBe(false);
     const create = screen.getByRole("button", { name: /create account/i }) as HTMLButtonElement;
-    expect(create.disabled).toBe(true);
-    fireEvent.click(box);
     expect(create.disabled).toBe(false);
+    fireEvent.click(create);
+    const banner = await screen.findByTestId("auth-error-banner");
+    expect(banner.textContent).toContain("Please tick the box to confirm you have read the Terms & Conditions");
   });
   it("without the box ticked: no redirect and no acknowledgement stored", async () => {
     render(<Signup />);
@@ -67,8 +71,10 @@ describe("the consent the server receives follows the checkbox", () => {
     vi.stubGlobal("fetch", fetchMock);
     await fill();
     const create = screen.getByRole("button", { name: /create account/i }) as HTMLButtonElement;
-    expect(create.disabled).toBe(true);
+    // Enabled on purpose: the tap has to reach the guard that refuses it, and say why.
+    expect(create.disabled).toBe(false);
     fireEvent.click(create);
+    expect(await screen.findByTestId("auth-error-banner")).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

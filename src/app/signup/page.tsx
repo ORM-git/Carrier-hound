@@ -489,9 +489,12 @@ export default function SignupPage() {
 
 
                 {/* Primary button: 48px high, 8px radius, our blue #2563EB, white semibold text */}
+                {/* Never disabled for the terms case (main, 15 Dec): a disabled button fires no submit, so the sentence
+                    handleEmailSubmit already sets for it - TERMS_REQUIRED_MESSAGE - could never be seen. The guard in the
+                    handler stays exactly as it was; the tap now reaches it. */}
                 <button
                   type="submit"
-                  disabled={loading || googleLoading || !termsAccepted}
+                  disabled={loading || googleLoading}
                   className="au-go"
                 >
                   {loading ? (
