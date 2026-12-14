@@ -4,7 +4,6 @@ import React, { useState, useEffect, useCallback } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
-import ProLockScreen from "@/components/billing/ProLockScreen";
 import RadarErrorBoundary from "@/components/radar/RadarErrorBoundary";
 import { getAuthUser, signOutUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
@@ -134,20 +133,16 @@ export default function RadarPage() {
     );
   }
 
-  // Definitively signed-in non-Pro
-  if (access === "free") {
-    return (
-      <LoggedInAppShell pageLabel="RADAR" user={user} isPro={false}>
-        <ProLockScreen kind="radar" />
-      </LoggedInAppShell>
-    );
-  }
+  // Owner, 14 Dec: "Globe ko bhi free kardo bas jobs udhar bhi masked up kardo." The globe, its city reach
+  // and its summary line are free; the job rows behind a city stay masked exactly as the feed masks them,
+  // and that masking is the server's (/api/radar/jobs resolves the viewer's entitlement per request), so
+  // nothing about it depends on this page's idea of the plan. Pro keeps everything it has today.
 
   return (
     <LoggedInAppShell
       pageLabel="RADAR"
       user={user}
-      isPro={true}
+      isPro={access === "pro"}
       hideFooter
       // The ported globe draws its own dark header, which carries the hamburger, the account menu and the
       // plan link. Leaving the white app bar above it stacked two navbars (owner, 14 Dec: keep the dark one).
@@ -163,7 +158,7 @@ export default function RadarPage() {
         {CM_GLOBE_DESIGN ? (
           <CmGlobe
             user={user}
-            isPro={true}
+            isPro={access === "pro"}
             onSignOut={async () => {
               await signOutUser();
               router.push("/");
