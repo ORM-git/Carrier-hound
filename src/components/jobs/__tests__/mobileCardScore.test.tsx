@@ -87,7 +87,9 @@ describe("mobile card score weight (item 19)", () => {
     expect(at).toBeGreaterThan(0);
     // 14 Dec: the guard that decides whether a number is drawn sits further up than it used to, so the slice has to
     // reach it. Widened rather than the assertion loosened.
-    const block = card.slice(at - 1600, at + 900);
+    // 14 Dec: the no-score rule for rows outside the picked category added three lines to this block, so the window
+    // reaches further back. Widened rather than the assertion loosened.
+    const block = card.slice(at - 1900, at + 900);
     // 14 Dec: this line is the guard contract from #2230 - the block has to hold its own cardScore, whatever shape
     // the pill around it takes. It is asserted here so the two changes cannot drift apart again.
     expect(block).toContain("const cardScore = matchScore;");

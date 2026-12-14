@@ -48,6 +48,7 @@ import { phCapture } from "@/lib/analytics/posthog";
 
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore } from "@/lib/matcher/scoring";
+import { orderByExactCategory, splitByExactCategory } from "@/lib/jobs/exactCategory";
 import { cardMatchScore } from "@/lib/matcher/displayScore";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
 import { computeDetailRequirementChecks } from "@/lib/matcher/detailRequirementChecks";
@@ -2005,6 +2006,10 @@ function JobsPageInner() {
       result = capJobsPerCompany(result, 3, 30);
     }
 
+    // Owner, 14 Dec: the category the reader picked decides what the list is; the score decides the order inside it.
+    // A 58% row from another category never outranks a 32% row from the one they asked for.
+    result = orderByExactCategory(result, selectedCategory);
+
     return result;
   }, [
     liveJobs,
@@ -2034,6 +2039,14 @@ function JobsPageInner() {
   // own id, location and apply link inside the card's opened list.
   const openings = useMemo(() => openingsByCard(displayedJobs), [displayedJobs]);
   const listedJobs = useMemo(() => displayedJobs.filter((job) => openings.has(job.id)), [displayedJobs, openings]);
+  // Where the picked category stops and everything else begins. The boundary the reader sees is drawn from this, and
+  // the rows after it print no score at all.
+  const categorySplit = useMemo(() => splitByExactCategory(listedJobs, selectedCategory), [listedJobs, selectedCategory]);
+  // The boundary names the category the reader picked, in the words the filter chip uses.
+  const categoryBoundaryLabel = useMemo(
+    () => (selectedCategory ? (JOB_FUNCTION_VALUE_LABELS[selectedCategory] || selectedCategory) : ""),
+    [selectedCategory],
+  );
   // The continuation tail (sentinel, "Loading Positions...", Retry / Load More) belongs under cards. With nothing
   // on screen it is an empty column carrying one line of status, so it renders only when it has cards above it, or
   // when it is the recovery the empty state is suppressed for (see the empty-state gate below).
@@ -3361,6 +3374,7 @@ function JobsPageInner() {
                         // carries no number at all is the emergency deadline read (no preferences read, so nothing
                         // was scored): that one shows the explicit unavailable tile, never the resume prompt, because
                         // a resume cannot change a list that was never ranked against the reader.
+                        const outsideCategory = categorySplit.firstRelaxedIndex >= 0 && index >= categorySplit.firstRelaxedIndex;
                         const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
@@ -3370,7 +3384,17 @@ function JobsPageInner() {
                         return (
                           /* One card's crash stays in that card: without this a single bad value in a row reaches the
                              route's error boundary and replaces the whole feed with "Unable to load jobs". */
-                          <FeedRowBoundary key={job.id} jobId={job.id}>
+                          <React.Fragment key={job.id}>
+                          {index === categorySplit.firstRelaxedIndex && (
+                            <div data-testid="category-boundary" className="flex items-center gap-3 px-1 pt-2 pb-1">
+                              <span className="h-px flex-1 bg-[#CBD5E1]" />
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+                                More jobs outside {categoryBoundaryLabel}
+                              </span>
+                              <span className="h-px flex-1 bg-[#CBD5E1]" />
+                            </div>
+                          )}
+                          <FeedRowBoundary jobId={job.id}>
                           <motion.article
                             data-testid="job-card"
                             data-job-id={job.id}
@@ -3407,6 +3431,7 @@ function JobsPageInner() {
                               planUnknown={planUnknown}
                               isSaved={isSaved}
                               matchScore={matchScore}
+                              scoreHidden={outsideCategory}
                               signedIn={Boolean(user)}
                               scoreUnavailable={entitlementUnknown}
                               isRecent={isRecent}
@@ -3425,6 +3450,7 @@ function JobsPageInner() {
                             />
                           </motion.article>
                           </FeedRowBoundary>
+                          </React.Fragment>
                         );
                       })}
 
