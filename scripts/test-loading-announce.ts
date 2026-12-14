@@ -22,7 +22,10 @@ const LOADING_STATES: Array<{ file: string; marker: RegExp; note: string }> = [
   { file: "src/app/jobs/loading.tsx", marker: /animate-pulse/, note: "jobs route skeleton" },
   { file: "src/app/job-search/all/page.tsx", marker: /animate-spin/, note: "canonical redirect spinner" },
   { file: "src/app/onboarding/page.tsx", marker: /animate-spin/, note: "onboarding auth gate" },
-  { file: "src/app/auth/callback/page.tsx", marker: /animate-spin/, note: "auth callback spinner" },
+  // The sign-in hand-off now draws one shared load screen (owner, 14 Dec: "After signin - load screen"), so the
+  // indicator moved out of the callback page and into AppLoadScreen.tsx. The usage check below keeps the callback
+  // and login pinned to it, so this stays a check that those pages still show a loading state.
+  { file: "src/components/auth/AppLoadScreen.tsx", marker: /animate-spin/, note: "sign-in load screen" },
 ];
 
 for (const { file, marker, note } of LOADING_STATES) {
@@ -31,11 +34,21 @@ for (const { file, marker, note } of LOADING_STATES) {
   check(idx !== -1, `${note}: loading indicator still present (${file})`);
   const regionStart = src.lastIndexOf('role="status"', idx);
   check(regionStart !== -1 && regionStart > idx - 800, `${note}: indicator is inside a role="status" container`);
-  check(/role="status"[^>]*aria-label="[^"]+"/.test(src.slice(Math.max(0, idx - 800), idx + 200)), `${note}: status container has an aria-label`);
+  // A literal aria-label or a computed one: the contract is that the status region is named, not that the name is
+  // a string literal (the shared load screen takes its label as a prop).
+  check(/role="status"[^>]*aria-label=(\{[^}]+\}|"[^"]+")/.test(src.slice(Math.max(0, idx - 800), idx + 200)), `${note}: status container has an aria-label`);
   // Decorative indicator hidden: either on its own tag or on an enclosing
   // wrapper (skeleton sections hide whole regions).
   const window = src.slice(Math.max(0, idx - 800), src.indexOf(">", idx) + 1);
   check(window.includes('aria-hidden="true"'), `${note}: decorative indicator is aria-hidden (tag or wrapper)`);
+}
+
+// The pages that hand off after sign-in must still render that load screen.
+{
+  for (const page of ["src/app/auth/callback/page.tsx", "src/app/login/page.tsx", "src/app/onboarding/page.tsx"]) {
+    const src = fs.readFileSync(path.join(ROOT, page), "utf8");
+    check(/<AppLoadScreen/.test(src), `${page}: renders the shared sign-in load screen`);
+  }
 }
 
 // Shared Skeleton stays decorative. (Dashboard was retired; its legacy URL renders only a
