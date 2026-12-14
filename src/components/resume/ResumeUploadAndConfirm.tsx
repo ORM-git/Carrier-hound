@@ -45,6 +45,8 @@ import Link from "next/link";
 
 export interface ResumeUploadAndConfirmProps {
   onProfileConfirmed?: (profile: CandidateProfile) => void;
+  /** Called whenever the parse starts or stops, so the surface that owns the upload button can show a busy state. */
+  onParsingChange?: (parsing: boolean) => void;
   isPro?: boolean;
   selectedFile?: File | null;
   manualEntry?: boolean;
@@ -53,6 +55,7 @@ export interface ResumeUploadAndConfirmProps {
 
 export default function ResumeUploadAndConfirm({
   onProfileConfirmed,
+  onParsingChange,
   isPro,
   selectedFile = null,
   manualEntry = false,
@@ -74,6 +77,10 @@ export default function ResumeUploadAndConfirm({
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
   const [isLoadingProfile, setIsLoadingProfile] = useState(true);
   const [isParsing, setIsParsing] = useState(false);
+  // Owner, 15 Dec: on the resume page the reader picked a file and the screen did not change until the review
+  // appeared - no spinner, no busy button, nothing to say a parse was running. The parent owns that card and the
+  // button that opens the picker, so it has to know: every flip is reported, including the initial false.
+  useEffect(() => { onParsingChange?.(isParsing); }, [isParsing, onParsingChange]);
   const [parseError, setParseError] = useState<string | null>(null);
   // Owner report 11 Dec: a failed save only reached console.warn, so a user whose row did not save saw an empty
   // resume page with no error anywhere. The failure is now shown in the same flow, next to the button that failed.
