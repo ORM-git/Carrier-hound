@@ -98,7 +98,6 @@ import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapabilit
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
-import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
 import { feedFailureSentence, type FeedFailureReason } from "@/lib/jobs/feedFailureReason";
 import { useSecondsUntil } from "@/lib/ui/useSecondsUntil";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
@@ -528,6 +527,11 @@ function JobsPageInner() {
   const [totalCountScope, setTotalCountScope] = useState<"matched" | "unfiltered_estimate">("matched");
   const [appliedEligibility, setAppliedEligibility] = useState<{ countries: string[]; filteredOut: number } | null>(null);
   const [loadingJobs, setLoadingJobs] = useState<boolean>(true);
+  // When the page-1 request actually left. The slow notice measures from here, not from mount: the request does not
+  // leave until the bootstrap gate opens, so a clock started at mount fires before the request has spent any budget
+  // (measured 14 Dec: a 6s page 1 showed "Still loading the list. Try again" over skeletons for its last 3s).
+  const [feedRequestStartedAt, setFeedRequestStartedAt] = useState<number | null>(null);
+  const [bootstrapSlow, setBootstrapSlow] = useState(false);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
   // The answer carried rows, but they came from the server's degraded fallback pool: a real list, wider than the
   // filters the reader set. Said in one line above the cards rather than passed off as their own feed.
@@ -1535,6 +1539,7 @@ function JobsPageInner() {
     tailCursorRef.current = null;
     hasNextPageRef.current = false;
 
+    setFeedRequestStartedAt(Date.now());
     getLiveJobs({
       page: 1,
       pageSize: FEED_PAGE_SIZE,
@@ -2246,13 +2251,19 @@ function JobsPageInner() {
   // A continuation that can still produce content is in flight while the column is still empty: a client-side
   // filter hid every row. The first-page skeleton stays up until that attempt settles, so an empty column never
   // reads as "nothing here" while rows may still arrive.
-  // A first page that is taking longer than the bootstrap gate says so, in words that describe loading. This
-  // window is inside the normal load (gate 3 s, first card measured 6.2-7.3 s on a phone), so it must not offer
-  // Retry: nothing has failed yet. Retry belongs to the stall ceiling, where the card is a real error.
-  const bootstrapSlow = useSettlesAfter(
-    loadingJobs && displayedJobs.length === 0 && !isDegraded,
-    FEED_BOOTSTRAP_GATE_MS
-  );
+  // A first page that is taking longer than the bootstrap gate says so, in words that describe loading, measured
+  // from the moment page 1 actually left rather than from mount. This window is inside the normal load (gate 3 s,
+  // first card measured 6.2-7.3 s on a phone), so it must not offer Retry: nothing has failed yet. Retry belongs to
+  // the stall ceiling, where the card is a real error.
+  useEffect(() => {
+    if (!loadingJobs || displayedJobs.length > 0 || isDegraded || feedRequestStartedAt === null) {
+      setBootstrapSlow(false);
+      return;
+    }
+    const dueIn = Math.max(0, feedRequestStartedAt + FEED_BOOTSTRAP_GATE_MS - Date.now());
+    const timer = setTimeout(() => setBootstrapSlow(true), dueIn);
+    return () => clearTimeout(timer);
+  }, [loadingJobs, displayedJobs.length, isDegraded, feedRequestStartedAt]);
   const awaitingFirstRows =
     displayedJobs.length === 0 && !isDegraded && canLoadMore && (loadingJobs || loadingMore);
   // A stall the gate deadlines cannot see: the page-1 call can hang, and a hung fetch leaves no resource-timing
