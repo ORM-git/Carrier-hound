@@ -689,6 +689,12 @@ export interface ScoredJobResult<T = any> {
   score: number;
   breakdown: JobScoreBreakdown;
   reasons: string[];
+  /**
+   * True when an eligibility rule excluded the row (seniority, country, salary, or a title far above the reader's level).
+   * Distinct from "scored 0": since the number became the resume against the job, a row can score 0 for reasons that have
+   * nothing to do with eligibility, and the ranker must not drop a row for a score it was never able to earn.
+   */
+  ineligible?: boolean;
 }
 
 const GENERIC_ROLE_STOPWORDS = new Set([
@@ -941,6 +947,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
 
   if ((userExp === "senior" || userExp === "lead") && isJuniorOrEntry) {
     return {
+      ineligible: true,
       job,
       score: 0,
       breakdown: {
@@ -953,6 +960,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
 
   if (userExp === "director" && isJuniorOrEntry && !isDirectorTitle(job.title)) {
     return {
+      ineligible: true,
       job,
       score: 0,
       breakdown: {
@@ -969,6 +977,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     const eligible = isJobEligible(job, p.countries);
     if (!eligible) {
       return {
+      ineligible: true,
         job,
         score: 0,
         breakdown: {
@@ -1060,6 +1069,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
         // No 80% tolerance: minimum means minimum
         if (comparableAnnualMax !== null && comparableAnnualMax < answers.minSalary) {
           return {
+      ineligible: true,
             job,
             score: 0,
             breakdown: {
@@ -1133,6 +1143,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
         stated: { skills: false, experience: false, seniority: false, industry: false },
       },
       reasons: [...reasons, "Title far above your level"],
+      ineligible: true,
     };
   }
 
@@ -1199,11 +1210,10 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
     // With resume but no other onboarding answers: every job relevant to the resume stays eligible
     // (relevance gate only); resume match provides a soft score boost for ranking order.
     const relevance = prepareRelevance(answers);
-    const resume = prepareResume(answers!.resumeProfile);
-    const scored = jobs.filter((job) => isRelevantPrepared(job, relevance)).map((job) => ({
-      job,
-      score: scorePreparedResume(job, resume).score,
-    }));
+    const prepared = prepareAnswers(answers!);
+    const scored = jobs
+      .filter((job) => isRelevantPrepared(job, relevance))
+      .map((job) => ({ job, score: scorePrepared(job, prepared, now).score }));
 
     scored.sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
@@ -1242,13 +1252,14 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
     const isRoleException = baseForException !== null && exceptionTerms.some((t) => title.includes(t));
     const baseHere = isRoleException ? baseForException! : base;
     const fullHere = isRoleException ? (fullForException ?? baseHere) : full;
-    // Must have positive score from base onboarding answers (resume never qualifies on its own).
-    // A positive base score already passed the seniority and country hard filters (scorePrepared returns 0 on them).
+    // Eligibility is the hard filters, stated as such (owner, 14 Dec): the base answers carry no resume, so the base
+    // score is 0 for every row now - it can no longer be read as "ineligible". ineligible is set by the rules themselves
+    // (seniority, country, salary, title far above the reader's level), and the number a row is ranked by comes from the
+    // full answers, resume included.
     const baseScored = scorePrepared(job, baseHere, now);
-    if (baseScored.score <= 0) continue;
-    // The relevance gate also counts resume titles/skills, so it is checked on the full answers
+    if (baseScored.ineligible) continue;
     const fullScored = fullHere ? scorePrepared(job, fullHere, now) : baseScored;
-    if (fullScored.score <= 0) continue;
+    if (fullScored.ineligible) continue;
     // Relevance decides what the ranked feed admits; the score only describes a row that is admitted. Those used to
     // be one thing - an off-role row scored 0 and the check above dropped it. The score no longer zeroes an off-role
     // row (it describes the match instead, see scoreJobRecommendation), so the admission rule is stated here, on the

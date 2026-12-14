@@ -73,13 +73,13 @@ const PROFILES: Record<string, { answers: OnboardingAnswers; onRole: RegExp }> =
 };
 
 describe("relevance gate", () => {
-  it("the audit case: Commercial Counsel stays off-role for a backend developer, and scores in the 30s-40s", () => {
-    // The gate no longer zeroes the row: relevance decides whether the feed admits it (see the ranked-feed cases
-    // below), and the score describes how well it fits. Off-role with location, level and job type matching lands in
-    // the 40s at most, and never at 0, because a computed 0 is indistinguishable from "not scored".
+  it("the audit case: Commercial Counsel stays off-role for a backend developer, and scores low rather than at a base", () => {
+    // Owner, 14 Dec (second shape): the number is the resume against the job, so an off-role row scores what its parts
+    // actually earn - there is no base any more, and a base was what let an off-role row sit in the 30s-40s while
+    // looking like a measured match. Relevance still decides whether the feed admits it (the ranked-feed cases below);
+    // this is only about the number.
     const res = scoreJobRecommendation(remoteJob("c", "Commercial Counsel", "engineering"), PROFILES.backend.answers);
-    expect(res.score).toBeGreaterThanOrEqual(30);
-    expect(res.score).toBeLessThan(50);
+    expect(res.score).toBeLessThan(30);
     expect(res.reasons.join(" ")).toMatch(/No overlap with your target role/);
   });
 

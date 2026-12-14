@@ -21,12 +21,12 @@ const base: LiveJob = {
 const zeroJob: LiveJob = {
   ...base,
   matchScore: 50,
-  matchBreakdown: { role: 0, location: 0, level: 0, jobType: 0, recency: 0 },
+  matchBreakdown: { skills: 0, experience: 0, seniority: 0, industry: 0, recency: 0 },
 };
 const realJob: LiveJob = {
   ...base,
   matchScore: 99,
-  matchBreakdown: { role: 100, location: 100, level: 100, jobType: 80, recency: 0 },
+  matchBreakdown: { skills: 100, experience: 100, seniority: 100, industry: 80, recency: 0 },
 };
 // A Free viewer only reaches the match card when the row carries the server's non-paid-input score, so the Free case
 // needs a real .f. revision or it asserts nothing: without it scoreState never reaches ready and no card renders.
@@ -67,7 +67,14 @@ describe("an empty breakdown is not drawn", () => {
     render(detail(realJob, true));
     expect(screen.queryByTestId("desktop-pref-subscores")).not.toBeNull();
     expect(screen.queryByTestId("mobile-pref-score")).not.toBeNull();
-    expect(screen.getAllByText("Role").length).toBeGreaterThan(0);
+    // Owner, 14 Dec (second shape): the tiles are the resume's four parts, not the preference filters.
+    // The three that contributed most are named (owner, 13 Dec); industry 80 is the fourth on this row.
+    for (const label of ["Skills", "Experience", "Seniority"]) {
+      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+    }
+    expect(screen.queryAllByText("Industry").length).toBe(0);
+    expect(screen.queryAllByText("Role").length).toBe(0);
+    expect(screen.queryAllByText("Location").length).toBe(0);
   });
 
   it("the mobile tile row is suppressed for Pro too", () => {

@@ -31,7 +31,7 @@ export interface DemoSampleProfile {
 
 export const DEMO_SAMPLE_PROFILES: readonly DemoSampleProfile[] = [
   {
-    categories: ["engineering", "devops", "qa-testing"],
+    categories: ["engineering", "software", "devops", "qa-testing", "mobile-dev", "cyber-security"],
     profile: {
       jobTitles: ["Software Engineer", "Backend Developer"],
       preferredRoles: ["Software Engineer"],
@@ -40,7 +40,7 @@ export const DEMO_SAMPLE_PROFILES: readonly DemoSampleProfile[] = [
     },
   },
   {
-    categories: ["data", "ai"],
+    categories: ["data", "ai", "data-analytics", "ai-ml"],
     profile: {
       jobTitles: ["Data Analyst", "Data Scientist"],
       preferredRoles: ["Data Analyst"],
@@ -49,7 +49,7 @@ export const DEMO_SAMPLE_PROFILES: readonly DemoSampleProfile[] = [
     },
   },
   {
-    categories: ["marketing"],
+    categories: ["marketing", "writing"],
     profile: {
       jobTitles: ["Marketing Executive", "Digital Marketing Specialist"],
       preferredRoles: ["Marketing Executive"],
@@ -103,7 +103,7 @@ export const DEMO_SAMPLE_PROFILES: readonly DemoSampleProfile[] = [
     },
   },
   {
-    categories: ["operations", "logistics"],
+    categories: ["operations", "logistics", "construction-trades"],
     profile: {
       jobTitles: ["Operations Executive", "Operations Manager"],
       preferredRoles: ["Operations Executive"],
@@ -145,7 +145,12 @@ for (const entry of DEMO_SAMPLE_PROFILES) {
   for (const category of entry.categories) BY_CATEGORY.set(category, entry.profile);
 }
 
-/** The last-resort profile: the general one, used for a category no fixture names. */
+/**
+ * The last-resort profile: the general one, used for a category no fixture names.
+ *
+ * Keys are the values ingestion writes into jobs.category AND the canonical taxonomy slugs the UI uses (software,
+ * mobile-dev, cyber-security, data-analytics, ai-ml, writing), so a caller may pass either without normalising first.
+ */
 export const DEMO_SAMPLE_RESUME: ResumeRankingSignals = DEMO_SAMPLE_PROFILES[DEMO_SAMPLE_PROFILES.length - 1].profile;
 
 /** The sample profile for a category value, falling back to the general one rather than to nothing. */
