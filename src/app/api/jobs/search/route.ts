@@ -298,9 +298,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
       // The posting body lives in job_descriptions.description_text; jobs.description is empty for almost every row
       // (measured 14 Dec: 60 of 60 newest rows). One read for this id, the same pair the pro route uses, so the score
-      // and the payload read the text the pro route reads. Server-side only: every non-Pro mapper below still masks
-      // description to "".
-      if (rawJobRow) {
+      // and the payload read the text the pro route reads. Pro only: a non-Pro payload masks description to "" by
+      // design, so reading 60KB of text for that reader buys nothing and costs a round trip on the majority of search
+      // traffic (owner, 14 Dec: gate the read on the same entitlement that decides the masking).
+      if (rawJobRow && isPro) {
         const descMap = await loadJobDescriptionsMap(supabaseAdmin, [(rawJobRow as any).id]);
         (rawJobRow as any).description = resolveDescription((rawJobRow as any).description, descMap.get((rawJobRow as any).id));
       }
@@ -1652,9 +1653,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     // One read of job_descriptions for the ids on this page, before anything reads a row: the payload's description
     // field, the experience chip, the Pro keywords and the score all derive from the same row object, so hydrating it
-    // once here is what makes search answer the way the pro route answers. Server-side only; the mappers below still
-    // mask description to "" for every non-Pro reader.
-    if (Array.isArray(rows) && rows.length > 0) {
+    // once here is what makes search answer the way the pro route answers. Pro only, for the same reason as the single
+    // branch: a non-Pro payload masks description to "", so the read would be cost without benefit. Free search keeps
+    // exactly today's speed.
+    if (isPro && Array.isArray(rows) && rows.length > 0) {
       const pageDescMap = await loadJobDescriptionsMap(supabaseAdmin, rows.map((r: any) => r.id));
       for (const r of rows as any[]) {
         r.description = resolveDescription(r.description, pageDescMap.get(r.id));

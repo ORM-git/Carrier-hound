@@ -86,9 +86,10 @@ beforeEach(() => {
 });
 
 describe("the search route reads the posting body from job_descriptions", () => {
-  // Skipped rather than faked: the route reports isPro false in this harness even with @/lib/billing/serverEntitlement
-  // stubbed the way the pro route's own tests stub it, so a Pro payload assertion here would pass for the wrong reason.
-  // The server-side row is proven to carry the text by the chip test below; the payload field itself is unverified.
+  // Skipped rather than faked. The chip proves the server-side row carries the text, but the payload's description is
+  // still "" for a Pro reader in this harness: the lean list mapper hardcodes "" and the session re-query path builds
+  // its rows again without hydrating. Which of those two serves a Pro list request is not settled, so an assertion here
+  // would be pinning a guess. The PR body names both.
   it.skip("a Pro row carries the stored text, not the empty jobs.description column", async () => {
     const res = await search(req(`http://localhost/api/jobs/search?q=controls%20engineer`));
     expect(res.status).toBe(200);
