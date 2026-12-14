@@ -4,6 +4,8 @@ import React, { useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import { useCategoryCatalog } from "./useCategoryCatalog";
+import { SETTLE_BOUND_MS } from "@/lib/jobs/feedBootstrapGate";
+import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
 
 /**
  * Canonical Job Function picker (owner, 5 Dec; PC surfaces): selected chip with x, a search input,
@@ -38,6 +40,8 @@ export default function JobFunctionPicker({
   // phone panel offered a different 18. The taxonomy-derived list is gone from this component on purpose: two
   // hand-kept lists had already drifted from the data and from each other.
   const { options, loading, degraded } = useCategoryCatalog();
+  // A catalog read that never answers must not leave the list saying "Loading categories..." for ever.
+  const loadingSettled = useSettlesAfter(Boolean(loading), SETTLE_BOUND_MS);
 
   const q = query.trim().toLowerCase();
   // A reader types "data" and expects "Data & Analytics" back, so the label is what the search reads; the id is
@@ -86,7 +90,7 @@ export default function JobFunctionPicker({
         <div className="flex-1 overflow-y-auto py-1.5" role="listbox" aria-label="Job function categories">
           {visible.length === 0 && (
             <p className="px-3 py-2 text-[12px] text-[#64748B]" data-testid={`${idPrefix}-empty`}>
-              {degraded
+              {degraded || (loading && loadingSettled)
                 ? "Categories are unavailable right now."
                 : loading
                   ? "Loading categories..."

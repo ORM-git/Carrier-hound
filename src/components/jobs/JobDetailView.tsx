@@ -17,6 +17,8 @@ import React, { useMemo, useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { LiveJob, isEarlyApplicant } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
+import { SETTLE_BOUND_MS } from "@/lib/jobs/feedBootstrapGate";
+import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
 import { CandidateProfile } from "@/lib/resume/types";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, isMatchScoreSuppressed, toFitInput } from "@/lib/matcher/scoring";
 import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
@@ -334,6 +336,8 @@ export default function JobDetailView({
   const [isScrolled, setIsScrolled] = useState(false);
   const [shareStatus, setShareStatus] = useState<"idle" | "success" | "error">("idle");
   const [companyProfileLoading, setCompanyProfileLoading] = useState(false);
+  // A company read that never answers must not leave the panel saying "Loading company jobs…" for ever.
+  const companyProfileSettled = useSettlesAfter(companyProfileLoading, SETTLE_BOUND_MS);
   const [companyScrollVersion, setCompanyScrollVersion] = useState(0);
 
   const scrollToCompany = useCallback(() => {
@@ -1457,7 +1461,7 @@ export default function JobDetailView({
 
             <div className="hidden sm:block pt-3 border-t border-[#E2E8F0] space-y-2" data-testid="company-other-jobs">
               <h3 className="text-sm font-bold text-[#0F172A]">Other open jobs at {isUnlocked ? job.company : "this employer"}</h3>
-              {companyProfileLoading ? <p role="status" className="text-xs text-[#64748B]">Loading company jobs…</p> : companyProfile?.jobs.status === "error" ? <p role="status" className="text-xs text-[#64748B]">Company jobs could not be loaded.</p> : companyProfile?.jobs.status === "ready" && companyProfile.jobs.jobs.length === 0 ? <p className="text-xs text-[#64748B]">No other open jobs found.</p> : companyProfile?.jobs.status === "ready" ? companyProfile.jobs.jobs.map((companyJob) => <button key={companyJob.id} type="button" onClick={() => onSelectJob?.({ ...job, ...companyJob, postedAt: companyJob.postedAt || undefined, date: companyJob.postedAt || "", salary: "", category: job.category, remote: false, country: "", type: job.type, directSource: true, applyUrl: "", description: "", skills: [], companyId: companyProfile.companyId, company_id: companyProfile.companyId, companyProfile: undefined, matchScore: null })} className="w-full min-w-0 text-left p-3 rounded-xl border border-[#E2E8F0] hover:border-[#93C5FD] hover:bg-[#EFF6FF] transition flex items-start gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"><div className="min-w-0 flex-1"><div className="text-xs font-bold text-[#0F172A] break-words">{companyJob.title}</div></div></button>) : <p className="text-xs text-[#64748B]">Company jobs are unavailable for this employer.</p>}
+              {companyProfileLoading && !companyProfileSettled ? <p role="status" className="text-xs text-[#64748B]">Loading company jobs…</p> : companyProfileLoading ? <p role="status" data-testid="company-jobs-unavailable" className="text-xs text-[#64748B]">Company jobs are unavailable right now.</p> : companyProfile?.jobs.status === "error" ? <p role="status" className="text-xs text-[#64748B]">Company jobs could not be loaded.</p> : companyProfile?.jobs.status === "ready" && companyProfile.jobs.jobs.length === 0 ? <p className="text-xs text-[#64748B]">No other open jobs found.</p> : companyProfile?.jobs.status === "ready" ? companyProfile.jobs.jobs.map((companyJob) => <button key={companyJob.id} type="button" onClick={() => onSelectJob?.({ ...job, ...companyJob, postedAt: companyJob.postedAt || undefined, date: companyJob.postedAt || "", salary: "", category: job.category, remote: false, country: "", type: job.type, directSource: true, applyUrl: "", description: "", skills: [], companyId: companyProfile.companyId, company_id: companyProfile.companyId, companyProfile: undefined, matchScore: null })} className="w-full min-w-0 text-left p-3 rounded-xl border border-[#E2E8F0] hover:border-[#93C5FD] hover:bg-[#EFF6FF] transition flex items-start gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"><div className="min-w-0 flex-1"><div className="text-xs font-bold text-[#0F172A] break-words">{companyJob.title}</div></div></button>) : <p className="text-xs text-[#64748B]">Company jobs are unavailable for this employer.</p>}
             </div>
 
             {/* Secondary report issue link */}

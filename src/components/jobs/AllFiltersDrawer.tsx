@@ -8,6 +8,8 @@ import { JobFilterValues } from "./JobFilterBar";
 import { activeFilterGroupCount } from "@/lib/jobs/activeFilterCount";
 import { CANONICAL_EXPERIENCE_LEVELS, EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
 import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
+import { SETTLE_BOUND_MS } from "@/lib/jobs/feedBootstrapGate";
+import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import {
   DATE_POSTED_FILTER_LABELS,
@@ -136,6 +138,9 @@ export default function AllFiltersDrawer({
     ...f,
     countryCode: f.countryCode || savedFallback?.countryCode || "",
   });
+  // A capability read that never answers must not leave the control saying "checking" for ever. Declared with
+  // the other hooks, above the `!isOpen` early return, so the hook order is the same on every render.
+  const yearsCheckingSettled = useSettlesAfter(Boolean(yearsControl?.checking), SETTLE_BOUND_MS);
   const [draft, setDraft] = useState<JobFilterValues>(() => seedDraft(filters));
   const [activeSection, setActiveSection] = useState<SectionId>("basic");
   const [openExcl, setOpenExcl] = useState(false);
@@ -782,9 +787,9 @@ export default function AllFiltersDrawer({
 
               <div className={CARD}>
                 <span className={LABEL}>Years of experience required</span>
-                {yearsControl?.checking ? (
+                {yearsControl?.checking && !yearsCheckingSettled ? (
                   unavailable("Checking whether required years can be used...")
-                ) : !yearsControl || !yearsControl.ready ? (
+                ) : !yearsControl || !yearsControl.ready || yearsControl?.checking ? (
                   unavailable("Required years of experience is not available right now.")
                 ) : !yearsControl.tabSupported ? (
                   unavailable("Required years applies to the Recommended feed only. Switch to Recommended to use it.")

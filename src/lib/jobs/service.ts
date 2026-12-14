@@ -236,6 +236,8 @@ export interface GetJobsResult {
    * instead of presenting a broader set as the reader's own feed.
    */
   widerSet?: boolean;
+  /** Why the server degraded this answer (`x-cm-degraded`), so the notice can say which fallback it is. */
+  degradedReason?: string | null;
   error?: string | null;
   /**
    * Set with error "unknown-category": the category the server rejected. A caller error, not a load failure - the
@@ -966,7 +968,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               // Rows served from a degraded pool are wider than the filters that were asked for. The list renders
               // (never blank rows in hand), and this is what lets the page say the set is wider rather than pass a
               // corpus-wide fallback off as the reader's own feed.
-              ...(degraded && rows.length > 0 ? { widerSet: true } : {}),
+              ...(degraded && rows.length > 0
+                ? { widerSet: true, degradedReason: typeof json.degraded === "string" ? json.degraded : null }
+                : {}),
               // The server's entitlement answer for this request, so the page never has to gate the feed on
               // the client's own billing read.
               ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
