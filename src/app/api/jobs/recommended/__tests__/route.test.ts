@@ -3565,6 +3565,61 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   // fallback that runs later, which means "a degraded read is never written" is true by construction, and this test
   // is a regression guard against someone moving the write below the fallbacks - not a proof that a guard clause
   // fires. The two tests below are the ones a removed guard clause actually fails.
+  it("a request whose answer was the deadline page writes nothing, even after the abandoned handler finishes", async () => {
+    // Owner, 14 Dec: a degraded answer must never populate a cache that healthy readers are served from.
+    // withResponseDeadline detaches the losing branch rather than cancelling it, so the handler that lost the race
+    // keeps running; without the guard it reached this write up to a minute later. The first jobs read is delayed
+    // 1.5s against a 500ms deadline, so the answer is the deadline page at ~0.5s and the read resolves at ~1.5s. The
+    // test then waits 2s after the response: half a second past the earliest moment the abandoned handler could reach
+    // the write, which is enough for it to have written if the guard were missing (measured: it wrote within 2s).
+    process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "500";
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
+    let jobsQueries = 0;
+    const delayed = (b: any, ms: number): any =>
+      new Proxy(b, {
+        get(t, p) {
+          if (p === "then") {
+            return (onF: any, onR: any) =>
+              new Promise((res2: any, rej2: any) =>
+                setTimeout(() => {
+                  try {
+                    Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                  } catch (e) {
+                    rej2(e);
+                  }
+                }, ms)
+              );
+          }
+          const v = (t as any)[p];
+          if (typeof v !== "function") return v;
+          return (...args: any[]) => {
+            const r = v.apply(t, args);
+            return r && typeof r.then === "function" ? delayed(r, ms) : r;
+          };
+        },
+      });
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => {
+        const builder = db.from(table);
+        if ((table === "jobs" || table === "jobs_public") && jobsQueries++ === 0) return delayed(builder, 1500);
+        return builder;
+      },
+    };
+    try {
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+      const body = await res.json();
+      expect(body.degraded).toBe("deadline-fallback");
+      expect(puts.length).toBe(0);
+      await new Promise((r) => setTimeout(r, 2000));
+      expect(puts.length).toBe(0);
+    } finally {
+      delete (globalThis as any).__mockSupabaseClient;
+      delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+    }
+  }, 30000);
+
   it("an empty pool is never cached: a filter that matches nothing writes no entry", async () => {
     // The guard clause this one fails when removed is `data.length > 0`. An empty pool is not a healthy pool: caching
     // it would answer every reader with the same filters an empty page for the whole TTL, even after rows arrive.
