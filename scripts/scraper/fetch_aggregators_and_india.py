@@ -48,9 +48,11 @@ INDIA_LOCATIONS: tuple[str, ...] = (
 )
 
 JOBSPY_SITES: tuple[str, ...] = ("linkedin", "indeed", "naukri")
-# Source policy: no LinkedIn / Indeed / Naukri imports through JobSpy. Blocked sites are never scraped and any
-# row reporting one is dropped. Other sources (Arbeitnow, ATS boards) are unaffected.
-BLOCKED_JOBSPY_SITES: frozenset[str] = frozenset({"linkedin", "indeed", "naukri"})
+# Source policy: the owner approved LinkedIn / Indeed / Naukri imports through JobSpy (14 Dec 2026), so nothing
+# is blocked here any more. The gate is kept rather than deleted: it is the one switch that stops these three
+# sites being scraped, and rows from a blocked site are still dropped. Rows land with source_type='jobspy',
+# which sourcePolicy.ts hides from every surface, so a bad run costs nothing visible.
+BLOCKED_JOBSPY_SITES: frozenset[str] = frozenset()
 
 
 def _slugify(value: str) -> str:
