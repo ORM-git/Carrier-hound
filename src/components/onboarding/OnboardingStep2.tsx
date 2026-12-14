@@ -8,12 +8,13 @@ import { isOnboardingStep2EnabledClient } from "@/config/onboarding";
 import { validateAndNormalizeLinkedInUrl } from "@/lib/onboarding/step2";
 import { MAX_RESUME_SIZE_BYTES, RESUME_MIME } from "@/lib/onboarding/step2Resume";
 import {
+  RESUME_PARSING_HINT,
   RESUME_REQUIRED_ACTION,
   RESUME_REQUIRED_BODY,
   RESUME_REQUIRED_STEP_HINT,
   RESUME_REQUIRED_TITLE,
-  RESUME_UNREADABLE_HINT,
   resumeStepState,
+  resumeUnreadableHint,
 } from "@/lib/onboarding/resumeRequired";
 import OnboardingProcessingScreen from "./OnboardingProcessingScreen";
 
@@ -136,14 +137,27 @@ export default function OnboardingStep2({
   // Owner, 14 Dec: the resume step is required for new onboarding, so there is no skip path left. The dialog that
   // used to ask "Are you sure?" now explains why the step is required and offers the upload: it is not a way past it.
   const [resumeRequiredOpen, setResumeRequiredOpen] = useState(false);
-  /** Whether the resume step is satisfied: a stored file we could read. Drives the copy, the button and the dialog. */
-  const resumeState = resumeStepState(Boolean(resumeName), resumeParse?.status);
   const [resumeUploading, setResumeUploading] = useState(initialUploading);
   const [pendingUploadName, setPendingUploadName] = useState<string | null>(
     initialUploading ? (initialResumeName || "Alex_Morgan_Resume_2026.pdf") : null
   );
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  /** Whether the resume step is satisfied: a stored file we could read. Drives the copy, the button and the dialog. */
+  const resumeState = resumeStepState({
+    uploading: resumeUploading,
+    hasFile: Boolean(resumeName),
+    status: resumeParse?.status,
+  });
+  // A reader who taps Continue while the parse is still running has done what the step asks, so the tap is not
+  // refused and not thrown away: it is held here and completed the moment the answer arrives (owner, 15:00).
+  const [continueWhenParsed, setContinueWhenParsed] = useState(false);
+  useEffect(() => {
+    if (!continueWhenParsed || resumeUploading) return;
+    setContinueWhenParsed(false);
+    if (resumeState === "ready") onFinish();
+    else setResumeRequiredOpen(true);
+  }, [continueWhenParsed, resumeUploading, resumeState, onFinish]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mobileFileInputRef = useRef<HTMLInputElement>(null);
@@ -265,7 +279,15 @@ export default function OnboardingStep2({
   }, [resumeFile]);
 
   const handleFinish = () => {
-    if (isSaving || resumeUploading || linkedinSaving) return;
+    if (isSaving || linkedinSaving) return;
+    // A tap while the resume is still being read is accepted and held, never refused: the reader did what the step
+    // asked, so the step waits for the answer and continues on its own (owner, 15:00). The button stays tappable
+    // during the upload for exactly this case; the dropzone and Back stay locked so nothing is reported as saved.
+    if (isFeatureEnabled && resumeState === "parsing") {
+      setContinueWhenParsed(true);
+      return;
+    }
+    if (resumeUploading) return;
     // Owner, 14 Dec: the resume step cannot be skipped. Anything short of a stored, readable resume opens the
     // explanation instead of leaving the step - with the flag OFF there is nothing to upload, so nothing is required.
     if (isFeatureEnabled && resumeState !== "ready") {
@@ -527,7 +549,7 @@ export default function OnboardingStep2({
               <span className="text-xs md:text-sm font-semibold text-zinc-400 dark:text-zinc-500">Step 2 of 2</span>
               <button
                 type="button"
-                disabled={isSaving || resumeUploading || linkedinSaving}
+                disabled={isSaving || linkedinSaving}
                 onClick={handleFinish}
                 data-testid="btn-onboarding-finish-mobile"
                 aria-describedby={isFeatureEnabled && resumeState !== "ready" ? "resume-required-hint-mobile" : undefined}
@@ -543,7 +565,7 @@ export default function OnboardingStep2({
                 aria-live="polite"
                 className="text-[11px] md:text-xs font-semibold text-zinc-500 dark:text-zinc-400"
               >
-                {RESUME_REQUIRED_STEP_HINT}
+                {resumeState === "parsing" ? RESUME_PARSING_HINT : RESUME_REQUIRED_STEP_HINT}
               </p>
             )}
           </div>
@@ -849,7 +871,7 @@ export default function OnboardingStep2({
                 <span className="text-sm font-semibold text-zinc-400 dark:text-zinc-500">Step 2 of 2</span>
                 <button
                   type="button"
-                  disabled={isSaving || resumeUploading || linkedinSaving}
+                  disabled={isSaving || linkedinSaving}
                   onClick={handleFinish}
                   data-testid="btn-onboarding-finish"
                   aria-describedby={isFeatureEnabled && resumeState !== "ready" ? "resume-required-hint" : undefined}
@@ -869,7 +891,7 @@ export default function OnboardingStep2({
                   aria-live="polite"
                   className="text-xs font-semibold text-zinc-500 dark:text-zinc-400"
                 >
-                  {RESUME_REQUIRED_STEP_HINT}
+                  {resumeState === "parsing" ? RESUME_PARSING_HINT : RESUME_REQUIRED_STEP_HINT}
                 </p>
               )}
             </div>
@@ -908,7 +930,7 @@ export default function OnboardingStep2({
                 data-testid="resume-required-unreadable"
                 className="text-sm leading-relaxed text-red-700 dark:text-red-300"
               >
-                {RESUME_UNREADABLE_HINT}
+                {resumeUnreadableHint(resumeParse?.reason)}
               </p>
             )}
             <div className="flex flex-col gap-2 pt-1">

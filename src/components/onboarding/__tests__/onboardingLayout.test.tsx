@@ -348,6 +348,32 @@ describe("Step 2: the resume step is required and cannot be skipped", () => {
     expect(onFinish).not.toHaveBeenCalled();
   });
 
+  it("a Continue tapped while the parse is still running waits for it and then finishes on its own", async () => {
+    let resolveUpload!: (r: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((r) => (resolveUpload = r))));
+    const onFinish = vi.fn();
+    render(<OnboardingStep2 onBack={() => {}} onFinish={onFinish} isSaving={false} authToken="t" />);
+    fireEvent.change(screen.getByTestId("input-resume-file"), {
+      target: { files: [new File(["%PDF-1.4 x"], "cv.pdf", { type: "application/pdf" })] },
+    });
+    // The tap is neither refused nor thrown away: no dialog, nothing finishes yet.
+    fireEvent.click(screen.getByTestId("btn-onboarding-finish"));
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("resume-required-dialog")).toBeNull();
+
+    await act(async () =>
+      resolveUpload(
+        new Response(
+          JSON.stringify({ ok: true, fileName: "cv.pdf", parse: { status: "parsed", source: "rules", skillsCount: 3 } }),
+          { status: 200 }
+        )
+      )
+    );
+    // The parse landed, so the held Continue completes without another tap.
+    await waitFor(() => expect(onFinish).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("resume-required-dialog")).toBeNull();
+  });
+
   it("a stored resume we could read satisfies the step: Continue finishes without a dialog", () => {
     const onFinish = vi.fn();
     render(
@@ -828,7 +854,7 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("upload pending: the button and Skip/Finish lock, so an unfinished upload is never reported as saved or skipped past", async () => {
+  it("upload pending: the dropzone and Back lock; Continue stays tappable but only waits, so nothing is reported as saved", async () => {
     const d = deferred<Response>();
     vi.stubGlobal("fetch", (fetchMock = vi.fn(() => d.promise)));
     const onFinish = vi.fn();
@@ -836,8 +862,9 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
     fireEvent.change(screen.getByTestId("input-resume-file-mobile"), { target: { files: [pdf()] } });
     await waitFor(() => expect(screen.getByTestId("resume-dropzone-mobile").textContent).toContain("Uploading and reading"));
     expect((screen.getByTestId("resume-dropzone-mobile") as HTMLButtonElement).disabled).toBe(true);
-    expect(finish().disabled).toBe(true);
     expect((screen.getByTestId("btn-step2-back-mobile") as HTMLButtonElement).disabled).toBe(true);
+    // Owner, 15:00: the tap is held, not refused - and nothing finishes until the file has been read.
+    expect(finish().disabled).toBe(false);
     fireEvent.click(finish());
     expect(onFinish).not.toHaveBeenCalled();
     expect(screen.queryByTestId("resume-success-mobile")).toBeNull();
