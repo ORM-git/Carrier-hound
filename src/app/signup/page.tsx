@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import GuideHeader from "@/components/GuideHeader";
 import { createClient } from "@/lib/supabase/client";
-import { getValidReturnUrl, getAuthUser } from "@/lib/auth/session";
+import { getValidReturnUrl, getValidatedAuthUser } from "@/lib/auth/session";
 import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
 import { getSiteUrl } from "@/lib/siteUrl";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
@@ -95,7 +95,7 @@ export default function SignupPage() {
       params.get("returnTo") || params.get("return_to") || params.get("next"),
       "/onboarding"
     );
-    getAuthUser().then(async (user) => {
+    getValidatedAuthUser().then(async (user) => {
       if (cancelled || !user) return;
       const target = await resolvePostAuthDestination(createClient(), user.id, destination).catch(() =>
         onboardingRedirectFor(destination)

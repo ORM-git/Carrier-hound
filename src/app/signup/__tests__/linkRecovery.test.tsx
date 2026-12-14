@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({ resend: vi.fn(), signUp: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
 vi.mock("@/components/GuideHeader", () => ({ default: () => null }));
 vi.mock("@/components/Footer", () => ({ default: () => null }));
-vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => null, getValidReturnUrl: (_s: any, f: any) => f }));
+vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => null, getValidatedAuthUser: async () => null, getValidReturnUrl: (_s: any, f: any) => f }));
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({ auth: { resend: mocks.resend, signUp: mocks.signUp, signInWithOAuth: vi.fn() } }),
 }));
