@@ -3309,13 +3309,65 @@ describe("6. A degraded answer never ships an empty page", () => {
     delete (globalThis as any).__mockSupabaseClient;
   });
 
+    /**
+     * The same hang as hangFirstJobsQueries, except that it never hangs the indexed probe.
+     *
+     * The test below is about what happens when the indexed probe fills the page, so the probe is its subject and it
+     * must not be one of the queries the hang lands on. Hanging by ordinal made that positional: whether the probe was
+     * the third jobs query or the fourth depended on whether the windowed pool ran at all, which depends on how much
+     * budget the hung queries had already burned. That is why the count-based version passed in 2.0s locally and
+     * failed twice in CI shard 1/2 - the route was fine, the machine was busy.
+     *
+     * A query is the probe when it carries the indexed country branch and not the branch no index can serve. Every
+     * other jobs query - the strict pool, the plain pool, the windowed pool - hangs, as before.
+     */
+    const hangBudgetedPoolsButNotTheProbe = async (hangCount: number) => {
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let hung = 0;
+      const isIndexedProbe = (text: string) => text.includes("country_code") && !text.includes("remote_eligibility");
+      const wrap = (builder: any, table: string): any => {
+        const parts: string[] = [];
+        const counted = table === "jobs" || table === "jobs_public";
+        const proxy = (b: any): any =>
+          new Proxy(b, {
+            get(t, p) {
+              if (p === "then") {
+                return (onF: any, onR: any) => {
+                  const hangIt = counted && !isIndexedProbe(parts.join(" | ")) && hung++ < hangCount;
+                  return new Promise((res2, rej2) =>
+                    setTimeout(() => {
+                      try {
+                        Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                      } catch (e) {
+                        rej2(e);
+                      }
+                    }, hangIt ? 60000 : 0)
+                  );
+                };
+              }
+              const v = (t as any)[p];
+              if (typeof v !== "function") return v;
+              return (...args: any[]) => {
+                parts.push(args.filter((a) => typeof a === "string").join(" "));
+                const r = v.apply(t, args);
+                return r && typeof r.then === "function" ? proxy(r) : r;
+              };
+            },
+          });
+        return proxy(builder);
+      };
+      (globalThis as any).__mockSupabaseClient = { ...db, from: (table: string) => wrap(db.from(table), table) };
+      return () => { delete (globalThis as any).__mockSupabaseClient; };
+    };
+
   it("the indexed probe fills the page, so the fallback never pays for the full predicate", async () => {
     // The full eligibility predicate is an OR whose branches cannot all be served by an index, so on its own it turned
     // the cheapest read in the route into a table scan. The probe uses only the indexed branches - the partial btrees
     // on remote_scope and country_code and the GIN trigram index on location - which admit a SUBSET of the same rows.
     // When it fills the page there is no reason to run the expensive one.
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
-    const restore = await hangFirstJobsQueries(3);
+    const restore = await hangBudgetedPoolsButNotTheProbe(3);
     try {
       // Eight rows the probe can see, a page of five: the probe alone fills it.
       const manyEligible = Array.from({ length: 8 }, (_, i) =>
@@ -3327,12 +3379,16 @@ describe("6. A degraded answer never ships an empty page", () => {
       const body = await res.json();
       expect(res.status).toBe(200);
       expect(body.degraded).toBe("pool-timeout-fallback");
-      const afterHang = state.reads.slice(-2);
-      // One cheap read, and it carries the indexed country clause...
-      expect(afterHang.length).toBe(1);
-      expect(afterHang[0].clauses.join(" | ")).toContain("country_code.eq.IN");
-      // ...and not the branch no index can serve.
-      expect(afterHang[0].clauses.join(" | ")).not.toContain("remote_eligibility.eq.worldwide");
+      // The page was served, and no read the route made carries the branch no index can serve. This is the claim the
+      // test is named for, and it is deliberately not a read count: the count depended on the clock and on which query
+      // the hang landed on, so it measured the machine. A route that pays for the full predicate reds this wherever
+      // the extra read happens and however long it took.
+      const clauses = state.reads.map((r) => r.clauses.join(" | "));
+      // The page was served by the indexed probe: the last read the route made carries the indexed country branch, so
+      // nothing after it had to run to fill the page.
+      expect(clauses[clauses.length - 1]).toContain("country_code.eq.IN");
+      // And no read it made carries the branch no index can serve.
+      expect(clauses.filter((c) => c.includes("remote_eligibility.eq.worldwide"))).toEqual([]);
     } finally {
       restore();
       delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
