@@ -1180,7 +1180,20 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             invalidCategory: String(badBody.category || category || ""),
           };
         }
-        log.warn("Server search responded 400, falling back to public preview query.");
+        // A 400 that is not an unknown category is a caller error too: the request the page built is malformed (an
+        // invalid industry or excluded-skills param). The public-preview query below would answer it with a
+        // different, unranked list and no notice, which reads as success and hands the reader rows they did not ask
+        // for. The caller error is the honest answer, and the page already has a surface for a failed request.
+        log.warn("Server search rejected the request (400); answering the caller error instead of a different list", {
+          routeError: typeof badBody?.error === "string" ? badBody.error : null,
+        });
+        return {
+          jobs: [],
+          totalCount: null,
+          nextCursor: null,
+          hasNextPage: false,
+          error: "bad-request",
+        };
       } else {
         log.warn(`Server search responded with status ${res.status}, falling back to public preview query.`);
       }
