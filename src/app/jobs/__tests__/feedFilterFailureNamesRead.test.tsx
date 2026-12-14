@@ -101,3 +101,18 @@ describe("a failure that names the read it could not complete", () => {
     expect(screen.getByRole("alert").textContent || "").toContain("Couldn't load more jobs.");
   }, 20000);
 });
+
+describe("a caller error still takes the card it always took", () => {
+  it("a 400 the page sent by mistake keeps the card, its generic sentence and its Retry", async () => {
+    // The route answers 400 for a malformed param; the service answers it once, without a retry (see
+    // feedCallerErrorOneRequest). Nothing about the reader's surface changes: the card, the generic sentence and the
+    // Retry are the same as before that change, because the field-level message is still an open design decision.
+    h.transport = async () => ({ jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "bad-request" });
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 8000 });
+    expect(screen.getByTestId("feed-failure-copy").textContent || "").toContain("temporary issue querying the jobs directory");
+    expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeNull();
+  }, 20000);
+});

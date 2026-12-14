@@ -970,6 +970,23 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
                 },
               };
             }
+            // Every other 400 is a caller error too: the request the page built is malformed (an invalid industry
+            // or excluded-skills param). A second attempt re-sends the same malformed request, so it cannot succeed;
+            // it only spends a request and a tick of the reader's own rate-limit budget on an answer we already have.
+            // One attempt, and the same card the reader sees today.
+            log.warn("Recommended endpoint rejected the request (400); answering it once, without a retry", {
+              routeError: typeof badBody?.error === "string" ? badBody.error : null,
+            });
+            return {
+              retryable: false,
+              result: {
+                jobs: [],
+                totalCount: null,
+                nextCursor: null,
+                hasNextPage: false,
+                error: "bad-request",
+              },
+            };
           }
           if (recRes.status === 429) {
             // A rate limit is not a load failure and it is not a reason to paint the feed twice for nothing: a short
