@@ -98,6 +98,20 @@ function run() {
     console.log("  [PASS] inset panel: desktop panel (w-44 shrink-0 rounded-[16px]) with listing facts / geometry preserved");
   }
 
+  // 1e-bis. The score slot's guest gate names the demo, and only the demo.
+  // Main, 14 Dec: the no-percentage-without-a-resume rule protects a reader from a number the server never computed.
+  // On a demo-unlocked card the number IS computed server-side from the hidden sample resume, so that rule has nothing
+  // to protect there - and the demo's first tour step is the score. The gate therefore collapses the slot only for a
+  // guest whose card is not demo-unlocked. Pinned here so the exemption cannot be widened to "skip if no resume", and
+  // so it cannot be quietly dropped back to a bare guest check.
+  const hasDemoScoreGate = cardCode.includes("!signedIn && !demoUnlocked");
+  const hasBareGuestGate = /if \(!signedIn\) return null;/.test(cardCode);
+  if (!hasDemoScoreGate || hasBareGuestGate) {
+    failures.push("SCORE GATE FAIL: the score slot must collapse only for a guest on a card that is not demo-unlocked (`!signedIn && !demoUnlocked`); a bare `!signedIn` gate removes the demo's score step.");
+  } else {
+    console.log("  [PASS] score gate: collapses for a plain guest, stays open on a demo-unlocked card");
+  }
+
   // 1f. Bottom row: Save icon button and primary blue pill Apply
   const hasSaveButton = jobsCode.includes("handleSaveJob") && jobsCode.includes("Heart");
   // Owner, 4 Dec: Apply pill is lime #d8ff49 with dark text on card and detail.
