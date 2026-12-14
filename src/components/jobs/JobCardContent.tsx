@@ -255,12 +255,16 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     </h2>
 
                                     {/* Company and category/type pills */}
-                                    <div className="flex items-center gap-1.5 text-[13px] text-[#475569] min-w-0 flex-wrap h-5">
-                                      <span className={`inline-flex items-center h-5 leading-none ${!isPro ? "filter blur-[4px] select-none font-medium text-[#334155]" : "font-medium text-[#334155]"}`}>
-                                        {(isPro && job.company) || "Verified Employer"}
+                                    {/* One line, always. With flex-wrap inside a fixed h-5 row, a long company name pushed
+                                        the category pill onto a second line that painted over the location row below it
+                                        (seen at 1024px with "International Business Machines Corporation"). The company name
+                                        now truncates and the pills keep their width. */}
+                                    <div className="flex items-center gap-1.5 text-[13px] text-[#475569] min-w-0 h-5">
+                                      <span className={`inline-flex items-center h-5 leading-none min-w-0 ${!isPro ? "filter blur-[4px] select-none font-medium text-[#334155]" : "font-medium text-[#334155]"}`}>
+                                        <span className="truncate">{(isPro && job.company) || "Verified Employer"}</span>
                                       </span>
                                       {companyPills.length > 0 && (
-                                        <div className="inline-flex items-center gap-1.5 min-w-0" data-testid="job-card-category-pills">
+                                        <div className="inline-flex items-center gap-1.5 min-w-0 shrink-0" data-testid="job-card-category-pills">
                                           {companyPills.map((pill) => (
                                             <span
                                               key={pill}
@@ -286,15 +290,17 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
 
                                 {/* Role, tags and metadata remain one uninterrupted group. */}
 
-                                {/* Fact grid: two columns by three rows, as the reference draws it (owner, 14 Dec).
+                                {/* Fact grid: three columns by two rows (owner, 14 Dec): location, job type,
+                                    experience across the first row; work model, level, salary across the second.
                                     Same six facts, same labels and values as the detail (owner, 12 Dec); only the
-                                    shape changed. Reading order: location, work model / job type, level /
-                                    experience, salary. A location string that itself lists several places shows the
-                                    first and "+N more" (src/lib/jobs/locationParts.ts). */}
-                                <div data-testid="card-facts-desktop" className="grid grid-cols-2 grid-rows-3 gap-x-6 gap-y-2 text-[13px] font-semibold text-[#1E293B]">
+                                    shape changed. Every cell is placed explicitly, so a row that states no job type
+                                    leaves its column empty instead of shifting the other five across the grid.
+                                    A location string that itself lists several places shows the first and
+                                    "+N more" (src/lib/jobs/locationParts.ts). */}
+                                <div data-testid="card-facts-desktop" className="grid grid-cols-3 grid-rows-2 gap-x-4 xl:gap-x-6 gap-y-2 text-[13px] font-semibold text-[#1E293B]" style={{ gridTemplateColumns: "minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.05fr)" }}>
                                   {/* Row 1, Col 1: Location (blurred placeholder for non-Pro; the real value never enters their DOM) */}
                                   {showLocation && (
-                                    <div className="flex items-center gap-1.5 min-w-0 truncate h-5" title={canSeeLocation && location.extra > 0 ? location.all.join(" · ") : undefined}>
+                                    <div className="col-start-1 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5" title={canSeeLocation ? (location.extra > 0 ? location.all.join(" · ") : location.primary) : undefined}>
                                       <MapPin className="w-4 h-4 text-[#475569] shrink-0" />
                                       {canSeeLocation ? (
                                         <>
@@ -321,36 +327,37 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     </div>
                                   )}
 
-                                  {/* Row 1, Col 2: Work model */}
-                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    <Laptop className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate">{facts.workModel}</span>
-                                  </div>
-
-                                  {/* Row 2, Col 1: Job type */}
+                                  {/* Row 1, Col 2: Job type. Omitted when the row states none, and the cell stays empty
+                                      rather than letting the other five slide out of their columns. */}
                                   {facts.jobType && (
-                                    <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
+                                    <div className="col-start-2 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5">
                                       <Briefcase className="w-4 h-4 text-[#475569] shrink-0" />
                                       <span className="truncate">{facts.jobType}</span>
                                     </div>
                                   )}
 
-                                  {/* Row 2, Col 2: Seniority level */}
-                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    <TrendingUp className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate">{facts.level}</span>
-                                  </div>
-
-                                  {/* Row 3, Col 1: Experience. "0+ years" when the row states no requirement (owner, 13 Dec). */}
-                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5" data-testid="card-experience">
+                                  {/* Row 1, Col 3: Experience. "0+ years" when the row states no requirement (owner, 13 Dec). */}
+                                  <div className="col-start-3 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5" data-testid="card-experience">
                                     <Clock className="w-4 h-4 text-[#475569] shrink-0" />
                                     <span className="truncate">{facts.experience}</span>
                                   </div>
 
-                                  {/* Row 3, Col 2: Salary (blurred placeholder for non-Pro; the real value never enters their DOM) */}
+                                  {/* Row 2, Col 1: Work model */}
+                                  <div className="col-start-1 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5">
+                                    <Laptop className="w-4 h-4 text-[#475569] shrink-0" />
+                                    <span className="truncate">{facts.workModel}</span>
+                                  </div>
+
+                                  {/* Row 2, Col 2: Seniority level */}
+                                  <div className="col-start-2 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5">
+                                    <TrendingUp className="w-4 h-4 text-[#475569] shrink-0" />
+                                    <span className="truncate">{facts.level}</span>
+                                  </div>
+
+                                  {/* Row 2, Col 3: Salary (blurred placeholder for non-Pro; the real value never enters their DOM) */}
                                   <div
-                                    className="flex items-center gap-1.5 min-w-0 truncate h-5"
-                                    title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
+                                    className="col-start-3 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5"
+                                    title={canSeeSalary ? (job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : facts.salary) : undefined}
                                   >
                                     {!hidePlanSlots && (canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-4 h-4 text-[#475569] shrink-0" />}
                                     {!hidePlanSlots && (canSeeSalary ? (
@@ -638,9 +645,13 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
 
                               {/* Card facts as a 3-column x 2-row grid: the same six facts as the detail
                                   (owner, 12 Dec: "isme 6 he to card me bhi 6 dikhna chyiye"). Chips ~24px high, 12px
-                                  text. Owner, 13 Dec: salary in row 1 column 3, work model takes the cell salary left in
-                                  row 2; experience always draws, "0+ years" when the job states no requirement. */}
-                              <div className="grid grid-cols-3 grid-rows-2 gap-1 pt-1" data-testid="mobile-card-facts">
+                                  text. Owner, 14 Dec: row 1 is location / job type / experience and row 2 is work
+                                  model / level / salary, the same reading order as the laptop card. Three columns
+                                  fit at 390px: every value is a short chip that truncates instead of wrapping, so the
+                                  card keeps the height it had, and a two-column grid would add a third row and 24px
+                                  for no more readable text. Experience always draws, "0+ years" when the job states
+                                  no requirement. */}
+                              <div className="grid grid-cols-3 grid-rows-2 gap-1 pt-1" style={{ gridTemplateColumns: "minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr)" }} data-testid="mobile-card-facts">
                                 {showLocation && <span className="col-start-1 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   {canSeeLocation ? (
                                     <>
@@ -672,7 +683,16 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 {facts.jobType && <span className="col-start-2 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   <span className="truncate">{facts.jobType}</span>
                                 </span>}
-                                <span className="col-start-3 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate"
+                                <span data-testid="mobile-card-experience" className="col-start-3 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                  <span className="truncate">{facts.experience}</span>
+                                </span>
+                                <span className="col-start-1 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                  {facts.workModel}
+                                </span>
+                                <span data-testid="mobile-card-level" className="col-start-2 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                  <span className="truncate">{facts.level}</span>
+                                </span>
+                                <span className="col-start-3 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate"
                                   title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}>
                                   {!hidePlanSlots && (canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-3 h-3 text-[#475569] shrink-0" />}
                                   {!hidePlanSlots && (canSeeSalary ? (
@@ -685,15 +705,6 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   ) : (
                                     <span className="filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
                                   ))}
-                                </span>
-                                <span data-testid="mobile-card-level" className="col-start-1 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
-                                  <span className="truncate">{facts.level}</span>
-                                </span>
-                                <span data-testid="mobile-card-experience" className="col-start-2 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
-                                  <span className="truncate">{facts.experience}</span>
-                                </span>
-                                <span className="col-start-3 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
-                                  {facts.workModel}
                                 </span>
                               </div>
                               {openingsList("openings-list-mobile")}

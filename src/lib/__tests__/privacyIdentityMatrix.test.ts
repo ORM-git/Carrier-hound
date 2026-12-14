@@ -5,7 +5,7 @@
  *
  * Policy under test (owner-2026-12-01-row49-row50 + salary policy 24 Nov):
  *   guests: salary masked; signed-in Free and Pro: salary when present, empty when absent (the UI
- *   then renders "Not disclosed", pinned in src/components/jobs/__tests__/salarySignedIn.test.tsx);
+ *   then renders "Unlisted", pinned in src/components/jobs/__tests__/salarySignedIn.test.tsx);
  *   non-Pro: no real company name / company_id / slug / logo / domain; companyGroupId is the keyed
  *   HMAC pseudonym; group secret fails closed.
  *
@@ -35,7 +35,7 @@
  *       The guard below keeps the resolution honest: if the null-exclusion comes back, the below-floor case
  *       goes red again.
  *   F4  signed-in Free on the jobs_public paths (no-service-key search, client direct fallback) gets
- *       "" for a job that HAS a salary, so the UI shows "Not disclosed" (search/route.ts:216 vs
+ *       "" for a job that HAS a salary, so the UI shows "Unlisted" (search/route.ts:216 vs
  *       jobs_public view, service.ts:1318-1325).
  * When a finding is fixed its it.fails turns red: flip it to it() and delete the evidence test.
  * F2 on description is fixed (search-perf-A) and already flipped; F1 and F2 on company are fixed on
@@ -271,7 +271,7 @@ describe("I3 salary: guests masked; Free and Pro see it when present, empty when
   it.each(SURFACE_NAMES.flatMap((s) => (["free", "pro"] as Tier[]).map((t) => [s, t])))("%s / %s: present -> value, absent -> empty", async (surface, tier) => {
     const jobs = byId(await SURFACES[surface](tier as Tier));
     expect(String(jobs[IDA].salary)).toMatch(SALARY_A);
-    expect(jobs[IDB].salary || "", "absent salary is never invented (UI renders Not disclosed)").toBe("");
+    expect(jobs[IDB].salary || "", "absent salary is never invented (UI renders Unlisted)").toBe("");
     expect(jobs[IDB].salary_display ?? null).toBeNull();
     expect(jobs[IDB].salary_original ?? null).toBeNull();
   });
@@ -374,7 +374,7 @@ describe("FINDING F4: signed-in Free on jobs_public paths loses a present salary
   };
   const PATHS = [["search list, no service key", freeNoServiceKey], ["service.getLiveJobById direct fallback", freeDirectFallback]] as const;
 
-  it.each(PATHS)("EVIDENCE %s: Free gets an empty salary for a job that has one (UI shows Not disclosed)", async (_n, load) => {
+  it.each(PATHS)("EVIDENCE %s: Free gets an empty salary for a job that has one (UI shows Unlisted)", async (_n, load) => {
     const jobs = await load();
     expect(jobs[IDA]?.id).toBe(IDA);
     expect(jobs[IDA].salary || "").toBe("");

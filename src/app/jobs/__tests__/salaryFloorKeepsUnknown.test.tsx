@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-// Owner decision, 14 Dec: a Min Salary floor keeps rows whose salary is unknown, and those rows say "Not disclosed"
+// Owner decision, 14 Dec: a Min Salary floor keeps rows whose salary is unknown, and those rows say "Unlisted"
 // in the salary slot so the reader can see why they survived a floor.
 //
 // The two halves were each pinned already - the filter keeps nulls (src/lib/salary/__tests__/minFilter.test.ts:47) and
-// a Pro card with no salary says "Not disclosed" (src/components/jobs/__tests__/salarySignedIn.test.tsx:34) - but
+// a Pro card with no salary says "Unlisted" (src/components/jobs/__tests__/salarySignedIn.test.tsx:34) - but
 // nothing pinned them together at the surface the reader actually sees, which is where the floor and the slot meet.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,7 +43,7 @@ afterEach(() => {
 });
 
 describe("a salary floor and the rows it keeps", () => {
-  it("keeps a row with no salary and says Not disclosed in its salary slot", async () => {
+  it("keeps a row with no salary and says Unlisted in its salary slot", async () => {
     // Pro sees the real salary slot. A non-Pro reader gets the locked placeholder on every row, which is a separate
     // owner rule (5 Dec, salarySignedIn.test.tsx) and not the one under test here.
     h.isPro = true;
@@ -52,16 +52,16 @@ describe("a salary floor and the rows it keeps", () => {
 
     const card = screen.getAllByTestId("job-card")[0];
     expect(card).toBeTruthy();
-    expect(card.textContent).toContain("Not disclosed");
+    expect(card.textContent).toContain("Unlisted");
   });
 
-  it("does not say Not disclosed for a row that has a salary", async () => {
+  it("does not say Unlisted for a row that has a salary", async () => {
     h.isPro = true;
     h.transport = async () => page([fixtureJob(2, { salary: "₹12L - ₹18L" })], false, 1);
     await mount("/jobs?salaryMin=50000");
 
     const card = screen.getAllByTestId("job-card")[0];
     expect(card.textContent).toContain("₹12L");
-    expect(card.textContent).not.toContain("Not disclosed");
+    expect(card.textContent).not.toContain("Unlisted");
   });
 });
