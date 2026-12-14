@@ -30,17 +30,17 @@ beforeEach(() => {
   h.hang = false;
   h.replace.mockReset();
 });
-describe("Radar route access stays closed", () => {
+describe("Radar route access (owner, 14 Dec: the globe is free, the jobs behind it stay masked)", () => {
   it("redirects unauthenticated viewers without rendering globe", async () => {
     h.user = null;
     render(<RadarPage />);
     await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/login?returnTo=/radar"));
     expect(screen.queryByTestId("radar-globe")).toBeNull();
   });
-  it("shows upgrade for confirmed Free user", async () => {
+  it("a confirmed Free reader gets the globe, not the lock", async () => {
     render(<RadarPage />);
-    await screen.findByTestId("upgrade");
-    expect(screen.queryByTestId("radar-globe")).toBeNull();
+    await screen.findByTestId("radar-globe");
+    expect(screen.queryByTestId("upgrade")).toBeNull();
   });
   it("does not treat a non-definitive error as Free or Pro", async () => {
     h.definitive = false;
@@ -51,10 +51,11 @@ describe("Radar route access stays closed", () => {
     // The plan is unknown, so the shell must not paint a "Free" pill or an upgrade CTA.
     expect(h.shell?.isPro).toBeUndefined();
   });
-  it("a confirmed Free reader still gets isPro={false}", async () => {
+  it("a confirmed Free reader is still isPro={false}, so nothing unlocks beyond the globe", async () => {
     render(<RadarPage />);
-    await screen.findByTestId("upgrade");
+    await screen.findByTestId("radar-globe");
     expect(h.shell?.isPro).toBe(false);
+    expect(screen.queryByTestId("upgrade")).toBeNull();
   });
   it("a billing read that never settles turns into the retry state, not a permanent spinner", async () => {
     vi.useFakeTimers();
@@ -77,13 +78,18 @@ describe("Radar route access stays closed", () => {
     render(<RadarPage />);
     await screen.findByTestId("radar-globe");
   });
-  it("removes mounted globe on subscription downgrade", async () => {
+  it("keeps the globe on subscription downgrade and re-reads the plan", async () => {
+    // The globe is free now, so a downgrade must not throw the reader off the page. What changes is the plan
+    // the page reports: the shell drops to Free, and the server re-masks the job rows on the next request
+    // (masking is resolved per request by /api/radar/jobs, not by this page).
     h.pro = true;
     render(<RadarPage />);
     await screen.findByTestId("radar-globe");
+    expect(h.shell?.isPro).toBe(true);
     h.pro = false;
     await act(async () => window.dispatchEvent(new Event("careermonke_pro_updated")));
-    await screen.findByTestId("upgrade");
-    expect(screen.queryByTestId("radar-globe")).toBeNull();
+    await waitFor(() => expect(h.shell?.isPro).toBe(false));
+    expect(screen.getByTestId("radar-globe")).toBeTruthy();
+    expect(screen.queryByTestId("upgrade")).toBeNull();
   });
 });
