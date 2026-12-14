@@ -2074,6 +2074,12 @@ async function cheapDegradedResponse(
   budgetMs: number,
   cfEnv?: Record<string, any>,
 ): Promise<Response> {
+  // Owner, 14 Dec: this answer is composed before the entitlement read has completed, so the one thing it can know is
+  // whether the request carried a session. A signed-in reader gets no Free verdict from it. Measured live: a signed-in
+  // Pro request that hit this deadline came back isPro:false with 0 of 25 rows scored, so a paying reader was told they
+  // were Free. The card already has an honest state for "we do not know" ("Plan unconfirmed"); this path has to say so
+  // instead of claiming Free.
+  const signedIn = Boolean(req.headers.get("authorization") || req.headers.get("Authorization"));
   const answer = (body: any, status: number, reason: string) => {
     timing.finish(status);
     const response = NextResponse.json(body, {
@@ -2161,7 +2167,20 @@ async function cheapDegradedResponse(
     const anchor = lastServed
       ? { nextCursor: encodeFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }) }
       : {};
-    return answer({ jobs, totalCount: null, degraded: reason, hasNextPage: Boolean(anchor.nextCursor), isPro: false, personalized: false, page: 1, pageSize, ...anchor }, 200, reason);
+    // A guest is genuinely Free (no session, no answers); a signed-in reader's entitlement is unknown here, so the body
+    // omits isPro rather than asserting false and flags the unknown instead. The client keeps its own answer when the
+    // field is absent, and the card renders the "Plan unconfirmed" state for the rows this page carries.
+    return answer({
+      jobs,
+      totalCount: null,
+      degraded: reason,
+      hasNextPage: Boolean(anchor.nextCursor),
+      ...(signedIn ? { entitlementUnknown: true } : { isPro: false }),
+      personalized: false,
+      page: 1,
+      pageSize,
+      ...anchor,
+    }, 200, reason);
   } catch (err: any) {
     baseLog.error("Deadline fallback failed", { error: err?.message || err });
     return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
