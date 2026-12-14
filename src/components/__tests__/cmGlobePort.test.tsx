@@ -339,6 +339,12 @@ describe("the ported globe builds and draws real cities", () => {
     // 6. the city in the drawer header opens the feed filtered to it, on the param /jobs reads today
     const cityLink = container.querySelector("#shCity a.citylink") as HTMLAnchorElement | null;
     expect(cityLink?.getAttribute("href")).toBe("/jobs?city=San%20Francisco");
+    // 7. so does the drawer's "Explore all N jobs" button: it used to point at the marketing homepage
+    //    in a new tab, which is not the feed the reader was promised
+    const cta = container.querySelector("#shCta") as HTMLAnchorElement | null;
+    expect(cta?.getAttribute("href")).toBe("/jobs?city=San%20Francisco");
+    expect(cta?.getAttribute("target")).toBeNull();
+    expect(cta?.textContent).toContain("Explore all");
   }, 30000);
 
   it("draws every city the board returns, not only the design's original list", async () => {
@@ -487,6 +493,17 @@ describe("the ported globe builds and draws real cities", () => {
     const first = h.renders;
     await waitFor(() => expect(h.renders).toBeGreaterThan(first + 2), { timeout: 6000 });
   }, 30000);
+
+  it("draws the job heat from one texture sample, not a 24-hub loop per pixel", () => {
+    // The heat field is a full-screen per-fragment pass. Summing 24 city hubs inside it cost 59 ms of
+    // every frame at 1528x757 against 11 ms reading the baked texture, which is the lag the owner
+    // reported. The loop must not come back.
+    const src = readFileSync(path.join(process.cwd(), "src/components/radar/cmGlobe/runtime.ts"), "utf8");
+    expect(src).not.toContain("for (int i = 0; i < 24; i++)");
+    expect(src).not.toContain("uHubW");
+    expect(src).toContain("uniform sampler2D uMap, uHeat");
+    expect(src).toContain("bakeHeat");
+  });
 
   it("shows the fallback and draws nothing when the device has no WebGL", async () => {
     h.failWebGL = true;
