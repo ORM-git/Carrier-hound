@@ -227,6 +227,11 @@ function OnboardingPageInner() {
         if (res && !res.ok) {
           // The server rejected or failed the save: never bypass its validation with a client write.
           const data = await res.json().catch(() => ({}));
+          // Owner, 14 Dec: onboarding cannot be completed without a resume. A stale tab (or a build from before the
+          // rule) gets the reason and lands back on the resume step instead of a dead end on a banner.
+          if (res.status === 409 && data?.code === "RESUME_REQUIRED") {
+            setCurrentStep(2);
+          }
           throw new Error(data?.error || "Failed to save preferences");
         }
         if (res?.ok) {

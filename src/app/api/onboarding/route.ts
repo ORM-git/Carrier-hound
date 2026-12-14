@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
-import { markAccountOnboardingCompleted } from "@/lib/auth/onboarding";
+import { checkAccountOnboardingCompleted, markAccountOnboardingCompleted } from "@/lib/auth/onboarding";
 import { UserPreferences } from "@/lib/auth/types";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_CODE_TO_NAME, SUPPORTED_COUNTRIES } from "@/lib/countries";
 import { COUNTRY_MIGRATION, isMissingCountryColumnError } from "@/lib/auth/countryColumns";
 import { parseWorkAuth, serializeWorkAuth } from "@/lib/onboarding/workAuth";
+import { isResumeGateOpen, readResumeGateState, RESUME_REQUIRED_API_MESSAGE } from "@/lib/onboarding/resumeGate";
 import { deriveCategoriesFromRoles } from "@/lib/onboarding/roleCategories";
 import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
@@ -147,6 +148,27 @@ export async function POST(req: Request) {
     body = await req.json();
   } catch {
     return jsonResponse({ error: "Invalid JSON request body" }, 400);
+  }
+
+  // Owner, 14 Dec: new onboarding cannot be completed without a resume, because every match score is the resume
+  // compared against the job. The client no longer offers a skip path; this is the half that makes the rule true for
+  // a request the client never sent (or a stale tab that still has the old build).
+  //
+  // Only NEW onboarding is gated. An account that already finished onboarding may save preferences again without a
+  // resume - that is the edit path, and the owner scoped this to "new onboarding karne wale" rather than locking
+  // accounts that were onboarded before today.
+  try {
+    const alreadyOnboarded = await checkAccountOnboardingCompleted(supabaseAdmin, user.id, { readTombstones: false });
+    if (!alreadyOnboarded) {
+      const resumeState = await readResumeGateState(supabaseAdmin, user.id);
+      if (!isResumeGateOpen(resumeState)) {
+        return jsonResponse({ error: RESUME_REQUIRED_API_MESSAGE, code: "RESUME_REQUIRED" }, 409);
+      }
+    }
+  } catch (err: any) {
+    // The gate is a product rule, not a security boundary: a failed check must not strand a reader who does have a
+    // resume. Logged, and the save continues.
+    log.warn("Resume gate check failed in /api/onboarding; continuing", { error: err?.message || err });
   }
 
   // 1. Validate Roles (Required, 1-20 roles)
