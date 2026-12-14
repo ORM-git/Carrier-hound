@@ -3861,6 +3861,44 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     expect(poolReadsOnHit).toEqual([]);
   }, 30000);
 
+  // Owner, 15 Dec: the first page is the mobile bounce. Measured live on 1d8a8a5dc, the same request with the
+  // exclusion dropped is a poolcache hit in 4-6ms against a 1,009ms miss, and the reader's own request - which always
+  // carries an excluded skill - was paying the miss every time because `excludedSkillKeys.length === 0` was part of the
+  // eligibility gate. The exclusion never changed the WHERE clause; it changes the SELECT list, and that now travels in
+  // the key. This test is what fails if the gate comes back.
+  it("a reader with an excluded skill is cached too, and the exclusion still drops its rows on a hit", async () => {
+    const excludedIds = new Set(
+      (state.tables.jobs as any[])
+        .filter((j) => Array.isArray(j.skills) && j.skills.some((s: string) => String(s).trim().toLowerCase() === "typescript"))
+        .map((j) => j.id)
+    );
+    expect(excludedIds.size).toBeGreaterThan(0);
+    const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25&excludedSkills=%5B%22TypeScript%22%5D";
+
+    const first = await recommendedRoute(req(url, TOKEN));
+    const firstBody = await first.json();
+    expect(first.status).toBe(200);
+    if (puts.length !== 1) throw new Error(`expected the exclusion request to fill the pool cache, got ${puts.length} writes: ${JSON.stringify(puts)}`);
+    expect(first.headers.get("Server-Timing")).toContain("poolcache");
+    for (const job of firstBody.jobs) expect(excludedIds.has(job.id)).toBe(false);
+
+    const readsOnMiss = state.queries.length;
+    const second = await recommendedRoute(req(url, TOKEN));
+    const secondBody = await second.json();
+    expect(second.status).toBe(200);
+    expect(second.headers.get("Server-Timing")).toContain('desc="hit"');
+    expect(state.queries.length).toBe(readsOnMiss);
+    expect(secondBody.jobs.map((j: any) => j.id)).toEqual(firstBody.jobs.map((j: any) => j.id));
+    // The hit serves the same rows and the in-memory exclusion still runs over them: a cached row set that lacked
+    // `skills` would let every excluded row through here, which is exactly what the old gate was guarding against.
+    for (const job of secondBody.jobs) expect(excludedIds.has(job.id)).toBe(false);
+
+    // And the exclusion did something: without it the same reader is served at least one row the filtered answer drops.
+    const baseline = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    const baselineIds = ((await baseline.json()).jobs || []).map((j: any) => j.id);
+    expect(baselineIds.some((id: string) => excludedIds.has(id))).toBe(true);
+  }, 30000);
+
   // Why this test can pass with the guard removed, stated rather than hidden: the write sits BEFORE the fallback
   // chain, so at that point poolOutcome can only be the strict pool's own outcome. A degraded answer is produced by a
   // fallback that runs later, which means "a degraded read is never written" is true by construction, and this test
