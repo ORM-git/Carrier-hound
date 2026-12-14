@@ -163,9 +163,17 @@ export default function JobsProductTour({
    */
   useEffect(() => {
     if (!isActive) return;
-    const visible = getVisibleSteps();
-    setAvailableSteps(visible);
-    if (visible.length > 0) {
+    // The filter bar paints before the cards do. Taking the steps that exist at activation froze the tour at the
+    // filters step alone ("1 OF 1" at phone width, measured live on 14 Dec: only tour-filters existed for the first
+    // ~1s, the card anchors arrived afterwards and were never counted). So hold until the card anchors are in, then
+    // take the full set; after the wait, take whatever is there.
+    const settled = () => {
+      const steps = getVisibleSteps();
+      return { steps, complete: steps.length === TOUR_STEPS.length || steps.some((s) => s.id === "score") };
+    };
+    const first = settled();
+    if (first.complete) {
+      setAvailableSteps(first.steps);
       setUnanchoredStep(null);
       return;
     }
@@ -174,15 +182,14 @@ export default function JobsProductTour({
     const startedAt = Date.now();
     const timer = setInterval(() => {
       if (cancelled) return;
-      const later = getVisibleSteps();
-      if (later.length > 0) {
-        clearInterval(timer);
+      const now = settled();
+      const expired = Date.now() - startedAt >= TOUR_ANCHOR_WAIT_MS;
+      if (!now.complete && !expired) return;
+      clearInterval(timer);
+      if (now.steps.length > 0) {
         setUnanchoredStep(null);
-        setAvailableSteps(later);
-        return;
-      }
-      if (Date.now() - startedAt >= TOUR_ANCHOR_WAIT_MS) {
-        clearInterval(timer);
+        setAvailableSteps(now.steps);
+      } else {
         setAvailableSteps([TOUR_STEPS[0]]);
         setUnanchoredStep(TOUR_STEPS[0]);
       }

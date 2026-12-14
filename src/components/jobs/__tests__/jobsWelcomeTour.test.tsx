@@ -277,6 +277,9 @@ describe("JobsProductTour Component", () => {
     const filterEl = document.createElement("button");
     filterEl.setAttribute("data-tour", "tour-filters");
     document.body.appendChild(filterEl);
+    const scoreEl = document.createElement("div");
+    scoreEl.setAttribute("data-tour", "tour-score");
+    document.body.appendChild(scoreEl);
 
     const handleExit = vi.fn();
     render(
@@ -487,6 +490,21 @@ describe("Jobs welcome/tour: desktop integration contracts", () => {
 
     await waitFor(() => expect(screen.getByText(/1 of 2/)).toBeInTheDocument(), { timeout: 4000 });
     expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("waits for the card anchors when only the filter bar has painted, and counts all of them", async () => {
+    render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} />);
+    anchor("tour-filters");
+    // Long enough for the old behaviour (take whatever exists at the first look) to have locked on the filters alone.
+    await new Promise((r) => setTimeout(r, 400));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    anchor("tour-score");
+    anchor("tour-company");
+    anchor("tour-card-facts");
+    anchor("tour-job-details");
+
+    await waitFor(() => expect(screen.getByText(/1 of 5/)).toBeInTheDocument(), { timeout: 4000 });
   });
 
   it("keyboard-only Escape exits the tour", () => {
