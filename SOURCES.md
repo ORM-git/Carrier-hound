@@ -79,3 +79,41 @@ The pipeline provides normalized adapters targeting legal, unauthenticated publi
 - **Personio**: `https://<token>.jobs.personio.de/xml` (fallback `.jobs.personio.com/xml`)
 
 All adapters output the standard `NormalizedJob` shape and respect 1 req/s domain pacing and `CareerMonkeBot/1.0` User-Agent.
+
+---
+
+## Radar globe map data (`public/globe/cm-world-map.json`)
+
+The Radar globe (`src/components/radar/cmGlobe/`) draws its world map from `public/globe/cm-world-map.json`, which arrived with the design port as the prototype's own map data. Its sources, their terms as checked on 14 Dec 2026, and what each one requires:
+
+- **Natural Earth** — country polygons and colours, country border lines, coastlines, and admin-1 state and province shapes.
+  - Terms: public domain, https://www.naturalearthdata.com/about/terms-of-use/ — "No permission is needed to use Natural Earth. Crediting the authors is unnecessary."
+  - Requirement: none. No on-screen credit is shown, and none is needed.
+- **datamaps** (https://github.com/markmarkoh/datamaps) — the packaging the prototype's admin-1 shapes came through.
+  - Terms: MIT, Copyright (c) 2012 Mark DiMarco. The notice has to accompany copies or substantial portions of the software.
+  - Requirement: the app ships no datamaps code, and the shapes it packages are Natural Earth's (public domain), so the notice is kept here rather than on the map. Full text below.
+- **OpenStreetMap contributors** — the India boundary only.
+  - Terms: ODbL, https://www.openstreetmap.org/copyright — display the attribution notice, and make clear the data is available under the Open Database License, which that page says may be done by linking to it.
+  - Requirement: on-screen, and it stays. The globe shows "India boundary © OpenStreetMap contributors" linked to that copyright page; that is the smallest form that satisfies both conditions.
+
+The MIT notice for datamaps:
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2012 Mark DiMarco
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+```
