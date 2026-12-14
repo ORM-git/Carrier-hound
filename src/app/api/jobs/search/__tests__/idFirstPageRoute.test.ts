@@ -1,4 +1,9 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
+
+// Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
+// worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
+// same worker starts from the real default.
+afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 // SEARCH_ID_FIRST_PAGE_ENABLED: the plain list path runs the filtered/ordered query selecting only `id` first
 // (index-only), then fetches the page rows by id with the full column list and re-sorts into the id order.

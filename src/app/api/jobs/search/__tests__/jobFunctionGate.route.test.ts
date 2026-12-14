@@ -5,7 +5,12 @@
 // ladder (owner, 13 Dec) broke it while the behaviour was untouched, which is the failure mode of every source-shape
 // test: it reports a tidy-up as a regression, and the fix that suggests itself - updating the string - teaches nobody
 // anything. This runs the route twice and compares the filter clause it actually sends.
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
+
+// Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
+// worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
+// same worker starts from the real default.
+afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>,

@@ -1,4 +1,9 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
+
+// Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
+// worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
+// same worker starts from the real default.
+afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 // A category chip returned rows from other categories. Live, page 1, limit 25, each row checked against its own
 // category field: healthcare 20 of 25, legal 18, operations 17, customer-support 22 wrong. The cause was the title

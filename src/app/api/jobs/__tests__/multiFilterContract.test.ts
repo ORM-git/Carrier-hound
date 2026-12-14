@@ -2,10 +2,15 @@
 // the routed Netlify jobs-search function) and the real getLiveJobs request serialization and direct/category-
 // fallback queries. Only Supabase is faked; `.or()`/`.ilike()` evaluate PostgREST logic trees with SQL NULLs.
 // Expected sets come from plain predicates written here, not from the shared helper under test.
-import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
 import { matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { __setFeedNoCountForTests, feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
+// Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
+// worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
+// same worker starts from the real default.
+afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
+
 afterEach(() => __setFeedNoCountForTests(null));
 
 const state = vi.hoisted(() => ({
