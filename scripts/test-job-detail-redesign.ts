@@ -54,23 +54,43 @@ function run() {
 
   // 2. Header Body with 2x3 metadata and Match card
   // The detail no longer names inferJobLevel: all six facts come from one call, so this requires the shared source
-  // instead of an identifier a refactor is free to remove. Everything else in the check is unchanged, including the
-  // Industry absence, which is doing real work. The facts themselves are asserted inside the mobile region below,
-  // where the slice makes a deletion visible - a whole-file includes() would pass as long as any of the three places
-  // that draw the level survived.
-  const hasHeaderBody =
+  // instead of an identifier a refactor is free to remove. The six facts are asserted again inside the mobile region
+  // below, where the slice makes a deletion visible - a whole-file includes() would pass as long as any of the three
+  // places that draw the level survived.
+  const hasMetadataGrid =
     detailCode.includes("jobFacts(job)") &&
-    // Non-vacuous but weaker than the slice checks: three places draw facts.level, so this fails only when the
-    // detail stops drawing the level at all. The rendered level on both surfaces is pinned by cardDetailFactsParity.
     detailCode.includes("facts.level") &&
     detailCode.includes("formatRelativeTime") &&
     detailCode.includes("Experience Level") &&
     detailCode.includes("Skill") &&
-    detailCode.includes("Role Match") &&
-    !detailCode.includes("Industry"); // FitDiagnosticsResult has no industry dimension: never label one
+    detailCode.includes("Role Match");
+
+  // The Match card's sub-scores. This clause used to be `!detailCode.includes("Industry")`, and that was right while
+  // it lasted: the diagnostics breakdown had no industry dimension, so labelling one would have printed a measurement
+  // that did not exist. Owner, 14 Dec 18:08 ("resume se uthaoo ... ye kya role job type location use kar rhe ho"):
+  // the score is now the resume against the job on four parts, industry is the fourth, and the three preference
+  // dimensions the row used to draw are gone from it. So the assertion moves to the shape that replaced it rather
+  // than disappearing: the tile row is the four parts, in that order, exactly four, and the rejected preference
+  // labels never come back into it. The old rule still holds where it is still true - the diagnostics SubScoreBar
+  // row is labelled Role Match and never Industry, pinned by jobDetailMatchScore.test.tsx - and that is why this
+  // check no longer asks the whole file to be free of the word.
+  const tileStart = detailCode.indexOf("const prefParts = job.matchBreakdown");
+  const tileEnd = tileStart >= 0 ? detailCode.indexOf(": null;", tileStart) : -1;
+  const tileCode = tileEnd > tileStart ? detailCode.slice(tileStart, tileEnd) : "";
+  const tilePositions = ["Skills", "Experience", "Seniority", "Industry"]
+    .map((label) => tileCode.indexOf(`{ label: "${label}"`));
+  const tileLabelCount = (tileCode.match(/\{ label: "/g) ?? []).length;
+  const hasFourScoreTiles =
+    tileCode.length > 0 &&
+    tilePositions.every((position, index) => position >= 0 && (index === 0 || position > tilePositions[index - 1])) &&
+    tileLabelCount === 4 &&
+    tileCode.includes("job.matchBreakdown.industry") &&
+    !/\{ label: "(Role|Location|Job type|Recency|Level)"/.test(tileCode);
+
+  const hasHeaderBody = hasMetadataGrid && hasFourScoreTiles;
 
   if (!hasHeaderBody) {
-    failures.push("HEADER BODY FAIL: Must contain 2x3 metadata grid (location, job type, work model, level, salary, exp) and Match card with sub-scores.");
+    failures.push("HEADER BODY FAIL: Must contain 2x3 metadata grid (location, job type, work model, level, salary, exp) and Match card with sub-scores - exactly four tiles, Skills then Experience then Seniority then Industry, and no role/location/job-type/recency tiles.");
   } else {
     console.log("  [PASS] header body: metadata grid (location, type, work model, level, salary, exp) and match card with total % + sub-scores");
   }
