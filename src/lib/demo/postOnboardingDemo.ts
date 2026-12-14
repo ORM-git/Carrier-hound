@@ -99,3 +99,26 @@ export function resolvePostDemoGate(input: { loading: boolean; firstScore: numbe
   if (input.loading) return "wait";
   return typeof input.firstScore === "number" ? "scored" : "none";
 }
+
+/**
+ * The bounded wait on that decision, and the one-way rule that ends it.
+ *
+ * While the decision is pending the legacy welcome stays shut, which is right - but a pending decision that never
+ * resolves leaves the reader with neither tour. So the wait has a ceiling, and the first answer wins for good:
+ * whichever tour resolves first owns this reader, and the other can never start afterwards.
+ *
+ * Measured on live (15 Dec, 1440 only): the welcome opened at 3s and the demo started at 4.5s, so a fresh reader got
+ * both overlays at once, with the demo's anchor card covered by the welcome.
+ *
+ * 3000ms is a CHOSEN ceiling, not a measured one (main, 15 Dec): it sits in the family of the tour's own 2.5s anchor
+ * wait, and it starts only once the feed has settled with a scored row - the moment the demo's answer is one status
+ * read away - so it never cuts a slow feed short.
+ */
+export const POST_DEMO_DECISION_CEILING_MS = 3000;
+
+export type PostDemoDecision = "pending" | "demo" | "none";
+
+/** First answer wins: a late demo must not start behind an open welcome, and a late "none" must not close one. */
+export function resolvePostDemoOwner(current: PostDemoDecision, next: "demo" | "none"): PostDemoDecision {
+  return current === "pending" ? next : current;
+}

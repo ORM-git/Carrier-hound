@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  POST_DEMO_DECISION_CEILING_MS,
   POST_ONBOARDING_DEMO_SINCE,
   resolvePostDemoGate,
+  resolvePostDemoOwner,
   isPostOnboardingDemoDismissed,
   markPostOnboardingDemoSeen,
   postOnboardingDemoKey,
@@ -75,5 +77,22 @@ describe("what the page does while it waits for the feed", () => {
     // This is the case that was broken: the reader got neither the demo nor the welcome.
     expect(resolvePostDemoGate({ loading: false, firstScore: undefined })).toBe("none");
     // "none" is exactly what the welcome effect requires before it opens (page.tsx: postDemoDecision !== "none").
+  });
+});
+
+describe("who owns the reader's first tour", () => {
+  it("lets the first answer win, whichever tour it names", () => {
+    expect(resolvePostDemoOwner("pending", "demo")).toBe("demo");
+    expect(resolvePostDemoOwner("pending", "none")).toBe("none");
+  });
+
+  it("never re-opens a settled decision, so a late demo cannot start behind an open welcome", () => {
+    expect(resolvePostDemoOwner("none", "demo")).toBe("none");
+    expect(resolvePostDemoOwner("demo", "none")).toBe("demo");
+  });
+
+  it("bounds the wait in the same family as the tour's own 2.5s anchor wait", () => {
+    expect(POST_DEMO_DECISION_CEILING_MS).toBeGreaterThanOrEqual(2500);
+    expect(POST_DEMO_DECISION_CEILING_MS).toBeLessThanOrEqual(5000);
   });
 });

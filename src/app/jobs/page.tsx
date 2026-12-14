@@ -109,9 +109,11 @@ import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
 import DemoCategoryStep from "@/components/demo/DemoCategoryStep";
 import {
+  POST_DEMO_DECISION_CEILING_MS,
   isPostOnboardingDemoDismissed,
   markPostOnboardingDemoSeen,
   resolvePostDemoGate,
+  resolvePostDemoOwner,
   shouldRunPostOnboardingDemo,
 } from "@/lib/demo/postOnboardingDemo";
 import { DemoFunnelProvider } from "@/components/demo/DemoFunnelContext";
@@ -580,6 +582,17 @@ function JobsPageInner() {
    * its desktop-only tour ran, while the post-onboarding demo was still deciding. One reader, one demo (owner, 15 Dec).
    */
   const [postDemoDecision, setPostDemoDecision] = useState<"pending" | "demo" | "none">("pending");
+  /**
+   * The decision is one-way. Whichever tour resolves first owns this reader's first tour, so a late demo cannot start
+   * behind an open welcome and a late "none" cannot close a demo that already started.
+   */
+  const postDemoDecisionRef = useRef<"pending" | "demo" | "none">("pending");
+  const resolvePostDemoDecision = useCallback((next: "demo" | "none") => {
+    const settled = resolvePostDemoOwner(postDemoDecisionRef.current, next);
+    if (settled === postDemoDecisionRef.current) return;
+    postDemoDecisionRef.current = settled;
+    setPostDemoDecision(settled);
+  }, []);
 
   useEffect(() => {
     // Once per mount; only after the verified user's recommended feed has loaded (not degraded).
@@ -1285,9 +1298,22 @@ function JobsPageInner() {
 
   const hasConfirmedResume = Boolean(candidate && candidate.confirmedAt);
 
+  // The feed's own answer about whether the demo can be judged yet, in one tested place.
+  const postDemoGate = resolvePostDemoGate({ loading: loadingJobs, firstScore: (liveJobs[0] as any)?.matchScore });
+
+  // The ceiling on the bounded wait. It starts only once the feed has settled with a scored row - the moment the demo's
+  // answer is one status read away - so it never cuts short a slow feed, and a reader whose demo cannot be decided still
+  // gets the legacy welcome a few seconds later instead of nothing at all.
   useEffect(() => {
-    if (!user?.id) { setPostDemoDecision("none"); return; }
-    if (isPro || postDemo) { setPostDemoDecision(isPro ? "none" : "demo"); return; }
+    if (!user?.id || postDemoGate !== "scored" || postDemoDecisionRef.current !== "pending") return;
+    const timer = setTimeout(() => resolvePostDemoDecision("none"), POST_DEMO_DECISION_CEILING_MS);
+    return () => clearTimeout(timer);
+  }, [user?.id, postDemoGate, resolvePostDemoDecision]);
+
+  useEffect(() => {
+    // Not decided yet, not "none": the legacy welcome needs a user too, so a pending decision blocks nothing else.
+    if (!user?.id) return;
+    if (isPro || postDemo) { resolvePostDemoDecision(isPro ? "none" : "demo"); return; }
     // WAIT for the rows before deciding, and judge on the rows themselves: the demo's precondition is that the feed
     // can score this reader, not that a candidate profile is confirmed. Onboarding's step-2 upload writes the resume
     // profile the FEED scores with and does not write candidate_profiles.confirmed_at, so the old check excluded
@@ -1295,9 +1321,8 @@ function JobsPageInner() {
     // parsed resume, whose feed showed 99%, never saw the demo).
     // The wait/decide choice lives in one tested place. A settled feed with no numeric score on row 0 is a NO, not a
     // wait: leaving it pending meant the reader got neither the demo nor the legacy welcome, which is worse than either.
-    const gate = resolvePostDemoGate({ loading: loadingJobs, firstScore: (liveJobs[0] as any)?.matchScore });
-    if (gate === "wait") return;
-    if (gate === "none") { setPostDemoDecision("none"); return; }
+    if (postDemoGate === "wait") return;
+    if (postDemoGate === "none") { resolvePostDemoDecision("none"); return; }
     if (postDemoCheckedRef.current) return;
     postDemoCheckedRef.current = true;
     (async () => {
@@ -1305,9 +1330,9 @@ function JobsPageInner() {
         const { data: { session } } = await createClient().auth.getSession();
         // Every path that cannot answer resolves the decision to "none", so the legacy welcome is never left waiting
         // on a demo that will not come.
-        if (!session) { setPostDemoDecision("none"); return; }
+        if (!session) { resolvePostDemoDecision("none"); return; }
         const res = await fetch("/api/account/status", { headers: { Authorization: `Bearer ${session.access_token}` } });
-        if (!res.ok) { setPostDemoDecision("none"); return; }
+        if (!res.ok) { resolvePostDemoDecision("none"); return; }
         const status = await res.json();
         const run = shouldRunPostOnboardingDemo({
           onboardingCompletedAt: status?.onboardingCompletedAt ?? null,
@@ -1315,13 +1340,15 @@ function JobsPageInner() {
           scoresAvailable: typeof (liveJobs[0] as any)?.matchScore === "number",
           enabled: true,
         });
-        setPostDemoDecision(run ? "demo" : "none");
-        if (run) setPostDemo("tour");
+        resolvePostDemoDecision(run ? "demo" : "none");
+        // The ceiling may have handed this reader to the welcome while the status read was in flight. One reader, one
+        // tour: the demo does not start behind an open welcome.
+        if (run && postDemoDecisionRef.current === "demo") setPostDemo("tour");
       } catch {
-        setPostDemoDecision("none");
+        resolvePostDemoDecision("none");
       }
     })();
-  }, [user?.id, isPro, liveJobs, postDemo, loadingJobs]);
+  }, [user?.id, isPro, liveJobs, postDemo, postDemoGate, resolvePostDemoDecision]);
   // Completion hands off to pricing and spends the one showing; coming back is the one-open feed.
   const finishPostDemoToPricing = useCallback(() => {
     // Two records, on purpose. The local one keeps this browser from offering the tour again; the SERVER one is what
