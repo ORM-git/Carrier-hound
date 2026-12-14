@@ -22,16 +22,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LiveJob } from "@/lib/jobs/service";
 import type { DemoPhase } from "@/lib/demo/demoFunnel";
-import { demoCategoryFamily } from "@/lib/demo/demoFunnel";
 
-export type DemoFeedStatus = "idle" | "loading" | "ready" | "unavailable";
+/**
+ * `unavailable` is the funnel being dark (the flag off: 404 not_found) - the one failure that sends a guest to the
+ * sign-up path. The rest are named so a mismatch can never masquerade as "the demo is off": `empty` is a category with
+ * no active rows, `rate_limited` is the mint limit, `error` is anything else. The page returns a guest to the category
+ * step for those, never to sign-up.
+ */
+export type DemoFeedStatus = "idle" | "loading" | "ready" | "empty" | "rate_limited" | "unavailable" | "error";
 
 export interface DemoFeed {
   /** The twelve rows the tour renders. Empty outside the tour phase. */
   rows: LiveJob[];
   /** The one row the post-pricing state leaves open. Null outside that phase. */
   topRow: LiveJob | null;
-  /** "unavailable" means the demo routes are dark or refused the request; the funnel falls back to sign-up. */
+  /** Only "unavailable" means the funnel is dark; see DemoFeedStatus for what the other failures mean. */
   status: DemoFeedStatus;
   /** Retry after a refusal, for the category step's fallback path. */
   retry: () => void;
@@ -99,28 +104,37 @@ export function useDemoFeed(input: {
     let cancelled = false;
     setStatus("loading");
 
-    const fail = () => {
-      if (!cancelled) {
-        setStatus("unavailable");
-        setRows([]);
-        setTopRow(null);
-      }
+    const setStatusSafe = (next: DemoFeedStatus) => {
+      if (cancelled) return;
+      setStatus(next);
+      setRows([]);
+      setTopRow(null);
     };
+
+    const fail = () => setStatusSafe("unavailable");
 
     (async () => {
       let session = sessionRef.current;
       if (!session || session.category !== category) {
-        // One vocabulary: the catalog hands back the value ingestion writes ("engineering"), while the score side
-        // keys its sample profiles on the canonical slug ("software"). The funnel normalises here so a token and a
-        // profile can never name the same family two ways - that mismatch shows up as a demo with no score.
-        const family = demoCategoryFamily(category);
+        // The value minted is the value the session route queries: the catalog id, exactly as the feed's own filter
+        // takes it. Normalising it here ("engineering" -> "software") is what broke the first click on 14 Dec - the
+        // route queried a category no row carries and answered 404. The score side resolves the same id to its sample
+        // profile on its own, so nothing needs translating on the way out.
         const res = await fetch("/api/jobs/demo/session", {
           method: "POST",
           headers: { "content-type": "application/json", accept: "application/json" },
-          body: JSON.stringify({ category: family }),
+          body: JSON.stringify({ category }),
         });
-        // 404 is the flag being off; 401 is a signed-in reader. Both mean: no demo here.
-        if (!res.ok) return fail();
+        if (!res.ok) {
+          const payload = await res.json().catch(() => null);
+          const code = asRecord(payload)?.error;
+          if (res.status === 429) return setStatusSafe("rate_limited");
+          // 404 not_found is the flag off; 401 is a signed-in reader. Both mean: no demo here.
+          if (res.status === 401) return setStatusSafe("unavailable");
+          if (res.status === 404 && code !== "no_demo_jobs") return setStatusSafe("unavailable");
+          if (code === "no_demo_jobs") return setStatusSafe("empty");
+          return setStatusSafe("error");
+        }
         const parsed = readDemoSession(await res.json().catch(() => null));
         if (!parsed) return fail();
         session = { category, ...parsed };
@@ -134,7 +148,7 @@ export function useDemoFeed(input: {
         });
         if (!res.ok) return fail();
         const list = readDemoRows(await res.json().catch(() => null));
-        if (!list.length) return fail();
+        if (!list.length) return setStatusSafe("empty");
         if (cancelled) return;
         setRows(list);
         setTopRow(null);
@@ -144,7 +158,7 @@ export function useDemoFeed(input: {
 
       // post_pricing: exactly one unmasked row, the top of the set the session named.
       const topId = session.ids[0];
-      if (!topId) return fail();
+      if (!topId) return setStatusSafe("error");
       const res = await fetch(
         `/api/jobs/demo?token=${encodeURIComponent(session.token)}&id=${encodeURIComponent(topId)}`,
         { headers: { accept: "application/json" } }
@@ -152,7 +166,7 @@ export function useDemoFeed(input: {
       if (!res.ok) return fail();
       const payload = await res.json().catch(() => null);
       const single = readDemoRows(payload)[0] ?? null;
-      if (!single) return fail();
+      if (!single) return setStatusSafe("error");
       if (cancelled) return;
       setTopRow(single);
       setRows([]);

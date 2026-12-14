@@ -101,8 +101,9 @@ describe("the demo's category step", () => {
     await waitFor(() => expect(demoCalls().some((call) => call.url.startsWith("/api/jobs/demo/session"))).toBe(true));
     const session = demoCalls().find((call) => call.url.startsWith("/api/jobs/demo/session"))!;
     expect(session.init?.method).toBe("POST");
-    // Normalised to the canonical slug the score profiles are keyed on, not the raw data value.
-    expect(JSON.parse(String(session.init?.body))).toEqual({ category: "software" });
+    // The value minted is the value the session route queries: the catalog id as the feed's own filter takes it.
+    // Normalising it here is what made the first click on the top category dead-end at sign-up (owner, 14 Dec).
+    expect(JSON.parse(String(session.init?.body))).toEqual({ category: "engineering" });
 
     // The tour's rows are the demo's own, not the guest feed's. A card prints its title twice at phone width, so the
     // count is not the assertion - its presence is.
@@ -144,5 +145,47 @@ describe("ship dark", () => {
     await waitFor(() => {
       expect(h.router.push).toHaveBeenCalledWith("/signup?next=%2Fjobs");
     });
+  });
+});
+
+describe("when the demo cannot show that category", () => {
+  it("returns to step 1 with a line instead of bouncing to sign-up", async () => {
+    // The session route answers 404 no_demo_jobs for a category with nothing active behind it. That is not the flag
+    // being off, so it must not look like it: no sign-up push, and the guest can pick again.
+    globalThis.fetch = (async (input: any) => {
+      const url = typeof input === "string" ? input : String(input?.url ?? input);
+      if (url.startsWith("/api/jobs/categories")) {
+        return jsonResponse({ categories: [{ id: "engineering", label: "Engineering", count: 10 }] });
+      }
+      if (url.startsWith("/api/jobs/demo/session")) return jsonResponse({ error: "no_demo_jobs" }, false, 404);
+      return jsonResponse({}, false, 404);
+    }) as typeof fetch;
+
+    render(<JobsPage />);
+    const rows = await screen.findAllByTestId("demo-category-option");
+    fireEvent.click(rows[0]);
+
+    expect(await screen.findByTestId("demo-category-notice")).toBeTruthy();
+    expect(h.router.push).not.toHaveBeenCalledWith("/signup?next=%2Fjobs");
+    expect(screen.getByTestId("demo-category-step")).toBeTruthy();
+  });
+});
+
+describe("the URL the pricing return lands on", () => {
+  it("keeps its phase when the page's own filter sync rewrites the query string first", async () => {
+    // The production race: the filter-sync effect runs on the first pass and deletes a category the page has not
+    // restored yet, so a phase effect that re-read location.search afterwards lost both params and put the guest back
+    // on step 1. The mock now applies the rewrite to the real URL, which is what the browser does.
+    h.router.replace.mockImplementation((url: string) => {
+      window.history.replaceState({}, "", url);
+    });
+    window.history.replaceState({}, "", "/demo?category=healthcare&phase=post_pricing");
+    h.transport = async () => page([fixtureJob(9, { id: "feed-9", title: "Masked Feed Role", category: "healthcare" })], false);
+
+    render(<JobsPage />);
+
+    expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("demo-category-step")).toBeNull();
+    expect((await screen.findAllByText("Masked Feed Role")).length).toBeGreaterThan(0);
   });
 });

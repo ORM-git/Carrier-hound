@@ -14,7 +14,7 @@
 import React from "react";
 import { useCategoryCatalog } from "@/components/jobs/useCategoryCatalog";
 
-export default function DemoCategoryStep({ onPick }: { onPick: (category: string) => void }) {
+export default function DemoCategoryStep({ onPick, notice }: { onPick: (category: string) => void; notice?: string }) {
   const { options, loading, degraded } = useCategoryCatalog({});
 
   return (
@@ -32,6 +32,16 @@ export default function DemoCategoryStep({ onPick }: { onPick: (category: string
         <p className="mt-1.5 text-[14px] leading-6 text-[#475569]">
           The jobs you see next all come from the category you pick.
         </p>
+
+        {notice ? (
+          <p
+            data-testid="demo-category-notice"
+            role="status"
+            className="mt-4 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-[13px] leading-5 text-[#7C2D12]"
+          >
+            {notice}
+          </p>
+        ) : null}
 
         <div className="mt-6 flex flex-col gap-2" data-testid="demo-category-list">
           {loading &&

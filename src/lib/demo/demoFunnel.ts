@@ -11,8 +11,6 @@
  * demo-origin pricing visit apart, and the flags the card and filter lanes read through `useDemoFunnel`.
  */
 
-import { resolveCategorySlug } from "@/lib/taxonomy";
-
 export type DemoPhase = "category" | "tour" | "post_pricing";
 
 /** The demo is the jobs page in demo mode, so this is the only entry the landing links to. */
@@ -77,18 +75,6 @@ export function parseDemoQuery(search: string): { category: string; phase: DemoP
       ? "post_pricing"
       : "tour";
   return { category, phase };
-}
-
-/**
- * The picked catalog id in the one vocabulary the demo speaks.
- *
- * The catalog hands back the value ingestion writes ("engineering"); the demo session and the score side's sample
- * profiles are keyed on the canonical slug ("software"). Normalising here means a token and a profile can never name
- * the same family two ways, which would show up as a demo with no score.
- */
-export function demoCategoryFamily(category: string): string {
-  const picked = category.trim();
-  return resolveCategorySlug(picked) ?? picked;
 }
 
 /** Step 1: the category on its own, so a reload of the chosen category starts the tour instead of asking again. */
