@@ -275,21 +275,22 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
       // only its own slice instead of blanking every preference.
       //
       // A refused slice is dropped and the same read is asked once more, at most once per slice: the retry is what
-      // keeps a missing column from costing the whole fallback chain (see refusedPreferenceSlices).
+      // keeps a missing column from costing the whole fallback chain (see refusedSlicesFor).
+      const refusedSlices = refusedSlicesFor(userId);
       let oneRead = await supabase
         .from("user_preferences")
-        .select(oneReadColumns())
+        .select(oneReadColumns(refusedSlices))
         .eq("user_id", userId)
         .is("deleted_at", null)
         .maybeSingle();
       for (let attempt = 0; oneRead.error && attempt < 3; attempt++) {
         const refused = refusedSliceFrom(oneRead.error);
-        if (!refused || refusedPreferenceSlices.has(refused)) break;
-        refusedPreferenceSlices.add(refused);
+        if (!refused || refusedSlices.has(refused)) break;
+        refusedSlices.add(refused);
         log.warn("user_preferences slice missing; reading it on its own", { slice: refused });
         oneRead = await supabase
           .from("user_preferences")
-          .select(oneReadColumns())
+          .select(oneReadColumns(refusedSlices))
           .eq("user_id", userId)
           .is("deleted_at", null)
           .maybeSingle();
@@ -304,13 +305,13 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
         // list over a value the schema is only temporarily unable to return.
         const prefs: UserPreferences = {
           ...mapBasePreferenceRow(data),
-          ...(refusedPreferenceSlices.has("feed") ? {} : mapFeedConstraintColumns(data, remotePreference)),
-          ...(refusedPreferenceSlices.has("advanced") ? {} : mapAdvancedColumns(data)),
-          ...(refusedPreferenceSlices.has("industry") ? {} : mapIndustryColumns(data)),
-          ...(refusedPreferenceSlices.has("exclusions") ? {} : mapPreferenceExclusionColumns(data)),
+          ...(refusedSlices.has("feed") ? {} : mapFeedConstraintColumns(data, remotePreference)),
+          ...(refusedSlices.has("advanced") ? {} : mapAdvancedColumns(data)),
+          ...(refusedSlices.has("industry") ? {} : mapIndustryColumns(data)),
+          ...(refusedSlices.has("exclusions") ? {} : mapPreferenceExclusionColumns(data)),
         };
-        if (refusedPreferenceSlices.size > 0) {
-          for (const slice of await readRefusedSlices(supabase, userId, remotePreference)) Object.assign(prefs, slice);
+        if (refusedSlices.size > 0) {
+          for (const slice of await readRefusedSlices(supabase, userId, remotePreference, refusedSlices)) Object.assign(prefs, slice);
         }
         writePrefsCache(prefs, userId);
         return prefs;
@@ -610,16 +611,39 @@ type PreferenceSlice = keyof typeof PREFERENCE_SLICES;
  * parallel, so a missing column costs one extra round trip instead of five. Module-scoped because a column does not
  * disappear and come back inside one page session; a fresh load re-learns it in one failed read.
  */
-const refusedPreferenceSlices = new Set<PreferenceSlice>();
+const refusedPreferenceSlicesByUser = new Map<string, Set<PreferenceSlice>>();
+
+/** How many accounts' refusals are remembered before the oldest is dropped. */
+const REFUSED_SLICE_USERS_MAX = 500;
+
+/**
+ * The slices this account's reads have been refused.
+ *
+ * Keyed by user, not process-wide: the refusal belongs to the row the schema could not answer, and a process-wide set
+ * meant one transient "column does not exist" answer disabled that slice for every reader on the instance until the
+ * next cold start - a preference would simply stop being read, silently. The map is bounded so a long-lived instance
+ * cannot grow it without limit; the oldest account is dropped first, and a dropped account re-learns in one failed read.
+ */
+function refusedSlicesFor(userId: string): Set<PreferenceSlice> {
+  const existing = refusedPreferenceSlicesByUser.get(userId);
+  if (existing) return existing;
+  if (refusedPreferenceSlicesByUser.size >= REFUSED_SLICE_USERS_MAX) {
+    const oldest = refusedPreferenceSlicesByUser.keys().next().value;
+    if (oldest !== undefined) refusedPreferenceSlicesByUser.delete(oldest);
+  }
+  const created = new Set<PreferenceSlice>();
+  refusedPreferenceSlicesByUser.set(userId, created);
+  return created;
+}
 
 function columnsOf(list: string): string[] {
   return list.split(",").map((c) => c.trim()).filter(Boolean);
 }
 
 /** The one read's column list, without the slices this schema has refused. */
-function oneReadColumns(): string {
+function oneReadColumns(refusedSlices: Set<PreferenceSlice>): string {
   const refused = new Set<string>();
-  for (const slice of refusedPreferenceSlices) for (const c of columnsOf(PREFERENCE_SLICES[slice])) refused.add(c);
+  for (const slice of refusedSlices) for (const c of columnsOf(PREFERENCE_SLICES[slice])) refused.add(c);
   return columnsOf(PREFERENCE_ONE_READ_COLUMNS).filter((c) => !refused.has(c)).join(", ");
 }
 
@@ -641,12 +665,17 @@ function refusedSliceFrom(error: any): PreferenceSlice | null {
 }
 
 /** The refused slices, read on their own and together: one round trip, not one per slice. */
-async function readRefusedSlices(supabase: any, userId: string, remotePreference: string): Promise<Partial<UserPreferences>[]> {
+async function readRefusedSlices(
+  supabase: any,
+  userId: string,
+  remotePreference: string,
+  refusedSlices: Set<PreferenceSlice>
+): Promise<Partial<UserPreferences>[]> {
   const reads: Promise<Partial<UserPreferences>>[] = [];
-  if (refusedPreferenceSlices.has("feed")) reads.push(readFeedConstraintColumns(supabase, userId, remotePreference));
-  if (refusedPreferenceSlices.has("advanced")) reads.push(readAdvancedColumns(supabase, userId));
-  if (refusedPreferenceSlices.has("industry")) reads.push(readIndustryColumns(supabase, userId));
-  if (refusedPreferenceSlices.has("exclusions")) reads.push(readPreferenceExclusionColumns(supabase, userId));
+  if (refusedSlices.has("feed")) reads.push(readFeedConstraintColumns(supabase, userId, remotePreference));
+  if (refusedSlices.has("advanced")) reads.push(readAdvancedColumns(supabase, userId));
+  if (refusedSlices.has("industry")) reads.push(readIndustryColumns(supabase, userId));
+  if (refusedSlices.has("exclusions")) reads.push(readPreferenceExclusionColumns(supabase, userId));
   return Promise.all(reads);
 }
 
