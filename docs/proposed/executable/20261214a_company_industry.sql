@@ -1,4 +1,6 @@
--- PROPOSED, NOT APPLIED. The owner runs all production SQL himself, one file at a time.
+-- APPLIED to production 2026-12-14 (one transaction, additive parts only; the company backfill has NOT run).
+-- Originally drafted as a proposed file for the owner to run; the standing instruction on 13-14 Dec was that the
+-- agent runs the SQL, which is how it was applied. This header said "PROPOSED, NOT APPLIED" until 14 Dec.
 -- 20261214a_company_industry.sql - the industry axis: companies.industry (24 sectors), the two preference column
 -- pairs, and the one RPC that filters the feed by sector and by company type.
 --
@@ -168,10 +170,35 @@ COMMIT;
 -- 5. Cost, before turning CM_INDUSTRY_FILTER_RPC on:
 --   EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM public.jobs_matching_industry_filter(ARRAY['healthcare'], ARRAY[]::text(), NULL, NULL) LIMIT 25;
 --
--- ROLLBACK (only after both API flags are off):
+-- ROLLBACK (only after both API flags are off).
+--
+-- Two things this block must not do, and it did both until 14 Dec:
+--   1. It must not drop user_preferences.preferred_industries or excluded_industries. Those two columns predate this
+--      file - 20261208a added them and its 2-arg function reads them - so dropping them here would take a live column
+--      away from the function this block is putting back. Only the company-type pair belongs to this file.
+--   2. It must not leave the function missing. This file replaces the 2-arg function; a rollback that only drops the
+--      4-arg one leaves /api/jobs/recommended (which calls with p_include/p_exclude and relies on the defaults) with
+--      no function at all. The 2-arg definition below is the one 20261208a created, restored verbatim.
+--
 --   DROP FUNCTION IF EXISTS public.jobs_matching_industry_filter(text[], text[], text[], text[]);
+--
+--   CREATE OR REPLACE FUNCTION public.jobs_matching_industry_filter(p_include text[], p_exclude text[])
+--   RETURNS SETOF public.jobs LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = '' AS $$
+--   DECLARE valid text[] := ARRAY['MNC_BIGTECH','HIGH_PRODUCT_YC','OTHER_STARTUPS','INDIAN_IT_AND_OTHER'];
+--   BEGIN
+--     IF (p_include IS NOT NULL AND NOT (p_include <@ valid)) OR (p_exclude IS NOT NULL AND NOT (p_exclude <@ valid)) THEN
+--       RAISE EXCEPTION 'invalid industry list' USING ERRCODE='22023';
+--     END IF;
+--     RETURN QUERY SELECT j.* FROM public.jobs j
+--       LEFT JOIN public.companies c ON c.id = j.company_id
+--       WHERE j.status='active' AND j.is_active=true AND (j.source_type IS NULL OR j.source_type<>'jobspy')
+--         AND (coalesce(cardinality(p_include),0)=0 OR c.category = ANY(p_include))
+--         AND (coalesce(cardinality(p_exclude),0)=0 OR c.category IS NULL OR NOT (c.category = ANY(p_exclude)));
+--   END $$;
+--   REVOKE ALL ON FUNCTION public.jobs_matching_industry_filter(text[], text[]) FROM PUBLIC, anon, authenticated;
+--   GRANT EXECUTE ON FUNCTION public.jobs_matching_industry_filter(text[], text[]) TO service_role;
+--
 --   ALTER TABLE public.user_preferences
---     DROP COLUMN IF EXISTS preferred_industries, DROP COLUMN IF EXISTS excluded_industries,
 --     DROP COLUMN IF EXISTS preferred_company_types, DROP COLUMN IF EXISTS excluded_company_types;
 --   DROP INDEX IF EXISTS public.companies_industry_idx;
 --   ALTER TABLE public.companies
