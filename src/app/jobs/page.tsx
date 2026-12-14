@@ -97,6 +97,7 @@ import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlPa
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
 import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
+import { feedFailureSentence, type FeedFailureReason } from "@/lib/jobs/feedFailureReason";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/lib/jobs/activeFilterCount";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
@@ -509,6 +510,12 @@ function JobsPageInner() {
   const [feedWiderSet, setFeedWiderSet] = useState<boolean>(false);
   // Which fallback served the rows. A degraded page that names the wrong reason is its own defect.
   const [feedDegradedReason, setFeedDegradedReason] = useState<string | null>(null);
+  // Which read the route named when it could not build the list. A failure that says "the jobs directory" for a
+  // filter or preference read tells the reader the wrong story; the card names the read instead.
+  const [feedFailureReason, setFeedFailureReason] = useState<FeedFailureReason | null>(null);
+  // The same name for a continuation that failed under cards already on screen: the rows stay, and the line under
+  // them says which read the next page needed.
+  const [loadMoreFailureReason, setLoadMoreFailureReason] = useState<FeedFailureReason | null>(null);
   // Entitlement could not be resolved server-side (both reads failed). Not Free: the rows carry no score and the page
   // says so in one line instead of offering a Free "add a resume" prompt to a Pro reader (owner, 12 Dec).
   // A category the server rejected (stale or mistyped link). Not a load failure: the feed clears it, lands on a
@@ -1378,6 +1385,7 @@ function JobsPageInner() {
     scrollAnchorRef.current = null;
     setLoadingMore(false);
     setLoadMoreError(false);
+    setLoadMoreFailureReason(null);
     setAutoLoadPaused(false);
     // Rows already on screen are the answer until a better one arrives. A re-attempt for the query the reader
     // is looking at (a preferences or candidate version landing late) used to blank the list to skeletons and
@@ -1458,6 +1466,7 @@ function JobsPageInner() {
           setIsDegraded(Boolean((res.isDegraded && res.jobs.length === 0) || isRequestFailure) && !keepRowsOnScreen);
           setFeedWiderSet(Boolean(res.widerSet));
           setFeedDegradedReason(res.degradedReason ?? null);
+          setFeedFailureReason(res.failureReason ?? null);
           // A rejected request is not a load failure and not an empty result: it goes to the surface
           // that already answers it. Suspended accounts get the app's blocked-account notice (the same
           // stored flag the auth layer sets), everything else gets the page's own paywall.
@@ -1622,6 +1631,7 @@ function JobsPageInner() {
     );
     setLoadingMore(true);
     setLoadMoreError(false);
+    setLoadMoreFailureReason(null);
     let outcome: PageLoadOutcome = "applied";
     let requested = 0;
     let grew = false;
@@ -1671,7 +1681,12 @@ function JobsPageInner() {
           // failure any more (owner, 13 Dec: the list must never end). Treating it as one threw away every continuation
           // of a degraded feed, which is the state his account was in, and the loader showed Retry instead of the next
           // rows. Its rows are real rows; the wider-set line is what tells the reader what they are.
-          if (res.error) throw new Error(res.error);
+          // The reason the continuation failed travels with the throw: the tail names the read that failed, and the
+          // rows above it are untouched.
+          if (res.error) {
+            setLoadMoreFailureReason(res.failureReason ?? null);
+            throw new Error(res.error);
+          }
           // Server order kept; ids already shown or repeated within this page are skipped.
           const prevRows = liveJobsRef.current;
           const nextRows = appendPage(prevRows, res.jobs);
@@ -3257,8 +3272,9 @@ function JobsPageInner() {
                         <AlertCircle className="w-6 h-6" />
                       </div>
                       <h3 className="text-base font-bold text-[#0F172A]">Couldn&apos;t load jobs</h3>
-                      <p className="text-xs text-[#475569] max-w-sm mx-auto">
-                        We encountered a temporary issue querying the jobs directory. Please try again.
+                      <p className="text-xs text-[#475569] max-w-sm mx-auto" data-testid="feed-failure-copy">
+                        {feedFailureSentence(feedFailureReason, "card") ??
+                          "We encountered a temporary issue querying the jobs directory. Please try again."}
                       </p>
                       <div className="pt-2">
                         <button
@@ -3471,7 +3487,9 @@ function JobsPageInner() {
                         <div className="pt-4 text-center [overflow-anchor:none]" aria-live="polite">
                           <div ref={loadMoreSentinelRef} data-testid="jobs-load-more-sentinel" aria-hidden="true" />
                           {loadMoreError && (
-                            <p className="text-xs text-[#B91C1C] pb-2" role="alert">Couldn&apos;t load more jobs.</p>
+                            <p className="text-xs text-[#B91C1C] pb-2" role="alert">
+                              {feedFailureSentence(loadMoreFailureReason, "continuation") ?? "Couldn't load more jobs."}
+                            </p>
                           )}
                           {loadingMore && <p className="text-xs text-[#475569] py-3" role="status">Loading Positions...</p>}
                           {(isPhone ? !loadingMore : (loadMoreError || autoLoadPaused)) && (

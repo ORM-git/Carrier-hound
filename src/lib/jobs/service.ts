@@ -11,6 +11,7 @@ import { appendExcludedSkillParams, appendIndustryParams, appendCompanyTypeParam
 import { normalizeIndustryIds } from "@/lib/companies/industryTaxonomy";
 import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
 import { normalizeSkillList } from "./skillKey";
+import { feedFailureReasonFromServerError, type FeedFailureReason } from "./feedFailureReason";
 import type { ScoreBasis } from "./scoreBasis";
 import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequiredYears, type ExplicitYears } from "./requiredYears";
 import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
@@ -245,6 +246,12 @@ export interface GetJobsResult {
   /** Why the server degraded this answer (`x-cm-degraded`), so the notice can say which fallback it is. */
   degradedReason?: string | null;
   error?: string | null;
+  /**
+   * Why the request failed, when the route named the read that failed: the company constraints and the
+   * experience-years range answer 503 with their own error string, and the page says which read it was instead of
+   * blaming the jobs directory. Null when the route named nothing, which keeps the generic copy.
+   */
+  failureReason?: FeedFailureReason | null;
   /**
    * Set with error "unknown-category": the category the server rejected. A caller error, not a load failure - the
    * page clears the category and says so, instead of offering a Retry that can never succeed.
@@ -565,6 +572,19 @@ const DEGRADED_JOBS_RESULT: GetJobsResult = {
  * once more, because a card they can tap beats a spinner on a clock; past this the wait itself is the worse answer.
  */
 export const RATE_LIMIT_MAX_WAIT_MS = 2000;
+
+/**
+ * The route's own `error` string from a failed answer, or null. Read once per failed attempt: the body is gone after
+ * this, so a caller that needs more (the 400's code) parses it itself before asking here.
+ */
+async function readErrorField(res: Response): Promise<string | null> {
+  try {
+    const body: any = await res.json();
+    return typeof body?.error === "string" ? body.error : null;
+  } catch {
+    return null;
+  }
+}
 
 /** `Retry-After` as milliseconds, in either of its two legal forms (delta-seconds, or an HTTP-date). */
 export function retryAfterMs(res: Response): number | null {
@@ -888,7 +908,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const attemptRecommended = async (
           retryStalls: boolean
         ): Promise<
-          | { retryable: true; rateLimited?: boolean; retryAfterMs?: number | null }
+          | { retryable: true; rateLimited?: boolean; retryAfterMs?: number | null; failureReason?: FeedFailureReason | null }
           | { retryable: false; result: GetJobsResult }
         > => {
           let recRes: Response | null = null;
@@ -941,8 +961,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             return { retryable: true, rateLimited: true, retryAfterMs: wait };
           }
           if (!recRes.ok) {
-            log.warn(`Recommended endpoint responded with status ${recRes.status}; one retry before the degraded state.`);
-            return { retryable: true };
+            // The route names the read it could not complete. Carry that name to the page: "a temporary issue
+            // querying the jobs directory" is the wrong story for a filter or preference read, and the status alone
+            // cannot tell the reader which one failed. A body that does not name a known read stays unnamed.
+            const failureReason = feedFailureReasonFromServerError(await readErrorField(recRes));
+            log.warn(`Recommended endpoint responded with status ${recRes.status}; one retry before the degraded state.`, {
+              failureReason,
+            });
+            return { retryable: true, failureReason };
           }
           const json = await recRes.json();
           const rows = (json.jobs || []).map(normalizeLeanWireRow);
@@ -1016,7 +1042,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         }
         const secondRecommended = await attemptRecommended(false);
         if (!secondRecommended.retryable) return secondRecommended.result;
-        return DEGRADED_JOBS_RESULT;
+        // Both attempts failed: the answer keeps the name the route gave, so the page can say which read it was.
+        const failureReason = secondRecommended.failureReason ?? firstRecommended.failureReason ?? null;
+        return { ...DEGRADED_JOBS_RESULT, failureReason };
       }
 
       const params = new URLSearchParams({
