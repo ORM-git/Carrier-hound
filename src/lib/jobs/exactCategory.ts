@@ -15,9 +15,43 @@
  * jobs page itself) and the defect has a way of being fixed on one of them.
  */
 
+import { resolveCategorySlug } from "@/lib/taxonomy";
+import { SPECIAL_CATEGORY_KEYS } from "@/lib/jobs/categoryParam";
+
 /** Lower-case, trimmed category key. Empty means "no category picked", which is not a filter. */
 export function categoryKey(value: string | null | undefined): string {
   return String(value ?? "").trim().toLowerCase();
+}
+
+/**
+ * The category values a surface's own value names, as the keys the rows carry.
+ *
+ * The filter UI submits canonical slugs ("design"), but a URL can arrive carrying the chip's display name slugified
+ * ("marketing-and-growth" for "Marketing & Growth"), the display name itself, or a taxonomy alias ("seo"). The route
+ * resolves all of those before it queries; the page used to compare the raw value, so a list the server had ordered
+ * correctly was re-split against a value no row carries - every row landed past the boundary and the page drew "MORE
+ * JOBS OUTSIDE <CATEGORY>" above row 1.
+ *
+ * The value as given stays first: "engineering" is both a submitted chip value and an alias of the `software` slug, and
+ * rows are stored under the former, so resolving to the canonical alone would empty the engineering list. Both names
+ * of the same pick count, which is exactly the pair the route's own predicate accepts (categoryFilterSpec starts from
+ * `[slug, canonical]`).
+ *
+ * A special key (trending, tech, internships, remote, fresher) is not a category at all - the route gives each its own
+ * predicate - so it never becomes a category filter here. Empty means "no category picked".
+ */
+export function resolvedCategoryKeys(value: string | null | undefined): string[] {
+  const key = categoryKey(value);
+  // "all" is the filter's own word for "no category picked", not a category value.
+  if (!key || key === "all" || SPECIAL_CATEGORY_KEYS.has(key)) return [];
+  const canonical = resolveCategorySlug(key);
+  return canonical && canonical !== key ? [key, canonical] : [key];
+}
+
+/** The one value that names this pick: the canonical slug when the taxonomy knows the value, else the value itself. */
+export function resolvedCategoryKey(value: string | null | undefined): string {
+  const keys = resolvedCategoryKeys(value);
+  return keys.length > 0 ? keys[keys.length - 1] : "";
 }
 
 export interface CategorySplit<T> {
@@ -37,13 +71,12 @@ export function splitByExactCategory<T extends { category?: string | null }>(
   rows: readonly T[],
   selectedCategory: string | null | undefined,
 ): CategorySplit<T> {
-  const wanted = categoryKey(selectedCategory);
-  // "all" is the filter's own word for "no category picked", not a category value.
-  if (!wanted || wanted === "all") return { exact: [...rows], relaxed: [], firstRelaxedIndex: -1 };
+  const wanted = new Set(resolvedCategoryKeys(selectedCategory));
+  if (wanted.size === 0) return { exact: [...rows], relaxed: [], firstRelaxedIndex: -1 };
   const exact: T[] = [];
   const relaxed: T[] = [];
   for (const row of rows) {
-    if (categoryKey(row?.category) === wanted) exact.push(row);
+    if (wanted.has(categoryKey(row?.category))) exact.push(row);
     else relaxed.push(row);
   }
   return { exact, relaxed, firstRelaxedIndex: relaxed.length > 0 ? exact.length : -1 };

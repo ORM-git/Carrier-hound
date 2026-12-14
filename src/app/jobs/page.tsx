@@ -48,7 +48,7 @@ import { phCapture } from "@/lib/analytics/posthog";
 
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore } from "@/lib/matcher/scoring";
-import { orderByExactCategory, splitByExactCategory } from "@/lib/jobs/exactCategory";
+import { orderByExactCategory, resolvedCategoryKey, splitByExactCategory } from "@/lib/jobs/exactCategory";
 import { cardMatchScore } from "@/lib/matcher/displayScore";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
 import { computeDetailRequirementChecks } from "@/lib/matcher/detailRequirementChecks";
@@ -2088,8 +2088,10 @@ function JobsPageInner() {
   const categorySplit = useMemo(() => splitByExactCategory(listedJobs, selectedCategory), [listedJobs, selectedCategory]);
   // The boundary names the category the reader picked, in the words the filter chip uses.
   const categoryBoundaryLabel = useMemo(
+    // The label names the same category the split used: a URL carrying a display slug ("marketing-and-growth") would
+    // otherwise label the boundary with that slug instead of the chip's words.
     // jobFunctionLabel already guards against a non-string or a prototype key coming back as a React child.
-    () => (selectedCategory ? jobFunctionLabel(selectedCategory) : ""),
+    () => jobFunctionLabel(resolvedCategoryKey(selectedCategory)),
     [selectedCategory],
   );
   // The continuation tail (sentinel, "Loading Positions...", Retry / Load More) belongs under cards. With nothing
@@ -2691,7 +2693,7 @@ function JobsPageInner() {
     { label: "Search", value: search.trim() },
     { label: "Country", value: selectedCountryCode },
     { label: "Location", value: selectedLocation },
-    { label: "Category", value: selectedCategory ? jobFunctionLabel(selectedCategory) : "" },
+    { label: "Category", value: jobFunctionLabel(resolvedCategoryKey(selectedCategory)) },
     { label: "Level", value: parseExperienceLevels(selectedLevel).map((l) => EXPERIENCE_LEVEL_LABELS[l]).join(", ") },
     { label: "Job type", value: filterValuesLabel(JOB_TYPE_FILTER_LABELS, selectedJobType) },
     { label: "Work model", value: filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : "")) },
