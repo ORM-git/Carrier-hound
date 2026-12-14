@@ -5,7 +5,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { extractSkillsFromJob } from '../src/lib/matcher/scoring';
 import { planDuplicateExpiry, type DedupeRow } from '../src/lib/jobs/highVolumeEnrichment';
-import { cleanAndTruncateDescription, slugify } from './utils/sanitizer';
+import { cleanAndTruncateDescription, dedupeSlug } from './utils/sanitizer';
 import { politeFetchJson } from './utils/polite-fetch';
 import { isStubDescription } from './adapters/descriptionFetch';
 import { SourceConfig } from './types';
@@ -316,7 +316,7 @@ async function backfillFromAtsApis(supabase: SupabaseClient): Promise<number> {
       const urlMap = new Map(remoteJobsWithDesc.map((r) => [r.apply_url, r.description]));
       const idMap = new Map(remoteJobsWithDesc.map((r) => [r.source_job_id, r.description]));
       const roleMap = new Map(
-        remoteJobsWithDesc.map((r) => [`${slugify(r.title)}::${slugify(r.location)}`, r.description])
+        remoteJobsWithDesc.map((r) => [`${dedupeSlug(r.title)}::${dedupeSlug(r.location)}`, r.description])
       );
 
       let companyUpdated = 0;
@@ -324,7 +324,7 @@ async function backfillFromAtsApis(supabase: SupabaseClient): Promise<number> {
         const matchedDesc =
           urlMap.get(dj.apply_url) ||
           idMap.get(dj.source_job_id) ||
-          roleMap.get(`${slugify(dj.title)}::${slugify(dj.location)}`);
+          roleMap.get(`${dedupeSlug(dj.title)}::${dedupeSlug(dj.location)}`);
 
         if (matchedDesc && !isStubDescription(matchedDesc)) {
           const skills = extractSkillsFromJob({
