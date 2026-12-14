@@ -15,7 +15,7 @@
 
 /** "strict_true": only the exact string "true" turns it on (as the call sites do). */
 /** "truthy_words": true, 1, yes or on, case-insensitive after trim (AI_GLOBAL_DISABLE). */
-/** "strict_one": only the exact string "1" (CM_EXCLUDED_SKILLS_RPC, CM_PREFERRED_SKILLS_RANKING). */
+/** "strict_one": only the exact string "1" (CM_PREFERRED_SKILLS_RANKING). */
 /** "one_or_true": exactly "1" or "true" (the AI streaming flags). */
 /** "off_by_explicit_false": on unless the value is explicitly false-y. For behaviour that ships with the deploy. */
 export type FlagRule = "strict_true" | "truthy_words" | "strict_one" | "one_or_true" | "off_by_explicit_false";
@@ -147,8 +147,6 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/recommended and /api/jobs/search relax one filter at a time when the strict pool runs short, in the ladder order (salary, date, work model, job type, level, location, category, country), and mark every widened row. OFF (explicit false) = the feed ends at the strict pool, as before." },
   { envVar: "CONTINUATION_POOL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended builds a continuation pool when no cached ids exist." },
-  { envVar: "CM_EXCLUDED_SKILLS_RPC", rule: "strict_one", defaultEnabled: false, scope: "server",
-    description: "Owner readiness flag: saved excluded skills are filtered via the RPC on search/recommended. Set only after the RPC is applied and cost-checked." },
   { envVar: "CM_PREFERRED_SKILLS_RANKING", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "Owner decision: saved preferred skills feed ranking (also needs the saved-constraints gate and service key). Global, not per account." },
   { envVar: "PREFERENCE_EXCLUSIONS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",

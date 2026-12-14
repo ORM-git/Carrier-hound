@@ -160,22 +160,37 @@ describe("/api/jobs/search with saved skill exclusions", () => {
 });
 
 // Owner, 14 Dec: with CM_EXCLUDED_SKILLS_RPC off in production the 500 stopped and the filter silently stopped with
-// it, because the keys were gated on that flag. The flag decides whether the database RPC may run; the in-memory
-// filter does not need it. Measured live: excluding ["Python"] returned the same 25 ids as no exclusion, three of
-// them carrying Python.
-describe("exclusions apply in memory with the RPC flag off", () => {
-  it("is inert while the gate is restored: an exclusion changes nothing, and nothing throws", async () => {
+// it, because the keys were gated on that flag. That flag decided whether a database RPC might run; the RPC was never
+// applied, and the in-memory filter never needed it. The dependency is gone: these two tests delete the flag and assert
+// the filter still runs. Measured live before the fix: excluding ["Python"] returned the same 25 ids as no exclusion,
+// three of them carrying Python.
+describe("exclusions apply in memory, with no RPC and no readiness flag", () => {
+  it("still removes the rows carrying the excluded skill, and leaves the rest in order", async () => {
     const previous = process.env.CM_EXCLUDED_SKILLS_RPC;
     delete process.env.CM_EXCLUDED_SKILLS_RPC;
     try {
-      // PARTIAL REVERT of #2299 (search route only): production answers 500 for any excludedSkills value on this
-      // route, so the gate is back until the throw is fixed. This test used to assert the filter ran; it now asserts
-      // the honest interim state - the answer is unchanged and, above all, it is an answer and not a 500. Restore
-      // the old assertion in the commit that fixes the throw.
       const plain = await body(req(""));
       const excluded = await body(req(exclusion(["Java"])));
       const excludedIds: string[] = excluded.jobs.map((j: any) => j.id);
-      expect(excludedIds).toEqual(plain.jobs.map((j: any) => j.id));
+      // Every row that carries the excluded skill is gone from the answer...
+      for (const row of excluded.jobs) {
+        expect((row.skills || []).map((s: string) => s.toLowerCase())).not.toContain("java");
+      }
+      const plainIds: string[] = plain.jobs.map((j: any) => j.id);
+      // The plain answer does not select `skills` (nothing needs it without an exclusion), so the corpus is the
+      // authority on which ids carry Java.
+      const javaIds = new Set<string>((state.tables.jobs || []).filter((r: any) => (r.skills || []).includes("Java")).map((r: any) => String(r.id)));
+      expect(javaIds.size).toBeGreaterThan(0);
+      // The answer actually changed, and no row carrying Java survived. Without the filter running the ids would be
+      // identical - the silent state this pins.
+      expect(excludedIds).not.toEqual(plainIds);
+      expect(excludedIds.filter((id) => javaIds.has(id))).toEqual([]);
+      // The page is still full (the read over-fetches to refill), and the rows kept from the unfiltered page keep order.
+      expect(excludedIds.length).toBe(plainIds.length);
+      const sharedExcluded = excludedIds.filter((id) => plainIds.includes(id));
+      const sharedPlain = plainIds.filter((id) => excludedIds.includes(id));
+      expect(sharedExcluded).toEqual(sharedPlain);
+      expect(sharedExcluded.length).toBeLessThan(plainIds.length);
       expect(state.rpcCalls).toEqual([]);
     } finally {
       if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_RPC;
@@ -191,6 +206,7 @@ describe("exclusions apply in memory with the RPC flag off", () => {
       const excluded = await body(req(exclusion(["zzzznotaskill"])));
       expect(excluded.jobs.map((j: any) => j.id)).toEqual(plain.jobs.map((j: any) => j.id));
       expect(excluded.nextCursor).toBe(plain.nextCursor);
+      expect(state.rpcCalls).toEqual([]);
     } finally {
       if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_RPC;
       else process.env.CM_EXCLUDED_SKILLS_RPC = previous;

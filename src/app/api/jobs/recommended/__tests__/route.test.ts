@@ -1033,8 +1033,9 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     // full page, none of it listing the excluded skill, and a normal (not degraded) answer - the last one is what
     // stops a fix that "works" by falling back to the wider list.
     it("an excluded skill drops its rows, still fills the page, and is not a degraded answer", async () => {
-      process.env.CM_EXCLUDED_SKILLS_RPC = "1";
-      try {
+      // No readiness flag any more (owner 14 Dec): the filter runs over the fetched pool, so this test asserts it with
+      // no env set at all - if a flag ever creeps back in front of the filter, this is the test that goes red.
+      {
         const excludedIds = new Set(
           (state.tables.jobs as any[])
             .filter((j) => Array.isArray(j.skills) && j.skills.some((s: string) => String(s).trim().toLowerCase() === "typescript"))
@@ -1059,8 +1060,6 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         );
         const baselineIds = new Set(((await baseline.json()).jobs || []).map((j: any) => j.id));
         expect([...baselineIds].some((id) => !body.jobs.some((j: any) => j.id === id))).toBe(true);
-      } finally {
-        delete process.env.CM_EXCLUDED_SKILLS_RPC;
       }
     }, 25000);
 

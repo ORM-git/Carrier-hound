@@ -342,9 +342,7 @@ describe("wire helpers", () => {
 describe("stable session x shared caches", () => {
   beforeEach(() => {
     rowsCache.reset();
-    process.env.CM_EXCLUDED_SKILLS_RPC = "1";
   });
-  afterEach(() => { delete process.env.CM_EXCLUDED_SKILLS_RPC; });
 
   it("a page with saved skill exclusions never consults the shared rows cache, so a cached row without skills cannot ignore the exclusion", async () => {
     // What the cache would hand back if it were asked: one row, no `skills` field, an id the reader has excluded.

@@ -377,11 +377,9 @@ describe.each([
   const ex = (...v: string[]) => `excludedSkills=${encodeURIComponent(JSON.stringify(v))}`;
   beforeEach(() => {
     db.rpcCalls.length = 0;
-    process.env.CM_EXCLUDED_SKILLS_RPC = "1";
     const skills: Record<string, string[] | null> = { "Frontend Engineer": ["React", "CSS"], "Backend Engineer": [" react native "], "Data Engineer": ["SQL"], "Writer": [], "Editor": null };
     for (const r of rows as any[]) r.skills = skills[r.title] ?? ["Go"];
   });
-  afterEach(() => { delete process.env.CM_EXCLUDED_SKILLS_RPC; });
 
   it("hides exact matches only; React does not hide React Native; empty and unknown skills are kept; ANDs with other filters", async () => {
     const t = titles((await call(`pageSize=50&${ex("react")}`)).body);
@@ -404,12 +402,14 @@ describe.each([
     expect(titles((await call(`pageSize=50&${ex()}`)).body)).toEqual(ALL);
     expect(db.rpcCalls).toEqual([]);
   });
-  it("PRESENT but invalid is rejected with 400 before any query, even with the readiness flag off: never an unfiltered feed", async () => {
+  it("PRESENT but invalid is rejected with 400 before any query, whatever the deleted readiness flag's env var says: never an unfiltered feed", async () => {
     const bad = [
       "notjson", "%7B%7D", "null", encodeURIComponent('[null]'), encodeURIComponent('[5]'), encodeURIComponent('["react",""]'),
       encodeURIComponent('["  "]'), encodeURIComponent(JSON.stringify(Array.from({ length: 51 }, (_, i) => `s${i}`))),
       encodeURIComponent(JSON.stringify(["a".repeat(101)])), encodeURIComponent('"react"'), "",
     ];
+    // The readiness flag was deleted with the RPC (owner 14 Dec). Both branches stay on purpose: an operator who still
+    // has the env var set must get exactly the same 400, because the flag decides nothing now.
     for (const flag of ["1", undefined]) {
       if (flag) process.env.CM_EXCLUDED_SKILLS_RPC = flag; else delete process.env.CM_EXCLUDED_SKILLS_RPC;
       for (const b of bad) {
@@ -435,11 +435,9 @@ describe.each([
     delete process.env.CM_EXCLUDED_SKILLS_RPC;
     const off = await call(`pageSize=50&${ex("react")}`);
     expect(off.status).toBe(200);
-    // Search is a partial revert of #2299: its in-memory path throws on something production's env has and this
-    // mock does not, so it stays gated and inert until that throw is fixed. Recommended applies the filter.
-    expect(titles(off.body)).toEqual(
-      _name === "search" ? ALL : ALL.filter((t) => t !== "Frontend Engineer")
-    );
+    // Owner 14 Dec, second half: the search route's gate is gone and its RPC dependency with it, so both routes apply
+    // the filter to rows they already fetched. The flag is deleted above precisely to prove it decides nothing.
+    expect(titles(off.body)).toEqual(ALL.filter((t) => t !== "Frontend Engineer"));
     // Without a service key the skills column cannot be read, so the param is ignored and the feed is never refused.
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(200);

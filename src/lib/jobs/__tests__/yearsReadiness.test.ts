@@ -36,7 +36,7 @@ describe("required-years readiness probe", () => {
     expect(signal?.aborted).toBe(true);
   });
   it("capability needs the owner gate, the service key and a passing probe", () => {
-    const base = { excludedSkillsRpcFlag: null, preferredSkillsRankingFlag: null };
+    const base = { preferredSkillsRankingFlag: null };
     expect(computeAdvancedCapabilities({ ...base, enforced: true, hasServiceKey: true, requiredYearsQueryable: true }).requiredYearsFilter).toBe(true);
     expect(computeAdvancedCapabilities({ ...base, enforced: false, hasServiceKey: true, requiredYearsQueryable: true }).requiredYearsFilter).toBe(false);
     expect(computeAdvancedCapabilities({ ...base, enforced: true, hasServiceKey: false, requiredYearsQueryable: true }).requiredYearsFilter).toBe(false);

@@ -9,7 +9,10 @@ Everything here is OFF by default. Nothing below is authorized yet. The owner ru
 
 ## Activation order (each step needs the owner's explicit go)
 1. Apply 20261126b, then 20261126c. Check privileges (service_role only for the RPC) and run a preview EXPLAIN on real data.
-2. Set CM_EXCLUDED_SKILLS_RPC only after step 1 checks pass.
+2. ~~Set CM_EXCLUDED_SKILLS_RPC only after step 1 checks pass.~~ **Superseded 14 Dec:** that flag and the RPC it gated
+   were deleted. Excluded skills are filtered in memory over the rows the feed routes already fetch, so there is
+   nothing to apply and nothing to switch on; the capability `excludedSkillsFilter` follows the owner gate and the
+   service key alone.
 3. MANDATORY before turning CM_PREFERRED_SKILLS_RANKING or the saved-constraints gate ON: bump MATCH_SCORE_VERSION in the same release, so every browser drops its old cached scores. Then verify a real refetch: load the feed after deploy and confirm cards show freshly computed scores, not cached ones. Showing stale numbers is not an accepted option.
 4. Only then flip the flag. Check GET /api/jobs/capabilities reports the expected values.
 5. Rollback: set the flags OFF. Bump the version again if scores were shown while ON.
