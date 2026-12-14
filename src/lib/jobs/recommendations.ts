@@ -67,11 +67,22 @@ export interface JobScoreBreakdown {
   /** Tie-break only: not part of the number (owner, 14 Dec). */
   recencyScore: number;
   stated: { skills: boolean; experience: boolean; seniority: boolean; industry: boolean };
-  /**
-   * For each part that is not stated, which side was silent. Optional and absent when every part is stated, so a
-   * response that never needed it is byte-identical to one from before this field existed.
-   */
-  unstated?: Partial<Record<"skills" | "experience" | "seniority" | "industry", UnstatedSide>>;
+}
+
+/**
+ * Which side was silent for each unstated part, keyed by the breakdown object that produced it.
+ *
+ * It lives here rather than as a field on JobScoreBreakdown for one reason: the breakdown's key set is pinned by the
+ * frozen-baseline equivalence test and by two guards that exist to stop a part coming back. A new key would make the
+ * baseline unreachable ("update the test" there really means "delete the equivalence guarantee"), so the fact is kept
+ * beside the breakdown instead of inside it. The scorer still records it at the moment it gives up on a part; nothing
+ * is reconstructed downstream.
+ */
+const UNSTATED_SIDES = new WeakMap<object, Partial<Record<"skills" | "experience" | "seniority" | "industry", UnstatedSide>>>();
+
+/** The sides recorded for a breakdown this scorer produced. Empty for a breakdown from anywhere else. */
+export function unstatedSidesFor(breakdown: unknown): Partial<Record<"skills" | "experience" | "seniority" | "industry", UnstatedSide>> {
+  return (breakdown && typeof breakdown === "object" ? UNSTATED_SIDES.get(breakdown as object) : undefined) ?? {};
 }
 
 export const PREFERRED_SKILL_POINTS = 2;
@@ -1156,21 +1167,18 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // unstated scores 0 with the reason saying so, rather than being handed a flattering floor.
   const totalScore = 99 * mix;
 
-  return {
-    job,
-    score: totalScore,
-    breakdown: {
-      skillsScore: skillsPart.points,
-      experienceScore: experiencePart.points,
-      seniorityScore: seniorityPart.points,
-      industryScore: industryPart.points,
-      recencyScore,
-      stated,
-      // Absent when every part was stated: a payload that never needed the field stays exactly as it was.
-      ...(Object.keys(unstated).length > 0 ? { unstated } : {}),
-    },
-    reasons,
+  const breakdown: JobScoreBreakdown = {
+    skillsScore: skillsPart.points,
+    experienceScore: experiencePart.points,
+    seniorityScore: seniorityPart.points,
+    industryScore: industryPart.points,
+    recencyScore,
+    stated,
   };
+  // Recorded beside the breakdown, not on it (see UNSTATED_SIDES). Only when a part is actually unstated.
+  if (Object.keys(unstated).length > 0) UNSTATED_SIDES.set(breakdown, unstated);
+
+  return { job, score: totalScore, breakdown, reasons };
 }
 
 /**

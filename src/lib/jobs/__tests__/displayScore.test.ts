@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 vi.mock("@/lib/onboarding/resumeParse", () => ({ loadResumeProfileForRanking: vi.fn(async () => SAMPLE) }));
 vi.mock("@/config/onboarding", () => ({ isOnboardingStep2EnabledServer: () => true }));
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "../displayScore";
-import { scoreJobRecommendation } from "../recommendations";
+import { scoreJobRecommendation, unstatedSidesFor } from "../recommendations";
 import { remapMatchScore } from "@/lib/matcher/scoring";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 
@@ -100,7 +100,7 @@ describe("sharedDisplayBreakdown: the four resume parts (owner, 14 Dec)", () => 
       seniority: b.stated.seniority ? pct(b.seniorityScore, 20) : null,
       industry: b.stated.industry ? pct(b.industryScore, 15) : null,
       recency: pct(b.recencyScore, 5),
-      ...(b.unstated && Object.keys(b.unstated).length > 0 ? { unstated: b.unstated } : {}),
+      ...(Object.keys(unstatedSidesFor(b)).length > 0 ? { unstated: unstatedSidesFor(b) } : {}),
     });
   });
 

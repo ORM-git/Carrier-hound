@@ -1,4 +1,4 @@
-import { hasOnboardingAnswers, hasResumeSignals, scoreJobRecommendation, type OnboardingAnswers } from "./recommendations";
+import { hasOnboardingAnswers, hasResumeSignals, scoreJobRecommendation, unstatedSidesFor, type OnboardingAnswers } from "./recommendations";
 import { normalizeUserCountries } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
@@ -134,6 +134,6 @@ export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | nu
     seniority: b.stated.seniority ? pct(b.seniorityScore, BREAKDOWN_MAX.seniority) : null,
     industry: b.stated.industry ? pct(b.industryScore, BREAKDOWN_MAX.industry) : null,
     recency: pct(b.recencyScore, BREAKDOWN_MAX.recency),
-    ...(b.unstated && Object.keys(b.unstated).length > 0 ? { unstated: b.unstated } : {}),
+    ...(Object.keys(unstatedSidesFor(b)).length > 0 ? { unstated: unstatedSidesFor(b) } : {}),
   };
 }
