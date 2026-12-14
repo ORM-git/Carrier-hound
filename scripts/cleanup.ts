@@ -125,6 +125,71 @@ export async function drainPages<T>(
   return { rows, error: null, truncated };
 }
 
+/** Where the expiry read stopped: the (posted_at, id) of the last row it examined. */
+export interface ExpiryCursor {
+  postedAt: string | null;
+  id: string;
+}
+
+/**
+ * The PostgREST filter that continues after one dated row.
+ *
+ * It has to admit the null tail as well: posted_at sorts last, so rows with a null posted_at (they qualify through
+ * expires_at or last_seen_at) are never in the first page, and every comparison against null is null, so
+ * `posted_at.gt.X` alone would never return them on any later page either. A read that stops at the dated rows
+ * while the null tail is still unread would report "reached the end of the set" over rows it never examined.
+ */
+export function expiryCursorFilter(cursor: ExpiryCursor): string {
+  return `posted_at.gt.${cursor.postedAt},and(posted_at.eq.${cursor.postedAt},id.gt.${cursor.id}),posted_at.is.null`;
+}
+
+export const EXPIRY_PAGE_SIZE = 1000;
+
+/**
+ * Read the expiry candidates a page at a time, each page continuing after the last row the previous one examined.
+ *
+ * The read used to be one .limit(1000) with no cursor, and the open-board exemption preserves about 92% of the
+ * candidate set, so a run examined 1,000 rows, preserved ~925 of them and expired ~75 - and the same 1,000 came
+ * back on the next run. Ordering by (posted_at, id) and continuing past the last row makes the window move through
+ * the set whatever the exemption decides about each row: a preserved row costs its own slot once, not every run.
+ *
+ * The bound is in ROWS, not pages, and it is the same bound the rest of cleanup uses: the dry run passes
+ * drainMaxRows and the live pass passes MAX_EXPIRY_ROWS_PER_RUN. A read that stops at the bound returns
+ * `truncated: true`; only a short page or an error means the set itself ended.
+ *
+ * posted_at can be null (a row can qualify through expires_at or last_seen_at alone) and sorts last, so the null
+ * tail continues on id alone rather than on a posted_at comparison that would never be true again.
+ */
+export async function readExpiryCandidates(
+  buildPage: () => any,
+  { pageSize = EXPIRY_PAGE_SIZE, maxRows }: { pageSize?: number; maxRows: number }
+): Promise<{ rows: any[]; error: any; pagesRead: number; reachedEnd: boolean; truncated: boolean }> {
+  const rows: any[] = [];
+  let cursor: ExpiryCursor | null = null;
+  let pagesRead = 0;
+  while (rows.length < maxRows) {
+    let query = buildPage();
+    if (cursor) {
+      query = cursor.postedAt
+        ? query.or(expiryCursorFilter(cursor))
+        : query.is('posted_at', null).gt('id', cursor.id);
+    }
+    const requested = Math.min(pageSize, maxRows - rows.length);
+    const { data, error } = await query.limit(requested);
+    if (error) return { rows, error, pagesRead, reachedEnd: false, truncated: false };
+    const page = (data ?? []) as any[];
+    rows.push(...page);
+    pagesRead += 1;
+    // A short page is the end of the set, whatever the bound says.
+    if (page.length < requested) return { rows, error: null, pagesRead, reachedEnd: true, truncated: false };
+    const last = page[page.length - 1];
+    cursor = { postedAt: last?.posted_at ?? null, id: String(last?.id ?? '') };
+  }
+  // The loop can end because the set ended (handled above) or because the bound was reached. Only the second is a
+  // truncation, and it has to be said out loud.
+  return { rows, error: null, pagesRead, reachedEnd: false, truncated: true };
+}
+
 /** Which of the three expiry rules a reason string belongs to. */
 export function expiryReasonBucket(reason: string): 'unseen' | 'max-age' | 'expires_at' {
   if (reason.startsWith('last_seen_at')) return 'unseen';
@@ -277,38 +342,38 @@ export async function runJobCleanup(
     ? `expires_at.lt.${nowIso},${postedClause}`
     : `expires_at.lt.${nowIso},last_seen_at.lt.${unseenCutoff},${postedClause}`;
 
-  // Both paths page now, at different bounds. The dry run reads everything because its number is the one a reader
-  // decides on; the live pass reads up to MAX_EXPIRY_ROWS_PER_RUN, which is a per-run bound rather than a per-read
-  // one. The live pass used to stop at 1,000 rows a run, and against a backlog that is fed faster than 1,000 a day
-  // it could never catch up: on 15 Dec 2026 the corpus held 287,753 active rows past the 45-day rule. Paging reads
-  // the pages first and the caller marks them afterwards, so the pages cannot skip rows by mutating while it reads.
-  // Ordered by the primary key, because both paths now read more than one page with .range, and an offset over an
-  // unordered result can skip or repeat rows between pages: a repeat is idempotent, a skip waits for the next run,
-  // but neither is deterministic. It costs nothing here - EXPLAIN on the production corpus plans this as
-  // "Index Scan using jobs_pkey ... Filter: (is_active AND (...))" with no Sort node, against a Seq Scan without it.
+  // One order for both paths: (posted_at, id) ascending, nulls last, so the cursor below is a position in a total
+  // order rather than an offset into a result set that the update itself keeps changing. The cursor is why the read
+  // moves: the open-board exemption preserves about 92% of the candidate set, so an offset read returns to the same
+  // preserved rows at the top of the set on every run, while a cursor makes a preserved row cost its slot once.
+  //
+  // Both paths are bounded by ROWS, not pages, and a read that stops at its bound says so: the dry run's number is
+  // the one a reader decides on, so it must never look complete when it was cut short (the corpus held 287,753
+  // active rows past the 45-day rule on 15 Dec 2026, which is why a 1,000-row read could never catch up).
   const expirySelect = () =>
     supabase
       .from('jobs')
       .select('id, title, company, source, source_type, last_seen_at, posted_at, expires_at')
       .eq('is_active', true)
       .or(orFilter)
+      .order('posted_at', { ascending: true, nullsFirst: false })
       .order('id', { ascending: true });
-  const expiryDrain = await drainPages<any>(
-    (from, to) => expirySelect().range(from, to),
-    1000,
-    dryRun ? drainMaxRows : MAX_EXPIRY_ROWS_PER_RUN
-  );
+  const expiryBound = dryRun ? drainMaxRows : MAX_EXPIRY_ROWS_PER_RUN;
+  const expiryDrain = await readExpiryCandidates(expirySelect, { pageSize: EXPIRY_PAGE_SIZE, maxRows: expiryBound });
   const res = { data: expiryDrain.rows, error: expiryDrain.error };
   // A read that stopped at its bound is not a complete answer. The dry run is the number a reader decides on, so
   // it says so in the log and carries the flag out; a live run's bound is a per-run budget and says so too.
   const expiryTruncated = expiryDrain.truncated;
-  const expiryBound = dryRun ? drainMaxRows : MAX_EXPIRY_ROWS_PER_RUN;
   if (expiryTruncated) {
     console.warn(
       `   ⚠️ [Cleanup] Read stopped at the ${expiryBound.toLocaleString()}-row bound; the set may be larger. ` +
         `The count below is a floor, not the whole backlog.`
     );
   }
+  console.log(
+    `   - [Cleanup] Expiry read: ${res.data.length} candidate row(s) over ${expiryDrain.pagesRead} page(s)` +
+      (expiryDrain.reachedEnd ? ', reached the end of the set' : `, stopped at the ${expiryBound.toLocaleString()}-row bound`)
+  );
 
   if (res.error && res.error.message.includes('does not exist')) {
     console.warn(`   ⚠️ [Cleanup] Notice: 'is_active' or 'posted_at' column not yet migrated. Falling back to status='active'.`);

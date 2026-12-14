@@ -320,18 +320,18 @@ async function runTests() {
     from: () => ({
       select: () => ({
         eq: () => ({
-          or: () => {
-            // Both paths page now, and the read names its order first: .range over an unordered result is not a
-            // page boundary. The mock carries the order step so the chain under test is the production chain.
-            const pageable = {
-              limit: async () => {
-                // Verify that when skipUnseenCheck is true, orFilter does NOT contain last_seen_at
-                return { data: mockJobs, error: null };
-              },
-              // One short page ends the drain.
+          // The expiry read orders by (posted_at, id) and continues from a cursor, so the chain has to carry
+          // order/is/gt as well as limit. One short page ends the read.
+          or: (filterStr: string) => {
+            const page: any = {
+              order: () => page,
+              is: () => page,
+              gt: () => page,
+              or: () => page,
+              limit: async () => ({ data: mockJobs, error: null }),
               range: async () => ({ data: mockJobs, error: null }),
             };
-            return { ...pageable, order: () => pageable };
+            return page;
           },
         }),
         or: () => ({

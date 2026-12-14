@@ -29,6 +29,7 @@ function fakeCorpus(total: number) {
     expires_at: null,
   }));
 
+  let served = 0;
   const page = (from: number, to: number) => {
     calls.push([from, to]);
     return { data: rows.slice(from, to + 1), error: null };
@@ -40,17 +41,30 @@ function fakeCorpus(total: number) {
         eq: () => ({
           // Both range and order hang off .or(), so the chain still works with the order step missing: that way
           // removing the order fails the order assertion rather than the fake's shape.
-          or: () => ({
-            order: (column: string, opts?: { ascending?: boolean }) => {
-              orders.push([column, opts?.ascending !== false]);
-              return {
-                range: async (from: number, to: number) => page(from, to),
-                limit: async () => ({ data: rows.slice(0, 1000), error: null }),
-              };
-            },
-            range: async (from: number, to: number) => page(from, to),
-            limit: async () => ({ data: rows.slice(0, 1000), error: null }),
-          }),
+          or: () => {
+            // The expiry read orders by (posted_at, id) and then continues from a cursor, so the chain carries
+            // order twice plus is/gt, and the page comes off .limit.
+            const chain: any = {
+              order: (column: string, opts?: { ascending?: boolean }) => {
+                orders.push([column, opts?.ascending !== false]);
+                return chain;
+              },
+              or: () => chain,
+              is: () => chain,
+              gt: () => chain,
+              range: async (from: number, to: number) => page(from, to),
+              // The read continues from a keyset cursor, so successive limit() calls have to move through the
+              // corpus: a fake that always returns the first 1,000 rows would never end the set.
+              limit: async () => {
+                const from = served;
+                const slice = rows.slice(from, from + 1000);
+                served += slice.length;
+                calls.push([from, from + slice.length - 1]);
+                return { data: slice, error: null };
+              },
+            };
+            return chain;
+          },
         }),
         or: () => ({
           lt: () => ({
@@ -91,7 +105,9 @@ describe("the live expiry pass", () => {
     // Paging with .range over an unordered result is not paging: every page read has to name its order, and the
     // expiry select is rebuilt per page, so this is more than the single purge read at the end.
     expect(orders.length).toBeGreaterThan(1);
-    for (const order of orders) expect(order).toEqual(["id", true]);
+    // (posted_at, id) is the total order the keyset cursor continues in: a preserved row costs its slot once.
+    for (const order of orders) expect(["posted_at", "id"]).toContain(order[0]);
+    expect(orders.slice(0, 2).map((o) => o[0])).toEqual(["posted_at", "id"]);
   });
 
   it("stops at the per-run bound rather than draining the whole corpus in one run", async () => {
