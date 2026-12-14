@@ -981,6 +981,10 @@ async function getHandler(
     // Set when a degraded fallback fetched the requested window itself (`range(from, to + 1)`), so the page
     // assembly below takes that window as-is instead of slicing `from..to + 1` out of it a second time.
     let poolWindowServed = false;
+    // The rows the eligibility-narrowed probe already returned. Kept because when the probe is short but not empty,
+    // those rows are exactly the admissible ones the cheap fallback needs - re-reading them would be a second query
+    // for an answer already in hand.
+    let probedRows: any[] = [];
     let totalCount = 0;
 
     // Row 73 shared ranked-list cache (#978 contract), behind SHARED_RANKING_CACHE_ENABLED (default off). Also needs
@@ -1355,6 +1359,7 @@ async function getHandler(
             cappedBy(Date.now() + CHEAP_FALLBACK_BUDGET_MS)
           );
           const probeRows = probe.kind === "ok" && !probe.result?.error && Array.isArray(probe.result?.data) ? probe.result.data : [];
+          probedRows = probeRows;
           serverTiming.push(`cheapprobe;dur=${Date.now() - probeStart}`);
           if (probeFillsThePage(probeRows.length, neededRows)) {
             cheapOutcome = probe as { kind: "ok"; result: any };
@@ -1409,13 +1414,41 @@ async function getHandler(
     // remote row whose location names a foreign country, and an "India" that means Indiana, both pass the SQL
     // predicate and are removed here - the same function the search route calls, so the two routes cannot disagree.
     const eligibility = applyEligibilityFilter(applySkillExclusion(rawPoolRows), eligibilityCountries, { filterEnabled: isEligibilityActive });
-    const rawJobs = eligibility.eligibleJobs;
+    let rawJobs = eligibility.eligibleJobs;
     const appliedEligibility = eligibility.appliedEligibility;
     // Every other read that can put a row on this page - the continuation pool, the tail past the pool, the ladder's
     // terminal read - has to pass the same two filters, or they look like they did nothing: the pool came back with
     // two rows and the refill filled the page with twenty-five the reader could not take (the 50% cards).
     const admitRows = (rows: any[] | null | undefined): any[] =>
       applyEligibilityFilter(applySkillExclusion(rows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
+    // The cheap fallback reads the newest rows corpus-wide, and the authority above can drop every one of them: a
+    // reader in India, twelve newest rows on-site in the United States, and the answer was a 503 while admissible
+    // older rows sat in the table (measured in the test harness, 15 Dec). This tops up from the eligibility-NARROWED
+    // read the probe already knows how to build, and only when the page would otherwise be empty on that path: the
+    // healthy path never reaches here, and a cheap page that kept its rows never pays for this query.
+    if (poolWindowServed && (rawJobs?.length ?? 0) === 0 && isEligibilityActive && eligibilityCodes.length > 0) {
+      // First choice: the probe's own rows, already narrowed and already fetched. When the probe came up short but not
+      // empty it left exactly the admissible rows behind, so this costs nothing.
+      if (probedRows.length > 0) {
+        rawJobs = admitRows(probedRows);
+        serverTiming.push(`cheaptopup;dur=0;desc="probe"`);
+        log.info("Cheap fallback topped up from the probe's own rows", { rows: rawJobs.length, candidates: probedRows.length });
+      } else {
+        const topUpStart = Date.now();
+        const topUp = await withQueryBudget(
+          buildCheapRecentQuery(true, eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)),
+          undefined,
+          cappedBy(Date.now() + CHEAP_FALLBACK_BUDGET_MS),
+        );
+        const topUpRows = topUp.kind === "ok" && !topUp.result?.error && Array.isArray(topUp.result?.data) ? topUp.result.data : [];
+        serverTiming.push(`cheaptopup;dur=${Date.now() - topUpStart}`);
+        // Same two filters as every other door: the narrowed read is a narrower SELECT, never a bypass.
+        if (topUpRows.length > 0) {
+          rawJobs = admitRows(topUpRows);
+          log.info("Cheap fallback topped up from the eligibility-narrowed read", { rows: rawJobs.length, candidates: topUpRows.length });
+        }
+      }
+    }
     timing.rows("candidateRows", rawJobs?.length ?? 0);
 
     if (error) {
