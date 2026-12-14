@@ -165,9 +165,6 @@ export async function validateOfferForOrder(
   return { ok: true, offerId: row.id, percent: row.percent, regularPaise: pricing.amount_paise, amountPaise };
 }
 
-/** Kept for the verify route's imports. The offer has no clock, so there is no grace period to apply. */
-export const OFFER_VERIFY_GRACE_MINUTES = 15;
-
 export interface OpenOfferOrderRow {
   provider_order_id: string | null;
   amount_paise: number | null;
