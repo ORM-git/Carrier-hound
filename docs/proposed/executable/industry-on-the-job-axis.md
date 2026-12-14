@@ -1,7 +1,25 @@
-# Industry on the job axis, not the employer axis (measured, not built)
+# Industry on the job axis, not the employer axis (measured, and the chosen direction)
 
-Status: **measured offline**. Nothing implemented, nothing written, nothing spent. This sits next to the
-company-level numbers so the choice is a comparison.
+Status: **measured offline; this is the chosen axis**. Nothing implemented, nothing written, nothing spent. The hard
+include stays behind its flag and off; the sector becomes a ranking signal (`industry-as-ranking-signal.md`).
+
+## The decision, in three numbers
+
+Job-level was chosen because its errors are the kind a reader can live with, **not** because it covered more. These
+three numbers belong side by side, because someone will otherwise assume the axis with the bigger coverage won:
+
+| | company axis | job axis |
+| --- | --- | --- |
+| jobs with a sector | 114,184 (16.8%) | 287,987 (41.4%) |
+| the five trusted sectors only | 114,184 | 120,923 |
+| precision | 81.6% (clean-sector pass, n=80) | 75% strict / 94% counting employer-driven rows (n=100) |
+| software-saas | 6,254 jobs | 21,138 jobs |
+| healthcare | 65,316 jobs | 61,455 jobs |
+
+On the five trusted sectors the two axes are a wash: 114,184 against 120,923. The 41.4% headline is bought entirely
+by the nineteen sectors the company axis could not be trusted on. What the job axis actually buys is the shape of
+its errors - a role, a product line or a client read as the employer stops being an error when the question is "is
+this a healthcare job" - and software going from 6,254 to 21,138, where the company axis was starving it.
 
 ## Why the axis changes the question
 
@@ -53,6 +71,13 @@ cardiographer, an R&D software engineer, an FPGA engineer, a baker, a forward-de
 9 were correctly blank. So 41.4% coverage understates what a reader would call sector-relevant by roughly a third
 of the blank set.
 
+What that means for the ranking, precisely: the signal is missing on about a third of the jobs that would benefit
+from it. Those jobs are neither hidden nor lifted, so they keep whatever position their existing score earns - the
+cost is ranking quality, not lost results. It is an argument for improving the classifier later (more terms, better
+negative rules for role-vs-employer, or the paid stage if it is ever approved), and it is **not** an argument for
+widening the allowlist now: the sectors outside the five are the ones whose precision was measured worst, so
+admitting them would add signal that is wrong more often than the signal we are missing.
+
 ## 3. What a reader sees
 
 | sector | company axis: jobs | job axis: jobs | share of the 679,510-job feed (job axis) |
@@ -71,30 +96,38 @@ The 41.4% overall figure comes from the nineteen other sectors (banking-fintech 
 which is exactly where the company axis was least trustworthy. Allowing all twenty-four sectors would take a hard
 include from hiding 83% to hiding 59% of the feed, and would expose banking-fintech at 62-70% precision.
 
-## 4. The write
+## 4. The write: a side table, not a column
 
 The jobs table is 4,490 MB: 1,424 MB heap, 2,068 MB of indexes across **44 indexes**, 695k rows (~6.5 KB/row with
 its description payload).
 
-- Adding a nullable column with no default is metadata-only and instant.
-- Backfilling 695k rows is 695k new row versions. **If the column is indexed first, none of those updates are HOT**,
-  and all 44 indexes take a new entry per row: ~30M index writes, plus bloat the table carries until autovacuum
-  (tuned at scale factor 0.02 on this table) catches up.
-- The cheaper shape is a side table: `job_industry(job_id primary key, industry, source, matched_term, confidence)`.
-  It writes ~288k rows into an empty table with one index, never touches the 4.5 GB table or its 44 indexes, and is
-  trivially re-runnable and droppable. The feed joins it the way it already joins companies.
-- If a column on `jobs` is preferred: add it, backfill in waves of ~50k by id range while it is still unindexed (HOT
-  applies, no index churn), then build the partial index afterwards. Waves are ~3-5 seconds of write each, 14 of
-  them, and the feed keeps serving throughout - there is no table lock and no long transaction. `CREATE INDEX
-  CONCURRENTLY` cannot run in the dashboard's SQL editor (it wraps statements in a transaction), so the index build
-  needs psql or a migration.
+**Decision: a side table, `job_industry(job_id primary key, industry, source, matched_term, confidence)`.** About
+288k rows into an empty table with one index. It never touches the 4.5 GB table or its 44 indexes, the feed joins it
+the way it already joins companies, and it is re-runnable and droppable without a schema change to the busiest table
+in the database.
+
+Why not a column, for the record: adding a nullable column with no default is metadata-only and instant, but
+backfilling 695k rows is 695k new row versions, and if the column is indexed first none of those updates are HOT,
+so all 44 indexes take a new entry per row - about 30M index writes, plus bloat until autovacuum (tuned at 0.02 on
+this table) catches up. The wave-and-index-later route works (add, backfill in ~50k waves while unindexed so HOT
+applies, then build the partial index; ~3-5 seconds per wave, 14 waves, no table lock, feed keeps serving, and
+`CREATE INDEX CONCURRENTLY` needs psql because the dashboard editor wraps statements in a transaction) - but it is
+strictly more risk than a side table for the same result.
 
 ## 5. What gets worse, not just better
 
-- **Duplication becomes visible.** 17.1% of the healthcare jobs carry a title that appears at three or more
-  companies ("medical assistant" at 126, "dental assistant" at 52, "pharmacy technician" at 45). Software is 35.9%
-  ("senior software engineer" at 653). Under a job-level filter the reader sees the same handful of roles posted by
-  many employers and by agencies, where the company axis showed each employer once.
+- **Duplication becomes visible, and it is a known cost of this choice.** 17.1% of the healthcare jobs carry a
+  title that appears at three or more companies ("medical assistant" at 126, "dental assistant" at 52, "pharmacy
+  technician" at 45). Software is 35.9% ("senior software engineer" at 653), legal 21.5%, travel 11.6%. A ranking
+  signal that lifts a sector will lift the same nurse role four times, once per agency.
+
+  **My call: collapse is a separate problem, but the boost must not amplify it.** Deduplication is a feed-wide
+  issue that exists today without any filter - the unfiltered feed already shows the same title from several
+  agencies - so fixing it inside the industry ranking would change results for every reader for a reason unrelated
+  to industry, and it would be invisible in the industry work's own numbers. Keep it separate and measurable on its
+  own. What the industry ranking does owe is a limit so the boost cannot fill a page with one title: at most two
+  rows per normalised title per page of twenty-five, which is a page-level diversity rule rather than a feed-level
+  collapse. If the complaint still lands after that, dedup becomes its own item with its own before-and-after count.
 - **The employer is often unknown.** A healthcare job at a company the reader has never heard of is still a
   healthcare job, but the card's credibility rests on the company name, and the long tail of agencies is exactly
   where trust is thinnest.
