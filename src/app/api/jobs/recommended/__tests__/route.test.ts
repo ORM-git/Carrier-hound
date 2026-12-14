@@ -3369,7 +3369,12 @@ describe("6. A degraded answer never ships an empty page", () => {
     // the cheapest read in the route into a table scan. The probe uses only the indexed branches - the partial btrees
     // on remote_scope and country_code and the GIN trigram index on location - which admit a SUBSET of the same rows.
     // When it fills the page there is no reason to run the expensive one.
-    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    //
+    // The budget is 5s, not the 2s it was: the pools this test hangs sit for 60s, so any budget far below that still
+    // forces the timeout the test is about, while 2s sat close enough to a loaded shard's own latency that the probe
+    // itself could miss the budget and send the route down the fallback the assertion forbids. The budget is here to
+    // prove the probe fills the page, not to race the machine it runs on.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "5000";
     const restore = await hangBudgetedPoolsButNotTheProbe(3);
     try {
       // Eight rows the probe can see, a page of five: the probe alone fills it.
