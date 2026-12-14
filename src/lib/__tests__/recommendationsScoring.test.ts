@@ -111,10 +111,12 @@ describe("Deterministic Recommendation Scoring Engine", () => {
         { id: "new-strong", title: "Backend Engineer", category: "engineering", description: "Node.js and SQL.", posted_at: "2026-12-13T00:00:00Z" },
       ];
       const ranked = rankJobsByRecommendation(jobs, answers, Date.parse("2026-12-14T00:00:00Z"));
-      // Two rows share the top score, so recency orders them; the off-field row never enters the feed - that is the
-      // relevance gate's job and it is unchanged.
-      expect(ranked.map((j) => j.id)).toEqual(["new-strong", "old-strong"]);
+      // Two rows share the top score, so recency orders them - that is the claim here. The off-field row is served
+      // rather than dropped (owner, 14 Dec: the relevance gate is ours, not the reader's, and this reader set no hard
+      // preference to exclude it), so it comes last on a real 0 instead of vanishing.
+      expect(ranked.map((j) => j.id)).toEqual(["new-strong", "old-strong", "new-weak"]);
       expect(ranked[0].matchScore).toBe(ranked[1].matchScore);
+      expect(ranked[2].matchScore).toBe(0);
     });
 
     it("respects salary and country preferences as hard filters", () => {

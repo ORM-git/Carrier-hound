@@ -64,7 +64,7 @@ describe("resume boost (soft ranking only)", () => {
     expect(hasOnboardingAnswers({ resumeProfile: { skills: [], jobTitles: [" "] } })).toBe(false);
   });
 
-  it("a resume only removes off-role jobs (relevance gate) and never re-admits jobs the hard preferences exclude", () => {
+  it("a resume ranks the feed and never re-admits a job a hard preference excludes", () => {
     const jobsList = [
       job("j1", "Frontend Engineer", { skills: ["React"] }),
       job("j2", "Data Analyst", { skills: ["SQL", "Tableau"] }),
@@ -73,11 +73,15 @@ describe("resume boost (soft ranking only)", () => {
       job("j5", "Onsite Sales", { remote: false, remote_scope: "onsite", location: "Pune" }),
     ];
 
-    // Case 1: No onboarding answers - no profile, so every job; a Data Analyst resume keeps only the data role
+    // Case 1: no onboarding answers, so the reader set no hard preference - and the relevance gate is ours, not theirs.
+    // Owner, 14 Dec: every row is served and the resume decides the order, so the data role comes first and the
+    // off-field rows follow it instead of disappearing. What the case still proves is the second half of its name: with
+    // answers that DO set hard preferences (case 2) the set never widens.
     const withoutResume1 = rankJobsByRecommendation(jobsList, {});
     const withResume1 = rankJobsByRecommendation(jobsList, { resumeProfile: resume });
     expect(withoutResume1.map((j) => j.id).sort()).toEqual(["j1", "j2", "j3", "j4", "j5"]);
-    expect(withResume1.map((j) => j.id)).toEqual(["j2"]);
+    expect(withResume1[0].id).toBe("j2");
+    expect(withResume1.map((j) => j.id).sort()).toEqual(["j1", "j2", "j3", "j4", "j5"]);
 
     // Case 2: Software target role + hard preferences (entry level hard-excludes senior/lead)
     const baseAnswers = { roles: ["Software Engineer"], remotePreference: "remote", experienceLevel: "entry" };
