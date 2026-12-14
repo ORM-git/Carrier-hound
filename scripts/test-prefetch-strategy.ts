@@ -28,6 +28,12 @@ const PREFETCH_OPTOUT_ALLOWLIST = new Set([
   "src/components/shell/AppIconRail.tsx",
   "src/components/LandingTopArtifact.tsx",
   "src/components/CookieNotice.tsx",
+  // The drawer's own same-route links moved here when the phone drawer left
+  // AppTopBar: the opt-out is the same conditional prefetchFor call, not a blanket one.
+  "src/components/shell/AppNavDrawer.tsx",
+  // The radar header's Pro link is the guest-only /pricing case above, rendered from
+  // ported globe markup rather than the app shell.
+  "src/components/radar/cmGlobe/CmGlobe.tsx",
 ]);
 const CLIENT_FETCH_ORIGINS = ["unavatar.io"];
 let passed = 0;

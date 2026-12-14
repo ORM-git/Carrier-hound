@@ -743,22 +743,14 @@ sugg.addEventListener('click', onSuggClick);
 const onQelBlur = () => { clearTimeout(blurT); blurT = setTimeout(closeSugg, 120); };
 qEl.addEventListener('blur', onQelBlur);
 
-/* ---------- notes dialog ---------- */
-const notes = $('#notes');
-const openNotes = () => { notes.hidden = false; stopTour(); $('#notesX').focus(); };
-const closeNotes = () => { notes.hidden = true; };
-$('#notesBtn').addEventListener('click', openNotes); $('#menuBtn').addEventListener('click', openNotes); $('#notesX').addEventListener('click', closeNotes);
-const onNotesClick = e => { if (e.target === notes) closeNotes(); };
-notes.addEventListener('click', onNotesClick);
-
 /* ---------- keyboard ---------- */
 const onKeydown = e => {
-  if (e.key === 'Escape') { if (!notes.hidden) closeNotes(); else if (sel >= 0) closeSheet(); else if (app.classList.contains('list')) $('#lmMap').click(); return; }
+  if (e.key === 'Escape') { if (sel >= 0) closeSheet(); else if (app.classList.contains('list')) $('#lmMap').click(); return; }
   if (e.target.closest && e.target.closest('input')) return;
   const map = { ArrowLeft: [0, 12], ArrowRight: [0, -12], ArrowUp: [8, 0], ArrowDown: [-8, 0] }[e.key];
-  if (map && notes.hidden && !e.target.closest('.sheet,.board,.chips,.tabs')) { e.preventDefault(); stopTour(); idle = 0; tgt.lat = clamp(tgt.lat + map[0], -60, 72); tgt.lon += map[1]; follow = 5; }
-  if ((e.key === '+' || e.key === '=') && notes.hidden) tgt.zoom = clamp(tgt.zoom * 0.8, zMin, 1.6);
-  if (e.key === '-' && notes.hidden) tgt.zoom = clamp(tgt.zoom * 1.25, zMin, 1.6);
+  if (map && !e.target.closest('.sheet,.board,.chips,.tabs')) { e.preventDefault(); stopTour(); idle = 0; tgt.lat = clamp(tgt.lat + map[0], -60, 72); tgt.lon += map[1]; follow = 5; }
+  if (e.key === '+' || e.key === '=') tgt.zoom = clamp(tgt.zoom * 0.8, zMin, 1.6);
+  if (e.key === '-') tgt.zoom = clamp(tgt.zoom * 1.25, zMin, 1.6);
 };
 // Both of these live on window, so they outlive the component unless they are removed by name.
 window.addEventListener('keydown', onKeydown);
@@ -943,10 +935,6 @@ frameRaf = requestAnimationFrame(frame);
     sugg?.removeEventListener('pointerdown', onSuggPointerdown);
     sugg?.removeEventListener('click', onSuggClick);
     qEl?.removeEventListener('blur', onQelBlur);
-    $('#notesBtn')?.removeEventListener('click', openNotes);
-    $('#menuBtn')?.removeEventListener('click', openNotes);
-    $('#notesX')?.removeEventListener('click', closeNotes);
-    notes?.removeEventListener('click', onNotesClick);
     window.removeEventListener('keydown', onKeydown);
     window.removeEventListener('hashchange', fromHash);
     cancelAnimationFrame(frameRaf);

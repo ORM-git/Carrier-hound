@@ -87,14 +87,14 @@ export const CM_GLOBE_MARKUP = `<body>
 }
 </style>
 <header class="top">
-  <button class="ib" id="menuBtn" aria-label="What changed"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-  <a class="brand" href="https://careermonke.com" target="_blank" rel="noopener" aria-label="Career Monke"><svg viewBox="0 0 1600 342" aria-hidden="true"><use href="#cm-logo"/></svg></a>
+  <button class="ib" id="menuBtn" aria-label="Open navigation menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <a class="brand" href="/" aria-label="Career Monke"><svg viewBox="0 0 1600 342" aria-hidden="true"><use href="#cm-logo"/></svg></a>
   <div class="search" role="search">
     <svg class="si" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     <input id="q" type="search" placeholder="Search cities, country codes or top companies" autocomplete="off" spellcheck="false" aria-label="Search cities, country codes or companies" aria-controls="sugg" aria-expanded="false">
     <ul class="sugg" id="sugg" role="listbox"></ul>
   </div>
-  <div class="hr"><button class="txt" id="notesBtn">What changed</button><span class="pro">Pro</span><span class="av" aria-label="Account">O</span></div>
+  <div class="hr" id="cmHeaderActions"></div>
 </header>
 
 <style>
@@ -280,38 +280,9 @@ export const CM_GLOBE_MARKUP = `<body>
 </section>
 
 <style>
-.notes{position:absolute;inset:0;z-index:9;display:grid;place-items:center;padding:16px;background:rgba(3,8,36,.62);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
-.notes[hidden]{display:none}
-.nc{position:relative;width:100%;max-width:680px;max-height:calc(100% - 16px);overflow:auto;padding:28px clamp(20px,4vw,36px) 26px;border-radius:26px;background:#fff;color:var(--ink)}
-.nc h2{margin:0 48px 6px 0;font:800 clamp(28px,3.4vw,36px)/1.08 Sora,sans-serif;letter-spacing:-.04em}
-.nc>p{margin:0 0 18px;color:var(--mut)}
-.nc ol{display:grid;gap:14px;margin:0;padding:0;list-style:none;counter-reset:n}
-.nc li{display:grid;grid-template-columns:34px minmax(0,1fr);gap:12px;counter-increment:n}
-.nc li::before{content:counter(n);display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--lime);font:700 15px Sora,sans-serif}
-.nc h3{margin:4px 0 2px;font:700 16px/1.3 Sora,sans-serif;letter-spacing:-.01em}
-.nc li p{margin:0;color:#3B4668;font-size:15px;line-height:1.5}
-.nc .x{position:absolute;top:18px;right:18px;display:grid;place-items:center;width:42px;height:42px;border:0;border-radius:50%;background:#F1F5FD;color:var(--ink);cursor:pointer}
-.eng{margin:20px 0 0;padding:14px 16px;border-radius:16px;background:#EEF3FF;color:#26346A;font-size:14.5px;line-height:1.5}
 .toast{position:absolute;left:50%;bottom:92px;z-index:10;max-width:calc(100% - 32px);padding:11px 18px;border-radius:999px;background:var(--ink);color:#fff;font:600 14px Inter,sans-serif;box-shadow:0 12px 30px rgba(2,6,32,.4);opacity:0;transform:translate(-50%,16px);transition:opacity .3s,transform .3s var(--ease);pointer-events:none;text-align:center}
 .toast.on{opacity:1;transform:translate(-50%,0)}
 </style>
-<div class="notes" id="notes" role="dialog" aria-modal="true" aria-labelledby="notesT" hidden>
-  <div class="nc">
-    <button class="x" id="notesX" aria-label="Close"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-    <h2 id="notesT">What changed from the current globe</h2>
-    <p>What's different from today's globe, and why.</p>
-    <ol>
-      <li><div><h3>A globe in the brand, not a white ball</h3><p>Was: a white globe with pink borders that clashed with the blue and lime. Now: a deep royal-blue sphere, land as a dot matrix, and hiring density glowing lime straight from the job counts.</p></div></li>
-      <li><div><h3>A political map, down to states</h3><p>Was: land as blue dots with no borders. Now: every country in its own shade of the brand blue, with country borders, state and province lines for about 200 countries, and country and state names that appear as you zoom in. India is drawn the way the Government of India depicts it, with all of Jammu &amp; Kashmir and Ladakh, including Aksai Chin.</p></div></li>
-      <li><div><h3>Labels stay glued to the globe</h3><p>Was: number bubbles trailed behind and jumped while you dragged, and ghosted half-visible near the edge. Now: every label is placed inside the same animation frame that draws the globe, with one transform per frame and no transition on position, and fades out smoothly at the horizon.</p></div></li>
-      <li><div><h3>Numbers in your own type</h3><p>Was: italic serif numerals. Now: Sora, your headline face, with fixed-width figures so counts don't wobble when they change, and city names in Inter.</p></div></li>
-      <li><div><h3>No pile-ups</h3><p>Was: Bangalore and Singapore bubbles sat on top of each other. Now: when two labels collide the bigger market keeps its label and the smaller one becomes a lime dot until there is room.</p></div></li>
-      <li><div><h3>A jobs drawer that matches the site</h3><p>Was: a dark teal panel stuck on loading placeholders with "Showing 0 of 0 roles". Now: a royal-blue header with live stats and a 12-week trend, white job cards with match rings, and the site's lime button as the call to action.</p></div></li>
-      <li><div><h3>Built to be shared</h3><p>A tour mode for demos and screen recordings, a link per city (add #bangalore to the address), a live feed of new roles that pings the globe, and filters that reshape the globe in place.</p></div></li>
-    </ol>
-    <p class="eng">For engineering: three.js. The map is painted once into one texture (up to 8192 px wide) and drawn in a single call; job heat glows on top of it in the same shader. Spikes, glow, labels and the drawer all read from one city list, so it can sit on top of the existing jobs API. Map data: Natural Earth (public domain), datamaps (MIT), and India&rsquo;s boundary &copy; OpenStreetMap contributors (ODbL).</p>
-  </div>
-</div>
 <div class="toast" id="toast" role="status"></div>
 </div>
 
