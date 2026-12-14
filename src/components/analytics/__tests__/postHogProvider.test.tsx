@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
     afterLoadAndIdle: vi.fn(),
     initPostHog: vi.fn(),
     phCapture: vi.fn(),
+    phRegister: vi.fn(),
     phIdentify: vi.fn(),
     phReset: vi.fn(),
     internalTrafficProperties: vi.fn(),
@@ -66,7 +67,11 @@ beforeEach(() => {
   localStorage.clear();
   __resetSignInOnceForTests();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // My attribution test moves the jsdom URL; put it back so later tests see a clean one.
+  window.history.replaceState({}, "", "/");
+});
 
 describe("PostHogProvider", () => {
   it("initializes on mount and captures one pageview for the current route", async () => {
@@ -77,6 +82,38 @@ describe("PostHogProvider", () => {
     const [event, props] = facade.phCapture.mock.calls[0];
     expect(event).toBe("$pageview");
     expect(props.$current_url).toMatch(/\/jobs$/);
+  });
+
+  it("registers the arriving campaign before the session's first pageview", async () => {
+    // An ad click: the landing URL carries the campaign and this browser has not stored one yet.
+    window.history.replaceState({}, "", "/?utm_source=ig&utm_medium=paid&utm_campaign=120256343375790029");
+    sessionStorage.clear();
+    setNav("/");
+
+    const order: string[] = [];
+    facade.phRegister.mockImplementation((props: Record<string, string>) => {
+      order.push(`register:${props.utm_source}`);
+    });
+    facade.phCapture.mockImplementation((event: string) => {
+      order.push(`capture:${event}`);
+    });
+
+    render(<PostHogProvider />);
+    await flush();
+
+    // The campaign reaches the facade, so posthog-js applies it to the whole session.
+    expect(facade.phRegister).toHaveBeenCalledWith({
+      utm_source: "ig",
+      utm_medium: "paid",
+      utm_campaign: "120256343375790029",
+    });
+    // And it lands before the first pageview, which is the ad click itself.
+    expect(order[0]).toBe("register:ig");
+    const firstPageview = order.indexOf("capture:$pageview");
+    expect(firstPageview).toBeGreaterThan(0);
+    // That first pageview still carries the campaign in its own URL property.
+    expect(facade.phCapture.mock.calls[0][0]).toBe("$pageview");
+    expect(facade.phCapture.mock.calls[0][1].$current_url).toContain("utm_campaign=120256343375790029");
   });
 
   it("captures a pageview on route change, but never twice for the same URL", async () => {
