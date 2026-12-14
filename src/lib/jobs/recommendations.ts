@@ -69,6 +69,15 @@ export interface JobScoreBreakdown {
 export const PREFERRED_SKILL_POINTS = 2;
 export const PREFERRED_SKILLS_MAX = 6;
 
+/**
+ * The floor of every score, in points, before any part is added.
+ *
+ * Owner, 14 Dec, after reading his own feed and JobRight's: a job that matches nothing of the reader's should still
+ * read as a low number, not as 0 and not as the 50 the display floor used to invent. 30 is the base every row starts
+ * from; the parts then move it up, and role dominates what they can do (see the total at the bottom of the scorer).
+ */
+export const SCORE_BASE = 30;
+
 /** Bounded bonus: PREFERRED_SKILL_POINTS per distinct preferred key found among the job's skills, capped. */
 export function scorePreferredSkills(jobSkills: unknown, preferredKeys: ReadonlySet<string>): number {
   if (preferredKeys.size === 0 || !Array.isArray(jobSkills)) return 0;
@@ -857,22 +866,15 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     }
   }
 
-  // 5. Relevance gate: no overlap with the user's target role, field or skills means not recommended,
-  // however well location, seniority or recency score.
-  if (!isRelevantPrepared(job, p.relevance)) {
-    return {
-      job,
-      score: 0,
-      breakdown: {
-        roleScore: 0,
-        locationScore: 0,
-        experienceScore: 0,
-        jobTypeScore: 0,
-        recencyScore: 0,
-      },
-      reasons: ["Not relevant: no overlap with your target role, field or skills"],
-    };
-  }
+  // 5. Relevance gate.
+  //
+  // Owner, 14 Dec: a row with no overlap with the target role, field or skills is a weak match, not a zero one. It
+  // used to return here with score 0 and an all-zero breakdown, which printed 0% on the card and told the reader
+  // nothing about why - the parts were never measured. The row is now scored like any other: its role part comes out
+  // at 0 on its own, and the total lands near SCORE_BASE because role dominates it. The breakdown is real, so the
+  // bars beside the number explain it.
+  const relevant = isRelevantPrepared(job, p.relevance);
+  if (!relevant) reasons.push("No overlap with your target role, field or skills");
 
   // --- DETERMINISTIC SCORING (For Qualifying Roles) ---
 
@@ -1060,8 +1062,19 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // The five parts below are 40/30/20/10/5 points, so this sum runs on a 105-point scale before the cap. The UI
   // shows each part as a percentage of its own maximum and the ring as remapMatchScore(totalScore), which is why
   // a zero part and a high ring coexist. See the note on remapMatchScore.
-  const totalScore =
-    Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) * seniorityFactor;
+  //
+  // Owner, 14 Dec: role dominates, and the parts that are not role contribute little when role does not match. The
+  // additive sum it replaces let an off-role row reach 65 points on location, seniority, job type and freshness alone,
+  // which the old display curve then printed as 87% - an engineering job beside a marketing reader's own roles at the
+  // same number. Weights: role 45, the other parts 10, a 14-point interaction so a row has to match on both to climb.
+  // An off-role row therefore cannot exceed SCORE_BASE + 10 = 40 however well everything else fits.
+  const roleNorm = Math.min(1, roleScore / 40);
+  const otherPoints = locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore;
+  const otherNorm = Math.min(1, otherPoints / 86);
+  const blended = SCORE_BASE + 45 * roleNorm + 10 * otherNorm + 14 * roleNorm * otherNorm;
+  // Seniority damping sits above the base, so a title far above the reader's level lowers the score without ever
+  // reaching 0 - a director title used to multiply the whole total by 0 and print 0%.
+  const totalScore = SCORE_BASE + (blended - SCORE_BASE) * seniorityFactor;
 
   return {
     job,
