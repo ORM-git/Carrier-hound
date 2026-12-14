@@ -5,6 +5,7 @@
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import type { FeedFailureReason } from "@/lib/jobs/feedFailureReason";
 import { fixtureJob, flush, h, installBrowserStandIns, page, range, resetHarness } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
@@ -21,7 +22,7 @@ import JobsPage from "@/app/jobs/page";
 
 const USER = { id: "fx-pro", email: "pro@example.invalid" };
 const jobs = (ids: number[]) => ids.map((i) => fixtureJob(i));
-const failed = (failureReason: string) => ({
+const failed = (failureReason: FeedFailureReason) => ({
   jobs: [],
   totalCount: null,
   nextCursor: null,
