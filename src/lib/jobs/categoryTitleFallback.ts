@@ -133,7 +133,8 @@ export function applyCategoryFallback(query: any, slug: string, enabled: boolean
  * `category = slug OR title matches a term list`, so the chip said Healthcare 1 and the page returned 25 rows. The
  * catalog's own comment claimed the list and the results agreed "by construction" - true before the title fallbacks
  * existed, false after. Two implementations that agree today are the defect; this is the single spec both sides are
- * meant to read, and the catalog side of that is the follow-up patch named on countCategories below.
+ * meant to read - the catalog now counts through it on both of its paths (see countCategories and
+ * countCategoriesFromValueCounts below).
  */
 export type CategoryFilterSpec = { categories: string[]; terms: string[] };
 
@@ -230,6 +231,45 @@ export function categoryFilterOrClause(spec: CategoryFilterSpec): string {
   ].join(",");
 }
 
+/**
+ * The same count, from counts per stored value instead of rows.
+ *
+ * /api/jobs/categories gets its numbers from one `group by category` in the database (`job_category_counts`), which
+ * has no titles to match. A chip is still counted by the predicate its click applies: every stored value the chip's
+ * spec selects is summed into it. With the title fallback off - where it is today - that is exact, because the spec
+ * is values only. With it on, the terms cannot be counted from values alone, and the row-level twin above is the
+ * honest path.
+ *
+ * A chip the spec does not describe ("other", the multi-value pills, a value the taxonomy has never heard of) keeps
+ * its own stored count, so no option in the drawer is ever counted as zero by accident.
+ */
+export function countCategoriesFromValueCounts(
+  valueCounts: Readonly<Record<string, number>>,
+  slugs: ReadonlyArray<string>,
+  enabled: boolean = CATEGORY_TITLE_FALLBACK_ENABLED,
+): Record<string, number> {
+  const normalized = new Map<string, number>();
+  for (const [raw, n] of Object.entries(valueCounts || {})) {
+    const id = (raw || "").trim().toLowerCase();
+    if (!id) continue;
+    normalized.set(id, (normalized.get(id) || 0) + (Number(n) || 0));
+  }
+  const out: Record<string, number> = {};
+  for (const slug of slugs) {
+    const id = (slug || "").trim().toLowerCase();
+    if (!id) continue;
+    const spec = categoryFilterSpec(id, enabled);
+    if (!spec) {
+      out[id] = (out[id] || 0) + (normalized.get(id) || 0);
+      continue;
+    }
+    let total = 0;
+    for (const value of spec.categories) total += normalized.get(value) || 0;
+    out[id] = (out[id] || 0) + total;
+  }
+  return out;
+}
+
 const termRegexCache = new Map<string, RegExp>();
 function termRegex(term: string): RegExp {
   let re = termRegexCache.get(term);
@@ -253,9 +293,9 @@ export function matchesCategorySpec(row: { category?: string | null; title?: str
  * Counts rows per category using the same specs the feed queries with. One pass, with the terms indexed by their
  * first word, so a caller can afford to count titles as well as category values.
  *
- * NOT YET WIRED: /api/jobs/categories still counts by the stored category value alone. Calling this from that route
- * is a follow-up patch, because the route is being changed by another branch; until it lands, the chip numbers and
- * the page can still disagree, and this function has no production caller.
+ * Wired into /api/jobs/categories for the scan path, and its twin countCategoriesFromValueCounts for the exact path,
+ * so a chip is counted by the predicate its click applies. Both read categoryFilterSpec, the same spec the feed
+ * queries with, so the chip and the page cannot disagree.
  *
  * Rows can belong to more than one category (a "Health Data Analyst" is healthcare by title and data by value), and
  * they are counted under each: that is what the reader sees when they pick either chip.
@@ -293,6 +333,10 @@ export function countCategories(
 
   const counts: Record<string, number> = {};
   for (const entry of specs) counts[entry.slug] = 0;
+  // A slug the spec does not describe ("other", the pills) is counted by its own stored value, the same rule its twin
+  // countCategoriesFromValueCounts applies, so both paths agree on every option in the drawer.
+  const plainSlugs = slugs.map((s) => (s || "").trim().toLowerCase()).filter((s) => s && !categoryFilterSpec(s, enabled));
+  for (const slug of plainSlugs) counts[slug] = 0;
 
   for (const row of rows) {
     const hits = new Set<number>();
@@ -309,6 +353,7 @@ export function countCategories(
       }
     }
     for (const index of hits) counts[specs[index].slug] += 1;
+    if (plainSlugs.length && category && plainSlugs.includes(category)) counts[category] += 1;
   }
   return counts;
 }

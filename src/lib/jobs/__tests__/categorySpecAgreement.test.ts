@@ -4,6 +4,7 @@ import {
   categoryFilterOrClause,
   categoryFilterSpec,
   countCategories,
+  countCategoriesFromValueCounts,
   matchesCategorySpec,
 } from "@/lib/jobs/categoryTitleFallback";
 
@@ -104,6 +105,51 @@ describe("the count is the feed's own predicate", () => {
     const counts = countCategories([{ category: "other", title: "Health and Clinical Operations Manager" }], ["healthcare", "operations"], true);
     expect(counts.healthcare).toBe(1);
     expect(counts.operations).toBe(1);
+  });
+});
+
+describe("the catalog counts by the predicate, from values as well as from rows", () => {
+  // The exact path in /api/jobs/categories has one `group by category` from the database and no titles, so it counts
+  // from per-value numbers. It has to land on the same numbers as the row-level count, or the two paths answer
+  // differently depending on whether a migration has been applied.
+  const corpus = [
+    { category: "security", title: "SOC Analyst" },
+    { category: "cyber-security", title: "AppSec Engineer" },
+    { category: "engineering", title: "Backend Engineer" },
+    { category: "software", title: "Frontend Engineer" },
+    { category: "data", title: "Data Engineer" },
+    { category: "other", title: "Warehouse Associate" },
+  ];
+  const slugs = ["security", "cyber-security", "engineering", "software", "data", "other"];
+
+  const valueCounts = () => {
+    const out: Record<string, number> = {};
+    for (const row of corpus) out[row.category] = (out[row.category] || 0) + 1;
+    return out;
+  };
+
+  it("a row whose stored value disagrees with its resolved category is counted under the resolved one", () => {
+    // "security" resolves to "cyber-security": the feed's cyber-security filter selects both values, so the chip has
+    // to count both. Counting the stored value alone is what made the chip say 1 while the page returned 25.
+    const counts = countCategoriesFromValueCounts(valueCounts(), slugs, false);
+    expect(counts["cyber-security"]).toBe(2);
+    expect(counts.security).toBe(2);
+    // Same in the row-level twin, which is what the scan path uses.
+    expect(countCategories(corpus, slugs, false)).toEqual(counts);
+  });
+
+  it("counts a chip from the values its spec selects, and never invents a chip for a value nobody stored", () => {
+    const counts = countCategoriesFromValueCounts(valueCounts(), slugs, false);
+    expect(Object.keys(counts).sort()).toEqual([...slugs].sort());
+    expect(counts.engineering).toBe(2);
+    expect(counts.software).toBe(2);
+    expect(counts.data).toBe(1);
+  });
+
+  it("keeps Other, which has no spec, on both paths instead of dropping it to nothing", () => {
+    const counts = countCategoriesFromValueCounts(valueCounts(), slugs, false);
+    expect(counts.other).toBe(1);
+    expect(countCategories(corpus, slugs, false).other).toBe(1);
   });
 });
 

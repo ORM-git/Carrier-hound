@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { buildCategoryCatalog } from "@/lib/jobs/categoryCatalog";
+import { countCategories, countCategoriesFromValueCounts } from "@/lib/jobs/categoryTitleFallback";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { createLogger } from "@/lib/observability/logger";
 
@@ -48,6 +49,10 @@ function isMissingFunction(err: any): boolean {
  * (category, job_count, total_jobs), exact, in a single round trip.
  *
  * `?countryCode=IN&jobType=full-time` narrows the counts the same way the feed narrows its rows.
+ *
+ * The numbers are folded through the same spec the feed filters with (categoryFilterSpec), so a chip's count is the
+ * size of the set its click returns. Owner report, 12 Dec: the chip said Healthcare 1 and the page returned 25 rows,
+ * because the catalog counted the stored value alone while the feed matched the value plus its title terms.
  */
 export async function GET(request: Request) {
   let cfEnv: Record<string, any> | undefined;
@@ -72,10 +77,13 @@ export async function GET(request: Request) {
     const { data, error } = await admin.rpc(COUNT_FUNCTION, { p_country_code: countryCode, p_job_type: jobType });
     if (error) throw error;
     const rows = (data || []) as Array<{ category: string | null; job_count: number | string | null }>;
+    // Counted per stored value by the database, then folded into the chips by the predicate each chip's click applies.
+    const stored: CategoryCounts = {};
     for (const row of rows) {
       const id = (row.category || "").trim().toLowerCase() || "other";
-      counts[id] = (counts[id] || 0) + (Number(row.job_count) || 0);
+      stored[id] = (stored[id] || 0) + (Number(row.job_count) || 0);
     }
+    counts = countCategoriesFromValueCounts(stored, Object.keys(stored));
   } catch (err: any) {
     if (!isMissingFunction(err)) {
       // No count is a reason to offer no category at all, never a reason to show a hand-kept list that may not match
@@ -90,7 +98,9 @@ export async function GET(request: Request) {
       source = "scan";
       approximate = true;
       try {
-        counts = await scanCounts(getSupabaseAdminClient(cfEnv, false) as any, countryCode, jobType);
+        const scanned = await scanRows(getSupabaseAdminClient(cfEnv, false) as any, countryCode, jobType);
+        const slugs = Array.from(new Set(scanned.map((row) => (row.category || "").trim().toLowerCase() || "other")));
+        counts = countCategories(scanned, slugs);
       } catch (scanErr: any) {
         degraded = true;
         log.error("category scan fallback failed", { error: scanErr?.message || String(scanErr) });
@@ -109,12 +119,16 @@ export async function GET(request: Request) {
  * row twice or skip one while the set is being written to, and capped, because an unbounded scan on a cold cache is
  * what made every number slow and short in the first place.
  */
-async function scanCounts(admin: any, countryCode: string | null, jobType: string | null): Promise<CategoryCounts> {
-  const counts: CategoryCounts = {};
+async function scanRows(
+  admin: any,
+  countryCode: string | null,
+  jobType: string | null,
+): Promise<Array<{ category: string | null; title: string | null }>> {
+  const rows: Array<{ category: string | null; title: string | null }> = [];
   const pageQuery = () => {
     let query = admin
       .from("jobs_public")
-      .select("category")
+      .select("category, title")
       .or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active")
@@ -135,14 +149,11 @@ async function scanCounts(admin: any, countryCode: string | null, jobType: strin
     const pages = await Promise.all(ranges.map(([from, to]) => pageQuery().range(from, to)));
     for (const { data, error } of pages) {
       if (error) throw error;
-      const rows = (data || []) as Array<{ category: string | null }>;
-      for (const row of rows) {
-        const id = (row.category || "").trim().toLowerCase() || "other";
-        counts[id] = (counts[id] || 0) + 1;
-      }
+      const page = (data || []) as Array<{ category: string | null; title: string | null }>;
+      for (const row of page) rows.push(row);
       // A short page is the end of the set: everything after it in this batch is empty too.
-      if (rows.length < PAGE) reachedEnd = true;
+      if (page.length < PAGE) reachedEnd = true;
     }
   }
-  return counts;
+  return rows;
 }
