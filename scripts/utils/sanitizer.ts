@@ -1680,3 +1680,99 @@ export function slugify(text: string | null | undefined): string {
     .replace(/[\s_-]+/g, '-')
     .replace(/^-+|-+$/g, '');
 }
+
+/** Letters that do not decompose into a base letter plus a combining mark, so NFKD alone cannot fold them. */
+const LATIN_ASCII_FOLD: Record<string, string> = {
+  'ß': 'ss',
+  'æ': 'ae',
+  'œ': 'oe',
+  'ø': 'o',
+  'đ': 'd',
+  'ð': 'd',
+  'þ': 'th',
+  'ł': 'l',
+  'ı': 'i',
+  'ŋ': 'n',
+  'ħ': 'h',
+  'ŧ': 't',
+  'ĸ': 'k',
+  'ſ': 's',
+  'ǆ': 'dz',
+  'ǉ': 'lj',
+  'ǌ': 'nj',
+};
+
+const CYRILLIC_ASCII_FOLD: Record<string, string> = {
+  'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ё': 'e', 'ж': 'zh', 'з': 'z',
+  'и': 'i', 'й': 'i', 'к': 'k', 'л': 'l', 'м': 'm', 'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r',
+  'с': 's', 'т': 't', 'у': 'u', 'ф': 'f', 'х': 'kh', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh',
+  'щ': 'shch', 'ъ': '', 'ы': 'y', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya',
+};
+
+const GREEK_ASCII_FOLD: Record<string, string> = {
+  'α': 'a', 'β': 'b', 'γ': 'g', 'δ': 'd', 'ε': 'e', 'ζ': 'z', 'η': 'i', 'θ': 'th', 'ι': 'i',
+  'κ': 'k', 'λ': 'l', 'μ': 'm', 'ν': 'n', 'ξ': 'x', 'ο': 'o', 'π': 'p', 'ρ': 'r', 'σ': 's',
+  'ς': 's', 'τ': 't', 'υ': 'y', 'φ': 'f', 'χ': 'ch', 'ψ': 'ps', 'ω': 'o',
+};
+
+/**
+ * FNV-1a over UTF-16 code units, base36. Deterministic across runs and machines, no dependency, short enough to
+ * keep a key readable. Used only to keep two different originals from folding to the same ASCII.
+ */
+function stableSlugSuffix(normalized: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < normalized.length; i++) {
+    hash ^= normalized.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36).padStart(7, '0');
+}
+
+/**
+ * Key for matching two listings of the same role across sources. Dedupe only: this is not a slug and must not be
+ * persisted as one.
+ *
+ * Why it exists next to slugify: slugify drops every non-ASCII letter, so "Café", "Caf" and "Café Ltd" all key to
+ * "caf", and the role map in scripts/backfill-job-descriptions.ts could pair a job with another company's
+ * description. slugify itself cannot be changed to fix that: its output is persisted (scripts/discovery.ts derives
+ * company slugs from names, those land in company_boards.slug and, through boardSourceId, in jobs.source_id), so a
+ * different slug for the same company would create a second board and duplicate its jobs. This key changes nothing
+ * that is stored; it only decides which two listings match during a backfill run.
+ *
+ * Behaviour:
+ * - NFKD folds the accent off: "Café" -> "cafe".
+ * - A table covers the Latin letters that do not decompose (ß, ø, æ, đ, þ, ł, ...) and the Cyrillic and Greek
+ *   alphabets: "Москва" -> "moskva", "Αθήνα" -> "athina".
+ * - Anything with no ASCII mapping (CJK, Arabic, Devanagari, ...) is dropped, and the key falls back to a short
+ *   deterministic FNV-1a suffix.
+ * - Whenever the input is not pure ASCII, that suffix is appended, so an accented name and its ASCII twin never
+ *   share a key: "Café" -> "cafe-0u94yqz" against "Cafe" -> "cafe". The suffix is stable across runs, case and
+ *   Unicode composition (NFC and NFD of one name give one key).
+ * - Pure ASCII input returns exactly what slugify returns, so ASCII keys are unchanged.
+ */
+export function dedupeSlug(text: string | null | undefined): string {
+  if (!text) return '';
+  if (!/[^\x00-\x7F]/.test(text)) return slugify(text);
+  const normalized = text.normalize('NFKD');
+  let folded = '';
+  for (const ch of normalized) {
+    if (/^\p{M}$/u.test(ch)) continue; // combining mark from the decomposition
+    const lower = ch.toLowerCase();
+    if (/^[a-z0-9]$/.test(lower) || lower === '_' || lower === '-' || /\s/.test(lower)) {
+      folded += lower;
+      continue;
+    }
+    const mapped = LATIN_ASCII_FOLD[lower] ?? CYRILLIC_ASCII_FOLD[lower] ?? GREEK_ASCII_FOLD[lower];
+    if (mapped !== undefined) {
+      folded += mapped;
+      continue;
+    }
+    // Punctuation, and letters with no ASCII mapping at all, disappear exactly as slugify drops them.
+  }
+  const base = folded
+    .replace(/[^\w\s-]/g, '')
+    .replace(/[\s_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const suffix = stableSlugSuffix(normalized.toLowerCase());
+  return base ? `${base}-${suffix}` : suffix;
+}
