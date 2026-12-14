@@ -36,36 +36,55 @@ afterEach(() => {
 });
 
 describe("a rate limit the reader has to sit out", () => {
-  it("says it is a rate limit with its wait, never the jobs directory", async () => {
-    // Three seconds: above the service's own two-second threshold for waiting a limit out, and short enough for the
-    // countdown to reach zero inside the test.
+  // Two behaviours, two tests, so neither depends on the clock staying still while the other runs. The first used to
+  // assert a live countdown inside the same test that first waited for the page to mount, and on a loaded runner the
+  // mount took longer than the three-second window - the countdown had already reached zero, the copy had degraded to
+  // "Try again shortly", and the assertion failed for a reason that had nothing to do with the page being wrong.
+  const rateLimited = (retryAfterSeconds: number) =>
     vi.stubGlobal("fetch", vi.fn(async () =>
-      new Response(JSON.stringify({ error: "Rate limit exceeded. Please try again shortly.", retryAfter: 3 }), {
+      new Response(JSON.stringify({ error: "Rate limit exceeded. Please try again shortly.", retryAfter: retryAfterSeconds }), {
         status: 429,
-        headers: { "Retry-After": "3" },
+        headers: { "Retry-After": String(retryAfterSeconds) },
       })
     ));
 
+  it("pauses the feed and says it is a rate limit, never the jobs directory", async () => {
+    // Ten seconds: long enough that a slow mount cannot outlast it, and inside the wait the service will sit out -
+    // it stops waiting a limit out at RATE_LIMIT_MAX_WAIT_MS, so a huge window lands in the ordinary failure path and
+    // the Retry is not held at all. Nothing here asserts the rendered seconds; those belong to the clock.
+    rateLimited(10);
+
     render(<JobsPage />);
 
-    await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 8000 });
+    await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 15000 });
     const card = screen.getByTestId("search-degraded-state");
     const copy = within(card).getByTestId("feed-failure-copy").textContent || "";
     expect(copy).toContain("loaded a lot of pages in a short time");
-    expect(copy).toMatch(/Try again in [123] seconds?\./);
     expect(copy).not.toContain("jobs directory");
     expect(copy).not.toContain("temporary issue");
 
-    // The Retry is held for the wait the route asked for, and says how long.
-    const retry = within(card).getByRole("button", { name: /Retry in [123]s/ });
-    expect((retry as HTMLButtonElement).disabled).toBe(true);
+    // The behaviour the copy is there for: the Retry is held for the wait the route asked for, so it cannot invite a
+    // tap that can only be refused.
+    const retry = within(card).getByRole("button") as HTMLButtonElement;
+    expect(retry.disabled).toBe(true);
+    expect(retry.textContent || "").toMatch(/Retry in \d+s/);
+  }, 30000);
 
-    // Once the wait has passed it becomes the ordinary Retry.
+  it("gives the Retry back when the wait it was given has passed", async () => {
+    // Three seconds, above the service's own two-second threshold for waiting a limit out, so this test can watch the
+    // wait actually end instead of waiting out a window sized for the other test.
+    rateLimited(3);
+
+    render(<JobsPage />);
+
+    await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 15000 });
+    const card = screen.getByTestId("search-degraded-state");
+
     await waitFor(
       () => expect((within(card).getByRole("button") as HTMLButtonElement).disabled).toBe(false),
-      { timeout: 8000 }
+      { timeout: 15000 }
     );
     expect(within(card).getByRole("button").textContent || "").toContain("Retry");
     expect(within(card).getByRole("button").textContent || "").not.toContain("Retry in");
-  }, 25000);
+  }, 30000);
 });
