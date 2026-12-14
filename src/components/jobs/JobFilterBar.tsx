@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback, useId } from "react";
 import { SUPPORTED_COUNTRIES } from "@/lib/countries";
+import type { CountryOptionWithCount } from "@/lib/jobs/countryCatalog";
 import { TRUSTED_CITIES } from "@/lib/geo/cities";
 import { normaliseLocationInput } from "@/lib/jobs/locationFilter";
 import type { ExplicitYears } from "@/lib/jobs/requiredYears";
@@ -118,6 +119,22 @@ export default function JobFilterBar({
   // The sort trigger names the sort that is ON (audit, 13 Dec: it kept reading "Recommended" after Most recent was
   // chosen, while its aria-label read "Sort by Recommended: Most recent" - the control disagreed with itself).
   const sortTriggerLabel = filters.sort === "newest" ? "Most recent" : "Recommended";
+
+  // The country list comes from the data (owner, 14 Dec): /api/jobs/countries returns every country that has
+  // active jobs, most first, with its count. Until it answers - or if it fails - the static list keeps the control
+  // working exactly as before, without counts.
+  const [liveCountries, setLiveCountries] = useState<CountryOptionWithCount[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/jobs/countries")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (!cancelled && Array.isArray(d?.countries) && d.countries.length) setLiveCountries(d.countries); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+  const countryChoices: CountryOptionWithCount[] = liveCountries && liveCountries.length
+    ? liveCountries
+    : SUPPORTED_COUNTRIES.filter((c) => c.code).map((c) => ({ code: c.code, name: c.name, count: null }));
 
   // Popover state
   const [activePopover, setActivePopover] = useState<string | null>(null);
@@ -358,7 +375,7 @@ export default function JobFilterBar({
                   {/* Real Country Selection (Filtering genuine country_code column) */}
                   <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
                     <span className="text-[11px] font-semibold text-[#64748B] block mb-1">Country (Filters country_code):</span>
-                    {SUPPORTED_COUNTRIES.map((c) => (
+                    {countryChoices.map((c) => (
                       <label
                         key={c.code || "all"}
                         className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg cursor-pointer transition text-[13px] ${
@@ -374,7 +391,10 @@ export default function JobFilterBar({
                           onChange={() => setDraftFilters((prev) => ({ ...prev, countryCode: c.code }))}
                           className="w-3.5 h-3.5 text-[#2563EB] focus:ring-[#93C5FD]"
                         />
-                        <span>{c.label}</span>
+                        <span>
+                          {c.name}
+                          {typeof c.count === "number" ? <span className="text-[#64748B]"> ({c.count.toLocaleString("en-IN")})</span> : null}
+                        </span>
                       </label>
                     ))}
                   </div>
