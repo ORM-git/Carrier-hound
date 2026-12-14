@@ -87,6 +87,9 @@ describe("the URLs the funnel walks survive the real validators", () => {
     // hop 3: pricing's "not now" path lands back on the one-open masked feed
     const back = safeInternalPath(new URL(pricing, "https://x.test").searchParams.get("next"));
     expect(back).toBe("/demo?category=engineering&phase=post_pricing");
+    // Narrowed for tsc: safeInternalPath answers string | null, and a null here means the demo's return hop lost its
+    // `next`, which the assertion above already fails on. Throwing keeps the line below from compiling against null.
+    if (back === null) throw new Error("the demo return hop lost its next");
     expect(parseDemoQuery(new URL(back, "https://x.test").search).phase).toBe("post_pricing");
   });
 
