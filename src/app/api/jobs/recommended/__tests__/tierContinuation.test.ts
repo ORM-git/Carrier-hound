@@ -74,6 +74,16 @@ vi.mock("@supabase/supabase-js", () => {
   };
   return { createClient: () => client };
 });
+// Owner, 14 Dec: the read that decides whether the list goes on has to be makeable-not-answer in a test, at the read
+// boundary rather than by counting queries. ladderTailRead is that seam for the page-number tail; the cursor page's
+// terminal read now goes through it too, so both can be made to fail the same way.
+const ladderTail = vi.hoisted(() => ({ fail: false }));
+vi.mock("@/lib/jobs/ladderTailRead", () => ({
+  readLadderTail: async (run: () => Promise<any>) => {
+    if (ladderTail.fail) throw new Error("injected: the terminal read did not answer");
+    return await run();
+  },
+}));
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 
 const DAY = 864e5;
@@ -588,5 +598,47 @@ describe("owner 14 Dec: a degraded answer marks what it served, and says so with
       expect(j.tierProvenance.relaxations).toContain("slow_search");
     }
     expect(body.relaxed?.rungs).toContain("slow_search");
+  });
+});
+
+// Owner, 14 Dec, measured live on c2bfa846 (signed in as Pro, marketing + IN + full-time): page 3 served 20 strict rows,
+// the terminal read that would have filled the last 5 did not answer, and the response answered hasNextPage false with no
+// cursor. The feed ended at 70 while every rung below job_type was still unread - the reader was told the list was over
+// because a read ran out of budget, not because the rows were finished. A read that could not run is not evidence.
+describe("owner 14 Dec: a terminal read that could not run is not the end of the list", () => {
+  const rowAt = (i: number) => new Date(base - i * 60_000).toISOString();
+  const strictRows = Array.from({ length: 35 }, (_, i) =>
+    job(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: rowAt(i), created_at: rowAt(i) }),
+  );
+  const other = Array.from({ length: 20 }, (_, i) =>
+    job(`00000000-0000-4000-9000-${String(i).padStart(12, "0")}`, { title: "Sales Manager", category: "sales", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: rowAt(i + 40), created_at: rowAt(i + 40) }),
+  );
+  beforeEach(() => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    ladderTail.fail = false;
+    state.tables.jobs = [...strictRows, ...other];
+    state.tables.jobs_public = state.tables.jobs;
+  });
+  afterEach(() => { ladderTail.fail = false; });
+
+  it("keeps the rows in hand, stays open, and anchors below the last row served", async () => {
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
+    const firstBody = await first.json();
+    const cursor = firstBody.nextCursor as string;
+    expect(cursor).toBeTruthy();
+
+    // The strict filters have 10 rows left below the anchor; the terminal read that would fill the other 15 cannot run.
+    ladderTail.fail = true;
+    const second = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=2&cursor=${encodeURIComponent(cursor)}&category=engineering`, { headers: { Authorization: "Bearer tok-free" } }));
+    const secondBody = await second.json();
+    expect(second.status).toBe(200);
+    expect(secondBody.jobs).toHaveLength(10);
+    // The feed is not over: a read that did not answer says nothing about what is below it.
+    expect(secondBody.hasNextPage).toBe(true);
+    // And the next request asks from the last row actually served, so nothing comes back twice.
+    expect(secondBody.nextCursor).toBeTruthy();
+    expect(secondBody.nextCursor).not.toBe(cursor);
+    const served = new Set(firstBody.jobs.map((j: any) => j.id));
+    expect(secondBody.jobs.some((j: any) => served.has(j.id))).toBe(false);
   });
 });

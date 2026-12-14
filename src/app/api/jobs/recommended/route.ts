@@ -598,6 +598,19 @@ async function getHandler(
       // on-site rows, so it never steps, but the tail does clear it and the row has to say so.
       ...(filters.workModel || filters.remoteOnly ? (["work_model"] as Relaxation[]) : []),
     ];
+    // The terminal read drops the reader's SAVED country and places as well as every request filter (the cursor
+    // terminal reads clear `locations`/`country`/`countryCode` before they read). Those are filters too, so rows that
+    // came back because they gave way have to say so. Without this the app's own request shape - which carries no
+    // filter params at all, only a cursor - served terminal rows from outside the reader's country with
+    // `x-cm-relaxed: none`, i.e. silently widened, which is the one thing the marking exists to prevent.
+    const terminalRungsFor = (filters: typeof strictFilters, savedAnswers: any): Relaxation[] => {
+      const rungs = relaxedRungsFor(filters);
+      const savedCountry = Boolean(
+        savedAnswers?.country || savedAnswers?.countryCode || (savedAnswers?.locations?.length ?? 0) > 0,
+      );
+      if (savedCountry && !rungs.includes("other_countries")) rungs.push("other_countries");
+      return rungs;
+    };
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
@@ -1146,6 +1159,16 @@ async function getHandler(
         { kind: "timeout" } as const,
       );
     };
+    // The read that decides whether the list goes on, behind the same seam as the page-number tail (ladderTailRead),
+    // so a test can make exactly this read not answer. A rejection is a read that did not answer - never a 500 and
+    // never an end of list: the caller has to treat both the same way, because to the reader they are the same thing.
+    const readTerminalRead = async (run: () => Promise<{ kind: "ok"; result: any } | { kind: "timeout" }>): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
+      try {
+        return await readLadderTail(run);
+      } catch {
+        return { kind: "timeout" };
+      }
+    };
     // buildPoolQuery returns a raw PostgrestBuilder: a thenable with ONLY .then (no .catch/.finally).
     // Promise.resolve assimilates it into a real promise so the watchdog paths below are safe.
     const strictStart = Date.now();
@@ -1468,6 +1491,11 @@ async function getHandler(
     // Set when the ladder's tail read did not answer: the page is short for a reason, and the next request must be
     // able to ask for the same position again rather than resume after a page the tail never filled.
     let tailFailed = false;
+    // The same rule for the cursor page's terminal read. Measured live on c2bfa846, signed in as Pro, marketing + IN +
+    // full-time: page 3 served 20 strict rows, the terminal read that would have filled the last 5 did not answer, and
+    // the response said hasNextPage false with no cursor - the feed ended at 70 while every rung below job_type was
+    // still unread. A read that could not run is not evidence that the rows are finished.
+    let cursorTerminalFailed = false;
     // Every row the composed ladder can return, strict pool included, so a terminal row is hydrated like any other.
     let rowsByIdForLadder: Map<string, any> = new Map();
     // Skip widening only when there is nothing to widen (db paging, a degraded pool, or a pool that already covers
@@ -1567,47 +1595,66 @@ async function getHandler(
             const lastStrict = admitted[admitted.length - 1];
             const need = Math.max(0, pageSize - admitted.length);
             if (need > 0 && lastStrict) {
-              const terminalOutcome = await withQueryBudget(
+              const terminalOutcome = await readTerminalRead(() => withQueryBudget(
                 // The reader's saved answers carry their own country and places, and those are filters too: passing
                 // `answers` unchanged here kept the terminal read inside India, which is why the first version of this
                 // change answered nothing for a reader with a saved country and the feed still ended (measured live on
                 // e4947140: 25 + 23 rows, hasNextPage false). Cleared the same way the other-countries rung clears them.
                 buildPoolQuery({ ...answers, locations: [], country: null, countryCode: null }, true, false, { cursor: { postedAt: (lastStrict as any).posted_at ?? null, id: String(lastStrict.id) }, from: 0, to: need, keyset: true }, TERMINAL_FILTERS),
                 Math.min(1200, TIER_QUERY_CAP_MS),
-              );
-              const terminalRows = terminalOutcome.kind === "ok" && !terminalOutcome.result?.error
-                ? admitRows(terminalOutcome.result?.data || [])
-                : [];
+              ));
+              const terminalRan = terminalOutcome.kind === "ok" && !terminalOutcome.result?.error;
+              const terminalRows = terminalRan ? admitRows(terminalOutcome.result?.data || []) : [];
               const fill = terminalRows.slice(0, need);
               if (fill.length > 0) {
-                const givenWay = relaxedRungsFor(strictFilters);
+                const givenWay = terminalRungsFor(strictFilters, answers);
                 if (!tierProvenance) tierProvenance = new Map();
                 for (const row of fill) tierProvenance.set(String(row.id), { tier: 1, relaxations: givenWay });
                 strictContinuationRows = [...admitted, ...fill];
               }
-              // Evidence, not arithmetic: a probe row past what this page took is what says there is more.
-              strictContinuationHasNext = terminalRows.length > need;
+              if (terminalRan) {
+                // Evidence, not arithmetic: a probe row past what this page took is what says there is more.
+                strictContinuationHasNext = terminalRows.length > need;
+              } else {
+                // The read did not answer, so this page has no evidence about what is below it. Keep the rows in hand
+                // and keep the chain open: the next request re-asks the same position from the last row served.
+                cursorTerminalFailed = true;
+                log.warn("Cursor terminal read did not answer; the page keeps its rows and the chain stays open", {
+                  pageSize, served: admitted.length, need,
+                });
+              }
             }
           } else if (feedCursor) {
             // The strict filters are finished below this anchor. The reader's filters have genuinely run out, so the
             // feed continues in its terminal state - every filter dropped except the salary floor - read by the SAME
             // keyset anchor, so it cannot repeat a window and it cannot end while the corpus has rows. Every row it
             // adds says which filters gave way, and the relaxation names are the ones this request actually set.
-            const terminalOutcome = await withQueryBudget(
-              buildPoolQuery(answers, true, false, { cursor: { postedAt: feedCursor.at, id: feedCursor.id }, from: 0, to: pageSize, keyset: true }, TERMINAL_FILTERS),
+            const terminalOutcome = await readTerminalRead(() => withQueryBudget(
+              // The saved country and places are filters too, and this read is the one that drops every filter: passing
+              // `answers` unchanged kept the terminal state inside the reader's own country, which is the same defect
+              // the fill branch above was fixed for. TERMINAL_FILTERS clears the request's countryCode, not the saved
+              // answers', so both have to be cleared here.
+              buildPoolQuery({ ...answers, locations: [], country: null, countryCode: null }, true, false, { cursor: { postedAt: feedCursor.at, id: feedCursor.id }, from: 0, to: pageSize, keyset: true }, TERMINAL_FILTERS),
               Math.min(1200, TIER_QUERY_CAP_MS),
-            );
-            const terminalRows = terminalOutcome.kind === "ok" && !terminalOutcome.result?.error
-              ? admitRows(terminalOutcome.result?.data || []).slice(0, pageSize)
-              : [];
+            ));
+            const terminalRan = terminalOutcome.kind === "ok" && !terminalOutcome.result?.error;
+            const terminalRows = terminalRan ? admitRows(terminalOutcome.result?.data || []).slice(0, pageSize) : [];
             if (terminalRows.length > 0) {
               strictContinuationRows = terminalRows;
               strictContinuationCovered = true;
               skipTierContinuation = true;
               cursorPageServed = true;
-              const givenWay = relaxedRungsFor(strictFilters);
+              const givenWay = terminalRungsFor(strictFilters, answers);
               if (!tierProvenance) tierProvenance = new Map();
               for (const row of terminalRows) tierProvenance.set(String(row.id), { tier: 1, relaxations: givenWay });
+            } else if (!terminalRan) {
+              // Below the anchor the strict filters are finished and the terminal read did not answer. There is nothing
+              // to serve on this page, but that is not the end of the list either: keep the position the request came
+              // in with, so the next request asks the same place again instead of the feed closing here.
+              cursorTerminalFailed = true;
+              log.warn("Cursor terminal read did not answer at the end of the strict rows; the chain stays open", {
+                pageSize,
+              });
             }
           }
         } else {
@@ -2233,6 +2280,18 @@ async function getHandler(
               // every degraded reason reintroduced the same false end-of-list - first deadline-fallback, then
               // pool-timeout (measured 13 Dec: 25 rows, hasNextPage true, no cursor), and the next reason would
               // have done it again. The gate matches the hasNextPage rule below for this same branch.
+              if (cursorTerminalFailed) {
+                // The terminal read that decides whether the list goes on did not answer. The rows in hand are a prefix,
+                // not the end: anchor below the last row served so the next request re-asks the terminal state from the
+                // same place, serving no row twice, instead of the feed claiming the list is over because a read ran out
+                // of budget. With no rows in hand there is no position to advance to, so the incoming cursor is kept.
+                const lastServed = paginatedJobs[paginatedJobs.length - 1];
+                if (lastServed) {
+                  return { nextCursor: encodeFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }) };
+                }
+                const incoming = searchParams.get("cursor");
+                return incoming ? { nextCursor: incoming } : {};
+              }
               if (tailFailed) {
                 // The tail that would have filled this page did not answer. The rows in hand are a prefix, not the end.
                 // On a continued page the anchor stays where this request started, so the next request re-asks the
@@ -2274,7 +2333,7 @@ async function getHandler(
               // Evidence, not arithmetic: a cursor page that came up short carries the terminal rows it continued with,
               // and strictContinuationHasNext is the probe row past them. Nothing here consults a cached list, because
               // a cached request never reaches the cursor path (the cache is only read when the ladder is off).
-              : tailFailed || ladderTailHasNext || strictContinuationHasNext || formattedJobs.length >= pageSize,
+              : tailFailed || cursorTerminalFailed || ladderTailHasNext || strictContinuationHasNext || formattedJobs.length >= pageSize,
       // Which filters gave way to fill this page. Absent when every row is a strict match, so a filtered feed that
       // needed no widening answers exactly as it did before.
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
