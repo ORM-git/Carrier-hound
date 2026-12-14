@@ -23,10 +23,37 @@ describe("All Filters drawer (desktop, four sections)", () => {
     // Owner, 12 Dec: the Compensation & Sponsorship section is gone from the drawer, not hidden behind a flag.
     expect(within(nav).queryByText(/Compensation/)).toBeNull();
     expect(screen.queryByText(/Compensation & Sponsorship/)).toBeNull();
-    expect(screen.queryByLabelText("Minimum annual salary")).toBeNull();
+    // 14 Dec: the salary floor is back, in Basic Job Criteria, as the same control the filter bar uses (owner asked
+    // for the floor in All Filters). The Compensation & Sponsorship section stays gone: sponsorship and clearance
+    // questions are still absent from this drawer.
+    expect(screen.getByLabelText("Minimum annual salary")).toBeTruthy();
     expect(screen.queryByText(/H1B sponsorship/)).toBeNull();
     expect(screen.queryByText(/security clearance/)).toBeNull();
     expect(screen.queryByText(/US-citizen-only/)).toBeNull();
+  });
+
+  it("salary floor: the shared control sets salaryMin, Open to all clears it, and unknown-salary wording is stated", () => {
+    // Same control as the filter bar (MinimumSalaryControl), so the two cannot disagree.
+    const a = open({ salaryMin: "80000" });
+    expect((screen.getByLabelText("Minimum annual salary") as HTMLInputElement).value).toBe("80000");
+    expect(screen.getByTestId("minimum-salary-value").textContent).toBe("$80k+/year");
+    fireEvent.change(screen.getByLabelText("Minimum annual salary"), { target: { value: "120000" } });
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(applied(a.onApply)).toMatchObject({ salaryMin: "120000" });
+    cleanup();
+
+    // Open to all = no floor at all (empty, never 0, which would read as a real floor of zero).
+    const b = open({ salaryMin: "80000" });
+    fireEvent.click(screen.getByRole("switch", { name: "Open to all salaries" }));
+    expect((screen.getByLabelText("Minimum annual salary") as HTMLInputElement).value).toBe("0");
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(applied(b.onApply).salaryMin).toBe("");
+    cleanup();
+
+    // The drawer states what the floor does with rows it cannot compare.
+    open();
+    expect(screen.getByText(/Jobs with no stated salary stay in/)).toBeTruthy();
+    expect(screen.getByText(/period was only guessed is left out/)).toBeTruthy();
   });
 
   it("Confirm applies exactly what was picked; closing without Confirm applies nothing", () => {

@@ -8,6 +8,7 @@ import { JobFilterValues } from "./JobFilterBar";
 import { activeFilterGroupCount } from "@/lib/jobs/activeFilterCount";
 import { CANONICAL_EXPERIENCE_LEVELS, EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
 import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
+import MinimumSalaryControl from "@/components/jobs/MinimumSalaryControl";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import {
   DATE_POSTED_FILTER_LABELS,
@@ -877,6 +878,15 @@ export default function AllFiltersDrawer({
                     <p className="text-[11px] text-[#8A94AE] italic">Uses the years a posting states. Jobs that state no years are still included. Separate from Experience Level. An empty range is treated as Saved range, and a range that covers everything as Any.</p>
                   </>
                 )}
+              </div>
+
+              <div className={CARD}>
+                <span className={LABEL}>Minimum annual salary</span>
+                <MinimumSalaryControl
+                  value={draft.salaryMin}
+                  onChange={(v) => setDraft((p) => ({ ...p, salaryMin: v }))}
+                  hideHeading
+                />
               </div>
 
               <div className={CARD}>
