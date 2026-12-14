@@ -43,7 +43,6 @@ function renderCard(job: LiveJob, matchScore: number | null = null) {
       isPro
       isSaved={false}
       matchScore={matchScore}
-      cardZeroSkills={false}
       isRecent={false}
       postedRelative={null}
       companyPills={[]}

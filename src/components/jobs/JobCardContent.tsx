@@ -52,7 +52,6 @@ export interface JobCardContentProps {
    * Defaults to true so every existing call site keeps its number.
    */
   signedIn?: boolean;
-  cardZeroSkills: boolean;
   isRecent: boolean;
   postedRelative: string | null;
   companyPills: string[];
@@ -103,7 +102,7 @@ function SalaryIcon({ salary, className }: { salary: string | null | undefined; 
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
@@ -509,10 +508,16 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     {(() => {
                                       if (scoreDescription) return <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">PREVIEW SCORE</div>;
                                       // A computed 0% gets no verdict: the tier table's lowest band is "fair" for anything under
-                                      // 60, and a 0 beside "FAIR MATCH" (or "EXPERIENCE MATCH") reads as a rating the number
+                                      // 60, and a 0 beside a match label reads as a rating the number
                                       // does not support. The 0% is the whole answer.
                                       if (cardScore <= 0) return null;
-                                      if (cardZeroSkills) return <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">EXPERIENCE MATCH</div>;
+                                      // Owner report, 14 Dec: a 34% card labelled as an experience match sat beside a 34%
+                                      // FAIR MATCH in one list, and every card on a deep page carried that other label.
+                                      // Two labels for one number is the same
+                                      // defect the single tier table exists to prevent (see matchLabel.ts), so the verdict now
+                                      // derives from the score and nothing else. Whether the row's skills matched is a fact about
+                                      // the breakdown, not about the band, and it stays in the breakdown where it can be read
+                                      // without contradicting the ring.
                                       const tier = matchTier(cardScore);
                                       const verdict = tier ? MATCH_TIER_CARD_LABEL[tier] : null;
                                       return verdict

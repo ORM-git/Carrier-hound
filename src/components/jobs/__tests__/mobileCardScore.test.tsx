@@ -42,7 +42,6 @@ function renderCard(salaryVisible: boolean) {
       locationVisible={salaryVisible}
       isSaved={false}
       matchScore={82}
-      cardZeroSkills={false}
       isRecent
       postedRelative="1d ago"
       companyPills={[]}
@@ -66,7 +65,7 @@ describe("mobile card score weight (item 19)", () => {
     expect(adoption).toBeDefined();
     // Data props only. Entitlement is asserted by mounting the card below: a source grep for the prop name
     // broke the moment the page started passing a derived value, and it never tested the behaviour anyway.
-    for (const prop of ["job", "matchScore", "cardZeroSkills"]) expect(adoption).toContain(`${prop}={${prop}}`);
+    for (const prop of ["job", "matchScore"]) expect(adoption).toContain(`${prop}={${prop}}`);
     for (const previewOnly of ["scoreDescription=", "footerActions=", "footerText="]) expect(adoption).not.toContain(previewOnly);
     expect(card).toContain('export default function JobCardContent(');
     expect(card).toContain('<CircularMatchRing');
