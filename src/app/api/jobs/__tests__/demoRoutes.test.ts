@@ -219,3 +219,50 @@ describe("GET /api/jobs/demo", () => {
     expect((await res.json()).error).toBe("invalid_token");
   });
 });
+
+describe("the score the demo shows", () => {
+  it("scores each card against the sample profile and sends only the number", async () => {
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    const { body: session } = await mintSession();
+    db.jobRows = [jobRow(IDS[0])];
+
+    const { GET } = await import("../demo/route");
+    const res = await GET(
+      new Request(`https://careermonke.test/api/jobs/demo?token=${encodeURIComponent(session.token)}`)
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const card = body.jobs[0];
+
+    expect(typeof card.score).toBe("number");
+    expect(card.score).toBeGreaterThanOrEqual(0);
+    expect(card.score).toBeLessThanOrEqual(100);
+
+    const keys = Object.keys(card).sort();
+    expect(keys).toEqual(
+      [
+        "applyDestination", "applyUrl", "category", "company", "companyId", "company_id", "comp_masked", "country",
+        "date", "firstSeenAt", "id", "is_remote", "location", "logo", "postedAt", "remote", "remoteEligibility",
+        "remoteScope", "role_category", "salary", "score", "title", "top_keywords", "type",
+      ].sort()
+    );
+    expect(JSON.stringify(body)).not.toMatch(/sample|resumeProfile|jobTitles/i);
+  });
+});
+
+describe("minting is rate limited", () => {
+  it("refuses the eleventh mint in the window with a retry-after", async () => {
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    const { searchRateLimitStore } = await import("@/lib/api/sharedRateLimit");
+    searchRateLimitStore.clear();
+
+    for (let i = 0; i < 10; i++) {
+      const { res } = await mintSession();
+      expect(res.status).toBe(200);
+    }
+    const { res, body } = await mintSession();
+    expect(res.status).toBe(429);
+    expect(body.error).toBe("rate_limited");
+    expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
+});

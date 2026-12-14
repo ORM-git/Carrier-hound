@@ -63,10 +63,21 @@ describe("mobile card score weight (item 19)", () => {
     expect(page).toContain('import JobCardContent from "@/components/jobs/JobCardContent"');
     const adoption = page.match(/<JobCardContent\b[\s\S]*?\/>/)?.[0];
     expect(adoption).toBeDefined();
+    // Narrowed for tsc: without this the guard below compiles only under a loose optional-chain type, and a missing
+    // adoption would make every check in this block pass on nothing rather than fail.
+    if (!adoption) throw new Error("the Jobs page no longer adopts <JobCardContent>, so the prop guard has nothing to check");
     // Data props only. Entitlement is asserted by mounting the card below: a source grep for the prop name
     // broke the moment the page started passing a derived value, and it never tested the behaviour anyway.
     for (const prop of ["job", "matchScore"]) expect(adoption).toContain(`${prop}={${prop}}`);
-    for (const previewOnly of ["scoreDescription=", "footerActions=", "footerText="]) expect(adoption).not.toContain(previewOnly);
+    // The landing preview's chrome stays forbidden here unconditionally: it is the marketing card's furniture and
+    // nothing on the jobs page should ever render it.
+    for (const landingChrome of ["footerActions=", "footerText="]) expect(adoption).not.toContain(landingChrome);
+    // scoreDescription is allowed for one consumer only. The guest demo funnel is a second consumer of this page and
+    // needs its own framing - "this number is an example" - while the real feed must still never render preview
+    // framing. So the prop may appear only on a line that carries the demo condition, never unconditionally.
+    for (const line of adoption.split("\n").filter((l) => l.includes("scoreDescription="))) {
+      expect(line).toMatch(/demoScore\s*!==\s*null/);
+    }
     expect(card).toContain('export default function JobCardContent(');
     expect(card).toContain('<CircularMatchRing');
   });

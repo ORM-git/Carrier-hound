@@ -52,16 +52,28 @@ export function readDemoSession(payload: unknown): { token: string; ids: string[
   return { token, ids };
 }
 
-/** The row payload: a bare array, or the array under the usual list keys. */
+/**
+ * The row payload: a bare array, or the array under the usual list keys.
+ *
+ * `score` is the demo route's own number, produced against the sample profile held server-side. It is lifted onto
+ * `matchScore`, which is where the card reads a server score from, and it is the only thing about that profile that
+ * ever reaches the browser.
+ */
 export function readDemoRows(payload: unknown): LiveJob[] {
-  if (Array.isArray(payload)) return payload as LiveJob[];
-  const record = asRecord(payload);
-  if (!record) return [];
-  for (const key of ["jobs", "rows", "data", "results"] as const) {
-    const value = record[key];
-    if (Array.isArray(value)) return value as LiveJob[];
-  }
-  return [];
+  const list = (() => {
+    if (Array.isArray(payload)) return payload;
+    const record = asRecord(payload);
+    if (!record) return [];
+    for (const key of ["jobs", "rows", "data", "results"] as const) {
+      const value = record[key];
+      if (Array.isArray(value)) return value;
+    }
+    return [];
+  })();
+  return (list as Array<LiveJob & { score?: number | null }>).map((row) => {
+    const score = typeof row?.score === "number" && Number.isFinite(row.score) ? row.score : null;
+    return (score === null ? row : { ...row, matchScore: score }) as LiveJob;
+  });
 }
 
 export function useDemoFeed(input: {

@@ -9,6 +9,8 @@ import { formatJobType } from "@/lib/jobs/formatJobType";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { createLogger } from "@/lib/observability/logger";
+import { demoSampleAnswers } from "@/lib/jobs/demoSampleResume";
+import { sharedDisplayScore } from "@/lib/jobs/displayScore";
 
 // Edge routes are never prerendered, so no `dynamic` export (it is rejected by the static-export CI build).
 export const runtime = "edge";
@@ -51,6 +53,12 @@ const DEMO_COLUMNS = [
   "first_seen_at",
   "role_category",
   "top_keywords",
+  // Scoring inputs only: the sample profile is scored against the same fields the signed-in feed scores, and none of
+  // these three reaches the payload (toDemoCard picks its own fields).
+  "skills",
+  "description",
+  "min_experience_years",
+  "max_experience_years",
   "apply_url",
   "logo_url",
 ].join(", ");
@@ -138,7 +146,23 @@ export async function GET(request: Request) {
 
   // The token's order is the tour's order: the first id is the row the post-pricing step leaves open.
   const byId = new Map<string, any>(((data || []) as any[]).map((row) => [row.id, row]));
-  const jobs = wanted.filter((id) => byId.has(id)).map((id) => toDemoCard(byId.get(id)));
+  // Owner, 14 Dec: the demo scores each row against the fixed sample profile held server-side (src/lib/jobs/
+  // demoSampleResume.ts), through the same scorer the signed-in feed uses, so a guest sees the score the product
+  // sells. Only the number leaves this route: the answers are built here, used here and dropped.
+  const scoredAt = Date.now();
+  const answers = demoSampleAnswers(session.category);
+  const scoreOf = (row: any): number | null => {
+    try {
+      const score = sharedDisplayScore(row, answers, true, scoredAt);
+      return typeof score === "number" && Number.isFinite(score) ? score : null;
+    } catch {
+      return null;
+    }
+  };
+  const jobs = wanted.filter((id) => byId.has(id)).map((id) => ({
+    ...toDemoCard(byId.get(id)),
+    score: scoreOf(byId.get(id)),
+  }));
   if (jobs.length === 0) {
     return json({ error: "no_demo_jobs" }, 404);
   }

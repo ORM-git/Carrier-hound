@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRequestContext } from "@cloudflare/next-on-pages";
-import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
+import { checkRateLimit, getClientIpFromRequest, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
+import { checkSharedRateLimit, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { DEMO_SESSION_MAX_IDS, mintDemoSession } from "@/lib/demo/demoSession";
 import { demoFunnelEnabled, demoSigningSecret } from "@/lib/demo/demoFlag";
@@ -10,6 +11,14 @@ import { createLogger } from "@/lib/observability/logger";
 export const runtime = "edge";
 
 const log = createLogger({ context: { route: "/api/jobs/demo/session" } });
+
+/**
+ * Minting is limited per client. The catalog is bounded (the same twelve most recent rows for a category), so nothing
+ * leaks by looping this route - but every call is a Supabase id query, an auth check and an HMAC on a public route,
+ * and a guest can loop it for free. Ten mints per ten minutes is far more than the funnel uses (one per category
+ * pick, plus reloads) and cheap to enforce. Owner asked for this on 14 Dec before the flag goes on.
+ */
+const DEMO_SESSION_RATE_LIMIT = { maxRequests: 10, windowSeconds: 600 };
 
 /** Off is a 404, not a 403: while the funnel is dark the route does not exist, which is what the client falls back on. */
 const NOT_FOUND = { error: "not_found" };
@@ -94,6 +103,27 @@ export async function POST(request: Request) {
   const category = readCategory(body?.category);
   if (!category) {
     return json({ error: "bad_category" }, 400);
+  }
+
+  const clientIp = getClientIpFromRequest(request);
+  const limit = await checkSharedRateLimit(
+    `demo-session:ip:${clientIp}`,
+    DEMO_SESSION_RATE_LIMIT.maxRequests,
+    DEMO_SESSION_RATE_LIMIT.windowSeconds,
+    () =>
+      checkRateLimit(
+        clientIp,
+        searchRateLimitStore,
+        DEMO_SESSION_RATE_LIMIT.maxRequests,
+        DEMO_SESSION_RATE_LIMIT.windowSeconds * 1000
+      )
+  );
+  if (!limit.allowed) {
+    log.info("demo session: mint rate limited", { retryAfter: limit.retryAfter });
+    return NextResponse.json(
+      { error: "rate_limited", retryAfter: Math.max(1, limit.retryAfter) },
+      { status: 429, headers: { ...NO_STORE_HEADERS, "retry-after": String(Math.max(1, limit.retryAfter)) } }
+    );
   }
 
   const supabaseAdmin = getSupabaseAdminClient(cfEnv);
