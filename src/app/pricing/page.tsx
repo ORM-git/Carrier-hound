@@ -156,6 +156,8 @@ export default function PricingPage() {
   // Typed promo code: a checked code shows as an offer (same display) and is sent as promoCode instead of offerId.
   // A promo code and the spin offer are alternatives; applying one replaces the other.
   const [promoCode, setPromoCode] = useState<string | null>(null);
+  const promoRef = useRef<string | null>(null);
+  promoRef.current = promoCode;
   const [promoInput, setPromoInput] = useState("");
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoMsg, setPromoMsg] = useState("");
@@ -228,6 +230,7 @@ export default function PricingPage() {
       setOffer((e as CustomEvent<ClaimedOffer>).detail);
       setSelectedPlan("monthly");
     };
+    const onExpired = () => { if (!promoRef.current) setOffer(null); };
     const onReset = () => {
       setPromoCode(null);
       setOffer(null);
@@ -247,11 +250,13 @@ export default function PricingPage() {
       });
     }
     document.addEventListener("cm:offer-claimed", onClaimed);
+    document.addEventListener("cm:offer-expired", onExpired);
     document.addEventListener("cm:offer-reset", onReset);
     document.addEventListener("cm:get-plan", onGetPlan);
     return () => {
       ownedPlanLive = false;
       document.removeEventListener("cm:offer-claimed", onClaimed);
+      document.removeEventListener("cm:offer-expired", onExpired);
       document.removeEventListener("cm:offer-reset", onReset);
       document.removeEventListener("cm:get-plan", onGetPlan);
     };

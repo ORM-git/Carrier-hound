@@ -1,16 +1,15 @@
 // Server-issued pricing-page offer: a percentage off the first period of each of the three paid plans
 // (owner, 5 Dec 2026: after a valid spin the discount shows on weekly, monthly and quarterly, and each plan
-// can be bought once at the discounted price). The server owns the percent; the client only displays it.
-// Wheel eligibility is first-time payers only: consumed = a paid order before the offer was issued
-// (migration 20261205b). Later payments and renewals are always the regular catalog price. DB access goes
-// through service-role rpc functions (migrations 20261204a, 20261205b, 20261212a).
+// can be bought once at the discounted price inside the window). The server owns the percent and the expiry;
+// the client only displays them. Wheel eligibility is first-time payers only: consumed = a paid order before
+// the offer was issued (migration 20261205b). Later payments and renewals are always the regular catalog
+// price. DB access goes through service-role rpc functions (migrations 20261204a, 20261205b, 20261212a).
 //
-// NO TIME LIMIT (owner, 14 Dec 2026: "24 hours nhi banana, 40 unlimited chalte rahe"). A claimed offer used
-// to die 10 minutes after the spin, then 24 hours; now it lasts until it is used. Only a paid order ends it
-// (first payment only), and a row for a user who has already paid never comes back. pricing_offers still
-// stores an expires_at because public.issue_pricing_offer requires a duration, and get_pricing_offer still
-// reports expired for it, but NOTHING here reads that clock: offerStatus, validateOfferForOrder and
-// checkOfferOrderStillPayable ignore it deliberately. Do not reintroduce a deadline without the owner asking.
+// One row per user, and that row is reissued once it lapses unused (20261212a): a wheel that looks alive has
+// to produce a usable offer. Before that change a short-lived offer that went unpaid was dead for good while
+// the page kept inviting the spin, and the only way to be charged was the full list price. The window is now
+// 24 hours (owner, 14 Dec 2026). What never comes back is a used offer, or a row for a user who has already
+// paid: 20261212a rewrites a row only when it has lapsed and the user has no paid order.
 
 import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
 
@@ -23,12 +22,11 @@ export const OFFER_PERCENT = 40;
  */
 export const OFFER_FIRST_PAYMENT_PAISE: number | null = null;
 /**
- * The duration handed to public.issue_pricing_offer, in minutes. It is a required argument of that function
- * (20261204a, kept in 20261212a), which rejects anything above 1440, so 1440 is the largest value it accepts.
- * It is NOT a validity rule: a claimed offer has no time limit (owner, 14 Dec 2026) and nothing reads
- * expires_at to decide whether an offer still works.
+ * How long a claimed offer can be used, in minutes (owner, 14 Dec 2026: 24 hours, up from the 10 minutes set
+ * on 5 Dec). 1440 is also the ceiling public.issue_pricing_offer accepts (20261204a, kept in 20261212a), so a
+ * longer window would need a migration before this number could go up again.
  */
-export const OFFER_WINDOW_MINUTES = 24 * 60;
+export const OFFER_MINUTES = 24 * 60;
 /** Issue-time plan label stored on the row (the DB constraint allows only 'monthly'). The offer itself is
  *  percent-based and applies to the first period of any plan (owner, 5 Dec 2026). */
 export const OFFER_PLAN_CODE = "monthly" as const;
@@ -36,8 +34,7 @@ export const OFFER_PLAN_CODE = "monthly" as const;
 export const OFFER_PLAN_CODES = ["weekly", "monthly", "quarterly"] as const;
 export const ALLOWED_OFFER_PERCENTS = [10, 15, 20, 30, 40, 50] as const;
 
-/** No "expired": a claimed offer is good until it is used (owner, 14 Dec 2026). */
-export type OfferStatus = "active" | "used";
+export type OfferStatus = "active" | "expired" | "used";
 
 export interface OfferRow {
   id: string;
@@ -50,12 +47,13 @@ export interface OfferRow {
   consumed: boolean;
 }
 
-/** What the pricing page displays. No deadline: the offer has no time limit, so there is none to show. */
 export interface OfferView {
   id: string;
   status: OfferStatus;
   plan: typeof OFFER_PLAN_CODE;
   issuedAt: string;
+  expiresAt: string;
+  serverNow: string;
   regularPaise: number;
   discountedPaise: number;
 }
@@ -78,9 +76,10 @@ export function discountedPaise(
   return Math.max(100, rupees * 100);
 }
 
-/** Used is the only state that takes an offer away; a lapsed expires_at does not (owner, 14 Dec 2026). */
-export function offerStatus(row: Pick<OfferRow, "consumed">): OfferStatus {
-  return row.consumed ? "used" : "active";
+export function offerStatus(row: Pick<OfferRow, "expired" | "consumed">): OfferStatus {
+  if (row.consumed) return "used";
+  if (row.expired) return "expired";
+  return "active";
 }
 
 function normalizeRow(data: unknown): OfferRow | null {
@@ -107,6 +106,8 @@ export function toOfferView(row: OfferRow): OfferView {
     status: offerStatus(row),
     plan: OFFER_PLAN_CODE,
     issuedAt: row.issued_at,
+    expiresAt: row.expires_at,
+    serverNow: row.server_now,
     regularPaise: regular,
     discountedPaise: discountedPaise(regular, row.percent),
   };
@@ -124,7 +125,7 @@ export async function issueOffer(supabaseAdmin: any, userId: string): Promise<Of
   const { data, error } = await supabaseAdmin.rpc("issue_pricing_offer", {
     p_user_id: userId,
     p_percent: OFFER_PERCENT,
-    p_minutes: OFFER_WINDOW_MINUTES,
+    p_minutes: OFFER_MINUTES,
   });
   if (error) return { ok: false };
   return { ok: true, row: normalizeRow(data) };
@@ -132,7 +133,7 @@ export async function issueOffer(supabaseAdmin: any, userId: string): Promise<Of
 
 export type OfferCheck =
   | { ok: true; offerId: string; percent: number; regularPaise: number; amountPaise: number }
-  | { ok: false; code: "OFFER_UNAVAILABLE" | "OFFER_INVALID" | "OFFER_USED" | "OFFER_PLAN_MISMATCH"; status: number };
+  | { ok: false; code: "OFFER_UNAVAILABLE" | "OFFER_INVALID" | "OFFER_EXPIRED" | "OFFER_USED" | "OFFER_PLAN_MISMATCH"; status: number };
 
 /**
  * Validate an offer for an order. Fail closed: any doubt refuses the order instead of charging the full price
@@ -154,8 +155,8 @@ export async function validateOfferForOrder(
   if (!row || row.id.toLowerCase() !== offerId.toLowerCase() || row.plan_code !== OFFER_PLAN_CODE) {
     return { ok: false, code: "OFFER_INVALID", status: 409 };
   }
-  // No expiry check on purpose: a claimed offer is valid until it is used (owner, 14 Dec 2026).
   if (row.consumed) return { ok: false, code: "OFFER_USED", status: 409 };
+  if (row.expired) return { ok: false, code: "OFFER_EXPIRED", status: 409 };
   let amountPaise: number;
   try {
     amountPaise = discountedPaise(pricing.amount_paise, row.percent);
@@ -164,6 +165,9 @@ export async function validateOfferForOrder(
   }
   return { ok: true, offerId: row.id, percent: row.percent, regularPaise: pricing.amount_paise, amountPaise };
 }
+
+/** An offer order may still be paid and verified this long after the offer expired (checkout is already open). */
+export const OFFER_VERIFY_GRACE_MINUTES = 15;
 
 export interface OpenOfferOrderRow {
   provider_order_id: string | null;
@@ -202,17 +206,17 @@ export function reusableOfferOrder(order: OpenOfferOrderRow | null, amountPaise:
   return order;
 }
 
-export type OfferVerifyCheck = { ok: true } | { ok: false; code: "OFFER_UNAVAILABLE"; status: number };
+export type OfferVerifyCheck = { ok: true } | { ok: false; code: "OFFER_EXPIRED" | "OFFER_UNAVAILABLE"; status: number };
 
-/**
- * Verify gate for an order that carries an offer. The offer has no time limit (owner, 14 Dec 2026), so the
- * only thing this still proves is that the order's offer_id belongs to this user and still exists. The
- * expires_at clock is deliberately not read.
- */
+/** Verify gate for an order that carries an offer: refuse once server time is past expires_at plus the grace. */
 export async function checkOfferOrderStillPayable(supabaseAdmin: any, userId: string, offerId: string): Promise<OfferVerifyCheck> {
   const lookup = await getOffer(supabaseAdmin, userId);
   if (!lookup.ok || !lookup.row || lookup.row.id.toLowerCase() !== offerId.toLowerCase()) {
     return { ok: false, code: "OFFER_UNAVAILABLE", status: 503 };
   }
+  const exp = Date.parse(lookup.row.expires_at);
+  const now = Date.parse(lookup.row.server_now);
+  if (!Number.isFinite(exp) || !Number.isFinite(now)) return { ok: false, code: "OFFER_UNAVAILABLE", status: 503 };
+  if (now > exp + OFFER_VERIFY_GRACE_MINUTES * 60_000) return { ok: false, code: "OFFER_EXPIRED", status: 409 };
   return { ok: true };
 }
