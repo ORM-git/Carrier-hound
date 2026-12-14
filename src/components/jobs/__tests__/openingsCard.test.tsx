@@ -90,8 +90,11 @@ describe("a card that stands for several open requisitions", () => {
     fireEvent.click(getByTestId("openings-toggle"));
     const list = getByTestId("openings-list");
     // The phone branch renders its own copy of the same list; both are in the DOM, one is CSS-hidden.
+    // The phone chip never spells the word out: the location keeps the width and the count is the bare
+    // number, with the full wording in its tooltip and aria-label.
     const mobileToggle = getByTestId("openings-toggle-mobile");
-    expect(mobileToggle.textContent).toContain("3 openings");
+    expect(mobileToggle.textContent?.trim()).toBe("3");
+    expect(mobileToggle.getAttribute("title")).toBe("3 openings");
     const mobileList = getByTestId("openings-list-mobile");
     expect(mobileList.querySelectorAll("[data-requisition-id]").length).toBe(rows.length);
     const seen = Array.from(list.querySelectorAll("[data-requisition-id]")).map((el) => el.getAttribute("data-requisition-id"));
