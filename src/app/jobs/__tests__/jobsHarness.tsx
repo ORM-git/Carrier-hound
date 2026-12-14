@@ -20,6 +20,10 @@ export const h = {
   proDefinitive: true,
   apps: [] as any[],
   prefs: null as any,
+  /** The preferences read itself, when a test needs to hold it open or watch when it is issued. */
+  prefsRead: null as null | ((id: string) => Promise<any>),
+  /** The tier read itself, for the same reason: a test can hold billing open or make it never answer. */
+  proRead: null as null | (() => Promise<any>),
   transport: (async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null })) as Transport,
   byId: (async () => null) as (id: string, isPro: boolean) => Promise<LiveJob | null>,
   /** When true, a null from byId reads as "masked" (withheld) instead of "missing". */
@@ -39,6 +43,8 @@ export function resetHarness() {
   h.proDefinitive = true;
   h.apps = [];
   h.prefs = null;
+  h.prefsRead = null;
+  h.proRead = null;
   h.transport = async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null });
   h.byId = async () => null;
   h.byIdMasked = false;
@@ -72,10 +78,11 @@ export const jobsServiceMock = async () => {
 };
 export const sessionMock = async () => {
   const actual = await vi.importActual<typeof import("@/lib/auth/session")>("@/lib/auth/session");
-  return { ...actual, getAuthUser: async () => h.user, getUserPreferences: async () => (await h.prefs) ?? null };
+  return { ...actual, getAuthUser: async () => h.user, getUserPreferences: (id: string) => (h.prefsRead ? h.prefsRead(id) : Promise.resolve(h.prefs ?? null)) };
 };
 export const billingMock = () => ({
-  getProAccessStatus: async () => ({ isPro: h.isPro, isDefinitive: h.proDefinitive }),
+  getProAccessStatus: async () =>
+    h.proRead ? h.proRead() : { isPro: h.isPro, isDefinitive: h.proDefinitive },
 });
 export const trackerMock = async () => {
   const actual = await vi.importActual<typeof import("@/lib/tracker/storage")>("@/lib/tracker/storage");

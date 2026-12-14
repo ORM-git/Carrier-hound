@@ -3,7 +3,7 @@
 // mean the feed request was never issued at all. The bootstrap now flips accessContextReady on a timer regardless.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { fixtureJob, flush, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
 
 vi.hoisted(() => {
@@ -24,6 +24,7 @@ vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.f
 (globalThis as any).React = React;
 
 import JobsPage from "@/app/jobs/page";
+import { TIER_SETTLE_RACE_MS } from "@/lib/jobs/feedBootstrapGate";
 
 const USER = { id: "fx-user", email: "fixture@example.invalid" };
 
@@ -37,17 +38,34 @@ afterEach(() => {
   window.history.replaceState(null, "", "/jobs");
 });
 
-describe("context bootstrap (#1528, and 11 Dec: billing no longer gates the first page)", () => {
-  it("fires the feed without waiting for the billing read, even when it never settles", async () => {
+describe("context bootstrap (#1528, and 11 Dec: billing does not gate the first page)", () => {
+  it("fires the feed once the tier's bounded wait passes, even when billing never settles, and draws nothing billing owns until it answers", async () => {
     h.user = USER;
     h.transport = async () => page([fixtureJob(1)], false, 1);
 
     window.history.replaceState(null, "", "/jobs");
     render(<JobsPage />);
     await flush();
-    // The billing read is still pending and the feed has already been asked. What the page DRAWS waits for
-    // billing; the request does not, because both job routes decide entitlement on the server.
+
+    // #1528's promise was that a stalled billing read can never HOLD the feed, and the 250ms race keeps it: the
+    // request waits for the tier no longer than TIER_SETTLE_RACE_MS. The original version of this test demanded a
+    // literal zero-wait, which was stricter than that promise and is what let the tier land after the first page had
+    // already gone out. So: inside the bound, nothing is asked yet...
+    expect(h.calls.length).toBe(0);
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, TIER_SETTLE_RACE_MS + 100));
+    });
+    await flush();
+
+    // ...and once it passes the feed is asked, with the billing read still pending. That is the half of the promise
+    // that must never regress.
     expect(h.calls.length).toBeGreaterThan(0);
+
+    // The other half: the page draws nothing billing owns while the tier is unknown. The row is on screen and its
+    // company is still masked, because entitlement is decided by the server and the client has no answer yet.
+    expect(screen.queryByText("Fixturecorp 1")).toBeNull();
+    expect(screen.getAllByText(/Verified Employer/).length).toBeGreaterThan(0);
 
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 500));
