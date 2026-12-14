@@ -28,6 +28,13 @@ export const MATCH_TIER_CARD_LABEL = {
   fair: "FAIR MATCH",
 } as const satisfies Record<MatchTier, string>;
 
+/**
+ * A computed zero is its own answer, not a band: nothing in this row matched. Printing it under "Fair match" is the
+ * contradiction the owner called out on 13 Dec, and leaving the panel blank instead makes the card and the panel
+ * disagree about the same number (card 0%, panel "not available"). One word, from the same file as the bands.
+ */
+export const NO_MATCH_LABEL = "No match";
+
 /** Detail and AI panel wording. */
 export const MATCH_TIER_SENTENCE_LABEL = {
   strong: "Strong match",

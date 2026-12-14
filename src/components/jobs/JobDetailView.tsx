@@ -61,7 +61,7 @@ import {
 } from "lucide-react";
 
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
-import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import { MATCH_TIER_SENTENCE_LABEL, NO_MATCH_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import type { RequirementCheck } from "@/lib/matcher/requirementChecklist";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
 import { companyTypeFit } from "@/lib/matcher/companyTypeFit";
@@ -433,16 +433,14 @@ export default function JobDetailView({
   const freeServerScore = typeof job.matchScore === "number" && !Number.isNaN(job.matchScore) && typeof job.scoreRevision === "string" && job.scoreRevision.includes(".f.")
     ? displayMatchScore(job, null) : null;
   const matchScore = isUnlocked ? displayMatchScore(job, diagnostics) : freeServerScore;
-  // Owner, 13 Dec: the same rule as the card, on this surface too - a computed 0 is not a percentage worth printing and
-  // "0%" over "Fair match" contradicts itself. So a zero is treated as no score: the panel shows the existing unscored
-  // wording, and neither the number nor its verdict appears.
-  const hasComputedScore = matchScore !== null && matchScore !== 0;
+  // Owner, 14 Dec: a computed 0 is a score and the panel prints it. Treating it as "unavailable" made the card (0%) and
+  // the panel ("not available") disagree about the same number, and under the four-part rule a zero is common - a resume
+  // that does not match the job's field earns one. What the 13 Dec rule was really about was the contradiction of
+  // "0% / Fair match", so the label for a zero comes from its own word (NO_MATCH_LABEL), never from the band table.
+  const hasComputedScore = matchScore !== null;
   // Real percentages need a confirmed resume AND usable diagnostics; anything else gets an honest state, never a number.
   const scoreState: "loading" | "none" | "unconfirmed" | "unavailable" | "ready" =
-    // A computed zero is its own answer: the panel says the details are not available rather than showing 0%, and it
-    // does not offer the resume prompt for a score that was actually computed.
-    matchScore === 0 ? "unavailable"
-    : !isUnlocked && hasComputedScore ? "ready"
+    !isUnlocked && hasComputedScore ? "ready"
     // Owner 9 Dec: a viewer with no confirmed resume still sees the real (server, preference-based) percentage; the upload prompt is a secondary nudge below it.
     : hasComputedScore && !hasConfirmedResume ? "ready"
     // A read that has overstayed the window settles on the unavailable sentence rather than checking forever.
@@ -494,7 +492,7 @@ export default function JobDetailView({
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
   // and "STRONG MATCH" on the card).
   const matchTierValue = hasComputedScore ? matchTier(matchScore) : null;
-  const matchLabel = matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : "";
+  const matchLabel = matchScore === 0 ? NO_MATCH_LABEL : matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : "";
 
   // One posted-age label, computed once. A date that exists but does not parse (a literal "recently"
   // from a feed) renders nothing at all: no dangling "· " in the header and no empty pill on mobile.

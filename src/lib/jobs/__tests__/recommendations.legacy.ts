@@ -4,9 +4,10 @@
 // Re-frozen on 14 Dec 2026 at MATCH_SCORE_VERSION 7, for the resume-led scoring change of that day: the number is the
 // parsed resume compared against the job on four parts - skills, experience, seniority, industry - each skipped when
 // the job does not state it, with no preference parts, no base and no saved-level damping (that stays as an
-// eligibility rule only). The continuation relaxes the relevance gate through its own option instead of blanking the
-// reader's resume. This file's job is to catch the next edit to the scorer that nobody mirrors here, so it is
-// re-frozen whenever the formula changes on purpose - never edited to make a comparison pass.
+// eligibility rule only). The continuation and the category fallback relax the relevance gate through their own
+// option instead of blanking the reader's resume, and the resume-only path no longer filters on that gate. This file's
+// job is to catch the next edit to the scorer that nobody mirrors here, so it is re-frozen whenever the formula
+// changes on purpose - never edited to make a comparison pass.
 /**
  * src/lib/jobs/recommendations.ts
  *
@@ -1201,13 +1202,13 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
       });
     }
 
-    // With resume but no other onboarding answers: every job relevant to the resume stays eligible
-    // (relevance gate only); resume match provides a soft score boost for ranking order.
-    const relevance = prepareRelevance(answers);
+    // With a resume but no other onboarding answers: every row is scored and served, and the resume decides the order.
+    // Owner, 14 Dec: this path used to keep only rows the relevance gate passed - a filter the reader never set - so a
+    // reader who uploaded a resume and skipped the questions got a feed thinned by it. Under the four-part rule no
+    // overlap is a weak match, not a zero one: the parts say what matched, and a row with nothing in common lands at 0
+    // and sorts last.
     const prepared = prepareAnswers(answers!);
-    const scored = jobs
-      .filter((job) => isRelevantPrepared(job, relevance))
-      .map((job) => ({ job, score: scorePrepared(job, prepared, now).score }));
+    const scored = jobs.map((job) => ({ job, score: scorePrepared(job, prepared, now).score }));
 
     scored.sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;

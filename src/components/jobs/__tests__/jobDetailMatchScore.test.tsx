@@ -21,7 +21,7 @@ vi.mock("@/lib/matcher/scoring", async () => {
 
 import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
 import { computeFitDiagnostics, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
-import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import { MATCH_TIER_SENTENCE_LABEL, NO_MATCH_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 
 const job: LiveJob = {
   id: "job-ms-1", title: "Senior Data Analyst", company: "Fixture Analytics", location: "Remote UK", date: "", postedAt: "",
@@ -447,12 +447,15 @@ describe("the detail prints a verdict only when it has a score to explain", () =
 
 // Owner, 13 Dec: the same rule on the detail - a computed 0 is not a percentage worth printing, and "0% / Good match"
 // is the contradiction the card already stopped making. The unscored wording is the existing one; no new copy.
-describe("the detail never prints 0% or a verdict for a computed zero", () => {
-  it("a score of exactly 0 shows the existing unscored wording, not 0%", () => {
+describe("the detail prints a computed zero as a zero, never as a missing number", () => {
+  it("a score of exactly 0 shows 0% under its own word, with no band verdict", () => {
+    // Owner, 14 Dec: the card prints 0% for this row, so the panel must not answer "not available" for the same
+    // number - two surfaces disagreeing about one score is worse than either wording. What the old rule was right
+    // about is the contradiction of "0% / Fair match", so a zero gets its own label and never a band verdict.
     show({ job: { ...job, matchScore: 0, scoreRevision: "v.f.abc", matchBreakdown: { skills: 0, experience: 0, seniority: 0, industry: 0, recency: 0 } }, isPro: false, candidate: null, resumeState: "none" });
     const text = document.body.textContent || "";
-    expect(text).not.toMatch(/0\s*%/);
-    expect(text).toContain("Match details aren");
+    expect(text).toMatch(/0\s*%/);
+    expect(text).toContain(NO_MATCH_LABEL);
     for (const verdict of Object.values(MATCH_TIER_SENTENCE_LABEL)) expect(text).not.toContain(verdict);
   });
 });
