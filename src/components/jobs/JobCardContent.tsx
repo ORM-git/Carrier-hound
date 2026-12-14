@@ -7,6 +7,7 @@ import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
+import { salaryCellLabel } from "@/lib/jobs/salaryCell";
 import { locationSummary } from "@/lib/jobs/locationParts";
 import { applicantLabel } from "@/lib/jobs/applicantLabel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
@@ -114,6 +115,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
   const facts = jobFacts(job);
+  // The cell is ~79px of text at 390 and ~70px at 360; the full printed salary is ~171px, so the grid would draw
+  // "\u20b92,40,000 - \u20b9\u2026" on every card. Compact spelling in the cell, full value in its title and on the
+  // detail. See src/lib/jobs/salaryCell.ts.
+  const salaryCell = salaryCellLabel(facts.salary);
   // Owner, 13 Dec: a row that is only here because a filter gave way says so on the card, in the same pill row the
   // category uses. No new visual language - one more pill, same size, same colours - and the tooltip names the
   // filters that relaxed. Rows from the strict pool carry tier 0 and print nothing.
@@ -375,7 +380,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     {!hidePlanSlots && (canSeeSalary ? (
                                       <>
                                         <span className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}>
-                                          {facts.salary}
+                                          {salaryCell}
                                         </span>
                                         {job.salary_original && job.salary_original !== job.salary && (
                                           <span className="text-[11px] text-[#64748B] truncate hidden sm:inline">
@@ -703,11 +708,11 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   <span className="truncate">{facts.level}</span>
                                 </span>
                                 <span className="col-start-3 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate"
-                                  title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}>
+                                  title={canSeeSalary ? (job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : facts.salary) : undefined}>
                                   {!hidePlanSlots && (canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-3 h-3 text-[#475569] shrink-0" />}
                                   {!hidePlanSlots && (canSeeSalary ? (
                                     <span className="truncate">
-                                      {facts.salary}
+                                      {salaryCell}
                                       {job.salary_original && job.salary_original !== job.salary && (
                                         <span className="font-normal text-[#64748B]">({job.salary_original})</span>
                                       )}
