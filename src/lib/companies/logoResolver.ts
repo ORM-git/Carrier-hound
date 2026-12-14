@@ -45,6 +45,7 @@ const STRIPPED_SUBDOMAINS = [
 
 import net from "node:net";
 import { Agent } from "undici";
+import sharp from "sharp";
 
 export interface CompanyRecord {
   id: string;
@@ -369,6 +370,62 @@ export function deriveCompanyDomain(
  * Sniffs image dimensions from file headers without external native binaries or full raster decoding.
  * Supports PNG, GIF, JPEG, and WebP header inspection.
  */
+/**
+ * Picks the largest frame out of an .ico container and returns its raw bytes.
+ *
+ * An .ico is a container: a directory of frames, each with its own dimensions and offset. Callers must not treat
+ * the container as an image, and must not trust the directory's claimed dimensions - a frame is decoded and its
+ * real pixels are measured afterwards (see decodeIcoFrameToPng). A frame that cannot be located inside the buffer
+ * yields null rather than a truncated slice.
+ */
+export function pickLargestIcoFrame(
+  buffer: Buffer
+): { data: Buffer; width: number; height: number } | null {
+  if (
+    !buffer ||
+    buffer.length < 6 ||
+    buffer[0] !== 0x00 || buffer[1] !== 0x00 || buffer[2] !== 0x01 || buffer[3] !== 0x00
+  ) {
+    return null;
+  }
+  const count = buffer.readUInt16LE(4);
+  let best: { data: Buffer; width: number; height: number } | null = null;
+  for (let i = 0; i < count; i++) {
+    const off = 6 + i * 16;
+    if (off + 16 > buffer.length) break;
+    // A 0 in either dimension byte means 256px in the ICONDIR encoding.
+    const width = buffer[off] === 0 ? 256 : buffer[off];
+    const height = buffer[off + 1] === 0 ? 256 : buffer[off + 1];
+    const bytes = buffer.readUInt32LE(off + 8);
+    const offset = buffer.readUInt32LE(off + 12);
+    if (!bytes || offset + bytes > buffer.length) continue;
+    if (!best || Math.min(width, height) > Math.min(best.width, best.height)) {
+      best = { data: buffer.subarray(offset, offset + bytes), width, height };
+    }
+  }
+  return best;
+}
+
+/**
+ * Decodes an .ico frame to PNG, or returns null. Fails closed: an undecodable frame (a bare DIB frame, a corrupt
+ * payload) is a refusal, never a blank or partial image hosted as a logo. The returned dimensions are the PNG's
+ * real pixels, so the caller's size check cannot be satisfied by a frame header that lies.
+ */
+export async function decodeIcoFrameToPng(
+  buffer: Buffer
+): Promise<{ buffer: Buffer; width: number; height: number } | null> {
+  const frame = pickLargestIcoFrame(buffer);
+  if (!frame) return null;
+  try {
+    const png = await sharp(frame.data, { failOn: "error" }).png().toBuffer();
+    const meta = await sharp(png).metadata();
+    if (!meta.width || !meta.height) return null;
+    return { buffer: png, width: meta.width, height: meta.height };
+  } catch {
+    return null;
+  }
+}
+
 export function getImageDimensions(
   buffer: Buffer
 ): { width: number; height: number; type: string } | null {
@@ -390,6 +447,24 @@ export function getImageDimensions(
       const height = buffer.readUInt32BE(20);
       return { width, height, type: "png" };
     }
+  }
+
+  // 1b. ICO (ICONDIR): 00 00 01 00. An .ico carries several frames; report the largest one's size so a
+  // 256px or 96px frame is accepted and a 16/32/48px-only file is refused by the caller's minimum.
+  if (
+    buffer.length >= 6 &&
+    buffer[0] === 0x00 && buffer[1] === 0x00 && buffer[2] === 0x01 && buffer[3] === 0x00
+  ) {
+    const count = buffer.readUInt16LE(4);
+    let best = 0;
+    for (let i = 0; i < count; i++) {
+      const off = 6 + i * 16;
+      if (off + 16 > buffer.length) break;
+      const w = buffer[off] === 0 ? 256 : buffer[off];
+      const h = buffer[off + 1] === 0 ? 256 : buffer[off + 1];
+      best = Math.max(best, Math.min(w, h));
+    }
+    if (best > 0) return { width: best, height: best, type: "ico" };
   }
 
   // 2. GIF: GIF87a or GIF89a
@@ -500,6 +575,10 @@ export function getCleanImageMeta(
       return { contentType: "image/webp", ext: "webp" };
     case "gif":
       return { contentType: "image/gif", ext: "gif" };
+    case "ico":
+      // Reachable only if a caller inspects an .ico without converting it first; downloadAndValidateImage always
+      // converts to PNG before this point so the hosted asset keeps a raster extension.
+      return { contentType: "image/x-icon", ext: "ico" };
     default:
       return null;
   }
@@ -716,10 +795,22 @@ export async function downloadAndValidateImage(
     }
 
     const rawType = imgRes.headers.get("content-type") || "";
-    const meta = getCleanImageMeta(rawType, buffer, url);
+
+    // An .ico is a container of frames, not an image. Convert its largest frame to PNG before any validation so the
+    // hosted asset stays inside the four-extension contract (png/jpg/webp/gif) and the size check measures the
+    // decoded pixels rather than a frame header's claim. An undecodable frame refuses the candidate.
+    let payload = buffer;
+    let meta = getCleanImageMeta(rawType, payload, url);
+    if (getImageDimensions(payload)?.type === "ico") {
+      const converted = await decodeIcoFrameToPng(payload);
+      if (!converted) return null;
+      payload = converted.buffer;
+      if (payload.length === 0 || payload.length > MAX_IMAGE_BYTES) return null;
+      meta = { contentType: "image/png", ext: "png" };
+    }
     if (!meta) return null;
 
-    const dims = getImageDimensions(buffer);
+    const dims = getImageDimensions(payload);
     if (!dims || dims.width < minSize || dims.height < minSize) {
       return null;
     }
@@ -730,7 +821,7 @@ export async function downloadAndValidateImage(
     }
 
     return {
-      buffer,
+      buffer: payload,
       contentType: meta.contentType,
       ext: meta.ext,
       width: dims.width,
@@ -831,21 +922,38 @@ export async function inspectCompanyHomepage(
   domain: string,
   minSize: number = 32,
   isRejected: (buf: Buffer) => boolean | Promise<boolean> = () => false,
-  includeOgImage: boolean = true
+  includeOgImage: boolean = true,
+  options: {
+    requestTimeoutMs?: number;
+    /** Told how each homepage attempt ended, so a caller can tell "no icon here" from "this host never answered". */
+    onHomepageFetch?: (outcome: "ok" | "timeout" | "error") => void;
+    fetchImpl?: typeof globalThis.fetch;
+    lookup?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
+  } = {}
 ): Promise<ResolvedLogoResult | null> {
   const homeUrls = [`https://${domain}`, `https://www.${domain}`];
   let html = "";
   let finalUrl = "";
+  const fetcher = (targetUrl: string) =>
+    fetchWithTimeout(targetUrl, {
+      timeoutMs: options.requestTimeoutMs,
+      customFetch: options.fetchImpl,
+      customLookup: options.lookup,
+    });
 
   for (const hUrl of homeUrls) {
     try {
-      const res = await fetchWithTimeout(hUrl);
+      const res = await fetcher(hUrl);
+      options.onHomepageFetch?.(res.ok ? "ok" : "error");
       if (res.ok) {
         html = await res.text();
         finalUrl = res.url || hUrl;
         break;
       }
-    } catch {}
+    } catch (e) {
+      const timedOut = (e as Error)?.name === "AbortError" || /abort|timed? ?out/i.test(String((e as Error)?.message));
+      options.onHomepageFetch?.(timedOut ? "timeout" : "error");
+    }
   }
 
   // A homepage that redirects onto an ATS/aggregator host is not the company's own site.
@@ -865,7 +973,7 @@ export async function inspectCompanyHomepage(
   // 1. Try icons in order of declared size
   for (const icon of iconUrls) {
     if (isAtsImageUrl(icon.url)) continue;
-    const imgData = await downloadAndValidateImage(icon.url, minSize);
+    const imgData = await downloadAndValidateImage(icon.url, minSize, fetcher);
     if (imgData && !(await isRejected(imgData.buffer))) {
       return {
         imageUrl: icon.url,
@@ -1042,6 +1150,18 @@ export async function fetchFreeLogoService(
  * Unified company logo resolver combining all tiers.
  */
 export interface ResolveLogoOptions {
+  /**
+   * Per-request deadline for this caller's work, in milliseconds. Defaults to REQUEST_TIMEOUT_MS. A bulk backfill
+   * that walks thousands of companies passes a shorter deadline: the sites that cost the most are the ones that will
+   * never answer, and waiting the full default on each of their several requests is what makes a sweep crawl.
+   */
+  requestTimeoutMs?: number;
+  /**
+   * Test seams: a caller's own fetch implementation and DNS lookup. Both default to the real ones, so production
+   * behaviour is unchanged; they exist so the tier-skipping rules can be asserted without touching the network.
+   */
+  fetchImpl?: typeof globalThis.fetch;
+  lookup?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
   /** Vendor/default images (e.g. an ATS board's own mark) are skipped and the next tier is tried. */
   /** Rejected images are skipped and the chain continues (vendor defaults, bytes that do not decode). */
   isRejected?: (buf: Buffer) => boolean | Promise<boolean>;
@@ -1154,13 +1274,35 @@ export async function resolveCompanyLogo(
   if (replaceHomepageIcon) return null;
 
   // Tier 2: Company website homepage favicon / apple-touch-icon
-  const homepageLogo = await inspectCompanyHomepage(domain, 32, isRejected, false);
+  let homepageTimedOut = false;
+  const homepageLogo = await inspectCompanyHomepage(domain, 32, isRejected, false, {
+    requestTimeoutMs: options.requestTimeoutMs,
+    fetchImpl: options.fetchImpl,
+    lookup: options.lookup,
+    onHomepageFetch: (outcome) => {
+      if (outcome === "timeout") homepageTimedOut = true;
+    },
+  });
   if (homepageLogo) {
     return homepageLogo;
   }
 
+  // A host that never answered us will not answer the favicon services either, and each of their tiers costs another
+  // request. Skip them for this run; a later run that gets a homepage answer takes the normal path again.
+  if (homepageTimedOut) return null;
+
   // Tier 3: Free logo service fallback
-  const freeServiceLogo = await fetchFreeLogoService(domain, 32, fetchWithTimeout, isRejected);
+  const freeServiceLogo = await fetchFreeLogoService(
+    domain,
+    32,
+    (targetUrl: string) =>
+      fetchWithTimeout(targetUrl, {
+        timeoutMs: options.requestTimeoutMs,
+        customFetch: options.fetchImpl,
+        customLookup: options.lookup,
+      }),
+    isRejected
+  );
   if (freeServiceLogo) {
     return freeServiceLogo;
   }
