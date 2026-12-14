@@ -2,6 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { cleanText, stripHtml, cleanAndTruncateDescription, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { placePart } from '../utils/placePart';
 
 // Comeet career pages (https://www.comeet.com/jobs/{name}/{uid}) embed the whole board as
 // `POSITIONS_DATA = [...]` in the server-rendered HTML. target = "{name}/{uid}". One GET per run on www.comeet.com
@@ -72,7 +73,8 @@ export class ComeetAdapter implements SourceAdapter {
     return positions.map((p) => {
       const title = cleanText(p.name || '');
       const loc = p.location || {};
-      const location = cleanText([loc.city || loc.name, loc.state && loc.state !== loc.city ? loc.state : '', loc.country].filter(Boolean).join(', ') || 'Unspecified');
+      const locParts = [placePart(loc.city) || placePart(loc.name), placePart(loc.state), placePart(loc.country)].filter((p): p is string => Boolean(p));
+      const location = cleanText([...new Set(locParts)].join(', ') || 'Unspecified');
       const remote = /remote/i.test(p.workplace_type || '') || detectRemote(title, location);
       const rawDesc = (p.custom_fields?.details || []).map((d) => stripHtml(d.value || '')).filter(Boolean).join('\n');
       const url = p.url_comeet_hosted_page || `https://www.comeet.com/jobs/${target}/${p.uid}`;

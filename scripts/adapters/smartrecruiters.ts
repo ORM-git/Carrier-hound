@@ -15,6 +15,7 @@ import {
   formatSalary,
   formatSalaryUnlessUnknown,
 } from '../utils/sanitizer';
+import { placePart } from '../utils/placePart';
 
 export interface SmartRecruitersJob {
   id: string;
@@ -254,7 +255,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
 
       // Location resolution: detail takes precedence if richer
       const locObj = detail?.location || j.location;
-      const locParts = [locObj?.city, locObj?.region, locObj?.country].filter(Boolean);
+      const locParts = [placePart(locObj?.city), placePart(locObj?.region), placePart(locObj?.country)].filter((p): p is string => Boolean(p));
       const location = locParts.length > 0 ? cleanText(locParts.join(', ')) : 'Unspecified';
 
       // Workplace / Remote detection

@@ -2,6 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import { cleanText, stripHtml, cleanAndTruncateDescription, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { placePart } from '../utils/placePart';
 
 // Manatal career pages (https://www.careers-page.com/{slug}) are backed by Manatal's documented open API:
 //   GET https://api.manatal.com/open/v3/career-page/{slug}/jobs/?page_size=100&page=N  ->  { count, next, results: [...] }
@@ -49,7 +50,7 @@ export class ManatalAdapter implements SourceAdapter {
     const nowIso = new Date().toISOString();
     return all.map((j) => {
       const title = cleanText(j.position_name || '');
-      const location = cleanText(j.location_display || [j.city, j.state, j.country].filter(Boolean).join(', ') || j.address || 'Unspecified');
+      const location = cleanText(j.location_display || [placePart(j.city), placePart(j.state), placePart(j.country)].filter((p): p is string => Boolean(p)).join(', ') || j.address || 'Unspecified');
       const remote = j.is_remote === true || String(j.is_remote).toLowerCase() === 'true' || detectRemote(title, location);
       const url = `https://www.careers-page.com/${slug}/job/${j.hash}`;
       return {

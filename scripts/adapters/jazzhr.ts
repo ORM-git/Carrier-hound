@@ -11,6 +11,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
 } from '../utils/sanitizer';
+import { placePart } from '../utils/placePart';
 
 // JazzHR keyless XML export, one request per company, descriptions included:
 //   GET https://app.jazz.co/feeds/export/jobs/{company}
@@ -66,7 +67,7 @@ export class JazzHRAdapter implements SourceAdapter {
       if (!j.id || !j.title || !j.url) continue;
       if (j.status && j.status.toLowerCase() !== 'open') continue;
       const title = cleanText(j.title);
-      const location = cleanText([j.city, j.state, j.country].filter(Boolean).join(', ') || 'Unspecified');
+      const location = cleanText([placePart(j.city), placePart(j.state), placePart(j.country)].filter((p): p is string => Boolean(p)).join(', ') || 'Unspecified');
       const remote = detectRemote(title, location);
       out.push({
         source: 'jazzhr',
