@@ -684,6 +684,25 @@ paths:
       summary: Live Suggested Searches for the jobs sidebar (saved roles for signed-in users, otherwise biggest live categories); every suggestion is count-verified non-empty
       responses:
         "200": { description: Suggestion list }
+  /api/demo/post-onboarding:
+    post:
+      tags: [jobs]
+      summary: Record that this account finished the post-onboarding demo
+      description: |
+        The ONLY writer of the marker the feed's one-open-card state is keyed to. Requires a session; the marker is
+        stored in the account's auth user_metadata as `post_onboarding_demo_at`, merged into the existing object rather
+        than replacing it.
+
+        It is written once and never cleared: a second call answers `alreadyDone` and does not move the timestamp. That
+        is what makes the return state durable - a reader who has had their one open card keeps it - and what stops a
+        browser from asking for an unmasked row: no query parameter, header or client flag produces it, only this
+        stored timestamp, and only for a signed-in, non-Pro reader.
+
+        Every answer is Cache-Control no-store.
+      responses:
+        "200": { description: "Recorded, or already recorded. Body: recorded, alreadyDone" }
+        "401": { description: Missing or invalid session }
+        "503": { description: Service unavailable (no admin client) }
   /api/jobs/demo:
     get:
       tags: [jobs]
