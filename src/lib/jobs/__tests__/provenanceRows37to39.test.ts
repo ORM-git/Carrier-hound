@@ -51,8 +51,13 @@ describe("row 37: destination matrix (the label never implies a source that was 
 });
 
 describe("row 37 PINNED (owner question Q1): 'Source Feed' card label from directSource is not proof of a verified source", () => {
-  it("the card says 'Source Feed' whenever directSource is true", () => {
-    expect(read("src/components/jobs/JobCardContent.tsx")).toContain('(job.directSource ? "Source Feed" : "Active Feed")');
+  it("the source label is driven by directSource wherever it is rendered", () => {
+    // 14 Dec: the card's score panel lost this label when it became the ring and the band, and the label moved to the
+    // Why-this-job panel with the owner's wording ("Direct Feed" / "Active Feed"). The point this row pins is unchanged
+    // - the label is directSource's, and directSource is not proof of a verified source - so the assertion follows the
+    // label rather than the file it used to live in.
+    expect(read("src/components/jobs/JobCardContent.tsx")).not.toContain('"Source Feed"');
+    expect(read("src/components/dashboard/WhyMatchPanel.tsx")).toContain('job.directSource ? "Direct Feed" : "Active Feed"');
   });
   it("Pro paths default an unknown verified to true; top10 uses 'has an apply_url'; Free paths use Boolean(verified)", () => {
     expect(read("src/app/api/jobs/search/route.ts")).toContain("directSource: Boolean(row.verified ?? true),");
