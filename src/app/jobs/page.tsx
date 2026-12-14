@@ -3075,6 +3075,7 @@ function JobsPageInner() {
                   hasConfirmedResume={hasConfirmedResume}
                   savedDisplay={savedDisplay}
                   isPro={isPro}
+                  planUnknown={planUnknown}
                 />
 
                 <AllFiltersDrawer
@@ -3110,6 +3111,7 @@ function JobsPageInner() {
                       : undefined
                   }
                   isPro={isPro}
+                  planUnknown={planUnknown}
                   preferences={preferences}
                   accountPlan={isPro ? "pro" : isProDefinitive ? "free" : "unknown"}
                   onSavePreferences={async (next) => {

@@ -80,6 +80,8 @@ interface JobFilterBarProps {
   hasConfirmedResume: boolean;
   /** Owner, 6 Dec: the company filter is paid-only (it unmasks a locked employer). False shows a lock. */
   isPro?: boolean;
+  /** The plan answer is not known yet: a Pro-only control is silent rather than shown locked. */
+  planUnknown?: boolean;
   /**
    * Onboarding/saved values shown as pre-selected on these controls only. They are NOT in `filters`: they are
    * not sent as hard filters, not counted, and not listed as active filter pills. Saved values rank the
@@ -113,6 +115,7 @@ export default function JobFilterBar({
   allFiltersTriggerRef,
   hasConfirmedResume,
   isPro = true,
+  planUnknown = false,
   savedDisplay,
 }: JobFilterBarProps) {
   // The sort trigger names the sort that is ON (audit, 13 Dec: it kept reading "Recommended" after Most recent was
@@ -1151,7 +1154,7 @@ export default function JobFilterBar({
           </div>
 
           {/* 10. Company Chip & Popover (paid-only; owner, 6 Dec) */}
-          {!isPro ? (
+          {planUnknown && !isPro ? null : !isPro ? (
             <div className="relative chip-company">
               <button
                 type="button"
@@ -1233,7 +1236,7 @@ export default function JobFilterBar({
           )}
 
           {/* Hidden Jobs Toggle Chip (Pro-only; owner, 13 Dec - it drew a Lock icon and stayed clickable) */}
-          {!isPro ? (
+          {planUnknown && !isPro ? null : !isPro ? (
             <button
               type="button"
               disabled

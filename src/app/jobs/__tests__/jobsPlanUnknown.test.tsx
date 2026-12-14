@@ -49,6 +49,22 @@ describe("unknown plan renders neither the Pro value nor a lock", () => {
     expect(lockedLocation()).toBe(0);
   }, 20000);
 
+  it("held pending: Pro-only filter chips are silent, not locked", async () => {
+    h.isPro = false;
+    h.proDefinitive = false;
+    render(<JobsPage />);
+    await flush();
+    await settle();
+
+    // A Pro-only control is not drawn at all while the plan is unread: no lock, no disabled chip.
+    expect(screen.queryByLabelText("Company filter: Pro feature")).toBeNull();
+    expect(screen.queryByLabelText("Hidden Jobs: Pro feature")).toBeNull();
+    // A control a Free reader can use stays present and enabled.
+    const allFilters = screen.getAllByRole("button", { name: /All Filters/i });
+    expect(allFilters.length).toBeGreaterThan(0);
+    expect(allFilters.every((el) => !(el as HTMLButtonElement).disabled)).toBe(true);
+  }, 20000);
+
   it("resolves Free: the locked placeholders appear", async () => {
     h.isPro = false;
     h.proDefinitive = true;
@@ -58,6 +74,8 @@ describe("unknown plan renders neither the Pro value nor a lock", () => {
 
     expect(lockedSalary()).toBeGreaterThan(0);
     expect(salaryValues()).toBe(0);
+    // A definitive Free reader still sees the paid-only chip, locked.
+    expect(screen.queryByLabelText("Company filter: Pro feature")).toBeTruthy();
   }, 20000);
 
   it("resolves Pro: the real value appears and nothing is locked", async () => {
