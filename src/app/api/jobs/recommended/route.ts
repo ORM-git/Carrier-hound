@@ -1102,6 +1102,18 @@ async function getHandler(
       return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
     };
     let fallbackWindowDays: number | null = null;
+    // The budget timer, behind a seam that only a test can reach. A request cannot inject it - it is a symbol on
+    // globalThis, set by the test harness before it calls the handler and removed after - so production behaviour is
+    // unchanged when nothing is injected. It exists because a test that raced this timer against a loaded CI shard
+    // measured the shard: three PRs (#2334, #2335, #2345) went red at 4.05s on the same assertion that passed at
+    // 4.02s locally. With the seam the test decides when a budget expires, so it asserts which path ran, not a
+    // duration.
+    const QUERY_BUDGET_TIMER = Symbol.for("careermonke.queryBudgetTimer");
+    const budgetTimer = (ms: number, fire: () => void): ReturnType<typeof setTimeout> => {
+      const hook = (globalThis as any)[QUERY_BUDGET_TIMER];
+      if (typeof hook === "function") return hook(ms, fire);
+      return setTimeout(fire, ms);
+    };
     const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
       const remaining = deadline - Date.now();
       if (remaining < CONTINUATION_QUERY_FLOOR_MS) return { kind: "timeout" };
@@ -1112,7 +1124,7 @@ async function getHandler(
       try {
         return await Promise.race([
           query.then((result: any) => ({ kind: "ok" as const, result })),
-          new Promise<{ kind: "timeout" }>((resolve) => { timer = setTimeout(() => resolve({ kind: "timeout" }), budget); }),
+          new Promise<{ kind: "timeout" }>((resolve) => { timer = budgetTimer(budget, () => resolve({ kind: "timeout" })); }),
         ]);
       } finally {
         if (timer !== undefined) clearTimeout(timer);
