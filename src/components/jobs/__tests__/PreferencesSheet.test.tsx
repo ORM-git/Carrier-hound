@@ -788,6 +788,42 @@ describe("the empty-field hints no longer claim a requirement the save ignores",
 // Owner, 13 Dec "kardo": six categories carry no job titles, so the role list cannot express them and the
 // signed-in phone could not reach them at all (Other alone held 75 feed rows). They are selectable rows in the
 // Job Function section, writing the category itself - never a role named after it.
+describe("PreferencesSheet titleless categories through the page's category filter", () => {
+  const pick = (over: Partial<UserPreferences> = {}) => {
+    const onPickCategory = vi.fn();
+    const onSave = vi.fn(async () => {});
+    const prefs = committed({ roles: [], ...over });
+    const utils = render(
+      <PreferencesSheet isOpen ownerId="user-a" onClose={vi.fn()} committed={prefs} onSave={onSave} onPickCategory={onPickCategory} activeCategory="" />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Choose job functions|Add job function/ }));
+    return { ...utils, onPickCategory, onSave };
+  };
+  const rows = () => within(screen.getByRole("group", { name: "Categories" }));
+
+  it("a row applies the category through onPickCategory and never touches the saved preference draft", async () => {
+    const { onPickCategory, onSave } = pick();
+    fireEvent.click(rows().getByRole("checkbox", { name: "Retail" }));
+    expect(onPickCategory).toHaveBeenCalledWith("retail");
+    // The row is not a draft edit any more: nothing about it reaches the saved preferences.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await act(async () => update());
+    expect(lastSaved(onSave).categories).toEqual([]);
+  });
+
+  it("reopens with the applied row checked, and clicking it again clears the filter", () => {
+    const onPickCategory = vi.fn();
+    render(
+      <PreferencesSheet isOpen ownerId="user-a" onClose={vi.fn()} committed={committed({ roles: [] })} onSave={async () => {}} onPickCategory={onPickCategory} activeCategory="retail" />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Choose job functions|Add job function/ }));
+    expect((rows().getByRole("checkbox", { name: "Retail" }) as HTMLInputElement).checked).toBe(true);
+    expect((rows().getByRole("checkbox", { name: "Other" }) as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(rows().getByRole("checkbox", { name: "Retail" }));
+    expect(onPickCategory).toHaveBeenCalledWith("");
+  });
+});
+
 describe("PreferencesSheet titleless categories", () => {
   const SIX = ["Other", "Education", "Logistics", "Construction & Skilled Trades", "Hospitality", "Retail"];
   const categoryGroup = () => within(screen.getByRole("group", { name: "Categories" }));

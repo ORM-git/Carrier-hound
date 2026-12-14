@@ -3070,6 +3070,11 @@ function JobsPageInner() {
                     isOpen={preferencesOpen}
                     onClose={() => setPreferencesOpen(false)}
                     committed={preferences}
+                    // The category rows drive the page's own category filter - the same setter the All Filters drawer
+                    // ends at - so the phone reaches ?category= and a hard filter instead of a saved preference that
+                    // only re-ranked. activeCategory feeds the row's checked state back after a pick.
+                    onPickCategory={setSelectedCategory}
+                    activeCategory={selectedCategory}
                     accountPlan={isPro ? "pro" : isProDefinitive ? "free" : "unknown"}
                     triggerRef={phoneSavedFilters ? filtersTriggerRef : preferencesTriggerRef}
                     onSave={async (next) => {
