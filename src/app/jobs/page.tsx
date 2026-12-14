@@ -473,6 +473,9 @@ function JobsPageInner() {
   const hasInitializedFromUrl = useRef(false);
   const [isPaywallOpen, setIsPaywallOpen] = useState(false);
   const [jobTapUpgradeOpen, setJobTapUpgradeOpen] = useState(false);
+  // The job the reader tapped into the upgrade screen, kept so the payment screen can bring them back to it
+  // (owner, 14 Dec: applying to a job leads to the payment screen and back to that job).
+  const [upgradeJobId, setUpgradeJobId] = useState<string | null>(null);
   const [isRetryingUnlock, setIsRetryingUnlock] = useState(false);
   const [page, setPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState<boolean>(false);
@@ -2444,6 +2447,7 @@ function JobsPageInner() {
         );
       }
       setJobTapUpgradeOpen(true);
+      setUpgradeJobId(job.id);
       return;
     }
     const selectionToken = jobSelectionGateRef.current!.begin();
@@ -2510,6 +2514,7 @@ function JobsPageInner() {
 
   const handleUpgradeBackToList = () => {
     setJobTapUpgradeOpen(false);
+    setUpgradeJobId(null);
     if (typeof window !== "undefined") {
       // Leaving the upgrade screen drops the job id it put in the URL.
       const params = new URLSearchParams(window.location.search);
@@ -2558,12 +2563,15 @@ function JobsPageInner() {
       e.preventDefault();
       e.stopPropagation();
     }
+    // The job stays in the return path either way: signing in, or paying, lands the reader back on the job
+    // they were applying to rather than the feed top.
+    const target = jobId ? `/jobs?id=${encodeURIComponent(jobId)}` : "/jobs";
     if (!user) {
-      // Keep the job in the return path: signing in lands the reader back on that job, not the feed top.
-      const target = jobId ? `/jobs?id=${encodeURIComponent(jobId)}` : "/jobs";
       router.push(`/login?returnTo=${encodeURIComponent(target)}`);
     } else {
-      setIsPaywallOpen(true);
+      // Owner, 14 Dec: applying to a job opens the payment screen. /pricing is the one place a plan is paid for
+      // (offer, promo code, Razorpay), and it takes the job as ?next so a confirmed payment comes back here.
+      router.push(`/pricing?next=${encodeURIComponent(target)}`);
     }
   };
 
@@ -3064,6 +3072,7 @@ function JobsPageInner() {
               <ProUpgradeScreen
                 title="Unlock Full Job Details"
                 subtitle="Upgrade to Career Monke Pro to see verified employer names, locations, salary ranges, match scores and official apply links."
+                nextPath={upgradeJobId ? `/jobs?id=${encodeURIComponent(upgradeJobId)}` : undefined}
               />
             </div>
           ) : selectedJob ? (

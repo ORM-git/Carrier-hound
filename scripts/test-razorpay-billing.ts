@@ -199,7 +199,12 @@ async function runSuite() {
     assert(!modal.includes("PLAN_DOMESTIC"), "PaywallModal must NOT reference PLAN_DOMESTIC");
 
     const screen = fs.readFileSync(path.resolve("src/components/billing/ProUpgradeScreen.tsx"), "utf8");
-    assert(screen.includes('href="/pricing"'), "ProUpgradeScreen must link to /pricing");
+    // The CTA is the /pricing link. Since 14 Dec it can carry ?next=<job path> so a confirmed payment returns the
+    // reader to the job they were applying to; the plain link is still what renders when there is no such path.
+    assert(
+      screen.includes('href="/pricing"') || screen.includes("/pricing?next="),
+      "ProUpgradeScreen must link to /pricing"
+    );
     assert(!screen.includes("₹199"), "ProUpgradeScreen must NOT mention ₹199");
     assert(!screen.includes("PLAN_DOMESTIC"), "ProUpgradeScreen must NOT reference PLAN_DOMESTIC");
   });
