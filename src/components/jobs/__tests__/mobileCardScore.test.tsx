@@ -86,7 +86,12 @@ describe("mobile card score weight (item 19)", () => {
   it("renders the real matchScore in the reference's outlined pill with an accessible label", () => {
     const at = card.indexOf('data-testid="mobile-card-score"');
     expect(at).toBeGreaterThan(0);
-    const block = card.slice(at - 900, at + 700);
+    // 14 Dec: the guard that decides whether a number is drawn sits further up than it used to, so the slice has to
+    // reach it. Widened rather than the assertion loosened.
+    const block = card.slice(at - 1600, at + 900);
+    // 14 Dec: this line is the guard contract from #2230 - the block has to hold its own cardScore, whatever shape
+    // the pill around it takes. It is asserted here so the two changes cannot drift apart again.
+    expect(block).toContain("const cardScore = matchScore;");
     expect(block).toContain("aria-label={scoreDescription || `Fit Match: ${cardScore}%`}");
     expect(block).toContain("{cardScore}%");
     expect(block).not.toContain("<CircularMatchRing");

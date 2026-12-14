@@ -5,11 +5,25 @@ import { COUNTRY_REMOTE_ANYWHERE_CODE } from '@/lib/countries';
  */
 
 /**
+ * Removes <script> and <style> blocks together with their contents.
+ *
+ * Shared by stripHtml and cleanAndTruncateDescription so the two agree about what "strip" means: before this,
+ * stripHtml removed only the tags and left the code behind, so "<script>alert(1)</script>x" became "alert(1) x"
+ * while cleanAndTruncateDescription returned "x". A block whose closing tag is missing is left alone on purpose -
+ * dropping the rest of a description because of one stray "<script" would lose more than it protects.
+ */
+function stripScriptAndStyleBlocks(html: string): string {
+  return html
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '');
+}
+
+/**
  * Strips HTML tags and unescapes common HTML entities into clean plain text.
  */
 export function stripHtml(input: string | null | undefined): string {
   if (!input) return '';
-  let text = input;
+  let text = stripScriptAndStyleBlocks(input);
 
   // Replace block elements and <br> with newlines
   text = text.replace(/<(?:br|\/p|\/div|\/li|h[1-6]|\/h[1-6])\s*\/?>/gi, '\n');
@@ -56,11 +70,8 @@ export function cleanText(input: string | null | undefined, maxLength?: number):
  */
 export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = 4000): string | null {
   if (!raw || !raw.trim()) return null;
-  // Remove script and style tags completely
-  let text = raw.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
-  text = text.replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '');
-  // Strip HTML
-  text = stripHtml(text);
+  // Remove script and style blocks with their contents, then strip the remaining markup
+  let text = stripHtml(stripScriptAndStyleBlocks(raw));
   if (!text) return null;
   if (text.length > maxChars) {
     const cut = Math.max(0, maxChars - 3);
