@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { resolveCompanyLogo } from "../logoResolver";
 
 const LOOKUP = async () => [{ address: "93.184.216.34", family: 4 }];
