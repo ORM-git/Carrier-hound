@@ -135,7 +135,7 @@ export function applyCategoryFallback(query: any, slug: string, enabled: boolean
  * existed, false after. Two implementations that agree today are the defect; this is the single spec both sides are
  * meant to read, and the catalog side of that is the follow-up patch named on countCategories below.
  */
-export type CategoryFilterSpec = { categories: string[]; terms: string[]; exclude: string[] };
+export type CategoryFilterSpec = { categories: string[]; terms: string[]; exclude: string[]; allow: string[] };
 
 /** Values the data uses for a chip whose taxonomy entry does not list them (there is no "engineering" canonical). */
 const EXTRA_CATEGORY_VALUES: Record<string, string[]> = {
@@ -217,6 +217,35 @@ const CATEGORY_TITLE_EXCLUDE_TERMS: Record<string, string[]> = {
   ],
 };
 
+/**
+ * Role compounds that bypass the refusal words above.
+ *
+ * 14 Dec, owner: the refusal list is right and the titles it was eating were the mistake. "Logistics Engineer" is a
+ * logistics role and "Warehouse Automation Engineer" is a warehouse role, but both carry "engineer", which the refusal
+ * list refuses. A phrase list of the real compounds is the smallest honest fix: it names titles that exist in real
+ * postings, and it says nothing about the ones that should still be refused ("Senior Software Engineer, Logistics
+ * Platform", "Engineer II, Transportation").
+ *
+ * The phrases are matched as substrings, which is why each one is a whole compound and not a single word: "logistics
+ * engineer" cannot turn up inside a different occupation the way "engineer" can.
+ *
+ * If this list starts growing past a handful per chip, the refusal word is doing the wrong job and the rule needs
+ * fixing rather than listing more exceptions to it.
+ */
+const CATEGORY_TITLE_ALLOW_PHRASES: Record<string, string[]> = {
+  logistics: [
+    "logistics engineer",
+    "warehouse engineer",
+    "supply chain engineer",
+    "transportation engineer",
+    "fleet engineer",
+  ],
+  warehouse: [
+    "warehouse engineer",
+    "warehouse automation engineer",
+  ],
+};
+
 /** Slugs whose filter is not a category at all: they have their own branch in every chain. */
 const NON_CATEGORY_SLUGS = new Set(["internships", "remote", "fresher", "other"]);
 
@@ -227,7 +256,7 @@ const NON_CATEGORY_SLUGS = new Set(["internships", "remote", "fresher", "other"]
 export function categoryFilterSpec(rawSlug: string, enabled: boolean = CATEGORY_TITLE_FALLBACK_ENABLED): CategoryFilterSpec | null {
   const slug = (rawSlug || "").trim().toLowerCase();
   if (!slug || slug === "all" || NON_CATEGORY_SLUGS.has(slug)) return null;
-  if (PILL_CATEGORY_VALUES[slug]) return { categories: [...PILL_CATEGORY_VALUES[slug]], terms: [], exclude: [] };
+  if (PILL_CATEGORY_VALUES[slug]) return { categories: [...PILL_CATEGORY_VALUES[slug]], terms: [], exclude: [], allow: [] };
   const canonical = resolveCategorySlug(slug) ?? slug;
   const values = new Set<string>([slug, canonical]);
   for (const v of expandCategoryFilter([canonical])) values.add(v);
@@ -263,7 +292,15 @@ export function categoryFilterSpec(rawSlug: string, enabled: boolean = CATEGORY_
       if (!exclude.includes(term)) exclude.push(term);
     }
   }
-  return { categories, terms, exclude };
+  // The allow phrases are keyed the same way, so a chip and the value it expands into cannot disagree about which
+  // role compounds it keeps.
+  const allow: string[] = [];
+  for (const key of [slug, canonical, ...categories]) {
+    for (const phrase of CATEGORY_TITLE_ALLOW_PHRASES[key] ?? []) {
+      if (!allow.includes(phrase)) allow.push(phrase);
+    }
+  }
+  return { categories, terms, exclude, allow };
 }
 
 /** The PostgREST `or()` clause for a spec: category values, then whole-word title terms. Never an `ilike`. */
@@ -271,6 +308,10 @@ export function categoryFilterOrClause(spec: CategoryFilterSpec): string {
   const refuse = categoryFilterNotClause(spec);
   return [
     ...spec.categories.map((v) => `category.eq.${v}`),
+    // 14 Dec: the one place an ilike is right. These are whole role compounds ("logistics engineer"), not single
+    // words, so a substring match cannot pull in another occupation the way a bare "engineer" would; and the phrase
+    // has to survive the refusal above, which a NOT cannot be told to except.
+    ...spec.allow.map((p) => `title.ilike.%${p}%`),
     // The refusal sits INSIDE the title branch, not as a NOT on the whole query. Outside it, `.not("title", "imatch")`
     // ANDs to everything the OR returned, so a row stored as logistics whose title reads "Truck Driver" disappeared
     // from the page while the JS twin kept it - a count that disagrees with the page. Inside the branch, the refusal
@@ -308,6 +349,9 @@ export function matchesCategorySpec(row: { category?: string | null; title?: str
   const category = (row.category || "").trim().toLowerCase();
   const title = row.title || "";
   if (spec.categories.includes(category)) return true;
+  // A real role compound is the chip's row whatever the refusal list says about one of its words.
+  const lowered = title.toLowerCase();
+  if (spec.allow.some((p) => lowered.includes(p))) return true;
   if (spec.terms.length === 0) return false;
   if (!spec.terms.some((t) => termRegex(t).test(title))) return false;
   return !spec.exclude.some((t) => termRegex(t).test(title));
@@ -377,8 +421,11 @@ export function countCategories(
     // whatever its title says, exactly as the feed's NOT filter sits outside the category.eq branch.
     for (const index of Array.from(hits)) {
       if (byValue.has(index)) continue;
-      const exclude = specs[index].spec!.exclude;
-      if (exclude.length && exclude.some((t) => termRegex(t).test(row.title || ""))) hits.delete(index);
+      const spec = specs[index].spec!;
+      // A role compound on the chip's allowlist keeps the row, and also adds it when the title carries the phrase but
+      // no single term: the phrase is the chip's own definition of the role, the same as in the feed's clause.
+      if (spec.allow.length && spec.allow.some((p) => title.includes(p))) { hits.add(index); continue; }
+      if (spec.exclude.length && spec.exclude.some((t) => termRegex(t).test(row.title || ""))) hits.delete(index);
     }
     for (const index of hits) counts[specs[index].slug] += 1;
   }

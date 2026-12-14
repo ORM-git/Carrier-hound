@@ -25,7 +25,15 @@ describe("the clause and the JS twin come from the same definition", () => {
   it.each(slugs)("%s: every term in the clause matches its own word and nothing longer", (slug) => {
     const spec = categoryFilterSpec(slug, true)!;
     const clause = categoryFilterOrClause(spec);
-    expect(clause).not.toContain("ilike");
+    // 14 Dec: the clause used to contain no ilike at all, because a substring match on a single word is how "DevOps"
+    // became operations. The one ilike now allowed is a whole role compound from the chip's allowlist ("logistics
+    // engineer"), which cannot sit inside a different occupation the way a bare word can. Every single-word term is
+    // still an imatch on a word boundary, and this assertion keeps that true.
+    for (const bad of clause.split(",").filter((c) => c.includes("ilike"))) {
+      const phrase = bad.slice(bad.indexOf("%") + 1, bad.lastIndexOf("%"));
+      expect(spec.allow, `ilike on a phrase that is not an allowlist compound: ${phrase}`).toContain(phrase);
+      expect(phrase.split(/\s+/).length, `allowlist phrase is a single word: ${phrase}`).toBeGreaterThan(1);
+    }
     // The clause is built from the same term list the twin reads, so a term can never be in one and not the other.
     for (const term of spec.terms) {
       expect(clause).toContain(`title.imatch.\\y${term}\\y`);
@@ -45,9 +53,11 @@ describe("the clause and the JS twin come from the same definition", () => {
     expect(logistics.terms).toContain("warehouse");
     expect(logistics.exclude).toContain("engineer");
     expect(categoryFilterOrClause(logistics)).toContain("title.imatch.\\ywarehouse\\y");
-    expect(matchesCategorySpec({ category: "unrelated", title: "Warehouse Engineer" }, logistics)).toBe(false);
+    expect(matchesCategorySpec({ category: "unrelated", title: "Warehouse Accountant" }, logistics)).toBe(false);
     // The stored value still wins: the exclusion is a title-match rule, not a category rule.
-    expect(matchesCategorySpec({ category: "logistics", title: "Warehouse Engineer" }, logistics)).toBe(true);
+    expect(matchesCategorySpec({ category: "logistics", title: "Warehouse Accountant" }, logistics)).toBe(true);
+    // And a real role compound on the allowlist keeps its row despite carrying the refusal word.
+    expect(matchesCategorySpec({ category: "unrelated", title: "Warehouse Engineer" }, logistics)).toBe(true);
     // 14 Dec: a driver title is not refused. "driver" reaches this chip through a bridged key, and excluding it
     // cancelled the term itself - "Valet Driver" and "Truck Driver" left the chip. The corpus fixture caught it.
     expect(matchesCategorySpec({ category: "unrelated", title: "Truck Driver" }, logistics)).toBe(true);
