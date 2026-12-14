@@ -117,6 +117,46 @@ describe("the service key is required, not assumed", () => {
   });
 });
 
+// The paid gate on the two logo fields. Without these cases the route can be un-gated and the whole suite stays green,
+// because nothing else reads domain or logoUrl - which is how a paid field quietly becomes public.
+describe("the paid gate on the logo fields", () => {
+  const withLogos = {
+    ...row,
+    canonical_domain: "acme.example",
+    logo_url: "https://cdn.acme.example/logo.png",
+  };
+
+  it("a paid reader gets the row's domain and logo url", async () => {
+    h.rows = [withLogos];
+    h.isPro = true;
+    // The paid branch is only reached with a bearer token: the route reads the entitlement from the user the token
+    // resolves to, so a test without one would assert the free branch and call it paid.
+    const res = await call("city=sf-bay", "tok-paid");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const job = body.jobs.find((j: any) => j.id === "job-1");
+    expect(job).toBeTruthy();
+    expect(job.domain).toBe("acme.example");
+    expect(job.logoUrl).toBe("https://cdn.acme.example/logo.png");
+    // The columns have to be selected, or the paid branch has nothing to return.
+    expect(h.selectCols).toContain("canonical_domain");
+    expect(h.selectCols).toContain("logo_url");
+  });
+
+  it("a free reader gets neither field, so the gate cannot be dropped without this going red", async () => {
+    h.rows = [withLogos];
+    h.isPro = false;
+    const res = await call("city=sf-bay");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const job = body.jobs.find((j: any) => j.id === "job-1");
+    expect(job).toBeTruthy();
+    // Present and null rather than absent: the shape is stable for the card, the value is what is paid for.
+    expect(job.domain).toBeNull();
+    expect(job.logoUrl).toBeNull();
+  });
+});
+
 describe("radar city bucket", () => {
   it("matches the pin's bucket: the display name plus word-bounded aliases", () => {
     const bucket = radarCityBucket("sf-bay");

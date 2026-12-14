@@ -24,6 +24,8 @@ describe("internal address list", () => {
       "SURYAKANT@CAREERMONKE.COM",
       "  someone@careermonke.com  ",
       "someone@mail.careermonke.com",
+      "instinct.qa.1797129199@example.org",
+      "sq23uo+cmtest@mail.instinct.com",
     ]) {
       expect(await isInternalEmail(email), email).toBe(true);
     }
@@ -35,6 +37,9 @@ describe("internal address list", () => {
       "notcareermonke.com@example.com",
       "someone@careermonke.com.evil.test",
       "someone@sub.gmail.com",
+      "someone@instinct.com",
+      "someone@notexample.org",
+      "customer+tag@gmail.com",
       "",
       null,
       undefined,
@@ -42,6 +47,26 @@ describe("internal address list", () => {
       "careermonke.com",
     ]) {
       expect(await isInternalEmail(email as any), String(email)).toBe(false);
+    }
+  });
+
+  it("judges a plus-alias by the mailbox it reaches, and only that mailbox", async () => {
+    const ours = "someone@listed.example";
+    const digests = [await sha256Hex(ours)];
+    for (const alias of [
+      "someone+qa1@listed.example",
+      "SOMEONE+QA2@LISTED.EXAMPLE",
+      "  someone+cmtest1205@listed.example  ",
+    ]) {
+      expect(await matchInternalEmail(alias, [], digests), alias).toBe(true);
+    }
+    for (const notOurs of [
+      "customer+tag@gmail.com",
+      "someone+qa@other.example",
+      "someoneelse+qa@listed.example",
+      "+tag@listed.example",
+    ]) {
+      expect(await matchInternalEmail(notOurs, [], digests), notOurs).toBe(false);
     }
   });
 
@@ -67,7 +92,13 @@ describe("internal address list", () => {
   });
 
   it("holds the 23 addresses the PostHog internal/test email filter lists, as digests", () => {
-    expect(INTERNAL_EMAIL_DOMAINS).toEqual(["careermonke.com"]);
+    // Pinned on purpose: a domain here marks every address on it as internal, so adding one is a deliberate
+    // edit. example.org (reserved for documentation) and mail.instinct.com are the two the QA accounts use.
+    expect(INTERNAL_EMAIL_DOMAINS).toEqual([
+      "careermonke.com",
+      "example.org",
+      "mail.instinct.com",
+    ]);
     expect(INTERNAL_EMAIL_SHA256).toHaveLength(23);
     for (const d of INTERNAL_EMAIL_SHA256) expect(d).toMatch(/^[0-9a-f]{64}$/);
     expect(new Set(INTERNAL_EMAIL_SHA256).size).toBe(23);
