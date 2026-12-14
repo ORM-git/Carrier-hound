@@ -9,6 +9,7 @@
 import { act } from "react";
 import { vi } from "vitest";
 import type { GetJobsResult, LiveJob } from "@/lib/jobs/service";
+import { funnelMock as funnelSurface } from "@/lib/analytics/__tests__/funnelMock";
 
 export type Transport = (opts: any) => Promise<GetJobsResult>;
 
@@ -100,7 +101,7 @@ export const navigationMock = () => ({
   usePathname: () => "/jobs",
   useSearchParams: () => new URLSearchParams(window.location.search),
 });
-export const funnelMock = () => ({ trackFunnelEvent: vi.fn() });
+export const funnelMock = () => funnelSurface();
 export const supabaseClientMock = () => ({
   createClient: () => ({
     auth: {

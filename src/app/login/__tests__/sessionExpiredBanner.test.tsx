@@ -17,7 +17,7 @@ vi.mock("@/lib/auth/session", () => ({
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({ auth: { signInWithPassword: vi.fn(), signUp: vi.fn(), signInWithOAuth: vi.fn() } }),
 }));
-vi.mock("@/lib/analytics/funnel", () => ({ trackFunnelEvent: vi.fn() }));
+vi.mock("@/lib/analytics/funnel", async () => (await import("@/lib/analytics/__tests__/funnelMock")).funnelMock());
 import Login from "../page";
 import { noteSignedOut } from "@/lib/auth/sessionLoss";
 

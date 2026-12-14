@@ -32,7 +32,7 @@ export type FunnelEventName = (typeof FUNNEL_EVENTS)[number];
 const ALLOWED: ReadonlySet<string> = new Set(FUNNEL_EVENTS);
 const MAX_METADATA_BYTES = 2048;
 
-function hasAnalyticsConsent(): boolean {
+export function hasAnalyticsConsent(): boolean {
   return readCookieConsent();
 }
 
