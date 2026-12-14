@@ -69,9 +69,15 @@ function runAudit() {
   // ===========================================================================
   // SECTION 1: JOBS PAGE MEMOIZATION & CLEANUP
   // ===========================================================================
-  const hasUseMemoMemo = jobsCode.includes("useMemo") && jobsCode.includes("getJobDiagnostics");
+  // The rule guards a real cost: computing fit diagnostics once per rendered card. The card no longer reads them
+  // (the experience-match verdict that used them was removed on 14 Dec, owner report), so the check now applies only
+  // when the call comes back. If someone reintroduces it unmemoized, this still fails.
+  const computesDiagnostics = jobsCode.includes("getJobDiagnostics");
+  const hasUseMemoMemo = jobsCode.includes("useMemo") && computesDiagnostics;
   const hasKeyedMemo = jobsCode.includes("job.id") && (jobsCode.includes("confirmedResumeKey") || jobsCode.includes("candidate?.confirmedAt"));
-  if (hasUseMemoMemo && hasKeyedMemo) {
+  if (!computesDiagnostics) {
+    console.log("  [PASS] Jobs Memoization: the jobs page no longer computes per-card fit diagnostics");
+  } else if (hasUseMemoMemo && hasKeyedMemo) {
     console.log("  [PASS] Jobs Memoization: per-card getJobDiagnostics wrapped in useMemo keyed by job.id and confirmed resume");
   } else {
     failures.push("Jobs Memoization: getJobDiagnostics must be memoized in useMemo keyed by job.id and confirmed resume.");
