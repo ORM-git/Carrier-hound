@@ -131,11 +131,16 @@ export default function JobFilterBar({
   // Every filter except the Function/Role chip is locked for a guest or a Free reader (owner, 14 Dec). The locked
   // chips keep the lock look they already had and become buttons, so the tap lands on the paywall instead of nowhere.
   const locked = filtersLocked(isPro, planUnknown) && Boolean(onLockedFilterTap);
-  const lockedChip = (label: string, ariaLabel: string) => (
+  // `tourAnchor` marks the one locked chip the tour points at. The filters step used to anchor on the All Filters
+  // BUTTON, and a free reader never gets that button - the lock replaces it with this chip - so the step silently
+  // dropped out at desktop width while the phone, whose Filters button is never locked, kept five steps. Owner, 14 Dec:
+  // "filters ko chor diya tumne wo filters bhi dikhao". The anchor now follows the control wherever it renders.
+  const lockedChip = (label: string, ariaLabel: string, tourAnchor = false) => (
     <button
       type="button"
       onClick={() => onLockedFilterTap?.(label)}
       aria-label={ariaLabel}
+      {...(tourAnchor ? { "data-tour": "tour-filters" } : {})}
       title={`${label} is a Pro feature`}
       className="h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 sm:gap-1.5 shadow-2xs shrink-0 whitespace-nowrap bg-white border-[#CBD5E1] text-[#94A3B8] cursor-pointer hover:bg-[#F1F5F9] active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
     >
@@ -1341,7 +1346,7 @@ export default function JobFilterBar({
 
           {/* All Filters Button (locked for a Free reader: the drawer is a Pro surface, owner 14 Dec) */}
           {locked ? (
-            lockedChip("All Filters", "All filters: Pro feature")
+            lockedChip("All Filters", "All filters: Pro feature", true)
           ) : (
           <button
             ref={allFiltersTriggerRef}
