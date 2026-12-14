@@ -53,3 +53,43 @@ export function activeFilterGroupCount(values: ActiveFilterValues, opts: { years
     (values.hidden ? 1 : 0)
   );
 }
+
+/**
+ * The filters the count above sees, named the way the empty state says them.
+ *
+ * Owner decision, 14 Dec: the empty state named "search keyword, work model, or level" and never salary, so a reader
+ * whose list was emptied by a salary floor was told about three filters that were not the cause. This returns exactly
+ * the groups activeFilterGroupCount counts, so a filter can never be named when it is not set, and cannot be set
+ * without being nameable.
+ */
+export function activeFilterLabels(values: ActiveFilterValues, opts: { yearsOn?: boolean } = {}): string[] {
+  const yearsOn = opts.yearsOn === true;
+  const labels: string[] = [];
+  if (on(values.category)) labels.push("category");
+  if (on(values.workModel)) labels.push("work model");
+  if (on(values.location)) labels.push("location");
+  if (on(values.countryCode)) labels.push("country");
+  if (on(values.level)) labels.push("level");
+  if (on(values.experience)) labels.push("experience");
+  if (on(values.jobType)) labels.push("job type");
+  if (on(values.salaryMin)) labels.push("minimum salary");
+  if (values.datePosted && values.datePosted !== "all" && values.datePosted !== "Any time") labels.push("date posted");
+  if (on(values.sourceType)) labels.push("source");
+  if (on(values.company)) labels.push("company");
+  if (anyOf(values.excludedTitles)) labels.push("excluded titles");
+  if (anyOf(values.includedCompanies)) labels.push("included companies");
+  if (anyOf(values.excludedCompanies)) labels.push("excluded companies");
+  if (yearsOn && values.requiredYears && values.requiredYears.mode !== "inherit") labels.push("years of experience");
+  if (values.hidden) labels.push("hidden jobs");
+  return labels;
+}
+
+/** The empty state's advice, naming every filter that is actually narrowing the list. */
+export function emptyStateAdvice(labels: readonly string[]): string {
+  const parts = labels.filter((label) => Boolean(label && label.trim()));
+  const tail = "to view more opportunities.";
+  if (parts.length === 0) return `Try adjusting your filters ${tail}`;
+  if (parts.length === 1) return `Try adjusting your ${parts[0]} filter ${tail}`;
+  if (parts.length === 2) return `Try adjusting your ${parts[0]} or ${parts[1]} filters ${tail}`;
+  return `Try adjusting your ${parts.slice(0, -1).join(", ")}, or ${parts[parts.length - 1]} filters ${tail}`;
+}
