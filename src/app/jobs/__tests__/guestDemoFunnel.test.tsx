@@ -205,7 +205,7 @@ describe("when the demo's budget refuses the pick", () => {
         return jsonResponse({ categories: [{ id: "engineering", label: "Engineering", count: 10 }] });
       }
       if (url.startsWith("/api/jobs/demo/session")) {
-        return jsonResponse({ token: "demo-token", ids: TWELVE.map((job) => job.id) });
+        return jsonResponse({ token: "demo-token", ids: TEN.map((job) => job.id) });
       }
       if (url.startsWith("/api/jobs/demo?")) {
         return jsonResponse({ error: "rate_limited", retryAfter: 120 }, false, 429);
