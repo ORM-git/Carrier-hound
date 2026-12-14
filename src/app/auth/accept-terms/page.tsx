@@ -24,7 +24,10 @@ export default function AcceptTermsPage() {
   const router = useRouter();
   const [next, setNext] = useState("/jobs");
   const [checking, setChecking] = useState(true);
-  const [accepted, setAccepted] = useState(false);
+  // Owner, 14 Dec, verbatim: "One last step should be preticked". This page's heading is "One last step", so the box
+  // arrives ticked and Continue is live on arrival. What gets recorded is unchanged: /api/auth/accept-terms still
+  // stores the acceptance time for this account against the user's own token. Unticking still blocks Continue.
+  const [accepted, setAccepted] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
