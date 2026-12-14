@@ -67,10 +67,57 @@ function textOf(html: string): string {
     .trim();
 }
 
+// Lines that are prose, not roles. A responsibilities block is written as sentences and numbered lists, and on
+// a page whose roles are a bare list those lines are the only thing between the parser and a page of junk.
+const SENTENCE_RE = /[.;]\s*$/;
+const NUMBERED_RE = /^\d{1,2}\s*[.)]\s/;
+const FIELD_PREFIX_RE = /^(department|location|job type|type|experience|experiences|role|reporting|salary|qualification|qualifications|responsibilities|requirements?|about)\s*:/i;
+
+// A role title ends in a role noun: "Senior Frontend Developer", "Head of Performance Marketing", "Video editor".
+// A sentence or a slogan does not: "Lead your ideas with freedom", "A close-knit, supportive team". This is the
+// cheapest semantic guard available to a parser with no model behind it, and it is the one that keeps a
+// responsibilities block out of the job list.
+const ROLE_NOUNS = new Set([
+  'engineer','engineering','developer','development','manager','management','designer','design','executive','analyst','analytics','intern','internship','lead','leader','director','officer','specialist','consultant','architect','scientist','science','head','associate','coordinator','assistant','recruiter','recruitment','writer','tester','testing','qa','administrator','admin','administration','strategist','strategy','editor','accountant','accounts','accounting','technician','trainee','representative','operator','advisor','controller','supervisor','partner','partnerships','researcher','research','producer','counsel','marketing','sales','support','operations','product','finance','hr','people','growth','content','success','security','legal','art','video','media','brand','communications','community','business','program','project','delivery','quality','procurement','logistics','supply','chain','intelligence','learning','training','talent','acquisition','customer','client','service','services','relations','planning','compliance','risk','audit','tax','payroll','facilities','production','maintenance','owner','specialist.','intern.'
+]);
+
+const TRAILING_QUALIFIERS = new Set([
+  'remote', 'hybrid', 'onsite', 'on', 'site', 'contract', 'contractual', 'fulltime', 'full', 'time', 'parttime', 'part',
+  'urgent', 'immediate', 'immediately', 'hiring', 'wanted', 'required', 'openings', 'opening', 'vacancy', 'vacancies',
+]);
+const ROMAN = /^(i|ii|iii|iv|v|vi|vii|viii|ix|x)$/;
+
+/**
+ * Does this heading end in a role noun?
+ *
+ * The suffix matters and the noun is what decides. A title that ends in a level or a qualifier - "Junior CMS Developer II",
+ * "SEO Executive (Remote)", "Graphic Designer 2" - ends in a role noun once that suffix is dropped, and those are the
+ * ordinary board titles this adapter exists to find. Testing the raw last word dropped them and kept "Senior UX/UI
+ * Designer", which is exactly backwards. So trailing level tokens, bare digits and qualifier words are skipped first.
+ */
+function endsInRoleNoun(t: string): boolean {
+  const words = t
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  while (words.length > 0) {
+    const w = words[words.length - 1];
+    if (ROMAN.test(w) || /^\d+$/.test(w) || TRAILING_QUALIFIERS.has(w)) {
+      words.pop();
+      continue;
+    }
+    break;
+  }
+  return words.length > 0 && ROLE_NOUNS.has(words[words.length - 1]);
+}
+
 function titleLike(t: string): boolean {
   if (!t || t.length > 120) return false;
   const words = t.split(/\s+/).filter(Boolean).length;
-  if (words < 2 || words > 14) return false;
+  if (words < 2 || words > 10) return false;
+  if (SENTENCE_RE.test(t) || NUMBERED_RE.test(t) || FIELD_PREFIX_RE.test(t)) return false;
   if (NAV_RE.test(t) || NOT_A_ROLE_RE.test(t)) return false;
   if (!TITLE_RE.test(t)) return false;
   if (/\.(pdf|docx?|xlsx?|png|jpe?g)$/i.test(t)) return false;
@@ -156,6 +203,10 @@ export function extractSinglePageRows(html: string, pageUrl: string): CareersPag
   for (let i = 0; i < tokens.length; i++) {
     const tk = tokens[i];
     if (tk.index < startAt || tk.index > endAt) continue;
+    // Shape A only: a heading has to end in a role noun to be a role. Shape B reads anchor text that links to a
+    // role's own page, which is a strong enough signal on its own and where a title like "... (Canvas / Open edX)"
+    // would otherwise be dropped for its bracket.
+    if (!endsInRoleNoun(tk.text)) continue;
     const title = tk.text.replace(/^[\p{Extended_Pictographic}\p{S}+•·\-–\s]+/u, '').replace(/\s*[|–-]\s*(apply|view role).*$/i, '').trim();
     if (!titleLike(title)) continue;
     const key = title.toLowerCase();
@@ -229,6 +280,16 @@ function normalizeJobType(raw: string | undefined, title: string): NormalizedJob
   return base;
 }
 
+/**
+ * The owner's rule for this family: every target is an Indian employer's own careers page, so a row whose
+ * page prints no place carries the country at that granularity - and nothing finer is ever invented. A page
+ * that names a city keeps the city.
+ */
+export function locationOrDefault(stated: string | undefined): string {
+  const s = (stated || '').trim();
+  return s.length > 0 ? s : 'India';
+}
+
 export class CareersPageAdapter implements SourceAdapter {
   readonly type = 'careerspage';
 
@@ -284,7 +345,12 @@ export class CareersPageAdapter implements SourceAdapter {
     const out: NormalizedJob[] = [];
     for (const r of rows) {
       const title = cleanText(r.title);
-      const location = r.location || 'Unspecified';
+      // Country-level default, by the owner's rule for this family: every target is an Indian employer's
+      // own careers page, so "India" is true at country granularity when the page prints no place. What is
+      // never done is inventing a city - a page that names no city stays at the country, and a page that
+      // names a city keeps it. Nothing else is filled: no description, no salary, no posted date.
+      const location = locationOrDefault(r.location);
+      const countryCode = 'IN';
       const remote = detectRemote(title, location);
       const jobId = createHash('sha1').update(`${pageHost}|${r.url}|${title}`).digest('hex').slice(0, 16);
       const detail = detailText.get(r.url);
@@ -303,7 +369,7 @@ export class CareersPageAdapter implements SourceAdapter {
         company: companyName,
         company_slug: slug,
         location,
-        country_code: null as any,
+        country_code: countryCode as any,
         remote,
         remote_scope: remote ? 'remote' : 'onsite',
         remote_eligibility: detectRemoteEligibility(location, remote),
