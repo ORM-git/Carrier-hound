@@ -168,20 +168,20 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
   });
 
   it("labels: one descending ladder from the shared table, pinned at both boundaries", () => {
-    // 80 and above is strong on every surface (owner report 9 Dec: 95 used to read "Great match" in
-    // the detail and "STRONG MATCH" on the card).
-    for (const n of [80, 95, 99]) {
+    // 85 and above is strong on every surface (owner report 9 Dec: 95 used to read "Great match" in
+    // the detail and "STRONG MATCH" on the card; cutoffs moved to 85/70 on 14 Dec).
+    for (const n of [85, 95, 99]) {
       expect(matchTier(n)).toBe("strong");
       expect(getMatchThresholdLabel(n)).toBe("Strong match");
       expect(detailLabel(n)).toBe("Strong match");
       expect(cardLabel(n)).toBe("STRONG MATCH");
     }
-    for (const n of [60, 70, 79]) {
+    for (const n of [70, 79, 84]) {
       expect(matchTier(n)).toBe("good");
       expect(getMatchThresholdLabel(n)).toBe("Good match");
       expect(cardLabel(n)).toBe("GOOD MATCH");
     }
-    for (const n of [49, 59]) {
+    for (const n of [49, 59, 69]) {
       expect(matchTier(n)).toBe("fair");
       expect(getMatchThresholdLabel(n)).toBe("Fair match");
       expect(cardLabel(n)).toBe("FAIR MATCH");

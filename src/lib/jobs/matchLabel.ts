@@ -5,20 +5,18 @@
 // A single number must never carry two labels, so the thresholds live here and every surface maps
 // the tier to its own typography.
 //
-// The card's table is the one kept: it is the badge a user sees first and the stricter of the two.
+// 14 Dec: the cutoffs move to 85 / 70 (owner's Jobright-parity call). Their observed cards put STRONG
+// at or above 88 and GOOD above 69 (a 69 is FAIR), so 85 and 70 are the fit. This is the ONLY place
+// the two numbers exist; src/lib/jobs/__tests__/matchLabelSingleSource.test.ts fails if any other
+// file in src prints a band word or decides a tier on its own.
 
 export type MatchTier = "strong" | "good" | "fair";
 
-/** The single threshold table. 80 and above is strong, 60 and above is good, anything else is fair.
- *
- * Unchanged on 13 Dec: a move to 65 was written, measured and reverted. It read downward - a 62%
- * card said "Fair" where it used to say "Good" - and the owner's direction is that a reader should
- * feel they have options. The boundaries get cut once the raw-to-display calibration is settled, and
- * against the final distribution rather than today's. */
+/** The single threshold table. 85 and above is strong, 70 and above is good, anything else is fair. */
 export function matchTier(score: number | null | undefined): MatchTier | null {
   if (score === null || score === undefined || !Number.isFinite(score)) return null;
-  if (score >= 80) return "strong";
-  if (score >= 60) return "good";
+  if (score >= 85) return "strong";
+  if (score >= 70) return "good";
   return "fair";
 }
 
