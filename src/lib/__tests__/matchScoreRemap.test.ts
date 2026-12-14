@@ -1,25 +1,40 @@
 import { describe, expect, it } from "vitest";
 import { clampMatchScore, displayMatchScore, displayScoreFromRankedRow, remapMatchScore } from "@/lib/matcher/scoring";
-import { sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 
-describe("score display (owner 14 Dec: the score is the number, 0-99, no floor)", () => {
-  // Owner, 14 Dec: the piecewise curve and the 50 floor are gone. remapMatchScore is now the clamp it always ended
-  // with - the scorer's own total, rounded, in 0-99 - so a weak match prints low instead of being lifted to 50.
-  it("is the identity on a score inside the scale", () => {
-    for (const raw of [0, 12, 30, 55, 78, 90, 99]) expect(remapMatchScore(raw)).toBe(raw);
+describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", () => {
+  // Owner, 9 Dec: the shown percentage is a monotone remap of the raw score - raw 0 -> 50, raw 78 -> 95, raw 100 -> 99,
+  // linear in between - and every job's shown score has a floor of 50. The 14 Dec formula change deleted the curve; the
+  // owner restored it the same day. It is a display rule only: the computed total, the ranking and the breakdown are
+  // untouched.
+  it("hits the three anchors and stays linear between them", () => {
+    expect(remapMatchScore(78)).toBe(95);
+    expect(remapMatchScore(100)).toBe(99);
+    expect(remapMatchScore(39)).toBeCloseTo(50 + (39 * 45) / 78, 6);
+    expect(remapMatchScore(89)).toBeCloseTo(95 + (11 * 4) / 22, 6);
   });
-  it("clamps outside the scale rather than wrapping or flooring", () => {
+  it("a positive raw score never displays below the 50 floor", () => {
+    for (const raw of [0.5, 1, 3, 12, 30, 55, 78]) expect(remapMatchScore(raw)).toBeGreaterThanOrEqual(50);
+  });
+  it("a computed zero still shows zero", () => {
+    // Owner, 13 Dec: a row whose relevance is genuinely zero prints 0, not the floor. The floor applies to a positive
+    // score only, so this stays true with the curve restored.
+    expect(remapMatchScore(0)).toBe(0);
     expect(remapMatchScore(-5)).toBe(0);
+  });
+  it("clamps above the scale and never leaves 0-99", () => {
     expect(remapMatchScore(100)).toBe(99);
     expect(remapMatchScore(140)).toBe(99);
-    expect(remapMatchScore(Number.NaN)).toBe(0);
-  });
-  it("is monotone across the whole range and never leaves 0-99", () => {
-    let prev = -1;
-    for (let r = -5; r <= 110; r += 0.5) {
+    for (let r = 0; r <= 110; r += 0.5) {
       const v = remapMatchScore(r);
       expect(v).toBeGreaterThanOrEqual(0);
       expect(v).toBeLessThanOrEqual(99);
+    }
+  });
+  it("is monotone across the whole range", () => {
+    let prev = -1;
+    for (let r = 0; r <= 110; r += 0.5) {
+      const v = remapMatchScore(r);
       expect(v).toBeGreaterThanOrEqual(prev);
       prev = v;
     }
@@ -27,33 +42,37 @@ describe("score display (owner 14 Dec: the score is the number, 0-99, no floor)"
   it("keeps raw order for different raw scores 0.5 apart in the low range", () => {
     expect(remapMatchScore(20.5)).toBeGreaterThan(remapMatchScore(20));
   });
-  it("clampMatchScore is idempotent and floors nothing", () => {
+  it("clampMatchScore is idempotent and floors a positive score", () => {
     for (const raw of [0, 3, 12, 30, 55, 78, 90, 100]) {
       const once = clampMatchScore(remapMatchScore(raw));
       expect(clampMatchScore(once)).toBe(once);
     }
-    // A 3-point raw score used to print 50. It prints 3 now, which is the point of removing the floor.
-    expect(clampMatchScore(3)).toBe(3);
+    // A 3-point raw score prints 50, the floor. A computed 0 still prints 0.
+    expect(clampMatchScore(3)).toBe(50);
     expect(clampMatchScore(0)).toBe(0);
   });
   it("a server score is only clamped (no second remap); the browser fit fallback is remapped", () => {
-    expect(displayMatchScore({ matchScore: remapMatchScore(30) }, null)).toBe(30);
-    expect(displayMatchScore({}, { score: 78 })).toBe(78);
+    expect(displayMatchScore({ matchScore: remapMatchScore(30) }, null)).toBe(67);
+    expect(displayMatchScore({}, { score: 78 })).toBe(95);
     expect(displayMatchScore({}, { score: 0 })).toBe(0);
   });
   it("a title a step above the reader's level is damped toward the base, not to 0", () => {
     // The mid-level seniority damping used to multiply the whole total, so a Staff title erased the row. It now
-    // applies above SCORE_BASE: the number drops toward the base without vanishing.
+    // applies above SCORE_BASE: the computed number drops toward the base without vanishing, and the displayed number
+    // follows the computed one down without the floor erasing the difference between the two rows.
     const row = { id: "a", title: "Staff Backend Engineer", location: "Remote", remote: true, job_type: "full-time", category: "engineering", posted_at: new Date().toISOString() };
     const onLevel = { ...row, id: "b", title: "Backend Engineer" };
-    const staff = sharedDisplayScore(row, { roles: ["backend"], experienceLevel: "mid" } as never, false) ?? -1;
-    const plain = sharedDisplayScore(onLevel, { roles: ["backend"], experienceLevel: "mid" } as never, false) ?? -1;
-    expect(staff).toBeGreaterThan(30);
+    const answers = { roles: ["backend"], experienceLevel: "mid" } as never;
+    const staffRaw = sharedRawScore(row, answers, false) ?? -1;
+    const plainRaw = sharedRawScore(onLevel, answers, false) ?? -1;
+    expect(staffRaw).toBeGreaterThan(0);
+    expect(staffRaw).toBeLessThan(plainRaw);
+    const staff = sharedDisplayScore(row, answers, false) ?? -1;
+    const plain = sharedDisplayScore(onLevel, answers, false) ?? -1;
+    expect(staff).toBeGreaterThanOrEqual(50);
     expect(staff).toBeLessThan(plain);
   });
 });
-
-import { rankJobsByRecommendation } from "@/lib/jobs/recommendations";
 
 describe("service card path (ranker rows carry the RAW score) agrees with sharedDisplayScore", () => {
   const now = Date.UTC(2026, 11, 9);
@@ -67,7 +86,7 @@ describe("service card path (ranker rows carry the RAW score) agrees with shared
     for (const r of ranked) {
       const row = rows.find((x) => x.id === r.id)!;
       expect(displayScoreFromRankedRow(r)).toBe(sharedDisplayScore(row, answers, false, now));
-      expect(displayScoreFromRankedRow(r)!).toBeGreaterThanOrEqual(30);
+      expect(displayScoreFromRankedRow(r)!).toBeGreaterThanOrEqual(50);
     }
   });
   it("a row without a numeric score has no display score", () => {
@@ -75,6 +94,8 @@ describe("service card path (ranker rows carry the RAW score) agrees with shared
     expect(displayScoreFromRankedRow({ matchScore: Number.NaN })).toBeNull();
   });
 });
+
+import { rankJobsByRecommendation } from "@/lib/jobs/recommendations";
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
