@@ -92,7 +92,6 @@ const initialsOf = (name) => String(name || 'CM').split(' ').map(w => w[0]).join
 // The card's headline is the board's total, not the sum of the pins: most roles are remote or in
 // locations the globe does not pin, so a city sum would understate the product by more than 3x.
 const SITE_TOTAL = Number(agg?.header?.totalActive) || 0;
-const CITY_SUM = cities.reduce((a, c) => a + (Number(c.totalCount) || 0), 0);
 const C = cities.map((c, i) => ({
   i, id: c.id, name: c.name, lat: c.lat, lon: c.lon, base: c.totalCount, verified: c.verifiedCount,
   cc: c.countryCode, region: c.region || '',
@@ -100,13 +99,6 @@ const C = cities.map((c, i) => ({
   bump: 0, shown: 0, from: 0, to: c.totalCount, t0: 0.5, dur: 2.2, h: 0, w: 0, vis: false, op: -1,
   mini: null, lastTxt: '', pw: 120, ph: 40, sx: 0, sy: 0, flip: false,
 }));
-$('#ncity').textContent = C.length;
-// His sentence said 13 cities were live and the rest sample data. Every city here is a live count, so
-// it now says what is true and names the gap between the pins and the headline.
-{
-  const fine = $('#board .fine');
-  if (fine) fine.textContent = `Counts for all ${C.length} cities come from the live board and together carry ${fmt(CITY_SUM)} of these roles. The rest are remote or in locations this globe does not pin.`;
-}
 // -1 when the city is not in the list: four of the design's 23 cities have no registry entry, so
 // nothing may index C with a name that is not there.
 const byName = n => { const c = C.find(x => x.name === n); return c ? c.i : -1; };
