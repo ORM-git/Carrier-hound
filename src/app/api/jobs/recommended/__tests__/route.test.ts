@@ -63,8 +63,17 @@ vi.mock("@/lib/onboarding/resumeParse", async (importOriginal) => {
   };
 });
 
+// A read that resolves after its own test has finished must not land in the next test's log. The hang helper in
+// describe 6 defers a read's execution by 60s and this file runs for about that long, so a hung read from an earlier
+// test used to append its clauses to a later test's `state.reads` - and a query-set assertion would then go red on a
+// machine where nothing in the route had changed. That is a contaminant, not a slow machine: the read belongs to a
+// request that was abandoned a minute earlier. Every read carries the generation it was issued in, and a late one is
+// dropped instead of being counted.
+let readGeneration = 0;
+
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
+    const issuedIn = readGeneration;
     const predicates: Array<(r: any) => boolean> = [];
     const clauses: string[] = [];
     const filters: string[] = [];
@@ -80,9 +89,13 @@ vi.mock("@supabase/supabase-js", () => {
       // count the reads it has already seen through `state.reads`.)
       const result = runQuery();
       if (table.startsWith("jobs")) {
-        state.reads.push({ table, clauses: [...clauses], filters: [...filters] });
         result.data = projectRows(result.data, selectedCols);
-        state.queries.push({ table, cols: selectedCols, count: selectedCount, rows: result.data.length, bytes: new TextEncoder().encode(JSON.stringify(result.data)).length, ids: result.data.map((r: any) => r.id) });
+        // Only a read issued in the current test is counted. A read from an abandoned request is still answered (the
+        // route is entitled to its rows) but it is not evidence about the test that is running now.
+        if (issuedIn === readGeneration) {
+          state.reads.push({ table, clauses: [...clauses], filters: [...filters] });
+          state.queries.push({ table, cols: selectedCols, count: selectedCount, rows: result.data.length, bytes: new TextEncoder().encode(JSON.stringify(result.data)).length, ids: result.data.map((r: any) => r.id) });
+        }
       }
       return result;
     };
@@ -424,6 +437,7 @@ beforeAll(async () => {
 }, 30000);
 
 beforeEach(() => {
+  readGeneration += 1;
   process.env.COMPANY_GROUP_ID_SECRET = "test-hmac-secret-012345678901234567890";
   // The relaxation ladder ships on (owner 13 Dec). This file pins the STRICT contract - "these filters return only
   // rows that satisfy them" - so the ladder is explicitly off here; the ladder's own behaviour is pinned in
