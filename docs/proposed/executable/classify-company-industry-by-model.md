@@ -31,6 +31,15 @@ the 40 are companies whose postings genuinely span sectors - a holding company t
 and a school-superintendent search firm - where the agreeing titles agree on the client or the internal function
 rather than on the employer. The gate has no way to notice that agreement is about the wrong thing.
 
+**The failures are not random, and this is the finding to carry forward.** In all three audits every miss had one
+shape: a role, a product line or a client was read as the employer. Viber (a messaging app) became banking-fintech
+on a title that said "Product Manager, Fintech - Viber Pay"; The Quality Group (sports nutrition) on "SAP FI/CO &
+Finance" analyst titles; Cardata (mileage-reimbursement software) on "Product Manager (Payments)"; Orbem (AI MRI
+for eggs and fruit) became healthcare on "Occupational Health & Safety Expert"; Beacon Holdings (a holding company
+owns 45 software businesses) became cybersecurity on two security-engineer titles. The words are real in every
+case; they are simply about the wrong noun. No threshold, weight or agreement rule separates those from a true
+match, which is why the plan moved to a per-sector pass (see `industry-backfill-clean-sectors.md`).
+
 The residual after the title pass is 11,802 companies holding 315,677 feed jobs: staffing agencies, obscure brand
 names, and companies in sectors the taxonomy has no id for. Term tuning does not reach them. That is what this
 stage is for, and it is the only part that costs money.
