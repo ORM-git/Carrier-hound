@@ -12,7 +12,7 @@ vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
     from: (table: string) => {
       const q: any = {};
-      for (const m of ["select", "or", "eq", "order", "limit", "range"]) q[m] = () => q;
+      for (const m of ["select", "or", "eq", "in", "order", "limit", "range"]) q[m] = () => q;
       // The reader groups locations in the database when the function is deployed and falls back to the
       // keyed pages otherwise.
       q.rpc = async () => ({ data: null, error: { message: "function not deployed in this fixture" } });

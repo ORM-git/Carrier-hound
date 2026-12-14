@@ -131,6 +131,15 @@ export async function buildRadarPayload(supabase: any): Promise<any> {
         // ordering by started_at records the older instant and the site claims to be fresher than its data.
         // nullsFirst: false is load-bearing, not style: Postgres sorts NULLs first on DESC, so without it a
         // row still in flight (finished_at null) becomes the "newest completed" ingest.
+        //
+        // The status filter is the other half of "completed", and it is the half that failed on 14 Dec.
+        // close_stale_ingest_runs (scripts/scraper/run_ingestion.py) marks a row a killed process left open as
+        // "interrupted" and writes finished_at = now, so a reaper stamp - hours after the last real finish - became
+        // the newest finished_at and the site claimed 13:38:43Z of data when the last ingest to complete had
+        // finished at 07:58:51Z. Stale data advertising itself as fresh is worse than stale data. This is the same
+        // definition the health check already uses for its own "newest completed" (scripts/check-source-health.ts:
+        // success or warning), so the two cannot disagree about what a finish is.
+        .in('status', ['success', 'warning'])
         .order('finished_at', { ascending: false, nullsFirst: false })
         .limit(1)
         .maybeSingle(),

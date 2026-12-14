@@ -120,15 +120,15 @@ describe("radar aggregate paging", () => {
     const client = {
       from: () => {
         pageReads += 1;
-        return {
-          select: () => ({
-            order: () => ({
-              limit: () => ({
-                maybeSingle: async () => ({ data: { finished_at: "2026-12-12T13:20:00.000+00:00" }, error: null }),
-              }),
-            }),
-          }),
+        // Chainable, because the ingest_runs read filters status before it orders.
+        const q: any = {
+          select: () => q,
+          in: () => q,
+          order: () => q,
+          limit: () => q,
+          maybeSingle: async () => ({ data: { finished_at: "2026-12-12T13:20:00.000+00:00" }, error: null }),
         };
+        return q;
       },
       rpc: async () => { rpcCalls += 1; return { data: groups, error: null }; },
     } as any;

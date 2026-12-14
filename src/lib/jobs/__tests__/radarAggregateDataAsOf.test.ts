@@ -13,7 +13,7 @@ import { buildRadarPayload } from "@/lib/jobs/radarAggregate";
 const T = Date.parse("2026-12-12T10:00:00Z");
 const iso = (mins: number) => new Date(T + mins * 60_000).toISOString();
 
-type Run = { started_at: string; finished_at: string | null; total_active: number; total_verified: number };
+type Run = { started_at: string; finished_at: string | null; status?: string; total_active: number; total_verified: number };
 
 /** A fake PostgREST client that models ingest_runs as rows and honours the order column and null placement. */
 function makeClient(runs: Run[]) {
@@ -29,7 +29,8 @@ function makeClient(runs: Run[]) {
     select() { return this; }
     or() { return this; }
     eq() { return this; }
-    in() { return this; }
+    inFilters: Array<{ col: string; values: any[] }> = [];
+    in(col: string, values: any[]) { this.inFilters.push({ col, values }); return this; }
     gt() { return this; }
     range() { return this; }
     order(col: string, opts?: any) {
@@ -42,13 +43,19 @@ function makeClient(runs: Run[]) {
     maybeSingle() { return this; }
     then(resolve: any) {
       if (this.table !== "ingest_runs") return resolve({ data: [], error: null });
+      // Status filters are honoured, not ignored: a fake that dropped them would keep passing if production
+      // asked for "the newest row of any status", which is the defect this file exists to catch.
+      const rows = this.inFilters.reduce(
+        (kept, f) => kept.filter((r: any) => f.values.includes(r[f.col])),
+        runs as any[]
+      );
       const col = this.col ?? "started_at";
       // Postgres sorts NULLs first on a DESC order unless the query says otherwise, and the direction
       // comes from `ascending`. Both are honoured here: a fake that ignores the direction would keep
       // passing if production asked for the oldest row instead of the newest.
       const nullsFirst = this.opts?.nullsFirst ?? true;
       const descending = this.opts?.ascending !== true;
-      const sorted = [...runs].sort((a: any, b: any) => {
+      const sorted = [...rows].sort((a: any, b: any) => {
         const av = a[col];
         const bv = b[col];
         if (av === null && bv === null) return 0;
@@ -69,9 +76,10 @@ function makeClient(runs: Run[]) {
   };
 }
 
-const row = (startMin: number, finishMin: number | null): Run => ({
+const row = (startMin: number, finishMin: number | null, status = "success"): Run => ({
   started_at: iso(startMin),
   finished_at: finishMin === null ? null : iso(finishMin),
+  status,
   total_active: 1,
   total_verified: 1,
 });
@@ -93,6 +101,33 @@ describe("radar payload dataAsOf", () => {
     const finished = row(0, 20);
     const inFlight = row(30, null); // the newest start, and it has not completed
     const { client } = makeClient([finished, inFlight]);
+
+    const payload = await buildRadarPayload(client);
+
+    expect(payload.header.dataAsOf).toBe(iso(20));
+  });
+
+  /**
+   * A reaper's stamp is not a finish. close_stale_ingest_runs (scripts/scraper/run_ingestion.py) marks rows a killed
+   * process left open as "interrupted" and writes finished_at = now, so on 14 Dec the site claimed 13:38:43Z while
+   * the last ingest that actually completed had finished at 07:58:51Z. The health check already defines "newest
+   * completed" as success or warning (scripts/check-source-health.ts); dataAsOf has to use the same definition, or
+   * stale data advertises itself as fresh.
+   */
+  it("does not let an interrupted row's reaper stamp become dataAsOf", async () => {
+    const completed = row(0, 20); // a real finish
+    const reaped = row(120, 300, "interrupted"); // stamped by the reaper, hours later, no data behind it
+    const { client } = makeClient([completed, reaped]);
+
+    const payload = await buildRadarPayload(client);
+
+    expect(payload.header.dataAsOf).toBe(iso(20));
+  });
+
+  it("ignores a failed row's finish too", async () => {
+    const completed = row(0, 20);
+    const failed = row(60, 90, "failed");
+    const { client } = makeClient([completed, failed]);
 
     const payload = await buildRadarPayload(client);
 
@@ -130,7 +165,8 @@ describe("radar payload dataAsOf", () => {
       select() { return this; }
       or() { return this; }
       eq() { return this; }
-      in() { return this; }
+      inFilters: Array<{ col: string; values: any[] }> = [];
+    in(col: string, values: any[]) { this.inFilters.push({ col, values }); return this; }
       gt() { return this; }
       range() { return this; }
       order() { return this; }
