@@ -6,13 +6,21 @@ import { getLiveJobs } from "@/lib/jobs/service";
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+import { encodeFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+
+// The ladder tail's read boundary. A test flips this so exactly that one read does not answer, which lets the branch
+// that keeps the page's boundary when the tail fails be run rather than read.
+const tailRead = vi.hoisted(() => ({ fail: false, calls: 0 }));
+vi.mock("@/lib/jobs/ladderTailRead", () => ({
+  readLadderTail: (run: () => Promise<unknown>) => { tailRead.calls += 1; return tailRead.fail ? Promise.resolve({ kind: "timeout" }) : run(); },
+}));
 
 const state = vi.hoisted(() => ({
   users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,
   tables: {} as Record<string, any[]>,
   // Log of executed queries on jobs tables: selected columns, count option, rows and UTF-8 response bytes.
   queries: [] as Array<{ table: string; cols: string; count?: string; rows: number; bytes: number; ids: string[] }>,
-  failWhen: null as null | ((table: string, cols: string) => boolean),
+  failWhen: null as null | ((table: string, cols: string, query: { clauses: string[]; filters: string[] }) => boolean),
   /** A read that never settles: models a stalled database with no client-side timeout. */
   hangWhen: null as null | ((table: string, cols: string) => boolean),
   /** Every jobs read the route issued, with the `or=` clauses it carried. The row assertion cannot see a missing
@@ -62,7 +70,9 @@ vi.mock("@supabase/supabase-js", () => {
     let selectedCount: string | undefined;
 
     const run = () => {
-      if (state.failWhen?.(table, selectedCols)) return { data: null, count: null, error: { message: "injected failure" } };
+      if (state.failWhen?.(table, selectedCols, { clauses: [...clauses], filters: [...filters] })) return { data: null, count: null, error: { message: "injected failure" } };
+      // (the failWhen seam sees only table and columns; a test that needs to fail one specific read of a table can
+      // count the reads it has already seen through `state.reads`.)
       const result = runQuery();
       if (table.startsWith("jobs")) {
         state.reads.push({ table, clauses: [...clauses], filters: [...filters] });
@@ -1176,6 +1186,152 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         for (const job of body.jobs) {
           expect(job.company).not.toBe("Verified Employer");
         }
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 25000);
+
+    it("a fallback page in the middle does not cost the reader the page it displaced", async () => {
+      // Owner, 14 Dec: the chain must not shorten because a read was slow. A fallback page's rows were never part of
+      // the walk, so its answer keeps the cursor it was called with; the retry from that cursor serves the page the
+      // fallback displaced. This is the reload case: the reader keeps their place and loses nothing.
+      const day = 86_400_000;
+      const rows = Array.from({ length: 60 }, (_, i) => ({
+        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+        title: `Backend Engineer ${i + 1}`,
+        company: `Company ${i + 1}`,
+        company_id: `co_${i + 1}`,
+        category: "engineering",
+        job_type: "full-time",
+        remote: true,
+        remote_scope: "worldwide",
+        remote_eligibility: null,
+        country_code: "IN",
+        country: "India",
+        location: "Bengaluru, India",
+        status: "active",
+        is_active: true,
+        verified: true,
+        posted_at: new Date(Date.now() - (i + 1) * day).toISOString(),
+        created_at: new Date(Date.now() - (i + 1) * day).toISOString(),
+        salary_min: 100000, salary_max: 150000, currency: "INR", salary_period: "year", salary_text: "₹10L - ₹15L",
+        apply_url: `https://careers.example.com/${i + 1}`,
+        description: `Description ${i + 1}`,
+        skills: ["Python"],
+        logo_url: `https://cdn.example.com/${i + 1}.png`,
+      }));
+      state.tables.jobs = rows;
+      state.tables.jobs_public = rows;
+      const url = (page: number, cursor?: string) =>
+        `http://localhost/api/jobs/recommended?page=${page}&pageSize=25&sortBy=match${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+
+      const page1 = await (await recommendedRoute(req(url(1), "tok-user-no-answers"))).json();
+      const cursor: string = page1.nextCursor;
+      expect(typeof cursor).toBe("string");
+
+      // The healthy page 2, for the rows it should serve at this position.
+      const healthy = await (await recommendedRoute(req(url(2, cursor), "tok-user-no-answers"))).json();
+      const healthyIds: string[] = (healthy.jobs || []).map((j: any) => j.id);
+      expect(healthyIds.length).toBeGreaterThan(0);
+
+      // The same page with the whole handler outliving its deadline: the cheap read answers, and the walk must not move.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const restore = await hangFirstJobsQueries(1);
+      let fallback: any;
+      try {
+        fallback = await (await recommendedRoute(req(url(2, cursor), "tok-user-no-answers"))).json();
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+      expect(fallback.degraded).toBe("deadline-fallback");
+      expect(fallback.nextCursor).toBe(cursor);
+      expect(fallback.hasNextPage).toBe(true);
+
+      // The reader still holds the same boundary, and the retry serves exactly the page the fallback displaced.
+      const retry = await (await recommendedRoute(req(url(2, cursor), "tok-user-no-answers"))).json();
+      expect((retry.jobs || []).map((j: any) => j.id)).toEqual(healthyIds);
+    }, 25000);
+
+    it("a tail read that does not answer does not end the list: the page keeps an anchor and the next request serves more", async () => {
+      // Owner, 14 Dec: the chain must not shorten because a read was slow. The ladder tail fills a page past the
+      // composed pools, and when it does not answer the page used to ship short with nothing to continue from - the
+      // rows the tail would have added were never asked for again. The answer now keeps an anchor and says there is
+      // more, so the next request serves them.
+      const day = 86_400_000;
+      // Ten rows the reader's filters reach, and twenty that no single rung can: each of them is excluded by two
+      // filters at once (senior title, on-site, posted a month ago), so only the tail - which clears every soft
+      // filter - can serve them. That is the state the tail exists for, and the state this test needs.
+      const recent = (i: number) => new Date(Date.now() - i * day).toISOString();
+      const base = (i: number) => ({
+        id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+        company: `Co ${i}`, company_id: `co_${i}`,
+        category: "engineering", job_type: "full-time", remote_eligibility: null,
+        country_code: "IN", country: "India", location: "Bengaluru, India", status: "active", is_active: true, verified: true,
+        created_at: recent(1), salary_min: 100000, salary_max: 150000, currency: "INR", salary_period: "year", salary_text: "₹10L - ₹15L",
+        apply_url: `https://careers.example.com/${i}`, description: `Description ${i}`, skills: ["Python"], logo_url: null,
+      });
+      const rows = [
+        ...Array.from({ length: 10 }, (_, i) => ({
+          ...base(i + 1), title: `Junior Engineer ${i + 1}`, remote: true, remote_scope: "worldwide", posted_at: recent(1),
+        })),
+        ...Array.from({ length: 20 }, (_, i) => ({
+          ...base(i + 100), title: `Senior Engineer ${i + 1}`, remote: false, remote_scope: "onsite", posted_at: recent(40),
+        })),
+      ];
+      state.tables.jobs = rows;
+      state.tables.jobs_public = rows;
+      process.env.TIER_CONTINUATION_ENABLED = "true"; // the tail only runs with the ladder on
+      try {
+        const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25&sortBy=match&level=entry&workModel=remote&datePosted=week";
+        // The healthy answer at this position, for what the tail contributes.
+        const healthy = await (await recommendedRoute(req(url, "tok-user-no-answers"))).json();
+        const healthyIds: string[] = (healthy.jobs || []).map((j: any) => j.id);
+        expect(healthyIds.length).toBeGreaterThan(5);
+
+        // The same request with the tail read not answering.
+        tailRead.fail = true;
+        let failed: any;
+        try {
+          failed = await (await recommendedRoute(req(url, "tok-user-no-answers"))).json();
+        } finally {
+          tailRead.fail = false;
+        }
+        const failedIds: string[] = (failed.jobs || []).map((j: any) => j.id);
+        expect(failedIds.length).toBeLessThan(healthyIds.length);
+        // Not the end of the list: there is an anchor and the client is told there is more.
+        expect(typeof failed.nextCursor).toBe("string");
+        expect(failed.hasNextPage).toBe(true);
+
+        // And the next request from that anchor serves rows the failed page did not, so nothing is skipped for good.
+        const next = await (await recommendedRoute(
+          req(`${url}&cursor=${encodeURIComponent(failed.nextCursor)}`, "tok-user-no-answers")
+        )).json();
+        const nextIds: string[] = (next.jobs || []).map((j: any) => j.id);
+        expect(nextIds.filter((id) => !failedIds.includes(id)).length).toBeGreaterThan(0);
+      } finally {
+        process.env.TIER_CONTINUATION_ENABLED = "false";
+        tailRead.fail = false;
+      }
+    }, 25000);
+
+    it("a deadline answer keeps the cursor it was called with, so the walk is not moved past rows nobody served", async () => {
+      // Owner, 14 Dec: the deadline answer's rows were never part of the ranked walk, so anchoring the next request at
+      // their last row either re-served a band the walk had passed or skipped one. The answer now hands back the cursor
+      // it was called with, and says there is more, so the next request re-asks the same position.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const cursor = encodeFeedTailCursor({ at: "2026-12-01T00:00:00.000Z", id: "anchor-row" });
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(
+          req(`http://localhost/api/jobs/recommended?page=1&pageSize=5&cursor=${encodeURIComponent(cursor)}`, "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.degraded).toBe("deadline-fallback");
+        expect(body.nextCursor).toBe(cursor);
+        expect(body.hasNextPage).toBe(true);
       } finally {
         restore();
         delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;

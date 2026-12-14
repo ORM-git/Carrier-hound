@@ -1444,12 +1444,16 @@ function JobsPageInner() {
         if (isCurrentAttempt()) {
           liveJobsRef.current = res.jobs;
           setLiveJobs(res.jobs);
-          setFallbackRows(Boolean(res.isDegraded && res.jobs.length > 0));
+          const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
+          setFallbackRows(servedFallbackRows);
           setTotalCount(res.totalCount);
           setTotalCountScope(res.totalCountScope ?? "matched");
           setHasNextPage(Boolean(res.hasNextPage));
           setBelowFloorAvailable(Boolean(res.belowFloorAvailable));
-          cursorRef.current = res.nextCursor ?? null;
+          // Owner, 14 Dec: a fallback page never becomes the reader's anchor. Its rows were not part of the ranked
+          // walk, so the cursor it carries is the position the walk was already at; keeping the previous anchor means
+          // the next request asks the same place again instead of resuming past rows nobody served.
+          if (!servedFallbackRows) cursorRef.current = res.nextCursor ?? null;
           tailCursorRef.current = res.tailCursor ?? null;
           if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
           hasNextPageRef.current = Boolean(res.hasNextPage);
@@ -1555,11 +1559,12 @@ function JobsPageInner() {
               if (isCurrentAttempt() && !res.error && !(res.isDegraded && res.jobs.length === 0)) {
                 liveJobsRef.current = res.jobs;
                 setLiveJobs(res.jobs);
-                setFallbackRows(Boolean(res.isDegraded && res.jobs.length > 0));
+                const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
+                setFallbackRows(servedFallbackRows);
                 setTotalCount(res.totalCount);
                 setTotalCountScope(res.totalCountScope ?? "matched");
                 setHasNextPage(Boolean(res.hasNextPage));
-                cursorRef.current = res.nextCursor ?? null;
+                if (!servedFallbackRows) cursorRef.current = res.nextCursor ?? null;
                 tailCursorRef.current = res.tailCursor ?? null;
                 if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
                 hasNextPageRef.current = Boolean(res.hasNextPage);

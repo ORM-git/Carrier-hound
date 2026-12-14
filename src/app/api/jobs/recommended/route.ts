@@ -58,6 +58,7 @@ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
 import { planRungs, rungLabels, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
 import { markDegradedRows } from "@/lib/jobs/degradedRowMarking";
+import { readLadderTail } from "@/lib/jobs/ladderTailRead";
 import { strictContinuationCovers, strictContinuationWindow } from "@/lib/jobs/strictContinuation";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
@@ -1419,6 +1420,9 @@ async function getHandler(
     let ladderRungs: Relaxation[] = [];
     let ladderTailRows: any[] = [];
     let ladderTailHasNext = false;
+    // Set when the ladder's tail read did not answer: the page is short for a reason, and the next request must be
+    // able to ask for the same position again rather than resume after a page the tail never filled.
+    let tailFailed = false;
     // Every row the composed ladder can return, strict pool included, so a terminal row is hydrated like any other.
     let rowsByIdForLadder: Map<string, any> = new Map();
     // Skip widening only when there is nothing to widen (db paging, a degraded pool, or a pool that already covers
@@ -1693,11 +1697,11 @@ async function getHandler(
         const terminalFrom = Math.max(0, from - composedLength);
         const need = Math.max(0, to + 1 - Math.max(from, composedLength));
         const take = need + 1; // one probe row, so hasNextPage is exact and there is no empty trailing page
-        const outcome = await withQueryBudget(buildPoolQuery(
+        const outcome = await readLadderTail(() => withQueryBudget(buildPoolQuery(
           answers, true, false,
           { cursor: { postedAt: ((oldest as any).posted_at as string | null) ?? null, id: String(oldest.id) }, from: terminalFrom, to: terminalFrom + take - 1 },
           terminalFilters, ladderRungs.includes("other_countries"),
-        ), Math.min(1200, TIER_QUERY_CAP_MS));
+        ), Math.min(1200, TIER_QUERY_CAP_MS)));
         if (outcome.kind === "ok" && !outcome.result?.error) {
           const rawTerminalAll: any[] = outcome.result?.data || [];
           // The tail fills the page past the pool, so it has to honour the same exclusion: without this, an excluded
@@ -1723,6 +1727,10 @@ async function getHandler(
           }
           cappedJobs = [...cappedJobs, ...ladderTailRows];
         } else {
+          // Owner, 14 Dec: a slow read must not shorten the chain. Anchoring at the last row served would end the walk
+          // where the tail stopped trying, so this page keeps the boundary it started from instead (see the cursor
+          // branch below) and the next request re-asks the same position.
+          tailFailed = true;
           log.warn("Ladder tail query failed; the composed pools are the page");
         }
       }
@@ -2119,6 +2127,19 @@ async function getHandler(
               // every degraded reason reintroduced the same false end-of-list - first deadline-fallback, then
               // pool-timeout (measured 13 Dec: 25 rows, hasNextPage true, no cursor), and the next reason would
               // have done it again. The gate matches the hasNextPage rule below for this same branch.
+              if (tailFailed) {
+                // The tail that would have filled this page did not answer. The rows in hand are a prefix, not the end.
+                // On a continued page the anchor stays where this request started, so the next request re-asks the
+                // same position and the tail either fills it or honestly ends the list; advancing here is how a slow
+                // read lost rows. On page one there is no position to keep, so the rows in hand anchor the next
+                // request and the reader can still go on.
+                const incoming = searchParams.get("cursor");
+                if (incoming) return { nextCursor: incoming };
+                const lastServedRow = paginatedJobs[paginatedJobs.length - 1];
+                return lastServedRow
+                  ? { nextCursor: encodeFeedTailCursor(lastServedRow.posted_at ? { at: lastServedRow.posted_at, id: String(lastServedRow.id) } : { at: null, id: String(lastServedRow.id) }) }
+                  : {};
+              }
               const last = paginatedJobs[paginatedJobs.length - 1];
               return last && formattedJobs.length >= pageSize
                 ? { nextCursor: encodeFeedTailCursor(last.posted_at ? { at: last.posted_at, id: String(last.id) } : { at: null, id: String(last.id) }) }
@@ -2144,7 +2165,7 @@ async function getHandler(
             ? tailHasNext || (to + 1 < cappedJobs.length)
             : cachedIds
               ? page * pageSize < cachedIds.length
-              : ladderTailHasNext || formattedJobs.length >= pageSize,
+              : tailFailed || ladderTailHasNext || formattedJobs.length >= pageSize,
       // Which filters gave way to fill this page. Absent when every row is a strict match, so a filtered feed that
       // needed no widening answers exactly as it did before.
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
@@ -2327,10 +2348,16 @@ async function cheapDegradedResponse(
     // from and simply stopped - the exact end-of-list the owner keeps reporting, just without the sentence. The rows
     // in hand anchor the next request: it either finds more below them or finds none, and finding none honestly is a
     // different thing from claiming the list ended here.
+    // Owner, 14 Dec: these rows were never part of the ranked walk, so they must not decide where the walk resumes.
+    // Anchoring at the cheap read's last row resumed after rows the walk had not reached, or past a band it had, which
+    // is how a reload lost cards. The answer hands back the cursor it was called with and says there is more.
+    const incomingCursor = params.get("cursor");
     const lastServed = jobs.length ? rows[Math.min(rows.length, jobs.length) - 1] : null;
-    const anchor = lastServed
-      ? { nextCursor: encodeFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }) }
-      : {};
+    const anchor = incomingCursor
+      ? { nextCursor: incomingCursor }
+      : lastServed
+        ? { nextCursor: encodeFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }) }
+        : {};
     // A guest is genuinely Free (no session, no answers); a signed-in reader's entitlement is unknown here, so the body
     // omits isPro rather than asserting false and flags the unknown instead. The client keeps its own answer when the
     // field is absent, and the card renders the "Plan unconfirmed" state for the rows this page carries.
@@ -2338,7 +2365,7 @@ async function cheapDegradedResponse(
       jobs,
       totalCount: null,
       degraded: reason,
-      hasNextPage: Boolean(anchor.nextCursor),
+      hasNextPage: incomingCursor ? true : Boolean(jobs.length),
       // A resolved Pro reader is told Pro, and the rows above are theirs to read. Only a request whose entitlement is
       // still unknown says so, instead of claiming Free.
       ...(proShape ? { isPro: true } : signedIn ? { entitlementUnknown: true } : { isPro: false }),
