@@ -103,6 +103,17 @@ export function belowFloorRequested(value: string | null | undefined): boolean {
 export const RELAXED_PILL = "Broader match";
 
 /**
+ * The marking for a row served by a fallback read rather than by the reader's own query.
+ *
+ * Owner, 14 Dec: a degraded answer that carries rows used to render as if it were the normal list - the flag was only
+ * set when the fallback came back empty, so the page could not tell. The decision is that the reader is never told the
+ * word "degraded" and never shown a banner: the rows themselves say it, with the pill every other widened row already
+ * carries. This is the relaxation name for that, and it is not a ladder rung - no filter gave way, the query itself was
+ * cheaper than the one asked for.
+ */
+export const DEGRADED_RELAXATION = "slow_search";
+
+/**
  * The rungs in ladder order, restricted to the filters this request actually set. A rung is never listed for a
  * filter the reader did not apply, so the order is a subset of LADDER_RUNGS and can never relax something absent.
  */
@@ -136,6 +147,11 @@ function joinLabels(labels: string[]): string {
 
 /** The sentence a card or a list header shows for one row's relaxations. */
 export function relaxedReason(relaxations: readonly string[] | null | undefined): string | null {
+  // A row from a degraded read says that, in the same pill: the list was widened by a slow query, not by a filter the
+  // reader set, and the sentence has to be true about which of the two happened.
+  if (relaxations?.includes(DEGRADED_RELAXATION)) {
+    return "Shown because search was slow, so this list is wider than your filters";
+  }
   const labels = rungLabels(relaxations);
   if (labels.length === 0) return null;
   // The one widening the reader chose rather than one we made for them, and it says exactly that.

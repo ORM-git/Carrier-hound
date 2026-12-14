@@ -56,7 +56,7 @@ import { combineLevelClause, levelExceptionClause, levelExceptionTerms } from "@
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
-import { planRungs, rungLabels, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
+import { planRungs, rungLabels, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION, DEGRADED_RELAXATION } from "@/lib/jobs/relaxationLadder";
 import { strictContinuationCovers, strictContinuationWindow } from "@/lib/jobs/strictContinuation";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
@@ -1954,6 +1954,13 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
 
     // Format response according to entitlement (Masked for Free, Unmasked for Pro)
+    if (degradedReason) {
+      if (!tierProvenance) tierProvenance = new Map();
+      for (const row of paginatedJobs as any[]) {
+        const id = String(row.id);
+        if (!tierProvenance.has(id)) tierProvenance.set(id, { tier: 1, relaxations: [DEGRADED_RELAXATION as unknown as Relaxation] });
+      }
+    }
     const formattedJobs = paginatedJobs.map((row: any) => {
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = originalSalary;
@@ -2041,6 +2048,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // Owner, 13 Dec: a widened row is never silent. The rungs that actually put rows on THIS page are named in the
     // body (`relaxed.rungs`, `relaxed.labels`) and in the x-cm-relaxed header, and every row still carries its own
     // tierProvenance, so the card can say why it is there.
+    // Owner, 14 Dec: a pool fallback that carries rows is still a fallback, and for that one the reader is never shown
+    // the word "degraded" or a banner. Every row it served is marked the way a widened row is marked - the pill the
+    // card already renders, with a reason that says the list is wider because search was slow - so the page is honest
+    // without a warning strip. The deadline fallback is the exception and keeps its own notice: it never ranked
+    // anything, so its rows cannot carry a number or a pill that would be true. A row that already carries its own
+    // rungs keeps them: a relaxed row's own reason is more specific than this one.
     const servedRelaxations = Array.from(new Set(
       paginatedJobs.map((j: any) => tierProvenance?.get(j.id)?.relaxations?.[0]).filter((r): r is Relaxation => Boolean(r)),
     ));

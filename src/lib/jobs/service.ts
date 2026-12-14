@@ -978,12 +978,16 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               nextCursor: typeof json.nextCursor === "string" && json.nextCursor ? json.nextCursor : null,
               // With no total, a full page is the only honest evidence that more may follow.
               hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
-              isDegraded: degradedShort,
+              // Owner, 14 Dec: the flag is set whenever the server answered degraded, rows or not. It used to be set
+              // only for a degraded answer with no rows, so a fallback carrying 25 rows was indistinguishable from the
+              // normal list on the client. What the reader sees is unchanged by this: the rows carry the marking.
+              isDegraded: degraded,
               ...(degradedShort ? { error: "degraded" } : {}),
-              // Rows served from a degraded pool are wider than the filters that were asked for. The list renders
-              // (never blank rows in hand), and this is what lets the page say the set is wider rather than pass a
-              // corpus-wide fallback off as the reader's own feed.
-              ...(degraded && rows.length > 0
+              // Two fallbacks, two different signals (owner, 14 Dec). The deadline fallback never ranked anything: it
+              // serves recent, masked rows with no scores and no salary, so the page has to say that and offer the
+              // retry, and this flag is what raises that notice. A pool fallback that widened the list is the other
+              // case: those rows are ranked and scored and they carry their own marking, so it raises no banner.
+              ...(degraded && rows.length > 0 && json.degraded === "deadline-fallback"
                 ? { widerSet: true, degradedReason: typeof json.degraded === "string" ? json.degraded : null }
                 : {}),
               // The server's entitlement answer for this request, so the page never has to gate the feed on
