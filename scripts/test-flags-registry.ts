@@ -88,14 +88,13 @@ check("truthy_words: unset, false, 0, no, empty are off",
   [undefined, "false", "0", "no", ""].every((v) => isFlagEnabled("AI_GLOBAL_DISABLE", { AI_GLOBAL_DISABLE: v }) === false));
 check("AI_GLOBAL_DISABLE rule matches the handler's own parser",
   /normalized === "true" \|\| normalized === "1" \|\| normalized === "yes" \|\| normalized === "on"/.test(fs.readFileSync(path.join(root, "src/lib/ai/serviceHandler.ts"), "utf8")));
-check("strict_one: only exact 1 is on",
-  isFlagEnabled("CM_EXCLUDED_SKILLS_RPC", { CM_EXCLUDED_SKILLS_RPC: "1" }) === true
-  && ["true", " 1", "yes", "", undefined].every((v) => isFlagEnabled("CM_EXCLUDED_SKILLS_RPC", { CM_EXCLUDED_SKILLS_RPC: v }) === false));
+// The strict_one shape is exercised through AI_STREAMING_ENABLED below. It used to be exercised through
+// CM_EXCLUDED_SKILLS_RPC, which this branch deletes: the flag gated a database function the filter no longer calls, so
+// there is no flag left to parse - the shape it tested is still covered, one check further down.
+
 check("one_or_true: exact 1 or true is on, nothing else",
   ["1", "true"].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === true)
   && ["TRUE", "yes", " 1", "on", "", undefined].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === false));
-check("CM_EXCLUDED_SKILLS_RPC rule matches excludedSkillsRpcReady",
-  /return value === "1";/.test(fs.readFileSync(path.join(root, "src/lib/preferences/advancedFilters.ts"), "utf8")));
 check("AI streaming rule matches the stream route's own check",
   /enabled !== "1" && enabled !== "true"/.test(fs.readFileSync(path.join(root, "src/app/api/ai/stream/route.ts"), "utf8")));
 check("off_by_explicit_false: unset, empty, unrecognised are on",
