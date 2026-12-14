@@ -1446,7 +1446,12 @@ function JobsPageInner() {
           // to render now takes the error state with its Retry. The two rejections keep their own surfaces below
           // (a forbidden answer has a surface, an unknown category has its own message), so they are excluded here.
           const isRequestFailure = Boolean(res.error) && res.error !== "unknown-category" && res.error !== "forbidden";
-          setIsDegraded(Boolean(res.isDegraded || isRequestFailure) && !keepRowsOnScreen);
+          // Owner, 14 Dec: the server sets isDegraded whenever it answered degraded, rows or not. What this flag
+          // decides is whether the page shows its failure block instead of the list, so the answer only counts as a
+          // failure here when it left nothing to show. A fallback that carried rows renders them, and those rows
+          // carry their own marking. Rows held in memory are not rows on screen (a filter change keeps the old rows
+          // while the list shows skeletons), which is what !keepRowsOnScreen already says.
+          setIsDegraded(Boolean((res.isDegraded && res.jobs.length === 0) || isRequestFailure) && !keepRowsOnScreen);
           setFeedWiderSet(Boolean(res.widerSet));
           setFeedDegradedReason(res.degradedReason ?? null);
           // A rejected request is not a load failure and not an empty result: it goes to the surface
@@ -1525,7 +1530,7 @@ function JobsPageInner() {
             signal: firstPage.signal,
           })
             .then((res) => {
-              if (isCurrentAttempt() && !res.error && !res.isDegraded) {
+              if (isCurrentAttempt() && !res.error && !(res.isDegraded && res.jobs.length === 0)) {
                 liveJobsRef.current = res.jobs;
                 setLiveJobs(res.jobs);
                 setTotalCount(res.totalCount);
