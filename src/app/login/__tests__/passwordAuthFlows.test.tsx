@@ -7,7 +7,7 @@ vi.mock('next/navigation',()=>({useRouter:()=>({replace:mocks.replace,push:vi.fn
 vi.mock('@/components/GuideHeader',()=>({default:()=>null}));vi.mock('@/components/Footer',()=>({default:()=>null}));
 vi.mock('@/lib/auth/session',()=>({getAuthUser:async()=>null,getValidatedAuthUser:async()=>null,getValidReturnUrl:(s:any,f:any)=>f}));
 vi.mock('@/lib/supabase/client',()=>({createClient:()=>({auth:{signInWithPassword:mocks.password,signUp:mocks.signup,signInWithOAuth:mocks.google}})}));
-vi.mock('@/lib/analytics/funnel',()=>({trackFunnelEvent:vi.fn()}));
+vi.mock('@/lib/analytics/funnel',async()=>(await import('@/lib/analytics/__tests__/funnelMock')).funnelMock());
 import Login from '../page';import Signup from '../../signup/page';
 afterEach(()=>{cleanup();vi.clearAllMocks()});
 function fill(){fireEvent.change(screen.getByLabelText('Email'),{target:{value:'fixture@example.test'}});fireEvent.change(screen.getByLabelText(/^Password/),{target:{value:'valid-password'}});}

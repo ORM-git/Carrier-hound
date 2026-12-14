@@ -11,7 +11,7 @@ vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => null, getValidRe
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({ auth: { resend: mocks.resend, signUp: mocks.signUp, signInWithOAuth: vi.fn() } }),
 }));
-vi.mock("@/lib/analytics/funnel", () => ({ trackFunnelEvent: vi.fn() }));
+vi.mock("@/lib/analytics/funnel", async () => (await import("@/lib/analytics/__tests__/funnelMock")).funnelMock());
 import Signup from "../page";
 
 afterEach(() => {

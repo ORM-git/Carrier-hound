@@ -10,7 +10,7 @@ vi.mock("@/components/GuideHeader", () => ({ default: () => null }));
 vi.mock("@/components/Footer", () => ({ default: () => null }));
 vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => null, getValidReturnUrl: (_s: any, f: any) => f }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ auth: { signInWithOAuth: oauth, signUp: vi.fn(), resend: vi.fn() } }) }));
-vi.mock("@/lib/analytics/funnel", () => ({ trackFunnelEvent: vi.fn() }));
+vi.mock("@/lib/analytics/funnel", async () => (await import("@/lib/analytics/__tests__/funnelMock")).funnelMock());
 import Signup from "../page";
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); sessionStorage.clear(); vi.unstubAllGlobals(); });

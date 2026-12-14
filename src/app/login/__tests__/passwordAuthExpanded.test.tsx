@@ -12,7 +12,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace, push }) }));
 vi.mock("next/link", () => ({ default: (p: any) => React.createElement("a", { ...p, href: p.href }, p.children) }));
 vi.mock("@/components/GuideHeader", () => ({ default: () => null }));
 vi.mock("@/components/Footer", () => ({ default: () => null }));
-vi.mock("@/lib/analytics/funnel", () => ({ trackFunnelEvent: vi.fn() }));
+vi.mock("@/lib/analytics/funnel", async () => (await import("@/lib/analytics/__tests__/funnelMock")).funnelMock());
 
 let signedInUser: { id: string } | null = null;
 vi.mock("@/lib/auth/session", async () => {

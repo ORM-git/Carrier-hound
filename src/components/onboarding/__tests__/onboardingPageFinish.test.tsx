@@ -36,7 +36,10 @@ vi.mock("@/lib/auth/session", async (orig) => ({
   saveUserPreferences: vi.fn(),
   signOutUser: vi.fn(),
 }));
-vi.mock("@/lib/analytics/funnel", () => ({ trackFunnelEvent: (...a: unknown[]) => track(...a) }));
+vi.mock("@/lib/analytics/funnel", async () => ({
+  ...(await import("@/lib/analytics/__tests__/funnelMock")).funnelMock(),
+  trackFunnelEvent: (...a: unknown[]) => track(...a),
+}));
 vi.mock("@/config/onboarding", () => ({ isOnboardingActive: () => true, isOnboardingStep2EnabledClient: () => false }));
 vi.mock("react-toastify", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
