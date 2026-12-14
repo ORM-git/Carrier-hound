@@ -56,6 +56,10 @@ export default function RadarPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [access, setAccess] = useState<AccessState>("checking");
+  // A billing read that keeps failing re-checks for ~20s. A bare "Checking radar access..." spinner for that
+  // long is the worst of the outcomes, so after a few seconds the page says it could not confirm the plan and
+  // offers the retry. The check itself keeps running: when it lands, the page flips to Pro or Free.
+  const [checkingSlow, setCheckingSlow] = useState(false);
 
   // Spinner only while the request is in flight; a transient failure (network/5xx/timeout,
   // reported by getProAccessStatus as non-definitive, or a throw) shows a retry state instead.
@@ -87,7 +91,16 @@ export default function RadarPage() {
     };
   }, [checkAccess]);
 
-  if (access === "checking") {
+  useEffect(() => {
+    if (access !== "checking") {
+      setCheckingSlow(false);
+      return;
+    }
+    const t = setTimeout(() => setCheckingSlow(true), 4000);
+    return () => clearTimeout(t);
+  }, [access]);
+
+  if (access === "checking" && !checkingSlow) {
     return (
       <LoggedInAppShell pageLabel="RADAR" user={user}>
         <div className="flex-1 flex items-center justify-center min-h-[60vh] p-6">
@@ -100,7 +113,7 @@ export default function RadarPage() {
     );
   }
 
-  if (access === "error") {
+  if (access === "error" || checkingSlow) {
     return (
       <LoggedInAppShell pageLabel="RADAR" user={user}>
         <div className="flex-1 flex items-center justify-center min-h-[60vh] p-6">
