@@ -8,8 +8,8 @@
 // One row per user, and that row is reissued once it lapses unused (20261212a): a wheel that looks alive has
 // to produce a usable offer. Before that change a short-lived offer that went unpaid was dead for good while
 // the page kept inviting the spin, and the only way to be charged was the full list price. The window is now
-// 24 hours (owner, 14 Dec 2026); a used or lapsed offer still never comes back, which is the rule 20261212a
-// keeps by only rewriting a row that has lapsed and belongs to a user with no paid order.
+// 24 hours (owner, 14 Dec 2026). What never comes back is a used offer, or a row for a user who has already
+// paid: 20261212a rewrites a row only when it has lapsed and the user has no paid order.
 
 import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
 
