@@ -153,9 +153,12 @@ describe("the five categories that gained role titles", () => {
   });
 });
 
-describe("Other stays a category row, deliberately", () => {
-  it("is the only row the sheet still renders titleless, and it keeps its label", () => {
-    expect([...SHEET_TITLELESS_CATEGORY_VALUES]).toEqual(["other"]);
+describe("the six categories stay category rows in the sheet", () => {
+  it("are exactly the six the role list cannot express, each with a label", () => {
+    // 14 Dec, owner: the sheet offers all six again. The five also have role accordions, but a reader who wants the
+    // whole category should not have to pick a role that happens to map to it, and the guest drawer lists all six.
+    expect([...SHEET_TITLELESS_CATEGORY_VALUES]).toEqual(["other", "education", "logistics", "construction-trades", "hospitality", "retail"]);
+    for (const id of SHEET_TITLELESS_CATEGORY_VALUES) expect(jobFunctionLabel(id)).not.toBe(id);
     expect(jobFunctionLabel("other")).toBe("Other");
   });
 

@@ -149,17 +149,23 @@ export function isTitlelessCategoryValue(value: string): boolean {
 }
 
 /**
- * The rows the sheet still renders as a bare category checkbox (owner, 13 Dec).
+ * The rows the sheet renders as a bare category checkbox (owner, 13 Dec; restored to the full six on 14 Dec).
  *
- * Narrower than TITLELESS_CATEGORY_VALUES on purpose, and the difference is load-bearing: five of the six gained role
- * titles, so the sheet shows them as panes with pills, but a reader may already have one saved as a whole-category
- * preference. TITLELESS_CATEGORY_VALUES stays the full six so `draftFromPreferences` keeps reading that saved value
- * back and `preferencesFromDraft` keeps writing it - narrowing the model would silently delete a preference someone
- * had set. Other is in both: it is still titleless in the sheet, and it is the remainder bucket rather than a family,
- * so giving it pills would put its contents (Personal Trainer and gym management, mostly) under a heading that says
- * Other, which is the problem rather than the fix.
+ * History worth keeping: the six were added on 13 Dec, then narrowed to Other later the same day when five of them
+ * gained role titles, on the argument that a pill could now reach them. That argument only covered one way in - a
+ * reader who wants "all retail jobs" had to pick a role that happens to map to retail - and it left the signed-in
+ * phone sheet disagreeing with the guest phone drawer and the desktop drawer, which both list all six as categories.
+ * Owner, 14 Dec: "build the six rows". So the sheet offers all six as categories again, and the five keep their role
+ * accordions as well. Picking a category writes the category itself; no role named after a category is ever created.
  */
-export const SHEET_TITLELESS_CATEGORY_VALUES: readonly string[] = ["other"];
+export const SHEET_TITLELESS_CATEGORY_VALUES: readonly string[] = [
+  "other",
+  "education",
+  "logistics",
+  "construction-trades",
+  "hospitality",
+  "retail",
+];
 
 /** Canonical label for a category value; falls back to the raw value when unknown. */
 export function jobFunctionLabel(value: string): string {
