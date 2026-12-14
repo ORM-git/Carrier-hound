@@ -25,7 +25,7 @@ const REMOTE = /^(worldwide|remote|anywhere|work from anywhere|worldwide\s*\/\s*
  * Normalise a location string for matching. Keeps commas (they are how most feeds write "City, State"), drops the
  * characters that break a PostgREST filter, collapses whitespace, lowercases.
  */
-export function normaliseLocationInput(input: string): string {
+export function normaliseLocationInput(input: string | null | undefined): string {
   return String(input ?? "")
     .replace(/[%_"'`;\\$*()[\]{}]/g, " ")
     .replace(/\s+/g, " ")
@@ -105,4 +105,43 @@ export function applyLocationPoolFilter<T extends { or: (clause: string) => T; i
   if (clause) return query.or(clause);
   const single = resolved.patterns[0];
   return single ? query.ilike("location", `%${single}%`) : query;
+}
+
+/**
+ * The same patterns as a row predicate, matched at token boundaries instead of anywhere in the string.
+ *
+ * The bug this closes (14 Dec, live on the deadline answer and reproducible on the healthy path): the pool clause is
+ * `location.ilike.%pattern%`, so a pattern matches inside a longer word. The registry's San Francisco entry carries the
+ * alias "sf", and `%sf%` matches "Man**sf**ield" - a Sales Advisor in Mansfield, Massachusetts, served to a reader who
+ * filtered San Francisco, on 5 of 5 runs. The alias list is right; matching it as a bare substring is not.
+ *
+ * A pattern matches when it appears with no letter or digit on either side ("SF, NY, Seattle, Remote" matches "sf";
+ * "Mansfield" does not). The SQL clause stays exactly as it is - it is the index-friendly prefilter - and this decides
+ * what the reader is actually served.
+ *
+ * Known limit, deliberately not guessed at: an alias that is itself an ambiguous city name still matches that city
+ * anywhere. The registry has no state for a metro alias, so the "oakland" alias matches "Oakland, KY" as well as
+ * "Oakland, CA", and nothing in the data can tell them apart. Fixing that needs a state-aware alias list, not a
+ * smarter matcher; until then this predicate does not pretend to know.
+ */
+export function locationMatchesPatterns(locationText: string | null | undefined, patterns: readonly string[]): boolean {
+  const text = normaliseLocationInput(locationText);
+  if (!text) return false;
+  if (patterns.length === 0) return true;
+  return patterns.some((pattern) => {
+    const p = normaliseLocationInput(pattern);
+    if (!p) return false;
+    // Escaped, then bounded by "not a letter or digit" on both sides. A hyphen or a comma is a boundary, which is what
+    // makes "SF, NY, Seattle, Remote" and "San Francisco, CA" match while "Mansfield" does not.
+    const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(text);
+  });
+}
+
+/** The row predicate for a location filter value: the resolver's patterns, matched at token boundaries. */
+export function locationMatchesFilter(locationText: string | null | undefined, input: string): boolean {
+  const normalised = normaliseLocationInput(input);
+  if (!normalised || normalised === "all") return true;
+  if (REMOTE.test(normalised)) return /remote|anywhere|worldwide/.test(normaliseLocationInput(locationText));
+  return locationMatchesPatterns(locationText, resolveLocationFilter(normalised).patterns);
 }
