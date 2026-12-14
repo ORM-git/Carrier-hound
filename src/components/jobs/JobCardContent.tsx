@@ -619,7 +619,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     domain={job.companyDomain}
                                     className="w-8 h-8 rounded-lg shrink-0 object-contain p-0.5 border border-[#E2E8F0] bg-white"
                                   />}
-                                  <div className="min-w-0 flex-1">
+                                  {/* The tour anchors on the first card, and the phone layout is a different tree from the
+                                      desktop one (owner, 14 Dec: same behaviour on phone and PC). Without these the
+                                      tour silently drops the company, facts and score steps at 390px. */}
+                                  <div className="min-w-0 flex-1" data-tour={index === 0 ? "tour-company" : undefined}>
                                     <div className="flex items-center gap-1.5 text-[14px] text-[#475569] truncate h-5">
                                       <span className={`inline-flex items-center h-5 leading-none ${!identityVisible ? "filter blur-[4px] select-none font-semibold text-[#0F172A]" : "font-semibold text-[#0F172A]"}`}>
                                         {(identityVisible && (mobilePreviewCompany || job.company)) || "Verified Employer"}
@@ -662,6 +665,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     return (
                                     <div
                                       data-testid="mobile-card-score"
+                                      data-tour={index === 0 ? "tour-score" : undefined}
                                       className="flex flex-col items-center gap-1 shrink-0"
                                       role="img"
                                       title={scoreDescription || `Fit Match: ${cardScore}%`}
@@ -701,7 +705,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   at 360, and 6px a side left 70px of text, which clipped "Mid-Senior" (74px) and a US
                                   range like "$120-160k" (72px). Main, 14 Dec: the box changes, the fact does not.
                                   Nothing else in the grid moved - no font size, no column width, no row height. */}
-                              <div className="grid grid-cols-3 grid-rows-2 gap-1 pt-1" style={{ gridTemplateColumns: "minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr)" }} data-testid="mobile-card-facts">
+                              <div className="grid grid-cols-3 grid-rows-2 gap-1 pt-1" style={{ gridTemplateColumns: "minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr)" }} data-testid="mobile-card-facts" data-tour={index === 0 ? "tour-card-facts" : undefined}>
                                 {showLocation && <span title={canSeeLocation ? facts.location : undefined} className="col-start-1 row-start-1 h-6 px-1 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   {canSeeLocation ? (
                                     <>
