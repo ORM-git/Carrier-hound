@@ -1102,21 +1102,41 @@ async function getHandler(
       return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
     };
     let fallbackWindowDays: number | null = null;
+    // The budget timer, behind a seam that only a test can reach. A request cannot inject it - it is a symbol on
+    // globalThis, set by the test harness before it calls the handler and removed after - so production behaviour is
+    // unchanged when nothing is injected. It exists because a test that raced this timer against a loaded CI shard
+    // measured the shard: three PRs (#2334, #2335, #2345) went red at 4.05s on the same assertion that passed at
+    // 4.02s locally. With the seam the test decides when a budget expires, so it asserts which path ran, not a
+    // duration.
+    // The budget race, with its timer acquired and released in this one function - which is what the repo's
+    // lifecycle-cleanup policy requires to see the pairing, and what a handle stored for a `finally` in the caller does
+    // not give it. The test seam replaces the whole race rather than the timer, so no production code path is shaped
+    // around a test: a harness installs the symbol before calling the handler and removes it afterwards, and with it
+    // absent this runs the real setTimeout/clearTimeout.
+    const QUERY_BUDGET_RACE = Symbol.for("careermonke.queryBudgetRace");
+    const raceWithBudget = async <T>(work: Promise<T>, ms: number, onTimeout: T): Promise<T> => {
+      const hook = (globalThis as any)[QUERY_BUDGET_RACE];
+      if (typeof hook === "function") return hook(work, ms, onTimeout) as Promise<T>;
+      let fire: () => void = () => {};
+      const timeout = new Promise<T>((resolve) => { fire = () => resolve(onTimeout); });
+      const handle = setTimeout(fire, ms);
+      try {
+        return await Promise.race([work, timeout]);
+      } finally {
+        clearTimeout(handle);
+      }
+    };
     const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
       const remaining = deadline - Date.now();
       if (remaining < CONTINUATION_QUERY_FLOOR_MS) return { kind: "timeout" };
       const budget = capMs !== undefined ? Math.min(remaining, capMs) : remaining;
       const query = Promise.resolve(q);
       query.catch(() => undefined); // a late rejection after the budget wins must not surface unhandled
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        return await Promise.race([
-          query.then((result: any) => ({ kind: "ok" as const, result })),
-          new Promise<{ kind: "timeout" }>((resolve) => { timer = setTimeout(() => resolve({ kind: "timeout" }), budget); }),
-        ]);
-      } finally {
-        if (timer !== undefined) clearTimeout(timer);
-      }
+      return await raceWithBudget(
+        query.then((result: any) => ({ kind: "ok" as const, result })),
+        budget,
+        { kind: "timeout" } as const,
+      );
     };
     // buildPoolQuery returns a raw PostgrestBuilder: a thenable with ONLY .then (no .catch/.finally).
     // Promise.resolve assimilates it into a real promise so the watchdog paths below are safe.

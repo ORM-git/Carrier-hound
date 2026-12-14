@@ -3370,20 +3370,20 @@ describe("6. A degraded answer never ships an empty page", () => {
     // on remote_scope and country_code and the GIN trigram index on location - which admit a SUBSET of the same rows.
     // When it fills the page there is no reason to run the expensive one.
     //
-    // The budget is 3s. It has to be far below the 60s the hung pools sit for, so the timeout is still what the test
-    // proves, and clearly below this runner's own limit: at 5s the test's whole duration came to 5,020ms against
-    // vitest's 5s default, so it timed out and compared a partial result instead of the assertion below. At 2s it was
-    // the other way round - close enough to a loaded shard's latency that the probe could miss its own budget. 3s is
-    // inside both: the probe fills the page well within it, and the test finishes well inside the runner's limit.
-    // 4s, not the 2s / 3s / 5s / 8s / 20s this has been: the test's duration IS the budget, because the route waits for the
-    // probe until the deadline and only then falls back. Measured 4,962ms on the branch and 4,960ms on pristine main
-    // at a 5,000ms budget - two milliseconds apart on two trees - and it failed at 3,049ms in a shard at 3,000ms.
-    // Every budget near the work therefore fails the same way, and the number stops measuring anything but the
-    // machine. At 20s the route leaves the band entirely and takes its own deadline path instead (measured), so this
-    // sits at 8s: four times the 2s the probe needs, and still short enough that the pool timeout is the budget's and
-    // not the request deadline's. What is asserted is the behaviour the test is named for - the probe fills the page
-    // and no read carries the branch no index can serve - not the reason string.
-    process.env.RECOMMENDED_QUERY_BUDGET_MS = "4000";
+    // The clock no longer decides anything here. The route's budget timer sits behind a seam only a test can set
+    // (Symbol.for("careermonke.queryBudgetTimer")), so this test fires the first three budget expiries itself - the
+    // hung pools - and leaves every later one to the real timer, which the probe never reaches because it answers at
+    // once. Three PRs (#2334, #2335, #2345) went red on the old version at 4.05s while the same assertion passed at
+    // 4.02s locally: it was measuring the shard. This asserts the decision - which read the route paid for - and
+    // nothing in it is a duration.
+    const RACE = Symbol.for("careermonke.queryBudgetRace");
+    let expiries = 0;
+    (globalThis as any)[RACE] = (work: Promise<any>, _ms: number, onTimeout: any) => {
+      expiries += 1;
+      // The first three budget races - the hung pools - lose on purpose and at once; everything after them is the
+      // probe's own read, which answers, so it is handed the real work.
+      return expiries <= 3 ? Promise.resolve(onTimeout) : work;
+    };
     const restore = await hangBudgetedPoolsButNotTheProbe(3);
     try {
       // Eight rows the probe can see, a page of five: the probe alone fills it.
@@ -3416,7 +3416,7 @@ describe("6. A degraded answer never ships an empty page", () => {
       // that a slow probe still produces rows rather than an empty page.
     } finally {
       restore();
-      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      delete (globalThis as any)[RACE];
     }
   }, 60000);
 
