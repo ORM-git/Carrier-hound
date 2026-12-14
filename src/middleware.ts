@@ -757,8 +757,30 @@ async function middlewareImpl(request: NextRequest) {
   }
 
   // 5. Protected pages require an active session
-  const { hasValidSession, signedOutNonAllowedUser, response } = await verifyAuthenticatedRequest(request);
+  const { hasValidSession, signedOutNonAllowedUser, response, userId: protectedUserId } = await verifyAuthenticatedRequest(request);
   if (hasValidSession && !signedOutNonAllowedUser) {
+    // The pending-deletion tombstone is checked on EVERY protected page, not only on /login and /onboarding where it
+    // lived until now. That gap meant an account that had asked for deletion could still browse /jobs, /resume,
+    // /tracker, /profile, /radar, /settings and /applications for as long as its session lasted - the one thing the
+    // tombstone exists to prevent. Found on 14 Dec while reviewing where the post-auth rule could land a reader.
+    if (protectedUserId) {
+      const adminClient = getAdminSupabaseClient();
+      if (adminClient) {
+        try {
+          const { data: tombstone } = await adminClient
+            .from("deleted_account_tombstones")
+            .select("user_id")
+            .eq("user_id", protectedUserId)
+            .is("purged_at", null)
+            .maybeSingle();
+          if (tombstone?.user_id) {
+            const redirect = NextResponse.redirect(new URL("/settings?tab=privacy&state=deletion_pending", request.url));
+            for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+            return redirect;
+          }
+        } catch {}
+      }
+    }
     return response;
   }
 
