@@ -68,13 +68,20 @@ const jobRow = (id: string) => ({
   logo_url: "https://cdn.example.com/logo.png",
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   db.idRows = IDS.map((id) => ({ id }));
   db.jobRows = [];
   db.error = null;
   db.signedInUser = null;
   cf.env = undefined;
   process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test-key";
+  // The mint limiter is in-process memory keyed by client IP, and every test in this file calls the same helper from
+  // the same IP. This file now mints more than ten times (the flag-on cases mint too), so without a reset the eleventh
+  // test onwards saw 429 where it expected a session - the "scores each card" case failed with 401 on a missing token,
+  // which reads like an auth bug and is not one. Reset per test so the limiter's own case is the only one that
+  // exercises the window.
+  const { searchRateLimitStore } = await import("@/lib/api/sharedRateLimit");
+  searchRateLimitStore.clear();
 });
 
 afterEach(() => {
