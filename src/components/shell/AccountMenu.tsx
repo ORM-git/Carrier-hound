@@ -36,8 +36,6 @@ export default function AccountMenu({
   const [open, setOpen] = useState(false);
   const toggle = () => setOpen((prev) => !prev);
 
-  const userInitial = user?.email ? user.email.slice(0, 1).toUpperCase() : "U";
-
   const rawName =
     (user?.user_metadata?.full_name as string) ||
     (user?.user_metadata?.name as string) ||
