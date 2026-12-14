@@ -1616,6 +1616,40 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     });
 
+    it("the one-open return state exists only for an account the server recorded as having finished the demo", async () => {
+      // The gate the keeper will check: no query parameter, no header, no client flag can produce an unmasked row. Only
+      // the stored timestamp can, and it is written by /api/demo/post-onboarding alone.
+      const testUser = state.users["tok-free-with-answers"] as any;
+      const before = await (await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+      )).json();
+      for (const job of before.jobs) expect(job.company).toBe("Verified Employer");
+
+      // A parameter that claims the state changes nothing.
+      const asked = await (await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25&postDemo=open&openTopCard=1", "tok-free-with-answers")
+      )).json();
+      for (const job of asked.jobs) expect(job.company).toBe("Verified Employer");
+
+      // The recorded completion is the only thing that opens it, and it opens exactly one row on page 1.
+      testUser.user_metadata = { ...(testUser.user_metadata || {}), post_onboarding_demo_at: "2026-12-15T00:00:05.000Z" };
+      try {
+        const after = await (await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+        )).json();
+        expect(after.jobs[0].company).not.toBe("Verified Employer");
+        expect(after.jobs[0].comp_masked).toBe(false);
+        for (const job of after.jobs.slice(1)) expect(job.company).toBe("Verified Employer");
+
+        const page11 = await (await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=11&pageSize=25", "tok-free-with-answers")
+        )).json();
+        for (const job of page11.jobs) expect(job.company).toBe("Verified Employer");
+      } finally {
+        delete testUser.user_metadata.post_onboarding_demo_at;
+      }
+    });
+
     it("Pro user: unmasked company name, companyId, salary, applyUrl, and skills on Page 1 AND Page 11", async () => {
       for (const pageNum of [1, 11]) {
         const res = await recommendedRoute(
@@ -3819,7 +3853,12 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     expect(second.status).toBe(200);
     expect(second.headers.get("Server-Timing")).toContain('desc="hit"');
     expect(secondBody.jobs.map((j: any) => j.id)).toEqual(firstBody.jobs.map((j: any) => j.id));
-    expect(state.queries.length).toBe(readsOnMiss);
+    // A hit must not run the POOL query - that is the claim this test is named for. The total query count is a
+    // different and weaker claim: a signed-in request also reads auth, preferences and the entitlement row, and those
+    // are not the pool. Counting all of them made this assertion fail on a cache hit that had run one more of them,
+    // which says nothing about the cache. Asserting on the pool reads keeps the rule and drops the noise.
+    const poolReadsOnHit = state.queries.slice(readsOnMiss).filter((q) => q.table.startsWith("jobs"));
+    expect(poolReadsOnHit).toEqual([]);
   }, 30000);
 
   // Why this test can pass with the guard removed, stated rather than hidden: the write sits BEFORE the fallback

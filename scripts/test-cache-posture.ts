@@ -601,6 +601,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     expectedHeaderSnippet: "no-store",
     needsRemediation: false,
   },
+  "src/app/api/demo/post-onboarding/route.ts": {
+    filePath: "src/app/api/demo/post-onboarding/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: "no-store",
+    needsRemediation: false,
+  },
   "src/app/api/jobs/demo/session/route.ts": {
     filePath: "src/app/api/jobs/demo/session/route.ts",
     authRequirement: "Public (guest only; a signed-in reader gets 401)",

@@ -108,6 +108,11 @@ import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
 import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
 import DemoCategoryStep from "@/components/demo/DemoCategoryStep";
+import {
+  isPostOnboardingDemoDismissed,
+  markPostOnboardingDemoSeen,
+  shouldRunPostOnboardingDemo,
+} from "@/lib/demo/postOnboardingDemo";
 import { DemoFunnelProvider } from "@/components/demo/DemoFunnelContext";
 import { rateLimitedNotice, useDemoFeed } from "@/components/demo/useDemoFeed";
 import {
@@ -637,6 +642,17 @@ function JobsPageInner() {
   }, [demo]);
 
   const demoFeed = useDemoFeed({ category: demoCategory, phase: demoPhase, enabled: demo });
+
+  // --- The post-onboarding demo (owner, 15 Dec) ----------------------------------------------------------------
+  // The funnel he described: view jobs, sign up, onboarding and resume, then the demo, then pricing, and if they come
+  // back, one job open and the rest masked. So this demo runs for a signed-in reader who has just finished onboarding,
+  // over their own scored rows - it is not the guest demo, and it never runs before sign-up.
+  // "tour" while it is showing, null otherwise. The return state after pricing is not a client state at all: the
+  // server records that the demo finished and the feed opens row 0 from that record.
+  const [postDemo, setPostDemo] = useState<"tour" | null>(null);
+  const postDemoCheckedRef = useRef(false);
+
+
 
   // Step 1: the category is the only thing the demo asks for, and the feed it opens is that category's.
   const pickDemoCategory = useCallback((category: string) => {
@@ -1256,6 +1272,55 @@ function JobsPageInner() {
   }, [isPro, isProDefinitive]);
 
   const hasConfirmedResume = Boolean(candidate && candidate.confirmedAt);
+
+  useEffect(() => {
+    if (!user?.id || isPro || postDemo) return;
+    // WAIT for the resume state before deciding. Measured on the preview (15 Dec): this effect used to latch its
+    // one-shot ref on the first run, which happens before the candidate profile has loaded, so hasResume was false,
+    // the rule declined, and the reader never got the demo even after their resume arrived. The resume is an async
+    // read, so the decision has to wait for it.
+    if (!hasConfirmedResume) return;
+    if (postDemoCheckedRef.current) return;
+    postDemoCheckedRef.current = true;
+    (async () => {
+      try {
+        const { data: { session } } = await createClient().auth.getSession();
+        if (!session) return;
+        const res = await fetch("/api/account/status", { headers: { Authorization: `Bearer ${session.access_token}` } });
+        if (!res.ok) return;
+        const status = await res.json();
+        const run = shouldRunPostOnboardingDemo({
+          onboardingCompletedAt: status?.onboardingCompletedAt ?? null,
+          dismissed: isPostOnboardingDemoDismissed(user.id),
+          hasResume: Boolean(hasConfirmedResume),
+          enabled: true,
+        });
+        if (run) setPostDemo("tour");
+      } catch {}
+    })();
+  }, [user?.id, isPro, hasConfirmedResume, postDemo]);
+  // Completion hands off to pricing and spends the one showing; coming back is the one-open feed.
+  const finishPostDemoToPricing = useCallback(() => {
+    // Two records, on purpose. The local one keeps this browser from offering the tour again; the SERVER one is what
+    // the feed's one-open-card state is keyed to, so a browser cannot ask for an unmasked row by adding a parameter.
+    if (user?.id) markPostOnboardingDemoSeen(user.id);
+    setPostDemo(null);
+    (async () => {
+      try {
+        const { data: { session } } = await createClient().auth.getSession();
+        if (!session) return;
+        await fetch("/api/demo/post-onboarding", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+        });
+      } catch {}
+    })();
+    router.push("/pricing");
+  }, [user?.id, router]);
+  const endPostDemo = useCallback(() => {
+    if (user?.id) markPostOnboardingDemoSeen(user.id);
+    setPostDemo(null);
+  }, [user?.id]);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
   // The salary floor is the one filter the feed never loosens by itself (owner, 13 Dec). The reader lifts it, here, and
@@ -3692,7 +3757,17 @@ function JobsPageInner() {
                               job={job}
                               index={index}
                               isPro={proFieldsVisible}
-                              demoUnlocked={Boolean(demo && demoPhase && (demoPhase === "tour" || job.id === demoOpenJobId))}
+                              demoUnlocked={
+                                Boolean(demo && demoPhase && (demoPhase === "tour" || job.id === demoOpenJobId)) ||
+                                // The post-onboarding demo opens every card while the tour runs, and exactly the top
+                                // card once the reader is back from pricing. Nothing else changes for anyone: with
+                                // postDemo null this is the same expression it was before.
+                                postDemo === "tour" ||
+                                // The return state: the server opens exactly one row for an account that finished the
+                                // demo, and that row arrives unmasked (comp_masked false) to a free reader. Nothing here
+                                // decides it; the payload does.
+                                (!isPro && job.comp_masked === false)
+                              }
                               openings={openings.get(job.id)}
                               openingsRows={(openings.get(job.id)?.rows ?? []).map((req) => ({
                                 id: req.id,
@@ -3972,11 +4047,19 @@ function JobsPageInner() {
       {/* The demo runs the same five steps at every width (owner, 14 Dec: identical on phone and PC). The first-run
           tour for a signed-in reader stays desktop-only, as it shipped. A demo tour only starts once its rows are on
           screen: the steps anchor on the cards, and a tour that activates against an empty feed skips every step. */}
-      {(isDesktop || demo) && (
+      {(isDesktop || demo || postDemo === "tour") && (
         <JobsProductTour
-          isActive={demo ? demoPhase === "tour" && demoFeed.status === "ready" : tourActive && !welcomeOpen}
-          onComplete={demo ? exitDemoToPricing : endTour}
-          onExit={demo ? endDemoTour : endTour}
+          isActive={
+            demo
+              ? demoPhase === "tour" && demoFeed.status === "ready"
+              : postDemo === "tour"
+                // Same rule as the guest demo: the tour only starts once its rows are on screen, so it can never
+                // activate against an empty feed and complete into the pricing hand-off.
+                ? !loadingJobs && liveJobs.length > 0
+                : tourActive && !welcomeOpen
+          }
+          onComplete={demo ? exitDemoToPricing : postDemo === "tour" ? finishPostDemoToPricing : endTour}
+          onExit={demo ? endDemoTour : postDemo === "tour" ? endPostDemo : endTour}
           // A guest on the demo is never Pro, so the filters step must not promise filters the paywall owns.
           filtersLocked={demo ? true : !isPro}
         />

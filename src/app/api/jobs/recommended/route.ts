@@ -234,6 +234,8 @@ async function getHandler(
     let isPro = false;
     let entitlementUnknown = false;
     let isSignedIn = false;
+    /** True when the server has recorded that this account finished the post-onboarding demo (see /api/demo/post-onboarding). */
+    let postOnboardingDemoAt = false;
     let signedInUserId: string | null = null;
     let dbAnswers: OnboardingAnswers = {};
     let displayAnswers: OnboardingAnswers | null = null;
@@ -330,6 +332,9 @@ async function getHandler(
           // that preference (eligibility_filter, plus the eligibility=on|off param). The recommended feed used to
           // apply the rule unconditionally, so a reader who had turned it off in search still had it applied here.
           eligibilityFilterPref = (prefs as any)?.eligibility_filter;
+          // The marker lives in this account's auth user_metadata, written only by /api/demo/post-onboarding. It rides
+          // on the auth call this route already makes, so it costs nothing extra and needs no schema change.
+          postOnboardingDemoAt = Boolean((user.user_metadata as any)?.post_onboarding_demo_at);
 
           if (prefs) {
             dbAnswers = {
@@ -2120,8 +2125,18 @@ async function getHandler(
       ? matchesCategorySpec({ category: row?.category, title: row?.title }, appliedCategorySpec)
       : undefined;
 
-    const formattedJobs = paginatedJobs.map((row: any) => {
+    /**
+     * The return state: one open card, the rest masked, for a reader who has finished the post-onboarding demo.
+     *
+     * Server-asserted on purpose (main, 15 Dec): it is keyed to the timestamp the server wrote when the demo finished,
+     * never to a query parameter, so a browser cannot ask for an unmasked row. A Pro reader never gets it - they see
+     * everything already. The timestamp is written once and never cleared, so the reader keeps this state, and a
+     * reader who upgrades and later downgrades cannot get a second open card they have already used.
+     */
+    const postDemoRecorded = postOnboardingDemoAt && isSignedIn && !isPro;
+    const formattedJobs = paginatedJobs.map((row: any, rowIndex: number) => {
       const categoryMatch = categoryMatchOf(row);
+      const openTopRow = postDemoRecorded && page === 1 && rowIndex === 0 && row.comp_masked !== true;
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = originalSalary;
 
@@ -2171,7 +2186,7 @@ async function getHandler(
       }
 
       // Guest / Free masked format — ZERO paid data leakage
-      return withLockedFields({
+      const maskedRow = withLockedFields({
         id: row.id,
         title: row.title || "Untitled Position",
         company: "Verified Employer",
@@ -2205,6 +2220,26 @@ async function getHandler(
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
         ...(categoryMatch === undefined ? {} : { categoryMatch }),
       }, lockOn, false);
+
+      if (!openTopRow) return maskedRow;
+      // The one open card, read back from the same row the server withheld: nothing here is invented, and a row the
+      // server itself masked stays masked because there is nothing honest to print for it.
+      return {
+        ...maskedRow,
+        company: row.company || "Verified Employer",
+        companyId: row.company_id || null,
+        company_id: row.company_id || null,
+        companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
+        location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+        salary: displaySalary || "",
+        salary_display: displaySalary,
+        salary_original: originalSalary,
+        comp_masked: false,
+        companyDomain: row.companies?.domain || null,
+        companyLogoUrl: row.companies?.logo_url || null,
+        logoUrl: row.logo_url || row.companies?.logo_url || null,
+        logo_url: row.logo_url || row.companies?.logo_url || null,
+      };
     });
 
     // Owner, 13 Dec: a widened row is never silent. The rungs that actually put rows on THIS page are named in the

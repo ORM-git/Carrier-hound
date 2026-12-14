@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import {
+  POST_ONBOARDING_DEMO_SINCE,
+  isPostOnboardingDemoDismissed,
+  markPostOnboardingDemoSeen,
+  postOnboardingDemoKey,
+  shouldRunPostOnboardingDemo,
+} from "../postOnboardingDemo";
+
+const base = { dismissed: false, hasResume: true, enabled: true };
+const justAfter = "2026-12-14T19:31:00.000Z";
+const justBefore = "2026-12-14T19:29:00.000Z";
+const longBefore = "2026-12-01T09:00:00.000Z";
+
+describe("who gets the post-onboarding demo", () => {
+  it("runs once for a reader who finished onboarding after the change", () => {
+    expect(shouldRunPostOnboardingDemo({ ...base, onboardingCompletedAt: justAfter })).toBe(true);
+  });
+
+  it("is a boundary in the right place: one minute after the ship time is in, one minute before is out", () => {
+    // The first cutoff here was midnight UTC, five hours in the future on the night it shipped, so every reader who
+    // finished onboarding that night fell on the wrong side of it. This pins the boundary to the deploy, not a date.
+    expect(shouldRunPostOnboardingDemo({ ...base, onboardingCompletedAt: justAfter })).toBe(true);
+    expect(shouldRunPostOnboardingDemo({ ...base, onboardingCompletedAt: justBefore })).toBe(false);
+  });
+
+  it("does not run for a long-standing reader, however the marker looks", () => {
+    expect(shouldRunPostOnboardingDemo({ ...base, onboardingCompletedAt: longBefore })).toBe(false);
+  });
+
+  it("does not run when the completion time is unknown, missing or unparseable", () => {
+    for (const at of [null, undefined, "", "not a date"]) {
+      expect(shouldRunPostOnboardingDemo({ ...base, onboardingCompletedAt: at })).toBe(false);
+    }
+  });
+
+  it("does not run twice, without a resume, or when the demo is switched off", () => {
+    const at = justAfter;
+    expect(shouldRunPostOnboardingDemo({ ...base, dismissed: true, onboardingCompletedAt: at })).toBe(false);
+    expect(shouldRunPostOnboardingDemo({ ...base, hasResume: false, onboardingCompletedAt: at })).toBe(false);
+    expect(shouldRunPostOnboardingDemo({ ...base, enabled: false, onboardingCompletedAt: at })).toBe(false);
+  });
+
+  it("is per account, and its key is not the old first-run one", () => {
+    expect(postOnboardingDemoKey("u1")).not.toBe(postOnboardingDemoKey("u2"));
+    expect(postOnboardingDemoKey("u1")).toContain("post_onboarding_demo");
+  });
+
+  it("outside a browser nothing is marked and nothing claims to be un-dismissed", () => {
+    // jsdom is not enabled for this file: `window` is undefined, which is the server case.
+    expect(typeof window).toBe("undefined");
+    expect(isPostOnboardingDemoDismissed("u1")).toBe(true);
+    expect(() => markPostOnboardingDemoSeen("u1")).not.toThrow();
+  });
+
+  it("the cutoff is a real instant", () => {
+    expect(Number.isFinite(Date.parse(POST_ONBOARDING_DEMO_SINCE))).toBe(true);
+  });
+});
