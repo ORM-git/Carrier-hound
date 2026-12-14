@@ -16,6 +16,8 @@
  *     are gone rather than faked;
  *   - the world map is fetched from /public/globe/cm-world-map.json instead of being bundled.
  */
+import { trackFilterChanged } from "@/lib/analytics/filters";
+
 import * as THREE from 'three';
 import { useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
@@ -534,6 +536,8 @@ const burst = c => { const m = ringPool.find(p => p.userData.t >= 1); if (!m) re
 /* ---------- filters ---------- */
 const setFilter = f => {
   _filt = f;
+  // The role chip is this globe's filter control; a press is a filter change on /radar.
+  trackFilterChanged("/radar");
   document.querySelectorAll('.chip').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === f)));
   C.forEach(c => { c.from = c.shown; c.to = countFor(c, f); c.t0 = T; c.dur = 0.8; });
   renderRank();

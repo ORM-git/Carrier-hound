@@ -43,6 +43,19 @@ export function getPostHogHost(): string {
   return (process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com").trim();
 }
 
+/**
+ * True when a capture right now would actually be recorded: consent exists and a key is configured. Callers
+ * that spend a once-only claim (a sign-in, a signup) check this first, so a moment that cannot be sent is not
+ * consumed and a later one can still record it.
+ */
+export function analyticsAllowed(): boolean {
+  try {
+    return Boolean(getPostHogKey()) && readCookieConsent();
+  } catch {
+    return false;
+  }
+}
+
 /** Resolve-only sleep; exempt from the lifecycle guard (no captured component callbacks). */
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

@@ -12,13 +12,14 @@ const mocks = vi.hoisted(() => ({
     initPostHog: vi.fn(),
     phCapture: vi.fn(),
     phRegister: vi.fn(),
+    analyticsAllowed: vi.fn(),
     phIdentify: vi.fn(),
     phReset: vi.fn(),
     internalTrafficProperties: vi.fn(),
     internalSessionIsInternal: vi.fn(),
   },
   nav: { pathname: "/jobs", search: "" },
-  auth: { cb: null as null | ((event: string, session: any) => void) },
+  auth: { cb: null as null | ((event: string, session: any) => void), session: null as any },
   unsubscribe: vi.fn(),
 }));
 const facade = mocks.facade;
@@ -36,6 +37,7 @@ vi.mock("@/lib/supabase/client", () => ({
         mocks.auth.cb = cb;
         return { data: { subscription: { unsubscribe: mocks.unsubscribe } } };
       },
+      getSession: async () => ({ data: { session: mocks.auth.session } }),
     },
   }),
 }));
@@ -55,9 +57,11 @@ const authCb = (...a: [string, any]) => mocks.auth.cb?.(...a);
 beforeEach(() => {
   setNav("/jobs");
   mocks.auth.cb = null;
+  mocks.auth.session = null;
   Object.values(facade).forEach((f) => f.mockReset());
   // The provider shell defers the inner mount until load+idle; resolve immediately in tests.
   facade.afterLoadAndIdle.mockResolvedValue(undefined);
+  facade.analyticsAllowed.mockReturnValue(true);
   facade.initPostHog.mockResolvedValue({ fake: "client" });
   // A customer by default: the facade returns no marker, so identify carries no properties.
   facade.internalTrafficProperties.mockResolvedValue({});
@@ -140,6 +144,31 @@ describe("PostHogProvider", () => {
     });
     expect(facade.initPostHog).toHaveBeenCalledTimes(2);
     expect(facade.phCapture).toHaveBeenCalledWith("$pageview", expect.anything());
+  });
+
+  it("records the signup on the page load after an OAuth callback, where the sign-in itself was never captured", async () => {
+    // Google hands the visitor to /auth/callback, which exchanges the code and replaces the route with
+    // /onboarding inside a second, while PostHog only initializes after load + idle. The user object carries no
+    // last_sign_in_at, so the first-sign-in test used to call this a login, and nothing was ever sent.
+    mocks.auth.session = { user: { id: "oauth-1", created_at: new Date().toISOString(), last_sign_in_at: null } };
+    render(<PostHogProvider />);
+    await flush();
+    expect(facade.phIdentify).toHaveBeenCalledWith("oauth-1");
+    expect(facade.phCapture).toHaveBeenCalledWith("signup_completed");
+  });
+
+  it("does not spend the sign-in claim when tracking cannot send yet", async () => {
+    facade.analyticsAllowed.mockReturnValue(false);
+    render(<PostHogProvider />);
+    await flush();
+    act(() =>
+      authCb("SIGNED_IN", {
+        user: { id: "u-late", created_at: new Date().toISOString(), last_sign_in_at: new Date().toISOString() },
+      })
+    );
+    await flush();
+    expect(facade.phCapture).not.toHaveBeenCalledWith("signup_completed");
+    expect(localStorage.getItem("cm_signin_seen:posthog")).toBeNull();
   });
 
   it("an established user signing in is identified by id and recorded as a login", async () => {

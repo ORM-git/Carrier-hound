@@ -6,6 +6,7 @@ import { COOKIE_CONSENT_EVENT } from "@/components/CookieNotice";
 import { captureAttribution, getAttribution } from "@/lib/analytics/utm";
 import {
   afterLoadAndIdle,
+  analyticsAllowed,
   initPostHog,
   internalSessionIsInternal,
   internalTrafficProperties,
@@ -15,7 +16,7 @@ import {
   phReset,
 } from "@/lib/analytics/posthog";
 import { createClient } from "@/lib/supabase/client";
-import { claimSignIn } from "@/lib/analytics/signInOnce";
+import { claimNewSignup, claimSignIn } from "@/lib/analytics/signInOnce";
 
 /**
  * Consent-gated PostHog wiring for the whole app. The root layout mounts only this shell: it
@@ -99,6 +100,33 @@ function PostHogProviderInner() {
     phCapture("$pageview", { $current_url: window.location.origin + url });
   }, [pathname, ready]);
 
+  // A signup whose SIGNED_IN moment passed before anything could send it. The OAuth callback exchanges the code
+  // and replaces the route with /onboarding inside a second, while PostHog only initializes after load + idle, so
+  // by the time tracking is live the sign-in event is gone. The first page load that can actually track claims
+  // the new account here instead: once per user per browser, and never as a login. Declared after the pageview
+  // effect so the attribution super properties and the session's first $pageview are already out.
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        if (!analyticsAllowed()) return;
+        const supabase = createClient();
+        const { data } = await supabase.auth.getSession();
+        const user = data?.session?.user;
+        if (cancelled || !user?.id) return;
+        if (claimNewSignup("posthog", user) !== "signup") return;
+        phIdentify(user.id);
+        phCapture("signup_completed");
+      } catch {
+        // fail-open: a missing session or a storage error is not a reason to break the page
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready]);
+
   // Session mirror: identify on sign-in (login vs fresh signup), reset on sign-out.
   useEffect(() => {
     let subscription: { unsubscribe: () => void } | null = null;
@@ -112,7 +140,10 @@ function PostHogProviderInner() {
             // supabase-js re-fires SIGNED_IN on refocus/session recovery: claim the sign-in synchronously,
             // so two events in the same tick cannot both record one sign-in. INITIAL_SESSION is a page
             // load with a session already in hand, not a sign-in, so it never claims one.
-            const kind = event === "SIGNED_IN" ? claimSignIn("posthog", session.user) : null;
+            // Claim only when the event can really be sent: a claim spent on a moment PostHog could not record
+            // (no consent yet, library not initialized) is a signup or login lost for good.
+            const kind =
+              event === "SIGNED_IN" && analyticsAllowed() ? claimSignIn("posthog", session.user) : null;
             // Identify and the sign-in event must never depend on the digest below. A rejected or hung
             // crypto.subtle call used to swallow both, which silently dropped analytics for exactly the
             // customers we care about. Identify first with what we have, unconditionally.

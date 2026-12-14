@@ -1,5 +1,6 @@
 "use client";
 
+import { trackFilterChanged } from "@/lib/analytics/filters";
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -503,6 +504,9 @@ export default function JobRadarGlobe() {
   // 4. Update URL params whenever filters change
   const updateUrlFilters = useCallback(
     (updates: { country?: string; cat?: string; remote?: boolean; internship?: boolean }) => {
+      // Every filter in the radar sheet (country, category, remote, internships) lands here, so this is the one
+      // place a filter change on /radar is reported from.
+      trackFilterChanged("/radar");
       const c = updates.country !== undefined ? updates.country : countryFilter;
       const cat = updates.cat !== undefined ? updates.cat : categoryFilter;
       const rem = updates.remote !== undefined ? updates.remote : remoteFilter;
@@ -522,6 +526,7 @@ export default function JobRadarGlobe() {
 
   // 5. Reset all 4 Light Filters
   const handleResetAllFilters = () => {
+    trackFilterChanged("/radar");
     setCountryFilter("all");
     setRegionFilter("all");
     setCategoryFilter("all");
@@ -2194,7 +2199,10 @@ export default function JobRadarGlobe() {
 
             <button
               type="button"
-              onClick={() => setVerifiedOnly((prev) => !prev)}
+              onClick={() => {
+                trackFilterChanged("/radar");
+                setVerifiedOnly((prev) => !prev);
+              }}
               className={`w-full flex items-center justify-center gap-1.5 px-3 py-3 min-h-[44px] rounded-xl text-sm font-semibold border ${
                 verifiedOnly
                   ? "bg-emerald-950/80 border-emerald-400 text-emerald-300"
