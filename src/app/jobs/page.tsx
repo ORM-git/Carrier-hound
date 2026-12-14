@@ -2352,6 +2352,31 @@ function JobsPageInner() {
     const timer = setTimeout(() => setBootstrapSlow(true), dueIn);
     return () => clearTimeout(timer);
   }, [loadingJobs, displayedJobs.length, isDegraded, feedRequestStartedAt]);
+  // PostHog, 15 Dec: the two numbers every later question about this feed needs, and the only place they exist
+  // together. card_count and first_card_ms are measured to the commit that painted the first card, not to the response
+  // arriving, so the number is what the reader waited for; the request start is the same stamp the slow notice uses.
+  // Once per page-1 request, keyed by that stamp, so re-renders and extra pages do not multiply it.
+  const feedImpressionForRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (displayedJobs.length === 0 || feedRequestStartedAt === null) return;
+    if (feedImpressionForRef.current === feedRequestStartedAt) return;
+    feedImpressionForRef.current = feedRequestStartedAt;
+    phCapture("feed_impression", {
+      card_count: displayedJobs.length,
+      first_card_ms: Math.max(0, Date.now() - feedRequestStartedAt),
+    });
+  }, [displayedJobs.length, feedRequestStartedAt]);
+  // The failure surface, captured when it is actually shown: without this, "the feed broke" is only ever a screenshot.
+  const feedErrorForRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!isDegraded || feedRequestStartedAt === null) return;
+    if (feedErrorForRef.current === feedRequestStartedAt) return;
+    feedErrorForRef.current = feedRequestStartedAt;
+    phCapture("feed_error", {
+      reason: feedDegradedReason ?? feedFailureReason ?? "degraded",
+      waited_ms: Math.max(0, Date.now() - feedRequestStartedAt),
+    });
+  }, [isDegraded, feedDegradedReason, feedFailureReason, feedRequestStartedAt]);
   const awaitingFirstRows =
     displayedJobs.length === 0 && !isDegraded && canLoadMore && (loadingJobs || loadingMore);
   // A stall the gate deadlines cannot see: the page-1 call can hang, and a hung fetch leaves no resource-timing
