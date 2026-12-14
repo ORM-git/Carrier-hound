@@ -84,6 +84,7 @@ import {
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
+import { passesFilter } from "@/lib/jobs/relaxedRow";
 /** Pages a single reader gesture may pull beyond the lookahead while the feed keeps yielding rows. */
 const PAGE_GESTURE_CEILING = 6;
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
@@ -1942,46 +1943,51 @@ function JobsPageInner() {
       return !hiddenJobIds.includes(job.id);
     });
 
+    // Each of these filters is one the server's ladder can step down. A row the server relaxed to bring in is shown
+    // here too - otherwise the page drops exactly the rows that carry the "Broader match" pill, and a filter the
+    // server deliberately opened looks on screen like it was never relaxed at all (owner, 14 Dec: engineering +
+    // part-time answered 25 rows, 20 of them relaxed, and the page rendered 5).
     if (selectedCountryCode && selectedCountryCode.toLowerCase() !== "all") {
       result = result.filter((job) =>
-        matchCountryWithStrictFallback(job.country, job.location, selectedCountryCode)
+        passesFilter(job, "other_countries", (j) => matchCountryWithStrictFallback(j.country, j.location, selectedCountryCode))
       );
     }
 
     if (selectedLocation) {
       result = result.filter((job) =>
-        (job.location || "").toLowerCase().includes(selectedLocation.toLowerCase())
+        passesFilter(job, "place", (j) => (j.location || "").toLowerCase().includes(selectedLocation.toLowerCase()))
       );
     }
 
     if (selectedWorkModel) {
-      result = result.filter((job) => matchesWorkModelFilter(job, selectedWorkModel));
+      result = result.filter((job) => passesFilter(job, "work_model", (j) => matchesWorkModelFilter(j, selectedWorkModel)));
     }
 
     if (selectedLevel) {
       result = result.filter((job) =>
-        matchesExperienceLevelFilter(job, selectedLevel)
+        passesFilter(job, "seniority", (j) => matchesExperienceLevelFilter(j, selectedLevel))
       );
     }
 
     if (selectedJobType) {
-      result = result.filter((job) => matchesJobTypeFilter(job.type, selectedJobType));
+      result = result.filter((job) => passesFilter(job, "job_type", (j) => matchesJobTypeFilter(j.type, selectedJobType)));
     }
 
     // Same window as the server (datePostedCutoff); an unknown posting date never counts as recent.
     const postedCutoff = datePostedCutoff(selectedDatePosted);
     if (postedCutoff) {
       const cutoffMs = new Date(postedCutoff).getTime();
-      result = result.filter((job) => {
-        const jobTime = job.postedAt ? new Date(job.postedAt).getTime() : NaN;
+      result = result.filter((job) => passesFilter(job, "date", (j) => {
+        const jobTime = j.postedAt ? new Date(j.postedAt).getTime() : NaN;
         return !isNaN(jobTime) && jobTime >= cutoffMs;
-      });
+      }));
     }
 
     if (selectedExperience) {
       result = result.filter((job) => {
-        // Same rules as before; a lean Pro row carries the server-derived buckets instead of the description.
-        return jobMatchesExperience(job, selectedExperience);
+        // Same rules as before; a lean Pro row carries the server-derived buckets instead of the description. The
+        // level and the experience box are one seniority filter on the server, so both read the same relaxation.
+        return passesFilter(job, "seniority", (j) => jobMatchesExperience(j, selectedExperience));
       });
     }
 
