@@ -273,6 +273,16 @@ const GATE_GENERIC_TOKENS = new Set([
   "assistant", "administrator", "remote", "contract", "full", "time", "part", "level", "entry", "mid",
 ]);
 
+/**
+ * Title nouns that name a generic role slot rather than a role.
+ *
+ * Owner, 14 Dec: a sales reader (SDR / BDR / Account Executive) scored "Accounts Executive - US Accounting" at 82
+ * because "executive" and "account" are tokens of their own saved role, so a title from another field carried the role
+ * term. These words are not role evidence on their own; they still count beside a real role token, which is the
+ * difference between "Sales Executive" for a sales reader and "Accounts Executive" for the same reader.
+ */
+const ROLE_GENERIC_TITLE_NOUNS = new Set(["executive", "officer", "associate", "manager", "specialist"]);
+
 const MAX_PROFILE_SKILLS = 40;
 const MAX_PREFILTER_SKILLS = 15;
 // SQL prefilter cap (owner P0, 6 Dec): only the top 3 saved roles feed the SQL OR. A term-level cap is
@@ -705,19 +715,16 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   const isSenior = /\b(senior|sr\.?)\b/i.test(title);
   const isJuniorOrEntry = isEarlyCareerJob(job.title, job.job_type);
 
+  // Owner, 14 Dec: the entry-level seniority rule was still the old hard zero while the mid path had moved to a
+  // damping, and on a measured account it zeroed 1,563 of 3,143 Mumbai jobs - half the pool, the largest single
+  // exclusion. A stretch title is a low score, not a vanished row, so an entry or intern reader now keeps the row with
+  // the same shape the mid path uses: the score is damped above the base instead of dropped to 0.
+  let entrySeniorityFactor = 1;
   if ((userExp === "entry" || userExp === "intern") && (isSenior || isLeadOrPrincipal)) {
-    return {
-      job,
-      score: 0,
-      breakdown: {
-        roleScore: 0,
-        locationScore: 0,
-        experienceScore: 0,
-        jobTypeScore: 0,
-        recencyScore: 0,
-      },
-      reasons: ["Seniority mismatch: Senior/Staff/Lead role for entry-level seeker"],
-    };
+    const above = /\b(lead|staff|principal|head|architect)\b/i.test(title);
+    const executive = /\b(director|vp|chief|manager)\b/i.test(title);
+    entrySeniorityFactor = executive ? 0.25 : above ? 0.35 : 0.5;
+    reasons.push("Seniority mismatch: Senior/Staff/Lead role for entry-level seeker");
   }
 
   if ((userExp === "senior" || userExp === "lead") && isJuniorOrEntry) {
@@ -895,12 +902,25 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     if (exactPhraseMatch) {
       roleScore = 40;
     } else {
+      // A title that names another field cannot carry the role term on a shared word: "Accounts Payable" is finance,
+      // and "account" is a token of the reader's own "Account Executive". The exact-phrase check above still runs, so a
+      // real "Account Executive" posting keeps its 40; what stops counting is the field collision.
+      const titleFields = fieldsForTitle(title);
+      const readerFields = p.relevance?.fields;
+      const offFieldTitle = Boolean(
+        readerFields && readerFields.size > 0 && titleFields.size > 0 &&
+        !Array.from(titleFields).some((f) => readerFields.has(f)),
+      );
       let matchedTokens = 0;
+      let matchedGeneric = 0;
       for (const t of p.roleTokens) {
         if (title.includes(t)) {
-          matchedTokens++;
+          if (ROLE_GENERIC_TITLE_NOUNS.has(t) || offFieldTitle) matchedGeneric++;
+          else matchedTokens++;
         }
       }
+      // A generic title noun never carries the role term alone; it adds only beside a real role token.
+      if (matchedTokens > 0) matchedTokens += matchedGeneric;
       if (matchedTokens >= 2) {
         roleScore = 32;
         reasons.push("Strong title keyword match");
@@ -1057,7 +1077,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
 
   // Seniority factor: the 100 cap swallows the small experience penalty, so titles far above a mid
   // seeker are scaled after the cap (entry seekers are already hard-filtered above).
-  const seniorityFactor = userExp === "mid" ? seniorityFactorForMid(title) : 1;
+  const seniorityFactor = Math.min(entrySeniorityFactor, userExp === "mid" ? seniorityFactorForMid(title) : 1);
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
   // A VP or Director title for a mid-level seeker is an eligibility rule, not a score: the row is not offered at all,
   // which is why it stays 0 here rather than reading the base. Damping applies to the partial factors below.
