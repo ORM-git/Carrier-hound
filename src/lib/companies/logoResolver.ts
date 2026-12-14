@@ -100,6 +100,12 @@ export interface ResolvedLogoResult {
 export const MAX_IMAGE_BYTES = 2097152; // 2MB
 export const REQUEST_TIMEOUT_MS = 10000; // 10s
 export const MAX_REDIRECTS = 3;
+/**
+ * Deadline for a DNS lookup. Without one, a dead domain holds the caller for 10-20 seconds per attempt (twice per
+ * company, apex and www) while every HTTP deadline around it looks healthy - measured on 14 Dec 2026, when an
+ * 80-company batch took 58s and a 12-company batch took over 100s because of two unresolvable hosts.
+ */
+export const DNS_TIMEOUT_MS = 4000;
 export const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 CareerMonkeBot/1.0";
 
@@ -199,7 +205,8 @@ export type DnsLookupFn = (
  */
 export async function resolveAndValidateHost(
   rawHostname: string,
-  customLookup?: DnsLookupFn
+  customLookup?: DnsLookupFn,
+  timeoutMs: number = DNS_TIMEOUT_MS
 ): Promise<{ resolvedIp: string; family: number }> {
   let hostname = rawHostname.trim();
   // Strip IPv6 brackets if present e.g. [::1]
@@ -217,10 +224,18 @@ export async function resolveAndValidateHost(
 
   // Resolve hostname via DNS
   let records: Array<{ address: string; family: number }>;
-  if (customLookup) {
-    records = await customLookup(hostname);
-  } else {
-    records = await dns.promises.lookup(hostname, { all: true });
+  // Both paths are bounded: the real resolver and a caller's own lookup can each hang, and neither is covered by the
+  // HTTP deadline. A lookup that misses the deadline is abandoned, not awaited, and the host is refused.
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    records = await Promise.race([
+      customLookup ? customLookup(hostname) : dns.promises.lookup(hostname, { all: true }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`DNS lookup timed out after ${timeoutMs}ms: ${hostname}`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   if (!records || records.length === 0) {
