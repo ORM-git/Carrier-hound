@@ -950,6 +950,13 @@ function JobsPageInner() {
             .catch(() => null);
           return;
         }
+        // Preferences only need the session's user id, which is already in hand, so the read goes out beside
+        // the profile read instead of after it. Both feed the request the page will send, and awaiting them one
+        // after the other put two round trips in series in front of the first card: measured on a throttled
+        // phone, candidate_profiles 4179-4544ms and user_preferences 4920-5288ms, feed request out at 5461ms.
+        const prefsRead: Promise<UserPreferences | null> = u
+          ? getUserPreferences(u.id).catch(() => null)
+          : Promise.resolve(null);
         const candidateResult = await Promise.allSettled([candidatePromise]);
         if (cancelled) return;
         const cp = candidateResult[0].status === "fulfilled" ? candidateResult[0].value : null;
@@ -966,7 +973,8 @@ function JobsPageInner() {
               .catch(() => ({ apps: [] as TrackedApplication[], degraded: true }))
           : Promise.resolve({ apps: [] as TrackedApplication[], degraded: false });
         // Preferences are part of the request itself (salary currency, saved filters), so they do gate it.
-        const prefs: UserPreferences | null = u ? await getUserPreferences(u.id).catch(() => null) : null;
+        // Started above, beside the profile read; awaited here.
+        const prefs: UserPreferences | null = await prefsRead;
         if (cancelled) return;
 
         setUser(u);
