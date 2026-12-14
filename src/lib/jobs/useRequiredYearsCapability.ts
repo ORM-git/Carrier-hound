@@ -54,7 +54,10 @@ export function useRequiredYearsCapability(): {
     let payload: any = null;
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
     const ctl = typeof AbortController === "function" ? new AbortController() : null;
-    const timer = setTimeout(() => ctl?.abort(), YEARS_CAPABILITY_FETCH_DEADLINE_MS);
+    // Set when this check has given up. The retry below must not start a request after that: it would leave a
+    // waiter on a shared entry nobody is waiting for any more, and the next refresh would join that request.
+    let abandoned = false;
+    const timer = setTimeout(() => { abandoned = true; ctl?.abort(); }, YEARS_CAPABILITY_FETCH_DEADLINE_MS);
     try {
       if (typeof fetch === "function") {
         deadlineTimer = undefined;
@@ -66,13 +69,19 @@ export function useRequiredYearsCapability(): {
         // cannot become two hung reads.
         const once = async (): Promise<any> => {
           // Shared in flight with countryEqualityFromCapabilities, which reads the same endpoint on the same load.
-          // The deadline above still bounds this call; the shared request is not aborted with it, because the other
-          // reader has no deadline of its own and would lose an answer it is entitled to.
-          return await fetchJsonShared<any>("/api/jobs/capabilities", { cache: "no-store" });
+          // The deadline above still bounds this call, and it is passed down so the shared entry learns when this
+          // caller has given up: without that, a request that never settles stays shared and the next refresh joins
+          // it, which is how the years filter stayed unavailable until reload. The request itself is not aborted,
+          // because the other reader has no deadline of its own and is still entitled to the answer.
+          return await fetchJsonShared<any>("/api/jobs/capabilities", {
+            cache: "no-store",
+            deadlineMs: YEARS_CAPABILITY_FETCH_DEADLINE_MS,
+          });
         };
         const read = (async () => {
           const first = await once().catch(() => null);
           if (first) return first;
+          if (abandoned) throw new Error("capability deadline");
           return await once();
         })();
         read.catch(() => {});
