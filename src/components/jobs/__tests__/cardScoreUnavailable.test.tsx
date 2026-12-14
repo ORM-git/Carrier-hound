@@ -15,12 +15,20 @@ afterEach(() => { cleanup(); });
  * The card's score states, one test per cell.
  *
  * Owner, 13 Dec, verbatim: "Score dikhaoo sabka dikhao ... sabka 6 ka 6 mat dikhaoo. only 3 dikhao overall jitna ata
- * he and baki 3 jisme jyada hoane" - then, on seeing seven 0%s in a row on his own Pro page: the card never prints 0.
- * A computed 0 and a placeholder 0 are the same thing to a reader, and a row the scoring had nothing to say about is
- * not worth a percentage. So a row with no score and a row that scored exactly 0 both print the honest sentence, and
- * the row's own scoreBasis on the wire ("computed" / "computed-zero" / "not-computed") is what tells them apart after
- * the fact. Guests get no slot at all: with no answers there is no calculation, and a page of 0%s would tell a
- * stranger the site has nothing for them.
+ * he and baki 3 jisme jyada hoane" - then, on seeing seven 0%s in a row on his own Pro page, he asked for those to
+ * stop being printed as percentages, which is how the placeholder tile was born.
+ *
+ * Owner, 14 Dec, verbatim (relayed): "every card carries a score, including Broader match and other-category cards.
+ * No card may render without a number." On his own Pro feed that placeholder was the visible defect: 31 of 46 cards
+ * read "Not scored yet" because those rows had been scored and came out at exactly 0. A computed 0 is an answer, so
+ * it prints 0%. The placeholder is only for a row nobody scored at all.
+ *
+ * The wire names the two cases: "computed-zero" is a real calculation whose parts all came out empty, "not-computed"
+ * is a row the scorer never saw. The card reads that word (scoreIsComputed) instead of inferring it from the number,
+ * so "we rated this 0" and "we never rated it" can never be the same rendering again.
+ *
+ * Guests get no slot at all: with no answers there is no calculation, and a page of 0%s would tell a stranger the
+ * site has nothing for them.
  *
  * Off-category rows are not a card state: the relaxation ladder must never produce one, so the card has nothing to
  * say about them. The ladder owns that rule.
@@ -75,11 +83,23 @@ describe("the card's score states", () => {
     expect(body()).not.toContain("+Score");
   });
 
-  it("Pro, a score that came out exactly 0: the same few words, never 0%", () => {
-    renderCard({ matchScore: 0 });
+  // Owner, 14 Dec: no card renders without a number. A row the scorer rated at exactly 0 prints 0% - it was scored,
+  // and the placeholder said otherwise. This is the assertion that fails if that placeholder ever comes back.
+  it("Pro, a score that came out exactly 0: prints 0%, never the placeholder", () => {
+    renderCard({ job: { ...fixtureJob(1), scoreBasis: "computed-zero" }, matchScore: 0 });
+    expect(slots()).toBeGreaterThan(0);
+    expect(body()).toContain("0%");
+    expect(body()).not.toContain("Not scored yet");
+    expect(screen.queryAllByTestId("card-score-unavailable").length).toBe(0);
+    expect(screen.queryAllByTestId("mobile-card-score-unavailable").length).toBe(0);
+  });
+
+  // The same number, but the wire says nobody scored it. A 0 the scorer never produced is not a 0% match, so the
+  // placeholder is the honest answer there and the basis is what tells the two apart.
+  it("Pro, a 0 the wire marks not-computed: the placeholder, not 0%", () => {
+    renderCard({ job: { ...fixtureJob(1), scoreBasis: "not-computed" }, matchScore: 0 });
     expect(body()).toContain("Not scored yet");
     expect(body()).not.toMatch(/0%/);
-    expect(screen.getAllByTestId("card-score-unavailable").length).toBeGreaterThan(0);
   });
 
   it("entitlement unknown with a real score: the number still prints", () => {
