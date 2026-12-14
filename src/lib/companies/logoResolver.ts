@@ -799,7 +799,10 @@ export async function downloadAndValidateImage(
     // An .ico is a container of frames, not an image. Convert its largest frame to PNG before any validation so the
     // hosted asset stays inside the four-extension contract (png/jpg/webp/gif) and the size check measures the
     // decoded pixels rather than a frame header's claim. An undecodable frame refuses the candidate.
-    let payload = buffer;
+    // Declared as Buffer rather than inferred from Buffer.from(ArrayBuffer): the ICO decode below returns a
+    // sharp-owned buffer, which is legitimately Buffer<ArrayBufferLike> and may not be ArrayBuffer-backed. The
+    // inferred narrow type is what made `payload = converted.buffer` a type error; the declared type is honest.
+    let payload: Buffer = buffer;
     let meta = getCleanImageMeta(rawType, payload, url);
     if (getImageDimensions(payload)?.type === "ico") {
       const converted = await decodeIcoFrameToPng(payload);
