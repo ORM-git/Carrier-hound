@@ -6,6 +6,9 @@
  * needs a session, and it sets the timestamp ONCE - a second call is a no-op that reports `alreadyDone`.
  *
  * The marker is durable and never cleared: once a reader has had their one open card, the state is theirs to keep.
+ * It lives in this account's auth user_metadata, not in a new column: the owner's rule is that schema changes are his,
+ * one at a time, with a pre-check - so a single timestamp goes where the schema already has a home for it, and the feed
+ * reads it off the auth call it already makes.
  */
 
 import { NextResponse } from "next/server";
@@ -21,14 +24,14 @@ function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: NO_STORE });
 }
 
-async function userIdFrom(request: Request, admin: any): Promise<string | null> {
+async function userFrom(request: Request, admin: any): Promise<any | null> {
   const header = request.headers.get("authorization") || "";
   const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
   if (!token) return null;
   try {
     const { data, error } = await admin.auth.getUser(token);
     if (error || !data?.user?.id) return null;
-    return data.user.id as string;
+    return data.user;
   } catch {
     return null;
   }
@@ -38,27 +41,22 @@ export async function POST(request: Request) {
   const admin = getSupabaseAdminClient();
   if (!admin) return json({ error: "unavailable" }, 503);
 
-  const userId = await userIdFrom(request, admin);
-  if (!userId) return json({ error: "unauthorized" }, 401);
+  const user = await userFrom(request, admin);
+  if (!user?.id) return json({ error: "unauthorized" }, 401);
 
   try {
-    const { data: existing, error: readError } = await admin
-      .from("user_preferences")
-      .select("post_onboarding_demo_at")
-      .eq("user_id", userId)
-      .maybeSingle();
-    if (readError && readError.code !== "PGRST116") {
-      log.warn("post-onboarding demo: read failed", { error: readError.message });
-      return json({ recorded: false, reason: "read_failed" }, 200);
+    const metadata = (user.user_metadata as Record<string, any>) || {};
+    // Written once and never cleared: a second call reports the existing timestamp instead of moving it.
+    if (typeof metadata.post_onboarding_demo_at === "string" && metadata.post_onboarding_demo_at) {
+      return json({ recorded: true, alreadyDone: true }, 200);
     }
-    if (existing?.post_onboarding_demo_at) return json({ recorded: true, alreadyDone: true }, 200);
-
     const now = new Date().toISOString();
-    const write = existing
-      ? await admin.from("user_preferences").update({ post_onboarding_demo_at: now }).eq("user_id", userId).is("post_onboarding_demo_at", null)
-      : await admin.from("user_preferences").insert({ user_id: userId, post_onboarding_demo_at: now });
-    if (write?.error) {
-      log.warn("post-onboarding demo: write failed", { error: write.error.message });
+    const { error } = await admin.auth.admin.updateUserById(user.id, {
+      // Merged, never replaced: this is the account's whole metadata object, not a column.
+      user_metadata: { ...metadata, post_onboarding_demo_at: now },
+    });
+    if (error) {
+      log.warn("post-onboarding demo: write failed", { error: error.message });
       return json({ recorded: false, reason: "write_failed" }, 200);
     }
     return json({ recorded: true, alreadyDone: false }, 200);

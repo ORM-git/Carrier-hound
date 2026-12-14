@@ -306,7 +306,7 @@ async function getHandler(
               supabaseAdmin
                 .from("user_preferences")
                 // preferred_skills rides along: the builder reads it off this row instead of issuing its own read.
-                .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter, preferred_skills, post_onboarding_demo_at")
+                .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter, preferred_skills")
                 .eq("user_id", user.id)
                 .maybeSingle(),
               PREPOOL_READ_BUDGET_MS,
@@ -332,7 +332,9 @@ async function getHandler(
           // that preference (eligibility_filter, plus the eligibility=on|off param). The recommended feed used to
           // apply the rule unconditionally, so a reader who had turned it off in search still had it applied here.
           eligibilityFilterPref = (prefs as any)?.eligibility_filter;
-          postOnboardingDemoAt = Boolean((prefs as any)?.post_onboarding_demo_at);
+          // The marker lives in this account's auth user_metadata, written only by /api/demo/post-onboarding. It rides
+          // on the auth call this route already makes, so it costs nothing extra and needs no schema change.
+          postOnboardingDemoAt = Boolean((user.user_metadata as any)?.post_onboarding_demo_at);
 
           if (prefs) {
             dbAnswers = {
