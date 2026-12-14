@@ -857,14 +857,27 @@ export function clampMatchScore(score: number): number {
 // Owner, 14 Dec: the piecewise curve removed on 14 Dec is back, on the owner's call, exactly as it was: raw 0 -> 50,
 // raw 78 -> 95, raw 100 -> 99, linear in between, floor 50 for every positive score, cap 99. Ranking is untouched -
 // the feed is ordered by the raw total and this only changes the number printed on top of it.
+/**
+ * What a row that shares nothing with the resume displays.
+ *
+ * Owner, 14 Dec, on his live feed with zeros on it: "zero to nhi rakhna he 30 40 hi dedo" and "Jobright ka match nhi
+ * ho rha to thodi na wo zero deta he". A zero reads as a broken measurement rather than a low match, and the ring
+ * renders empty with no tier word. 35 sits inside the range he gave and below the curve's floor of 50, so a row that
+ * matches nothing still reads lower than a row that matches a little - the order is preserved, not flattened.
+ *
+ * This supersedes the 13 Dec rule that a genuine zero prints 0. That rule was written when a zero was rare and meant
+ * "we measured this and it is nothing"; now that the number is the resume against the job, a zero is common. Raise it
+ * to 40 by changing this line.
+ */
+export const ZERO_MATCH_DISPLAY = 35;
+
 export function remapMatchScore(raw: number): number {
   if (typeof raw !== "number" || Number.isNaN(raw)) return MATCH_SCORE_FLOOR;
   const r = Math.max(0, Math.min(100, raw));
-  // Owner, 13 Dec 20:20: a row whose relevance is genuinely zero shows 0, not the floor. Measured on live before this:
-  // Marketing + India served 65 of 75 cards at 50%, and the two sampled rows scored total 0 with all five breakdown
-  // parts at zero - a number invented over an empty breakdown. Only the exact zero moves; the curve above it, and
-  // every anchor on it (78 -> 95, 100 -> 99), is unchanged.
-  if (r <= 0) return 0;
+  // Owner, 13 Dec 20:20, superseded on 14 Dec (see ZERO_MATCH_DISPLAY): a row whose relevance is genuinely zero used
+  // to print 0 rather than the curve's floor. It now prints the zero floor, and only the exact zero moves: the curve
+  // above it, and every anchor on it (78 -> 95, 100 -> 99), is unchanged.
+  if (r <= 0) return ZERO_MATCH_DISPLAY;
   const v = r <= 78 ? 50 + (r * 45) / 78 : 95 + ((r - 78) * 4) / 22;
   return Math.round(Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, v)) * 100) / 100;
 }

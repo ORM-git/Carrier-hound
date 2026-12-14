@@ -3,7 +3,7 @@ vi.mock("@/lib/onboarding/resumeParse", () => ({ loadResumeProfileForRanking: vi
 vi.mock("@/config/onboarding", () => ({ isOnboardingStep2EnabledServer: () => true }));
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "../displayScore";
 import { scoreJobRecommendation, unstatedSidesFor } from "../recommendations";
-import { remapMatchScore } from "@/lib/matcher/scoring";
+import { MATCH_SCORE_FLOOR, ZERO_MATCH_DISPLAY, remapMatchScore } from "@/lib/matcher/scoring";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 
 const SAMPLE = {
@@ -18,6 +18,31 @@ const SAMPLE = {
 const row = { id: "51dbea38-a70d-4de8-a940-f18f0eca6ed7", title: "Frontend Engineer", remote: true, remote_scope: "worldwide", job_type: "full-time", country_code: "US", location: "Remote", category: "engineering", description: "React TypeScript applications", skills: ["React", "TypeScript"], posted_at: "2026-11-01" };
 const prefs = { roles: ["Frontend Engineer"], experience_level: "mid", remote_preference: "remote", locations: ["United States"], employment_types: ["full-time"] };
 function db(data: any, error: any = null) { const eq = vi.fn(() => ({ maybeSingle: async () => ({ data, error }) })); return { from: vi.fn(() => ({ select: () => ({ eq }) })), eq }; }
+
+describe("no card prints a zero", () => {
+  // Owner, 14 Dec, on a live feed with zeros on it: "zero to nhi rakhna he 30 40 hi dedo" and "Jobright ka match nhi
+  // ho rha to thodi na wo zero deta he". The floor lives in the display curve, not in a wrapper, so every surface that
+  // prints a score - feed, detail, Top Ten, the card path, the order map - gets it from one place.
+  const answers = { roles: ["Frontend Engineer"], resumeProfile: { jobTitles: ["Senior Frontend Engineer"], skills: ["React", "TypeScript"], yearsOfExperience: 4 } } as any;
+  const nothingInCommon = { ...row, title: "Warehouse Operative", category: "logistics", skills: [], description: "" };
+
+  it("a row that shares nothing with the resume displays the zero floor, not 0", () => {
+    const raw = scoreJobRecommendation(nothingInCommon as any, answers).score;
+    expect(raw).toBe(0);
+    expect(sharedDisplayScore(nothingInCommon as any, answers)).toBe(ZERO_MATCH_DISPLAY);
+  });
+
+  it("keeps the order: the zero floor reads lower than the smallest positive score", () => {
+    // 35 < 50, so a job that matches nothing still reads below a job that matches a little. Flooring upward past the
+    // curve's own floor would be the inversion; this is not that.
+    expect(ZERO_MATCH_DISPLAY).toBeLessThan(MATCH_SCORE_FLOOR);
+    expect(remapMatchScore(0.1)).toBeGreaterThan(ZERO_MATCH_DISPLAY);
+  });
+
+  it("still returns null when there is nothing to score with, so the floor never invents a number", () => {
+    expect(sharedDisplayScore(nothingInCommon as any, null)).toBeNull();
+  });
+});
 
 describe("an unstated part says which side was silent", () => {
   // Owner, 14 Dec: a tile that says only "not stated" makes the reader work out whose side is missing. The scorer
