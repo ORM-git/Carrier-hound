@@ -18,7 +18,7 @@ vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.f
 
 import JobsPage from "@/app/jobs/page";
 
-const TWELVE = Array.from({ length: 12 }, (_, i) =>
+const TEN = Array.from({ length: 10 }, (_, i) =>
   fixtureJob(i + 1, {
     id: `demo-${i + 1}`,
     title: `Demo Role ${i + 1}`,
@@ -51,17 +51,17 @@ function installFetch() {
     }
     if (url.startsWith("/api/jobs/demo/session")) {
       if (!demoRoutesLive) return jsonResponse({ error: "not_found" }, false, 404);
-      return jsonResponse({ token: "demo-token", ids: TWELVE.map((job) => job.id) });
+      return jsonResponse({ token: "demo-token", ids: TEN.map((job) => job.id) });
     }
     if (url.startsWith("/api/jobs/demo?")) {
       if (!demoRoutesLive) return jsonResponse({ error: "not_found" }, false, 404);
       const parsed = new URL(url, "https://x.test");
       const id = parsed.searchParams.get("id");
       if (id) {
-        const one = TWELVE.find((job) => job.id === id);
+        const one = TEN.find((job) => job.id === id);
         return one ? jsonResponse({ jobs: [one] }) : jsonResponse({ error: "not_found" }, false, 404);
       }
-      return jsonResponse({ jobs: TWELVE });
+      return jsonResponse({ jobs: TEN });
     }
     return jsonResponse({}, false, 404);
   }) as typeof fetch;
@@ -93,7 +93,7 @@ describe("the demo's category step", () => {
     expect(demoCalls()).toHaveLength(0);
   });
 
-  it("opens the tour on the chosen category, with the twelve rows the session minted", async () => {
+  it("opens the tour on the chosen category, with the ten rows the session minted", async () => {
     render(<JobsPage />);
     const rows = await screen.findAllByTestId("demo-category-option");
     fireEvent.click(rows[0]);

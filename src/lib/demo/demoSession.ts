@@ -1,9 +1,9 @@
 /**
- * The guest demo's session token: the twelve job ids a visitor may see unmasked, for fifteen minutes.
+ * The guest demo's session token: the ten job ids a visitor may see unmasked, for fifteen minutes.
  *
  * Owner, 14 Dec: a guest who takes the demo sees the five follow-up steps with every card unblocked, then signs up.
  * That data cannot come from the guest feed, which withholds location and salary from every guest, so the demo needs
- * a scoped read of its own: the session names twelve ids and the read route serves exactly those, unmasked. The ids
+ * a scoped read of its own: the session names ten ids and the read route serves exactly those, unmasked. The ids
  * have to be unforgeable, because a token the browser can edit is the whole paywall - any guest could ask for any
  * job's real salary by changing an id.
  *
@@ -18,8 +18,14 @@
 /** Fifteen minutes: the tour, the pricing return, and a margin. After that the funnel falls back to sign-up. */
 export const DEMO_SESSION_TTL_SECONDS = 900;
 
-/** The twelve rows the tour shows. The read route serves nothing outside the token, so this is also its ceiling. */
-export const DEMO_SESSION_MAX_IDS = 12;
+/**
+ * How many rows the tour shows - the one number to change if the demo's weight ever changes.
+ *
+ * Owner, 14 Dec: "not everything, the first 5 to 10 cards, all with full real data." Ten, at the top of that range, and
+ * every one of them unmasked. This is the session's ceiling as well as the query's limit: the read route serves nothing
+ * outside the token, so moving this one number moves the whole demo.
+ */
+export const DEMO_SESSION_MAX_IDS = 10;
 
 /** Domain separation, so this key can never collide with another use of the same secret. */
 const KEY_LABEL = "cm-demo-session-v1";
@@ -27,9 +33,9 @@ const KEY_LABEL = "cm-demo-session-v1";
 type DemoPayload = {
   /** Version, so a later shape can be told apart rather than guessed at. */
   v: 1;
-  /** The category the twelve were chosen for. */
+  /** The category the ten were chosen for. */
   c: string;
-  /** The twelve job ids, in the order the tour shows them. */
+  /** The ten job ids, in the order the tour shows them. */
   i: string[];
   /** Expiry, epoch milliseconds. */
   e: number;
@@ -85,7 +91,7 @@ export interface MintDemoSessionInput {
 }
 
 /**
- * Signs the ids into a token. Throws on an empty set, an empty category or more than twelve ids: every one of those
+ * Signs the ids into a token. Throws on an empty set, an empty category or more than ten ids: every one of those
  * is a caller bug, and a token that means nothing should not be minted quietly.
  */
 export async function mintDemoSession(input: MintDemoSessionInput): Promise<string> {

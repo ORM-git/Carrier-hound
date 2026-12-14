@@ -95,9 +95,17 @@ export function demoPricingHref(category: string): string {
   return `/pricing?next=${encodeURIComponent(demoReturnHref(category))}&${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`;
 }
 
-/** Step 5 for a guest: sign up first, and sign-up hands them to pricing with the return state intact. */
+/**
+ * Step 5 for a guest: sign up, then onboarding, then the resume it needs, then pricing, then the return state.
+ *
+ * Owner, 14 Dec, verbatim: "uske baad sign up and then onboarding then resume uploading then direct pricing page".
+ * So the chain is carried by `next` at each hop rather than by any screen hardcoding the next one: sign-up hands the
+ * reader to the demo's own onboarding arrival (requireResume), that onboarding's Finish hands them to the demo's own
+ * pricing visit (demo marker, return state in its own next), and pricing's "not now" path lands back on the masked
+ * feed. Each hop stays a plain same-site path, so every existing returnTo validator keeps working unchanged.
+ */
 export function demoSignupHref(category: string): string {
-  return `/signup?next=${encodeURIComponent(demoPricingHref(category))}`;
+  return `/signup?next=${encodeURIComponent(demoOnboardingHref(demoPricingHref(category)))}`;
 }
 
 /** Where step 5 sends the reader: an account is the only difference between the two. */
@@ -119,6 +127,21 @@ export function isDemoOriginTarget(target: string | null | undefined): boolean {
   if (queryAt < 0) return false;
   const params = new URLSearchParams(target.slice(queryAt + 1));
   return params.get(DEMO_MARKER_PARAM) === DEMO_MARKER_VALUE;
+}
+
+/**
+ * Is this destination the demo's own onboarding arrival? It is what the funnel's sign-up now lands on, and the auth
+ * hand-off must leave it exactly as it is: wrapping it again would send a reader through onboarding twice, the second
+ * time without the resume requirement that the first pass enforced.
+ */
+export function isDemoOnboardingTarget(target: string | null | undefined): boolean {
+  if (!target) return false;
+  const path = target.split(/[?#]/)[0];
+  if (path !== "/onboarding") return false;
+  const queryAt = target.indexOf("?");
+  if (queryAt < 0) return false;
+  const params = new URLSearchParams(target.slice(queryAt + 1));
+  return requiresResumeOnboarding(params.get(DEMO_REQUIRE_RESUME_PARAM));
 }
 
 /** Does this arrival ask for onboarding to require a resume? */

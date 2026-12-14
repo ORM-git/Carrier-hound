@@ -11,6 +11,7 @@ import {
   demoReturnHref,
   demoSignupHref,
   isDemoLastStep,
+  isDemoOnboardingTarget,
   isDemoOriginTarget,
   parseDemoQuery,
   requiresResumeOnboarding,
@@ -65,13 +66,38 @@ describe("the URLs the funnel walks survive the real validators", () => {
     expect(safeInternalPath(next)).toBe("/demo?category=engineering&phase=post_pricing");
   });
 
-  it("survives sign-up and lands on pricing, not on the app", () => {
+  it("walks the owner's order end to end: sign up, onboarding with the resume, then pricing, then the masked feed", () => {
+    // Owner, 14 Dec: "sign up and then onboarding then resume uploading then direct pricing page".
     const signup = demoSignupHref("engineering");
-    const url = new URL(signup, "https://x.test");
-    expect(url.pathname).toBe("/signup");
-    const next = getValidReturnUrl(url.searchParams.get("next"), "/jobs");
-    expect(next).toBe(demoPricingHref("engineering"));
-    expect(isDemoOriginTarget(next)).toBe(true);
+    const signupUrl = new URL(signup, "https://x.test");
+    expect(signupUrl.pathname).toBe("/signup");
+
+    // hop 1: sign-up hands the reader to onboarding, which requires the resume
+    const onboarding = getValidReturnUrl(signupUrl.searchParams.get("next"), "/jobs");
+    const onboardingUrl = new URL(onboarding, "https://x.test");
+    expect(onboardingUrl.pathname).toBe("/onboarding");
+    expect(onboardingUrl.searchParams.get("requireResume")).toBe(DEMO_REQUIRE_RESUME_VALUE);
+    expect(isDemoOnboardingTarget(onboarding)).toBe(true);
+
+    // hop 2: onboarding's Finish hands them to the demo's own pricing visit
+    const pricing = getValidReturnUrl(onboardingUrl.searchParams.get("next"), "/jobs");
+    expect(pricing).toBe(demoPricingHref("engineering"));
+    expect(isDemoOriginTarget(pricing)).toBe(true);
+
+    // hop 3: pricing's "not now" path lands back on the one-open masked feed
+    const back = safeInternalPath(new URL(pricing, "https://x.test").searchParams.get("next"));
+    expect(back).toBe("/demo?category=engineering&phase=post_pricing");
+    // Narrowed for tsc: safeInternalPath answers string | null, and a null here means the demo's return hop lost its
+    // `next`, which the assertion above already fails on. Throwing keeps the line below from compiling against null.
+    if (back === null) throw new Error("the demo return hop lost its next");
+    expect(parseDemoQuery(new URL(back, "https://x.test").search).phase).toBe("post_pricing");
+  });
+
+  it("does not treat an ordinary onboarding arrival as the demo's", () => {
+    expect(isDemoOnboardingTarget("/onboarding?next=%2Fjobs")).toBe(false);
+    expect(isDemoOnboardingTarget("/onboarding")).toBe(false);
+    expect(isDemoOnboardingTarget("/jobs")).toBe(false);
+    expect(isDemoOnboardingTarget(null)).toBe(false);
   });
 
   it("survives the onboarding hand-off with the resume requirement intact", () => {

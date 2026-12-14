@@ -5,14 +5,14 @@
  *
  * Owner, 14 Dec: during the five follow-up steps the guest sees the whole card unblocked. That data cannot come from
  * the guest feed - the feed withholds location and salary from every guest - so the server exposes a scoped demo read
- * behind NEXT_PUBLIC_GUEST_DEMO_ENABLED: a session names twelve job ids for one category for fifteen minutes, and only those
+ * behind NEXT_PUBLIC_GUEST_DEMO_ENABLED: a session names ten job ids for one category for fifteen minutes, and only those
  * rows are served unmasked.
  *
  * The two phases read different amounts on purpose:
- *   tour          GET /api/jobs/demo?token=...            the twelve rows, every card open
+ *   tour          GET /api/jobs/demo?token=...            the ten rows, every card open
  *   post_pricing  GET /api/jobs/demo?token=...&id=<top>   the single row left open; the rest of the page is the
  *                                                          normal masked guest feed
- * Reading the twelve again after the pricing return would hand a guest the whole unlocked set a second time, which is
+ * Reading the ten again after the pricing return would hand a guest the whole unlocked set a second time, which is
  * exactly the state the funnel exists to end.
  *
  * While NEXT_PUBLIC_GUEST_DEMO_ENABLED is off both routes answer 404. That is not an error state here: the funnel ships dark and
@@ -32,7 +32,7 @@ import type { DemoPhase } from "@/lib/demo/demoFunnel";
 export type DemoFeedStatus = "idle" | "loading" | "ready" | "empty" | "rate_limited" | "unavailable" | "error";
 
 export interface DemoFeed {
-  /** The twelve rows the tour renders. Empty outside the tour phase. */
+  /** The ten rows the tour renders. Empty outside the tour phase. */
   rows: LiveJob[];
   /** The one row the post-pricing state leaves open. Null outside that phase. */
   topRow: LiveJob | null;
@@ -91,7 +91,7 @@ export function useDemoFeed(input: {
   const [topRow, setTopRow] = useState<LiveJob | null>(null);
   const [status, setStatus] = useState<DemoFeedStatus>("idle");
   const [attempt, setAttempt] = useState(0);
-  // The token outlives the phase change: the post-pricing read has to name the same twelve the tour showed.
+  // The token outlives the phase change: the post-pricing read has to name the same ten the tour showed.
   const sessionRef = useRef<{ category: string; token: string; ids: string[] } | null>(null);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
