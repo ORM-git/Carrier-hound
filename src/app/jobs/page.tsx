@@ -3375,7 +3375,6 @@ function JobsPageInner() {
                         // carries no number at all is the emergency deadline read (no preferences read, so nothing
                         // was scored): that one shows the explicit unavailable tile, never the resume prompt, because
                         // a resume cannot change a list that was never ranked against the reader.
-                        const outsideCategory = categorySplit.firstRelaxedIndex >= 0 && index >= categorySplit.firstRelaxedIndex;
                         const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
@@ -3432,7 +3431,6 @@ function JobsPageInner() {
                               planUnknown={planUnknown}
                               isSaved={isSaved}
                               matchScore={matchScore}
-                              scoreHidden={outsideCategory}
                               signedIn={Boolean(user)}
                               scoreUnavailable={entitlementUnknown}
                               isRecent={isRecent}

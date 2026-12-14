@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { categoryKey, orderByExactCategory, splitByExactCategory } from "@/lib/jobs/exactCategory";
 
 /**
@@ -87,5 +89,15 @@ describe("exact category first", () => {
     expect(categoryKey("Design")).toBe("design");
     expect(categoryKey(" design ")).toBe("design");
     expect(orderByExactCategory([{ category: "Design" }, { category: "other" }], "design")).toHaveLength(2);
+  });
+
+  it("the jobs page draws the divider only where a boundary exists", () => {
+    const page = fs.readFileSync(path.join(__dirname, "..", "..", "..", "app", "jobs", "page.tsx"), "utf8");
+    // Gated on the index the split reports, which is -1 for an all-exact list and for a reader who picked no
+    // category, so neither draws a divider.
+    expect(page).toContain('data-testid="category-boundary"');
+    expect(page).toContain("More jobs outside");
+    expect(page).toContain("index === categorySplit.firstRelaxedIndex &&");
+    expect(page).toContain("splitByExactCategory(listedJobs, selectedCategory)");
   });
 });
