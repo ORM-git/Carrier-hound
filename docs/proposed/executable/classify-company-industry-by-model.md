@@ -15,13 +15,21 @@ active jobs:
 | rules, name + domain only | 3,678 (17.0%) | 135,267 (19.9%) |
 | rules, with job titles as a field | 9,852 (45.5%) | 363,833 (53.5%) |
 
-Audited precision (n=80 and n=130, two samples, verdicts in the audit CSVs):
+Audited precision (four samples; verdicts in the audit CSVs). The only comparison between passes that means
+anything is the like-for-like one, on the same uniform + job-weighted shape: 65.8% for the shipped pass, 74.6% for
+the title pass.
 
 | evidence that decided the row | precision |
 | --- | --- |
 | name / domain / curated override | 92-95% |
-| job description | 42-66% (depends on the sample's sector mix) |
-| job title | 64% strict, 86% counting partial hits (n=14, too small to promise) |
+| job description | 42% (n=42, uniform + job-weighted sample) |
+| job title | 69% strict, 87% counting partial hits (n=40, targeted at the sectors most likely to be ticked) |
+| job title, gated on the company's own titles agreeing (2 of 3) | 69% strict, 87% with partials; banking-fintech 62% (n=14) |
+
+The gate does not fix the sectors that matter. On 40 targeted rows it leaves banking-fintech at 62%, and two of
+the 40 are companies whose postings genuinely span sectors - a holding company that owns 45 software businesses
+and a school-superintendent search firm - where the agreeing titles agree on the client or the internal function
+rather than on the employer. The gate has no way to notice that agreement is about the wrong thing.
 
 The residual after the title pass is 11,802 companies holding 315,677 feed jobs: staffing agencies, obscure brand
 names, and companies in sectors the taxonomy has no id for. Term tuning does not reach them. That is what this
