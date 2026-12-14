@@ -39,7 +39,12 @@ const base = {
   salary_max: 5000,
   currency: "USD",
 };
-const answers: OnboardingAnswers = { roles: ["Frontend Engineer"], minSalary: 50000, salaryCurrency: "USD" };
+// Owner, 14 Dec: the score is the parsed resume against the job, so this reader has one - without it every score is
+// null and "the period alone flips the number" cannot be measured.
+const answers: OnboardingAnswers = {
+  roles: ["Frontend Engineer"], minSalary: 50000, salaryCurrency: "USD",
+  resumeProfile: { jobTitles: ["Frontend Engineer"], skills: ["React"], preferredRoles: ["Frontend Engineer"], yearsOfExperience: 5 },
+};
 // Current rules: yearly 5000 < 50000 -> excluded; monthly 60000 / hourly 10.4M -> pass; null/blank -> implicit
 // (5000 < 25000 -> x12) pass; an explicit but unrecognised period ("weekly") is taken as-is -> excluded.
 const PERIODS = ["yearly", "monthly", "hourly", null, "", "weekly"] as const;

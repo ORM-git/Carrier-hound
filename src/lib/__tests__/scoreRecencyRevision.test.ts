@@ -59,44 +59,50 @@ const row = {
   currency: "USD",
   salary_period: "yearly",
 };
-const answers: OnboardingAnswers = { roles: ["Frontend Engineer"] };
+// Owner, 14 Dec: the score is the parsed resume against the job, so this reader has one - without it every revision
+// is computed over a null score and the recency claims compare nothing.
+const answers: OnboardingAnswers = {
+  roles: ["Frontend Engineer"],
+  resumeProfile: { jobTitles: ["Frontend Engineer"], skills: ["React"], preferredRoles: ["Frontend Engineer"], yearsOfExperience: 5 },
+};
 
 // Continuous recency: 5 * 0.5^(ageHours/168), rounded at the display clamp. The rest of this row's score is an
 // integer (70), so the displayed score moves exactly when the integer recency contribution does.
-const TABLE: [string, number, number][] = [
-  ["posted", at(0), 75],
-  ["24h", at(24), 75],   // recency 4.53 -> 74.53 -> 75
-  ["48h", at(48), 74],   // recency 4.10 -> 74
-  ["72h", at(72), 74],   // recency 3.72 -> 74
-  ["96h", at(96), 73],   // recency 3.36 -> 73
-  ["7d exactly", at(168), 73], // recency 2.5 -> 72.5 -> 73
-  ["8d", at(192), 72],   // recency 2.26 -> 72
-  ["14d", at(336), 71],  // recency 1.25 -> 71
-  ["30d", at(720), 70],  // recency 0.26 -> 70
-  ["90d", at(2160), 70],
+// Owner, 14 Dec: recency is out of the number - it orders rows that score the same - so the displayed score for this
+// row is the same at every age below. What still moves with age is the score-input REVISION, which hashes the recency
+// input, and that is what keeps a cached number from being reused across a recency step.
+const TABLE: [string, number][] = [
+  ["posted", at(0)],
+  ["24h", at(24)],
+  ["48h", at(48)],
+  ["72h", at(72)],
+  ["96h", at(96)],
+  ["7d exactly", at(168)],
+  ["8d", at(192)],
+  ["14d", at(336)],
+  ["30d", at(720)],
+  ["90d", at(2160)],
 ];
+const SCORE = sharedDisplayScore(row, answers, true, at(0))!;
 
 describe("score-input revision follows the scorer's recency state", () => {
-  it.each([true, false])("Pro=%s: a score change changes the revision; an equal displayed score keeps it", (paid) => {
+  it.each([true, false])("Pro=%s: the number is the same at every age, and the revision still follows recency", (paid) => {
     const scores = TABLE.map(([, now]) => sharedDisplayScore(row, answers, paid, now));
-    expect(scores).toEqual(TABLE.map(([, , s]) => s));
+    expect(new Set(scores).size).toBe(1);
+    expect(scores[0]).not.toBeNull();
     const revs = TABLE.map(([, now]) => scoreInputRevision(row, paid, now));
-    for (let i = 0; i < TABLE.length; i++) {
-      for (let j = i + 1; j < TABLE.length; j++) {
-        const label = `${TABLE[i][0]} vs ${TABLE[j][0]}`;
-        if (scores[i] === scores[j]) expect(revs[i], label).toBe(revs[j]);
-        else expect(revs[i], label).not.toBe(revs[j]);
-      }
-    }
+    // Fresh and three months old are different revision states even though they print the same number: the cache
+    // never hands a row the number it held before a recency step.
+    expect(revs[0]).not.toBe(revs[revs.length - 1]);
+    expect(new Set(revs).size).toBeGreaterThan(1);
   });
 
   it("identical input and instant give an identical revision; the instant is explicit, not the wall clock", () => {
     expect(scoreInputRevision({ ...row }, true, at(5))).toBe(scoreInputRevision(row, true, at(5)));
     expect(scoreJobRecommendation(row, answers, at(1)).breakdown.recencyScore).toBeCloseTo(4.98, 2);
     expect(scoreJobRecommendation(row, answers, at(200)).breakdown.recencyScore).toBeCloseTo(2.19, 2);
-    // Ranked scores keep the fractional recency (rounded only at the display clamp)
-    expect(rankJobsByRecommendation([row], answers, at(1))[0].matchScore).toBeCloseTo(74.98, 2);
-    expect(rankJobsByRecommendation([row], answers, at(800))[0].matchScore).toBeCloseTo(70.18, 2);
+    // The ranked score is the same at both instants: age does not move the number any more.
+    expect(rankJobsByRecommendation([row], answers, at(1))[0].matchScore).toBeCloseTo(rankJobsByRecommendation([row], answers, at(800))[0].matchScore!, 6);
   });
 
   it("missing or invalid dates score no recency and never invalidate over time", () => {
@@ -106,7 +112,7 @@ describe("score-input revision follows the scorer's recency state", () => {
     ]) {
       const r = { ...row, ...dates };
       const scores = TABLE.map(([, now]) => sharedDisplayScore(r, answers, true, now));
-      expect(new Set(scores)).toEqual(new Set([70]));
+      expect(new Set(scores)).toEqual(new Set([SCORE]));
       expect(new Set(TABLE.map(([, now]) => scoreInputRevision(r, true, now))).size).toBe(1);
     }
   });
@@ -115,15 +121,15 @@ describe("score-input revision follows the scorer's recency state", () => {
     const byCreated = { ...row, posted_at: null, created_at: "2026-11-20T00:00:00Z" };
     const byFirstSeen = { ...row, posted_at: null, created_at: null, first_seen_at: "2026-11-20T00:00:00Z" };
     for (const r of [byCreated, byFirstSeen]) {
-      expect(sharedDisplayScore(r, answers, true, at(24))).toBe(75);
-      expect(sharedDisplayScore(r, answers, true, at(48))).toBe(74);
+      expect(sharedDisplayScore(r, answers, true, at(24))).toBe(SCORE);
+      expect(sharedDisplayScore(r, answers, true, at(48))).toBe(SCORE);
       expect(scoreInputRevision(r, true, at(24))).not.toBe(scoreInputRevision(r, true, at(48)));
     }
     // posted_at wins over a newer created_at: still the posted_at tier
     const postedWins = { ...row, posted_at: "2026-10-01T00:00:00Z", created_at: "2026-11-20T00:00:00Z" };
-    expect(sharedDisplayScore(postedWins, answers, true, at(1))).toBe(70);
+    expect(sharedDisplayScore(postedWins, answers, true, at(1))).toBe(SCORE);
     // A future date counts as fresh (age clamped at 0), as the scorer does today
-    expect(sharedDisplayScore(row, answers, true, at(-48))).toBe(75);
+    expect(sharedDisplayScore(row, answers, true, at(-48))).toBe(SCORE);
   });
 
   it("keeps Free paid-field isolation and the salary_period invalidation", () => {
@@ -166,9 +172,9 @@ describe("cached and feed scores across a recency step", () => {
 
   it("feed score: adopted in the same recency step, dropped after one; unknown revision never adopted", () => {
     const feed = [live(at(23), true)];
-    expect(withFeedScore(live(at(24)), feed).matchScore).toBe(75);
+    expect(withFeedScore(live(at(24)), feed).matchScore).toBe(SCORE);
     expect(withFeedScore(live(at(48)), feed).matchScore).toBeUndefined();
-    expect(reconcileFeedWithDetail(feed, live(at(96), true))[0].matchScore).toBe(73);
+    expect(reconcileFeedWithDetail(feed, live(at(96), true))[0].matchScore).toBe(SCORE);
     expect(reconcileFeedWithDetail(feed, live(at(96)))[0].matchScore).toBeNull();
     expect(reconcileFeedWithDetail(feed, live(at(20), true))).toBe(feed);
     expect(withFeedScore({ id: "j1", scoreRevision: null, matchScore: undefined }, feed).matchScore).toBeUndefined();
