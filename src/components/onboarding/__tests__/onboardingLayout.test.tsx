@@ -334,15 +334,15 @@ describe("Step 2 Skip Both and Finish", () => {
     fireEvent.click(skipRes);
     expect(screen.getAllByText("Skipped")).toHaveLength(2);
 
-    // Finish button: skipping both now asks first (owner, 14 Dec, verbatim: "Skip resume and LinkedIn upload =
-    // trigger popup 'Are you sure? AI match us 70% more accurate after resume upload'").
+    // Finish button: skipping both now asks first (owner, 14 Dec: "Skip resume and LinkedIn upload = trigger
+    // popup 'Are you sure? ...'").
     const finishBtn = screen.getByTestId("btn-onboarding-finish");
     expect(finishBtn.textContent).toBe("Skip for now & Continue to Jobs");
     fireEvent.click(finishBtn);
     expect(onFinish).not.toHaveBeenCalled();
     const dialog = screen.getByTestId("skip-upload-confirm");
     expect(dialog.textContent).toContain("Are you sure?");
-    expect(dialog.textContent).toContain("AI match us 70% more accurate after resume upload");
+    expect(dialog.textContent).toContain("Your match is 70% more accurate after a resume upload.");
 
     // "Let me upload" returns to the step and finishes nothing.
     fireEvent.click(screen.getByTestId("skip-upload-confirm-cancel"));
