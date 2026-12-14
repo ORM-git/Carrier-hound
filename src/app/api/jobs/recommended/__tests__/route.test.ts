@@ -1157,6 +1157,31 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("a Pro request that hits the deadline is never served the masked shape", async () => {
+      // Owner, 14 Dec: measured live, a Pro reader whose request hit this deadline was served "Verified Employer"
+      // cards with no apply link, and the page then dropped the rows it could not prove matched. The deadline answer
+      // knows what this request already resolved about the reader, so a resolved Pro reader gets the Pro columns.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        const body = await res.json();
+        expect(body.isPro).toBe(true);
+        expect(body.entitlementUnknown).toBeUndefined();
+        expect(body.jobs.length).toBeGreaterThan(0);
+        for (const job of body.jobs) {
+          expect(job.company).not.toBe("Verified Employer");
+        }
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 25000);
+
     it("a guest deadline answer is Free, because a guest is", async () => {
       // The other half of the same rule: with no session there is no entitlement to be unknown about, so the answer
       // keeps saying Free. Without this, "never call anyone Free" would pass while making the field meaningless.

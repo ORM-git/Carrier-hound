@@ -412,6 +412,9 @@ function JobsPageInner() {
   // The feed reports entitlementUnknown when a signed-in reader's entitlement read failed: the plan is not known,
   // which is the same window as a pending billing read and gets the same silent treatment.
   const [entitlementUnknown, setEntitlementUnknown] = useState<boolean>(false);
+  // The answer in hand came from a fallback read (the deadline or a pool timeout) and carries rows. Its rows were not
+  // selected with the reader's filters in the query, so the page must not put them through those filters again.
+  const [fallbackRows, setFallbackRows] = useState<boolean>(false);
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
   // Unknown is not Free. Until the billing answer is definitive, the feed and the detail render the
@@ -1425,6 +1428,7 @@ function JobsPageInner() {
         if (isCurrentAttempt()) {
           liveJobsRef.current = res.jobs;
           setLiveJobs(res.jobs);
+          setFallbackRows(Boolean(res.isDegraded && res.jobs.length > 0));
           setTotalCount(res.totalCount);
           setTotalCountScope(res.totalCountScope ?? "matched");
           setHasNextPage(Boolean(res.hasNextPage));
@@ -1533,6 +1537,7 @@ function JobsPageInner() {
               if (isCurrentAttempt() && !res.error && !(res.isDegraded && res.jobs.length === 0)) {
                 liveJobsRef.current = res.jobs;
                 setLiveJobs(res.jobs);
+                setFallbackRows(Boolean(res.isDegraded && res.jobs.length > 0));
                 setTotalCount(res.totalCount);
                 setTotalCountScope(res.totalCountScope ?? "matched");
                 setHasNextPage(Boolean(res.hasNextPage));
@@ -1937,6 +1942,11 @@ function JobsPageInner() {
       sourceJobs = liveJobs;
     }
 
+    // Owner, 14 Dec: a row the server served in a fallback answer is never re-filtered here. A deadline-fallback row
+    // carries no provenance at all, so `passesFilter` below cannot prove it matches and used to drop it with nothing on
+    // screen - rows the reader was sent disappeared silently, which is the same class of lie as a quiet widening. The
+    // server already applied what it could, and every row it served in a fallback says so.
+    const applyReaderFilters = !fallbackRows;
     let result = sourceJobs.filter((job) => {
       if (effectiveViewHiddenJobs) {
         return hiddenJobIds.includes(job.id);
@@ -1948,35 +1958,35 @@ function JobsPageInner() {
     // here too - otherwise the page drops exactly the rows that carry the "Broader match" pill, and a filter the
     // server deliberately opened looks on screen like it was never relaxed at all (owner, 14 Dec: engineering +
     // part-time answered 25 rows, 20 of them relaxed, and the page rendered 5).
-    if (selectedCountryCode && selectedCountryCode.toLowerCase() !== "all") {
+    if (applyReaderFilters && selectedCountryCode && selectedCountryCode.toLowerCase() !== "all") {
       result = result.filter((job) =>
         passesFilter(job, "other_countries", (j) => matchCountryWithStrictFallback(j.country, j.location, selectedCountryCode))
       );
     }
 
-    if (selectedLocation) {
+    if (applyReaderFilters && selectedLocation) {
       result = result.filter((job) =>
         passesFilter(job, "place", (j) => (j.location || "").toLowerCase().includes(selectedLocation.toLowerCase()))
       );
     }
 
-    if (selectedWorkModel) {
+    if (applyReaderFilters && selectedWorkModel) {
       result = result.filter((job) => passesFilter(job, "work_model", (j) => matchesWorkModelFilter(j, selectedWorkModel)));
     }
 
-    if (selectedLevel) {
+    if (applyReaderFilters && selectedLevel) {
       result = result.filter((job) =>
         passesFilter(job, "seniority", (j) => matchesExperienceLevelFilter(j, selectedLevel))
       );
     }
 
-    if (selectedJobType) {
+    if (applyReaderFilters && selectedJobType) {
       result = result.filter((job) => passesFilter(job, "job_type", (j) => matchesJobTypeFilter(j.type, selectedJobType)));
     }
 
     // Same window as the server (datePostedCutoff); an unknown posting date never counts as recent.
     const postedCutoff = datePostedCutoff(selectedDatePosted);
-    if (postedCutoff) {
+    if (applyReaderFilters && postedCutoff) {
       const cutoffMs = new Date(postedCutoff).getTime();
       result = result.filter((job) => passesFilter(job, "date", (j) => {
         const jobTime = j.postedAt ? new Date(j.postedAt).getTime() : NaN;
@@ -1984,7 +1994,7 @@ function JobsPageInner() {
       }));
     }
 
-    if (selectedExperience) {
+    if (applyReaderFilters && selectedExperience) {
       result = result.filter((job) => {
         // Same rules as before; a lean Pro row carries the server-derived buckets instead of the description. The
         // level and the experience box are one seniority filter on the server, so both read the same relaxation.

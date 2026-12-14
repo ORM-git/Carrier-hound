@@ -138,7 +138,14 @@ function sanitizeSearchQuery(input: string): string {
  * - Detail, company, and apply stay Pro only; salary shows for every signed-in user.
  * - Fallback when a user has no answers: latest jobs.
  */
-async function getHandler(req: Request, timing: ReturnType<typeof recommendationTiming>, deadlineMs: number) {
+async function getHandler(
+  req: Request,
+  timing: ReturnType<typeof recommendationTiming>,
+  deadlineMs: number,
+  // Owner, 14 Dec: the deadline answer has to know what this request already resolved about the reader. Filled in as
+  // soon as the entitlement read returns, so a deadline that fires later cannot report a paying reader as Free.
+  resolved: { isPro: boolean | null } = { isPro: null },
+) {
   let responseStatus = 500;
   // The request's one wall-clock ceiling, from the deadline the wrapper in GET enforces. Every stage below takes
   // whichever deadline is sooner - its own budget or the room left under this ceiling - so the stages cannot add up
@@ -307,6 +314,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
           // resolved one) and the rows stay unscored, rather than being reported as a Free verdict.
           entitlementUnknown = entitlement === null;
           isPro = entitlement ? Boolean(entitlement.isPro) : false;
+          resolved.isPro = entitlement ? Boolean(entitlement.isPro) : null;
           displayAnswers = loadedDisplayAnswers;
           const prefs = prefsResult.data;
           // Owner, 13 Dec: the eligibility filter is the reader's to turn off, and /api/jobs/search already honours
@@ -2194,6 +2202,7 @@ async function cheapDegradedResponse(
   elapsedMs: number,
   budgetMs: number,
   cfEnv?: Record<string, any>,
+  resolvedIsPro: boolean | null = null,
 ): Promise<Response> {
   // Owner, 14 Dec: this answer is composed before the entitlement read has completed, so the one thing it can know is
   // whether the request carried a session. A signed-in reader gets no Free verdict from it. Measured live: a signed-in
@@ -2224,8 +2233,16 @@ async function cheapDegradedResponse(
     const admin = getSupabaseAdminClient(cfEnv, true);
     const hasServiceKey = Boolean(getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv));
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
+    // Owner, 14 Dec: when this request already resolved the reader as Pro, this answer must not be the masked shape.
+    // Measured live: a Pro reader whose request hit this deadline was served "Verified Employer" cards with no apply
+    // link, and the page then dropped the rows it could not prove matched. Pro gets the columns a Pro card reads; a
+    // reader whose entitlement is still unknown keeps the masked shape and says the plan is unknown.
+    const proShape = resolvedIsPro === true && hasServiceKey;
+    const proCols = "id, title, company, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, apply_url, logo_url, posted_at, created_at, first_seen_at, category, country, country_code";
     // Only the columns a masked card reads: no description, no skills, no apply_url, no company identity.
-    const cols = "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code";
+    const cols = proShape
+      ? proCols
+      : "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code";
     const slug = (params.get("category") || "").toLowerCase().trim();
     const cats = slug && slug !== "all" ? expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c)) : [];
     const read = async (withCategory: boolean) => {
@@ -2252,7 +2269,33 @@ async function cheapDegradedResponse(
       return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
     }
     const reason = "deadline-fallback";
-    const jobs = rows.slice(0, pageSize).map((row: any) => ({
+    const jobs = rows.slice(0, pageSize).map((row: any) => proShape ? {
+      id: row.id,
+      title: row.title || "Untitled Position",
+      company: row.company || "Verified Employer",
+      companyGroupId: null,
+      location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+      date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
+      salary: formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || "",
+      salary_display: formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null,
+      salary_original: null,
+      category: row.category || "other",
+      remote: Boolean(row.remote),
+      remoteScope: row.remote_scope || undefined,
+      remoteEligibility: row.remote_eligibility || undefined,
+      country: displayCountry(row.country_code, row.country),
+      type: wireJobType(row.job_type),
+      directSource: Boolean(row.verified ?? true),
+      applyUrl: row.apply_url || "",
+      applyDestination: classifyApplyDestination(row.apply_url || ""),
+      description: "",
+      skills: [],
+      postedAt: row.posted_at || row.created_at,
+      firstSeenAt: row.first_seen_at ?? null,
+      logoUrl: row.logo_url ?? null,
+      logo_url: row.logo_url ?? null,
+      matchScore: null,
+    } : {
       id: row.id,
       title: row.title || "Untitled Position",
       company: "Verified Employer",
@@ -2278,7 +2321,7 @@ async function cheapDegradedResponse(
       logoUrl: null,
       logo_url: null,
       matchScore: null,
-    }));
+    });
     // A page that carries rows must not look like the end of the list. This answer has no total (unknown, never a
     // false zero) and used to carry neither a cursor nor hasNextPage, so the reader's page had nothing to continue
     // from and simply stopped - the exact end-of-list the owner keeps reporting, just without the sentence. The rows
@@ -2296,7 +2339,9 @@ async function cheapDegradedResponse(
       totalCount: null,
       degraded: reason,
       hasNextPage: Boolean(anchor.nextCursor),
-      ...(signedIn ? { entitlementUnknown: true } : { isPro: false }),
+      // A resolved Pro reader is told Pro, and the rows above are theirs to read. Only a request whose entitlement is
+      // still unknown says so, instead of claiming Free.
+      ...(proShape ? { isPro: true } : signedIn ? { entitlementUnknown: true } : { isPro: false }),
       personalized: false,
       page: 1,
       pageSize,
@@ -2327,13 +2372,14 @@ export async function GET(req: Request) {
         const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(RECOMMENDED_DEADLINE_ENV, cfEnv));
         // The race resolves with which side won; the fallback is async, so it runs after the race rather than
         // inside onExpire (which must return the same type the handler does).
+        const resolved: { isPro: boolean | null } = { isPro: null };
         return withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired"; elapsedMs: number }>(
-          async () => ({ kind: "handler", res: await getHandler(req, timing, deadlineMs) }),
+          async () => ({ kind: "handler", res: await getHandler(req, timing, deadlineMs, resolved) }),
           deadlineMs,
           (elapsedMs) => ({ kind: "expired", elapsedMs }),
         ).then((outcome) => outcome.kind === "handler"
           ? outcome.res
-          : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv));
+          : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv, resolved.isPro));
     });
   });
 }

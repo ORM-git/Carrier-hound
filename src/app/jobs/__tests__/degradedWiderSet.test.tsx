@@ -69,6 +69,25 @@ describe("a degraded feed answer that carries rows", () => {
     expect(document.body.textContent).not.toContain("wider than your filters");
   });
 
+  // Owner, 14 Dec: a row the server served in a fallback answer is never re-filtered on the client. A deadline-fallback
+  // row carries no provenance at all, so the page's own filter could not prove it matched the reader's country and
+  // dropped it - rows the reader was sent disappeared with nothing on screen. This one is in the US, the reader's
+  // country is IN, and it must still render.
+  it("renders a fallback row that does not match the reader's own filter literally", async () => {
+    window.history.replaceState(null, "", "/jobs?country=IN");
+    h.transport = async () => ({
+      ...page([fixtureJob(1, { country: "US", location: "Boston, MA" })], false, 1),
+      isDegraded: true,
+      degradedReason: "deadline-fallback",
+      entitlementUnknown: true,
+    });
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBe(1));
+    expect(document.querySelector('[data-job-id="fx-1"]')).toBeTruthy();
+  });
+
   it("still shows the failure block when the degraded answer carried no rows", async () => {
     h.transport = async () => ({
       jobs: [],
