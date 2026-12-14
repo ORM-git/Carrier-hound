@@ -8,6 +8,7 @@ import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
 import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
 
 export interface JobCardContentProps {
@@ -31,9 +32,11 @@ export interface JobCardContentProps {
   /** Entitlement could not be resolved, so no score exists for this row. Says so instead of offering to earn one. */
   scoreUnavailable?: boolean;
   /**
-   * Whether the reader is signed in. Owner, 13 Dec: a signed-in reader always gets a number - a real 0 included - but a
-   * guest has given no answers, so 0% there is not a computed score, it is the absence of one wearing a number, and a
-   * page of 0%s tells a stranger the site has nothing for them. A guest gets no score slot at all: it collapses.
+   * Whether the reader is signed in. Owner, 14 Dec, verbatim: "every card carries a score, including Broader match and
+   * other-category cards. No card may render without a number." A signed-in reader gets a number for every row that was
+   * scored, a real 0% included; a guest has given no answers, so 0% there is not a computed score, it is the absence of
+   * one wearing a number, and a page of 0%s tells a stranger the site has nothing for them. A guest gets no score slot
+   * at all: it collapses. The one placeholder left is for a row nobody scored at all - see scoreIsComputed.
    * Defaults to true so every existing call site keeps its number.
    */
   signedIn?: boolean;
@@ -343,19 +346,18 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                               </div>
 
                               {/* Right: Desktop Match Panel (about 164px wide, inset 4px top/right/bottom, radius 12, full card height ~224px) */}
-                              {/* Owner, 13 Dec, verbatim: "Score dikhaoo sabka dikhao ... only 3 dikhao overall". Every
-                                  card carries a number now: this panel draws for every row, and a row the server could not
-                                  score prints 0 from the same calculation rather than a prompt, so no card can show an
-                                  empty score slot, a plus-score pill or an add-a-resume CTA. */}
+                              {/* Owner, 13 Dec, verbatim: "Score dikhaoo sabka dikhao ... only 3 dikhao overall". Owner, 14 Dec:
+                                  "every card carries a score ... No card may render without a number." This panel draws a
+                                  number for every row that was scored, a real 0 included, and the placeholder only for a
+                                  row nobody scored - one rule, scoreIsComputed, so the card cannot report "we never rated
+                                  this" about a row it rated 0. */}
                               {(() => {
                                 const cardScore = matchScore;
                                 // A guest has no score to print and no prompt to earn one: the slot collapses.
                                 if (!signedIn) return null;
-                                // Owner, 13 Dec: the card never prints 0 - a computed 0 and a placeholder 0 look the
-                                // same to the reader, and a row the scoring had nothing to say about is not worth a
-                                // percentage. Both cases print the honest unavailable sentence instead, and the row's
-                                // scoreBasis on the wire is what tells them apart afterwards.
-                                if (cardScore === null || cardScore === 0) {
+                                // A computed 0 is an answer and prints 0%; only a row the scorer never saw keeps the
+                                // placeholder, and the wire's scoreBasis is what says which one this is.
+                                if (!scoreIsComputed(cardScore, job.scoreBasis)) {
                                   return (
                                     <div
                                       data-testid="card-score-unavailable"
@@ -389,6 +391,10 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                         computed positive score, and an unclassifiable one gets no label at all. */}
                                     {(() => {
                                       if (scoreDescription) return <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">PREVIEW SCORE</div>;
+                                      // A computed 0% gets no verdict: the tier table's lowest band is "fair" for anything under
+                                      // 60, and a 0 beside "FAIR MATCH" (or "EXPERIENCE MATCH") reads as a rating the number
+                                      // does not support. The 0% is the whole answer.
+                                      if (cardScore <= 0) return null;
                                       if (cardZeroSkills) return <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">EXPERIENCE MATCH</div>;
                                       const tier = matchTier(cardScore);
                                       const verdict = tier ? MATCH_TIER_CARD_LABEL[tier] : null;
@@ -455,7 +461,9 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                   {(() => {
                                     const cardScore = matchScore;
                                     if (!signedIn) return null;
-                                    if (cardScore === null || cardScore === 0) {
+                                    // Same rule as the desktop panel: a computed 0 prints 0%, and the placeholder is
+                                    // only for a row nobody scored (scoreIsComputed).
+                                    if (!scoreIsComputed(cardScore, job.scoreBasis)) {
                                       return (
                                         <span
                                           data-testid="mobile-card-score-unavailable"

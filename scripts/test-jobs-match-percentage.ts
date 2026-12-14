@@ -69,7 +69,13 @@ function run() {
   // Owner, 13 Dec: the guard that keeps the ring off an unscored row is now `cardScore === null || cardScore === 0`
   // (cardScore = matchScore), which returns the "Not scored yet" tile before any ring is drawn. Either literal is a
   // real guard; the check's point is that the ring is never reached without one.
-  const hasScoreGuard = cardCode.includes("matchScore !== null") || cardCode.includes("cardScore === null || cardScore === 0");
+  // Owner, 14 Dec: the guard is now a named rule, scoreIsComputed(cardScore, job.scoreBasis) - a computed 0 is a
+  // score and draws the ring, an unscored row still gets the placeholder. The check's point is unchanged: the ring is
+  // never reached without a guard, so the named guard counts the same as the literals it replaced.
+  const hasScoreGuard =
+    cardCode.includes("matchScore !== null") ||
+    cardCode.includes("cardScore === null || cardScore === 0") ||
+    cardCode.includes("!scoreIsComputed(");
   const hasUnguardedRing = cardCode.includes("<CircularMatchRing") && !hasScoreGuard;
   if (hasUnguardedRing) {
     failures.push("RENDER LEAK: CircularMatchRing rendered without matchScore !== null guard.");
@@ -86,7 +92,10 @@ function run() {
   // entirely. Either shape satisfies this check's point: no percentage without a score that was actually computed.
   const hasComputedScoreGuard =
     cardCode.includes("matchScore !== null ?") ||
-    (cardCode.includes("cardScore === null || cardScore === 0") && cardCode.includes('data-testid="card-score-unavailable"'));
+    (cardCode.includes("cardScore === null || cardScore === 0") && cardCode.includes('data-testid="card-score-unavailable"')) ||
+    // Owner, 14 Dec: one rule decides both halves now - a computed 0 prints its number, an unscored row gets the
+    // placeholder. The named guard plus the placeholder testid is the same guarantee in the new shape.
+    (cardCode.includes("!scoreIsComputed(") && cardCode.includes('data-testid="card-score-unavailable"'));
   const hasListingFacts =
     cardCode.includes("Job Facts") ||
     (hasComputedScoreGuard && !cardCode.includes("Upload your resume to see your real match"));

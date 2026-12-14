@@ -84,7 +84,10 @@ describe("mobile card score weight (item 19)", () => {
   });
 
   it("renders the real matchScore in a 56px light ring with an accessible label", () => {
-    const block = card.slice(card.indexOf('data-testid="mobile-card-score"') - 1200, card.indexOf('data-testid="mobile-card-score"') + 700);
+    // Owner, 14 Dec: the guard around this block is now scoreIsComputed rather than two inline literals, which moved
+    // the lines the slice has to cover. The slice is widened rather than the assertion loosened: what is pinned is
+    // still that this block holds its own cardScore and draws the ring from it.
+    const block = card.slice(card.indexOf('data-testid="mobile-card-score"') - 1600, card.indexOf('data-testid="mobile-card-score"') + 900);
     expect(block).toContain("const cardScore = matchScore;");
     expect(block).toContain("aria-label={scoreDescription || `Fit Match: ${cardScore}%`}");
     expect(block).toContain("<CircularMatchRing score={cardScore} size={56} strokeWidth={2.4} light />");

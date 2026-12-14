@@ -10,6 +10,7 @@ import { wireJobType } from "@/lib/jobs/formatJobType";
 import { appendExcludedSkillParams, appendIndustryParams, normalizeIndustryList, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
 import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
 import { normalizeSkillList } from "./skillKey";
+import type { ScoreBasis } from "./scoreBasis";
 import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequiredYears, type ExplicitYears } from "./requiredYears";
 import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
 import { CandidateProfile } from "../resume/types";
@@ -111,6 +112,9 @@ export interface LiveJob {
    *  The blur placeholder renders from this flag and the plan, never from a field being present. */
   comp_masked?: boolean | null;
   matchScore?: number | null;
+  /** What that number is: "computed" / "computed-zero" / "not-computed", stamped by the same call that stamps
+   *  matchScore. The card uses it to tell a real 0% from a row nobody scored; see scoreIsComputed. */
+  scoreBasis?: ScoreBasis | null;
   /** Preference-based parts of matchScore as % of each part's maximum (server, non-paid inputs for Free). Detail responses only. */
   matchBreakdown?: MatchBreakdown | null;
   /** Server deliberately withheld a rejected score; do not synthesize a fit fallback. */
