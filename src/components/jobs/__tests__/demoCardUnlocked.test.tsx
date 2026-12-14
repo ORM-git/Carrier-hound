@@ -81,6 +81,25 @@ describe("a demo-unlocked card", () => {
   });
 });
 
+describe("the demo guest's score", () => {
+  // Funnel lane, 14 Dec, on the build carrying the new tour order: a guest picked Engineering & Software, ten cards
+  // rendered unmasked with live Apply buttons, and not one score block anywhere. The tour's first step - the score he
+  // named first - dropped out because the card collapsed the slot for every guest. A demo card is a guest looking at a
+  // real score computed from the sample resume, so the demo flag has to open that slot.
+  it("draws the score panel on a demo-unlocked guest card", () => {
+    const { container } = card({ demoUnlocked: true, matchScore: 92 });
+    expect(container.querySelector('[data-tour="tour-score"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="card-score-unavailable"]')).toBeNull();
+    expect(container.querySelector('[data-testid="mobile-card-score-unavailable"]')).toBeNull();
+  });
+
+  it("still collapses the score slot for an ordinary guest", () => {
+    const { container } = card({ matchScore: 92 });
+    expect(container.querySelector('[data-tour="tour-score"]')).toBeNull();
+    expect(container.querySelector('[data-testid="card-score-unavailable"]')).toBeNull();
+  });
+});
+
 describe("a card without the demo flag", () => {
   it("renders exactly as it does today: verified-employer label, locked logo, locked place and pay", () => {
     card();
