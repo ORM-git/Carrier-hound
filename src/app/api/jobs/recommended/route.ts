@@ -147,6 +147,10 @@ async function getHandler(
   // Owner, 14 Dec: the deadline answer has to know what this request already resolved about the reader. Filled in as
   // soon as the entitlement read returns, so a deadline that fires later cannot report a paying reader as Free.
   resolved: { isPro: boolean | null } = { isPro: null },
+  // Owner, 14 Dec: set the moment this request's answer has already gone out (the deadline produced a fallback page).
+  // A handler that lost that race keeps running - the deadline cannot cancel it - and it must not then write the
+  // caches a healthy reader will be served from, or keep doing the work that follows.
+  abandoned: { value: boolean } = { value: false },
 ) {
   let responseStatus = 500;
   // The request's one wall-clock ceiling, from the deadline the wrapper in GET enforces. Every stage below takes
@@ -1197,9 +1201,14 @@ async function getHandler(
     // Store only a healthy pool. A degraded answer must never be frozen: the removed guest cache learned that the hard
     // way (a slow request that served one cheap row was cached for the whole TTL and served back seconds later). Every
     // fallback path below is excluded by these conditions, and a request that took one writes nothing.
-    if (poolCacheName && poolCacheState === "miss" && poolOutcome.kind === "ok" && !poolOutcome.result?.error
+    if (!abandoned.value && poolCacheName && poolCacheState === "miss" && poolOutcome.kind === "ok" && !poolOutcome.result?.error
       && Array.isArray(poolOutcome.result?.data) && poolOutcome.result.data.length > 0) {
       await writeEdgePayload(edgeCacheKey(req.url, poolCacheName), poolOutcome.result.data, 45);
+    }
+    if (abandoned.value) {
+      // The deadline answered this request already. Stop here rather than rank, score, hydrate and compose a page
+      // nobody will read, and write nothing on the way out.
+      return respond({ jobs: [], totalCount: null, abandoned: true }, { status: 499, headers: { "x-cm-abandoned": "1" } });
     }
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
       // Strict pool over budget: fall back to the plain pool (no prefilter, no saved-country superset -
@@ -1863,7 +1872,7 @@ async function getHandler(
     // request would lose the filled rows and differ from the first response.
     // A page continued with terminal ladder rows is not stored either, for the same reason as the underfill rule: those
     // rows were composed for this request, so the stored id list would not be what the ranker produced for the next one.
-    if (cacheKeyInput && !cachedIds && !underfillFilled && ladderTailRows.length === 0 && cacheableList) {
+    if (!abandoned.value && cacheKeyInput && !cachedIds && !underfillFilled && ladderTailRows.length === 0 && cacheableList) {
       try {
         const tierOfRow = (id: string) => tierProvenance?.get(id)?.tier ?? (strictPoolIds.has(id) ? 0 : 1);
         const value = encodeRankedListValue({
@@ -2408,10 +2417,15 @@ export async function GET(req: Request) {
         // The race resolves with which side won; the fallback is async, so it runs after the race rather than
         // inside onExpire (which must return the same type the handler does).
         const resolved: { isPro: boolean | null } = { isPro: null };
+        const abandoned: { value: boolean } = { value: false };
         return withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired"; elapsedMs: number }>(
-          async () => ({ kind: "handler", res: await getHandler(req, timing, deadlineMs, resolved) }),
+          async () => ({ kind: "handler", res: await getHandler(req, timing, deadlineMs, resolved, abandoned) }),
           deadlineMs,
-          (elapsedMs) => ({ kind: "expired", elapsedMs }),
+          (elapsedMs) => {
+            // The answer below is this request's answer. Whatever the handler is still doing is now abandoned.
+            abandoned.value = true;
+            return { kind: "expired", elapsedMs };
+          },
         ).then((outcome) => outcome.kind === "handler"
           ? outcome.res
           : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv, resolved.isPro));
