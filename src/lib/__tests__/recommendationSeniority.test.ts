@@ -27,7 +27,8 @@ describe("seniority factor for mid-level preference", () => {
     expect(scoreJobRecommendation(job("c", "Director of Frontend Engineering"), mid).score).toBe(0);
     const staff = scoreJobRecommendation(job("d", "Staff Frontend Engineer"), mid).score;
     expect(staff).toBeGreaterThan(0);
-    expect(staff).toBeLessThanOrEqual(onLevel / 2);
+    // Damping now halves the distance from the base rather than the whole score, so the bound is stated the same way.
+    expect(staff).toBeLessThanOrEqual(30 + (onLevel - 30) / 2 + 1);
   });
 
   it("ranks on-level jobs first and drops executive titles from the feed", () => {

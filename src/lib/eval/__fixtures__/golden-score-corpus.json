@@ -1,5 +1,5 @@
 {
-  "scoreVersion": 3,
+  "scoreVersion": 4,
   "now": "2026-11-25T00:00:00Z",
   "jobs": [
     {
@@ -377,7 +377,7 @@
     {
       "job": "g01",
       "profile": "fe-senior-remote",
-      "score": 100,
+      "score": 91.5660526540297,
       "label": "high",
       "fitScore": 100,
       "fitLabel": "high"
@@ -385,8 +385,8 @@
     {
       "job": "g01",
       "profile": "data-mid-berlin",
-      "score": 0,
-      "label": "low",
+      "score": 37.88704030835069,
+      "label": "moderate",
       "fitScore": 22,
       "fitLabel": "low"
     },
@@ -401,7 +401,7 @@
     {
       "job": "g01",
       "profile": "empty-profile",
-      "score": 3.0475341355111887,
+      "score": 33.047534135511185,
       "label": "low",
       "fitScore": 5,
       "fitLabel": "low"
@@ -409,7 +409,7 @@
     {
       "job": "g02",
       "profile": "fe-senior-remote",
-      "score": 97.04753413551119,
+      "score": 89.71420080217784,
       "label": "high",
       "fitScore": 100,
       "fitLabel": "high"
@@ -417,7 +417,7 @@
     {
       "job": "g02",
       "profile": "data-mid-berlin",
-      "score": 0,
+      "score": 33.42500163565683,
       "label": "low",
       "fitScore": 22,
       "fitLabel": "low"
@@ -433,7 +433,7 @@
     {
       "job": "g02",
       "profile": "empty-profile",
-      "score": 3.0475341355111887,
+      "score": 33.047534135511185,
       "label": "low",
       "fitScore": 5,
       "fitLabel": "low"
@@ -449,24 +449,24 @@
     {
       "job": "g03",
       "profile": "data-mid-berlin",
-      "score": 0,
-      "label": "low",
+      "score": 41.67205601196668,
+      "label": "moderate",
       "fitScore": 27,
       "fitLabel": "low"
     },
     {
       "job": "g03",
       "profile": "entry-any",
-      "score": 28.7584757650531,
-      "label": "low",
+      "score": 38.906623913201244,
+      "label": "moderate",
       "fitScore": 18,
       "fitLabel": "low"
     },
     {
       "job": "g03",
       "profile": "empty-profile",
-      "score": 4.758475765053098,
-      "label": "low",
+      "score": 34.7584757650531,
+      "label": "moderate",
       "fitScore": 5,
       "fitLabel": "low"
     },
@@ -481,7 +481,7 @@
     {
       "job": "g04",
       "profile": "data-mid-berlin",
-      "score": 100,
+      "score": 91.5660526540297,
       "label": "high",
       "fitScore": 82,
       "fitLabel": "high"
@@ -489,15 +489,15 @@
     {
       "job": "g04",
       "profile": "entry-any",
-      "score": 0,
-      "label": "low",
+      "score": 37.54136129600502,
+      "label": "moderate",
       "fitScore": 43,
       "fitLabel": "moderate"
     },
     {
       "job": "g04",
       "profile": "empty-profile",
-      "score": 3.0475341355111887,
+      "score": 33.047534135511185,
       "label": "low",
       "fitScore": 5,
       "fitLabel": "low"
@@ -505,16 +505,16 @@
     {
       "job": "g05",
       "profile": "fe-senior-remote",
-      "score": 0,
-      "label": "low",
+      "score": 40.39193461868431,
+      "label": "moderate",
       "fitScore": 25,
       "fitLabel": "low"
     },
     {
       "job": "g05",
       "profile": "data-mid-berlin",
-      "score": 48.02156424831394,
-      "label": "moderate",
+      "score": 56.762304989054684,
+      "label": "good",
       "fitScore": 80,
       "fitLabel": "high"
     },
@@ -529,7 +529,7 @@
     {
       "job": "g05",
       "profile": "empty-profile",
-      "score": 0.021564248313941655,
+      "score": 30.021564248313943,
       "label": "low",
       "fitScore": 5,
       "fitLabel": "low"
@@ -545,15 +545,15 @@
     {
       "job": "g06",
       "profile": "data-mid-berlin",
-      "score": 0,
-      "label": "low",
+      "score": 35.467287221930945,
+      "label": "moderate",
       "fitScore": 57,
       "fitLabel": "good"
     },
     {
       "job": "g06",
       "profile": "entry-any",
-      "score": 97.04753413551119,
+      "score": 89.71420080217784,
       "label": "high",
       "fitScore": 86,
       "fitLabel": "high"
@@ -561,7 +561,7 @@
     {
       "job": "g06",
       "profile": "empty-profile",
-      "score": 3.0475341355111887,
+      "score": 33.047534135511185,
       "label": "low",
       "fitScore": 12,
       "fitLabel": "low"
@@ -585,7 +585,7 @@
     {
       "job": "g07",
       "profile": "entry-any",
-      "score": 50.047534135511185,
+      "score": 41.17099092563464,
       "label": "moderate",
       "fitScore": 76,
       "fitLabel": "high"
@@ -593,7 +593,7 @@
     {
       "job": "g07",
       "profile": "empty-profile",
-      "score": 3.0475341355111887,
+      "score": 33.047534135511185,
       "label": "low",
       "fitScore": 7,
       "fitLabel": "low"
@@ -601,7 +601,7 @@
     {
       "job": "g08",
       "profile": "fe-senior-remote",
-      "score": 72.04753413551119,
+      "score": 60.130867468844514,
       "label": "good",
       "fitScore": 45,
       "fitLabel": "moderate"
@@ -625,7 +625,7 @@
     {
       "job": "g08",
       "profile": "empty-profile",
-      "score": 3.0475341355111887,
+      "score": 33.047534135511185,
       "label": "low",
       "fitScore": 5,
       "fitLabel": "low"
@@ -633,31 +633,31 @@
     {
       "job": "g09",
       "profile": "fe-senior-remote",
-      "score": 0,
-      "label": "low",
+      "score": 41.68950944415316,
+      "label": "moderate",
       "fitScore": 53,
       "fitLabel": "moderate"
     },
     {
       "job": "g09",
       "profile": "data-mid-berlin",
-      "score": 0,
-      "label": "low",
+      "score": 39.96111438242477,
+      "label": "moderate",
       "fitScore": 37,
       "fitLabel": "moderate"
     },
     {
       "job": "g09",
       "profile": "entry-any",
-      "score": 0,
-      "label": "low",
+      "score": 40.65247240711612,
+      "label": "moderate",
       "fitScore": 46,
       "fitLabel": "moderate"
     },
     {
       "job": "g09",
       "profile": "empty-profile",
-      "score": 3.0475341355111887,
+      "score": 33.047534135511185,
       "label": "low",
       "fitScore": 12,
       "fitLabel": "low"
@@ -681,7 +681,7 @@
     {
       "job": "g10",
       "profile": "entry-any",
-      "score": 0,
+      "score": 34.14819949016599,
       "label": "low",
       "fitScore": 18,
       "fitLabel": "low"
@@ -689,7 +689,7 @@
     {
       "job": "g10",
       "profile": "empty-profile",
-      "score": 0.00005134201784638805,
+      "score": 30.000051342017848,
       "label": "low",
       "fitScore": 5,
       "fitLabel": "low"
@@ -697,23 +697,23 @@
     {
       "job": "g11",
       "profile": "fe-senior-remote",
-      "score": 55,
-      "label": "good",
+      "score": 53.95061728395062,
+      "label": "moderate",
       "fitScore": 53,
       "fitLabel": "moderate"
     },
     {
       "job": "g11",
       "profile": "data-mid-berlin",
-      "score": 0,
-      "label": "low",
+      "score": 35.18518518518518,
+      "label": "moderate",
       "fitScore": 47,
       "fitLabel": "moderate"
     },
     {
       "job": "g11",
       "profile": "entry-any",
-      "score": 46,
+      "score": 37.95061728395062,
       "label": "moderate",
       "fitScore": 76,
       "fitLabel": "high"
@@ -721,7 +721,7 @@
     {
       "job": "g11",
       "profile": "empty-profile",
-      "score": 0,
+      "score": 30,
       "label": "low",
       "fitScore": 12,
       "fitLabel": "low"
@@ -745,7 +745,7 @@
     {
       "job": "g12",
       "profile": "entry-any",
-      "score": 0,
+      "score": 34.148148148148145,
       "label": "low",
       "fitScore": 18,
       "fitLabel": "low"
@@ -753,7 +753,7 @@
     {
       "job": "g12",
       "profile": "empty-profile",
-      "score": 0,
+      "score": 30,
       "label": "low",
       "fitScore": 5,
       "fitLabel": "low"

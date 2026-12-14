@@ -28,9 +28,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 81.46,
+    "matchScore": 78,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.c3b22a03.a-b962d3d7"
+    "scoreRevision": "4.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-strict-2",
@@ -59,9 +59,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 78.1,
+    "matchScore": 72,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.530ba306.a-b962d3d7"
+    "scoreRevision": "4.f.530ba306.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -89,9 +89,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
+    "matchScore": 51,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.a7e151f0.a-b962d3d7"
+    "scoreRevision": "4.f.a7e151f0.a-b962d3d7"
    },
    {
     "id": "m-twin-known",
@@ -120,9 +120,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
+    "matchScore": 51,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.d5d6d505.a-b962d3d7"
+    "scoreRevision": "4.f.d5d6d505.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -168,9 +168,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 81.46,
+    "matchScore": 78,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.c3b22a03.a-b962d3d7"
+    "scoreRevision": "4.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-strict-2",
@@ -199,9 +199,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 78.1,
+    "matchScore": 72,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.530ba306.a-b962d3d7"
+    "scoreRevision": "4.f.530ba306.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -229,9 +229,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
+    "matchScore": 51,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.a7e151f0.a-b962d3d7"
+    "scoreRevision": "4.f.a7e151f0.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -278,9 +278,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
+    "matchScore": 51,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.d5d6d505.a-b962d3d7"
+    "scoreRevision": "4.f.d5d6d505.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -326,9 +326,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 81.46,
+    "matchScore": 78,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.c3b22a03.a-b962d3d7"
+    "scoreRevision": "4.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-strict-2",
@@ -357,9 +357,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 78.1,
+    "matchScore": 72,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.530ba306.a-b962d3d7"
+    "scoreRevision": "4.f.530ba306.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -387,9 +387,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
+    "matchScore": 51,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.a7e151f0.a-b962d3d7"
+    "scoreRevision": "4.f.a7e151f0.a-b962d3d7"
    },
    {
     "id": "m-twin-known",
@@ -418,9 +418,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
+    "matchScore": 51,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.d5d6d505.a-b962d3d7"
+    "scoreRevision": "4.f.d5d6d505.a-b962d3d7"
    },
    {
     "id": "m-occ-in",
@@ -449,9 +449,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 0,
-    "scoreBasis": "computed-zero",
-    "scoreRevision": "3.f.bc1e0f5.a-b962d3d7"
+    "matchScore": 36,
+    "scoreBasis": "computed",
+    "scoreRevision": "4.f.bc1e0f5.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -497,9 +497,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 81.46,
+    "matchScore": 78,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.c3b22a03.a-b962d3d7"
+    "scoreRevision": "4.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-strict-2",
@@ -528,9 +528,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 78.1,
+    "matchScore": 72,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.530ba306.a-b962d3d7"
+    "scoreRevision": "4.f.530ba306.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -558,9 +558,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
+    "matchScore": 51,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.a7e151f0.a-b962d3d7"
+    "scoreRevision": "4.f.a7e151f0.a-b962d3d7"
    },
    {
     "id": "m-twin-known",
@@ -589,9 +589,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
+    "matchScore": 51,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.d5d6d505.a-b962d3d7"
+    "scoreRevision": "4.f.d5d6d505.a-b962d3d7"
    },
    {
     "id": "m-occ-in",
@@ -620,9 +620,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 0,
-    "scoreBasis": "computed-zero",
-    "scoreRevision": "3.f.bc1e0f5.a-b962d3d7"
+    "matchScore": 36,
+    "scoreBasis": "computed",
+    "scoreRevision": "4.f.bc1e0f5.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -668,9 +668,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 81.46,
+    "matchScore": 78,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.c3b22a03.a-b962d3d7"
+    "scoreRevision": "4.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-strict-2",
@@ -699,9 +699,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 78.1,
+    "matchScore": 72,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.530ba306.a-b962d3d7"
+    "scoreRevision": "4.f.530ba306.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -729,9 +729,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
+    "matchScore": 51,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.a7e151f0.a-b962d3d7"
+    "scoreRevision": "4.f.a7e151f0.a-b962d3d7"
    },
    {
     "id": "m-twin-known",
@@ -760,9 +760,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 66.79,
+    "matchScore": 51,
     "scoreBasis": "computed",
-    "scoreRevision": "3.f.d5d6d505.a-b962d3d7"
+    "scoreRevision": "4.f.d5d6d505.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -810,7 +810,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "3.f.c3b22a03.a-none"
+    "scoreRevision": "4.f.c3b22a03.a-none"
    },
    {
     "id": "m-occ-in",
@@ -841,7 +841,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "3.f.bc1e0f5.a-none"
+    "scoreRevision": "4.f.bc1e0f5.a-none"
    },
    {
     "id": "m-geo-us",
@@ -872,7 +872,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "3.f.6052b0e.a-none"
+    "scoreRevision": "4.f.6052b0e.a-none"
    },
    {
     "id": "m-twin-unknown",
@@ -902,7 +902,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "3.f.a7e151f0.a-none"
+    "scoreRevision": "4.f.a7e151f0.a-none"
    },
    {
     "id": "m-twin-known",
@@ -933,7 +933,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "3.f.d5d6d505.a-none"
+    "scoreRevision": "4.f.d5d6d505.a-none"
    },
    {
     "id": "m-strict-2",
@@ -964,7 +964,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "3.f.530ba306.a-none"
+    "scoreRevision": "4.f.530ba306.a-none"
    },
    {
     "id": "m-occ-us",
@@ -995,7 +995,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "3.f.4755cc04.a-none"
+    "scoreRevision": "4.f.4755cc04.a-none"
    }
   ],
   "totalCount": 7,
