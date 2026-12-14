@@ -108,6 +108,9 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
   const canSeeLocation = (locationVisible ?? isPro) && job.comp_masked !== true;
   const showLocation = !canSeeLocation || !facts.locationRepeatsWorkModel;
   const arrivalAt = cmArrivalAt(job);
+  // Card chips outside the score panel. Each one is a fact the row carries; nothing is inferred.
+  const chips: string[] = [];
+  if (job.sponsorLikely === true) chips.push("H1B Sponsor Likely");
   return <>
                             {/* DESKTOP VIEW (sm and up: 768px, 1024px, 1440px) */}
                             <div className="hidden sm:flex items-stretch justify-between gap-4 flex-1 min-h-[196px] w-full">
@@ -255,6 +258,23 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                   </div>
                                 </div>
 
+                                {/* Chips outside the score panel (owner, 14 Dec: the panel keeps the ring and the
+                                    band only; the sponsor and growth chips sit in the card body, as the reference
+                                    does). A chip prints only on a fact the row carries: sponsorship is the posting's
+                                    own stated_yes. Growth has no source in our data yet, so no chip is invented. */}
+                                {chips.length > 0 && (
+                                  <div data-testid="card-extra-chips" className="flex flex-wrap items-center gap-1.5">
+                                    {chips.map((chip) => (
+                                      <span
+                                        key={chip}
+                                        className="inline-flex items-center h-[22px] px-2 rounded-md text-[11px] font-semibold border border-[#BFDBFE] bg-[#EFF6FF] text-[#1E40AF]"
+                                      >
+                                        + {chip}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+
                                 {/* Horizontal divider 2: thin 1px light gray line */}
                                 <div className="border-b border-[#E2E8F0]" />
 
@@ -399,18 +419,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                   </div>
 
                                   {isPro && job.applyUrl && showDestinationLabel && <div data-testid="desktop-apply-destination" className="text-[10px] text-slate-300" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</div>}
-                                  <div className="w-full pt-2 border-t border-white/10 mt-2">
-                                    <div className="space-y-1 text-[11px] text-slate-300 text-left w-full pl-2">
-                                      <div className="flex items-center gap-1.5 text-slate-300">
-                                        <span className="text-blue-300 font-bold">✓</span>
-                                        <span className="truncate">{job.remote ? "Remote Eligible" : facts.workModel}</span>
-                                      </div>
-                                      <div className="flex items-center gap-1.5 text-slate-300">
-                                        <span className="text-blue-300 font-bold">✓</span>
-                                        <span className="truncate">{scoreDescription ? "Sample score" : (job.directSource ? "Source Feed" : "Active Feed")}</span>
-                                      </div>
-                                    </div>
-                                  </div>
                                 </div>
                                 );
                               })()}
