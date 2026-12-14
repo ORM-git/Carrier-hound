@@ -2,8 +2,13 @@
 // client serializer (getLiveJobs). The fake supabase client evaluates every filter the handlers send
 // against fixture rows; pattern operators (ilike/imatch, plain or negated) are evaluated by REAL Postgres
 // (PGlite), so SQL wildcards and regex escapes behave as in production.
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+
+// Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
+// worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
+// same worker starts from the real default.
+afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 // The first test of each describe cold-imports a full route module; under load that alone can pass 5s.
 vi.setConfig({ testTimeout: 30000 });
