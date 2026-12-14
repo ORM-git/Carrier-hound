@@ -29,7 +29,7 @@ import { fetchWithTimeout, resolveCompanyLogo, type JobUrlInfo, type ResolvedLog
 import { candidateRejection, KNOWN_VENDOR_DEFAULT_SHA256, repairCompanyLogo, sha256Hex, verifyHostedLogo, type ClaimedCompany, type LogoRepairDeps, type RepairOutcome } from "../src/lib/companies/logoRepair";
 
 export type Trigger = "ingest-ts" | "ingest-python" | "sweep" | "backfill";
-export interface RepairArgs { write: boolean; limit: number; concurrency: number; verify: number; leaseSeconds: number; trigger: Trigger; manifest: string | null; ids: string[] | null; outDir: string }
+export interface RepairArgs { write: boolean; limit: number; concurrency: number; verify: number; leaseSeconds: number; trigger: Trigger; manifest: string | null; ids: string[] | null; outDir: string; requestTimeoutMs?: number }
 
 export function parseArgs(argv: string[]): RepairArgs {
   const get = (flag: string) => {
@@ -49,7 +49,7 @@ export function parseArgs(argv: string[]): RepairArgs {
     if (n < min || n > max) throw new Error(`${flag} must be ${min}..${max} (got ${n})`);
     return n;
   };
-  const known = new Set(["--write", "--limit", "--concurrency", "--verify", "--lease-seconds", "--trigger", "--manifest", "--ids", "--out"]);
+  const known = new Set(["--write", "--limit", "--concurrency", "--verify", "--lease-seconds", "--trigger", "--manifest", "--ids", "--out", "--request-timeout-ms"]);
   for (const a of argv) if (a.startsWith("--") && !known.has(a)) throw new Error(`unknown flag ${a}`);
   const trigger = (get("--trigger") ?? "sweep") as Trigger;
   if (!["ingest-ts", "ingest-python", "sweep", "backfill"].includes(trigger)) throw new Error(`--trigger must be ingest-ts|ingest-python|sweep|backfill`);
@@ -79,6 +79,7 @@ export function parseArgs(argv: string[]): RepairArgs {
     manifest,
     ids,
     outDir: get("--out") ?? "reports/logo-repair",
+    requestTimeoutMs: get("--request-timeout-ms") === undefined ? undefined : int("--request-timeout-ms", get("--request-timeout-ms"), 1000, 15000),
   };
 }
 
@@ -144,7 +145,7 @@ async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Prom
   return out;
 }
 
-export function buildDeps(sb: SupabaseClient, supabaseUrl: string, defaults: Set<string>, write: boolean, previewDir: string | null = null): LogoRepairDeps {
+export function buildDeps(sb: SupabaseClient, supabaseUrl: string, defaults: Set<string>, write: boolean, previewDir: string | null = null, requestTimeoutMs?: number): LogoRepairDeps {
   const bucket = sb.storage.from(COMPANY_LOGO_BUCKET);
   const conditional = (q: any, id: string, token: string, expected: string | null) => {
     q = q.eq("id", id).eq("logo_claim_token", token);
@@ -152,7 +153,7 @@ export function buildDeps(sb: SupabaseClient, supabaseUrl: string, defaults: Set
   };
   return {
     supabaseUrl,
-    resolve: resolveCompanyLogo,
+    resolve: (company, jobs, options) => resolveCompanyLogo(company, jobs, { ...options, requestTimeoutMs: requestTimeoutMs ?? options?.requestTimeoutMs }),
     async jobsFor(companyId) {
       const { data } = await sb.from("jobs").select("apply_url,source_url").eq("company_id", companyId).eq("status", "active").eq("is_active", true).limit(5);
       return (data || []) as JobUrlInfo[];
@@ -276,7 +277,7 @@ async function main() {
   const before = migrated ? ((await sb.rpc("company_logo_coverage", { p_origin: origin })).data as Coverage) : (await coverageReadOnly(sb, supabaseUrl)).coverage;
   const defaults = await knownDefaultHashes();
   for (const h of KNOWN_VENDOR_DEFAULT_SHA256) defaults.add(h);
-  const deps = buildDeps(sb, supabaseUrl, defaults, args.write, args.write ? null : path.join(args.outDir, "preview"));
+  const deps = buildDeps(sb, supabaseUrl, defaults, args.write, args.write ? null : path.join(args.outDir, "preview"), args.requestTimeoutMs);
 
   // Manifest (reviewed backfill): exact ids + the logo_url each was reviewed with.
   // Each entry also carries the reviewed outcome: the exact image hash to host, or null (no logo / initials).
@@ -305,8 +306,36 @@ async function main() {
     }
   } else {
     const { live } = migrated ? { live: null as Map<string, number> | null } : await coverageReadOnly(sb, supabaseUrl);
-    const { data } = await sb.from("companies").select("id,name,slug,domain,careers_url,ats_type,logo_url").order("id").limit(5000);
+    // A dry run scoped with --ids must see exactly those companies. The unscoped window below is the first
+    // 5000 companies by id, so any requested id outside it was silently dropped from the preview (a 20-id
+    // request resolved 2 companies on 14 Dec 2026). Read the requested ids directly instead.
+    // A dry run scoped with --ids must see exactly those companies; an unscoped one must see all of them, not the
+    // first 5000 by id (which is an arbitrary slice of ~21k companies and skews the preview).
+    let data: any[] = [];
+    if (args.ids) {
+      const { data: d } = await sb.from("companies").select("id,name,slug,domain,careers_url,ats_type,logo_url").in("id", args.ids);
+      data = d || [];
+    } else {
+      for (let from = 0; ; from += 1000) {
+        const { data: page, error } = await sb.from("companies").select("id,name,slug,domain,careers_url,ats_type,logo_url,logo_status,logo_next_attempt_at").order("id").range(from, from + 999);
+        if (error) throw new Error(`companies read failed: ${error.message}`);
+        data.push(...(page || []));
+        if (!page || page.length < 1000) break;
+      }
+    }
     let rows = ((data || []) as any[]).filter((r) => !isBlocked(r.id)); // same rule as claim_company_logo_batch
+    if (!manifest && !args.ids) {
+      // Mirror claim_company_logo_batch's due rule so a preview advances like the writer does: a company that was
+      // attempted inside its retry window is not re-previewed, which otherwise re-shows the same queue head forever.
+      const nowMs = Date.now();
+      rows = rows.filter((r: any) => {
+        if (r.logo_status === "pending") return true;
+        if (r.logo_status === "failed" || r.logo_status === "missing") {
+          return !r.logo_next_attempt_at || Date.parse(r.logo_next_attempt_at) <= nowMs;
+        }
+        return r.logo_status == null;
+      });
+    }
     if (manifest) rows = rows.filter((r) => manifest!.some((m) => m.id === r.id));
     else if (args.ids) rows = rows.filter((r) => args.ids!.includes(String(r.id).toLowerCase()));
     else rows = rows.filter((r) => !eligibleLogoUrl(r.logo_url, supabaseUrl) && (!live || live.has(r.id)));
