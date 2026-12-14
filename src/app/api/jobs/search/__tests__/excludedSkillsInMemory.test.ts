@@ -158,3 +158,58 @@ describe("/api/jobs/search with saved skill exclusions", () => {
     expect(state.rpcCalls).not.toContain("jobs_without_excluded_skills");
   });
 });
+
+// Owner, 14 Dec: with CM_EXCLUDED_SKILLS_RPC off in production the 500 stopped and the filter silently stopped with
+// it, because the keys were gated on that flag. The flag decides whether the database RPC may run; the in-memory
+// filter does not need it. Measured live: excluding ["Python"] returned the same 25 ids as no exclusion, three of
+// them carrying Python.
+describe("exclusions apply in memory with the RPC flag off", () => {
+  it("still removes the rows carrying the excluded skill, and leaves the rest in order", async () => {
+    const previous = process.env.CM_EXCLUDED_SKILLS_RPC;
+    delete process.env.CM_EXCLUDED_SKILLS_RPC;
+    try {
+      const plain = await body(req(""));
+      const excluded = await body(req(exclusion(["Java"])));
+      const excludedIds: string[] = excluded.jobs.map((j: any) => j.id);
+      // Every row that carries the excluded skill is gone from the answer...
+      for (const row of excluded.jobs) {
+        expect((row.skills || []).map((s: string) => s.toLowerCase())).not.toContain("java");
+      }
+      // ...the page is still full (the read over-fetches to refill), and what is left keeps the plain order: the
+      // excluded ids are a subsequence of the plain ids with the Java rows taken out.
+      const plainIds: string[] = plain.jobs.map((j: any) => j.id);
+      // The plain answer does not select `skills` (nothing needs it without an exclusion), so the corpus is the
+      // authority on which ids carry Java.
+      const javaIds = new Set<string>((state.tables.jobs || []).filter((r: any) => (r.skills || []).includes("Java")).map((r: any) => String(r.id)));
+      expect(javaIds.size).toBeGreaterThan(0);
+      // The answer actually changed, and no row carrying Java survived. Without the filter running the ids would be
+      // identical - the silent state this pins.
+      expect(excludedIds).not.toEqual(plainIds);
+      expect(excludedIds.filter((id) => javaIds.has(id))).toEqual([]);
+      // The page is still full (the read over-fetches to refill), and the rows kept from the unfiltered page keep their order.
+      expect(excludedIds.length).toBe(plainIds.length);
+      const sharedExcluded = excludedIds.filter((id) => plainIds.includes(id));
+      const sharedPlain = plainIds.filter((id) => excludedIds.includes(id));
+      expect(sharedExcluded).toEqual(sharedPlain);
+      expect(sharedExcluded.length).toBeLessThan(plainIds.length);
+      expect(state.rpcCalls).toEqual([]);
+    } finally {
+      if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_RPC;
+      else process.env.CM_EXCLUDED_SKILLS_RPC = previous;
+    }
+  });
+
+  it("returns ids identical to no exclusion when the skill matches nothing", async () => {
+    const previous = process.env.CM_EXCLUDED_SKILLS_RPC;
+    delete process.env.CM_EXCLUDED_SKILLS_RPC;
+    try {
+      const plain = await body(req(""));
+      const excluded = await body(req(exclusion(["zzzznotaskill"])));
+      expect(excluded.jobs.map((j: any) => j.id)).toEqual(plain.jobs.map((j: any) => j.id));
+      expect(excluded.nextCursor).toBe(plain.nextCursor);
+    } finally {
+      if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_RPC;
+      else process.env.CM_EXCLUDED_SKILLS_RPC = previous;
+    }
+  });
+});

@@ -7,7 +7,7 @@ import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
-import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyRequiredYears, parseExcludedSkillParams, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { applyLocationPoolFilter } from "@/lib/jobs/locationFilter";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -442,18 +442,22 @@ async function getHandler(
     const PRO_HYDRATE_COLS = "id, apply_url, description, skills, logo_url, companies(logo_url, domain)";
 
     // No count: nothing reads it, and an exact count over the filtered table is extra DB work on every request.
-    // Excluded skills: decided in the database (RPC) before paging. Until the service key, applied RPC and owner
-    // readiness flag are all in place the saved exclusions are IGNORED (never a 503): a saved preference must not
-    // degrade anyone's feed. (Owner 9 Dec.)
+    // Excluded skills: filtered on the rows this route has already fetched. The owner readiness flag decides only
+    // whether the database RPC may run in front of that; with it off the filter still runs in memory and the route
+    // never answers a 503 for a saved preference. (Owner 9 Dec, corrected 14 Dec.)
     const excludedParse = parseExcludedSkillParams(searchParams);
     if (!excludedParse.ok) {
       return respond({ error: "Invalid excluded skills", jobs: [], totalCount: 0 }, { status: 400 });
     }
-    const excludedSkillKeys =
-      hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
+    // Owner 14 Dec: the readiness flag gates the RPC, not the filter. Exclusions are applied to rows this route has
+    // already fetched, so the keys apply whenever the param is present - gating them on the flag made the filter
+    // silently inert the moment it was switched off (measured: excluding ["Python"] returned the same 25 ids as no
+    // exclusion, three of them carrying Python). The service key stays in the condition: the skills column is only
+    // selected on the table it can read.
+    const excludedSkillKeys = hasServiceKey ? excludedParse.keys : [];
     // An active exclusion filters the pool in memory (see the post-filter below), so the pool has to carry the skill
     // list it is filtered on. Measured free: a 300-row select costs the same with skills as without. (The readiness
-    // flag still gates it: with the flag off the saved exclusions stay IGNORED, never a 503 - owner, 9 Dec.)
+    // flag does not gate this: with it off the filter still runs, and never answers a 503 - owner, 14 Dec.)
     const needsSkillsForExclusion = excludedSkillKeys.length > 0;
     const selectCols = needsSkillsForExclusion && !selectColsBase.includes("skills") ? `${selectColsBase}, skills` : selectColsBase;
     // Industry include/exclude: real companies.category ids, decided in the database by jobs_matching_industry_filter
