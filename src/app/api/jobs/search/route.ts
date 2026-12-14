@@ -8,7 +8,7 @@ import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } f
 import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
-import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyRequiredYears, parseExcludedSkillParams, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -513,8 +513,27 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // card for a reader who saved an exclusion. The flag-gates-the-RPC-not-the-filter rule still holds on the
     // recommended route, where it is proven; the search route gets it back once the throw is fixed with a test that
     // reproduces it under production-shaped env.
-    const excludedSkillKeys =
-      hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
+    // Owner, 15 Dec: the flag decides whether the database RPC may run, and this route does not use that RPC at all -
+    // it filters the rows it already fetched. Gating the KEYS on it made a saved exclusion silently inert in
+    // production (measured 14 Dec: excluding ["Python"] returned the same 25 ids as no exclusion, three of them
+    // carrying Python). The keys are kept whenever the request can be filtered at all.
+    const excludedSkillKeys = hasServiceKey ? excludedParse.keys : [];
+    // The throw that made this route answer 500 for any excludedSkills value on 14 Dec (ef04af16) was never
+    // reproduced, and a filter must never turn a feed into an error card. So the exclusion runs behind this wrapper:
+    // if it throws on a row shape we have not seen, the row is kept and the route still answers.
+    let exclusionFilterThrew = false;
+    const excludesSkill = (row: any): boolean => {
+      if (excludedSkillKeys.length === 0) return false;
+      try {
+        return jobHasAnySkill(row?.skills, excludedSkillKeys);
+      } catch (error) {
+        if (!exclusionFilterThrew) {
+          exclusionFilterThrew = true;
+          log.warn("Skill exclusion threw on a row; keeping the row rather than failing the request", { error: String(error) });
+        }
+        return false;
+      }
+    };
     // Excluded skills are applied to the rows this route already fetched, never by swapping the base relation for
     // the jobs_without_excluded_skills RPC. Owner report 13 Dec, measured live on an onboarded Free account: the
     // RPC read answered 3.6-4.4 s for 25 rows against ~0.3 s for the same read on the table, because PostgREST wraps
@@ -938,7 +957,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (!sErr) {
         let survivors: any[] = orderSurvivors(sessionRead.ids, (sData || []) as any[]);
         // A frozen page must honour the current exclusions too, or a session page shows a row the reader excluded.
-        if (needsSkillsForExclusion) survivors = survivors.filter((r) => !jobHasAnySkill(r?.skills, excludedSkillKeys));
+        if (needsSkillsForExclusion) survivors = survivors.filter((r) => !excludesSkill(r));
         if (isEligibilityFilterActive) {
           const kept = survivors.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true }));
           appliedEligibility = { countries: normalizedUserCountries.names, filteredOut: survivors.length - kept.length };
@@ -1081,7 +1100,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // Filter candidate rows for eligibility and for the saved skill exclusions
         let batchFiltered = 0;
         for (const item of candidateRows) {
-          if (needsSkillsForExclusion && jobHasAnySkill(item.skills, excludedSkillKeys)) {
+          if (needsSkillsForExclusion && excludesSkill(item)) {
             batchFiltered++;
             continue;
           }
@@ -1235,7 +1254,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       rows = data || [];
       // Saved skill exclusions: drop the rows that list an excluded skill and keep the rest in place. The read asked
       // for EXCLUSION_OVERFETCH_ROWS extra rows, so a page is still full when a few rows drop out.
-      if (needsSkillsForExclusion) rows = rows.filter((r: any) => !jobHasAnySkill(r?.skills, excludedSkillKeys));
+      if (needsSkillsForExclusion) rows = rows.filter((r: any) => !excludesSkill(r));
       // The database count still includes the excluded rows, so it is not the filtered total: say so, as the
       // eligibility path does.
       if (needsSkillsForExclusion) totalCountScope = "unfiltered_estimate";
@@ -1563,7 +1582,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         const { data: mData, error: mErr } = await buildSearchQuery(null, null, 0, MAX_MEMBERS + 1, memberCols);
         if (!mErr && Array.isArray(mData)) {
           const raw = ((mData as any[]).slice(0, MAX_MEMBERS))
-            .filter((r) => !needsSkillsForExclusion || !jobHasAnySkill(r?.skills, excludedSkillKeys));
+            .filter((r) => !needsSkillsForExclusion || !excludesSkill(r));
           const eligible = isEligibilityFilterActive ? raw.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true })) : raw;
           const ranked = rankByCompany(eligible as any[]);
           const page1Ids = ranked.slice(0, pageSize).map((r: any) => String(r.id));

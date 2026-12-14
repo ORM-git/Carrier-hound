@@ -164,19 +164,51 @@ describe("/api/jobs/search with saved skill exclusions", () => {
 // filter does not need it. Measured live: excluding ["Python"] returned the same 25 ids as no exclusion, three of
 // them carrying Python.
 describe("exclusions apply in memory with the RPC flag off", () => {
-  it("is inert while the gate is restored: an exclusion changes nothing, and nothing throws", async () => {
+  it("filters with the RPC flag off, which is the production default", async () => {
     const previous = process.env.CM_EXCLUDED_SKILLS_RPC;
     delete process.env.CM_EXCLUDED_SKILLS_RPC;
     try {
-      // PARTIAL REVERT of #2299 (search route only): production answers 500 for any excludedSkills value on this
-      // route, so the gate is back until the throw is fixed. This test used to assert the filter ran; it now asserts
-      // the honest interim state - the answer is unchanged and, above all, it is an answer and not a 500. Restore
-      // the old assertion in the commit that fixes the throw.
+      // The flag decides whether the database RPC may run, and this route never uses that RPC - it filters rows it
+      // already fetched. Gating the KEYS on the flag made a saved exclusion inert in production (measured 14 Dec:
+      // excluding ["Python"] returned the same 25 ids as no exclusion, three of them carrying Python).
       const plain = await body(req(""));
       const excluded = await body(req(exclusion(["Java"])));
-      const excludedIds: string[] = excluded.jobs.map((j: any) => j.id);
-      expect(excludedIds).toEqual(plain.jobs.map((j: any) => j.id));
+      // The payload does not carry `skills` (a lean row), so the expected removals come from the fixture the mock
+      // serves: every third row lists Java.
+      const javaIds = new Set(
+        (state.tables.jobs as any[])
+          .filter((r) => Array.isArray(r.skills) && r.skills.some((s: string) => String(s).toLowerCase() === "java"))
+          .map((r) => String(r.id))
+      );
+      expect(javaIds.size).toBeGreaterThan(0);
+      const plainIds: string[] = plain.jobs.map((j: any) => String(j.id));
+      const excludedIds: string[] = excluded.jobs.map((j: any) => String(j.id));
+      // The plain answer does serve Java rows, so there is something to exclude.
+      expect(plainIds.some((id) => javaIds.has(id))).toBe(true);
+      // None of them survives the exclusion. The page refills to its size from later rows (the read asks for extra),
+      // so the assertion is about which ids can appear, not about the page shrinking.
+      expect(excludedIds.filter((id) => javaIds.has(id))).toEqual([]);
+      expect(excludedIds.length).toBe(plainIds.length);
       expect(state.rpcCalls).toEqual([]);
+    } finally {
+      if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_RPC;
+      else process.env.CM_EXCLUDED_SKILLS_RPC = previous;
+    }
+  });
+
+  it("a row whose skills cannot be read is kept, and the answer is still a 200", async () => {
+    const previous = process.env.CM_EXCLUDED_SKILLS_RPC;
+    delete process.env.CM_EXCLUDED_SKILLS_RPC;
+    try {
+      // The throw behind the 14 Dec revert was never reproduced. A filter must never turn a feed into an error card,
+      // so the exclusion is wrapped: a row shape that throws keeps the row and the request still answers.
+      const poisoned = { ...state.tables.jobs[0], id: "poisoned-skills" };
+      Object.defineProperty(poisoned, "skills", { get() { throw new Error("unreadable skills"); }, enumerable: true });
+      state.tables.jobs = [poisoned, ...state.tables.jobs];
+      const res = await search(req(exclusion(["Java"])));
+      expect(res.status).toBe(200);
+      const payload = await res.json();
+      expect(payload.jobs.map((j: any) => j.id)).toContain("poisoned-skills");
     } finally {
       if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_RPC;
       else process.env.CM_EXCLUDED_SKILLS_RPC = previous;
