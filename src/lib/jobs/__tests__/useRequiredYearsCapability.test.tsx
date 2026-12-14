@@ -57,3 +57,27 @@ it('leaves no pending timers after a fast success, a rejection, a superseded che
     expect(vi.getTimerCount()).toBe(0);
   } finally { vi.useRealTimers(); }
 });
+
+// Owner decision, 14 Dec: a shared request that never settles must cost one caller one deadline, not every reader
+// until reload. Before this, fetchJsonShared kept the dead entry at module scope and the hook's own retry joined it,
+// so the years filter stayed unavailable for the session.
+it('a hung capability read does not poison the next refresh: the filter recovers without a reload', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    vi.stubEnv('NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS', 'true');
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    const { result, unmount } = renderHook(() => useRequiredYearsCapability());
+    await act(async () => { await vi.advanceTimersByTimeAsync(YEARS_CAPABILITY_FETCH_DEADLINE_MS); });
+    expect(result.current.ready).toBe(false);
+
+    // The retry must issue its own request instead of joining the request that never settled.
+    const okFetch = vi.fn(async () => new Response(JSON.stringify({ requiredYearsFilter: true })));
+    vi.stubGlobal('fetch', okFetch);
+    await act(async () => { await result.current.refresh(); });
+    expect(okFetch).toHaveBeenCalledTimes(1);
+    expect(result.current.ready).toBe(true);
+    unmount();
+  } finally {
+    vi.useRealTimers();
+  }
+});
