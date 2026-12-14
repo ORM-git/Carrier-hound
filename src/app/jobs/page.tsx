@@ -1274,7 +1274,13 @@ function JobsPageInner() {
   const hasConfirmedResume = Boolean(candidate && candidate.confirmedAt);
 
   useEffect(() => {
-    if (postDemoCheckedRef.current || !user?.id || isPro) return;
+    if (!user?.id || isPro || postDemo) return;
+    // WAIT for the resume state before deciding. Measured on the preview (15 Dec): this effect used to latch its
+    // one-shot ref on the first run, which happens before the candidate profile has loaded, so hasResume was false,
+    // the rule declined, and the reader never got the demo even after their resume arrived. The resume is an async
+    // read, so the decision has to wait for it.
+    if (!hasConfirmedResume) return;
+    if (postDemoCheckedRef.current) return;
     postDemoCheckedRef.current = true;
     (async () => {
       try {
@@ -1292,7 +1298,7 @@ function JobsPageInner() {
         if (run) setPostDemo("tour");
       } catch {}
     })();
-  }, [user?.id, isPro, hasConfirmedResume]);
+  }, [user?.id, isPro, hasConfirmedResume, postDemo]);
   // Completion hands off to pricing and spends the one showing; coming back is the one-open feed.
   const finishPostDemoToPricing = useCallback(() => {
     // Two records, on purpose. The local one keeps this browser from offering the tour again; the SERVER one is what
