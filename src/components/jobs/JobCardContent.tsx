@@ -24,6 +24,8 @@ export interface JobCardContentProps {
   isPro: boolean;
   /** Pro sees the real location; everyone else gets a blurred placeholder (owner, 5 Dec). Defaults to isPro. */
   locationVisible?: boolean;
+  /** The plan answer is not known yet: render neither the value nor a locked placeholder for the plan-gated facts. */
+  planUnknown?: boolean;
   /** Pro sees salary when present; everyone else gets a blurred placeholder. Defaults to isPro. (owner, 5 Dec) */
   salaryVisible?: boolean;
   isSaved: boolean;
@@ -88,7 +90,7 @@ function SalaryIcon({ salary, className }: { salary: string | null | undefined; 
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, isSaved, matchScore, scoreUnavailable = false, signedIn = true, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
@@ -104,9 +106,12 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
   const showDestinationLabel = destinationLabel !== UNVERIFIED_APPLY_LABEL;
   // Owner (5 Dec): blurred placeholder when the plan hides it OR the server masked the row
   // (comp_masked), never inferred from the location/salary value being present or empty.
-  const canSeeSalary = (salaryVisible ?? isPro) && job.comp_masked !== true;
-  const canSeeLocation = (locationVisible ?? isPro) && job.comp_masked !== true;
-  const showLocation = !canSeeLocation || !facts.locationRepeatsWorkModel;
+  // Unknown plan: no value and no blurred placeholder. A lock that unlocks is a wrong claim too, so the slot is
+  // simply absent until the billing answer arrives.
+  const hidePlanSlots = planUnknown === true;
+  const canSeeSalary = !hidePlanSlots && (salaryVisible ?? isPro) && job.comp_masked !== true;
+  const canSeeLocation = !hidePlanSlots && (locationVisible ?? isPro) && job.comp_masked !== true;
+  const showLocation = !hidePlanSlots && (!canSeeLocation || !facts.locationRepeatsWorkModel);
   const arrivalAt = cmArrivalAt(job);
   return <>
                             {/* DESKTOP VIEW (sm and up: 768px, 1024px, 1440px) */}
@@ -219,8 +224,8 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     className="col-start-3 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5"
                                     title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
                                   >
-                                    {(canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-4 h-4 text-[#475569] shrink-0" />}
-                                    {canSeeSalary ? (
+                                    {!hidePlanSlots && (canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-4 h-4 text-[#475569] shrink-0" />}
+                                    {!hidePlanSlots && (canSeeSalary ? (
                                       <>
                                         <span className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}>
                                           {facts.salary}
@@ -233,7 +238,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                       </>
                                     ) : (
                                       <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
-                                    )}
+                                    ))}
                                   </div>
 
                                   {/* Row 2, Col 1: Seniority level */}
@@ -509,8 +514,8 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                 </span>}
                                 <span className="col-start-3 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate"
                                   title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}>
-                                  {(canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-3 h-3 text-[#475569] shrink-0" />}
-                                  {canSeeSalary ? (
+                                  {!hidePlanSlots && (canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-3 h-3 text-[#475569] shrink-0" />}
+                                  {!hidePlanSlots && (canSeeSalary ? (
                                     <span className="truncate">
                                       {facts.salary}
                                       {job.salary_original && job.salary_original !== job.salary && (
@@ -519,7 +524,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     </span>
                                   ) : (
                                     <span className="filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
-                                  )}
+                                  ))}
                                 </span>
                                 <span data-testid="mobile-card-level" className="col-start-1 row-start-2 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   <span className="truncate">{facts.level}</span>

@@ -96,6 +96,8 @@ interface JobDetailViewProps {
   candidate: CandidateProfile | null;
   user: User | null;
   isPro: boolean;
+  /** The plan answer is not known yet: plan-gated facts render neither a value nor a lock. */
+  planUnknown?: boolean;
   isSaved: boolean;
   isApplied?: boolean;
   trackedStage?: "saved" | "applied" | "interview" | "offer" | "rejected" | null;
@@ -275,6 +277,7 @@ export default function JobDetailView({
   candidate,
   user,
   isPro,
+  planUnknown = false,
   isSaved,
   isApplied = false,
   trackedStage = null,
@@ -296,6 +299,8 @@ export default function JobDetailView({
   preferredCompanyTypes,
 }: JobDetailViewProps) {
   const isUnlocked = isPro && !job.proUnlockError;
+  // Unknown plan: the plan-gated facts render neither a value nor a lock, so nothing in that slot until the answer.
+  const hidePlanSlots = planUnknown === true;
   // Location and salary show to everyone, but only Pro sees the real value; non-Pro gets a blurred
   // placeholder so no real value ships in their DOM (owner, 5 Dec).
   // Owner (5 Dec): location/salary stay blurred when the plan hides them OR the server masked the
@@ -498,7 +503,7 @@ export default function JobDetailView({
   // All six facts come from src/lib/jobs/jobFacts.ts, the same call the card makes, so the two surfaces cannot
   // drift apart on level, experience, salary or the location/work-model dedup again.
   const facts = jobFacts(job);
-  const showLocation = !canSeeLocation || !facts.locationRepeatsWorkModel;
+  const showLocation = !hidePlanSlots && (!canSeeLocation || !facts.locationRepeatsWorkModel);
 
   const companyProfile = job.companyProfile;
   const companyFacts = companyProfile?.facts || {};
@@ -998,7 +1003,7 @@ export default function JobDetailView({
                   <span className="truncate">{facts.experience}</span>
                 </li>
               )}
-              <li data-testid="mobile-job-salary" className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+              {!hidePlanSlots && <li data-testid="mobile-job-salary" className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                 <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
                 {canSeeSalary ? (
                   <span className="whitespace-normal break-words min-w-0">
@@ -1007,7 +1012,7 @@ export default function JobDetailView({
                 ) : (
                   <span className="filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
                 )}
-              </li>
+              </li>}
             </ul>
 
             <div data-testid="overview-chips" className="max-md:hidden lg:hidden flex flex-wrap items-center gap-2 pt-1 pb-1">
@@ -1070,7 +1075,7 @@ export default function JobDetailView({
                   </div>
                 )}
 
-                {canSeeSalary && (
+                {!hidePlanSlots && canSeeSalary && (
                   <div
                     className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]"
                     title={job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
@@ -1083,7 +1088,7 @@ export default function JobDetailView({
                   </div>
                 )}
 
-                {!canSeeSalary && (
+                {!hidePlanSlots && !canSeeSalary && (
                   <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
                     <DollarSign className="w-4 h-4 text-[#166534] shrink-0" />
                     <span className="min-w-0 break-words filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
