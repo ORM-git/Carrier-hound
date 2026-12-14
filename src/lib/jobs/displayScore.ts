@@ -105,6 +105,12 @@ export interface MatchBreakdown {
   seniority: number | null;
   industry: number | null;
   recency: number;
+  /**
+   * For each part that is null, which side was silent - the job or the resume. Optional and absent when every part is
+   * stated, so an old client reading a new response sees exactly what it saw before. The tile says "not stated by your
+   * resume" or "not stated by this job" from this, never from a guess about the row.
+   */
+  unstated?: Partial<Record<"skills" | "experience" | "seniority" | "industry", "job" | "resume">>;
 }
 // The four tile maxima, from SCORE_PART_MAX in recommendations.ts.
 const BREAKDOWN_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15, recency: 5 } as const;
@@ -128,5 +134,6 @@ export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | nu
     seniority: b.stated.seniority ? pct(b.seniorityScore, BREAKDOWN_MAX.seniority) : null,
     industry: b.stated.industry ? pct(b.industryScore, BREAKDOWN_MAX.industry) : null,
     recency: pct(b.recencyScore, BREAKDOWN_MAX.recency),
+    ...(b.unstated && Object.keys(b.unstated).length > 0 ? { unstated: b.unstated } : {}),
   };
 }

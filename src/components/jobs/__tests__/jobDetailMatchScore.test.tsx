@@ -207,6 +207,24 @@ describe("honest states: never a percentage", () => {
     expect(experienceBar.getAttribute("aria-valuetext")).toBe("Not stated");
   });
 
+  it("an unstated tile names the side the scorer recorded, never a guess made here", () => {
+    // Owner, 14 Dec: "not stated" alone leaves the reader to work out whether the job or their resume is the missing
+    // side. The scorer records it (breakdown.unstated) and the tile repeats it.
+    show({ job: { ...job, matchScore: 74, scoreRevision: "v.p.abc", matchBreakdown: { skills: 100, experience: null, seniority: 100, industry: 100, recency: 9, unstated: { experience: "job" } } } });
+    expect(within(screen.getByTestId("mobile-pref-score")).getByText("Not stated by this job")).toBeTruthy();
+    cleanup();
+
+    show({ job: { ...job, matchScore: 74, scoreRevision: "v.p.abc", matchBreakdown: { skills: 100, experience: null, seniority: 100, industry: 100, recency: 9, unstated: { experience: "resume" } } } });
+    expect(within(screen.getByTestId("mobile-pref-score")).getByText("Not stated by your resume")).toBeTruthy();
+    cleanup();
+
+    // An older row that carries no side keeps the plain words rather than inventing one.
+    show({ job: { ...job, matchScore: 74, scoreRevision: "v.p.abc", matchBreakdown: { skills: 100, experience: null, seniority: 100, industry: 100, recency: 9 } } });
+    const plain = screen.getByTestId("mobile-pref-score");
+    expect(within(plain).getByText("Not stated")).toBeTruthy();
+    expect(within(plain).queryByText("Not stated by this job")).toBeNull();
+  });
+
   it("shows no number or bars for Wise when widened or zero-raw, but shows the strict job's number", () => {
     const wise = { ...job, id: "68b1ebff-d2bd-46af-9ef7-f923356e35ad", title: "FP&A Analyst (Finance Business Partnering)" };
     const listing = { ...wise, matchScore: null, tierProvenance: { tier: 1, relaxations: ["category"] } };

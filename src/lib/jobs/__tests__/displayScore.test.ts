@@ -19,6 +19,35 @@ const row = { id: "51dbea38-a70d-4de8-a940-f18f0eca6ed7", title: "Frontend Engin
 const prefs = { roles: ["Frontend Engineer"], experience_level: "mid", remote_preference: "remote", locations: ["United States"], employment_types: ["full-time"] };
 function db(data: any, error: any = null) { const eq = vi.fn(() => ({ maybeSingle: async () => ({ data, error }) })); return { from: vi.fn(() => ({ select: () => ({ eq }) })), eq }; }
 
+describe("an unstated part says which side was silent", () => {
+  // Owner, 14 Dec: a tile that says only "not stated" makes the reader work out whose side is missing. The scorer
+  // knows, so it records it. These rows differ only in which side is silent, and the answer must follow the data.
+  // The resume has to state a level of its own, or the seniority part is the resume's silence, not the job's.
+  const answers = { roles: ["Frontend Engineer"], resumeProfile: { jobTitles: ["Senior Frontend Engineer"], skills: ["React", "TypeScript"], yearsOfExperience: 4 } } as any;
+
+  it("a job that states no level blames the job", () => {
+    const noLevel = { ...row, title: "Frontend Engineer", experience: null, seniority: null, description: "React TypeScript" };
+    const b = sharedDisplayBreakdown(noLevel, answers)!;
+    expect(b.seniority).toBeNull();
+    expect(b.unstated?.seniority).toBe("job");
+    expect(b.unstated?.experience).toBe("job");
+  });
+
+  it("a resume that states no years blames the resume", () => {
+    const noYears = { roles: ["Frontend Engineer"], resumeProfile: { jobTitles: ["Frontend Engineer"], skills: ["React", "TypeScript"], yearsOfExperience: null } } as any;
+    const b = sharedDisplayBreakdown({ ...row, title: "Senior Frontend Engineer", experience: "senior", seniority: "senior" }, noYears)!;
+    expect(b.experience).toBeNull();
+    expect(b.unstated?.experience).toBe("resume");
+  });
+
+  it("leaves the field off entirely when every part is stated", () => {
+    const b = sharedDisplayBreakdown({ ...row, title: "Senior Frontend Engineer", experience: "senior", seniority: "senior" }, answers)!;
+    expect(b.experience).not.toBeNull();
+    expect(b.seniority).not.toBeNull();
+    expect("unstated" in b).toBe(false);
+  });
+});
+
 describe("one display score across feed/detail/reload", () => {
   it("loads only the authenticated user saved profile and computes the identical server score on all routes", async () => {
     const store = db(prefs);
@@ -63,12 +92,15 @@ describe("sharedDisplayBreakdown: the four resume parts (owner, 14 Dec)", () => 
     const now = Date.now();
     const b = scoreJobRecommendation(row as any, a!, now).breakdown;
     const pct = (p: number | undefined, m: number) => Math.max(0, Math.min(100, Math.round(((p ?? 0) / m) * 100)));
+    // The side of an unstated part rides along with it (owner, 14 Dec), so the object is the parts plus that record.
+    // Everything else about it is unchanged: a stated part is still a whole % of its own maximum, an unstated one null.
     expect(sharedDisplayBreakdown(row as any, a, true, now)).toEqual({
       skills: b.stated.skills ? pct(b.skillsScore, 35) : null,
       experience: b.stated.experience ? pct(b.experienceScore, 30) : null,
       seniority: b.stated.seniority ? pct(b.seniorityScore, 20) : null,
       industry: b.stated.industry ? pct(b.industryScore, 15) : null,
       recency: pct(b.recencyScore, 5),
+      ...(b.unstated && Object.keys(b.unstated).length > 0 ? { unstated: b.unstated } : {}),
     });
   });
 
