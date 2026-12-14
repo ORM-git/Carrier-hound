@@ -1225,6 +1225,42 @@ export {
 export type { CompanyCategory, RoleCategory } from '../../src/lib/jobs/highVolumeEnrichment';
 
 /**
+ * A date string that already names its zone is read as written; anything else is read as UTC.
+ * Numeric offsets and a trailing Z are also caught earlier by normalizeDateWithProvenance; this covers the named
+ * zones ("Jan 15, 2026 10:30 PST") that reach the legacy path, because appending " UTC" to one of those would
+ * override the zone it names.
+ */
+const EXPLICIT_ZONE_SUFFIX = /(?:[zZ]|[+-]\d{2}:?\d{2}|[A-Za-z]{2,5})\s*$/;
+
+/**
+ * Parses a non-ISO date string in a fixed zone. "Jan 15, 2026" is not an instant on its own; read as local time it
+ * was midnight in the runner's zone, so two scrapers on different machines disagreed about the same posting date.
+ * Here it is midnight UTC, matching the naive-ISO rule.
+ */
+function parseLegacyDateInUtc(input: string): Date | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  const withZone = EXPLICIT_ZONE_SUFFIX.test(trimmed) ? trimmed : `${trimmed} UTC`;
+  const parsed = new Date(withZone);
+  if (!isNaN(parsed.getTime())) return parsed;
+  // Last resort: a format V8 reads without a zone suffix but rejects with one. Rebuild the same wall clock in UTC so
+  // the answer still does not depend on where the scraper runs.
+  const local = new Date(trimmed);
+  if (isNaN(local.getTime())) return null;
+  return new Date(
+    Date.UTC(
+      local.getFullYear(),
+      local.getMonth(),
+      local.getDate(),
+      local.getHours(),
+      local.getMinutes(),
+      local.getSeconds(),
+      local.getMilliseconds()
+    )
+  );
+}
+
+/**
  * Normalizes a supplied source date. Missing or invalid dates stay null, never ingestion time.
  */
 export function normalizeDate(input: string | number | Date | null | undefined): string | null {
@@ -1234,16 +1270,10 @@ export function normalizeDate(input: string | number | Date | null | undefined):
   const r = normalizeDateWithProvenance(input);
   if (r.iso !== null) return r.iso;
   if (r.tzProvenance === 'unsupported-format' && typeof input === 'string') {
-    // Legacy fallback for non-ISO formats (US-style, month names): keep the pre-contract
-    // behavior so no currently-accepted source date silently becomes unknown.
-    try {
-      const parsed = new Date(input);
-      if (!isNaN(parsed.getTime())) {
-        return parsed.toISOString();
-      }
-    } catch {
-      // Invalid source dates are unknown, not the time this adapter ran.
-    }
+    // Legacy fallback for non-ISO formats (US-style, month names): keep the pre-contract behavior so no
+    // currently-accepted source date silently becomes unknown - but resolve it in UTC, never in the runner's zone.
+    const parsed = parseLegacyDateInUtc(input);
+    if (parsed) return parsed.toISOString();
   }
   return null;
 }
