@@ -76,10 +76,17 @@ export async function loadDisplayScoreAnswers(
   } catch { return null; }
 }
 
+/**
+ * Owner, 14 Dec (second shape): the number is the resume compared against the job, so a reader with no parsed resume has no
+ * number - not a zero, and not a preference score wearing a resume label. Returning null here is what makes the card show the
+ * "add your resume to see your match" state instead of a percentage, and it also keeps the display floor lane honest: a raw 0
+ * from a resume-less reader would otherwise be lifted to 50 by the restored curve and printed as a real match.
+ */
 /** Display score is separate from list ordering. Detail reloads must not switch to a different scoring algorithm. */
 /** `now`: the response's reference instant, also passed to scoreInputRevision for the same row. */
 export function sharedRawScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
   if (!answers) return null;
+  if (!hasResumeSignals(answers.resumeProfile)) return null;
   const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
   return scoreJobRecommendation(input, answers, now).score;
 }
