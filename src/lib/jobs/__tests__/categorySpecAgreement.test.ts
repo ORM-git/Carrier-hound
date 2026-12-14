@@ -29,9 +29,8 @@ describe("the clause and the JS twin come from the same definition", () => {
     // The clause is built from the same term list the twin reads, so a term can never be in one and not the other.
     for (const term of spec.terms) {
       expect(clause).toContain(`title.imatch.\\y${term}\\y`);
-      // A chip can carry a term it also refuses. "driver" reaches logistics through a bridged key, and the 13 Dec
-      // exclusion list refuses it so that a CDL driver role is not read as a logistics coordinator job: the OR keeps
-      // the term and the top-level NOT removes the rows. The twin must agree with the NOT, not with the term.
+      // A title can match a term and still be refused: the exclusion list sits inside the title branch of the OR, so
+      // a row whose title carries a term AND a refusal word is out. The twin has to agree with that, not with the term.
       const refused = spec.exclude.some((e) => wholeWord(`Senior ${term} Lead`, e));
       expect(matchesCategorySpec({ category: "unrelated", title: `Senior ${term} Lead` }, spec), `${slug}/${term}`).toBe(!refused);
       // Whole words only: a term cannot match as the middle of a longer word.
@@ -39,13 +38,19 @@ describe("the clause and the JS twin come from the same definition", () => {
     }
   });
 
-  it("a term its own chip refuses stays in the clause, is refused by the twin, and loses to a stored value", () => {
+  it("an exclusion refuses a title that matched a term, and loses to a stored value", () => {
     const logistics = categoryFilterSpec("logistics", true)!;
-    expect(logistics.terms).toContain("driver");
-    expect(categoryFilterOrClause(logistics)).toContain("title.imatch.\\ydriver\\y");
-    expect(matchesCategorySpec({ category: "unrelated", title: "Truck Driver" }, logistics)).toBe(false);
+    // "warehouse" is the chip's own term; "engineer" is on its exclusion list. A title carrying both is refused by the
+    // twin, while the clause keeps the term and nests the refusal inside it.
+    expect(logistics.terms).toContain("warehouse");
+    expect(logistics.exclude).toContain("engineer");
+    expect(categoryFilterOrClause(logistics)).toContain("title.imatch.\\ywarehouse\\y");
+    expect(matchesCategorySpec({ category: "unrelated", title: "Warehouse Engineer" }, logistics)).toBe(false);
     // The stored value still wins: the exclusion is a title-match rule, not a category rule.
-    expect(matchesCategorySpec({ category: "logistics", title: "Truck Driver" }, logistics)).toBe(true);
+    expect(matchesCategorySpec({ category: "logistics", title: "Warehouse Engineer" }, logistics)).toBe(true);
+    // 14 Dec: a driver title is not refused. "driver" reaches this chip through a bridged key, and excluding it
+    // cancelled the term itself - "Valet Driver" and "Truck Driver" left the chip. The corpus fixture caught it.
+    expect(matchesCategorySpec({ category: "unrelated", title: "Truck Driver" }, logistics)).toBe(true);
   });
 
   it("a row belongs to its stored category without any title match", () => {

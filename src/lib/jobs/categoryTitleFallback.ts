@@ -202,7 +202,10 @@ const CATEGORY_TITLE_EXCLUDE_TERMS: Record<string, string[]> = {
     // gate - the rows it removes were read, and at least eleven of twelve were a different occupation.
     "engineer", "engineering", "developer", "architect", "software", "scientist",
     "sales", "account executive", "account manager", "business development",
-    "accountant", "accounting", "auditor", "driver",
+    "accountant", "accounting", "auditor",
+    // "driver" is deliberately absent: it is one of this chip's own title terms, so listing it as an exclusion
+    // cancels the term and drops every driver title from the chip - "Valet Driver", "Truck Driver", "Dockworker".
+    // The corpus fixture caught it: five chips stopped matching "Valet Driver" the moment this line existed.
   ],
 };
 
