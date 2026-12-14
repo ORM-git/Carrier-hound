@@ -294,7 +294,6 @@ export default function AppTopBar({
                 <input
                   type="text"
                   aria-label="Search by job title, company, or keyword"
-                  data-tour="tour-search"
                   value={searchValue || ""}
                   onChange={(e) => onSearchChange(e.target.value)}
                   placeholder={searchPlaceholder}

@@ -123,11 +123,12 @@ export default function OnboardingStep2({
 
   const [resumeName, setResumeName] = useState<string | null>(initialResumeName);
   const [resumeParse, setResumeParse] = useState<ResumeParseSummary | null>(initialResumeParse);
-  const [resumeSkipped, setResumeSkipped] = useState(false);
+  // Resume is mandatory (owner, 14 Dec: the score and the feed are wrong without one), so the resume card has no
+  // skip control and the step cannot be left without a resume. LinkedIn stays optional.
   // Owner, 14 Dec: "Skip resume and LinkedIn upload = trigger popup 'Are you sure? ...'". Nothing saved yet is the
   // skip path, so it asks before it leaves the step. The copy is his, minus the "AI match" framing he approved
   // dropping on 14 Dec: matching here is rule-based, and the launch-scope guard keeps "AI" off product pages.
-  const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
+  const [resumeRequiredOpen, setResumeRequiredOpen] = useState(false);
   const [resumeUploading, setResumeUploading] = useState(initialUploading);
   const [pendingUploadName, setPendingUploadName] = useState<string | null>(
     initialUploading ? (initialResumeName || "Alex_Morgan_Resume_2026.pdf") : null
@@ -256,19 +257,20 @@ export default function OnboardingStep2({
 
   const handleFinish = () => {
     if (isSaving || resumeUploading || linkedinSaving) return;
-    // Ask once, on the only path that actually skips both: nothing uploaded and no LinkedIn URL saved. Anything
-    // saved goes straight through, and with the flag OFF there is nothing to upload, so there is nothing to warn
-    // about.
-    if (isFeatureEnabled && !resumeName && !linkedinSaved) {
-      setSkipConfirmOpen(true);
+    // A resume is required, so this explains why instead of letting the reader past. With the flag OFF there is no
+    // upload control at all, so there is nothing to require.
+    if (isFeatureEnabled && !resumeName) {
+      setResumeRequiredOpen(true);
       return;
     }
     onFinish();
   };
 
-  const confirmSkipAnyway = () => {
-    setSkipConfirmOpen(false);
-    onFinish();
+  // The requirement is answered by uploading, so the dialog hands the reader straight to the picker.
+  const startResumeUpload = () => {
+    setResumeRequiredOpen(false);
+    if (typeof window !== "undefined" && window.matchMedia?.("(min-width: 1024px)").matches) openPicker();
+    else openMobilePicker();
   };
 
   const mobileCardClass =
@@ -521,7 +523,13 @@ export default function OnboardingStep2({
                 data-testid="btn-onboarding-finish-mobile"
                 className="min-h-[44px] px-6 sm:px-8 md:px-10 py-2.5 md:py-3.5 rounded-full text-sm md:text-base font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white active:bg-[#0039F5] active:text-white shadow-md md:hover:shadow-lg transition disabled:opacity-50"
               >
-                {isSaving ? "Saving..." : linkedinSaved || resumeName ? "Finish" : "Skip for now"}
+                {isSaving
+                  ? "Saving..."
+                  : !isFeatureEnabled
+                    ? "Skip for now"
+                    : resumeName
+                      ? "Finish"
+                      : "Add resume to continue"}
               </button>
             </div>
           </div>
@@ -640,15 +648,13 @@ export default function OnboardingStep2({
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 dark:text-brand-400">
                             <Check className="w-3 h-3" /> Saved
                           </span>
-                        ) : resumeSkipped ? (
-                          <span className="text-[11px] font-semibold text-zinc-400">Skipped</span>
                         ) : (
-                          <SkipLink onClick={() => setResumeSkipped(true)} label="Skip resume upload" testId="skip-resume" />
+                          <span className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">Required</span>
                         )}
                       </div>
                     </div>
 
-                    {!resumeSkipped && (
+                    {(
                       <>
                         <input
                           ref={fileInputRef}
@@ -833,9 +839,11 @@ export default function OnboardingStep2({
                 >
                   {isSaving
                     ? "Saving..."
-                    : linkedinSaved || resumeName
-                      ? "Continue to Jobs"
-                      : "Skip for now & Continue to Jobs"}
+                    : !isFeatureEnabled
+                      ? "Skip for now & Continue to Jobs"
+                      : resumeName
+                        ? "Continue to Jobs"
+                        : "Add your resume to continue"}
                 </button>
               </div>
             </div>
@@ -843,47 +851,48 @@ export default function OnboardingStep2({
         </section>
       </div>
 
-      {/* Skip confirmation. One dialog for both breakpoints: the phone and the desktop trees both call handleFinish,
-          and the reader sees the same question either way. No click-outside dismissal: a stray tap should not throw
-          away a confirmation the reader has not answered, so the two buttons are the whole answer. */}
-      {skipConfirmOpen && (
+      {/* Resume required. One dialog for both breakpoints: the phone and the desktop trees both call handleFinish.
+          There is no way past it without a resume - the only action that answers it is the upload itself, and the
+          secondary button just returns to the step. No click-outside dismissal. */}
+      {resumeRequiredOpen && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-900/60">
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="skip-upload-confirm-title"
-            aria-describedby="skip-upload-confirm-body"
-            data-testid="skip-upload-confirm"
+            aria-labelledby="resume-required-title"
+            aria-describedby="resume-required-body"
+            data-testid="resume-required"
             className="w-full max-w-sm bg-white dark:bg-zinc-900 rounded-3xl p-6 shadow-2xl text-center space-y-3"
           >
             <h2
-              id="skip-upload-confirm-title"
+              id="resume-required-title"
               className="text-lg font-bold text-zinc-900 dark:text-zinc-100"
             >
-              Are you sure?
+              Add your resume to continue
             </h2>
             <p
-              id="skip-upload-confirm-body"
+              id="resume-required-body"
               className="text-sm leading-relaxed text-zinc-600 dark:text-zinc-400"
             >
-              Your match is 70% more accurate after a resume upload.
+              Your match score and your job feed are built from your resume. Without one we cannot show you roles that
+              fit, so this step needs a resume before it can finish.
             </p>
-            <div className="flex flex-col-reverse sm:flex-row sm:justify-center gap-2 pt-1">
+            <div className="flex flex-col gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setSkipConfirmOpen(false)}
-                data-testid="skip-upload-confirm-cancel"
-                className="min-h-[44px] px-5 rounded-full text-sm font-bold text-zinc-900 dark:text-zinc-100 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition"
+                onClick={startResumeUpload}
+                data-testid="resume-required-upload"
+                className="min-h-[44px] px-5 rounded-full text-sm font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white transition"
               >
-                Let me upload
+                Upload resume
               </button>
               <button
                 type="button"
-                onClick={confirmSkipAnyway}
-                data-testid="skip-upload-confirm-continue"
-                className="min-h-[44px] px-5 rounded-full text-sm font-bold text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 underline underline-offset-2 transition"
+                onClick={() => setResumeRequiredOpen(false)}
+                data-testid="resume-required-back"
+                className="min-h-[44px] px-5 rounded-full text-sm font-semibold text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition"
               >
-                Skip anyway
+                Not now
               </button>
             </div>
           </div>

@@ -13,10 +13,10 @@ export interface TourStepDefinition {
 
 export const TOUR_STEPS: TourStepDefinition[] = [
   {
-    id: "search",
-    anchorSelector: '[data-tour="tour-search"]',
-    title: "Search for a role or a company",
-    description: "Type a job title or a company into the search bar to narrow the feed. Clear it with the cross to see everything again.",
+    id: "score",
+    anchorSelector: '[data-tour="tour-score"]',
+    title: "Your compatibility score",
+    description: "Every listing we can rate carries a compatibility score, so you can see how close a role is to your profile before you open it.",
   },
   {
     id: "filters",
@@ -25,22 +25,22 @@ export const TOUR_STEPS: TourStepDefinition[] = [
     description: "Narrow the list anytime by location, job type, work model and experience level.",
   },
   {
-    id: "save",
-    anchorSelector: '[data-tour="tour-save"]',
-    title: "Save a job you like",
-    description: "Tap the heart on a listing to save it to your Tracker, so it is waiting for you next time.",
+    id: "company",
+    anchorSelector: '[data-tour="tour-company"]',
+    title: "Company and role",
+    description: "Each card names the company and the role up front, so you can scan the feed without opening anything.",
   },
   {
-    id: "details",
+    id: "facts",
+    anchorSelector: '[data-tour="tour-card-facts"]',
+    title: "Job details on the card",
+    description: "Location, work model, level, experience and salary sit on the card itself, so the first pass needs no click.",
+  },
+  {
+    id: "card",
     anchorSelector: '[data-tour="tour-job-details"]',
-    title: "View Job Details",
-    description: "Click a listing to open its full details and listed requirements.",
-  },
-  {
-    id: "apply",
-    anchorSelector: '[data-tour="tour-job-apply"]',
-    title: "Apply",
-    description: "Apply opens the employer's application. On the Free plan, Apply shows the Pro upgrade first.",
+    title: "Open the full job details",
+    description: "Click anywhere on a card to open the full listing, with its requirements and the application.",
   },
 ];
 
@@ -48,6 +48,12 @@ export interface JobsProductTourProps {
   isActive: boolean;
   onComplete: () => void;
   onExit: () => void;
+  /**
+   * Reports which step is active, and how many steps are showing, as each one becomes active and once on mount.
+   * The funnel needs it because step 5 is a card click and steps 1-4 are not, so a card click cannot be told
+   * apart from a step change without the index (owner's funnel lane, 14 Dec). Completion stays the fallback.
+   */
+  onStepChange?: (index: number, total: number) => void;
 }
 
 interface TargetRect {
@@ -61,8 +67,12 @@ export default function JobsProductTour({
   isActive,
   onComplete,
   onExit,
+  onStepChange,
 }: JobsProductTourProps) {
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
+  // Held in a ref so a caller passing a fresh lambda each render does not re-fire the report on every render.
+  const onStepChangeRef = useRef<JobsProductTourProps["onStepChange"]>(onStepChange);
+  onStepChangeRef.current = onStepChange;
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -115,6 +125,13 @@ export default function JobsProductTour({
       onComplete();
     }
   }, [isActive, getVisibleSteps, onComplete]);
+
+  // One report per active step, including the first one on mount, so the caller's index always matches what the
+  // reader is looking at.
+  useEffect(() => {
+    if (!isActive || availableSteps.length === 0) return;
+    onStepChangeRef.current?.(currentStepIndex, availableSteps.length);
+  }, [isActive, currentStepIndex, availableSteps.length]);
 
   // Capture previous focus on activate
   useEffect(() => {
