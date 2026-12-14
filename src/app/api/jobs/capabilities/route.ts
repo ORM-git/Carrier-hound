@@ -40,6 +40,7 @@ export async function GET() {
     excludedSkillsRpcFlag: getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv),
     preferredSkillsRankingFlag: getRuntimeEnv("CM_PREFERRED_SKILLS_RANKING", cfEnv),
     industryFilterRpcFlag: getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv),
+    companyTypeFilterRpcFlag: getRuntimeEnv("CM_COMPANY_TYPE_FILTER_RPC", cfEnv),
     requiredYearsQueryable,
     preferenceExclusionsFlag: getRuntimeEnv("PREFERENCE_EXCLUSIONS_ENABLED", cfEnv),
     workAuthExclusionsFlag: getRuntimeEnv("CM_WORK_AUTH_EXCLUSIONS", cfEnv),
