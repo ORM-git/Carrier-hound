@@ -5,7 +5,7 @@ import { isVerifiedAdminUser } from "@/lib/admin/allowList.server";
 import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted } from "@/lib/auth/onboarding";
-import { isDemoOriginTarget } from "@/lib/demo/demoFunnel";
+import { isDemoOnboardingTarget, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { createLogger } from "@/lib/observability/logger";
 
@@ -688,10 +688,14 @@ async function middlewareImpl(request: NextRequest) {
             completedDestination = completed;
           }
         }
-        // Owner, 14 Dec (demo funnel): a sign-up that came from the demo reaches the pricing tab first and onboards
-        // after payment, so the demo's own pricing visit is exempt from this redirect. Keyed to the explicit marker
-        // the funnel writes into the destination, never to a referrer.
-        if (!completedDestination && !isDemoOriginTarget(destination)) {
+        // Owner, 14 Dec (demo funnel). This exemption has been inverted, on purpose - read it before reverting it.
+        //
+        // It used to exempt the demo's PRICING visit, because a demo sign-up reached pricing first and onboarded after
+        // payment. The owner changed the order the same evening: sign up, then onboarding, then resume upload, then
+        // pricing. So the demo's own onboarding arrival (requireResume=1) is what must now be left alone - wrapping it
+        // again would run a reader through onboarding twice, and the second pass would not require the resume the
+        // first one did. The pricing exemption is gone with the order that needed it.
+        if (!completedDestination && !isDemoOriginTarget(destination) && !isDemoOnboardingTarget(destination)) {
           destination = `/onboarding?next=${encodeURIComponent(destination)}`;
         }
         const redirect = NextResponse.redirect(new URL(destination, request.url));
