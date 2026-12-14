@@ -416,6 +416,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       />
                                   <button
                                     type="button"
+                                    data-tour={index === 0 ? "tour-save" : undefined}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       handleSaveJob(job);
@@ -489,7 +490,8 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   );
                                 }
                                 return (
-                                <div className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#0B1630] via-[#0F2146] to-[#0A1B3D] text-white border border-blue-950/40 p-3 self-stretch my-0.5 mr-0.5 flex flex-col items-center justify-between min-h-[196px] text-center shadow-inner">
+                                <div
+                                  className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#0B1630] via-[#0F2146] to-[#0A1B3D] text-white border border-blue-950/40 p-3 self-stretch my-0.5 mr-0.5 flex flex-col items-center justify-between min-h-[196px] text-center shadow-inner">
                                   <div className="flex flex-col items-center w-full pt-1">
                                     {/* Laptop only (owner, 28 Nov): full circle, track + arc driven by the real score.
                                         Arc colour (owner, 5 Dec): the exact Apply-button lime #d8ff49. */}
