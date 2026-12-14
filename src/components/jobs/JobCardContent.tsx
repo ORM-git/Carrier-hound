@@ -33,6 +33,13 @@ export interface JobCardContentProps {
   openings?: { count: number; locations: string[] };
   /** The requisitions behind this card, in feed order. Each keeps its own location and apply link. */
   openingsRows?: Array<{ id: string; title?: string | null; location?: string | null; applyUrl?: string | null }>;
+  /**
+   * Guest demo funnel (owner, 14 Dec): a card shown during the demo's five follow-up steps is fully open - real
+   * company, real logo, real location, real salary - for a guest with no plan at all. The flow lane sets this per
+   * card: true for every card while the demo steps run, and true only for the top card after the reader comes back
+   * from pricing. It grants display only: the card menu and the apply path stay plan-gated.
+   */
+  demoUnlocked?: boolean;
   /** Pro sees the real location; everyone else gets a blurred placeholder (owner, 5 Dec). Defaults to isPro. */
   locationVisible?: boolean;
   /** The plan answer is not known yet: render neither the value nor a locked placeholder for the plan-gated facts. */
@@ -102,7 +109,7 @@ function SalaryIcon({ salary, className }: { salary: string | null | undefined; 
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, demoUnlocked = false, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
@@ -121,8 +128,11 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // Unknown plan: no value and no blurred placeholder. A lock that unlocks is a wrong claim too, so the slot is
   // simply absent until the billing answer arrives.
   const hidePlanSlots = planUnknown === true;
-  const canSeeSalary = !hidePlanSlots && (salaryVisible ?? isPro) && job.comp_masked !== true;
-  const canSeeLocation = !hidePlanSlots && (locationVisible ?? isPro) && job.comp_masked !== true;
+  // A demo-unlocked card shows the company, its logo, the place and the pay whatever the plan is. A comp_masked row
+  // stays masked: the server withheld those values, so there is nothing honest to print even in a demo.
+  const identityVisible = isPro || demoUnlocked === true;
+  const canSeeSalary = !hidePlanSlots && (demoUnlocked === true || (salaryVisible ?? isPro)) && job.comp_masked !== true;
+  const canSeeLocation = !hidePlanSlots && (demoUnlocked === true || (locationVisible ?? isPro)) && job.comp_masked !== true;
   const showLocation = !hidePlanSlots && (!canSeeLocation || !facts.locationRepeatsWorkModel);
   const arrivalAt = cmArrivalAt(job);
   // The panel's ticked lines. Each one is a fact the row carries; nothing is inferred.
@@ -215,7 +225,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   {/* 72px company logo square, radius 8, minimal padding */}
                                   <CompanyLogo
                                     company={job.company}
-                                    locked={!isPro}
+                                    locked={!identityVisible}
                                     maskSeed={job.id}
                                     applyUrl={job.applyUrl}
                                     logoUrl={job.logoUrl}
@@ -260,8 +270,8 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         (seen at 1024px with "International Business Machines Corporation"). The company name
                                         now truncates and the pills keep their width. */}
                                     <div className="flex items-center gap-1.5 text-[13px] text-[#475569] min-w-0 h-5">
-                                      <span className={`inline-flex items-center h-5 leading-none min-w-0 ${!isPro ? "filter blur-[4px] select-none font-medium text-[#334155]" : "font-medium text-[#334155]"}`}>
-                                        <span className="truncate">{(isPro && job.company) || "Verified Employer"}</span>
+                                      <span className={`inline-flex items-center h-5 leading-none min-w-0 ${!identityVisible ? "filter blur-[4px] select-none font-medium text-[#334155]" : "font-medium text-[#334155]"}`}>
+                                        <span className="truncate">{(identityVisible && job.company) || "Verified Employer"}</span>
                                       </span>
                                       {companyPills.length > 0 && (
                                         <div className="inline-flex items-center gap-1.5 min-w-0 shrink-0" data-testid="job-card-category-pills">
@@ -562,7 +572,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
                                   {mobilePreviewLogo || <CompanyLogo
                                     company={job.company}
-                                    locked={!isPro}
+                                    locked={!identityVisible}
                                     maskSeed={job.id}
                                     maskedPalette="job-list-preview"
                                     applyUrl={job.applyUrl}
@@ -574,8 +584,8 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   />}
                                   <div className="min-w-0 flex-1">
                                     <div className="flex items-center gap-1.5 text-[14px] text-[#475569] truncate h-5">
-                                      <span className={`inline-flex items-center h-5 leading-none ${!isPro ? "filter blur-[4px] select-none font-semibold text-[#0F172A]" : "font-semibold text-[#0F172A]"}`}>
-                                        {(isPro && (mobilePreviewCompany || job.company)) || "Verified Employer"}
+                                      <span className={`inline-flex items-center h-5 leading-none ${!identityVisible ? "filter blur-[4px] select-none font-semibold text-[#0F172A]" : "font-semibold text-[#0F172A]"}`}>
+                                        {(identityVisible && (mobilePreviewCompany || job.company)) || "Verified Employer"}
                                       </span>
                                     </div>
                                     {job.category ? (
