@@ -326,8 +326,8 @@ export function createHandler(deps: BillingVerifyDeps = {}) {
         };
       }
 
-      // Offer orders: refuse once the offer expired beyond the grace window (orderRow is select("*"), offer_id is
-      // present only when migration 20261204c is applied).
+      // Offer orders: the offer has no time limit (owner, 14 Dec 2026), so this only proves the link is the
+      // caller's (orderRow is select("*"), offer_id is present only when migration 20261204c is applied).
       if (typeof orderRow.offer_id === "string" && orderRow.offer_id) {
         const payable = await checkOfferOrderStillPayable(supabaseAdmin, user.id, orderRow.offer_id);
         if (!payable.ok) {

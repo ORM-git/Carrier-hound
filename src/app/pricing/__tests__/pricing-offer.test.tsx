@@ -241,10 +241,11 @@ describe("pricing offer + mobile per-day design", () => {
     expect(container.querySelector("#cmResultSheet")!.textContent).toContain("You won a discount");
     expect(container.querySelector("#cmResultSheet")!.textContent).toContain("40% off");
     expect(container.querySelector("#cmResultSheet")!.textContent).toContain("Applied automatically to every plan");
-    expect(container.querySelector("#cmBar")!.textContent).toContain("40% off expires in");
+    expect(container.querySelector("#cmBar")!.textContent).toContain("40% off applied");
+    expect(container.querySelector("#cmBar")!.textContent).toContain("No time limit");
     const saved = JSON.parse(localStorage.getItem("cm_offer_v1")!);
     expect(saved.offer).toBe(40);
-    expect(saved.expiresAt).toBeGreaterThan(Date.now());
+    expect(saved.expiresAt).toBeUndefined(); // nothing to count down: the offer has no time limit
 
     const card = container.querySelector('[data-plan-card="monthly"]')!;
     expect(card.textContent).toContain("40% off applied");
@@ -290,27 +291,27 @@ describe("pricing offer + mobile per-day design", () => {
     expect(mockOpenSubscription).not.toHaveBeenCalled();
   });
 
-  it("expiry ends the offer and restores the regular monthly display", async () => {
+  it("no time limit: the same offer is still applied two days later", async () => {
     await spinToWin();
     await act(async () => {
-      // The window is 24 hours (owner, 14 Dec). Jump the clock past it and let one 250ms tick notice, instead
-      // of stepping through every tick of a day.
-      vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000 + 500);
-      vi.advanceTimersByTime(500);
+      // Owner, 14 Dec 2026: 24 hours was wrong ("40 unlimited chalte rahe"). Two days on, nothing has expired.
+      vi.setSystemTime(Date.now() + 48 * 60 * 60 * 1000);
+      vi.advanceTimersByTime(2000);
     });
     const bar = container.querySelector("#cmBar")!;
-    expect(bar.className).toContain("expired");
-    expect(bar.textContent).toContain("Your 40% offer has expired");
+    expect(bar.className).toContain("show");
+    expect(bar.className).not.toContain("expired");
+    expect(bar.textContent).toContain("40% off applied");
     const card = container.querySelector('[data-plan-card="monthly"]')!;
-    expect(card.textContent).not.toContain("40% off applied");
-    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly");
+    expect(card.textContent).toContain("40% off applied");
+    expect(card.querySelector("button[data-plan-code]")!.textContent).toBe("Buy Monthly · ₹479");
   });
 
-  it("restores a saved unexpired offer from localStorage", async () => {
+  it("restores a saved offer from localStorage", async () => {
     // Single live page only: the offer widget uses document-level ids.
     act(() => root?.unmount());
     container.remove();
-    localStorage.setItem("cm_offer_v1", JSON.stringify({ offer: 40, expiresAt: Date.now() + 5 * 60 * 1000 }));
+    localStorage.setItem("cm_offer_v1", JSON.stringify({ offer: 40 }));
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -332,7 +333,7 @@ describe("pricing offer + mobile per-day design", () => {
   });
 
   it("?resetoffer clears the saved offer and the wheel reopens", async () => {
-    localStorage.setItem("cm_offer_v1", JSON.stringify({ offer: 40, expiresAt: Date.now() + 5 * 60 * 1000 }));
+    localStorage.setItem("cm_offer_v1", JSON.stringify({ offer: 40 }));
     const { location } = window;
     // jsdom location is read-only; emulate the query by clearing via the exposed reset.
     await act(async () => {
@@ -368,8 +369,6 @@ describe("signed-in offer (server API)", () => {
       percent: 40,
       plan: "monthly",
       issuedAt: new Date(Date.now() - 60_000).toISOString(),
-      expiresAt: new Date(Date.now() + 5 * 60_000).toISOString(),
-      serverNow: new Date(Date.now()).toISOString(),
       regularPaise: 79900,
       discountedPaise: 47900,
       ...over,
@@ -475,15 +474,15 @@ describe("signed-in offer (server API)", () => {
     expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
   });
 
-  it("expired offer: no wheel, and the page says the offer has expired", async () => {
-    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "expired" }) });
+  it("used offer: no wheel, and the page says the offer has been used", async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "used" }) });
     await mount();
     await act(async () => {
       vi.advanceTimersByTime(2000);
     });
     expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
     expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
-    expect(container.querySelector("#cmBarNote")!.textContent).toContain("has expired");
+    expect(container.querySelector("#cmBarNote")!.textContent).toContain("has already been used");
     expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
   });
 
@@ -567,9 +566,9 @@ describe("signed-in offer (server API)", () => {
     expect(container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.textContent).toBe("Spin");
   });
 
-  it("a spin answered with an expired row states the end instead of a fake win", async () => {
+  it("a spin answered with a used row states the end instead of a fake win", async () => {
     mockFetch.mockImplementation(async (_url: string, init?: RequestInit) => {
-      if (init?.method === "POST") return { ok: true, json: async () => activeOffer({ status: "expired" }) };
+      if (init?.method === "POST") return { ok: true, json: async () => activeOffer({ status: "used" }) };
       return { ok: true, json: async () => ({ offer: null }) };
     });
     await mount();
@@ -588,17 +587,17 @@ describe("signed-in offer (server API)", () => {
       vi.advanceTimersByTime(500);
     });
     expect(container.querySelector("#cmResultSheet")!.className).not.toContain("show");
-    expect(container.querySelector("#cmBarNote")!.textContent).toContain("has expired");
+    expect(container.querySelector("#cmBarNote")!.textContent).toContain("has already been used");
     expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
   });
 
   it("an account with no live offer has no wheel in the layout, and cannot spin one up", async () => {
-    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "expired" }) });
+    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "used" }) });
     await mount();
     await act(async () => {
       vi.advanceTimersByTime(2000);
     });
-    // The bar said "expired" while the wheel stayed laid out underneath it. Both read the same state now.
+    // The bar said "used" while the wheel stayed laid out underneath it. Both read the same state now.
     for (const id of ["cmChoiceSheet", "cmWheelSheet", "cmResultSheet"]) {
       expect(container.querySelector(`#${id}`)!.hasAttribute("hidden")).toBe(true);
     }
@@ -643,7 +642,7 @@ describe("signed-in offer (server API)", () => {
 
   it("a 409 offer rejection at order creation clears the offer state and hides the bar", async () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer() });
-    mockHandleProCheckout.mockImplementation((opts: any) => opts.onOfferRejected?.("OFFER_EXPIRED"));
+    mockHandleProCheckout.mockImplementation((opts: any) => opts.onOfferRejected?.("OFFER_USED"));
     await mount();
     await act(async () => {
       vi.advanceTimersByTime(2000);

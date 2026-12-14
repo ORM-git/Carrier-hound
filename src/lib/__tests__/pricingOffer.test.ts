@@ -52,8 +52,9 @@ describe("validateOfferForOrder", () => {
     const quarterly = await validateOfferForOrder(admin(row()), "u1", ID, { type: "plan", code: "quarterly", amount_paise: 179900 });
     expect(quarterly).toEqual({ ok: true, offerId: ID, percent: 40, regularPaise: 179900, amountPaise: 107900 });
   });
-  it("refuses expired, used, wrong id, missing offer, wrong plan, addon, bad id, and rpc errors", async () => {
-    expect(await validateOfferForOrder(admin(row({ expired: true })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_EXPIRED" });
+  it("refuses used, wrong id, missing offer, wrong plan, addon, bad id, and rpc errors", async () => {
+    // A lapsed expires_at is NOT a refusal any more: the offer has no time limit (owner, 14 Dec 2026).
+    expect(await validateOfferForOrder(admin(row({ expired: true })), "u1", ID, monthly)).toMatchObject({ ok: true, percent: 40 });
     expect(await validateOfferForOrder(admin(row({ consumed: true })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_USED" });
     expect(await validateOfferForOrder(admin(row({ id: "22222222-2222-4222-8222-222222222222" })), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
     expect(await validateOfferForOrder(admin(null), "u1", ID, monthly)).toMatchObject({ ok: false, code: "OFFER_INVALID" });
@@ -69,9 +70,9 @@ describe("validateOfferForOrder", () => {
 });
 
 describe("offer view", () => {
-  it("status precedence: used beats expired; server amounts included", () => {
-    expect(offerStatus({ expired: true, consumed: true })).toBe("used");
-    expect(offerStatus({ expired: true, consumed: false })).toBe("expired");
+  it("status: used is the only end, and a lapsed clock stays active; server amounts included", () => {
+    expect(offerStatus({ consumed: true })).toBe("used");
+    expect(offerStatus({ consumed: false })).toBe("active");
     const v = toOfferView(row() as any);
     expect(v).toMatchObject({ status: "active", regularPaise: REG, discountedPaise: OFF, plan: "monthly" });
     expect("percent" in v).toBe(false); // amounts only: the stored percent is never a display label
@@ -105,7 +106,8 @@ describe("/api/billing/offer", () => {
     const offer = (await res.json()).offer;
     expect(offer).toMatchObject({ id: ID, status: "active", regularPaise: REG, discountedPaise: OFF });
     expect("percent" in offer).toBe(false);
-    // 1440 minutes: the 24-hour window the owner set on 14 Dec (was 10 minutes).
+    // 1440 minutes is the duration the DB function is handed. It is not a validity rule: the offer itself has
+    // no time limit (owner, 14 Dec 2026).
     expect(calls).toEqual([`issue_pricing_offer:${JSON.stringify({ p_user_id: "u1", p_percent: 40, p_minutes: 1440 })}`]);
   });
   it("GET never issues; no offer yet returns null", async () => {

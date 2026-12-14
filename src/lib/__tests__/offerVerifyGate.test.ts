@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { checkOfferOrderStillPayable, findOpenOfferOrder, reusableOfferOrder, OFFER_VERIFY_GRACE_MINUTES } from "@/lib/billing/offers";
+import { checkOfferOrderStillPayable, findOpenOfferOrder, reusableOfferOrder } from "@/lib/billing/offers";
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const mk = (nowIso: string, expIso = "2026-12-04T00:10:00Z", err: any = null, id = ID) => ({
@@ -9,19 +9,27 @@ const mk = (nowIso: string, expIso = "2026-12-04T00:10:00Z", err: any = null, id
   }),
 });
 
+/**
+ * Owner, 14 Dec 2026: the 40% offer has no time limit. This gate no longer reads a clock at all, so what it
+ * proves is narrower and it proves it positively: the order's offer is still the caller's and still exists.
+ * A stored expires_at in the past, or a date that cannot be parsed, is not a reason to refuse a payment the
+ * customer is making for a discount they were shown.
+ */
 describe("checkOfferOrderStillPayable", () => {
-  it("grace is 15 minutes", () => expect(OFFER_VERIFY_GRACE_MINUTES).toBe(15));
-  it("before expiry and inside the grace: payable", async () => {
+  it("a lapsed offer is payable, however far past its stored expires_at", async () => {
     expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:09:59Z"), "u1", ID)).toEqual({ ok: true });
     expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:25:00Z"), "u1", ID)).toEqual({ ok: true });
+    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:25:01Z"), "u1", ID)).toEqual({ ok: true });
+    expect(await checkOfferOrderStillPayable(mk("2026-12-20T00:00:00Z", "2026-12-04T00:10:00Z"), "u1", ID)).toEqual({ ok: true });
   });
-  it("past expiry + grace: OFFER_EXPIRED 409", async () => {
-    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:25:01Z"), "u1", ID)).toEqual({ ok: false, code: "OFFER_EXPIRED", status: 409 });
+  it("an unparseable date is not a reason to refuse", async () => {
+    expect(await checkOfferOrderStillPayable(mk("garbage"), "u1", ID)).toEqual({ ok: true });
+    expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:01:00Z", "garbage"), "u1", ID)).toEqual({ ok: true });
   });
-  it("lookup error, different offer, bad dates: fail closed 503", async () => {
+  it("still fails closed: a read error, another user's offer, or no row is 503", async () => {
     expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:01:00Z", undefined, { message: "x" }), "u1", ID)).toMatchObject({ ok: false, status: 503 });
     expect(await checkOfferOrderStillPayable(mk("2026-12-04T00:01:00Z", undefined, null, "22222222-2222-4222-8222-222222222222"), "u1", ID)).toMatchObject({ ok: false, status: 503 });
-    expect(await checkOfferOrderStillPayable(mk("garbage"), "u1", ID)).toMatchObject({ ok: false, status: 503 });
+    expect(await checkOfferOrderStillPayable({ rpc: async () => ({ data: [], error: null }) }, "u1", ID)).toMatchObject({ ok: false, status: 503 });
   });
 });
 
