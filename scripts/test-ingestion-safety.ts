@@ -305,8 +305,12 @@ async function runTests() {
   // ---------------------------------------------------------------------------
   console.log('\n--- TEST 5: Dry-Run Cleanup Execution with Mock Supabase Client ---');
 
+  // The row has to be old enough to break the 45-day rule and young enough to be a date at all. A fixed
+  // 2020 date is now outside the usable posted_at window (cleanup.MAX_USABLE_POSTED_DAYS), so it would
+  // be ignored rather than aged and this test would silently stop exercising rule 3.
+  const postedDaysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
   const mockJobs = [
-    { id: '1', title: 'Role 1', company: 'Acme', last_seen_at: '2020-01-01T00:00:00Z', posted_at: '2020-01-01T00:00:00Z', expires_at: null },
+    { id: '1', title: 'Role 1', company: 'Acme', last_seen_at: postedDaysAgo(90), posted_at: postedDaysAgo(90), expires_at: null },
   ];
 
   let updateCalled = false;

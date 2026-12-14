@@ -145,9 +145,35 @@ export function summariseExpiry(jobs: ReadonlyArray<{ source?: string | null; so
     .sort((a, b) => b.rows - a.rows || a.source.localeCompare(b.source));  // ties alphabetical, so the table is stable
 }
 
+/**
+ * A posted_at older than this is not a posting date, so it decides nothing.
+ *
+ * Some adapters emit a placeholder instead of a date - Go's zero time (0001-01-01) from keka, a board's
+ * default epoch from lever - and the row is then heartbeated for as long as the board lists it. On
+ * 14 Dec 2026 production held 11,824 active rows whose posted_at was more than 1,000 days old, the
+ * oldest 0001-01-01, every one of them seen within the last week.
+ *
+ * Such a date is not evidence of age, and trusting it did two things wrong. For a live board job it
+ * kept the row in the max-age candidate set forever: the ATS exemption preserved it, so the rule
+ * selected it on every run and never expired it. For a direct source it expired a job on the strength
+ * of a date that is not a date. Outside this window the date is ignored and expires_at and
+ * last_seen_at, which are ours and cannot be a placeholder, decide the row's fate.
+ */
+export const MAX_USABLE_POSTED_DAYS = 1825; // five years: longer than any live posting, far shorter than a placeholder
+
+/** Whether a posted_at is inside the usable window, i.e. is a date we can reason about at all. */
+export function isUsablePostedAt(postedAt: string | null | undefined, floorIso: string): boolean {
+  if (!postedAt) return false;
+  const at = new Date(postedAt).getTime();
+  const floor = new Date(floorIso).getTime();
+  if (!Number.isFinite(at) || !Number.isFinite(floor)) return false;
+  return at >= floor;
+}
+
 export interface CleanupConfig {
   unseenExpiryDays?: number; // default: 7 days
   maxPostedDays?: number; // default: 45 days
+  maxUsablePostedDays?: number; // default: 1825 days; a posted_at older than this is ignored rather than aged
   permanentDeleteDays?: number; // default: 14 days
   dryRun?: boolean;
   skipUnseenCheck?: boolean; // destructive safety: skips last_seen_at expiration during seed/partial runs
@@ -176,7 +202,8 @@ export function isAtsJob(job: { source?: string; source_type?: string }): boolea
 
 /**
  * Runs cleanup rules:
- * 1. Mark jobs inactive/expired if expires_at < now OR last_seen_at < 7d ago OR posted_at < 45d ago.
+ * 1. Mark jobs inactive/expired if expires_at < now OR last_seen_at < 7d ago OR posted_at < 45d ago,
+ *    where posted_at only counts when it is inside the usable window (see MAX_USABLE_POSTED_DAYS).
  *    Special rule for ATS board jobs: Open board jobs that are still actively listed on the employer's
  *    board (last_seen_at >= unseenCutoff) are preserved and NOT wrongly expired by the 45-day rule.
  * 2. Permanently delete inactive jobs where last_seen_at < 14d ago.
@@ -188,6 +215,7 @@ export async function runJobCleanup(
   const {
     unseenExpiryDays = 7,
     maxPostedDays = 45,
+    maxUsablePostedDays = MAX_USABLE_POSTED_DAYS,
     permanentDeleteDays = 14,
     dryRun = false,
     skipUnseenCheck = false,
@@ -196,6 +224,7 @@ export async function runJobCleanup(
   const now = new Date();
   const unseenCutoff = new Date(now.getTime() - unseenExpiryDays * 24 * 60 * 60 * 1000).toISOString();
   const postedCutoff = new Date(now.getTime() - maxPostedDays * 24 * 60 * 60 * 1000).toISOString();
+  const usablePostedFloor = new Date(now.getTime() - maxUsablePostedDays * 24 * 60 * 60 * 1000).toISOString();
   const deleteCutoff = new Date(now.getTime() - permanentDeleteDays * 24 * 60 * 60 * 1000).toISOString();
   const nowIso = now.toISOString();
 
@@ -206,6 +235,7 @@ export async function runJobCleanup(
     console.log(`   - Unseen cutoff: ${unseenCutoff} (${unseenExpiryDays} days)`);
   }
   console.log(`   - Max age cutoff: ${postedCutoff} (${maxPostedDays} days)`);
+  console.log(`   - Usable posted_at floor: ${usablePostedFloor} (${maxUsablePostedDays} days; older dates are ignored, not aged)`);
   console.log(`   - Permanent purge cutoff: ${deleteCutoff} (${permanentDeleteDays} days)`);
 
   let markedExpired = 0;
@@ -215,9 +245,13 @@ export async function runJobCleanup(
   let expiredJobs: any[] | null = null;
   let selectExpiredError: any = null;
 
+  // posted_at only counts inside the usable window. A placeholder date must not enter the candidate set at
+  // all, or it comes back on every run: preserved forever for a live board job, or expired on a date that
+  // is not a date for a direct source.
+  const postedClause = `and(posted_at.lt.${postedCutoff},posted_at.gte.${usablePostedFloor})`;
   const orFilter = skipUnseenCheck
-    ? `expires_at.lt.${nowIso},posted_at.lt.${postedCutoff}`
-    : `expires_at.lt.${nowIso},last_seen_at.lt.${unseenCutoff},posted_at.lt.${postedCutoff}`;
+    ? `expires_at.lt.${nowIso},${postedClause}`
+    : `expires_at.lt.${nowIso},last_seen_at.lt.${unseenCutoff},${postedClause}`;
 
   // The live query keeps the exact chain it always had, ending in .limit(1000). Only the dry run pages, and it pages
   // with .range on its own chain, so the live read shape does not change with the dry run's reporting needs.
@@ -273,8 +307,8 @@ export async function runJobCleanup(
         shouldExpire = true;
         reason = `last_seen_at (${job.last_seen_at}) < ${unseenCutoff} (${unseenExpiryDays}d unseen)`;
       }
-      // 3. posted_at older than maxPostedDays
-      else if (job.posted_at && job.posted_at < postedCutoff) {
+      // 3. posted_at older than maxPostedDays, and inside the usable window
+      else if (job.posted_at && job.posted_at < postedCutoff && isUsablePostedAt(job.posted_at, usablePostedFloor)) {
         if (isAts) {
           // Open ATS board job protection: If this job was seen recently on the employer's board,
           // it is an active opening that the employer chose to keep live. Do not expire it!
