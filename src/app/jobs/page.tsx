@@ -47,7 +47,7 @@ import { welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
 import { phCapture } from "@/lib/analytics/posthog";
 
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
-import { computeFitDiagnostics, FitDiagnosticsResult, compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
+import { compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore } from "@/lib/matcher/scoring";
 import { cardMatchScore } from "@/lib/matcher/displayScore";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
 import { computeDetailRequirementChecks } from "@/lib/matcher/detailRequirementChecks";
@@ -262,17 +262,6 @@ function getJobMatchScore(job: LiveJob, candidate: CandidateProfile | null, isPr
   return cardMatchScore(job, candidate, isPro, signedIn);
 }
 
-function getJobDiagnostics(job: LiveJob, candidate: CandidateProfile | null): FitDiagnosticsResult | null {
-  if (candidate && candidate.confirmedAt) {
-    try {
-      const res = computeFitDiagnostics(candidate, toFitInput(job));
-      if (res && typeof res.score === "number" && !isNaN(res.score)) {
-        return res;
-      }
-    } catch {}
-  }
-  return null;
-}
 
 /** The first laid-out job card still on screen and its viewport offset, or null when none is. */
 function readScrollAnchor(): { id: string; top: number } | null {
@@ -2139,19 +2128,6 @@ function JobsPageInner() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedJob?.id, selectedJob?.category, liveJobs.length]);
 
-  // Memoize per-card fit diagnostics keyed by confirmed resume facts and job.id
-  const confirmedResumeKey = candidate?.confirmedAt || "";
-  const cardDiagnosticsMap = useMemo(() => {
-    const map = new Map<string, FitDiagnosticsResult | null>();
-    for (const job of displayedJobs) {
-      map.set(job.id, getJobDiagnostics(job, candidate));
-    }
-    return map;
-  // Keyed on confirmedAt/confirmedResumeKey: the candidate object identity
-  // changes every render, so depending on it would defeat the memo.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [displayedJobs, candidate?.confirmedAt, confirmedResumeKey]);
-
   const selectedJobTrackedApp = useMemo(() => {
     if (!selectedJob) return null;
     return (
@@ -3380,14 +3356,12 @@ function JobsPageInner() {
                       {listedJobs.map((job, index) => {
                         const isSaved = savedJobIds.includes(job.id);
                         const staggerDelay = Math.min(index * 0.03, 0.3);
-                        const diagnostics = cardDiagnosticsMap.get(job.id) ?? getJobDiagnostics(job, candidate);
                         // Owner, 13 Dec: every served job shows its score, every time, wider-than-filters answers
                         // included - the server now orders a degraded page by the number it prints. A wider set that
                         // carries no number at all is the emergency deadline read (no preferences read, so nothing
                         // was scored): that one shows the explicit unavailable tile, never the resume prompt, because
                         // a resume cannot change a list that was never ranked against the reader.
                         const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
-                        const cardZeroSkills = Boolean(diagnostics && diagnostics.matchedSkills && diagnostics.matchedSkills.length === 0);
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
@@ -3435,7 +3409,6 @@ function JobsPageInner() {
                               matchScore={matchScore}
                               signedIn={Boolean(user)}
                               scoreUnavailable={entitlementUnknown}
-                              cardZeroSkills={cardZeroSkills}
                               isRecent={isRecent}
                               postedRelative={postedRelative}
                               companyPills={companyPills}
