@@ -2246,8 +2246,9 @@ function JobsPageInner() {
   // A continuation that can still produce content is in flight while the column is still empty: a client-side
   // filter hid every row. The first-page skeleton stays up until that attempt settles, so an empty column never
   // reads as "nothing here" while rows may still arrive.
-  // A first page that is taking longer than the bootstrap gate says so, with the same Retry the stall card
-  // carries. The stall card itself stays at its own ceiling; this only ends the silence before it.
+  // A first page that is taking longer than the bootstrap gate says so, in words that describe loading. This
+  // window is inside the normal load (gate 3 s, first card measured 6.2-7.3 s on a phone), so it must not offer
+  // Retry: nothing has failed yet. Retry belongs to the stall ceiling, where the card is a real error.
   const bootstrapSlow = useSettlesAfter(
     loadingJobs && displayedJobs.length === 0 && !isDegraded,
     FEED_BOOTSTRAP_GATE_MS
@@ -3455,19 +3456,7 @@ function JobsPageInner() {
                       role="status"
                       className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2"
                     >
-                      <span>Still loading the list.</span>
-                      <button
-                        type="button"
-                        data-testid="feed-bootstrap-retry"
-                        onClick={() => {
-                          setIsDegraded(false);
-                          setLoadingJobs(true);
-                          setRetryNonce((n) => n + 1);
-                        }}
-                        className="px-2.5 py-1 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] font-bold"
-                      >
-                        Try again
-                      </button>
+                      <span>Loading your matches…</span>
                     </div>
                   )}
                   {rejectedCategory && !loadingJobs ? (
