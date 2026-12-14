@@ -3475,13 +3475,7 @@ function JobsPageInner() {
                           >
                             {isPro ? "Pro" : "Free"}
                           </span>
-                        ) : (
-                          <span
-                            data-testid="sidebar-plan-badge"
-                            className="w-10 h-5 rounded bg-slate-100 animate-pulse shrink-0 border border-slate-200"
-                            aria-hidden="true"
-                          />
-                        )}
+                        ) : null}
                       </div>
                       <div className="border-b border-[#E2E8F0]" />
                     </div>

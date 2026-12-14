@@ -2,7 +2,7 @@
 
 import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
 import React from "react";
-import { ArrowRight, Briefcase, Clock, Coins, DollarSign, Euro, Eye, EyeOff, Heart, IndianRupee, Laptop, Lock, MapPin, PoundSterling, TrendingUp } from "lucide-react";
+import { ArrowRight, Briefcase, Clock, Coins, DollarSign, Euro, Eye, EyeOff, Heart, IndianRupee, Laptop, MapPin, PoundSterling, TrendingUp } from "lucide-react";
 import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
@@ -343,8 +343,8 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                       data-tour={index === 0 ? "tour-job-apply" : undefined}
                                       className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
                                     >
-                                      <Lock className="w-3.5 h-3.5" />
                                       <span>Apply</span>
+                                      <ArrowRight className="w-3.5 h-3.5" />
                                     </button>
                                   )}
                                 </div>}
@@ -605,8 +605,8 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                       data-mobile-list-apply="true"
                                       className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition cursor-pointer"
                                     >
-                                      <Lock className="w-3.5 h-3.5" />
                                       <span>Apply</span>
+                                      <ArrowRight className="w-3.5 h-3.5" />
                                     </button>
                                   )}
                                 </div>}
