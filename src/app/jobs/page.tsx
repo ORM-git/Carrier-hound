@@ -488,6 +488,9 @@ function JobsPageInner() {
   const hasInitializedFromUrl = useRef(false);
   const [isPaywallOpen, setIsPaywallOpen] = useState(false);
   const [jobTapUpgradeOpen, setJobTapUpgradeOpen] = useState(false);
+  // Owner, 14 Dec: every filter except category is locked for a guest or Free reader, and a tap on a locked one
+  // opens the paywall with the name of the filter that was tapped. Null means the paywall is shut.
+  const [lockedFilterLabel, setLockedFilterLabel] = useState<string | null>(null);
   // The job the reader tapped into the upgrade screen, kept so the payment screen can bring them back to it
   // (owner, 14 Dec: applying to a job leads to the payment screen and back to that job).
   const [upgradeJobId, setUpgradeJobId] = useState<string | null>(null);
@@ -2700,6 +2703,17 @@ function JobsPageInner() {
     );
   };
 
+  // Owner, 14 Dec: the filter half of the guest demo funnel. A tap on any locked filter (everything except
+  // category) closes whatever sheet is open and shows the same in-place paywall a locked job tap shows, with the
+  // filter's name on it. One paywall per page, same prices, and Back returns to the feed the reader was filtering.
+  const handleLockedFilterTap = (label: string) => {
+    setMobileFiltersOpen(false);
+    setAllFiltersDrawerOpen(false);
+    setPreferencesOpen(false);
+    setLockedFilterLabel(label);
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+  };
+
   const handleLockedAction = (e?: React.MouseEvent, jobId?: string) => {
     if (e) {
       e.preventDefault();
@@ -3213,6 +3227,25 @@ function JobsPageInner() {
                 </button>
               </div>
             </div>
+          ) : lockedFilterLabel ? (
+            /* Owner, 14 Dec: a locked filter tap lands on the page's own paywall (the same ProUpgradeScreen a locked
+               job tap opens), never on a control that ignores the tap. Back returns to the feed and its filters. */
+            <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto" data-testid="locked-filter-paywall">
+              <div className="mb-3">
+                <button
+                  type="button"
+                  onClick={() => setLockedFilterLabel(null)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white ring-1 ring-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] hover:bg-[#F1F5F9]"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to all jobs</span>
+                </button>
+              </div>
+              <ProUpgradeScreen
+                title="Unlock all filters"
+                subtitle={`Category is free. ${lockedFilterLabel} and every other filter are part of Career Monke Pro, along with full job details, match scores and official apply links.`}
+              />
+            </div>
           ) : jobTapUpgradeOpen ? (
             /* Same full-page upgrade screen as the Radar/Tracker nav tap (owner, 5 Dec) */
             <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto" data-testid="job-tap-upgrade-screen">
@@ -3332,6 +3365,7 @@ function JobsPageInner() {
                   savedDisplay={savedDisplay}
                   isPro={isPro}
                   planUnknown={planUnknown}
+                  onLockedFilterTap={handleLockedFilterTap}
                 />
 
                 <AllFiltersDrawer
@@ -3389,6 +3423,8 @@ function JobsPageInner() {
                   onApply={handleApplyAllFilters}
                   triggerRef={filtersTriggerRef}
                   isPro={isPro}
+                  planUnknown={planUnknown}
+                  onLockedFilterTap={handleLockedFilterTap}
                 />
                 <MobileFilterSheet
                   isOpen={mobileFiltersOpen && !isPhone}
@@ -3403,6 +3439,9 @@ function JobsPageInner() {
                   hiddenCount={hiddenJobIds.length}
                   hideHiddenJobs={isPhone}
                   triggerRef={filtersTriggerRef}
+                  isPro={isPro}
+                  planUnknown={planUnknown}
+                  onLockedFilterTap={handleLockedFilterTap}
                 />
               </div>
 

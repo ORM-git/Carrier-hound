@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { JobFilterValues } from "./JobFilterBar";
 import { useCategoryCatalog } from "./useCategoryCatalog";
+import { filtersLocked } from "@/lib/jobs/filterLock";
 
 interface MobileFilterSheetProps {
   isOpen: boolean;
@@ -27,6 +28,12 @@ interface MobileFilterSheetProps {
   hiddenCount: number;
   hideHiddenJobs?: boolean;
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
+  /** Paid account. Everything but the job category is locked for a guest or Free reader (owner, 14 Dec). */
+  isPro?: boolean;
+  /** The plan answer is not known yet: nothing is drawn locked while it is unknown (a lock that unlocks is a wrong claim). */
+  planUnknown?: boolean;
+  /** A tap on a locked field calls this with the field's name; the page opens the paywall. Absent = nothing locked. */
+  onLockedFilterTap?: (label: string) => void;
 }
 
 export default function MobileFilterSheet({
@@ -39,8 +46,27 @@ export default function MobileFilterSheet({
   hiddenCount,
   hideHiddenJobs = false,
   triggerRef,
+  isPro = true,
+  planUnknown = false,
+  onLockedFilterTap,
 }: MobileFilterSheetProps) {
   const { present, exiting } = useSheetPresence(isOpen);
+  const locked = filtersLocked(isPro, planUnknown) && Boolean(onLockedFilterTap);
+  // The same locked row the other sheets draw: the field's own label, a lock, and a tap that opens the paywall.
+  const lockedField = (label: string) => (
+    <div className="space-y-2" key={label}>
+      <label className="text-xs font-bold text-[#0F172A] block">{label}</label>
+      <button
+        type="button"
+        onClick={() => onLockedFilterTap?.(label)}
+        aria-label={`${label}: Pro feature`}
+        className="flex w-full items-center gap-2 text-left text-[13px] text-[#94A3B8] cursor-pointer min-h-[44px]"
+      >
+        <Lock className="w-3.5 h-3.5 shrink-0" />
+        <span>Pro feature</span>
+      </button>
+    </div>
+  );
   const [draft, setDraft] = useState<JobFilterValues>(filters);
   // One list for every surface, read for the set this reader is looking at. The hook's contract is that the list
   // describes what the current filters would return, so it takes the same country and job type the phone panel passes.
@@ -364,6 +390,7 @@ export default function MobileFilterSheet({
             {basicExpanded && (
               <div className="space-y-5 pt-1">
                 {/* Job Type 2-column */}
+                {locked ? lockedField('Job Type') : (
                 <div className="space-y-2">
                   <label className="text-xs font-bold text-[#0F172A] block">Job Type</label>
                   <div className="grid grid-cols-2 gap-2">
@@ -392,8 +419,10 @@ export default function MobileFilterSheet({
                     ))}
                   </div>
                 </div>
+                )}
 
                 {/* Work Model 2-column */}
+                {locked ? lockedField('Work Model') : (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-[#0F172A] block">Work Model</label>
@@ -424,6 +453,7 @@ export default function MobileFilterSheet({
                     ))}
                   </div>
                 </div>
+                )}
 
                 {/* Job Category */}
                 <div className="space-y-2">
@@ -452,6 +482,7 @@ export default function MobileFilterSheet({
                 </div>
 
                 {/* Country & Location */}
+                {locked ? lockedField('Country') : (
                 <div className="space-y-2">
                   <label className="text-xs font-bold text-[#0F172A] block">Country (Indexed Filter)</label>
                   <p className="text-[11px] text-[#64748B]">Direct database country filter</p>
@@ -493,8 +524,10 @@ export default function MobileFilterSheet({
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* Experience Level 2-column */}
+                {locked ? lockedField('Experience Level') : (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-[#0F172A] block">Experience Level</label>
@@ -527,8 +560,10 @@ export default function MobileFilterSheet({
                     ))}
                   </div>
                 </div>
+                )}
 
                 {/* Date Posted */}
+                {locked ? lockedField('Date Posted') : (
                 <div className="space-y-2">
                   <label className="text-xs font-bold text-[#0F172A] block">Date Posted</label>
                   <div className="grid grid-cols-2 gap-2">
@@ -554,8 +589,10 @@ export default function MobileFilterSheet({
                     ))}
                   </div>
                 </div>
+                )}
 
                 {/* Minimum Base Salary */}
+                {locked ? lockedField('Minimum Base Salary') : (
                 <div className="space-y-2">
                   <label className="text-xs font-bold text-[#0F172A] block">Minimum Base Salary</label>
                   <div className="grid grid-cols-2 gap-2">
@@ -583,8 +620,10 @@ export default function MobileFilterSheet({
                     ))}
                   </div>
                 </div>
+                )}
 
                 {/* Source Type */}
+                {locked ? lockedField('Source Type') : (
                 <div className="space-y-2">
                   <label className="text-xs font-bold text-[#0F172A] block">Source Type</label>
                   <div className="grid grid-cols-2 gap-2">
@@ -609,8 +648,10 @@ export default function MobileFilterSheet({
                     ))}
                   </div>
                 </div>
+                )}
 
                 {/* Company Filter */}
+                {locked ? lockedField('Company') : (
                 <div className="space-y-2">
                   <label className="text-xs font-bold text-[#0F172A] block">Company</label>
                   <div className="relative">
@@ -625,14 +666,15 @@ export default function MobileFilterSheet({
                     />
                   </div>
                 </div>
+                )}
               </div>
             )}
           </div>
 
 
 
-          {/* Section 3: Hidden Positions Toggle */}
-          {!hideHiddenJobs && <div className="p-4 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between">
+          {/* Section 3: Hidden Positions Toggle (Pro-only: locked for a guest or Free reader, owner 14 Dec) */}
+          {!hideHiddenJobs && (locked ? lockedField("View Hidden Positions") : <div className="p-4 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-[#0F172A]">View Hidden Positions</p>
               <p className="text-[10px] text-[#64748B]">
@@ -655,7 +697,7 @@ export default function MobileFilterSheet({
                 }`}
               />
             </button>
-          </div>}
+          </div>)}
         </div>
       </div>
     </div>

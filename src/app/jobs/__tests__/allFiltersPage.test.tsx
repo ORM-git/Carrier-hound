@@ -124,19 +124,21 @@ describe("independent AllFilters page integration", () => {
     expect(last().company).toBe("");
   });
 
-  it("free: the Company box is a lock, not a dead control, and Confirm sends no company", async () => {
-    // Owner, 6 Dec: company filtering is paid-only, so the server drops the param for a Free account. A box that
-    // accepts text the server ignores is the dead control this work removes: Free gets the lock and sends nothing.
+  it("free: the All Filters button is a locked control that opens the paywall, and no filter is sent", async () => {
+    // Owner, 14 Dec: every filter except category is locked for a Free reader, and the All Filters drawer is a Pro
+    // surface, so its trigger is a lock rather than a door. A locked control that ignored the tap was the bug.
     h.isPro = false;
     h.proDefinitive = true;
     await mount("/jobs");
-    fireEvent.click(screen.getByRole("button", {name:"Open all filters drawer"}));
-    const dialog = screen.getByRole("dialog", {name:"All Filters"});
-    const company = within(dialog).getByRole("region", {name:"Company Insights"});
-    expect(within(company).queryByLabelText("Company")).toBeNull();
-    expect(within(company).getByText("Pro feature")).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button",{name:"Confirm"}));
+    const before = h.calls.length;
+    const all = screen.getByRole("button", { name: "All filters: Pro feature" }) as HTMLButtonElement;
+    expect(all.disabled).toBe(false);
+    fireEvent.click(all);
     await flush();
+    expect(screen.queryByRole("dialog", { name: "All Filters" })).toBeNull();
+    expect(screen.getByTestId("locked-filter-paywall")).toBeTruthy();
+    // The tap opened the paywall and changed no filter: the feed was not re-requested.
+    expect(h.calls.length).toBe(before);
     expect(last().company ?? "").toBe("");
   });
 });

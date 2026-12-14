@@ -51,6 +51,10 @@ beforeAll(installBrowserStandIns);
 beforeEach(() => {
   resetHarness();
   h.desktop = true;
+  // Since 14 Dec every filter except category is locked for a Free reader, so a test that drives the filter
+  // controls themselves has to be a Pro reader; the lock has its own suite.
+  h.isPro = true;
+  h.proDefinitive = true;
   localStorage.clear();
   sessionStorage.clear();
   h.transport = async () => page(JOBS, false, JOBS.length);

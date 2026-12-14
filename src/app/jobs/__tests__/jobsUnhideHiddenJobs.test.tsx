@@ -91,7 +91,12 @@ describe("desktop Hidden Jobs view is Pro-only (owner, 13 Dec: the chip drew a L
     expect(titles()).not.toContain("Fixture Analyst 1");
     expect(titles().length).toBeGreaterThan(1); // the ordinary feed, not an error state
     const chip = screen.getByRole("button", { name: "Hidden Jobs: Pro feature" }) as HTMLButtonElement;
-    expect(chip.disabled).toBe(true);
+    // Owner, 14 Dec: the lock is a button, not a dead control. It keeps the lock look and its tap opens the
+    // paywall; a control that ignores the tap is the bug this replaces.
+    expect(chip.disabled).toBe(false);
+    fireEvent.click(chip);
+    await flush();
+    expect(screen.getByTestId("locked-filter-paywall")).toBeTruthy();
     // The param is stripped by the existing sync rather than left on a URL that does nothing.
     expect(window.location.search).not.toContain("hidden=true");
   });
