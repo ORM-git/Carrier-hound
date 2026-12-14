@@ -3,6 +3,7 @@
 import { shouldShowUpgradeOnTap } from "@/lib/jobs/tapEntitlement";
 import { readFeedSnapshot } from "@/lib/jobs/feedBackRestore";
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
+import { openingsByCard } from "@/lib/jobs/openingsByCard";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
@@ -2034,6 +2035,11 @@ function JobsPageInner() {
   ]);
 
   const displayedJobs = filteredJobs;
+  // One card per role, not one per requisition (owner, 13 Dec). The grouping is a view over the same list:
+  // ordering, paging and every count that reads displayedJobs are unchanged, and each row of a group keeps its
+  // own id, location and apply link inside the card's opened list.
+  const openings = useMemo(() => openingsByCard(displayedJobs), [displayedJobs]);
+  const listedJobs = useMemo(() => displayedJobs.filter((job) => openings.has(job.id)), [displayedJobs, openings]);
   // The continuation tail (sentinel, "Loading Positions...", Retry / Load More) belongs under cards. With nothing
   // on screen it is an empty column carrying one line of status, so it renders only when it has cards above it, or
   // when it is the recovery the empty state is suppressed for (see the empty-state gate below).
@@ -3332,7 +3338,7 @@ function JobsPageInner() {
                           Search is slow right now, so this list is wider than your filters.
                         </div>
                       )}
-                      {displayedJobs.map((job, index) => {
+                      {listedJobs.map((job, index) => {
                         const isSaved = savedJobIds.includes(job.id);
                         const staggerDelay = Math.min(index * 0.03, 0.3);
                         const diagnostics = cardDiagnosticsMap.get(job.id) ?? getJobDiagnostics(job, candidate);
@@ -3376,6 +3382,13 @@ function JobsPageInner() {
                               job={job}
                               index={index}
                               isPro={proFieldsVisible}
+                              openings={openings.get(job.id)}
+                              openingsRows={(openings.get(job.id)?.rows ?? []).map((req) => ({
+                                id: req.id,
+                                title: req.title ?? null,
+                                location: req.location ?? null,
+                                applyUrl: (req as { applyUrl?: string | null }).applyUrl ?? null,
+                              }))}
                               locationVisible={proFieldsVisible}
                               salaryVisible={proFieldsVisible}
                               planUnknown={planUnknown}
