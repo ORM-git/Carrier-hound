@@ -83,11 +83,13 @@ describe("mobile card score weight (item 19)", () => {
     expect(screen.queryByText("$120k")).toBeNull();
   });
 
-  it("renders the real matchScore in a 56px light ring with an accessible label", () => {
-    const block = card.slice(card.indexOf('data-testid="mobile-card-score"') - 1200, card.indexOf('data-testid="mobile-card-score"') + 700);
-    expect(block).toContain("const cardScore = matchScore;");
+  it("renders the real matchScore in the reference's outlined pill with an accessible label", () => {
+    const at = card.indexOf('data-testid="mobile-card-score"');
+    expect(at).toBeGreaterThan(0);
+    const block = card.slice(at - 900, at + 700);
     expect(block).toContain("aria-label={scoreDescription || `Fit Match: ${cardScore}%`}");
-    expect(block).toContain("<CircularMatchRing score={cardScore} size={56} strokeWidth={2.4} light />");
+    expect(block).toContain("{cardScore}%");
+    expect(block).not.toContain("<CircularMatchRing");
     expect(card).not.toContain("w-[54px] h-[30px]");
   });
 
@@ -115,7 +117,7 @@ describe("mobile card score weight (item 19)", () => {
     expect(card.split(glow).length - 1).toBe(2);
   });
 
-  it("desktop (laptop-only) match panel: full circle with a real-score lime arc; mobile capsule untouched", () => {
+  it("desktop (laptop-only) match panel: full circle with a real-score lime arc; mobile is the outlined pill", () => {
     const panel = card.slice(card.indexOf("Desktop Match Panel"), card.indexOf("PREVIEW SCORE"));
     expect(panel).toContain("<CircularMatchRing");
     expect(panel).toContain('shape="circle"');
@@ -123,6 +125,9 @@ describe("mobile card score weight (item 19)", () => {
     expect(panel).toContain("score={cardScore}");
     expect(panel).not.toContain("emerald");
     expect(panel).not.toContain("hidden md:block");
-    expect(card).toContain("<CircularMatchRing score={cardScore} size={56} strokeWidth={2.4} light />");
+    // Owner, 14 Dec: the phone card carries the reference's outlined pill with the number, not a ring.
+    expect(card).toContain('data-testid="mobile-card-score"');
+    expect(card).toContain("border-[#CBD5E1]");
+    expect(card).not.toContain("size={56} strokeWidth={2.4}");
   });
 });

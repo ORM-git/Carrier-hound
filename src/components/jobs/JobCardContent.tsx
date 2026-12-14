@@ -491,16 +491,19 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                         </span>
                                       );
                                     }
+                                    // Mobile score: the reference's outlined pill carrying the number, no ring and no
+                                    // band label (owner, 14 Dec, matching the phone capture). It replaces the 56px
+                                    // capsule ring that used to sit here.
                                     return (
-                                    <div
+                                    <span
                                       data-testid="mobile-card-score"
-                                      className="flex"
+                                      className="inline-flex items-center justify-center h-[26px] min-w-[48px] px-2 rounded-full border border-[#CBD5E1] bg-white text-[12px] font-bold text-[#0F172A] leading-none"
                                       role="img"
                                       title={scoreDescription || `Fit Match: ${cardScore}%`}
                                       aria-label={scoreDescription || `Fit Match: ${cardScore}%`}
                                     >
-                                      <CircularMatchRing score={cardScore} size={56} strokeWidth={2.4} light />
-                                    </div>
+                                      {cardScore}%
+                                    </span>
                                     );
                                   })()}
 
