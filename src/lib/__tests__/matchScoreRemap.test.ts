@@ -46,8 +46,8 @@ describe("score display (owner 14 Dec: the score is the number, 0-99, no floor)"
     // applies above SCORE_BASE: the number drops toward the base without vanishing.
     const row = { id: "a", title: "Staff Backend Engineer", location: "Remote", remote: true, job_type: "full-time", category: "engineering", posted_at: new Date().toISOString() };
     const onLevel = { ...row, id: "b", title: "Backend Engineer" };
-    const staff = sharedDisplayScore(row, { roles: ["backend"], experienceLevel: "mid" } as never, false);
-    const plain = sharedDisplayScore(onLevel, { roles: ["backend"], experienceLevel: "mid" } as never, false);
+    const staff = sharedDisplayScore(row, { roles: ["backend"], experienceLevel: "mid" } as never, false) ?? -1;
+    const plain = sharedDisplayScore(onLevel, { roles: ["backend"], experienceLevel: "mid" } as never, false) ?? -1;
     expect(staff).toBeGreaterThan(30);
     expect(staff).toBeLessThan(plain);
   });
