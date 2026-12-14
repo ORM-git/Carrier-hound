@@ -626,6 +626,22 @@ paths:
           schema: { type: string }
       responses:
         "200": { description: Category rows (slug, label, count) }
+  /api/jobs/countries:
+    get:
+      tags: [jobs]
+      summary: The country list as the data holds it, with live job counts
+      description: >
+        Every country that has active jobs, most jobs first, read from the cached radar aggregate rather
+        than a hand-kept list (the picker used to offer ~45 countries against 192 codes in the corpus).
+        The XX sentinel - the ingest marker for "no country" - is never offered, and a code with no active
+        jobs is not offered either. Takes no input. When the cache is cold the route answers the static
+        SUPPORTED_COUNTRIES list with null counts, so the filter keeps working rather than going empty.
+        Public, cacheable for five minutes.
+      responses:
+        "200":
+          description: >
+            countries[] of { code (ISO 3166-1 alpha-2), name, count (integer, or null on the static
+            fallback) }, plus source ("aggregate" or "static") and, on the aggregate path, computedAt.
   /api/jobs/pro:
     get:
       tags: [jobs]
