@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { probeRequiredYearsColumns } from "../yearsReadiness";
+import { probeIndustryColumns, probeRequiredYearsColumns } from "../yearsReadiness";
 import { computeAdvancedCapabilities } from "@/lib/preferences/advancedFilters";
 
 const client = (result: () => Promise<{ error: unknown }>) => {
@@ -34,6 +34,27 @@ describe("required-years readiness probe", () => {
     const c = { from: () => ({ select: () => ({ limit: () => builder }) }) } as any;
     expect(await probeRequiredYearsColumns(c, { timeoutMs: 20 })).toBe(false);
     expect(signal?.aborted).toBe(true);
+  });
+  it("industry axis: ready only when both head selects answer, on the two tables the axis reads", async () => {
+    const seen: Array<[string, string]> = [];
+    const c = {
+      from: (t: string) => ({ select: (cols: string) => { seen.push([t, cols]); return { limit: async () => ({ error: null }) }; } }),
+    } as any;
+    expect(await probeIndustryColumns(c, opts)).toBe(true);
+    expect(seen).toEqual([
+      ["user_preferences", "preferred_industries,excluded_industries,preferred_company_types,excluded_company_types"],
+      ["companies", "industry"],
+    ]);
+  });
+  it("industry axis: a missing column on either table, throws, no client and timeouts are all false", async () => {
+    const failing = (table: string, result: () => Promise<any>) =>
+      ({ from: (t: string) => ({ select: () => ({ limit: t === table ? result : async () => ({ error: null }) }) }) }) as any;
+    expect(await probeIndustryColumns(failing("user_preferences", async () => ({ error: { code: "42703" } })), opts)).toBe(false);
+    expect(await probeIndustryColumns(failing("companies", async () => ({ error: { code: "42703" } })), opts)).toBe(false);
+    expect(await probeIndustryColumns(null, opts)).toBe(false);
+    expect(await probeIndustryColumns(failing("companies", async () => { throw new Error("net"); }), opts)).toBe(false);
+    const hanging = { from: () => ({ select: () => ({ limit: () => new Promise(() => {}) }) }) } as any;
+    expect(await probeIndustryColumns(hanging, { timeoutMs: 20 })).toBe(false);
   });
   it("capability needs the owner gate, the service key and a passing probe", () => {
     const base = { excludedSkillsRpcFlag: null, preferredSkillsRankingFlag: null };

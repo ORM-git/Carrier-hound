@@ -98,13 +98,14 @@ export interface AdvancedCapabilities {
   /** Excluded skills are applied: RPC applied + readiness flag + service key. Same for Free and Pro. */
   excludedSkillsFilter: boolean;
   /**
-   * Industry include/exclude is applied: RPC applied + readiness flag + service key. Real companies.industry
+   * Industry include/exclude is applied: RPC applied + readiness flag + service key + the schema probe. Real companies.industry
    * values (the 24 sectors) only; jobs without a known company industry never match an include and are always
    * kept by an exclude. Same for Free and Pro.
    */
   industryFilter: boolean;
   /**
-   * Company type include/exclude is applied: RPC applied + its own readiness flag + service key. Real
+   * Company type include/exclude is applied: RPC applied + its own readiness flag + service key + the same schema
+   * probe (one function serves both axes). Real
    * companies.category values only. The same four buckets the score's Company type part reads.
    */
   companyTypeFilter: boolean;
@@ -157,6 +158,11 @@ export function computeAdvancedCapabilities(input: {
   preferredSkillsRankingFlag: string | undefined | null;
   industryFilterRpcFlag?: string | undefined | null;
   companyTypeFilterRpcFlag?: string | undefined | null;
+  /**
+   * Result of probeIndustryColumns: the migrated schema the two axes need is queryable (the four user_preferences
+   * columns and companies.industry). Absent or false means the control must not be offered, however the flags read.
+   */
+  industryQueryable?: boolean;
   /** Result of probeRequiredYearsColumns; false when not probed. */
   requiredYearsQueryable?: boolean;
   /** PREFERENCE_EXCLUSIONS_ENABLED value (strict "true"). */
@@ -171,8 +177,13 @@ export function computeAdvancedCapabilities(input: {
   return {
     savedConstraintsApplied: input.enforced,
     excludedSkillsFilter: input.enforced && input.hasServiceKey && excludedSkillsRpcReady(input.excludedSkillsRpcFlag),
-    industryFilter: input.enforced && input.hasServiceKey && industryFilterRpcReady(input.industryFilterRpcFlag),
-    companyTypeFilter: input.enforced && input.hasServiceKey && companyTypeFilterRpcReady(input.companyTypeFilterRpcFlag),
+    // The flag says the owner wants this on; the probe says the database can serve it. Both, or no control: on
+    // 14 Dec the flag was on with migration 20261214a unapplied and the drawer drew a checkbox that could not be
+    // saved and whose param answered 503 (owner report: controls that look like they do something).
+    industryFilter:
+      input.enforced && input.hasServiceKey && industryFilterRpcReady(input.industryFilterRpcFlag) && input.industryQueryable === true,
+    companyTypeFilter:
+      input.enforced && input.hasServiceKey && companyTypeFilterRpcReady(input.companyTypeFilterRpcFlag) && input.industryQueryable === true,
     preferredSkillsRanking: input.enforced && input.hasServiceKey && input.preferredSkillsRankingFlag === "1",
     requiredYearsFilter: input.enforced && input.hasServiceKey && input.requiredYearsQueryable === true,
     titleExclusions: input.enforced && input.hasServiceKey && input.preferenceExclusionsFlag === "true",

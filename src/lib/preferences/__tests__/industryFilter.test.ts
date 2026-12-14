@@ -65,7 +65,13 @@ describe("company type params (the four-bucket axis)", () => {
 });
 
 describe("readiness + capability", () => {
-  const base = { enforced: true, hasServiceKey: true, excludedSkillsRpcFlag: undefined, preferredSkillsRankingFlag: undefined };
+  const base = {
+    enforced: true,
+    hasServiceKey: true,
+    excludedSkillsRpcFlag: undefined,
+    preferredSkillsRankingFlag: undefined,
+    industryQueryable: true,
+  };
 
   it("only flag value 1 enables, and it needs the gate and service key", () => {
     expect(industryFilterRpcReady("1")).toBe(true);
@@ -76,6 +82,17 @@ describe("readiness + capability", () => {
     expect(computeAdvancedCapabilities({ ...base, industryFilterRpcFlag: undefined }).industryFilter).toBe(false);
     expect(computeAdvancedCapabilities({ ...base, companyTypeFilterRpcFlag: "1" }).companyTypeFilter).toBe(true);
     expect(computeAdvancedCapabilities({ ...base, hasServiceKey: false, companyTypeFilterRpcFlag: "1" }).companyTypeFilter).toBe(false);
+  });
+
+  it("a readiness flag without the migrated schema offers nothing, on either axis", () => {
+    const caps = computeAdvancedCapabilities({
+      ...base,
+      industryQueryable: false,
+      industryFilterRpcFlag: "1",
+      companyTypeFilterRpcFlag: "1",
+    });
+    expect(caps.industryFilter).toBe(false);
+    expect(caps.companyTypeFilter).toBe(false);
   });
 
   it("the two axes have separate flags", () => {
