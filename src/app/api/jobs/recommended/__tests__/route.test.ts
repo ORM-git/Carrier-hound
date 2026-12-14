@@ -3376,12 +3376,13 @@ describe("6. A degraded answer never ships an empty page", () => {
     // once. Three PRs (#2334, #2335, #2345) went red on the old version at 4.05s while the same assertion passed at
     // 4.02s locally: it was measuring the shard. This asserts the decision - which read the route paid for - and
     // nothing in it is a duration.
-    const TIMER = Symbol.for("careermonke.queryBudgetTimer");
+    const RACE = Symbol.for("careermonke.queryBudgetRace");
     let expiries = 0;
-    (globalThis as any)[TIMER] = (ms: number, fire: () => void) => {
+    (globalThis as any)[RACE] = (work: Promise<any>, _ms: number, onTimeout: any) => {
       expiries += 1;
-      if (expiries <= 3) { fire(); return undefined as any; }
-      return setTimeout(fire, ms);
+      // The first three budget races - the hung pools - lose on purpose and at once; everything after them is the
+      // probe's own read, which answers, so it is handed the real work.
+      return expiries <= 3 ? Promise.resolve(onTimeout) : work;
     };
     const restore = await hangBudgetedPoolsButNotTheProbe(3);
     try {
@@ -3415,7 +3416,7 @@ describe("6. A degraded answer never ships an empty page", () => {
       // that a slow probe still produces rows rather than an empty page.
     } finally {
       restore();
-      delete (globalThis as any)[TIMER];
+      delete (globalThis as any)[RACE];
     }
   }, 60000);
 
