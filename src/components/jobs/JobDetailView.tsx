@@ -180,7 +180,10 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
   return (
     <section data-testid={testId} aria-labelledby={`${testId}-heading`} className={`space-y-2.5 ${className}`}>
       <h2 id={`${testId}-heading`} className="text-[16px] font-bold text-[#0F172A]">Match Score</h2>
-      <dl className="grid grid-cols-3 gap-1.5 sm:gap-2">
+      {/* Owner, 14 Dec, on his phone screenshot: all four score tiles on one line. The phone row gives the
+          overall tile 1.2 shares so its tier label ("Good match") reads in full at 360 and 390; from sm up the
+          block keeps the three-column grid it has always had. */}
+      <dl className="grid grid-cols-[1.2fr_1fr_1fr_1fr] sm:grid-cols-3 gap-1.5 sm:gap-2">
         {tiles.map(({ label, value, overall: isOverall, unknownLabel }: { label: string; value: number | null; overall?: boolean; unknownLabel?: string }) => (
           <div
             key={label}
@@ -201,7 +204,7 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
                 <span className="font-semibold text-[22px] min-[360px]:text-[26px] sm:text-[30px] text-[#94A3B8]">—</span>
               )}
             </dd>
-            <dt className={`px-1 pb-2 text-center text-[11px] font-semibold leading-tight truncate ${isOverall ? "text-[#1D4ED8]" : "text-[#475569]"}`}>
+            <dt className={`px-0 sm:px-1 pb-2 text-center text-[11px] font-semibold leading-tight truncate ${isOverall ? "text-[#1D4ED8]" : "text-[#475569]"}`}>
               {isOverall ? matchLabel : label}
             </dt>
           </div>
