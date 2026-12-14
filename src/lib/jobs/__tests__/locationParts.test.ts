@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { locationSummary } from "../locationParts";
+import { cityLabel, locationSummary } from "../locationParts";
 
 describe("locationSummary", () => {
   it("a single place never grows a count", () => {
@@ -20,5 +20,29 @@ describe("locationSummary", () => {
 
   it("repeats of the same place are not extra places", () => {
     expect(locationSummary("London; London").extra).toBe(0);
+  });
+});
+
+describe("cityLabel", () => {
+  it("prints the city, not the whole postal line", () => {
+    expect(cityLabel("Ahmedabad, Gujarat, India", "India")).toBe("Ahmedabad");
+    expect(cityLabel("Bengaluru, Karnataka, India", "India")).toBe("Bengaluru");
+    expect(cityLabel("London", "United Kingdom")).toBe("London");
+  });
+
+  it("never goes blank when the row lists no city", () => {
+    // The row states a state first: the first place it states is what the chip shows.
+    expect(cityLabel("Karnataka, India", "India")).toBe("Karnataka");
+    // No place at all: the country the row carries.
+    expect(cityLabel("", "India")).toBe("India");
+    expect(cityLabel(null, "India")).toBe("India");
+    // Nothing at all: empty, so the caller keeps its own "Unlisted" rather than a blank chip.
+    expect(cityLabel("", "")).toBe("");
+    expect(cityLabel(null, null)).toBe("");
+  });
+
+  it("takes the first place of a multi-place row", () => {
+    expect(cityLabel("New York, NY; Austin, TX", "United States")).toBe("New York");
+    expect(cityLabel("London | Manchester", "United Kingdom")).toBe("London");
   });
 });

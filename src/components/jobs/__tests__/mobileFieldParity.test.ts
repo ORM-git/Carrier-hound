@@ -19,7 +19,7 @@ describe("mobile field parity (item 20)", () => {
   // Owner, 5 Dec: location and salary are back on cards for every audience; non-Pro gets blurred placeholders.
   it("mobile card keeps location, type, work model, seniority, early-applicant, salary and CM arrival age (blurred placeholders for non-Pro)", () => {
     expectCanonicalMobileMode(card);
-    for (const s of ["{facts.location}", "{facts.jobType}", "{facts.workModel}", "{facts.level}", "{facts.experience}", "{salaryCell}", "Early applicant", "formatRelativeTime(arrivalAt)", "job.category"]) {
+    for (const s of ["{cityCell}", "{facts.jobType}", "{facts.workModel}", "{facts.level}", "{facts.experience}", "{salaryCell}", "Early applicant", "formatRelativeTime(arrivalAt)", "job.category"]) {
       expect(mobileCard).toContain(s);
     }
     for (const locked of ['aria-label="Location locked"', 'aria-label="Salary locked"']) {
