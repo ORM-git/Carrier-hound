@@ -90,6 +90,10 @@ describe("the search route reads the posting body from job_descriptions", () => 
   // still "" for a Pro reader in this harness: the lean list mapper hardcodes "" and the session re-query path builds
   // its rows again without hydrating. Which of those two serves a Pro list request is not settled, so an assertion here
   // would be pinning a guess. The PR body names both.
+  // Skipped rather than faked. Proven by a log-line check, 14 Dec: the list response is built by the LEAN mapper, and
+  // the rows it receives are not the hydrated ones - the row carries the lean key set and description "" even with
+  // isPro true. So the fix is not in that mapper's description line; the array that reaches it has to be hydrated (the
+  // session re-query path rebuilds rows from its own query). Left as the next step rather than guessed at here.
   it.skip("a Pro row carries the stored text, not the empty jobs.description column", async () => {
     const res = await search(req(`http://localhost/api/jobs/search?q=controls%20engineer`));
     expect(res.status).toBe(200);
