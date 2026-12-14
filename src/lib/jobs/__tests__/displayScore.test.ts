@@ -3,7 +3,7 @@ vi.mock('@/lib/onboarding/resumeParse',()=>({loadResumeProfileForRanking:vi.fn(a
 vi.mock('@/config/onboarding',()=>({isOnboardingStep2EnabledServer:()=>false}));
 import {loadDisplayScoreAnswers,sharedDisplayBreakdown,sharedDisplayScore} from '../displayScore';
 import {scoreJobRecommendation} from '../recommendations';
-import {clampMatchScore,remapMatchScore} from '@/lib/matcher/scoring';
+import {remapMatchScore} from '@/lib/matcher/scoring';
 const row={id:'51dbea38-a70d-4de8-a940-f18f0eca6ed7',title:'Frontend Engineer',remote:true,remote_scope:'worldwide',job_type:'full-time',country_code:'US',location:'Remote',category:'engineering',description:'React TypeScript applications',skills:['React','TypeScript'],posted_at:'2026-11-01'};
 const prefs={roles:['Frontend Engineer'],experience_level:'mid',remote_preference:'remote',locations:['United States'],employment_types:['full-time']};
 function db(data:any,error:any=null){const eq=vi.fn(()=>({maybeSingle:async()=>({data,error})}));return {from:vi.fn(()=>({select:()=>({eq})})),eq};}
