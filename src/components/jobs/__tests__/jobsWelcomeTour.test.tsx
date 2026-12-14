@@ -188,10 +188,10 @@ describe("JobsProductTour Component", () => {
   it("renders the 5 defined steps in order and progresses through Next/Back/Complete", () => {
     // Owner, 14 Dec: "5 step dem". Search and the card's match score joined the three original steps.
     expect(TOUR_STEPS).toHaveLength(5);
-    expect(TOUR_STEPS.map((s) => s.id)).toEqual(["search", "filters", "save", "details", "apply"]);
+    expect(TOUR_STEPS.map((s) => s.id)).toEqual(["score", "filters", "company", "facts", "card"]);
 
     // Create target elements in DOM
-    for (const anchor of ["tour-search", "tour-filters", "tour-save", "tour-job-details", "tour-job-apply"]) {
+    for (const anchor of ["tour-score", "tour-filters", "tour-company", "tour-card-facts", "tour-job-details"]) {
       const el = document.createElement("button");
       el.setAttribute("data-tour", anchor);
       document.body.appendChild(el);
@@ -208,8 +208,8 @@ describe("JobsProductTour Component", () => {
       />
     );
 
-    // Step 1: search
-    expect(screen.getByText("Search for a role or a company")).toBeInTheDocument();
+    // Step 1: the compatibility score on the first card
+    expect(screen.getByText("Your compatibility score")).toBeInTheDocument();
     expect(screen.getByText(/1 of 5/i)).toBeInTheDocument();
 
     // Click Next -> Step 2: filters
@@ -219,22 +219,58 @@ describe("JobsProductTour Component", () => {
 
     // Click Back -> Step 1
     fireEvent.click(screen.getByRole("button", { name: /Back/i }));
-    expect(screen.getByText("Search for a role or a company")).toBeInTheDocument();
+    expect(screen.getByText("Your compatibility score")).toBeInTheDocument();
 
     // Advance to the last step
     fireEvent.click(screen.getByRole("button", { name: /Next/i })); // filters
-    fireEvent.click(screen.getByRole("button", { name: /Next/i })); // save
-    expect(screen.getByText("Save a job you like")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Next/i })); // company
+    expect(screen.getByText("Company and role")).toBeInTheDocument();
     expect(screen.getByText(/3 of 5/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Next/i })); // details
-    fireEvent.click(screen.getByRole("button", { name: /Next/i })); // apply
-    expect(screen.getByText("Apply")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Next/i })); // facts
+    fireEvent.click(screen.getByRole("button", { name: /Next/i })); // card
+    expect(screen.getByText("Open the full job details")).toBeInTheDocument();
     expect(screen.getByText(/5 of 5/i)).toBeInTheDocument();
 
     // Click Done button -> onComplete
     const finishBtn = screen.getByRole("button", { name: /Done/i });
     fireEvent.click(finishBtn);
     expect(handleComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports each step as it becomes active: 0..4 with a total of 5", () => {
+    for (const tour of ["tour-score", "tour-filters", "tour-company", "tour-card-facts", "tour-job-details"]) {
+      const el = document.createElement("button");
+      el.setAttribute("data-tour", tour);
+      document.body.appendChild(el);
+    }
+    const onStepChange = vi.fn();
+    render(
+      <JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} onStepChange={onStepChange} />
+    );
+
+    // Fired once on mount for the first step.
+    expect(onStepChange).toHaveBeenCalledTimes(1);
+    expect(onStepChange).toHaveBeenLastCalledWith(0, 5);
+
+    for (let i = 1; i <= 4; i++) {
+      fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+      expect(onStepChange).toHaveBeenLastCalledWith(i, 5);
+    }
+    expect(onStepChange.mock.calls.map((c) => c[0])).toEqual([0, 1, 2, 3, 4]);
+    expect(onStepChange.mock.calls.every((c) => c[1] === 5)).toBe(true);
+  });
+
+  it("does not re-report the same step when the caller passes a new callback identity", () => {
+    const el = document.createElement("button");
+    el.setAttribute("data-tour", "tour-score");
+    document.body.appendChild(el);
+    const first = vi.fn();
+    const { rerender } = render(
+      <JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} onStepChange={first} />
+    );
+    expect(first).toHaveBeenCalledTimes(1);
+    rerender(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} onStepChange={() => {}} />);
+    expect(first).toHaveBeenCalledTimes(1);
   });
 
   it("calls onExit when Exit button or close button is clicked", () => {
@@ -406,15 +442,18 @@ describe("Jobs welcome/tour: desktop integration contracts", () => {
   it("uses the visible desktop control when a hidden mobile control shares the same anchor", () => {
     anchor("tour-filters", true); // mobile Filters button, hidden at desktop
     anchor("tour-filters"); // desktop All Filters
-    anchor("tour-job-apply");
+    anchor("tour-score");
     render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} />);
-    expect(screen.getByText("Adjust Your Job Preferences")).toBeInTheDocument();
+    // The score anchor is the only other visible one, so two steps: the score, then the filters step the visible
+    // desktop All Filters button supplies (the hidden mobile duplicate must not be used).
     expect(screen.getByText(/1 of 2|1 \/ 2|Step 1 of 2/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(screen.getByText("Adjust Your Job Preferences")).toBeInTheDocument();
   });
 
   it("skips absent targets and renumbers; ends immediately when nothing is visible", () => {
     anchor("tour-filters");
-    anchor("tour-job-apply");
+    anchor("tour-score");
     render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} />);
     expect(screen.getByText(/1 of 2|1 \/ 2|Step 1 of 2/)).toBeInTheDocument();
     cleanup();
