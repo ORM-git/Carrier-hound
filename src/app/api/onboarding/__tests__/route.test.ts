@@ -51,8 +51,14 @@ vi.mock("@/lib/ai/serviceHandler", () => ({
   getSupabaseAdminClient: vi.fn(() => mockSupabaseAdmin),
 }));
 
+const h = vi.hoisted(() => ({ checkCompleted: vi.fn(async () => true) }));
+
 vi.mock("@/lib/auth/onboarding", () => ({
   markAccountOnboardingCompleted: vi.fn(async () => {}),
+  // Default: the account already finished onboarding, so the resume gate is not consulted and the tests below that
+  // predate the requirement keep their behaviour. The gate's own cases set this to false.
+  checkAccountOnboardingCompleted: (supabase: any, userId: string, options?: any) =>
+    (h.checkCompleted as any)(supabase, userId, options),
 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({
@@ -75,7 +81,69 @@ describe("POST /api/onboarding", () => {
   beforeEach(() => {
     mockDb.user_preferences.clear();
     vi.clearAllMocks();
+    h.checkCompleted.mockResolvedValue(true);
     mockSupabaseAdmin.from.mockImplementation(defaultFromImplementation);
+  });
+
+  it("refuses to complete a NEW account's onboarding when no usable resume is on record", async () => {
+    h.checkCompleted.mockResolvedValueOnce(false);
+    const res = await POST(makeReq({ roles: ["Frontend Engineer"], employmentTypes: ["full-time"], country: "India", workAuth: "Authorized to work (No sponsorship required)" }, "valid-user-token"));
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.code).toBe("RESUME_REQUIRED");
+    expect(String(body.error)).toMatch(/Upload your resume/);
+    // Nothing was written: a refused completion must not leave a half-onboarded row behind.
+    expect(mockDb.user_preferences.size).toBe(0);
+  });
+
+  it("completes a NEW account's onboarding when a parsed onboarding resume is on record", async () => {
+    h.checkCompleted.mockResolvedValueOnce(false);
+    const path = "user-123/onboarding/cv.pdf";
+    mockSupabaseAdmin.from.mockImplementation((table: string) => {
+      if (table === "onboarding_resume_uploads") {
+        const q: any = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { storage_path: path }, error: null }) };
+        return q;
+      }
+      if (table === "onboarding_resume_profiles") {
+        const q: any = {
+          select: () => q,
+          eq: () => q,
+          maybeSingle: async () => ({ data: { parse_status: "parsed", source_storage_path: path }, error: null }),
+        };
+        return q;
+      }
+      return defaultFromImplementation(table);
+    });
+    const res = await POST(makeReq({ roles: ["Frontend Engineer"], employmentTypes: ["full-time"], country: "India", workAuth: "Authorized to work (No sponsorship required)" }, "valid-user-token"));
+    expect(res.status).toBe(200);
+  });
+
+  it("a resume that was stored but could not be read does not open the gate", async () => {
+    h.checkCompleted.mockResolvedValueOnce(false);
+    const path = "user-123/onboarding/scan.pdf";
+    mockSupabaseAdmin.from.mockImplementation((table: string) => {
+      if (table === "onboarding_resume_uploads") {
+        const q: any = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { storage_path: path }, error: null }) };
+        return q;
+      }
+      if (table === "onboarding_resume_profiles") {
+        const q: any = {
+          select: () => q,
+          eq: () => q,
+          maybeSingle: async () => ({ data: { parse_status: "failed", source_storage_path: path }, error: null }),
+        };
+        return q;
+      }
+      return defaultFromImplementation(table);
+    });
+    const res = await POST(makeReq({ roles: ["Frontend Engineer"], employmentTypes: ["full-time"], country: "India", workAuth: "Authorized to work (No sponsorship required)" }, "valid-user-token"));
+    expect(res.status).toBe(409);
+  });
+
+  it("an account that already finished onboarding can save preferences again without a resume", async () => {
+    h.checkCompleted.mockResolvedValueOnce(true);
+    const res = await POST(makeReq({ roles: ["Frontend Engineer"], employmentTypes: ["full-time"], country: "India", workAuth: "Authorized to work (No sponsorship required)" }, "existing-user-token"));
+    expect(res.status).toBe(200);
   });
 
   it("returns 401 with private no-store header when Authorization header is missing", async () => {

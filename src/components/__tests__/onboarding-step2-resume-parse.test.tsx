@@ -92,16 +92,21 @@ describe("Onboarding Step 2: resume or LinkedIn PDF", () => {
     expect(screen.getByTestId("btn-onboarding-finish").textContent).toBe("Continue to Jobs");
   });
 
-  it("a scanned PDF is saved, explained without an error, and the user can finish", async () => {
+  it("a scanned PDF is saved, explained without an error, and does not pass the required step", async () => {
     globalThis.fetch = vi.fn(async () =>
       new Response(JSON.stringify({ ok: true, fileName: "scan.pdf", parse: { status: "failed", reason: "scanned_pdf" } }), { status: 200 })
     ) as any;
-    renderStep2();
+    const onFinish = vi.fn();
+    render(<OnboardingStep2 onBack={vi.fn()} onFinish={onFinish} isSaving={false} authToken="tok" />);
     pickFile("scan.pdf");
     await waitFor(() => expect(screen.getByTestId("resume-parse-status")).toBeTruthy());
     expect(screen.queryByTestId("resume-error")).toBeNull();
     expect(screen.getByTestId("resume-parse-status").textContent).toMatch(/scanned image/);
-    expect((screen.getByTestId("btn-onboarding-finish") as HTMLButtonElement).disabled).toBe(false);
+    // Owner, 14 Dec: the file is kept, but a resume that could not be read is not a resume the score can use.
+    fireEvent.click(screen.getByTestId("btn-onboarding-finish"));
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(screen.getByTestId("resume-required-dialog")).toBeTruthy();
+    expect(screen.getByTestId("resume-required-unreadable").textContent).toMatch(/text-based PDF or DOCX/);
   });
 
   it("an older server response without `parse` still shows 'Resume saved' and no parse line", async () => {
@@ -126,9 +131,10 @@ describe("describeResumeParse", () => {
   it("covers parsed, failed and unavailable", () => {
     expect(describeResumeParse({ status: "parsed" })).toBe("We'll use your resume to rank your recommended jobs.");
     expect(describeResumeParse({ status: "parsed", skillsCount: 1 })).toMatch(/^We read 1 skill\./);
-    expect(describeResumeParse({ status: "failed", reason: "no_text" })).toMatch(/couldn't read details/);
-    expect(describeResumeParse({ status: "unavailable" })).toMatch(/couldn't read your resume for recommendations/);
-    expect(describeResumeParse({ status: "unavailable", reason: "not_stored" })).toMatch(/couldn't save what we read/);
+    expect(describeResumeParse({ status: "failed", reason: "no_text" })).toMatch(/couldn't read any details/);
+    expect(describeResumeParse({ status: "failed", reason: "no_text" })).toMatch(/text-based PDF or DOCX to continue/);
+    expect(describeResumeParse({ status: "unavailable" })).toMatch(/couldn't read your resume for matching/);
+    expect(describeResumeParse({ status: "unavailable", reason: "not_stored" })).toMatch(/was not saved/);
     expect(describeResumeParse(null)).toBeNull();
   });
 });

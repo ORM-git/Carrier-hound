@@ -7,6 +7,15 @@ import { toast } from "react-toastify";
 import { isOnboardingStep2EnabledClient } from "@/config/onboarding";
 import { validateAndNormalizeLinkedInUrl } from "@/lib/onboarding/step2";
 import { MAX_RESUME_SIZE_BYTES, RESUME_MIME } from "@/lib/onboarding/step2Resume";
+import {
+  RESUME_PARSING_HINT,
+  RESUME_REQUIRED_ACTION,
+  RESUME_REQUIRED_BODY,
+  RESUME_REQUIRED_STEP_HINT,
+  RESUME_REQUIRED_TITLE,
+  resumeStepState,
+  resumeUnreadableHint,
+} from "@/lib/onboarding/resumeRequired";
 import OnboardingProcessingScreen from "./OnboardingProcessingScreen";
 
 interface OnboardingStep2Props {
@@ -55,17 +64,19 @@ export function describeResumeParse(p: ResumeParseSummary | null | undefined): s
       ? `We read ${bits.join(" · ")}. We'll use this to rank your recommended jobs.`
       : "We'll use your resume to rank your recommended jobs.";
   }
+  // Owner, 14 Dec: the resume is required, so "you can continue" is no longer true and must not be said. The reader
+  // gets the reason the file does not count and the one thing that fixes it.
   if (p.status === "failed") {
     return p.reason === "scanned_pdf"
-      ? "We couldn't read text from this file (it looks like a scanned image). You can continue; recommendations will use your preferences."
-      : "We couldn't read details from this file. You can continue; recommendations will use your preferences.";
+      ? "We couldn't read any text from this file: it looks like a scanned image or a photo. Upload a text-based PDF or DOCX to continue."
+      : "We couldn't read any details from this file. Upload a text-based PDF or DOCX to continue.";
   }
   // "unavailable" used to render as nothing at all, which looked exactly like a resume that had been read and used.
   // Say which half failed instead: the file is stored either way, the ranking input is not.
   if (p.reason === "not_stored") {
-    return "Your resume is saved, but we couldn't save what we read from it. Recommendations will use your preferences for now.";
+    return "Your file is saved, but what we read from it was not saved, so it cannot be matched against jobs yet. Try uploading it again.";
   }
-  return "We couldn't read your resume for recommendations this time. Your file is saved, and recommendations will use your preferences for now.";
+  return "We couldn't read your resume for matching this time. Try uploading it again.";
 }
 
 function LinkedInIcon({ className }: { className?: string }) {
@@ -123,17 +134,30 @@ export default function OnboardingStep2({
 
   const [resumeName, setResumeName] = useState<string | null>(initialResumeName);
   const [resumeParse, setResumeParse] = useState<ResumeParseSummary | null>(initialResumeParse);
-  const [resumeSkipped, setResumeSkipped] = useState(false);
-  // Owner, 14 Dec: "Skip resume and LinkedIn upload = trigger popup 'Are you sure? ...'". Nothing saved yet is the
-  // skip path, so it asks before it leaves the step. The copy is his, minus the "AI match" framing he approved
-  // dropping on 14 Dec: matching here is rule-based, and the launch-scope guard keeps "AI" off product pages.
-  const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
+  // Owner, 14 Dec: the resume step is required for new onboarding, so there is no skip path left. The dialog that
+  // used to ask "Are you sure?" now explains why the step is required and offers the upload: it is not a way past it.
+  const [resumeRequiredOpen, setResumeRequiredOpen] = useState(false);
   const [resumeUploading, setResumeUploading] = useState(initialUploading);
   const [pendingUploadName, setPendingUploadName] = useState<string | null>(
     initialUploading ? (initialResumeName || "Alex_Morgan_Resume_2026.pdf") : null
   );
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  /** Whether the resume step is satisfied: a stored file we could read. Drives the copy, the button and the dialog. */
+  const resumeState = resumeStepState({
+    uploading: resumeUploading,
+    hasFile: Boolean(resumeName),
+    status: resumeParse?.status,
+  });
+  // A reader who taps Continue while the parse is still running has done what the step asks, so the tap is not
+  // refused and not thrown away: it is held here and completed the moment the answer arrives (owner, 15:00).
+  const [continueWhenParsed, setContinueWhenParsed] = useState(false);
+  useEffect(() => {
+    if (!continueWhenParsed || resumeUploading) return;
+    setContinueWhenParsed(false);
+    if (resumeState === "ready") onFinish();
+    else setResumeRequiredOpen(true);
+  }, [continueWhenParsed, resumeUploading, resumeState, onFinish]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mobileFileInputRef = useRef<HTMLInputElement>(null);
@@ -255,20 +279,29 @@ export default function OnboardingStep2({
   }, [resumeFile]);
 
   const handleFinish = () => {
-    if (isSaving || resumeUploading || linkedinSaving) return;
-    // Ask once, on the only path that actually skips both: nothing uploaded and no LinkedIn URL saved. Anything
-    // saved goes straight through, and with the flag OFF there is nothing to upload, so there is nothing to warn
-    // about.
-    if (isFeatureEnabled && !resumeName && !linkedinSaved) {
-      setSkipConfirmOpen(true);
+    if (isSaving || linkedinSaving) return;
+    // A tap while the resume is still being read is accepted and held, never refused: the reader did what the step
+    // asked, so the step waits for the answer and continues on its own (owner, 15:00). The button stays tappable
+    // during the upload for exactly this case; the dropzone and Back stay locked so nothing is reported as saved.
+    if (isFeatureEnabled && resumeState === "parsing") {
+      setContinueWhenParsed(true);
+      return;
+    }
+    if (resumeUploading) return;
+    // Owner, 14 Dec: the resume step cannot be skipped. Anything short of a stored, readable resume opens the
+    // explanation instead of leaving the step - with the flag OFF there is nothing to upload, so nothing is required.
+    if (isFeatureEnabled && resumeState !== "ready") {
+      setResumeRequiredOpen(true);
       return;
     }
     onFinish();
   };
 
-  const confirmSkipAnyway = () => {
-    setSkipConfirmOpen(false);
-    onFinish();
+  /** The dialog's one action: put the file picker in front of the reader and get out of the way. */
+  const openResumePickerFromDialog = () => {
+    setResumeRequiredOpen(false);
+    if (fileInputRef.current) fileInputRef.current.click();
+    else mobileFileInputRef.current?.click();
   };
 
   const mobileCardClass =
@@ -304,7 +337,7 @@ export default function OnboardingStep2({
         {/* Step instruction (neutral copy; the former assistant persona header was removed by owner decision) */}
         <p className="mb-3 md:mb-8 text-sm md:text-lg font-semibold text-zinc-900 dark:text-zinc-100 leading-snug">
           {isFeatureEnabled
-            ? "Optional: add your LinkedIn profile and resume. You can skip either one and add them later."
+            ? "Required: upload your resume so we can match jobs to your skills and experience. Your LinkedIn profile is optional."
             : "Profile extras are coming soon. Skip ahead to your recommendations."}
         </p>
 
@@ -516,14 +549,25 @@ export default function OnboardingStep2({
               <span className="text-xs md:text-sm font-semibold text-zinc-400 dark:text-zinc-500">Step 2 of 2</span>
               <button
                 type="button"
-                disabled={isSaving || resumeUploading || linkedinSaving}
+                disabled={isSaving || linkedinSaving}
                 onClick={handleFinish}
                 data-testid="btn-onboarding-finish-mobile"
+                aria-describedby={isFeatureEnabled && resumeState !== "ready" ? "resume-required-hint-mobile" : undefined}
                 className="min-h-[44px] px-6 sm:px-8 md:px-10 py-2.5 md:py-3.5 rounded-full text-sm md:text-base font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white active:bg-[#0039F5] active:text-white shadow-md md:hover:shadow-lg transition disabled:opacity-50"
               >
-                {isSaving ? "Saving..." : linkedinSaved || resumeName ? "Finish" : "Skip for now"}
+                {isSaving ? "Saving..." : isFeatureEnabled ? "Finish" : "Skip for now"}
               </button>
             </div>
+            {isFeatureEnabled && resumeState !== "ready" && (
+              <p
+                id="resume-required-hint-mobile"
+                data-testid="resume-required-hint-mobile"
+                aria-live="polite"
+                className="text-[11px] md:text-xs font-semibold text-zinc-500 dark:text-zinc-400"
+              >
+                {resumeState === "parsing" ? RESUME_PARSING_HINT : RESUME_REQUIRED_STEP_HINT}
+              </p>
+            )}
           </div>
         </div>
       </div>
@@ -640,16 +684,18 @@ export default function OnboardingStep2({
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-600 dark:text-brand-400">
                             <Check className="w-3 h-3" /> Saved
                           </span>
-                        ) : resumeSkipped ? (
-                          <span className="text-[11px] font-semibold text-zinc-400">Skipped</span>
                         ) : (
-                          <SkipLink onClick={() => setResumeSkipped(true)} label="Skip resume upload" testId="skip-resume" />
+                          <span
+                            data-testid="resume-required-badge"
+                            className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400"
+                          >
+                            Required
+                          </span>
                         )}
                       </div>
                     </div>
 
-                    {!resumeSkipped && (
-                      <>
+                    <>
                         <input
                           ref={fileInputRef}
                           type="file"
@@ -736,8 +782,7 @@ export default function OnboardingStep2({
                             {describeResumeParse(resumeParse)}
                           </p>
                         )}
-                      </>
-                    )}
+                    </>
                   </section>
 
                   {/* CARD 2: LinkedIn profile URL */}
@@ -826,64 +871,84 @@ export default function OnboardingStep2({
                 <span className="text-sm font-semibold text-zinc-400 dark:text-zinc-500">Step 2 of 2</span>
                 <button
                   type="button"
-                  disabled={isSaving || resumeUploading || linkedinSaving}
+                  disabled={isSaving || linkedinSaving}
                   onClick={handleFinish}
                   data-testid="btn-onboarding-finish"
+                  aria-describedby={isFeatureEnabled && resumeState !== "ready" ? "resume-required-hint" : undefined}
                   className="px-10 py-3.5 rounded-full text-base font-bold text-white bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 shadow-md hover:shadow-lg transition disabled:opacity-50"
                 >
                   {isSaving
                     ? "Saving..."
-                    : linkedinSaved || resumeName
+                    : isFeatureEnabled
                       ? "Continue to Jobs"
                       : "Skip for now & Continue to Jobs"}
                 </button>
               </div>
+              {isFeatureEnabled && resumeState !== "ready" && (
+                <p
+                  id="resume-required-hint"
+                  data-testid="resume-required-hint"
+                  aria-live="polite"
+                  className="text-xs font-semibold text-zinc-500 dark:text-zinc-400"
+                >
+                  {resumeState === "parsing" ? RESUME_PARSING_HINT : RESUME_REQUIRED_STEP_HINT}
+                </p>
+              )}
             </div>
           </div>
         </section>
       </div>
 
-      {/* Skip confirmation. One dialog for both breakpoints: the phone and the desktop trees both call handleFinish,
-          and the reader sees the same question either way. No click-outside dismissal: a stray tap should not throw
-          away a confirmation the reader has not answered, so the two buttons are the whole answer. */}
-      {skipConfirmOpen && (
+      {/* Resume required. One dialog for both breakpoints: the phone and the desktop trees both call handleFinish, so
+          the reader gets the same explanation either way. Owner, 14 Dec: this is the popup he asked for, turned from a
+          way past the step into the reason for it - there is no "continue without a resume" action in it, because
+          there is no such path any more. */}
+      {resumeRequiredOpen && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-900/60">
           <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="skip-upload-confirm-title"
-            aria-describedby="skip-upload-confirm-body"
-            data-testid="skip-upload-confirm"
+            aria-labelledby="resume-required-title"
+            aria-describedby="resume-required-body"
+            data-testid="resume-required-dialog"
             className="w-full max-w-sm bg-white dark:bg-zinc-900 rounded-3xl p-6 shadow-2xl text-center space-y-3"
           >
             <h2
-              id="skip-upload-confirm-title"
+              id="resume-required-title"
               className="text-lg font-bold text-zinc-900 dark:text-zinc-100"
             >
-              Are you sure?
+              {RESUME_REQUIRED_TITLE}
             </h2>
             <p
-              id="skip-upload-confirm-body"
+              id="resume-required-body"
               className="text-sm leading-relaxed text-zinc-600 dark:text-zinc-400"
             >
-              Your match is 70% more accurate after a resume upload.
+              {RESUME_REQUIRED_BODY}
             </p>
-            <div className="flex flex-col-reverse sm:flex-row sm:justify-center gap-2 pt-1">
+            {resumeState === "unreadable" && (
+              <p
+                data-testid="resume-required-unreadable"
+                className="text-sm leading-relaxed text-red-700 dark:text-red-300"
+              >
+                {resumeUnreadableHint(resumeParse?.reason)}
+              </p>
+            )}
+            <div className="flex flex-col gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setSkipConfirmOpen(false)}
-                data-testid="skip-upload-confirm-cancel"
-                className="min-h-[44px] px-5 rounded-full text-sm font-bold text-zinc-900 dark:text-zinc-100 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition"
+                onClick={openResumePickerFromDialog}
+                data-testid="resume-required-upload"
+                className="min-h-[44px] px-5 rounded-full text-sm font-bold text-white bg-[#0082FF] hover:bg-[#0039F5] transition"
               >
-                Let me upload
+                {RESUME_REQUIRED_ACTION}
               </button>
               <button
                 type="button"
-                onClick={confirmSkipAnyway}
-                data-testid="skip-upload-confirm-continue"
+                onClick={() => setResumeRequiredOpen(false)}
+                data-testid="resume-required-close"
                 className="min-h-[44px] px-5 rounded-full text-sm font-bold text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 underline underline-offset-2 transition"
               >
-                Skip anyway
+                Close
               </button>
             </div>
           </div>
