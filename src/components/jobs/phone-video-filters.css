@@ -559,3 +559,19 @@
 .cm-vf-root textarea {
   font-size: 16px;
 }
+
+/* Owner, 14 Dec: one line under the sheet header saying what the locks are, and a quieter lock row that still
+   reads as gated. Same lock glyph, one word. */
+.cm-vf-locknote {
+  margin: 0;
+  padding: 10px 16px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #475569;
+  background: #F1F5F9;
+  border-bottom: 1px solid #E2E8F0;
+}
+.cm-vf-update:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

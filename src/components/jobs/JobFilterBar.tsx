@@ -26,6 +26,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
+import { filtersLocked } from "@/lib/jobs/filterLock";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import { EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
 import {
@@ -84,6 +85,13 @@ interface JobFilterBarProps {
   /** The plan answer is not known yet: a Pro-only control is silent rather than shown locked. */
   planUnknown?: boolean;
   /**
+   * Owner, 14 Dec: a guest or Free reader may use the category filter and nothing else. Supplied by the page, which
+   * owns the paywall: a tap on any other filter calls this with the filter's name and the paywall opens. Absent means
+   * nothing is locked, so the bar never draws a lock it cannot act on - a locked control that ignores a tap is the
+   * bug this replaces.
+   */
+  onLockedFilterTap?: (label: string) => void;
+  /**
    * Onboarding/saved values shown as pre-selected on these controls only. They are NOT in `filters`: they are
    * not sent as hard filters, not counted, and not listed as active filter pills. Saved values rank the
    * Recommended feed; selecting here and confirming makes it an explicit strict filter.
@@ -117,8 +125,24 @@ export default function JobFilterBar({
   hasConfirmedResume,
   isPro = true,
   planUnknown = false,
+  onLockedFilterTap,
   savedDisplay,
 }: JobFilterBarProps) {
+  // Every filter except the Function/Role chip is locked for a guest or a Free reader (owner, 14 Dec). The locked
+  // chips keep the lock look they already had and become buttons, so the tap lands on the paywall instead of nowhere.
+  const locked = filtersLocked(isPro, planUnknown) && Boolean(onLockedFilterTap);
+  const lockedChip = (label: string, ariaLabel: string) => (
+    <button
+      type="button"
+      onClick={() => onLockedFilterTap?.(label)}
+      aria-label={ariaLabel}
+      title={`${label} is a Pro feature`}
+      className="h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium inline-flex items-center gap-1 sm:gap-1.5 shadow-2xs shrink-0 whitespace-nowrap bg-white border-[#CBD5E1] text-[#94A3B8] cursor-pointer hover:bg-[#F1F5F9] active:scale-95 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+    >
+      <Lock className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
+      <span className="whitespace-nowrap">{label}</span>
+    </button>
+  );
   // The sort trigger names the sort that is ON (audit, 13 Dec: it kept reading "Recommended" after Most recent was
   // chosen, while its aria-label read "Sort by Recommended: Most recent" - the control disagreed with itself).
   const sortTriggerLabel = filters.sort === "newest" ? "Most recent" : "Recommended";
@@ -338,6 +362,7 @@ export default function JobFilterBar({
         <div className="flex items-start justify-between gap-1.5 lg:gap-2">
           <div className="flex items-center gap-1.5 lg:gap-2 min-w-0 flex-wrap flex-1">
             {/* 1. LOCATION CHIP & POPOVER */}
+            {locked ? lockedChip('Country', 'Country filter: Pro feature') : (
             <div className="relative">
               <button
                 ref={(el) => { triggerRefs.current["location"] = el; }}
@@ -455,6 +480,7 @@ export default function JobFilterBar({
                 </div>
               )}
             </div>
+            )}
 
             {/* 2. FUNCTION / ROLE CHIP & POPOVER */}
             <div className="relative">
@@ -520,6 +546,7 @@ export default function JobFilterBar({
             </div>
 
             {/* 3. LEVEL CHIP & POPOVER (Multi-select) */}
+            {locked ? lockedChip('Level', 'Level filter: Pro feature') : (
             <div className={`relative chip-level ${filters.level ? "chip-active" : ""}`}>
               <button
                 ref={(el) => { triggerRefs.current["level"] = el; }}
@@ -606,8 +633,10 @@ export default function JobFilterBar({
                 </div>
               )}
             </div>
+            )}
 
             {/* 4. JOB TYPE CHIP & POPOVER (Multi-select) */}
+            {locked ? lockedChip('Job type', 'Job type filter: Pro feature') : (
             <div className={`relative chip-jobtype ${shown.jobType ? "chip-active" : ""}`}>
               <button
                 ref={(el) => { triggerRefs.current["jobType"] = el; }}
@@ -694,6 +723,7 @@ export default function JobFilterBar({
                 </div>
               )}
             </div>
+            )}
           </div>
 
           {/* FAR RIGHT: SORT DROPDOWN */}
@@ -758,6 +788,7 @@ export default function JobFilterBar({
         {/* ROW 2: Work Model, Date Posted, Years of Experience, Min Salary, Source, Company, Hidden Jobs, All Filters */}
         <div className="flex flex-wrap items-center gap-1.5 lg:gap-2">
           {/* WORK MODEL CHIP & POPOVER (Multi-select) */}
+          {locked ? lockedChip('Work model', 'Work model filter: Pro feature') : (
           <div className={`relative chip-workmodel ${shown.workModel ? "chip-active" : ""}`}>
             <button
               ref={(el) => { triggerRefs.current["workModel"] = el; }}
@@ -843,7 +874,9 @@ export default function JobFilterBar({
               </div>
             )}
           </div>
+          )}
           {/* 6. DATE POSTED CHIP & POPOVER */}
+          {locked ? lockedChip('Date posted', 'Date posted filter: Pro feature') : (
           <div className={`relative chip-date ${filters.datePosted && filters.datePosted !== "all" ? "chip-active" : ""}`}>
             <button
               ref={(el) => { triggerRefs.current["date"] = el; }}
@@ -926,8 +959,10 @@ export default function JobFilterBar({
               </div>
             )}
           </div>
+          )}
 
           {/* 7. Years of Experience Chip & Popover */}
+          {locked ? lockedChip('Experience', 'Experience filter: Pro feature') : (
           <div className={`relative chip-experience ${filters.experience ? "chip-active" : ""}`}>
             <button
               ref={(el) => { triggerRefs.current["experience"] = el; }}
@@ -999,8 +1034,10 @@ export default function JobFilterBar({
               </div>
             )}
           </div>
+          )}
 
           {/* 8. Min Salary Chip & Popover */}
+          {locked ? lockedChip('Min Salary', 'Min Salary filter: Pro feature') : (
           <div className={`relative chip-salary ${filters.salaryMin ? "chip-active" : ""}`}>
             <button
               ref={(el) => { triggerRefs.current["salaryMin"] = el; }}
@@ -1094,8 +1131,10 @@ export default function JobFilterBar({
               </div>
             )}
           </div>
+          )}
 
           {/* 9. Source Type Chip & Popover */}
+          {locked ? lockedChip('Source', 'Source filter: Pro feature') : (
           <div className={`relative chip-source ${filters.sourceType ? "chip-active" : ""}`}>
             <button
               ref={(el) => { triggerRefs.current["sourceType"] = el; }}
@@ -1172,9 +1211,12 @@ export default function JobFilterBar({
               </div>
             )}
           </div>
+          )}
 
-          {/* 10. Company Chip & Popover (paid-only; owner, 6 Dec) */}
-          {planUnknown && !isPro ? null : !isPro ? (
+          {/* 10. Company Chip & Popover (paid-only; owner, 6 Dec; the lock is tappable, owner 14 Dec) */}
+          {locked ? (
+            lockedChip("Company", "Company filter: Pro feature")
+          ) : planUnknown && !isPro ? null : !isPro ? (
             <div className="relative chip-company">
               <button
                 type="button"
@@ -1255,8 +1297,11 @@ export default function JobFilterBar({
           </div>
           )}
 
-          {/* Hidden Jobs Toggle Chip (Pro-only; owner, 13 Dec - it drew a Lock icon and stayed clickable) */}
-          {planUnknown && !isPro ? null : !isPro ? (
+          {/* Hidden Jobs Toggle Chip (Pro-only; owner, 13 Dec - it drew a Lock icon and stayed clickable; for a Free
+              reader it is locked and its tap opens the paywall, owner 14 Dec) */}
+          {locked ? (
+            lockedChip("Hidden Jobs", "Hidden Jobs: Pro feature")
+          ) : planUnknown && !isPro ? null : !isPro ? (
             <button
               type="button"
               disabled
@@ -1294,7 +1339,10 @@ export default function JobFilterBar({
 
           )}
 
-          {/* All Filters Button */}
+          {/* All Filters Button (locked for a Free reader: the drawer is a Pro surface, owner 14 Dec) */}
+          {locked ? (
+            lockedChip("All Filters", "All filters: Pro feature")
+          ) : (
           <button
             ref={allFiltersTriggerRef}
             type="button"
@@ -1311,6 +1359,7 @@ export default function JobFilterBar({
               </span>
             )}
           </button>
+          )}
         </div>
       </div>
 

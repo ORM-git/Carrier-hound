@@ -19,6 +19,8 @@ import JobsPage from "@/app/jobs/page";
 let phone=false;let listeners:Array<()=>void>=[];
 beforeAll(installBrowserStandIns);
 beforeEach(()=>{resetHarness();localStorage.clear();phone=false;listeners=[];
+// Since 14 Dec a Free reader's filter sheets are locked, so a test that drives the sheet itself is a Pro reader.
+h.isPro = true; h.proDefinitive = true;
 window.matchMedia=((q:string)=>({get matches(){const m=/max-width:\s*639/.test(q);return m?phone:q.includes("min-width")?!phone:false;},media:q,addEventListener:(_e:string,f:()=>void)=>listeners.push(f),removeEventListener:()=>{},addListener:()=>{},removeListener:()=>{}})) as any;
 h.transport=async()=>page([fixtureJob(1)],false,1);
 });

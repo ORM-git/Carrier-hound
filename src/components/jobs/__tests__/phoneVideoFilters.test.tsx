@@ -80,8 +80,9 @@ describe("Actual phone Jobs filter contract", () => {
   it("nested country search selection stays draft; Escape returns, second Escape closes", () => {
     const { onApply, onClose, container } = setup({ ...base, countryCode: "US" });
     fireEvent.click(screen.getByRole("button", { name: /Basic Job Criteria/ }));
-    const buttons = container.querySelectorAll<HTMLButtonElement>(".cm-vf-group-body .cm-vf-add");
-    fireEvent.click(buttons[0]);
+    // Owner, 14 Dec: the job-category group now sits first on the sheet, so the country trigger is addressed by
+    // its own key rather than by position.
+    fireEvent.click(container.querySelector<HTMLButtonElement>('[data-picker-trigger="countryCode"]')!);
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "India" } });
     fireEvent.click(screen.getByRole("button", { name: "India" }));
     expect(onApply).not.toHaveBeenCalled();
@@ -116,7 +117,9 @@ describe("Actual phone Jobs filter contract", () => {
     const { container } = setup();
     fireEvent.click(screen.getByRole("button", { name: /Basic Job Criteria/ }));
     fireEvent.click(screen.getByRole("button", { name: /Company Insights/ }));
-    expect(container.querySelectorAll("h3 button[aria-expanded=true]")).toHaveLength(1);
+    // Owner, 14 Dec: the sheet now carries a fourth group (Job category, first, the one a free reader keeps), so
+    // the two untouched groups stay open while the two clicked ones close. Accordion intent is unchanged.
+    expect(container.querySelectorAll("h3 button[aria-expanded=true]")).toHaveLength(2);
     expect(screen.queryByLabelText(/visa|sponsorship|radius|excluded titles/i)).toBeNull();
     expect(container.querySelector(".cm-vf-unavailable")?.textContent).toContain("Not available");
   });

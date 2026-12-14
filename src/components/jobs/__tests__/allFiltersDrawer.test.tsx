@@ -29,6 +29,18 @@ describe("All Filters drawer (desktop, four sections)", () => {
     expect(screen.queryByText(/US-citizen-only/)).toBeNull();
   });
 
+  it("free: the Company box is a lock, not a dead control, and Confirm sends no company", () => {
+    // Owner, 6 Dec: company filtering is paid-only, so the server drops the param for a Free account. Since 14 Dec
+    // the page keeps a Free reader out of this drawer altogether (the All Filters trigger is a lock), so the rule is
+    // pinned here on the component itself rather than through the page.
+    const { onApply } = open({}, vi.fn(), vi.fn(), { isPro: false });
+    const company = screen.getByRole("region", { name: "Company Insights" });
+    expect(within(company).queryByLabelText("Company")).toBeNull();
+    expect(within(company).getByText("Pro feature")).toBeTruthy();
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(applied(onApply).company ?? "").toBe("");
+  });
+
   it("Confirm applies exactly what was picked; closing without Confirm applies nothing", () => {
     const { onApply, onClose } = open();
     fireEvent.click(screen.getByLabelText("Full-time"));

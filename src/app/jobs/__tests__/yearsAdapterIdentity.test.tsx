@@ -39,6 +39,10 @@ beforeAll(installBrowserStandIns);
 beforeEach(() => {
   resetHarness();
   h.desktop = true;
+  // Since 14 Dec a Free reader's All Filters trigger is a lock that opens the paywall, so the drawer is a Pro
+  // surface. These cases are about the payloads the drawer sends, not about the gate, which has its own suite.
+  h.isPro = true;
+  h.proDefinitive = true;
   localStorage.clear();
   sessionStorage.clear();
   h.transport = async () => page(JOBS, false, JOBS.length);
