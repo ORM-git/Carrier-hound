@@ -28,9 +28,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 78,
+    "matchScore": 94.92,
     "scoreBasis": "computed",
-    "scoreRevision": "5.f.c3b22a03.a-b962d3d7"
+    "scoreRevision": "6.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "b",
@@ -59,9 +59,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 72,
+    "matchScore": 91.68,
     "scoreBasis": "computed",
-    "scoreRevision": "5.f.cd40f66d.a-b962d3d7"
+    "scoreRevision": "6.f.cd40f66d.a-b962d3d7"
    },
    {
     "id": "c",
@@ -90,9 +90,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 51,
+    "matchScore": 79.5,
     "scoreBasis": "computed",
-    "scoreRevision": "5.f.85daa09e.a-b962d3d7"
+    "scoreRevision": "6.f.85daa09e.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -139,9 +139,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 49,
+    "matchScore": 78.54,
     "scoreBasis": "computed",
-    "scoreRevision": "5.f.9f27e76b.a-b962d3d7"
+    "scoreRevision": "6.f.9f27e76b.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -189,7 +189,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "5.f.bc1e0f5.a-none"
+    "scoreRevision": "6.f.bc1e0f5.a-none"
    },
    {
     "id": "d",
@@ -220,7 +220,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "5.f.6052b0e.a-none"
+    "scoreRevision": "6.f.6052b0e.a-none"
    },
    {
     "id": "a",
@@ -251,7 +251,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "5.f.c3b22a03.a-none"
+    "scoreRevision": "6.f.c3b22a03.a-none"
    },
    {
     "id": "b",
@@ -282,7 +282,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "5.f.cd40f66d.a-none"
+    "scoreRevision": "6.f.cd40f66d.a-none"
    },
    {
     "id": "c",
@@ -313,7 +313,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "5.f.85daa09e.a-none"
+    "scoreRevision": "6.f.85daa09e.a-none"
    },
    {
     "id": "f",
@@ -344,7 +344,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "5.f.9f27e76b.a-none"
+    "scoreRevision": "6.f.9f27e76b.a-none"
    }
   ],
   "totalCount": 6,
@@ -384,9 +384,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 78,
+    "matchScore": 94.92,
     "scoreBasis": "computed",
-    "scoreRevision": "5.f.c3b22a03.a-b962d3d7"
+    "scoreRevision": "6.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "b",
@@ -415,9 +415,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 72,
+    "matchScore": 91.68,
     "scoreBasis": "computed",
-    "scoreRevision": "5.f.cd40f66d.a-b962d3d7"
+    "scoreRevision": "6.f.cd40f66d.a-b962d3d7"
    },
    {
     "id": "c",
@@ -446,9 +446,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 51,
+    "matchScore": 79.5,
     "scoreBasis": "computed",
-    "scoreRevision": "5.f.85daa09e.a-b962d3d7"
+    "scoreRevision": "6.f.85daa09e.a-b962d3d7"
    },
    {
     "id": "f",
@@ -477,9 +477,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 49,
+    "matchScore": 78.54,
     "scoreBasis": "computed",
-    "scoreRevision": "5.f.9f27e76b.a-b962d3d7"
+    "scoreRevision": "6.f.9f27e76b.a-b962d3d7"
    },
    {
     "id": "e",
@@ -508,9 +508,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 36,
+    "matchScore": 71,
     "scoreBasis": "computed",
-    "scoreRevision": "5.f.bc1e0f5.a-b962d3d7"
+    "scoreRevision": "6.f.bc1e0f5.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -556,9 +556,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 49,
+    "matchScore": 78.54,
     "scoreBasis": "computed",
-    "scoreRevision": "5.f.9f27e76b.a-b962d3d7"
+    "scoreRevision": "6.f.9f27e76b.a-b962d3d7"
    }
   ],
   "totalCount": 1,

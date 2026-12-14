@@ -52,6 +52,6 @@ describe("the band table is the only copy", () => {
   it("the table itself carries exactly the two cutoffs", () => {
     const text = readFileSync(join(ROOT, TABLE), "utf8");
     const cuts = [...text.matchAll(/score\s*>=\s*(\d+)\)\s*return\s+"(strong|good)"/g)].map((m) => [Number(m[1]), m[2]]);
-    expect(cuts).toEqual([[85, "strong"], [70, "good"]]);
+    expect(cuts).toEqual([[80, "strong"], [60, "good"]]);
   });
 });
