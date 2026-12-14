@@ -4,9 +4,14 @@
 // The contract this file protects: the ladder is an ADDITION AFTER the page. The strict query, its ordering, its
 // cursor and its count are untouched; only a page that came up short is filled from the rungs, in the order
 // src/lib/jobs/relaxationLadder.ts declares, with every widened row saying which filter gave way.
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { decodeCursor, encodeCursor } from "@/lib/pagination/cursor";
+
+// Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
+// worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
+// same worker starts from the real default.
+afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, users: {} as Record<string, any>, queries: 0 }));
 
@@ -110,14 +115,27 @@ beforeEach(() => {
 const ids = (body: any) => (body.jobs || []).map((j: any) => j.id);
 
 describe("the category holds until everything softer has opened", () => {
-  it("category + job type + country: job type opens first, then the category, then the country - and each row says so", async () => {
+  it("category + job type + country: job type opens, then the country - the category never opens", async () => {
+    // Owner, 13 Dec: the category and the work model are not relaxation rungs, on either feed. This case used to
+    // admit the sales row through a "role" rung placed mid-page; now no rung admits it, and it arrives last, from the
+    // tail - the state past every rung - marked with what gave way and printing no number.
     const res = await get("category=engineering&jobType=full-time&country_code=IN&page=1&pageSize=10&sortBy=newest");
     const body = await res.json();
-    expect(ids(body)).toEqual([STRICT.id, PART_TIME.id, SALES.id, WORLDWIDE.id]);
-    expect(body.jobs.map((j: any) => j.tierProvenance.relaxations)).toEqual([[], ["job_type"], ["role"], ["other_countries"]]);
-    // Same vocabulary as /api/jobs/recommended: rungs in ladder order, reader-facing labels.
-    expect(body.relaxed).toEqual({ rungs: ["job_type", "role", "other_countries"], labels: ["Job type", "Category", "Country"] });
-    expect(res.headers.get("x-cm-relaxed")).toBe("job_type,role,other_countries");
+    // The rungs stop at the country; the sales row is not admitted by any rung. It arrives at the very end, from the
+    // tail, which is the state past every rung (owner, 13 Dec: the list does not end) - and it carries no score.
+    expect(ids(body)).toEqual([STRICT.id, PART_TIME.id, WORLDWIDE.id, SALES.id]);
+    expect(body.jobs.slice(0, 3).map((j: any) => j.tierProvenance.relaxations)).toEqual([[], ["job_type"], ["other_countries"]]);
+    expect(body.jobs[3].tierProvenance.tier).toBe(3);
+    // This fixture saves no answers, so no row here carries a number - measured, not assumed: all four rows
+    // are unscored, the three strict ones included. That makes the old toBeNull() true for the wrong reason,
+    // so it no longer stands as the guard for a relaxed row printing nothing. The relaxed-row rule is pinned
+    // where answers exist: searchTail.test.ts, where a tail row must print the number the sort used.
+    expect(body.jobs.every((j: any) => j.matchScore === null)).toBe(true);
+    // Same vocabulary as /api/jobs/recommended: rungs in ladder order, reader-facing labels. The category is on the
+    // list because the tail row names it: the summary is every reason a row on this page is here, and the tail row
+    // stands on all three. A summary that named only the rungs would disagree with the card's own tooltip.
+    expect(body.relaxed).toEqual({ rungs: ["job_type", "other_countries", "role"], labels: ["Job type", "Country", "Category"] });
+    expect(res.headers.get("x-cm-relaxed")).toBe("job_type,other_countries,role");
   });
 
   it("an on-site row from another country never widens in (row 71 T7)", async () => {
@@ -206,14 +224,15 @@ describe("the salary floor never relaxes itself (owner, 13 Dec)", () => {
 });
 
 describe("every reader, not only the personalised ones", () => {
-  it("a guest with only a category chip continues past the strict pool, with provenance", async () => {
+  it("a guest with only a category chip gets the strict page: the category is the one filter that never widens", async () => {
     const body = await (await getGuest("category=engineering&page=1&pageSize=10&sortBy=newest")).json();
-    // Only the category was set, so every engineering row is strict and the sales row is the one the rung admits.
-    expect(ids(body).slice().sort()).toEqual([STRICT.id, PART_TIME.id, WORLDWIDE.id, SALES.id].sort());
-    const byId = new Map(body.jobs.map((j: any) => [j.id, j.tierProvenance]));
-    expect(byId.get(STRICT.id)).toEqual({ tier: 0, relaxations: [] });
-    expect(byId.get(SALES.id)).toEqual({ tier: 1, relaxations: ["role"] });
-    expect(body.relaxed).toEqual({ rungs: ["role"], labels: ["Category"] });
+    // This is the shape the old defect had: the only filter set was a category, so the category rung was the only
+    // rung that could fire, and it admitted the sales row. Owner, 13 Dec: the category is not a rung. With nothing
+    // softer set, nothing widens, and the page is the strict pool.
+    expect(ids(body).slice().sort()).toEqual([STRICT.id, PART_TIME.id, WORLDWIDE.id].sort());
+    expect(ids(body)).not.toContain(SALES.id);
+    expect(body.jobs.every((j: any) => j.tierProvenance === undefined)).toBe(true);
+    expect(body.relaxed).toBeUndefined();
   });
 });
 

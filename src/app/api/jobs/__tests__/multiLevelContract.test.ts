@@ -1,9 +1,14 @@
 // Multi-level (OR) Level filter through the REAL handlers: Next /api/jobs/search (guest, Free, Pro)
 // and the routed Netlify jobs-search function. Only Supabase is faked; its `.or()` evaluates
 // PostgREST logic trees with SQL NULL semantics, so the nested level clauses are exercised for real.
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterAll } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { matchesExperienceLevelFilter } from "@/lib/jobs/experienceLevels";
+
+// Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
+// worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
+// same worker starts from the real default.
+afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 const state = vi.hoisted(() => ({
   users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,

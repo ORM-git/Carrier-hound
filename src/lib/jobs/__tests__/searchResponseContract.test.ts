@@ -38,7 +38,11 @@ describe("a response that carries rows renders its rows, degraded or not", () =>
     ) as any;
     const res = await recommendedCall();
     expect(res.jobs).toHaveLength(25);
-    expect(res.isDegraded).toBe(false);
+    // The service flag now says "the server answered degraded", rows or not (owner, 14 Dec): a fallback that
+    // carries rows is no longer indistinguishable from a normal list. The reader-visible rule this file has
+    // always pinned - rows or the block, nothing in between - is enforced where the page decides, on
+    // `res.isDegraded && res.jobs.length === 0` (src/app/jobs/page.tsx). Rows in hand still render.
+    expect(res.isDegraded).toBe(true);
     expect(res.error).toBeUndefined();
     expect(calls).toHaveLength(0);
   });
@@ -50,7 +54,11 @@ describe("a response that carries rows renders its rows, degraded or not", () =>
     ) as any;
     const res = await getLiveJobs({ baseUrl: "http://localhost", sortBy: "match", pageSize: 50, page: 1 } as any);
     expect(res.jobs).toHaveLength(25);
-    expect(res.isDegraded).toBe(false);
+    // The service flag now says "the server answered degraded", rows or not (owner, 14 Dec): a fallback that
+    // carries rows is no longer indistinguishable from a normal list. The reader-visible rule this file has
+    // always pinned - rows or the block, nothing in between - is enforced where the page decides, on
+    // `res.isDegraded && res.jobs.length === 0` (src/app/jobs/page.tsx). Rows in hand still render.
+    expect(res.isDegraded).toBe(true);
   });
 
   it("recommended: 200 + degraded + no rows still ends in the degraded state (the honest one)", async () => {

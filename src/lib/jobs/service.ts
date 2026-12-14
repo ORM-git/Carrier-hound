@@ -7,9 +7,11 @@ import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } 
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { createClient } from "../supabase/client";
 import { wireJobType } from "@/lib/jobs/formatJobType";
-import { appendExcludedSkillParams, appendIndustryParams, normalizeIndustryList, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
+import { appendExcludedSkillParams, appendIndustryParams, appendCompanyTypeParams, normalizeCompanyTypes, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
+import { normalizeIndustryIds } from "@/lib/companies/industryTaxonomy";
 import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
 import { normalizeSkillList } from "./skillKey";
+import { feedFailureReasonFromServerError, type FeedFailureReason } from "./feedFailureReason";
 import type { ScoreBasis } from "./scoreBasis";
 import { isRequiredYearsRangeActive, normalizeRequiredYearsRange, resolveRequiredYears, type ExplicitYears } from "./requiredYears";
 import { appendFeedConstraintParams, companyConstraintsActive, datePostedCutoff, hasFeedConstraints, normalizeFeedConstraints, savedFeedConstraintsEnforced, stricterDatePosted, type SavedFeedConstraints } from "@/lib/preferences/feedConstraints";
@@ -68,8 +70,16 @@ export interface LiveJob {
    */
   experience?: string | null;
   category: string;
+  /**
+   * Whether the route's own category predicate admitted this row (recommended feed only, and only when a category
+   * filter is resolved). A bridged chip is answered by title terms, so its rows carry another category's value and
+   * only this field can say they belong above the boundary.
+   */
+  categoryMatch?: boolean;
   role_category?: RoleCategory | string | null;
   company_category?: CompanyCategory | string | null;
+  /** companies.industry: the sector id (24-value closed list), null when the company has not been classified. */
+  company_industry?: string | null;
   top_keywords?: string[];
   remote: boolean;
   is_remote?: boolean;
@@ -98,6 +108,9 @@ export interface LiveJob {
   trackerNotes?: string;
   proUnlockError?: ProUnlockError;
   applicantCount?: number;
+  /** The posting states visa sponsorship is available (work_authorization_requirements.sponsorship.status ===
+   *  "stated_yes"). Pro rows only, and only when the posting says so: 378 of 689k active rows on 14 Dec. */
+  sponsorLikely?: boolean;
   company_id?: string | null;
   companyId?: string | null;
   companyGroupId?: string | null;
@@ -236,7 +249,17 @@ export interface GetJobsResult {
    * instead of presenting a broader set as the reader's own feed.
    */
   widerSet?: boolean;
+  /** Why the server degraded this answer (`x-cm-degraded`), so the notice can say which fallback it is. */
+  degradedReason?: string | null;
   error?: string | null;
+  /**
+   * Why the request failed, when the route named the read that failed: the company constraints and the
+   * experience-years range answer 503 with their own error string, and the page says which read it was instead of
+   * blaming the jobs directory. Null when the route named nothing, which keeps the generic copy.
+   */
+  failureReason?: FeedFailureReason | null;
+  /** Set with failureReason "rate-limited": how long the route asked the caller to wait, from `Retry-After`. */
+  retryAfterMs?: number | null;
   /**
    * Set with error "unknown-category": the category the server rejected. A caller error, not a load failure - the
    * page clears the category and says so, instead of offering a Retry that can never succeed.
@@ -558,6 +581,35 @@ const DEGRADED_JOBS_RESULT: GetJobsResult = {
  */
 export const RATE_LIMIT_MAX_WAIT_MS = 2000;
 
+/**
+ * The answer for a rate limit the reader has to sit out: their own burst, named as one, with the wait the route
+ * asked for. It is not the degraded state - that one says the feed could not be built, and painting a reader's own
+ * request rate as our outage blames the wrong side.
+ */
+const rateLimitedResult = (retryAfterMs: number | null): GetJobsResult => ({
+  jobs: [],
+  totalCount: null,
+  nextCursor: null,
+  hasNextPage: false,
+  isDegraded: true,
+  error: "rate-limited",
+  failureReason: "rate-limited",
+  retryAfterMs,
+});
+
+/**
+ * The route's own `error` string from a failed answer, or null. Read once per failed attempt: the body is gone after
+ * this, so a caller that needs more (the 400's code) parses it itself before asking here.
+ */
+async function readErrorField(res: Response): Promise<string | null> {
+  try {
+    const body: any = await res.json();
+    return typeof body?.error === "string" ? body.error : null;
+  } catch {
+    return null;
+  }
+}
+
 /** `Retry-After` as milliseconds, in either of its two legal forms (delta-seconds, or an HTTP-date). */
 export function retryAfterMs(res: Response): number | null {
   const raw = res.headers?.get?.("Retry-After");
@@ -762,11 +814,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   const excludedSkills = savedInputsApply
     ? normalizeSkillList(preferences?.excludedSkills)
     : [];
-  // Saved industries (real companies.category ids): same gate and scope as excluded skills.
+  // Saved industries (real companies.industry sector ids) and saved company types (real companies.category ids):
+  // same gate and scope as excluded skills. Two axes, one predicate: the RPC takes both.
   const industryGate = savedInputsApply;
-  const industriesInclude = industryGate ? normalizeIndustryList(preferences?.preferredIndustries) : [];
-  const industriesExclude = industryGate ? normalizeIndustryList(preferences?.excludedIndustries) : [];
-  const industriesActive = industriesInclude.length > 0 || industriesExclude.length > 0;
+  const industriesInclude = industryGate ? normalizeIndustryIds(preferences?.preferredIndustries) : [];
+  const industriesExclude = industryGate ? normalizeIndustryIds(preferences?.excludedIndustries) : [];
+  const companyTypesInclude = industryGate ? normalizeCompanyTypes(preferences?.preferredCompanyTypes) : [];
+  const companyTypesExclude = industryGate ? normalizeCompanyTypes(preferences?.excludedCompanyTypes) : [];
+  const industriesActive = industriesInclude.length > 0 || industriesExclude.length > 0 || companyTypesInclude.length > 0 || companyTypesExclude.length > 0;
   // Owner 9 Dec exclusions (clearance/citizen/IC-manager/staffing): same gate; the server ignores them while its flag is off.
   const prefExclusions = industryGate ? preferences?.preferenceExclusions : undefined;
   const effectiveDatePosted = stricterDatePosted(datePosted, feedConstraints.datePosted) ?? undefined;
@@ -789,6 +844,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     isRequiredYearsRangeActive(requiredYears)
   );
   const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || identityFiltersActive || !candidate || relevanceTerms.length === 0);
+  // Why the preview list below is being served *instead of* the search the reader asked for. Null on the ordinary
+  // preview path (a guest browsing with no server): there the list is the answer, not a fallback. A failure sets it,
+  // and the list then renders with the notice above it rather than passing itself off as the reader's search.
+  let previewFallback: "preview-fallback" | null = null;
   if (shouldUseServer) {
     try {
       let token: string | undefined;
@@ -811,6 +870,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           page: String(page),
           pageSize: String(pageSize),
         });
+        // The feed's continuation cursor. The page hands back the server's nextCursor and passes it in as `cursor`;
+        // without this line the recommended branch dropped it on the floor and paged by number into a list the server
+        // rebuilds per request. Measured live on 5a19dcf5: nine feed requests from the browser, not one with a cursor,
+        // and the list stalled at 131 cards while the server was returning a working cursor on every page.
+        if (cursor) recParams.set("cursor", cursor);
         if (preferences?.roles?.length) recParams.set("roles", preferences.roles.join(","));
         if (preferences?.experienceLevel) recParams.set("experienceLevel", preferences.experienceLevel);
         // A saved Work model the reader removed arrives as workModel="all". It is not a hard filter, so there is
@@ -844,6 +908,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         appendRequiredYearsParams(recParams, requiredYears);
         appendExcludedSkillParams(recParams, excludedSkills);
         appendIndustryParams(recParams, industriesInclude, industriesExclude);
+        appendCompanyTypeParams(recParams, companyTypesInclude, companyTypesExclude);
         appendPreferenceExclusionParams(recParams, prefExclusions);
         if (experience && experience !== "all" && experience.toLowerCase() !== "all experience") recParams.set("experience", experience);
         if (salaryMin) recParams.set("salaryMin", String(salaryMin));
@@ -871,7 +936,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const attemptRecommended = async (
           retryStalls: boolean
         ): Promise<
-          | { retryable: true; rateLimited?: boolean; retryAfterMs?: number | null }
+          | { retryable: true; rateLimited?: boolean; retryAfterMs?: number | null; failureReason?: FeedFailureReason | null }
           | { retryable: false; result: GetJobsResult }
         > => {
           let recRes: Response | null = null;
@@ -915,6 +980,23 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
                 },
               };
             }
+            // Every other 400 is a caller error too: the request the page built is malformed (an invalid industry
+            // or excluded-skills param). A second attempt re-sends the same malformed request, so it cannot succeed;
+            // it only spends a request and a tick of the reader's own rate-limit budget on an answer we already have.
+            // One attempt, and the same card the reader sees today.
+            log.warn("Recommended endpoint rejected the request (400); answering it once, without a retry", {
+              routeError: typeof badBody?.error === "string" ? badBody.error : null,
+            });
+            return {
+              retryable: false,
+              result: {
+                jobs: [],
+                totalCount: null,
+                nextCursor: null,
+                hasNextPage: false,
+                error: "bad-request",
+              },
+            };
           }
           if (recRes.status === 429) {
             // A rate limit is not a load failure and it is not a reason to paint the feed twice for nothing: a short
@@ -924,8 +1006,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             return { retryable: true, rateLimited: true, retryAfterMs: wait };
           }
           if (!recRes.ok) {
-            log.warn(`Recommended endpoint responded with status ${recRes.status}; one retry before the degraded state.`);
-            return { retryable: true };
+            // The route names the read it could not complete. Carry that name to the page: "a temporary issue
+            // querying the jobs directory" is the wrong story for a filter or preference read, and the status alone
+            // cannot tell the reader which one failed. A body that does not name a known read stays unnamed.
+            const failureReason = feedFailureReasonFromServerError(await readErrorField(recRes));
+            log.warn(`Recommended endpoint responded with status ${recRes.status}; one retry before the degraded state.`, {
+              failureReason,
+            });
+            return { retryable: true, failureReason };
           }
           const json = await recRes.json();
           const rows = (json.jobs || []).map(normalizeLeanWireRow);
@@ -961,12 +1049,18 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
               nextCursor: typeof json.nextCursor === "string" && json.nextCursor ? json.nextCursor : null,
               // With no total, a full page is the only honest evidence that more may follow.
               hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
-              isDegraded: degradedShort,
+              // Owner, 14 Dec: the flag is set whenever the server answered degraded, rows or not. It used to be set
+              // only for a degraded answer with no rows, so a fallback carrying 25 rows was indistinguishable from the
+              // normal list on the client. What the reader sees is unchanged by this: the rows carry the marking.
+              isDegraded: degraded,
               ...(degradedShort ? { error: "degraded" } : {}),
-              // Rows served from a degraded pool are wider than the filters that were asked for. The list renders
-              // (never blank rows in hand), and this is what lets the page say the set is wider rather than pass a
-              // corpus-wide fallback off as the reader's own feed.
-              ...(degraded && rows.length > 0 ? { widerSet: true } : {}),
+              // Two fallbacks, two different signals (owner, 14 Dec). The deadline fallback never ranked anything: it
+              // serves recent, masked rows with no scores and no salary, so the page has to say that and offer the
+              // retry, and this flag is what raises that notice. A pool fallback that widened the list is the other
+              // case: those rows are ranked and scored and they carry their own marking, so it raises no banner.
+              ...(degraded && rows.length > 0 && json.degraded === "deadline-fallback"
+                ? { widerSet: true, degradedReason: typeof json.degraded === "string" ? json.degraded : null }
+                : {}),
               // The server's entitlement answer for this request, so the page never has to gate the feed on
               // the client's own billing read.
               ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
@@ -986,14 +1080,20 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             log.warn("Recommended endpoint asked for a longer wait than a reader should sit through; showing the retry card", {
               retryAfterMs: wait,
             });
-            return DEGRADED_JOBS_RESULT;
+            // The wait is the whole answer: say it is a rate limit and how long it is, so the page can hold the Retry
+            // until the route said it may ask again.
+            return rateLimitedResult(wait);
           }
           if (typeof wait === "number") await waitFor(wait, options.signal);
           if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
         }
         const secondRecommended = await attemptRecommended(false);
         if (!secondRecommended.retryable) return secondRecommended.result;
-        return DEGRADED_JOBS_RESULT;
+        // A second 429 is still the reader's own burst, not a broken feed: keep it named, with its wait.
+        if (secondRecommended.rateLimited) return rateLimitedResult(secondRecommended.retryAfterMs ?? null);
+        // Both attempts failed: the answer keeps the name the route gave, so the page can say which read it was.
+        const failureReason = secondRecommended.failureReason ?? firstRecommended.failureReason ?? null;
+        return { ...DEGRADED_JOBS_RESULT, failureReason };
       }
 
       const params = new URLSearchParams({
@@ -1015,6 +1115,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       appendRequiredYearsParams(params, requiredYears);
       appendExcludedSkillParams(params, excludedSkills);
       appendIndustryParams(params, industriesInclude, industriesExclude);
+      appendCompanyTypeParams(params, companyTypesInclude, companyTypesExclude);
       appendPreferenceExclusionParams(params, prefExclusions);
       if (countryCode && countryCode !== "all") params.set("country_code", countryCode);
       if (experience && experience !== "all" && experience !== "All Experience") params.set("experience", experience);
@@ -1081,14 +1182,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (res.status === 429) {
           await res.json().catch(() => ({}));
           log.warn("Search route is rate limited; serving the retry state instead of a different list", { retryAfterMs: wait });
-          return {
-            jobs: [],
-            totalCount: null,
-            nextCursor: null,
-            hasNextPage: false,
-            isDegraded: true,
-            error: "degraded",
-          };
+          return rateLimitedResult(wait);
         }
       }
       // A 503 is the search route's own degraded answer - which is exactly what one transient upstream blip
@@ -1148,6 +1242,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // Two reads of the same 200 and neither body could be read. The search itself is not the thing that
         // failed, but there is nothing to show, so the degraded state is now the honest one.
         log.warn("Server search answered 200 twice with an unreadable body, falling back to public preview query.");
+        previewFallback = "preview-fallback";
       } else if (res.status === 400) {
         const badBody: any = await res.json().catch(() => null);
         if (badBody?.code === "UNKNOWN_CATEGORY") {
@@ -1160,13 +1255,31 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             invalidCategory: String(badBody.category || category || ""),
           };
         }
-        log.warn("Server search responded 400, falling back to public preview query.");
+        // A 400 that is not an unknown category is a caller error too: the request the page built is malformed (an
+        // invalid industry or excluded-skills param). The public-preview query below would answer it with a
+        // different, unranked list and no notice, which reads as success and hands the reader rows they did not ask
+        // for. The caller error is the honest answer, and the page already has a surface for a failed request.
+        log.warn("Server search rejected the request (400); answering the caller error instead of a different list", {
+          routeError: typeof badBody?.error === "string" ? badBody.error : null,
+        });
+        return {
+          jobs: [],
+          totalCount: null,
+          nextCursor: null,
+          hasNextPage: false,
+          error: "bad-request",
+        };
       } else {
+        // Any other status is the server failing to answer the search (a 5xx, a gateway error). The preview list below
+        // is a defensible answer - an error page is worse - but it is not the list the reader asked for, so it is
+        // marked as the fallback it is and says so above the rows.
         log.warn(`Server search responded with status ${res.status}, falling back to public preview query.`);
+        previewFallback = "preview-fallback";
       }
     } catch (searchErr) {
       if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
       log.warn("Server search failed, falling back to public preview query:", { error: searchErr });
+      previewFallback = "preview-fallback";
     }
   }
 
@@ -1751,6 +1864,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         totalCount: count,
         nextCursor: null,
         ...(nextTailCursor ? { tailCursor: nextTailCursor } : {}),
+        // The reader asked for a search and this is a general list served because that search could not be answered.
+        // Marked the way every other fallback answer is marked: `isDegraded` says the answer came from a fallback (so
+        // the page renders these rows instead of re-filtering them against filters the query never applied), and
+        // `widerSet` plus the reason raise the notice line above the list. Not an error: the rows are the answer, and
+        // the notice is what stops them passing for the search the reader ran.
+        ...(previewFallback
+          ? { isDegraded: true, widerSet: true, degradedReason: previewFallback }
+          : {}),
         // A feed that cannot prove it is finished must not say it is finished. With no count, a full page means
         // there is more to ask for and a short page means there is not.
         hasNextPage: moreAfterMatches ?? (count === null ? filteredJobs.length >= pageSize : (page * pageSize) < count),

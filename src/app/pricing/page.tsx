@@ -21,6 +21,7 @@ import {getRazorpayKeyMode} from "@/lib/billing/mode";
 import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing/PaymentProcessingNotice";
 import PricingOffer from "@/components/billing/PricingOffer";
 import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan, type OwnedPlanState } from "@/lib/billing/ownedPlan";
+import { safeInternalPath } from "@/lib/billing/returnTo";
 import { toast } from "react-toastify";
 
 // Every plan unlocks the same product: full access to job listings.
@@ -145,6 +146,13 @@ export default function PricingPage() {
   // the payment server re-validates the offerId and computes the charge.
   type ClaimedOffer = { offer: number; firstMonth: number; regular: number; offerId: string | null };
   const [offer, setOffer] = useState<ClaimedOffer | null>(null);
+  // Where a confirmed payment sends the reader (owner, 14 Dec: applying to a job leads here with
+  // ?next=<job path>). Read from the query string once on mount and only ever a same-site path.
+  const [returnTo, setReturnTo] = useState<string | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    setReturnTo(safeInternalPath(new URLSearchParams(window.location.search).get("next")));
+  }, []);
   // Typed promo code: a checked code shows as an offer (same display) and is sent as promoCode instead of offerId.
   // A promo code and the spin offer are alternatives; applying one replaces the other.
   const [promoCode, setPromoCode] = useState<string | null>(null);
@@ -196,6 +204,10 @@ export default function PricingPage() {
     setPromoBusy(false);
   }
   // "Use promo code" on the entry choice: bring the promo box into view (no autofocus on touch devices).
+  // The offer widget also reports whether this reader can still reach the wheel; the "Try your luck"
+  // entry below the promo box renders from that, so the discount stays reachable after the entry
+  // sheet has been dismissed instead of only during the first moment of the first visit.
+  const [offerEligible, setOfferEligible] = useState(false);
   useEffect(() => {
     const onUsePromo = () => {
       const el = document.getElementById("promo-code");
@@ -203,8 +215,14 @@ export default function PricingPage() {
       el.scrollIntoView({ block: "center", behavior: "smooth" });
       if (window.matchMedia("(pointer: fine)").matches) (el as HTMLInputElement).focus({ preventScroll: true });
     };
+    const onOfferEligible = (e: Event) =>
+      setOfferEligible(Boolean((e as CustomEvent<{ eligible?: boolean }>).detail?.eligible));
     document.addEventListener("cm:use-promo", onUsePromo);
-    return () => document.removeEventListener("cm:use-promo", onUsePromo);
+    document.addEventListener("cm:offer-eligible", onOfferEligible);
+    return () => {
+      document.removeEventListener("cm:use-promo", onUsePromo);
+      document.removeEventListener("cm:offer-eligible", onOfferEligible);
+    };
   }, []);
   useEffect(() => {
     const onClaimed = (e: Event) => {
@@ -391,7 +409,7 @@ export default function PricingPage() {
           // Fires once the server has created the subscription, so failed order creation is not counted as a started payment.
           onOrderCreated: () => phCapture("payment_started", { plan: "monthly", mode: "subscription" }),
           onFailure: (code: string) => reportCheckoutFailure(code, "monthly", "subscription"),
-          redirectTarget: "/pricing",
+          redirectTarget: returnTo || "/pricing",
           onError: (errMsg) => {
             resetLock();
             toast.error(errMsg || "Subscription processing failed. Please try again.");
@@ -443,7 +461,7 @@ export default function PricingPage() {
           setPendingPayment(payment);
           if (pendingKey) try {sessionStorage.setItem(pendingKey, JSON.stringify({orderId:payment.orderId,paymentId:payment.paymentId}))} catch {}
         },
-        redirectTarget: "/pricing",
+        redirectTarget: returnTo || "/pricing",
         onError: (errMsg) => {
           if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
           resetLock();
@@ -537,6 +555,15 @@ export default function PricingPage() {
         )}
       </header>
 
+      {returnTo && (
+        <p
+          data-testid="pricing-return-to-job"
+          className="-mt-6 text-center text-sm text-slate-600 dark:text-slate-400"
+        >
+          You came here from a job. Once the payment is confirmed you go straight back to it, unlocked.
+        </p>
+      )}
+
       {pendingPayment && <PaymentProcessingNotice payment={pendingPayment} />}
 
       {isBillingEnabled && promoCode && (
@@ -552,6 +579,19 @@ export default function PricingPage() {
           <button type="submit" disabled={promoBusy || !promoInput.trim()} className="rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-800 disabled:opacity-50 dark:text-white">Apply</button>
           {promoMsg && <p role="status" className="w-full text-center text-xs text-red-600">{promoMsg}</p>}
         </form>
+      )}
+      {isBillingEnabled && !promoCode && offerEligible && (
+        <p className="-mt-3 text-center text-sm text-slate-600 dark:text-slate-400">
+          No code?{" "}
+          <button
+            type="button"
+            data-testid="pricing-try-luck"
+            onClick={() => document.dispatchEvent(new CustomEvent("cm:try-luck"))}
+            className="font-medium text-[#2563EB] underline underline-offset-2"
+          >
+            Try your luck
+          </button>
+        </p>
       )}
 
       {/* Mobile (<md): one radio group picks the plan; only the selected card (and its Buy button) shows.

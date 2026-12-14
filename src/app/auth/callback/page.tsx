@@ -7,7 +7,7 @@ import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
 import { termsGateDestination } from "@/lib/auth/termsGate";
 import { clearCandidateProfileMemoryCache } from "@/lib/resume/storage";
-import { trackFunnelEvent } from "@/lib/analytics/funnel";
+import { hasAnalyticsConsent, trackFunnelEvent } from "@/lib/analytics/funnel";
 import BrandIcon from "@/components/BrandIcon";
 import { Card } from "@/components/ui/card";
 import { buttonClasses } from "@/components/ui/button";
@@ -109,7 +109,10 @@ export default function AuthCallbackPage() {
     } = supabase.auth.onAuthStateChange((event: any, session: any) => {
       if (cancelled || resolved) return;
       if (session && (event === "SIGNED_IN" || event === "INITIAL_SESSION" || event === "TOKEN_REFRESHED")) {
-        if (event === "SIGNED_IN" && claimSignIn("funnel", session.user) === "signup") {
+        // Claim only when the row can actually be written: trackFunnelEvent is a no-op without consent, and a
+        // claim spent there is a signup the funnel never gets. SignupFunnelCatchUp records it on the next page
+        // load that can.
+        if (event === "SIGNED_IN" && hasAnalyticsConsent() && claimSignIn("funnel", session.user) === "signup") {
           trackFunnelEvent("signup_completed", { path: "/auth/callback" });
         }
         finishSignedIn(session.user?.id, true);
@@ -156,7 +159,7 @@ export default function AuthCallbackPage() {
         const { data, error } = await supabase.auth.verifyOtp({ token_hash: tokenHash, type: otpType } as any);
         if (cancelled || resolved) return;
         if (!error && data?.session) {
-          if (claimSignIn("funnel", data.session.user) === "signup") {
+          if (hasAnalyticsConsent() && claimSignIn("funnel", data.session.user) === "signup") {
             trackFunnelEvent("signup_completed", { path: "/auth/callback", metadata: { method: "token_hash" } });
           }
           finishSignedIn(data.session.user?.id);

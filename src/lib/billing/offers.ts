@@ -6,8 +6,10 @@
 // price. DB access goes through service-role rpc functions (migrations 20261204a, 20261205b, 20261212a).
 //
 // One row per user, and that row is reissued once it lapses unused (20261212a): a wheel that looks alive has
-// to produce a usable offer. Before that change a 10-minute offer that went unpaid was dead for good while
-// the page kept inviting the spin, and the only way to be charged was the full list price.
+// to produce a usable offer. Before that change a short-lived offer that went unpaid was dead for good while
+// the page kept inviting the spin, and the only way to be charged was the full list price. The window is now
+// 24 hours (owner, 14 Dec 2026). What never comes back is a used offer, or a row for a user who has already
+// paid: 20261212a rewrites a row only when it has lapsed and the user has no paid order.
 
 import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
 
@@ -19,7 +21,12 @@ export const OFFER_PERCENT = 40;
  * -> 299, monthly 799 -> 479, quarterly 1,799 -> 1,079). The earlier Rs 499 monthly pin (4 Dec) is superseded.
  */
 export const OFFER_FIRST_PAYMENT_PAISE: number | null = null;
-export const OFFER_MINUTES = 10;
+/**
+ * How long a claimed offer can be used, in minutes (owner, 14 Dec 2026: 24 hours, up from the 10 minutes set
+ * on 5 Dec). 1440 is also the ceiling public.issue_pricing_offer accepts (20261204a, kept in 20261212a), so a
+ * longer window would need a migration before this number could go up again.
+ */
+export const OFFER_MINUTES = 24 * 60;
 /** Issue-time plan label stored on the row (the DB constraint allows only 'monthly'). The offer itself is
  *  percent-based and applies to the first period of any plan (owner, 5 Dec 2026). */
 export const OFFER_PLAN_CODE = "monthly" as const;

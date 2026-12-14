@@ -279,6 +279,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
       const category =
         source.category ||
         detectCategory(title, [j.function?.label || '', j.department?.label || '']);
+      const category_source = source.category ? 'source' : 'rules';
       const seniority = detectSeniority(title);
       const countryCode = locObj?.country ? locObj.country.toUpperCase() : detectCountryCode(location);
       const remoteEligibility = detectRemoteEligibility(location, remote);
@@ -398,6 +399,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
         salary_period: (salaryMin != null || salaryMax != null) ? salaryPeriod : undefined,
         salary_period_stated: (salaryMin != null || salaryMax != null) && salaryPeriodStated,
         category,
+        category_source,
         posted_at: postedAt,
         discovered_at: nowIso,
         last_seen_at: nowIso,

@@ -42,7 +42,6 @@ function renderCard(salaryVisible: boolean) {
       locationVisible={salaryVisible}
       isSaved={false}
       matchScore={82}
-      cardZeroSkills={false}
       isRecent
       postedRelative="1d ago"
       companyPills={[]}
@@ -66,7 +65,7 @@ describe("mobile card score weight (item 19)", () => {
     expect(adoption).toBeDefined();
     // Data props only. Entitlement is asserted by mounting the card below: a source grep for the prop name
     // broke the moment the page started passing a derived value, and it never tested the behaviour anyway.
-    for (const prop of ["job", "matchScore", "cardZeroSkills"]) expect(adoption).toContain(`${prop}={${prop}}`);
+    for (const prop of ["job", "matchScore"]) expect(adoption).toContain(`${prop}={${prop}}`);
     for (const previewOnly of ["scoreDescription=", "footerActions=", "footerText="]) expect(adoption).not.toContain(previewOnly);
     expect(card).toContain('export default function JobCardContent(');
     expect(card).toContain('<CircularMatchRing');
@@ -83,14 +82,20 @@ describe("mobile card score weight (item 19)", () => {
     expect(screen.queryByText("$120k")).toBeNull();
   });
 
-  it("renders the real matchScore in a 56px light ring with an accessible label", () => {
-    // Owner, 14 Dec: the guard around this block is now scoreIsComputed rather than two inline literals, which moved
-    // the lines the slice has to cover. The slice is widened rather than the assertion loosened: what is pinned is
-    // still that this block holds its own cardScore and draws the ring from it.
-    const block = card.slice(card.indexOf('data-testid="mobile-card-score"') - 1600, card.indexOf('data-testid="mobile-card-score"') + 900);
+  it("renders the real matchScore in the phone gauge with an accessible label", () => {
+    const at = card.indexOf('data-testid="mobile-card-score"');
+    expect(at).toBeGreaterThan(0);
+    // 14 Dec: the guard that decides whether a number is drawn sits further up than it used to, so the slice has to
+    // reach it. Widened rather than the assertion loosened.
+    // 14 Dec: the gauge block is taller than the pill it replaced, so the window reaches further back to the guard.
+    const block = card.slice(at - 2400, at + 900);
+    // 14 Dec: this line is the guard contract from #2230 - the block has to hold its own cardScore, whatever shape
+    // the pill around it takes. It is asserted here so the two changes cannot drift apart again.
     expect(block).toContain("const cardScore = matchScore;");
     expect(block).toContain("aria-label={scoreDescription || `Fit Match: ${cardScore}%`}");
-    expect(block).toContain("<CircularMatchRing score={cardScore} size={56} strokeWidth={2.4} light />");
+    // 14 Dec, owner: "wo pop karna hai neon me" - the phone card draws the same gauge as the laptop, so the block
+    // now holds the ring rather than the outlined pill it replaced. The number is still the score itself.
+    expect(block).toContain("<CircularMatchRing score={cardScore} size={44} strokeWidth={3.5} shape=\"circle\" glow />");
     expect(card).not.toContain("w-[54px] h-[30px]");
   });
 
@@ -118,7 +123,7 @@ describe("mobile card score weight (item 19)", () => {
     expect(card.split(glow).length - 1).toBe(2);
   });
 
-  it("desktop (laptop-only) match panel: full circle with a real-score lime arc; mobile capsule untouched", () => {
+  it("desktop (laptop-only) match panel: full circle with a real-score lime arc; the phone card carries the same gauge", () => {
     const panel = card.slice(card.indexOf("Desktop Match Panel"), card.indexOf("PREVIEW SCORE"));
     expect(panel).toContain("<CircularMatchRing");
     expect(panel).toContain('shape="circle"');
@@ -126,6 +131,11 @@ describe("mobile card score weight (item 19)", () => {
     expect(panel).toContain("score={cardScore}");
     expect(panel).not.toContain("emerald");
     expect(panel).not.toContain("hidden md:block");
-    expect(card).toContain("<CircularMatchRing score={cardScore} size={56} strokeWidth={2.4} light />");
+    // Owner, 14 Dec: the phone card carries the same circular gauge as the laptop, with the glow, and keeps the band
+    // label under it so the number still says what it means.
+    expect(card).toContain('data-testid="mobile-card-score"');
+    expect(card).toContain('data-testid="mobile-card-score-band"');
+    expect(card).toContain('shape="circle" glow');
+    expect(card).not.toContain("size={56} strokeWidth={2.4}");
   });
 });

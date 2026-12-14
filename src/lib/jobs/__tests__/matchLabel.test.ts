@@ -8,21 +8,20 @@ describe("matchTier", () => {
     expect(MATCH_TIER_SENTENCE_LABEL.strong).toBe("Strong match");
   });
 
-  it("boundaries: 80 strong, 79 good, 60 good, 59 fair", () => {
-    expect(matchTier(80)).toBe("strong");
-    expect(matchTier(79)).toBe("good");
-    expect(matchTier(60)).toBe("good");
-    expect(matchTier(59)).toBe("fair");
+  it("boundaries: 85 strong, 84 good, 70 good, 69 fair", () => {
+    expect(matchTier(85)).toBe("strong");
+    expect(matchTier(84)).toBe("good");
+    expect(matchTier(70)).toBe("good");
+    expect(matchTier(69)).toBe("fair");
     expect(matchTier(0)).toBe("fair");
   });
 
-  it("maps the measured distribution: the median row is fair, p75 is good, the top fifth is strong", () => {
-    // India sample, 200 real rows, scored with the shipped scorer: median 51.5, p75 64.7, 22% >= 70.
-    expect(matchTier(51.5)).toBe("fair");
-    expect(matchTier(64.7)).toBe("good");
-    expect(matchTier(70)).toBe("good");
-    expect(matchTier(85)).toBe("strong");
-    expect(matchTier(98.3)).toBe("strong");
+  it("matches the Jobright observations the cutoffs were fitted to", () => {
+    // Their observed cards: 88/91/95 STRONG, 73/77/78/81/82 GOOD, 69 FAIR.
+    expect(matchTier(88)).toBe("strong");
+    expect(matchTier(82)).toBe("good");
+    expect(matchTier(73)).toBe("good");
+    expect(matchTier(69)).toBe("fair");
   });
 
   it("no score is no label", () => {

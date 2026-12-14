@@ -43,7 +43,6 @@ function renderCard(props: { isPro: boolean; planUnknown?: boolean }) {
       salaryVisible
       isSaved={false}
       matchScore={72}
-      cardZeroSkills={false}
       isRecent={false}
       postedRelative={null}
       companyPills={[]}

@@ -198,6 +198,19 @@ describe("POST /api/onboarding/linkedin", () => {
     }
   });
 
+  it("does not treat a missing or non-string field as a clear", async () => {
+    // Only an explicitly empty string is a clear. A body with no field, or a null, is a malformed request: it must
+    // 400 and leave the saved URL exactly where it was, or a bug in any caller would silently wipe the reader's URL.
+    state.admin = makeAdmin({ linkedinUrl: "https://www.linkedin.com/in/jane-doe" });
+    for (const body of [{}, { linkedinUrl: null }] as unknown[]) {
+      state.admin.calls.updateUserById.length = 0;
+      const res = await postLinkedIn(linkedInReq(body));
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "Please enter your LinkedIn profile URL." });
+      expect(state.admin.calls.updateUserById).toHaveLength(0);
+    }
+  });
+
   it("returns 500 and leaves the URL alone when clearing fails", async () => {
     state.admin = makeAdmin({ linkedinUrl: "https://www.linkedin.com/in/jane-doe", updateUserError: { message: "boom" } });
     const res = await postLinkedIn(linkedInReq({ linkedinUrl: "" }));

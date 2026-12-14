@@ -3,6 +3,7 @@
 import { shouldShowUpgradeOnTap } from "@/lib/jobs/tapEntitlement";
 import { readFeedSnapshot } from "@/lib/jobs/feedBackRestore";
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
+import { openingsByCard } from "@/lib/jobs/openingsByCard";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
@@ -43,10 +44,12 @@ import { activeCount as activePreferenceCount, draftFromPreferences } from "@/li
 import JobCardContent from "@/components/jobs/JobCardContent";
 import FeedRowBoundary from "@/components/jobs/FeedRowBoundary";
 import { welcomeRecommendedCount } from "@/lib/companies/logoDisplayPolicy";
+import { trackFilterChanged } from "@/lib/analytics/filters";
 import { phCapture } from "@/lib/analytics/posthog";
 
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
-import { computeFitDiagnostics, FitDiagnosticsResult, compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore, toFitInput } from "@/lib/matcher/scoring";
+import { compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore } from "@/lib/matcher/scoring";
+import { orderByExactCategory, resolvedCategoryKey, splitByExactCategory } from "@/lib/jobs/exactCategory";
 import { cardMatchScore } from "@/lib/matcher/displayScore";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
 import { computeDetailRequirementChecks } from "@/lib/matcher/detailRequirementChecks";
@@ -84,14 +87,20 @@ import {
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
+import { passesFilter } from "@/lib/jobs/relaxedRow";
 /** Pages a single reader gesture may pull beyond the lookahead while the feed keeps yielding rows. */
 const PAGE_GESTURE_CEILING = 6;
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
-import { COMPANY_CATEGORY_LABELS, normalizeIndustryList } from "@/lib/preferences/advancedFilters";
+import { COMPANY_CATEGORY_LABELS, normalizeCompanyTypes } from "@/lib/preferences/advancedFilters";
+import { INDUSTRY_LABELS, normalizeIndustryIds, type IndustryId } from "@/lib/companies/industryTaxonomy";
 import type { CompanyCategoryId } from "@/lib/preferences/advancedFilters";
 import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapability";
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
+import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
+import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
+import { feedFailureSentence, type FeedFailureReason } from "@/lib/jobs/feedFailureReason";
+import { useSecondsUntil } from "@/lib/ui/useSecondsUntil";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/lib/jobs/activeFilterCount";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
@@ -110,7 +119,7 @@ const PaywallModal = dynamic(() => import("@/components/PaywallModal"), { ssr: f
 
 // Handed to the All Filters drawer while the capability answer is not known (in flight or failed): every control that
 // depends on it is then offered as unavailable, so the drawer never reads a stale yes.
-const NO_CAPABILITIES = { industryFilter: false, titleExclusions: false, excludedSkillsFilter: false, preferredSkillsRanking: false } as const;
+const NO_CAPABILITIES = { industryFilter: false, companyTypeFilter: false, titleExclusions: false, excludedSkillsFilter: false, preferredSkillsRanking: false } as const;
 
 const GUEST_HIDDEN_JOBS_KEY = "cm_hidden_jobs_guest";
 
@@ -257,17 +266,6 @@ function getJobMatchScore(job: LiveJob, candidate: CandidateProfile | null, isPr
   return cardMatchScore(job, candidate, isPro, signedIn);
 }
 
-function getJobDiagnostics(job: LiveJob, candidate: CandidateProfile | null): FitDiagnosticsResult | null {
-  if (candidate && candidate.confirmedAt) {
-    try {
-      const res = computeFitDiagnostics(candidate, toFitInput(job));
-      if (res && typeof res.score === "number" && !isNaN(res.score)) {
-        return res;
-      }
-    } catch {}
-  }
-  return null;
-}
 
 /** The first laid-out job card still on screen and its viewport offset, or null when none is. */
 function readScrollAnchor(): { id: string; top: number } | null {
@@ -418,6 +416,9 @@ function JobsPageInner() {
   // The feed reports entitlementUnknown when a signed-in reader's entitlement read failed: the plan is not known,
   // which is the same window as a pending billing read and gets the same silent treatment.
   const [entitlementUnknown, setEntitlementUnknown] = useState<boolean>(false);
+  // The answer in hand came from a fallback read (the deadline or a pool timeout) and carries rows. Its rows were not
+  // selected with the reader's filters in the query, so the page must not put them through those filters again.
+  const [fallbackRows, setFallbackRows] = useState<boolean>(false);
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
   // Unknown is not Free. Until the billing answer is definitive, the feed and the detail render the
@@ -472,6 +473,9 @@ function JobsPageInner() {
   const hasInitializedFromUrl = useRef(false);
   const [isPaywallOpen, setIsPaywallOpen] = useState(false);
   const [jobTapUpgradeOpen, setJobTapUpgradeOpen] = useState(false);
+  // The job the reader tapped into the upgrade screen, kept so the payment screen can bring them back to it
+  // (owner, 14 Dec: applying to a job leads to the payment screen and back to that job).
+  const [upgradeJobId, setUpgradeJobId] = useState<string | null>(null);
   const [isRetryingUnlock, setIsRetryingUnlock] = useState(false);
   const [page, setPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState<boolean>(false);
@@ -510,6 +514,17 @@ function JobsPageInner() {
   // The answer carried rows, but they came from the server's degraded fallback pool: a real list, wider than the
   // filters the reader set. Said in one line above the cards rather than passed off as their own feed.
   const [feedWiderSet, setFeedWiderSet] = useState<boolean>(false);
+  // Which fallback served the rows. A degraded page that names the wrong reason is its own defect.
+  const [feedDegradedReason, setFeedDegradedReason] = useState<string | null>(null);
+  // Which read the route named when it could not build the list. A failure that says "the jobs directory" for a
+  // filter or preference read tells the reader the wrong story; the card names the read instead.
+  const [feedFailureReason, setFeedFailureReason] = useState<FeedFailureReason | null>(null);
+  // When the route said it will answer again (a rate limit's `Retry-After`), as an absolute instant: the card says the
+  // wait and holds its Retry until it passes.
+  const [feedRetryAtMs, setFeedRetryAtMs] = useState<number | null>(null);
+  // The same name for a continuation that failed under cards already on screen: the rows stay, and the line under
+  // them says which read the next page needed.
+  const [loadMoreFailureReason, setLoadMoreFailureReason] = useState<FeedFailureReason | null>(null);
   // Entitlement could not be resolved server-side (both reads failed). Not Free: the rows carry no score and the page
   // says so in one line instead of offering a Free "add a resume" prompt to a Pro reader (owner, 12 Dec).
   // A category the server rejected (stale or mistyped link). Not a load failure: the feed clears it, lands on a
@@ -1379,6 +1394,7 @@ function JobsPageInner() {
     scrollAnchorRef.current = null;
     setLoadingMore(false);
     setLoadMoreError(false);
+    setLoadMoreFailureReason(null);
     setAutoLoadPaused(false);
     // Rows already on screen are the answer until a better one arrives. A re-attempt for the query the reader
     // is looking at (a preferences or candidate version landing late) used to blank the list to skeletons and
@@ -1388,6 +1404,10 @@ function JobsPageInner() {
     const keepRowsOnScreen = liveJobsRef.current.length > 0 && visibleKey === lastVisibleKeyRef.current;
     lastVisibleKeyRef.current = visibleKey;
     setIsDegraded(false); // a new attempt starts from "nothing has failed yet"
+    // A reason and a wait belong to the answer that carried them: a new attempt starts unnamed, so a failure that
+    // arrives without a name cannot inherit the last one's sentence.
+    setFeedFailureReason(null);
+    setFeedRetryAtMs(null);
     setLoadingJobs(!keepRowsOnScreen);
     setPage(1);
     loadedPageRef.current = 1;
@@ -1429,11 +1449,16 @@ function JobsPageInner() {
         if (isCurrentAttempt()) {
           liveJobsRef.current = res.jobs;
           setLiveJobs(res.jobs);
+          const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
+          setFallbackRows(servedFallbackRows);
           setTotalCount(res.totalCount);
           setTotalCountScope(res.totalCountScope ?? "matched");
           setHasNextPage(Boolean(res.hasNextPage));
           setBelowFloorAvailable(Boolean(res.belowFloorAvailable));
-          cursorRef.current = res.nextCursor ?? null;
+          // Owner, 14 Dec: a fallback page never becomes the reader's anchor. Its rows were not part of the ranked
+          // walk, so the cursor it carries is the position the walk was already at; keeping the previous anchor means
+          // the next request asks the same place again instead of resuming past rows nobody served.
+          if (!servedFallbackRows) cursorRef.current = res.nextCursor ?? null;
           tailCursorRef.current = res.tailCursor ?? null;
           if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
           hasNextPageRef.current = Boolean(res.hasNextPage);
@@ -1450,8 +1475,16 @@ function JobsPageInner() {
           // to render now takes the error state with its Retry. The two rejections keep their own surfaces below
           // (a forbidden answer has a surface, an unknown category has its own message), so they are excluded here.
           const isRequestFailure = Boolean(res.error) && res.error !== "unknown-category" && res.error !== "forbidden";
-          setIsDegraded(Boolean(res.isDegraded || isRequestFailure) && !keepRowsOnScreen);
+          // Owner, 14 Dec: the server sets isDegraded whenever it answered degraded, rows or not. What this flag
+          // decides is whether the page shows its failure block instead of the list, so the answer only counts as a
+          // failure here when it left nothing to show. A fallback that carried rows renders them, and those rows
+          // carry their own marking. Rows held in memory are not rows on screen (a filter change keeps the old rows
+          // while the list shows skeletons), which is what !keepRowsOnScreen already says.
+          setIsDegraded(Boolean((res.isDegraded && res.jobs.length === 0) || isRequestFailure) && !keepRowsOnScreen);
           setFeedWiderSet(Boolean(res.widerSet));
+          setFeedDegradedReason(res.degradedReason ?? null);
+          setFeedFailureReason(res.failureReason ?? null);
+          setFeedRetryAtMs(typeof res.retryAfterMs === "number" ? Date.now() + res.retryAfterMs : null);
           // A rejected request is not a load failure and not an empty result: it goes to the surface
           // that already answers it. Suspended accounts get the app's blocked-account notice (the same
           // stored flag the auth layer sets), everything else gets the page's own paywall.
@@ -1528,13 +1561,15 @@ function JobsPageInner() {
             signal: firstPage.signal,
           })
             .then((res) => {
-              if (isCurrentAttempt() && !res.error && !res.isDegraded) {
+              if (isCurrentAttempt() && !res.error && !(res.isDegraded && res.jobs.length === 0)) {
                 liveJobsRef.current = res.jobs;
                 setLiveJobs(res.jobs);
+                const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
+                setFallbackRows(servedFallbackRows);
                 setTotalCount(res.totalCount);
                 setTotalCountScope(res.totalCountScope ?? "matched");
                 setHasNextPage(Boolean(res.hasNextPage));
-                cursorRef.current = res.nextCursor ?? null;
+                if (!servedFallbackRows) cursorRef.current = res.nextCursor ?? null;
                 tailCursorRef.current = res.tailCursor ?? null;
                 if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
                 hasNextPageRef.current = Boolean(res.hasNextPage);
@@ -1615,6 +1650,7 @@ function JobsPageInner() {
     );
     setLoadingMore(true);
     setLoadMoreError(false);
+    setLoadMoreFailureReason(null);
     let outcome: PageLoadOutcome = "applied";
     let requested = 0;
     let grew = false;
@@ -1664,7 +1700,12 @@ function JobsPageInner() {
           // failure any more (owner, 13 Dec: the list must never end). Treating it as one threw away every continuation
           // of a degraded feed, which is the state his account was in, and the loader showed Retry instead of the next
           // rows. Its rows are real rows; the wider-set line is what tells the reader what they are.
-          if (res.error) throw new Error(res.error);
+          // The reason the continuation failed travels with the throw: the tail names the read that failed, and the
+          // rows above it are untouched.
+          if (res.error) {
+            setLoadMoreFailureReason(res.failureReason ?? null);
+            throw new Error(res.error);
+          }
           // Server order kept; ids already shown or repeated within this page are skipped.
           const prevRows = liveJobsRef.current;
           const nextRows = appendPage(prevRows, res.jobs);
@@ -1935,6 +1976,11 @@ function JobsPageInner() {
       sourceJobs = liveJobs;
     }
 
+    // Owner, 14 Dec: a row the server served in a fallback answer is never re-filtered here. A deadline-fallback row
+    // carries no provenance at all, so `passesFilter` below cannot prove it matches and used to drop it with nothing on
+    // screen - rows the reader was sent disappeared silently, which is the same class of lie as a quiet widening. The
+    // server already applied what it could, and every row it served in a fallback says so.
+    const applyReaderFilters = !fallbackRows;
     let result = sourceJobs.filter((job) => {
       if (effectiveViewHiddenJobs) {
         return hiddenJobIds.includes(job.id);
@@ -1942,46 +1988,51 @@ function JobsPageInner() {
       return !hiddenJobIds.includes(job.id);
     });
 
-    if (selectedCountryCode && selectedCountryCode.toLowerCase() !== "all") {
+    // Each of these filters is one the server's ladder can step down. A row the server relaxed to bring in is shown
+    // here too - otherwise the page drops exactly the rows that carry the "Broader match" pill, and a filter the
+    // server deliberately opened looks on screen like it was never relaxed at all (owner, 14 Dec: engineering +
+    // part-time answered 25 rows, 20 of them relaxed, and the page rendered 5).
+    if (applyReaderFilters && selectedCountryCode && selectedCountryCode.toLowerCase() !== "all") {
       result = result.filter((job) =>
-        matchCountryWithStrictFallback(job.country, job.location, selectedCountryCode)
+        passesFilter(job, "other_countries", (j) => matchCountryWithStrictFallback(j.country, j.location, selectedCountryCode))
       );
     }
 
-    if (selectedLocation) {
+    if (applyReaderFilters && selectedLocation) {
       result = result.filter((job) =>
-        (job.location || "").toLowerCase().includes(selectedLocation.toLowerCase())
+        passesFilter(job, "place", (j) => (j.location || "").toLowerCase().includes(selectedLocation.toLowerCase()))
       );
     }
 
-    if (selectedWorkModel) {
-      result = result.filter((job) => matchesWorkModelFilter(job, selectedWorkModel));
+    if (applyReaderFilters && selectedWorkModel) {
+      result = result.filter((job) => passesFilter(job, "work_model", (j) => matchesWorkModelFilter(j, selectedWorkModel)));
     }
 
-    if (selectedLevel) {
+    if (applyReaderFilters && selectedLevel) {
       result = result.filter((job) =>
-        matchesExperienceLevelFilter(job, selectedLevel)
+        passesFilter(job, "seniority", (j) => matchesExperienceLevelFilter(j, selectedLevel))
       );
     }
 
-    if (selectedJobType) {
-      result = result.filter((job) => matchesJobTypeFilter(job.type, selectedJobType));
+    if (applyReaderFilters && selectedJobType) {
+      result = result.filter((job) => passesFilter(job, "job_type", (j) => matchesJobTypeFilter(j.type, selectedJobType)));
     }
 
     // Same window as the server (datePostedCutoff); an unknown posting date never counts as recent.
     const postedCutoff = datePostedCutoff(selectedDatePosted);
-    if (postedCutoff) {
+    if (applyReaderFilters && postedCutoff) {
       const cutoffMs = new Date(postedCutoff).getTime();
-      result = result.filter((job) => {
-        const jobTime = job.postedAt ? new Date(job.postedAt).getTime() : NaN;
+      result = result.filter((job) => passesFilter(job, "date", (j) => {
+        const jobTime = j.postedAt ? new Date(j.postedAt).getTime() : NaN;
         return !isNaN(jobTime) && jobTime >= cutoffMs;
-      });
+      }));
     }
 
-    if (selectedExperience) {
+    if (applyReaderFilters && selectedExperience) {
       result = result.filter((job) => {
-        // Same rules as before; a lean Pro row carries the server-derived buckets instead of the description.
-        return jobMatchesExperience(job, selectedExperience);
+        // Same rules as before; a lean Pro row carries the server-derived buckets instead of the description. The
+        // level and the experience box are one seniority filter on the server, so both read the same relaxation.
+        return passesFilter(job, "seniority", (j) => jobMatchesExperience(j, selectedExperience));
       });
     }
 
@@ -2002,6 +2053,10 @@ function JobsPageInner() {
     if (activeTab === "recommended") {
       result = capJobsPerCompany(result, 3, 30);
     }
+
+    // Owner, 14 Dec: the category the reader picked decides what the list is; the score decides the order inside it.
+    // A 58% row from another category never outranks a 32% row from the one they asked for.
+    result = orderByExactCategory(result, selectedCategory);
 
     return result;
   }, [
@@ -2027,14 +2082,38 @@ function JobsPageInner() {
   ]);
 
   const displayedJobs = filteredJobs;
+  // One card per role, not one per requisition (owner, 13 Dec). The grouping is a view over the same list:
+  // ordering, paging and every count that reads displayedJobs are unchanged, and each row of a group keeps its
+  // own id, location and apply link inside the card's opened list.
+  const openings = useMemo(() => openingsByCard(displayedJobs), [displayedJobs]);
+  const listedJobs = useMemo(() => displayedJobs.filter((job) => openings.has(job.id)), [displayedJobs, openings]);
+  // Where the picked category stops and everything else begins. The boundary the reader sees is drawn from this, and
+  // the rows after it print no score at all.
+  const categorySplit = useMemo(() => splitByExactCategory(listedJobs, selectedCategory), [listedJobs, selectedCategory]);
+  // The boundary names the category the reader picked, in the words the filter chip uses.
+  const categoryBoundaryLabel = useMemo(
+    // The label names the same category the split used: a URL carrying a display slug ("marketing-and-growth") would
+    // otherwise label the boundary with that slug instead of the chip's words.
+    // jobFunctionLabel already guards against a non-string or a prototype key coming back as a React child.
+    () => jobFunctionLabel(resolvedCategoryKey(selectedCategory)),
+    [selectedCategory],
+  );
   // The continuation tail (sentinel, "Loading Positions...", Retry / Load More) belongs under cards. With nothing
   // on screen it is an empty column carrying one line of status, so it renders only when it has cards above it, or
   // when it is the recovery the empty state is suppressed for (see the empty-state gate below).
   const showLoadMoreTail =
     canLoadMore && (displayedJobs.length > 0 || loadMoreError || autoLoadPaused);
+  // Seconds left of the wait a rate limit asked for; 0 for every other failure, and for a wait that has passed.
+  const feedRetryWaitSeconds = useSecondsUntil(feedRetryAtMs);
   // A continuation that can still produce content is in flight while the column is still empty: a client-side
   // filter hid every row. The first-page skeleton stays up until that attempt settles, so an empty column never
   // reads as "nothing here" while rows may still arrive.
+  // A first page that is taking longer than the bootstrap gate says so, with the same Retry the stall card
+  // carries. The stall card itself stays at its own ceiling; this only ends the silence before it.
+  const bootstrapSlow = useSettlesAfter(
+    loadingJobs && displayedJobs.length === 0 && !isDegraded,
+    FEED_BOOTSTRAP_GATE_MS
+  );
   const awaitingFirstRows =
     displayedJobs.length === 0 && !isDegraded && canLoadMore && (loadingJobs || loadingMore);
   // A stall the gate deadlines cannot see: the page-1 call can hang, and a hung fetch leaves no resource-timing
@@ -2114,19 +2193,6 @@ function JobsPageInner() {
   // whole selectedJob object would re-fetch on unrelated field changes.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedJob?.id, selectedJob?.category, liveJobs.length]);
-
-  // Memoize per-card fit diagnostics keyed by confirmed resume facts and job.id
-  const confirmedResumeKey = candidate?.confirmedAt || "";
-  const cardDiagnosticsMap = useMemo(() => {
-    const map = new Map<string, FitDiagnosticsResult | null>();
-    for (const job of displayedJobs) {
-      map.set(job.id, getJobDiagnostics(job, candidate));
-    }
-    return map;
-  // Keyed on confirmedAt/confirmedResumeKey: the candidate object identity
-  // changes every render, so depending on it would defeat the memo.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [displayedJobs, candidate?.confirmedAt, confirmedResumeKey]);
 
   const selectedJobTrackedApp = useMemo(() => {
     if (!selectedJob) return null;
@@ -2381,6 +2447,7 @@ function JobsPageInner() {
         );
       }
       setJobTapUpgradeOpen(true);
+      setUpgradeJobId(job.id);
       return;
     }
     const selectionToken = jobSelectionGateRef.current!.begin();
@@ -2447,6 +2514,7 @@ function JobsPageInner() {
 
   const handleUpgradeBackToList = () => {
     setJobTapUpgradeOpen(false);
+    setUpgradeJobId(null);
     if (typeof window !== "undefined") {
       // Leaving the upgrade screen drops the job id it put in the URL.
       const params = new URLSearchParams(window.location.search);
@@ -2495,12 +2563,15 @@ function JobsPageInner() {
       e.preventDefault();
       e.stopPropagation();
     }
+    // The job stays in the return path either way: signing in, or paying, lands the reader back on the job
+    // they were applying to rather than the feed top.
+    const target = jobId ? `/jobs?id=${encodeURIComponent(jobId)}` : "/jobs";
     if (!user) {
-      // Keep the job in the return path: signing in lands the reader back on that job, not the feed top.
-      const target = jobId ? `/jobs?id=${encodeURIComponent(jobId)}` : "/jobs";
       router.push(`/login?returnTo=${encodeURIComponent(target)}`);
     } else {
-      setIsPaywallOpen(true);
+      // Owner, 14 Dec: applying to a job opens the payment screen. /pricing is the one place a plan is paid for
+      // (offer, promo code, Razorpay), and it takes the job as ?next so a confirmed payment comes back here.
+      router.push(`/pricing?next=${encodeURIComponent(target)}`);
     }
   };
 
@@ -2582,34 +2653,48 @@ function JobsPageInner() {
     }
   };
 
-  const appliedPreferredIndustries = user && activeTab === "recommended" && sortBy === "match" &&
-    savedFeedConstraintsEnforced() && serverCapabilities?.industryFilter === true &&
+  const appliedCompanyTypes = user && activeTab === "recommended" && sortBy === "match" &&
+    savedFeedConstraintsEnforced() && serverCapabilities?.companyTypeFilter === true &&
     preferences?.advancedPreferencesAvailable !== false
-    ? normalizeIndustryList(preferences?.preferredIndustries)
+    ? normalizeCompanyTypes(preferences?.preferredCompanyTypes)
     : [];
 
-  const handleRemovePreferredIndustry = async (industry: CompanyCategoryId) => {
+  // Saved industries (the sector axis). Shown in the same panel and removed the same way, so a filter the reader
+  // saved is a filter they can see and take off.
+  const appliedIndustries = user && activeTab === "recommended" && sortBy === "match" &&
+    savedFeedConstraintsEnforced() && serverCapabilities?.industryFilter === true &&
+    preferences?.advancedPreferencesAvailable !== false
+    ? normalizeIndustryIds(preferences?.preferredIndustries)
+    : [];
+
+  const removeFromSavedList = async (column: "preferred_company_types" | "preferred_industries", value: string, failureMessage: string) => {
     if (!user) return;
     try {
       const client = createClient();
-      const { data, error } = await client.from("user_preferences").select("preferred_industries").eq("user_id", user.id).single();
+      const { data, error } = await client.from("user_preferences").select(column).eq("user_id", user.id).single();
       if (error) throw error;
-      const current: string[] = data?.preferred_industries ?? [];
-      const next = current.filter((value) => value !== industry);
+      const current: string[] = (data as Record<string, string[] | null> | null)?.[column] ?? [];
+      const next = current.filter((entry) => entry !== value);
       if (next.length !== current.length) {
         // Compare the saved list so a concurrent edit is not silently overwritten. PostgREST accepts
         // a PostgreSQL array literal for equality; quote all elements, including any unknown old values.
-        const currentLiteral = `{${current.map((value) => `"${value.replace(/["\\]/g, "\\$&")}"`).join(",")}}`;
+        const currentLiteral = `{${current.map((entry) => `"${entry.replace(/["\\]/g, "\\$&")}"`).join(",")}}`;
         const result = await client.from("user_preferences")
-          .update({ preferred_industries: next }).eq("user_id", user.id)
-          .eq("preferred_industries", currentLiteral).select("preferred_industries").single();
+          .update({ [column]: next }).eq("user_id", user.id)
+          .eq(column, currentLiteral).select(column).single();
         if (result.error) throw result.error;
       }
       window.dispatchEvent(new Event("careermonke_preferences_updated"));
     } catch {
-      toast.error("Could not remove that saved industry. Try again.");
+      toast.error(failureMessage);
     }
   };
+
+  const handleRemoveCompanyType = (companyType: CompanyCategoryId) =>
+    removeFromSavedList("preferred_company_types", companyType, "Could not remove that saved company type. Try again.");
+
+  const handleRemoveIndustry = (industry: IndustryId) =>
+    removeFromSavedList("preferred_industries", industry, "Could not remove that saved industry. Try again.");
 
   // Right-panel summary rows, derived only from the live filter state. A row may carry its own removal, because a
   // filter the reader cannot see is a filter they cannot take off.
@@ -2617,7 +2702,7 @@ function JobsPageInner() {
     { label: "Search", value: search.trim() },
     { label: "Country", value: selectedCountryCode },
     { label: "Location", value: selectedLocation },
-    { label: "Category", value: selectedCategory ? jobFunctionLabel(selectedCategory) : "" },
+    { label: "Category", value: jobFunctionLabel(resolvedCategoryKey(selectedCategory)) },
     { label: "Level", value: parseExperienceLevels(selectedLevel).map((l) => EXPERIENCE_LEVEL_LABELS[l]).join(", ") },
     { label: "Job type", value: filterValuesLabel(JOB_TYPE_FILTER_LABELS, selectedJobType) },
     { label: "Work model", value: filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : "")) },
@@ -2790,6 +2875,7 @@ function JobsPageInner() {
   };
 
   const handleFilterChange = (patch: Partial<JobFilterValues>) => {
+    trackFilterChanged("/jobs");
     dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
     if (patch.countryCode !== undefined) setSelectedCountryCode(patch.countryCode);
     if (patch.location !== undefined) setSelectedLocation(patch.location);
@@ -2815,7 +2901,7 @@ function JobsPageInner() {
 
   const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
     dismissSaved(SAVED_CONTROL_KEYS);
-    phCapture("filter_changed", { path: "/jobs" });
+    trackFilterChanged("/jobs");
     setSelectedCountryCode(updated.countryCode || "");
     setSelectedLocation(updated.location);
     setSelectedCategory(updated.category);
@@ -2986,6 +3072,7 @@ function JobsPageInner() {
               <ProUpgradeScreen
                 title="Unlock Full Job Details"
                 subtitle="Upgrade to Career Monke Pro to see verified employer names, locations, salary ranges, match scores and official apply links."
+                nextPath={upgradeJobId ? `/jobs?id=${encodeURIComponent(upgradeJobId)}` : undefined}
               />
             </div>
           ) : selectedJob ? (
@@ -2996,7 +3083,7 @@ function JobsPageInner() {
                 candidate={candidate}
                 resumeState={resumeState}
                 requirementChecks={detailRequirementChecks}
-                preferredCompanyTypes={preferences?.preferredIndustries ?? []}
+                preferredCompanyTypes={preferences?.preferredCompanyTypes ?? []}
                 user={user}
                 isPro={proFieldsVisible}
                 planUnknown={planUnknown}
@@ -3049,6 +3136,11 @@ function JobsPageInner() {
                     isOpen={preferencesOpen}
                     onClose={() => setPreferencesOpen(false)}
                     committed={preferences}
+                    // The category rows drive the page's own category filter - the same setter the All Filters drawer
+                    // ends at - so the phone reaches ?category= and a hard filter instead of a saved preference that
+                    // only re-ranked. activeCategory feeds the row's checked state back after a pick.
+                    onPickCategory={setSelectedCategory}
+                    activeCategory={selectedCategory}
                     accountPlan={isPro ? "pro" : isProDefinitive ? "free" : "unknown"}
                     triggerRef={phoneSavedFilters ? filtersTriggerRef : preferencesTriggerRef}
                     onSave={async (next) => {
@@ -3157,6 +3249,27 @@ function JobsPageInner() {
               <div className="flex flex-col lg:flex-row gap-8 items-start w-full min-w-0 lg:col-start-1">
                 {/* Left Feed Column: about 1240px max on wide desktop, flex-1 */}
                 <div className="w-full lg:max-w-[1240px] flex-1 space-y-3 min-w-0">
+                  {bootstrapSlow && (
+                    <div
+                      data-testid="feed-bootstrap-slow"
+                      role="status"
+                      className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2"
+                    >
+                      <span>Still loading the list.</span>
+                      <button
+                        type="button"
+                        data-testid="feed-bootstrap-retry"
+                        onClick={() => {
+                          setIsDegraded(false);
+                          setLoadingJobs(true);
+                          setRetryNonce((n) => n + 1);
+                        }}
+                        className="px-2.5 py-1 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] font-bold"
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  )}
                   {rejectedCategory && !loadingJobs ? (
                     <div
                       data-testid="category-rejected-notice"
@@ -3207,21 +3320,23 @@ function JobsPageInner() {
                         <AlertCircle className="w-6 h-6" />
                       </div>
                       <h3 className="text-base font-bold text-[#0F172A]">Couldn&apos;t load jobs</h3>
-                      <p className="text-xs text-[#475569] max-w-sm mx-auto">
-                        We encountered a temporary issue querying the jobs directory. Please try again.
+                      <p className="text-xs text-[#475569] max-w-sm mx-auto" data-testid="feed-failure-copy">
+                        {feedFailureSentence(feedFailureReason, "card", { retryInSeconds: feedRetryWaitSeconds }) ??
+                          "We encountered a temporary issue querying the jobs directory. Please try again."}
                       </p>
                       <div className="pt-2">
                         <button
                           type="button"
+                          disabled={feedRetryWaitSeconds > 0}
                           onClick={() => {
                             setIsDegraded(false);
                             setLoadingJobs(true);
                             setRetryNonce((n) => n + 1);
                           }}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition cursor-pointer min-h-[44px]"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition cursor-pointer min-h-[44px] disabled:opacity-60 disabled:cursor-default"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Retry</span>
+                          <span>{feedRetryWaitSeconds > 0 ? `Retry in ${feedRetryWaitSeconds}s` : "Retry"}</span>
                         </button>
                       </div>
                     </div>
@@ -3304,24 +3419,29 @@ function JobsPageInner() {
                         </div>
                       )}
                       {feedWiderSet && displayedJobs.length > 0 && (
-                        <div className="text-xs text-[#64748B] px-1 py-0.5" data-testid="feed-degraded-wider">
-                          {/* The degraded answer serves the newest rows corpus-wide, so the list is wider than the
-                              filters the reader set. Saying so is the difference between a fallback and a silent
-                              substitution; the error block above is for a degraded answer that carried no rows. */}
-                          Search is slow right now, so this list is wider than your filters.
-                        </div>
+                        /* The degraded answer serves the newest rows corpus-wide, so the list is wider than the
+                           filters the reader set. Saying so is the difference between a fallback and a silent
+                           substitution; the error block above is for a degraded answer that carried no rows.
+                           Which fallback it was decides the sentence - the deadline fallback never ranked
+                           anything and carries no scores, so it must not be described as a widened search. */
+                        <FeedDegradedNotice
+                          reason={feedDegradedReason}
+                          onRetry={() => {
+                            setIsDegraded(false);
+                            setLoadingJobs(true);
+                            setRetryNonce((n) => n + 1);
+                          }}
+                        />
                       )}
-                      {displayedJobs.map((job, index) => {
+                      {listedJobs.map((job, index) => {
                         const isSaved = savedJobIds.includes(job.id);
                         const staggerDelay = Math.min(index * 0.03, 0.3);
-                        const diagnostics = cardDiagnosticsMap.get(job.id) ?? getJobDiagnostics(job, candidate);
                         // Owner, 13 Dec: every served job shows its score, every time, wider-than-filters answers
                         // included - the server now orders a degraded page by the number it prints. A wider set that
                         // carries no number at all is the emergency deadline read (no preferences read, so nothing
                         // was scored): that one shows the explicit unavailable tile, never the resume prompt, because
                         // a resume cannot change a list that was never ranked against the reader.
                         const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
-                        const cardZeroSkills = Boolean(diagnostics && diagnostics.matchedSkills && diagnostics.matchedSkills.length === 0);
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
@@ -3330,7 +3450,17 @@ function JobsPageInner() {
                         return (
                           /* One card's crash stays in that card: without this a single bad value in a row reaches the
                              route's error boundary and replaces the whole feed with "Unable to load jobs". */
-                          <FeedRowBoundary key={job.id} jobId={job.id}>
+                          <React.Fragment key={job.id}>
+                          {index === categorySplit.firstRelaxedIndex && (
+                            <div data-testid="category-boundary" className="flex items-center gap-3 px-1 pt-2 pb-1">
+                              <span className="h-px flex-1 bg-[#CBD5E1]" />
+                              <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748B]">
+                                More jobs outside {categoryBoundaryLabel}
+                              </span>
+                              <span className="h-px flex-1 bg-[#CBD5E1]" />
+                            </div>
+                          )}
+                          <FeedRowBoundary jobId={job.id}>
                           <motion.article
                             data-testid="job-card"
                             data-job-id={job.id}
@@ -3355,6 +3485,13 @@ function JobsPageInner() {
                               job={job}
                               index={index}
                               isPro={proFieldsVisible}
+                              openings={openings.get(job.id)}
+                              openingsRows={(openings.get(job.id)?.rows ?? []).map((req) => ({
+                                id: req.id,
+                                title: req.title ?? null,
+                                location: req.location ?? null,
+                                applyUrl: (req as { applyUrl?: string | null }).applyUrl ?? null,
+                              }))}
                               locationVisible={proFieldsVisible}
                               salaryVisible={proFieldsVisible}
                               planUnknown={planUnknown}
@@ -3362,7 +3499,6 @@ function JobsPageInner() {
                               matchScore={matchScore}
                               signedIn={Boolean(user)}
                               scoreUnavailable={entitlementUnknown}
-                              cardZeroSkills={cardZeroSkills}
                               isRecent={isRecent}
                               postedRelative={postedRelative}
                               companyPills={companyPills}
@@ -3379,6 +3515,7 @@ function JobsPageInner() {
                             />
                           </motion.article>
                           </FeedRowBoundary>
+                          </React.Fragment>
                         );
                       })}
 
@@ -3410,7 +3547,9 @@ function JobsPageInner() {
                         <div className="pt-4 text-center [overflow-anchor:none]" aria-live="polite">
                           <div ref={loadMoreSentinelRef} data-testid="jobs-load-more-sentinel" aria-hidden="true" />
                           {loadMoreError && (
-                            <p className="text-xs text-[#B91C1C] pb-2" role="alert">Couldn&apos;t load more jobs.</p>
+                            <p className="text-xs text-[#B91C1C] pb-2" role="alert">
+                              {feedFailureSentence(loadMoreFailureReason, "continuation") ?? "Couldn't load more jobs."}
+                            </p>
                           )}
                           {loadingMore && <p className="text-xs text-[#475569] py-3" role="status">Loading Positions...</p>}
                           {(isPhone ? !loadingMore : (loadMoreError || autoLoadPaused)) && (
@@ -3499,7 +3638,7 @@ function JobsPageInner() {
                         "No filters applied. Showing all listings in this tab.", which is a claim about the reader's
                         filters - false beside a list narrowed by entitlement (the Pro-only hidden view) and false for
                         a reader whose only filters are saved ones. Rows when there are filters, silence when there are none. */}
-                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 && appliedPreferredIndustries.length === 0 ? null : (
+                    {currentFilterRows.length === 0 && savedFilterRows.length === 0 && appliedCompanyTypes.length === 0 && appliedIndustries.length === 0 ? null : (
                       <dl className="space-y-1.5 text-xs">
                         {currentFilterRows.map((row) => (
                           <div key={row.label} className="flex items-start justify-between gap-3">
@@ -3519,13 +3658,26 @@ function JobsPageInner() {
                             </dd>
                           </div>
                         ))}
-                        {appliedPreferredIndustries.map((industry) => (
-                          <div key={industry} className="flex items-start justify-between gap-3">
+                        {appliedCompanyTypes.map((companyType) => (
+                          <div key={`ct-${companyType}`} className="flex items-start justify-between gap-3">
+                            <dt className="text-[#475569] shrink-0">Company type (saved)</dt>
+                            <dd className="font-semibold text-[#0F172A] text-right truncate">
+                              {COMPANY_CATEGORY_LABELS[companyType]}
+                              <button type="button" onClick={() => void handleRemoveCompanyType(companyType)}
+                                aria-label={`Remove ${COMPANY_CATEGORY_LABELS[companyType]} from saved company types`}
+                                className="ml-1.5 text-[#2563EB] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded">
+                                ×
+                              </button>
+                            </dd>
+                          </div>
+                        ))}
+                        {appliedIndustries.map((industry) => (
+                          <div key={`ind-${industry}`} className="flex items-start justify-between gap-3">
                             <dt className="text-[#475569] shrink-0">Industry (saved)</dt>
                             <dd className="font-semibold text-[#0F172A] text-right truncate">
-                              {COMPANY_CATEGORY_LABELS[industry]}
-                              <button type="button" onClick={() => void handleRemovePreferredIndustry(industry)}
-                                aria-label={`Remove ${COMPANY_CATEGORY_LABELS[industry]} from saved industries`}
+                              {INDUSTRY_LABELS[industry] ?? COMPANY_CATEGORY_LABELS[industry as CompanyCategoryId] ?? industry}
+                              <button type="button" onClick={() => void handleRemoveIndustry(industry)}
+                                aria-label={`Remove ${INDUSTRY_LABELS[industry]} from saved industries`}
                                 className="ml-1.5 text-[#2563EB] hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded">
                                 ×
                               </button>

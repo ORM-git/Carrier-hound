@@ -158,3 +158,42 @@ describe("/api/jobs/search with saved skill exclusions", () => {
     expect(state.rpcCalls).not.toContain("jobs_without_excluded_skills");
   });
 });
+
+// Owner, 14 Dec: with CM_EXCLUDED_SKILLS_RPC off in production the 500 stopped and the filter silently stopped with
+// it, because the keys were gated on that flag. The flag decides whether the database RPC may run; the in-memory
+// filter does not need it. Measured live: excluding ["Python"] returned the same 25 ids as no exclusion, three of
+// them carrying Python.
+describe("exclusions apply in memory with the RPC flag off", () => {
+  it("is inert while the gate is restored: an exclusion changes nothing, and nothing throws", async () => {
+    const previous = process.env.CM_EXCLUDED_SKILLS_RPC;
+    delete process.env.CM_EXCLUDED_SKILLS_RPC;
+    try {
+      // PARTIAL REVERT of #2299 (search route only): production answers 500 for any excludedSkills value on this
+      // route, so the gate is back until the throw is fixed. This test used to assert the filter ran; it now asserts
+      // the honest interim state - the answer is unchanged and, above all, it is an answer and not a 500. Restore
+      // the old assertion in the commit that fixes the throw.
+      const plain = await body(req(""));
+      const excluded = await body(req(exclusion(["Java"])));
+      const excludedIds: string[] = excluded.jobs.map((j: any) => j.id);
+      expect(excludedIds).toEqual(plain.jobs.map((j: any) => j.id));
+      expect(state.rpcCalls).toEqual([]);
+    } finally {
+      if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_RPC;
+      else process.env.CM_EXCLUDED_SKILLS_RPC = previous;
+    }
+  });
+
+  it("returns ids identical to no exclusion when the skill matches nothing", async () => {
+    const previous = process.env.CM_EXCLUDED_SKILLS_RPC;
+    delete process.env.CM_EXCLUDED_SKILLS_RPC;
+    try {
+      const plain = await body(req(""));
+      const excluded = await body(req(exclusion(["zzzznotaskill"])));
+      expect(excluded.jobs.map((j: any) => j.id)).toEqual(plain.jobs.map((j: any) => j.id));
+      expect(excluded.nextCursor).toBe(plain.nextCursor);
+    } finally {
+      if (previous === undefined) delete process.env.CM_EXCLUDED_SKILLS_RPC;
+      else process.env.CM_EXCLUDED_SKILLS_RPC = previous;
+    }
+  });
+});

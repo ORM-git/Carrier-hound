@@ -1,0 +1,66 @@
+"use client";
+
+import React from "react";
+
+/**
+ * The one line above a degraded list, and what it is allowed to claim.
+ *
+ * Owner, 14 Dec: a fallback page that says the list "is wider than your filters" is telling the truth about one
+ * fallback and the wrong story about the other. The pool-timeout fallback serves the reader's filters from a wider
+ * pool. The deadline fallback never ranked anything: it serves recent jobs, masked, with no scores and no salary,
+ * and the reader deserves to be told that instead of being left to wonder where the numbers went.
+ */
+export default function FeedDegradedNotice({
+  reason,
+  onRetry,
+}: {
+  reason?: string | null;
+  onRetry?: () => void;
+}) {
+  if (reason === "deadline-fallback") {
+    return (
+      <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
+        <span data-testid="feed-degraded-deadline">
+          This list could not be ranked in time, so it shows recent jobs instead. Scores and salary are missing on
+          this page.
+        </span>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            data-testid="feed-degraded-retry"
+            className="px-2.5 py-1 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] font-bold"
+          >
+            Try again
+          </button>
+        )}
+      </div>
+    );
+  }
+  if (reason === "preview-fallback") {
+    // The search itself could not be answered, so this is the general list. It says that, in the same shape and the
+    // same register as the deadline fallback above: what the reader is looking at, and why it is not their list.
+    return (
+      <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
+        <span data-testid="feed-degraded-preview">
+          This list could not be loaded from your search, so it shows recent jobs instead.
+        </span>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            data-testid="feed-degraded-retry"
+            className="px-2.5 py-1 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] font-bold"
+          >
+            Try again
+          </button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="text-xs text-[#64748B] px-1 py-0.5" data-testid="feed-degraded-wider">
+      Search is slow right now, so this list is wider than your filters.
+    </div>
+  );
+}

@@ -55,7 +55,6 @@ function drawnIcons(salary: string): Record<IconName, boolean> {
       isPro
       isSaved={false}
       matchScore={null}
-      cardZeroSkills={false}
       isRecent={false}
       postedRelative={null}
       companyPills={[]}

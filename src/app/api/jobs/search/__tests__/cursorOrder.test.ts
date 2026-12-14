@@ -225,3 +225,36 @@ describe("page boundary lands inside NULL-posted_at groups (null-cursor branch)"
     expect(keysetAfterFilter({ posted_at: null, id: uid(2) })).toBe(`and(posted_at.is.null,id.lt.${uid(2)})`);
   });
 });
+
+describe("the tail continues the walk without re-serving a row", () => {
+  // Restated contract (owner, 13 Dec: the list does not end). The walks above are the STRICT contract: the page is a
+  // slice of one ordered set, and the walk yields exactly that set. A page that continues past the filters into the
+  // tail is a different shape, and "the tail adds rows" and "the tail re-serves rows" look identical inside a
+  // page-by-page assertion - both make the served count exceed the strict set. So the two claims are asserted
+  // separately here: the strict rows come first in cursor order, and no row appears twice anywhere in the walk.
+  it("a short strict page continues into the tail, and the walk serves every row exactly once", async () => {
+    // `remoteOnly` is the filter to use: it is applied in the query (eq remote=true), so this fake honours it, and it
+    // is not a relaxation rung - so the page cannot be filled by a rung and has to continue into the tail.
+    const rows = Array.from({ length: 30 }, (_, n) => ({
+      ...mk(n + 1, true, n + 1, "IN"),
+      remote: n < 6,
+      remote_scope: n < 6 ? "worldwide" : "onsite",
+    }));
+    state.tables.jobs = rows;
+    state.tables.jobs_public = rows;
+    const ids = await walk("pageSize=10&sortBy=newest&remoteOnly=true");
+    // The strict half: the six remote rows, in cursor order, before anything the tail added.
+    const strict = rows.filter((r) => r.remote)
+      .sort((a, b) => {
+        if (a.posted_at === b.posted_at) return a.id < b.id ? 1 : -1;
+        if (a.posted_at === null) return 1;
+        if (b.posted_at === null) return -1;
+        return a.posted_at < b.posted_at ? 1 : -1;
+      })
+      .map((r) => r.id);
+    expect(ids.slice(0, strict.length)).toEqual(strict);
+    // ...and the whole walk is each row once: not "40 rows over a 36-row corpus".
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.length).toBe(rows.length);
+  });
+});

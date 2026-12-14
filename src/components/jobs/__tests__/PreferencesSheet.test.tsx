@@ -336,15 +336,17 @@ describe("PreferencesSheet", () => {
     expect(saved.categories).toContain("retail");
   });
 
-  it("Other keeps the category row and its copy; the five that gained roles left that group", () => {
+  it("the category group lists all six, with copy that is true for the five that also have roles", () => {
     setup({ roles: [] });
     openGroup("Basic");
     fireEvent.click(screen.getByRole("button", { name: /Choose job functions|Add job function/ }));
     const group = screen.getByTestId("titleless-categories");
-    expect(within(group).getByText("Other")).toBeTruthy();
-    expect(within(group).queryByText("Retail")).toBeNull();
-    expect(within(group).queryByText("Education")).toBeNull();
-    expect(within(group).getByText(/These have no job titles to pick from/)).toBeTruthy();
+    for (const label of ["Other", "Education", "Logistics", "Construction & Skilled Trades", "Hospitality", "Retail"]) {
+      expect(within(group).getByRole("checkbox", { name: label })).toBeTruthy();
+    }
+    // The old copy said these have no job titles, which stopped being true for five of them on 13 Dec.
+    expect(within(group).getByText(/Pick a category to see every job in it/)).toBeTruthy();
+    expect(within(group).queryByText(/These have no job titles to pick from/)).toBeNull();
   });
 
   it("header stays on one row at 320: title truncates, badge and Update never shrink", () => {
@@ -786,6 +788,45 @@ describe("the empty-field hints no longer claim a requirement the save ignores",
 // Owner, 13 Dec "kardo": six categories carry no job titles, so the role list cannot express them and the
 // signed-in phone could not reach them at all (Other alone held 75 feed rows). They are selectable rows in the
 // Job Function section, writing the category itself - never a role named after it.
+describe("PreferencesSheet titleless categories through the page's category filter", () => {
+  const pick = (over: Partial<UserPreferences> = {}) => {
+    const onPickCategory = vi.fn();
+    const onSave = vi.fn(async () => {});
+    const prefs = committed({ roles: [], ...over });
+    const utils = render(
+      <PreferencesSheet isOpen ownerId="user-a" onClose={vi.fn()} committed={prefs} onSave={onSave} onPickCategory={onPickCategory} activeCategory="" />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Choose job functions|Add job function/ }));
+    return { ...utils, onPickCategory, onSave };
+  };
+  const rows = () => within(screen.getByRole("group", { name: "Categories" }));
+
+  it("a row applies the category through onPickCategory and the save call carries no category", async () => {
+    const { onPickCategory, onSave } = pick();
+    fireEvent.click(rows().getByRole("checkbox", { name: "Retail" }));
+    expect(onPickCategory).toHaveBeenCalledWith("retail");
+    // The row is a filter now, not a draft edit. Asserted on the save call itself, so re-adding a draft write
+    // anywhere in the picker fails this test instead of being satisfied by an unrelated reset.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await act(async () => update());
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(lastSaved(onSave).categories).toEqual([]);
+    expect(lastSaved(onSave).roles).toEqual([]);
+  });
+
+  it("reopens with the applied row checked, and clicking it again clears the filter", () => {
+    const onPickCategory = vi.fn();
+    render(
+      <PreferencesSheet isOpen ownerId="user-a" onClose={vi.fn()} committed={committed({ roles: [] })} onSave={async () => {}} onPickCategory={onPickCategory} activeCategory="retail" />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Choose job functions|Add job function/ }));
+    expect((rows().getByRole("checkbox", { name: "Retail" }) as HTMLInputElement).checked).toBe(true);
+    expect((rows().getByRole("checkbox", { name: "Other" }) as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(rows().getByRole("checkbox", { name: "Retail" }));
+    expect(onPickCategory).toHaveBeenCalledWith("");
+  });
+});
+
 describe("PreferencesSheet titleless categories", () => {
   const SIX = ["Other", "Education", "Logistics", "Construction & Skilled Trades", "Hospitality", "Retail"];
   const categoryGroup = () => within(screen.getByRole("group", { name: "Categories" }));
@@ -793,14 +834,11 @@ describe("PreferencesSheet titleless categories", () => {
   // 13 Dec, owner: the five that had no role titles now offer them, so only Other is still a bare category row.
   // This used to assert all six were rows; the assertion is rewritten rather than deleted, and the five are now
   // covered by the pill tests above.
-  it("offers Other as the only category row and saves it, with no invented role", async () => {
+  it("offers all six category rows and saves the category itself, with no invented role", async () => {
     const { onSave } = setup({ roles: [] });
     openGroup("Basic");
     fireEvent.click(screen.getByRole("button", { name: "Choose job functions" }));
-    expect(categoryGroup().getByRole("checkbox", { name: "Other" })).toBeTruthy();
-    for (const label of SIX.filter((l) => l !== "Other")) {
-      expect(categoryGroup().queryByRole("checkbox", { name: label })).toBeNull();
-    }
+    for (const label of SIX) expect(categoryGroup().getByRole("checkbox", { name: label })).toBeTruthy();
     fireEvent.click(categoryGroup().getByRole("checkbox", { name: "Other" }));
     expect((categoryGroup().getByRole("checkbox", { name: "Other" }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
@@ -826,12 +864,12 @@ describe("PreferencesSheet titleless categories", () => {
   // A reader who saved one of the five as a whole category before 13 Dec keeps it: the sheet no longer shows a
   // checkbox for it, but the chip is there and the save carries it. Narrowing the model instead would delete a
   // preference somebody had set without ever telling them.
-  it("keeps a saved whole-category choice for one of the five that gained roles", async () => {
+  it("reopens a saved whole-category choice for one of the five that also have roles", async () => {
     const { onSave } = setup({ roles: [], categories: ["retail"] });
     openGroup("Basic");
     expect(screen.getByTestId("job-function-chips").textContent).toContain("Retail");
     fireEvent.click(screen.getByRole("button", { name: "Add job function" }));
-    expect(categoryGroup().queryByRole("checkbox", { name: "Retail" })).toBeNull();
+    expect((categoryGroup().getByRole("checkbox", { name: "Retail" }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await act(async () => update());
     expect(lastSaved(onSave).categories).toEqual(["retail"]);
@@ -842,10 +880,15 @@ describe("PreferencesSheet titleless categories", () => {
     openGroup("Basic");
     fireEvent.click(screen.getByRole("button", { name: "Choose job functions" }));
     fireEvent.change(screen.getByLabelText("Search job functions"), { target: { value: "housek" } });
-    // Hospitality is a pane now, so the search finds its pills rather than a category row.
+    // The search narrows both lists: "housek" finds the Housekeeping role pill, and no category label contains it,
+    // so the category group is hidden rather than shown empty.
     expect(screen.getByRole("checkbox", { name: "Housekeeping" })).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Categories" })).toBeNull();
     expect(screen.queryByText("No matching roles in our list.")).toBeNull();
+    // A query that matches a category label shows that row and nothing else from the six.
+    fireEvent.change(screen.getByLabelText("Search job functions"), { target: { value: "retail" } });
+    expect(categoryGroup().getByRole("checkbox", { name: "Retail" })).toBeTruthy();
+    expect(categoryGroup().queryByRole("checkbox", { name: "Hospitality" })).toBeNull();
   });
 
   it("keeps the saved roles' own categories alongside a picked one", async () => {

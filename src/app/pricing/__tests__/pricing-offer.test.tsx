@@ -293,7 +293,10 @@ describe("pricing offer + mobile per-day design", () => {
   it("expiry ends the offer and restores the regular monthly display", async () => {
     await spinToWin();
     await act(async () => {
-      vi.advanceTimersByTime(10 * 60 * 1000 + 500);
+      // The window is 24 hours (owner, 14 Dec). Jump the clock past it and let one 250ms tick notice, instead
+      // of stepping through every tick of a day.
+      vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000 + 500);
+      vi.advanceTimersByTime(500);
     });
     const bar = container.querySelector("#cmBar")!;
     expect(bar.className).toContain("expired");
@@ -442,6 +445,34 @@ describe("signed-in offer (server API)", () => {
     expect(container.querySelector("#cmBarNote")!.textContent).toContain("already been used");
     expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
     expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).toContain("₹799");
+    // The page's own entry is for a reader who can still spin; a spent offer must not advertise one.
+    expect(container.querySelector('[data-testid="pricing-try-luck"]')).toBeNull();
+  });
+
+  it("an eligible reader keeps a Try your luck entry after the sheet has been dismissed", async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ offer: null }) });
+    await mount();
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    // The sheet opens once for this session; dismiss it the way a reader would.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmChoiceClose")!.click();
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+
+    // The page's own entry outlives the dismissal, so the discount is still reachable on demand.
+    const entry = container.querySelector<HTMLButtonElement>('[data-testid="pricing-try-luck"]');
+    expect(entry).not.toBeNull();
+    expect(entry!.textContent).toBe("Try your luck");
+    await act(async () => {
+      entry!.click();
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    });
+    expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
   });
 
   it("expired offer: no wheel, and the page says the offer has expired", async () => {

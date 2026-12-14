@@ -83,6 +83,11 @@ export interface NormalizedJob {
   salary_period_stated?: boolean;
   currency?: string;
   category?: string;
+  /** Where the category came from: the rules, the board's own label, or unknown for a row written before
+   *  provenance existed. Written to jobs.category_source. */
+  category_source?: 'rules' | 'source' | 'unattributed';
+  /** Rules version that produced the category, written to jobs.category_model_version by the write path. */
+  category_model_version?: string;
   role_category?: 'SDE' | 'AI_ML' | 'CLOUD' | 'DATA' | 'OTHER';
   company_category?: 'MNC_BIGTECH' | 'HIGH_PRODUCT_YC' | 'OTHER_STARTUPS' | 'INDIAN_IT_AND_OTHER';
   top_keywords?: string[];
@@ -114,6 +119,8 @@ export interface SourceStats {
   unchanged?: number;
   /** Unchanged rows whose heartbeat actually landed (unchanged - unchangedTouched = touch failures). */
   unchangedTouched?: number;
+  /** Update writes the guard skipped because another run had already refreshed the row after this one fetched it. */
+  raceSkipped?: number;
   /** Per compared column, how many rows in this source actually differed. The churn measurement. */
   changedColumns?: Record<string, number>;
   skipped: number;

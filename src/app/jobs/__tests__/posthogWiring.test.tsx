@@ -65,6 +65,22 @@ describe("PostHog events on the jobs page", () => {
     expect(captures("job_apply_clicked")).toEqual([["job_apply_clicked", { jobId: "fx-1" }]]);
   });
 
+  it("a change in the filter bar captures filter_changed for the feed", async () => {
+    // The bar's own change path, not the drawer's: before this fix only handleApplyAllFiltersNow emitted, so a
+    // location change straight from the bar was invisible.
+    render(<JobsPage />);
+    await flush();
+    await waitFor(() => expect(document.querySelector('[data-testid="job-card"]')).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: /^Location filter:/ }));
+    await flush();
+    const radios = screen.getAllByRole("radio");
+    expect(radios.length).toBeGreaterThan(0);
+    fireEvent.click(radios[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await flush();
+    expect(captures("filter_changed")).toEqual([["filter_changed", { path: "/jobs" }]]);
+  });
+
   it("applying filters captures filter_changed", async () => {
     render(<JobsPage />);
     await flush();

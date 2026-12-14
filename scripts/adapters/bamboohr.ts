@@ -155,6 +155,7 @@ export class BambooHRAdapter implements SourceAdapter {
           apply_url: applyUrl,
           source_url: `https://${slug}.bamboohr.com/careers`,
           category: source.category || detectCategory(title, [j.departmentLabel || '']),
+          category_source: source.category ? 'source' : 'rules',
           posted_at: postedAtById.get(jobId) ?? normalizeDate(j.createdDate),
           discovered_at: nowIso,
           last_seen_at: nowIso,

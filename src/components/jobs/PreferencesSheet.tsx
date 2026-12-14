@@ -51,6 +51,15 @@ interface PreferencesSheetProps {
   capabilities?: { excludedSkillsFilter?: boolean; preferredSkillsRanking?: boolean; industryFilter?: boolean; titleExclusions?: boolean; workAuthRequirementsQueryable?: boolean };
   /** This account's plan, from the page's Pro check. "unknown" until that check is definitive. Preferred-skill ordering needs Pro. */
   accountPlan?: "pro" | "free" | "unknown";
+  /**
+   * Applies a category the way the desktop drawer does: the page's category filter, which becomes ?category= and a hard
+   * filter on the feed. Supplied by /jobs, which passes the same setter the All Filters drawer ends at, so there is one
+   * category mechanism rather than a phone copy that only re-ranks. Absent (tests, other hosts): the rows fall back to
+   * the saved-preference draft, which is the old behaviour.
+   */
+  onPickCategory?: (categoryId: string) => void;
+  /** The page's current category filter, so a pick made here reopens showing the row it applied. */
+  activeCategory?: string | null;
 }
 
 const WORK_MODEL_LABELS: Record<WorkModel, string> = { onsite: "Onsite", hybrid: "Hybrid", remote: "Remote" };
@@ -333,7 +342,18 @@ function PendingControl({ label, reason }: { label: string; reason: string }) {
   );
 }
 
-export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, onSave, triggerRef, capabilities, accountPlan = "unknown" }: PreferencesSheetProps) {
+export default function PreferencesSheet({
+  isOpen,
+  onClose,
+  committed,
+  ownerId,
+  onSave,
+  triggerRef,
+  capabilities,
+  accountPlan = "unknown",
+  onPickCategory,
+  activeCategory = "",
+}: PreferencesSheetProps) {
   const { present, exiting } = useSheetPresence(isOpen);
   const [draft, setDraft] = useState<PreferencesDraft>(() => draftFromPreferences(committed));
   // Every section starts open (owner, 12 Dec): on a phone the collapsed cards read as a dead sheet - the heading
@@ -692,9 +712,15 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
         {titlelessRows.length > 0 && (
           <div role="group" aria-label="Categories" className="mb-2 rounded-2xl bg-white px-4 pb-1 pt-2.5" data-testid="titleless-categories">
             <p className="text-[14px] font-semibold text-[#0B1437]">Categories</p>
-            <p className="pb-1 text-[12px] text-[#8A94AE]">These have no job titles to pick from, so they are listed as categories.</p>
+            <p className="pb-1 text-[12px] text-[#8A94AE]">Pick a category to see every job in it, without choosing a role.</p>
             {titlelessRows.map((id) => {
-              const checked = draft.directCategories.includes(id);
+              // One mechanism per host: with onPickCategory the row drives the page's category filter (the drawer's
+              // path, ?category=); without it the row edits the saved-preference draft as before.
+              const checked = onPickCategory ? activeCategory === id : draft.directCategories.includes(id);
+              const toggleRow = () =>
+                onPickCategory
+                  ? onPickCategory(activeCategory === id ? "" : id)
+                  : set("directCategories", toggleIn(draft.directCategories, id));
               return (
                 <label
                   key={id}
@@ -705,7 +731,7 @@ export default function PreferencesSheet({ isOpen, onClose, committed, ownerId, 
                     type="checkbox"
                     className="sr-only"
                     checked={checked}
-                    onChange={() => set("directCategories", toggleIn(draft.directCategories, id))}
+                    onChange={toggleRow}
                   />
                   <span
                     aria-hidden="true"

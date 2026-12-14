@@ -17,7 +17,7 @@ describe("GET /api/jobs/capabilities", () => {
   it("reads the server flags on every request: off by default, on only with gate + service key + RPC flag", async () => {
     const { GET } = await import("../capabilities/route");
     let r = await GET();
-    expect(await r.json()).toEqual({ savedConstraintsApplied: false, excludedSkillsFilter: false, preferredSkillsRanking: false, requiredYearsFilter: false, industryFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: false, countryEqualityOnly: false });
+    expect(await r.json()).toEqual({ savedConstraintsApplied: false, excludedSkillsFilter: false, preferredSkillsRanking: false, requiredYearsFilter: false, industryFilter: false, companyTypeFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: false, countryEqualityOnly: false });
     expect(r.headers.get("cache-control")).toBe("no-store");
     process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS = "true";
     process.env.SUPABASE_SERVICE_ROLE_KEY = "x";
@@ -25,9 +25,18 @@ describe("GET /api/jobs/capabilities", () => {
     expect((await r.json()).excludedSkillsFilter).toBe(false);
     process.env.CM_EXCLUDED_SKILLS_RPC = "1";
     process.env.CM_PREFERRED_SKILLS_RANKING = "1";
-    expect(await (await GET()).json()).toEqual({ savedConstraintsApplied: true, excludedSkillsFilter: true, preferredSkillsRanking: true, requiredYearsFilter: true, industryFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: true, countryEqualityOnly: false });
+    expect(await (await GET()).json()).toEqual({ savedConstraintsApplied: true, excludedSkillsFilter: true, preferredSkillsRanking: true, requiredYearsFilter: true, industryFilter: false, companyTypeFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: true, countryEqualityOnly: false });
     delete process.env.CM_EXCLUDED_SKILLS_RPC;
     expect((await (await GET()).json()).excludedSkillsFilter).toBe(false);
+    // Company type: its own readiness flag plus the service key, the same gate as the others. The flag alone
+    // must not publish it, or the saved company-type UI would unlock against a query that cannot apply it.
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.CM_COMPANY_TYPE_FILTER_RPC = "1";
+    expect((await (await GET()).json()).companyTypeFilter).toBe(false);
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "x";
+    expect((await (await GET()).json()).companyTypeFilter).toBe(true);
+    delete process.env.CM_COMPANY_TYPE_FILTER_RPC;
+    expect((await (await GET()).json()).companyTypeFilter).toBe(false);
   });
 
   it("splits the exclusions: the title rules are honest on their own gate, the work-authorization ones need backfilled data", async () => {
@@ -54,11 +63,11 @@ describe("GET /api/jobs/capabilities", () => {
   it("Cloudflare bindings alone drive the answer; a binding wins over process.env in both directions", async () => {
     const { GET } = await import("../capabilities/route");
     cf.env = { NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS: "true", SUPABASE_SERVICE_ROLE_KEY: "x", CM_EXCLUDED_SKILLS_RPC: "1", CM_PREFERRED_SKILLS_RANKING: "1" };
-    expect(await (await GET()).json()).toEqual({ savedConstraintsApplied: true, excludedSkillsFilter: true, preferredSkillsRanking: true, requiredYearsFilter: true, industryFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: true, countryEqualityOnly: false });
+    expect(await (await GET()).json()).toEqual({ savedConstraintsApplied: true, excludedSkillsFilter: true, preferredSkillsRanking: true, requiredYearsFilter: true, industryFilter: false, companyTypeFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: true, countryEqualityOnly: false });
     // binding gate OFF, process gate ON: the binding wins, everything off
     cf.env = { ...cf.env, NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS: "false" };
     process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS = "true";
-    expect(await (await GET()).json()).toEqual({ savedConstraintsApplied: false, excludedSkillsFilter: false, preferredSkillsRanking: false, requiredYearsFilter: false, industryFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: false, countryEqualityOnly: false });
+    expect(await (await GET()).json()).toEqual({ savedConstraintsApplied: false, excludedSkillsFilter: false, preferredSkillsRanking: false, requiredYearsFilter: false, industryFilter: false, companyTypeFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: false, countryEqualityOnly: false });
     // binding gate ON, process gate OFF
     cf.env = { ...cf.env, NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS: "true" };
     process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS = "false";
@@ -66,7 +75,7 @@ describe("GET /api/jobs/capabilities", () => {
     // process gate only ON, no binding flags: gate true, features still off
     cf.env = undefined;
     process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS = "true";
-    expect(await (await GET()).json()).toEqual({ savedConstraintsApplied: true, excludedSkillsFilter: false, preferredSkillsRanking: false, requiredYearsFilter: false, industryFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: false, countryEqualityOnly: false });
+    expect(await (await GET()).json()).toEqual({ savedConstraintsApplied: true, excludedSkillsFilter: false, preferredSkillsRanking: false, requiredYearsFilter: false, industryFilter: false, companyTypeFilter: false, titleExclusions: false, workAuthExclusions: false, workAuthRequirementsQueryable: false, countryEqualityOnly: false });
   });
 });
 

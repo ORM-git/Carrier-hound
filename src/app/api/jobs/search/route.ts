@@ -7,7 +7,7 @@ import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
-import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -43,6 +43,7 @@ import { STABLE_SEARCH_FLAG, SESSION_HEADER, cursorPostedAt, openSearchSession, 
 import { isFlagEnabled } from "@/lib/flags/flags";
 import { buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { normalizeUserCountries, applyEligibilityFilter, isJobEligible } from "@/lib/jobs/eligibility";
+import { eligibilityOrFilter } from "@/lib/jobs/eligibilityPredicate";
 import {
   detectCompanyCategory,
   detectRoleCategory,
@@ -66,7 +67,9 @@ import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/j
 import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
+import { orderByExactCategory } from "@/lib/jobs/exactCategory";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
+import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
@@ -260,7 +263,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // description is selected server-side only, to derive the card's experience chip from the job's own text
     // (experienceFact). It is still never sent to a non-Pro client: the response sets description: "".
     const selectColumns = (isPro && hasServiceKey)
-      ? "*, companies(name, logo_url, category, canonical_domain, domain)"
+      ? "*, companies(name, logo_url, category, industry, canonical_domain, domain)"
       : hasServiceKey
       ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, role_category, top_keywords, is_remote, description"
       : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, role_category, top_keywords, is_remote";
@@ -273,7 +276,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       const cleanId = sanitizeSearchQuery(idParam).trim();
       // description is read server-side for the experience chip and never returned (the response sets description: "").
       const singleColumns = (isPro && hasServiceKey)
-        ? "*, companies(name, logo_url, category, canonical_domain, domain)"
+        ? "*, companies(name, logo_url, category, industry, canonical_domain, domain)"
         : hasServiceKey
         ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote, description"
         : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote";
@@ -339,6 +342,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           );
       const singleRoleCategory =
         jobRow.role_category || detectRoleCategory(jobRow.title, jobRow.category, isPro ? jobRow.skills : null);
+      // The company's industry (the sector axis). No heuristic fallback: unlike category, there is no
+      // name-based detector for 24 sectors, and a guess here would be shown to the reader as fact.
+      const singleCompanyIndustry = isPro && !isInactive ? (jobRow.companies?.industry ?? null) : null;
       const singleCompanyCategory =
         isPro && !isInactive
           ? (jobRow.companies?.category ||
@@ -367,6 +373,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         category: jobRow.category || "other",
         role_category: singleRoleCategory,
         company_category: singleCompanyCategory,
+        company_industry: singleCompanyIndustry,
         ...(isPro && !isInactive ? {
           company_domain: singleDomain,
           canonical_domain: singleDomain,
@@ -388,6 +395,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         description: isInactive || !isPro ? "" : (jobRow.description || ""),
         // The card's experience chip: one derivation, from the full text the server just read.
         experience: experienceFact(jobRow),
+        sponsorLikely: jobRow.work_authorization_requirements?.sponsorship?.status === "stated_yes",
+        applicantCount: typeof jobRow.applicant_count === "number" ? jobRow.applicant_count : undefined,
         scoreRevision: scoreInputRevision(jobRow, isPro, scoredAt, displayAnswers),
         // Numeric score is paid-only (owner, 24 Nov): never sent to guest/Free.
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
@@ -485,6 +494,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     }
     // Owner 9 Dec: until the service key + owner readiness flag are in place the saved excluded skills are IGNORED
     // (never a 503): a saved preference must not degrade anyone's feed. Same rule as industries below.
+    // PARTIAL REVERT of #2299, search route only (owner 14 Dec, live measurement at ef04af16): this route answers
+    // 500 for any excludedSkills value while the recommended route answers 200 on the same param. Its in-memory
+    // exclusion path has never run cleanly in production - with the flag on it died at a packaging error, with the
+    // flag off the keys were empty and the path was skipped - so the ungated version throws on something the local
+    // tests' mocked env does not reproduce. Restoring the gate returns this route to inert: no filter, but no error
+    // card for a reader who saved an exclusion. The flag-gates-the-RPC-not-the-filter rule still holds on the
+    // recommended route, where it is proven; the search route gets it back once the throw is fixed with a test that
+    // reproduces it under production-shaped env.
     const excludedSkillKeys =
       hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
     // Excluded skills are applied to the rows this route already fetched, never by swapping the base relation for
@@ -502,18 +519,26 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const selectColumnsWithSkills =
       needsSkillsForExclusion && !selectColumns.includes("skills") ? `${selectColumns}, skills` : selectColumns;
 
-    // Industry include/exclude: real companies.category only, decided in the database before paging. While the
-    // owner flag / gate / service key is not ready the saved industry params are IGNORED (never a 503): a saved
-    // industry must not degrade anyone's feed, and the sheet already says it is "saved, not applied". Two relation
-    // RPCs cannot be combined, so industry together with excluded skills fails closed (retryable) once the flag is on.
+    // Industry include/exclude (the 24-sector axis over companies.industry) and company type include/exclude (the
+    // four-bucket axis over companies.category): decided in the database before paging, by one RPC that takes both.
+    // While the owner flag / gate / service key is not ready the saved params are IGNORED (never a 503): a saved
+    // filter must not degrade anyone's feed, and the sheet already says it is "saved, not applied". Excluded skills
+    // is a second relation RPC and cannot be combined with this one, so the pair fails closed (retryable).
     const industryParse = parseIndustryParams(searchParams);
     if (!industryParse.ok) {
       return NextResponse.json({ ok: false, error: "Invalid industries" }, { status: 400 });
     }
+    const companyTypeParse = parseCompanyTypeParams(searchParams);
+    if (!companyTypeParse.ok) {
+      return NextResponse.json({ ok: false, error: "Invalid company types" }, { status: 400 });
+    }
     const industryReady = hasServiceKey && industryFilterRpcReady(getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv));
+    const companyTypeReady = hasServiceKey && companyTypeFilterRpcReady(getRuntimeEnv("CM_COMPANY_TYPE_FILTER_RPC", cfEnv));
     const industryInclude = industryReady ? industryParse.include : [];
     const industryExclude = industryReady ? industryParse.exclude : [];
-    const industryActive = industryInclude.length > 0 || industryExclude.length > 0;
+    const companyTypesInclude = companyTypeReady ? companyTypeParse.include : [];
+    const companyTypesExclude = companyTypeReady ? companyTypeParse.exclude : [];
+    const industryActive = industryInclude.length > 0 || industryExclude.length > 0 || companyTypesInclude.length > 0 || companyTypesExclude.length > 0;
     if (industryActive && excludedSkillKeys.length > 0) {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -620,7 +645,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     ) => {
       const relationRpc = industryActive;
       let query = (industryActive
-        ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, countMode ? { count: countMode } : undefined)
+        ? (supabaseAdmin as any).rpc(
+            INDUSTRY_FILTER_RPC,
+            { p_include: industryInclude, p_exclude: industryExclude, p_type_include: companyTypesInclude, p_type_exclude: companyTypesExclude },
+            countMode ? { count: countMode } : undefined
+          )
         : supabaseAdmin.from(targetTable))
         .select(selectOverride ?? selectColumnsWithSkills, countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
@@ -1329,32 +1358,48 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (marked.size > 0) tierProvenance = marked;
     }
     const ladderOn = ladderEnabled({ TIER_CONTINUATION_ENABLED: getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) });
+    // The rungs this request can step down, planned once, outside the guard below. The ladder and the tail are the
+    // same list in two states, so both read one plan: the ladder steps it, and the tail is the state past all of it.
+    // Planning it inside the ladder block is what left the tail with no rungs to name on a read where the block does
+    // not run - an eligibility read, an industry or excluded-skill read - and a tail row with no relaxation to name
+    // prints no "Broader match" chip and is numbered tier 0, so it is scored. Owner, 13 Dec: a row that appears only
+    // because a filter loosened shows no number, and every relaxation is visible.
+    // Neither the work model nor the category is a rung (owner, 13 Dec): the reader asked for them, and no rung may
+    // open them. They are absent from this input rather than passed and ignored, so a filter that cannot widen is
+    // visible at the call site. The tail names them separately, because the tail does clear them.
+    const plannedRungs: LadderRung[] = planRungs({
+      date: Boolean(dateParam && datePostedCutoff(dateParam)),
+      job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
+      seniority: Boolean((levelParam && levelParam.trim().toLowerCase() !== "all")
+        || (experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()))),
+      place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"),
+      other_countries: Boolean(countryCodeParam && countryCodeParam.trim() && countryCodeParam.trim().toLowerCase() !== "all"),
+    });
+    // The work-model chip filters in the query, and the tail is the one state that clears it, so the tail must be able
+    // to name it: an on-site row under a "Remote" chip that says nothing is the same silent widening in a different
+    // coat. It is not a rung, so it does not appear in `plannedRungs`.
+    const workModelActive = Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly);
+    const servedIds = new Set<string>((rows as any[]).map((r: any) => String(r.id)));
     // 0 is the strict query. A cursor written before the ladder existed carries no rung and decodes as 0, so an old
     // cursor continues the strict page instead of erroring or restarting the list.
     const startRung = cursor?.rung ?? 0;
     if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
       && !industryActive && rows.length < pageSize) {
-      const rungs = planRungs({
-        date: Boolean(dateParam && datePostedCutoff(dateParam)),
-        work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
-        job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
-        seniority: Boolean((levelParam && levelParam.trim().toLowerCase() !== "all")
-          || (experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()))),
-        place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"),
-        category: Boolean(category && category !== "all"),
-        other_countries: Boolean(countryCodeParam && countryCodeParam.trim() && countryCodeParam.trim().toLowerCase() !== "all"),
-      });
+      const rungs = plannedRungs;
       if (rungs.length > 0) {
         const baseProvenance = new Map<string, { tier: number; relaxations: Relaxation[] }>(
           rows.map((r: any) => [String(r.id), { tier: 0, relaxations: [] as Relaxation[] }]),
         );
         for (const [id, provenance] of tierProvenance ?? []) baseProvenance.set(id, provenance);
         tierProvenance = baseProvenance;
-        const have = new Set(rows.map((r: any) => String(r.id)));
+        // The tail's own accounting: what this page already served, not what the strict scan returned.
+        const have = servedIds;
+        // One entry per rung, and no entry for a filter that is not one: keying this map by LadderRung is what
+        // makes "a rung that clears the category" impossible to write by accident.
         const cleared: Record<LadderRung, Partial<FilterBar>> = {
-          date: { date: "" }, work_model: { workModel: "", remoteOnly: false },
+          date: { date: "" },
           job_type: { jobType: "" }, seniority: { level: "", experience: "" }, place: { location: "" },
-          category: { category: "" }, other_countries: { countryCode: "", location: "" },
+          other_countries: { countryCode: "", location: "" },
         };
         const firstRungIndex = Math.max(0, startRung - 1);
         const ladderDeadline = Date.now() + LADDER_BUDGET_MS;
@@ -1393,6 +1438,99 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             hasNextPage = rows.length >= pageSize;
           }
         }
+      }
+    }
+
+    // ---- The tail: the list does not end (owner, 13 Dec: "list khatma n hone wale") ----------------------
+    // /api/jobs/recommended continues past its composed ladder into rows that are not matches for the reader's
+    // filters, served with no score and no claim of a match. This is the same state for search: once the strict page
+    // and every softer rung are exhausted, the page continues newest-first past the oldest row served, with every
+    // soft filter cleared. Two things are NOT cleared, because they are not preferences: the reader's country (an
+    // ineligible row cannot appear at all) and the salary floor (a stated floor is not something the feed overrules).
+    // Removed with the tail, the page simply ends where it used to - which is what the test pins.
+    // The keyset sort only. Under the match sort the page order is a score order and a posted_at anchor does not
+    // describe it, so a "continue past the oldest row" query would re-serve rows this walk already saw - measured:
+    // 40 rows served over a 36-row corpus. The match sort is served by /api/jobs/recommended anyway (#2011).
+    // An eligibility-filtered read gets the tail too, and its query carries the eligibility predicate
+    // (eligibilityOrFilter, the clause /api/jobs/recommended's pool query uses) so the DATABASE drops the rows this
+    // reader cannot take. That is the decision on the bounded scan, and it is deliberate rather than a raised bound:
+    // the scan stays at 5 windows x 100 rows, because widening it is what made a degraded page slow (the p50 that
+    // #2213 reverted), and the tail costs one extra page-sized query whose predicate is indexable. A tail that
+    // filtered eligibility only in memory would fetch a page of rejects and leave the page short again, which is the
+    // state the reader must never see. The in-memory check below stays as the authority it always was.
+    if (ladderOn && sortByParam === "newest" && sessionServed === null && !rowsCache.hit && rows.length < pageSize) {
+      const anchorRow: any = rows.length > 0 ? rows[rows.length - 1] : null;
+      const tailNeed = pageSize - rows.length;
+      const tailFilters: FilterBar = {
+        ...strictFilterBar, date: "", workModel: "", remoteOnly: false, jobType: "", level: "", experience: "",
+        location: "", category: "",
+      };
+      // What the tail row stands on: every rung this request planned, plus each filter the tail clears that is not a
+      // rung - the category and the work model. All of them are filters the reader set and the tail gave way on, so a
+      // tail row must name every one: the list of reasons is the whole difference between a broader match and a row
+      // that looks like a match with no number on it. The rungs are read from the plan, not from the ladder's own
+      // bookkeeping, because the ladder does not run on an eligibility, industry or excluded-skill read - and those
+      // are exactly the reads whose tail would otherwise arrive with an empty list and a score.
+      const tailRelaxations: Relaxation[] = Array.from(new Set<Relaxation>([
+        ...plannedRungs.map((r) => RUNG_RELAXATION[r]),
+        ...(category && category !== "all" ? (["role"] as Relaxation[]) : []),
+        ...(workModelActive ? (["work_model"] as Relaxation[]) : []),
+      ]));
+      const tailTier = tailRelaxations.length > 0 ? plannedRungs.length + 1 : 0;
+      const previousFilterBar = filterBar;
+      filterBar = tailFilters;
+      try {
+        // Where the tail continues from: the last row served, else the request's cursor, else the boundary the
+        // strict scan stopped at. That last one matters on a page that came up empty - an eligibility read that
+        // scanned its bound and found nothing has already advanced past everything it read, so starting the tail at
+        // the top of the feed would only re-read the rows the scan rejected.
+        const scanBoundary = !anchorRow && !cursor && nextCursor ? decodeCursor(nextCursor) : null;
+        const tailAnchor = anchorRow
+          ? { posted_at: cursorTs(anchorRow.posted_at) ?? null, id: anchorRow.id }
+          : cursor
+            ? { posted_at: cursor.posted_at ?? null, id: cursor.id }
+            : scanBoundary
+              ? { posted_at: scanBoundary.posted_at ?? null, id: scanBoundary.id }
+              : null;
+        let tailQuery: any = buildSearchQuery(null, tailAnchor, 0, tailNeed + 1);
+        // Eligibility in the query as well as in memory. The strict page can filter in memory because its scan is
+        // bounded; the tail's job is to fetch past what the filters match, so without the clause a reader whose
+        // eligible rows sit far below the scan window gets a tail of rows that are all ineligible and an empty page
+        // again. The clause is the one /api/jobs/recommended's pool query already uses (route.ts:595). The in-memory
+        // check below stays as the authority it always was - eligibility.ts decides, this clause only narrows.
+        if (isEligibilityFilterActive) {
+          tailQuery = tailQuery.or(eligibilityOrFilter(normalizedUserCountries.codes, normalizedUserCountries.names));
+        }
+        const tailResult: any = await tailQuery;
+        if (tailResult?.error || !Array.isArray(tailResult?.data)) {
+          log.warn("search tail query failed; the page ends where the rungs ended", { error: tailResult?.error?.message });
+        } else {
+          const freshTail = (tailResult.data as any[]).filter((r) => !servedIds.has(String(r.id)));
+          // Eligibility holds here exactly as it holds on the strict page: same predicate, same country list.
+          const usable = isEligibilityFilterActive
+            ? freshTail.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true }))
+            : freshTail;
+          const take = usable.slice(0, tailNeed);
+          if (take.length > 0) {
+            const baseProvenance = tierProvenance ?? new Map<string, { tier: number; relaxations: Relaxation[] }>(
+              (rows as any[]).map((r: any) => [String(r.id), { tier: 0, relaxations: [] as Relaxation[] }]),
+            );
+            for (const r of take) {
+              rows.push(r);
+              servedIds.add(String(r.id));
+              // The terminal state says so: every rung, so the card can say why it is here and print no number.
+              baseProvenance.set(String(r.id), { tier: tailTier, relaxations: tailRelaxations });
+            }
+            tierProvenance = baseProvenance;
+            const lastTail: any = rows[rows.length - 1];
+            nextCursor = encodeCursor(cursorTs(lastTail.posted_at), lastTail.id, { ...(cursorKeyOpts(lastTail) ?? {}), rung: tailTier });
+            hasNextPage = rows.length >= pageSize;
+          }
+        }
+      } catch (err) {
+        log.warn("search tail threw; the page ends where the rungs ended", { error: err instanceof Error ? err.message : String(err) });
+      } finally {
+        filterBar = previousFilterBar;
       }
     }
 
@@ -1516,6 +1654,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             8
           );
 
+      const resolvedCompanyIndustry = isPro && hasServiceKey ? (row.companies?.industry ?? null) : null;
       if (isPro && hasServiceKey) {
         const resolvedCompanyCategory =
           row.companies?.category ||
@@ -1544,6 +1683,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           category: row.category || "other",
           role_category: resolvedRoleCategory,
           company_category: resolvedCompanyCategory,
+          company_industry: resolvedCompanyIndustry,
           company_domain: resolvedDomain,
           canonical_domain: resolvedDomain,
           domain: resolvedDomain,
@@ -1560,9 +1700,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           // Lean list row: description stays server-side; the single-job branch above stays complete.
           ...leanProListFields(row),
           scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),
+          // A widened row prints its number too. Owner, 13 Dec, in his own words: "har time har job ke liye dikhna
+          // chahiye" - the score should show for every job. Since the formula computes a real number for a relaxed
+          // row rather than a fabricated zero, printing it is honest; the tier still decides the position and the
+          // "Broader match" pill still marks it.
           matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
+          // The card's "why this job matches" block reads these parts. Same call and inputs as the detail's.
+          matchBreakdown: sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt),
           postedAt: row.posted_at || row.created_at,
           firstSeenAt: row.first_seen_at ?? null,
+          sponsorLikely: row.work_authorization_requirements?.sponsorship?.status === "stated_yes",
+          applicantCount: typeof row.applicant_count === "number" ? row.applicant_count : undefined,
           companyDomain: row.companies?.domain || null,
           companyLogoUrl: row.companies?.logo_url || null,
           logoUrl: resolvedLogo,
@@ -1599,9 +1747,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // The same experience derivation the Pro branch and the detail use, from the full text this query read
         // server-side. The card renders it; the description itself still never leaves the server.
         experience: experienceFact(row),
+        applicantCount: typeof row.applicant_count === "number" ? row.applicant_count : undefined,
         skills: [],
         scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswers),
-        // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
+        // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null. A widened row prints
+        // its number here too, for the same reason as the Pro branch: Pro and Free must not disagree about the same
+        // row, which is what the surface parity exists to prevent.
         matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
@@ -1619,9 +1770,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       countMode: initialCountMode,
       pageSize,
     });
+    // Owner, 14 Dec: the category the reader picked decides what the list is; the score decides the order inside it.
+    // The search route pages by slice, so this orders the page it serves - a row from another category never sits
+    // above one from the category the reader asked for, on any page.
+    if (categoryResolution.kind === "resolved") {
+      const ordered = orderByExactCategory(formattedJobs as any[], categoryResolution.key);
+      formattedJobs.length = 0;
+      formattedJobs.push(...ordered);
+    }
+
     // Owner, 13 Dec: the rungs that actually put rows on this page, named the same way as on /api/jobs/recommended.
     const servedRelaxations = Array.from(new Set(
-      (tierProvenance ? formattedJobs.map((j: any) => j.tierProvenance?.relaxations?.[0]) : [])
+      formattedJobs
+        .flatMap((j: any) => (j.tierProvenance?.relaxations ?? []) as Relaxation[])
         .filter((r: any): r is Relaxation => Boolean(r)),
     ));
     return NextResponse.json({
@@ -1659,7 +1820,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         return NextResponse.json({ ...parsed, jobs: [], totalCount: null }, { status: 500 });
       }
     } catch {}
-    log.error("fatal error", { error: err?.message || String(err) });
+    log.error("fatal error", routeErrorContext("GET /api/jobs/search", err));
     reportRequestErrorToSentry(req, err);
     return NextResponse.json(
       { error: "Internal server error", jobs: [], totalCount: null },

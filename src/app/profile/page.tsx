@@ -52,13 +52,16 @@ export default function ProfilePage() {
 
   // Load user session and candidate profile
   const loadProfileData = useCallback(async (userId?: string) => {
+    // The plan never gates the profile. A billing read that fails or stalls used to hold the candidate back
+    // with it, so the page sat empty on a plan it was not showing. It arrives on its own.
+    void getProAccessStatus(userId)
+      .then((proRes) => {
+        setIsPro(Boolean(proRes.isPro));
+        setIsProDefinitive(Boolean(proRes.isDefinitive));
+      })
+      .catch(() => {});
     try {
-      const [proRes, cp] = await Promise.all([
-        getProAccessStatus(userId),
-        getCandidateProfile(userId),
-      ]);
-      setIsPro(Boolean(proRes.isPro));
-      setIsProDefinitive(Boolean(proRes.isDefinitive));
+      const cp = await getCandidateProfile(userId);
       if (cp && cp.confirmedAt) {
         setCandidate(cp);
       } else {

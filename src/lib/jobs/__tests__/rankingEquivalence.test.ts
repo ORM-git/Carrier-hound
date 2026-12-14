@@ -236,7 +236,7 @@ function measure<T>(fn: () => T) {
 }
 
 // ---------------------------------------------------------------- tests
-describe("ranking equivalence with the pre-optimization implementation", () => {
+describe("ranking equivalence with the frozen baseline implementation", () => {
   const jobs = makeJobs(80);
   const cases = answerCases();
 
@@ -332,7 +332,7 @@ describe("ranking equivalence with the pre-optimization implementation", () => {
     expect(current.rankJobsByRecommendation(jobs, a)).toStrictEqual(legacy.rankJobsByRecommendation(jobs, a));
   });
 
-  it("does fewer regex compiles, country-table scans and seniority evaluations on the same fixtures", () => {
+  it("compiles no more regexes, scans no country tables and evaluates no more seniority than the frozen baseline", () => {
     const rows: Record<string, unknown>[] = [];
     const scenarios: [string, OnboardingAnswers][] = [
       ["no resume", { roles: ["Software Engineer"], experienceLevel: "mid", locations: ["United States"], remotePreference: "remote" }],
@@ -345,7 +345,10 @@ describe("ranking equivalence with the pre-optimization implementation", () => {
       const after = measure(() => current.rankJobsByRecommendation(jobs, a));
       const afterHalf = measure(() => current.rankJobsByRecommendation(jobs.slice(0, 60), a));
       expect(after.result).toStrictEqual(before.result);
-      expect(after.regex).toBeLessThan(before.regex);
+      // The copy was re-frozen at the current formula on 14 Dec, so the two sides now do the same work. This stays a
+      // guard in the direction that matters: a change that starts compiling more regexes than the frozen baseline
+      // fails here. It used to assert strictly fewer, which only held while the baseline was the pre-optimization code.
+      expect(after.regex).toBeLessThanOrEqual(before.regex);
       expect(after.seniorityEvals).toBeLessThanOrEqual(before.seniorityEvals);
       expect(after.countryScans).toBe(0);
       // Regex compiles depend on the profile only, never on how many jobs are ranked

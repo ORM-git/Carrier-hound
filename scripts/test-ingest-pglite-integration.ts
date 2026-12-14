@@ -125,6 +125,9 @@ function postgrestShim(db: any, sc: Scenario, log: ShimEntry[]) {
     for (const [k, v] of params.entries()) {
       if (reserved.has(k)) continue;
       if (v.startsWith('eq.')) { args.push(v.slice(3)); conds.push(`${ident(k)}::text = $${args.length}`); }
+      // The update guard sends last_seen_at=lt.<stamp>: compare as timestamps, not as text, because Postgres
+      // returns its own rendering ('2026-12-13 05:01:56.487+00') and the client sends ISO ('...T05:01:56.487Z').
+      else if (v.startsWith('lt.')) { args.push(v.slice(3)); conds.push(`${ident(k)}::timestamptz < $${args.length}::timestamptz`); }
       else if (v.startsWith('in.(') && v.endsWith(')')) {
         args.push(v.slice(4, -1).split(',').map((x) => x.replace(/^"|"$/g, '')));
         conds.push(`${ident(k)}::text = ANY($${args.length}::text[])`);

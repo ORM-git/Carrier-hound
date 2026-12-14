@@ -68,10 +68,23 @@ function fakeClient(
           }),
         }),
         update: (payload: Record<string, unknown>) => ({
-          eq: async (_col: string, id: string) => {
-            log.rowUpdates.push({ id, payload });
-            return { error: null };
-          },
+          eq: (_col: string, id: string) => ({
+            // The guarded path: .lt('last_seen_at', stamp).select('id') answers with the rows it actually wrote, so
+            // a write the guard filters out comes back as an empty array, which is what the caller counts.
+            lt: (_col2: string, stamp: string) => ({
+              select: async (_cols: string) => {
+                const stored = rows.find((r) => r.id === id);
+                const wins = !stored || String(stored.last_seen_at ?? '') < String(stamp);
+                if (wins) log.rowUpdates.push({ id, payload });
+                return { data: wins ? [{ id }] : [], error: null };
+              },
+            }),
+            // A client that answers without representation (older tests, other callers): no rows back, no verdict.
+            then: (resolve: (v: any) => any) => {
+              log.rowUpdates.push({ id, payload });
+              return resolve({ error: null });
+            },
+          }),
           in: async (_col: string, ids: string[]) => {
             log.batchedTouches.push({ ids, payload });
             if (touchFailuresLeft > 0) {
@@ -349,6 +362,26 @@ async function main() {
     ingestSrc.includes('planExistingWrites(jobsPayload, batchChunk, existing, compareColumns)'));
   check('the old unconditional update path is gone',
     !/if \(hit\) \{\s*\/\/ Keep the existing row's source[\s\S]{0,200}toUpdate\.push/.test(ingestSrc));
+
+  // ---- 9. The update guard: a write that loses the race is skipped visibly, not silently ---------
+  // Two overlapping runs can both read the same row as changed. The write is conditional on this run's fetch
+  // stamp being newer than the row's stored last_seen_at, so the second writer cannot overwrite a row the first
+  // one already refreshed. A write the guard filters out is counted, not dropped in silence.
+  const lostRace = fakeClient([storedRow({ last_seen_at: '2099-01-01T00:00:00.000Z' })]);
+  const lostStats = stats();
+  await updateExistingJobs(lostRace.client, [{ id: 'job-1', item: payloadRow({ title: 'Engineer II' }) as any, original: payloadRow() as any }], lostStats, true, 0, 5);
+  check('a row another run already refreshed is not overwritten',
+    lostRace.log.rowUpdates.length === 0 && lostStats.updated === 0 && lostStats.failed === 0, { log: lostRace.log.rowUpdates, lostStats });
+  check('the lost race is counted, not silently dropped',
+    lostStats.raceSkipped === 1, lostStats);
+  check('a lost race writes no description row either',
+    lostRace.log.descriptionUpserts === 0, lostRace.log.descriptionUpserts);
+
+  const wonRace = fakeClient([storedRow({ last_seen_at: '2020-01-01T00:00:00.000Z' })]);
+  const wonStats = stats();
+  await updateExistingJobs(wonRace.client, [{ id: 'job-1', item: payloadRow({ title: 'Engineer II' }) as any, original: payloadRow() as any }], wonStats, true, 0, 5);
+  check('a row this run is newer than is written normally',
+    wonRace.log.rowUpdates.length === 1 && wonStats.updated === 1 && !wonStats.raceSkipped, { log: wonRace.log.rowUpdates, wonStats });
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

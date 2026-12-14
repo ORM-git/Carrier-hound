@@ -1,6 +1,7 @@
 import { createClient } from "../supabase/client";
 import { normalizeSkillList } from "../jobs/skillKey";
-import { normalizeIndustryList } from "../preferences/advancedFilters";
+import { COMPANY_CATEGORY_IDS, normalizeCompanyTypes } from "../preferences/advancedFilters";
+import { normalizeIndustryIds } from "@/lib/companies/industryTaxonomy";
 import { normalizeRequiredYearsRange } from "../jobs/requiredYears";
 import { UserPreferences, emptyUserPreferences } from "./types";
 import { COUNTRY_MIGRATION, isMissingCountryColumnError } from "./countryColumns";
@@ -468,12 +469,33 @@ async function readAdvancedColumns(supabase: any, userId: string): Promise<Parti
  * Industry lists live in their own columns and their own read/write, so an unmigrated schema can never
  * break skills, years or any other preference: missing columns read as "none saved" and a failed write is logged.
  */
-export const INDUSTRY_PREFERENCES_MIGRATION = "20261208a_industry_preferences.sql";
-const INDUSTRY_COLUMNS = "preferred_industries, excluded_industries";
+export const INDUSTRY_PREFERENCES_MIGRATION = "20261214a_company_industry.sql";
+// Four columns, one read: the sector axis and the four-bucket company type axis. A schema without them reads as
+// "none saved" (the same defence the rest of this file uses), so an unapplied migration cannot break a page.
+const INDUSTRY_COLUMNS = "preferred_industries, excluded_industries, preferred_company_types, excluded_company_types";
+const stringArray = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+const isCompanyTypeId = (value: string): boolean => (COMPANY_CATEGORY_IDS as readonly string[]).includes(value);
+
 function mapIndustryColumns(row: any): Partial<UserPreferences> {
+  const rawIndustries = stringArray(row?.preferred_industries);
+  const rawExcluded = stringArray(row?.excluded_industries);
   return {
-    preferredIndustries: normalizeIndustryList(row?.preferred_industries),
-    excludedIndustries: normalizeIndustryList(row?.excluded_industries),
+    // Preserved exactly as stored: the read layer never drops a value a reader saved. Normalising happens where the
+    // value is USED (appendIndustryParams drops unknown ids before a request), not here - a mapper that silently
+    // returns [] for a column that has a value is how a saved filter disappears without anyone seeing it.
+    preferredIndustries: rawIndustries,
+    excludedIndustries: rawExcluded,
+    // The 2026-12-08 draft stored four-bucket company-type ids in these same columns. Those are migrated to the axis
+    // they describe, so the next save keeps them instead of dropping them as unknown industry ids.
+    preferredCompanyTypes: normalizeCompanyTypes([
+      ...stringArray(row?.preferred_company_types),
+      ...rawIndustries.filter(isCompanyTypeId),
+    ]),
+    excludedCompanyTypes: normalizeCompanyTypes([
+      ...stringArray(row?.excluded_company_types),
+      ...rawExcluded.filter(isCompanyTypeId),
+    ]),
   };
 }
 async function readIndustryColumns(supabase: any, userId: string): Promise<Partial<UserPreferences>> {
@@ -488,14 +510,21 @@ async function readIndustryColumns(supabase: any, userId: string): Promise<Parti
 
 async function writeIndustryColumns(supabase: any, userId: string, p: UserPreferences): Promise<void> {
   if (p.advancedPreferencesAvailable === false) return;
-  if (p.preferredIndustries === undefined && p.excludedIndustries === undefined) return;
+  if (
+    p.preferredIndustries === undefined &&
+    p.excludedIndustries === undefined &&
+    p.preferredCompanyTypes === undefined &&
+    p.excludedCompanyTypes === undefined
+  ) return;
   // Inline literal keys so the mass-assignment guard sees a reviewed shape; undefined keys are dropped on send.
   try {
     const { error } = await supabase
       .from("user_preferences")
       .update({
-        preferred_industries: p.preferredIndustries !== undefined ? normalizeIndustryList(p.preferredIndustries) : undefined,
-        excluded_industries: p.excludedIndustries !== undefined ? normalizeIndustryList(p.excludedIndustries) : undefined,
+        preferred_industries: p.preferredIndustries !== undefined ? normalizeIndustryIds(p.preferredIndustries) : undefined,
+        excluded_industries: p.excludedIndustries !== undefined ? normalizeIndustryIds(p.excludedIndustries) : undefined,
+        preferred_company_types: p.preferredCompanyTypes !== undefined ? normalizeCompanyTypes(p.preferredCompanyTypes) : undefined,
+        excluded_company_types: p.excludedCompanyTypes !== undefined ? normalizeCompanyTypes(p.excludedCompanyTypes) : undefined,
       })
       .eq("user_id", userId);
     if (error) log.warn("user_preferences industry columns not saved", { migration: INDUSTRY_PREFERENCES_MIGRATION, code: error.code });

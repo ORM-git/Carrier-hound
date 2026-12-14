@@ -69,6 +69,15 @@ export interface JobScoreBreakdown {
 export const PREFERRED_SKILL_POINTS = 2;
 export const PREFERRED_SKILLS_MAX = 6;
 
+/**
+ * The floor of every score, in points, before any part is added.
+ *
+ * Owner, 14 Dec, after reading his own feed and JobRight's: a job that matches nothing of the reader's should still
+ * read as a low number, not as 0 and not as the 50 the display floor used to invent. 30 is the base every row starts
+ * from; the parts then move it up, and role dominates what they can do (see the total at the bottom of the scorer).
+ */
+export const SCORE_BASE = 30;
+
 /** Bounded bonus: PREFERRED_SKILL_POINTS per distinct preferred key found among the job's skills, capped. */
 export function scorePreferredSkills(jobSkills: unknown, preferredKeys: ReadonlySet<string>): number {
   if (preferredKeys.size === 0 || !Array.isArray(jobSkills)) return 0;
@@ -207,13 +216,19 @@ export const FIELD_TITLE_KEYWORDS: Record<string, string[]> = {
     "marketing", "marketer", "growth", "seo", "sem", "content", "brand", "social media", "communications", "copywriter",
     "demand generation", "campaign", "public relations", "community manager",
   ],
-  sales: ["sales", "account executive", "business development", "sdr", "bdr", "account manager", "partnerships"],
+  // Owner, 14 Dec: the phrase forms name sales roles ("account executive", "account manager", "account director",
+  // "key accounts"); bare "accounts" does not, and it is what made "Senior Manager, Key Accounts" and "Accounts
+  // Payable" read as a sales reader's own field.
+  sales: ["sales", "account executive", "account manager", "account director", "key accounts", "business development", "sdr", "bdr", "partnerships"],
   // Role nouns only: "financial" / "finance" alone are domain words ("Account Executive - Financial Services")
   finance: [
     "financial analyst", "finance analyst", "finance manager", "finance director", "head of finance", "finance business partner",
     "strategic finance", "financial planning", "financial controller", "financial reporting", "corporate finance",
     "accountant", "accounting", "controller", "fp&a", "auditor", "audit", "tax", "treasury", "bookkeeper", "payroll",
-    "credit analyst", "risk analyst", "investment analyst", "actuary", "actuarial", "accounts payable", "accounts receivable", "cfo",
+    "credit analyst", "risk analyst", "investment analyst", "actuary", "actuarial", "accounts payable", "accounts receivable",
+    // Bare "accounts" is accounting, not sales: without it, "Senior Manager, Key Accounts" and "Accounts Executive - US
+    // Accounting" carried no field at all and the role term scored them on the shared word.
+    "accounts", "cfo",
   ],
   legal: ["legal", "counsel", "attorney", "lawyer", "paralegal", "compliance", "contracts", "solicitor"],
   hr: ["recruiter", "recruiting", "talent acquisition", "human resources", "hr", "people operations", "people partner", "hrbp"],
@@ -263,6 +278,16 @@ const GATE_GENERIC_TOKENS = new Set([
   "internship", "associate", "analyst", "consultant", "coordinator", "officer", "executive", "representative",
   "assistant", "administrator", "remote", "contract", "full", "time", "part", "level", "entry", "mid",
 ]);
+
+/**
+ * Title nouns that name a generic role slot rather than a role.
+ *
+ * Owner, 14 Dec: a sales reader (SDR / BDR / Account Executive) scored "Accounts Executive - US Accounting" at 82
+ * because "executive" and "account" are tokens of their own saved role, so a title from another field carried the role
+ * term. These words are not role evidence on their own; they still count beside a real role token, which is the
+ * difference between "Sales Executive" for a sales reader and "Accounts Executive" for the same reader.
+ */
+const ROLE_GENERIC_TITLE_NOUNS = new Set(["executive", "officer", "associate", "manager", "specialist"]);
 
 const MAX_PROFILE_SKILLS = 40;
 const MAX_PREFILTER_SKILLS = 15;
@@ -696,19 +721,16 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   const isSenior = /\b(senior|sr\.?)\b/i.test(title);
   const isJuniorOrEntry = isEarlyCareerJob(job.title, job.job_type);
 
+  // Owner, 14 Dec: the entry-level seniority rule was still the old hard zero while the mid path had moved to a
+  // damping, and on a measured account it zeroed 1,563 of 3,143 Mumbai jobs - half the pool, the largest single
+  // exclusion. A stretch title is a low score, not a vanished row, so an entry or intern reader now keeps the row with
+  // the same shape the mid path uses: the score is damped above the base instead of dropped to 0.
+  let entrySeniorityFactor = 1;
   if ((userExp === "entry" || userExp === "intern") && (isSenior || isLeadOrPrincipal)) {
-    return {
-      job,
-      score: 0,
-      breakdown: {
-        roleScore: 0,
-        locationScore: 0,
-        experienceScore: 0,
-        jobTypeScore: 0,
-        recencyScore: 0,
-      },
-      reasons: ["Seniority mismatch: Senior/Staff/Lead role for entry-level seeker"],
-    };
+    const above = /\b(lead|staff|principal|head|architect)\b/i.test(title);
+    const executive = /\b(director|vp|chief|manager)\b/i.test(title);
+    entrySeniorityFactor = executive ? 0.25 : above ? 0.35 : 0.5;
+    reasons.push("Seniority mismatch: Senior/Staff/Lead role for entry-level seeker");
   }
 
   if ((userExp === "senior" || userExp === "lead") && isJuniorOrEntry) {
@@ -857,22 +879,15 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     }
   }
 
-  // 5. Relevance gate: no overlap with the user's target role, field or skills means not recommended,
-  // however well location, seniority or recency score.
-  if (!isRelevantPrepared(job, p.relevance)) {
-    return {
-      job,
-      score: 0,
-      breakdown: {
-        roleScore: 0,
-        locationScore: 0,
-        experienceScore: 0,
-        jobTypeScore: 0,
-        recencyScore: 0,
-      },
-      reasons: ["Not relevant: no overlap with your target role, field or skills"],
-    };
-  }
+  // 5. Relevance gate.
+  //
+  // Owner, 14 Dec: a row with no overlap with the target role, field or skills is a weak match, not a zero one. It
+  // used to return here with score 0 and an all-zero breakdown, which printed 0% on the card and told the reader
+  // nothing about why - the parts were never measured. The row is now scored like any other: its role part comes out
+  // at 0 on its own, and the total lands near SCORE_BASE because role dominates it. The breakdown is real, so the
+  // bars beside the number explain it.
+  const relevant = isRelevantPrepared(job, p.relevance);
+  if (!relevant) reasons.push("No overlap with your target role, field or skills");
 
   // --- DETERMINISTIC SCORING (For Qualifying Roles) ---
 
@@ -893,12 +908,25 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     if (exactPhraseMatch) {
       roleScore = 40;
     } else {
+      // A title that names another field cannot carry the role term on a shared word: "Accounts Payable" is finance,
+      // and "account" is a token of the reader's own "Account Executive". The exact-phrase check above still runs, so a
+      // real "Account Executive" posting keeps its 40; what stops counting is the field collision.
+      const titleFields = fieldsForTitle(title);
+      const readerFields = p.relevance?.fields;
+      const offFieldTitle = Boolean(
+        readerFields && readerFields.size > 0 && titleFields.size > 0 &&
+        !Array.from(titleFields).some((f) => readerFields.has(f)),
+      );
       let matchedTokens = 0;
+      let matchedGeneric = 0;
       for (const t of p.roleTokens) {
         if (title.includes(t)) {
-          matchedTokens++;
+          if (ROLE_GENERIC_TITLE_NOUNS.has(t) || offFieldTitle) matchedGeneric++;
+          else matchedTokens++;
         }
       }
+      // A generic title noun never carries the role term alone; it adds only beside a real role token.
+      if (matchedTokens > 0) matchedTokens += matchedGeneric;
       if (matchedTokens >= 2) {
         roleScore = 32;
         reasons.push("Strong title keyword match");
@@ -1055,13 +1083,47 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
 
   // Seniority factor: the 100 cap swallows the small experience penalty, so titles far above a mid
   // seeker are scaled after the cap (entry seekers are already hard-filtered above).
-  const seniorityFactor = userExp === "mid" ? seniorityFactorForMid(title) : 1;
+  const seniorityFactor = Math.min(entrySeniorityFactor, userExp === "mid" ? seniorityFactorForMid(title) : 1);
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
+  // A VP or Director title for a mid-level seeker is an eligibility rule, not a score: the row is not offered at all,
+  // which is why it stays 0 here rather than reading the base. Damping applies to the partial factors below.
+  if (seniorityFactor === 0) {
+    return {
+      job,
+      score: 0,
+      breakdown: { roleScore: 0, locationScore: 0, experienceScore: 0, jobTypeScore: 0, recencyScore: 0 },
+      reasons: [...reasons, "Title far above your level"],
+    };
+  }
   // The five parts below are 40/30/20/10/5 points, so this sum runs on a 105-point scale before the cap. The UI
   // shows each part as a percentage of its own maximum and the ring as remapMatchScore(totalScore), which is why
   // a zero part and a high ring coexist. See the note on remapMatchScore.
-  const totalScore =
-    Math.min(100, roleScore + locationScore + experienceScore + jobTypeScore + recencyScore + resume.score + preferredSkillsScore) * seniorityFactor;
+  //
+  // Owner, 14 Dec: role dominates, and the parts that are not role earn real credit only when they genuinely match.
+  // The additive sum this replaces let an off-role row reach 65 points on location, seniority, job type and freshness
+  // alone, which the old display curve then printed as 87% - an engineering job beside a marketing reader's own roles
+  // at the same number. Weights: role 40, the other measured parts 18, an 11-point interaction so a row has to match
+  // on both to climb. The ceiling is 99.
+  //
+  // What the weights are tuned to produce, measured on the real scorer:
+  //   off-role, city + level + job type + freshness all match   43-48   (he asked for these in the 40s)
+  //   off-role, the city matches and nothing else does           ~36     (never reaches 40 on city alone)
+  //   off-role, nothing matches                                  ~30
+  //   on-role, other parts weak                                  ~76
+  //   on-role, other parts strong                                ~92-99
+  // So a row cannot buy its way into the 40s with one matching dimension, and cannot reach the top without the role.
+  const roleNorm = Math.min(1, roleScore / 40);
+  // Freshness carries its own additive term instead of a share of otherNorm: at a fifth of 18 points it moved the
+  // displayed number by under a point, so two identical postings a week apart printed the same score.
+  const otherPoints = locationScore + experienceScore + jobTypeScore + resume.score;
+  const otherNorm = Math.min(1, otherPoints / 75);
+  // Saved preferred skills keep their own additive term (0-6). Pooled with the other parts they were worth about a
+  // third of a point, which quietly retired a feature the reader opted into. The role term is still the only route
+  // into the 70s and 80s: off-role with every other part maxed, freshness and saved skills included, tops out at 55.
+  const blended = SCORE_BASE + 40 * roleNorm + 14 * otherNorm + 11 * roleNorm * otherNorm + recencyScore + preferredSkillsScore;
+  // Seniority damping sits above the base, so a title far above the reader's level lowers the score without ever
+  // reaching 0 - a director title used to multiply the whole total by 0 and print 0%.
+  const totalScore = SCORE_BASE + (blended - SCORE_BASE) * seniorityFactor;
 
   return {
     job,
@@ -1172,6 +1234,12 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
     // The relevance gate also counts resume titles/skills, so it is checked on the full answers
     const fullScored = fullHere ? scorePrepared(job, fullHere, now) : baseScored;
     if (fullScored.score <= 0) continue;
+    // Relevance decides what the ranked feed admits; the score only describes a row that is admitted. Those used to
+    // be one thing - an off-role row scored 0 and the check above dropped it. The score no longer zeroes an off-role
+    // row (it describes the match instead, see scoreJobRecommendation), so the admission rule is stated here, on the
+    // same profile the score was built from, to keep the ranked feed's membership exactly as it was.
+    if (!isRelevantPrepared(job, baseHere.relevance)) continue;
+    if (fullHere && !isRelevantPrepared(job, fullHere.relevance)) continue;
     // Work model: "remote" is additive (see scoreJobRecommendation); only "onsite" (not open to remote) excludes.
     if (base.userRemote === "onsite" && isRemoteJob(job)) continue;
     qualifyingScored.push(fullScored);

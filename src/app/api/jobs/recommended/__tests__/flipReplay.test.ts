@@ -6,10 +6,15 @@
 // inherited five imports they never called, which the lint ratchet then failed. Copy only what you call.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { decodeSnapshot, UNDECIDED_POLICY, CONTRACT_VERSION as SNAPSHOT_CONTRACT } from "@/lib/checklist/rankedSnapshotLifecycle";
 import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
+
+// Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
+// worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
+// same worker starts from the real default.
+afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>, jobQueries: [] as string[], redis: new Map<string, string>(), redisCalls: [] as string[],
@@ -126,13 +131,16 @@ describe("#995 tier continuation (TIER_CONTINUATION_ENABLED)", () => {
     expect(b.totalCount).toBe(2);
     for (const j of b.jobs) expect(j).not.toHaveProperty("tierProvenance");
   });
-  it("995.2 flag on: widened jobs appear after the strict pool, each with tierProvenance", async () => {
+  it("995.2 flag on: the page is the strict pool, with no row widened past the category", async () => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const b = await call();
-    expect(b.totalCount).toBe(3);
+    // The category stopped being a rung on 13 Dec, so the off-category row that used to appear here as tier 1 is not
+    // served at all. What the case pins now: two strict rows, each numbered tier 0, and nothing claiming a relaxation.
     expect(b.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations])).toEqual([
-      [b.jobs[0].id, 0, []], [b.jobs[1].id, 0, []], ["t2-in-sales", 1, ["role"]],
+      [b.jobs[0].id, 0, []], [b.jobs[1].id, 0, []],
     ]);
+    expect(b.jobs.map((j: any) => j.id)).not.toContain("t2-in-sales");
+    expect(b.relaxed).toBeUndefined();
   });
   it("995.3 flag on: no end-of-results message or flag anywhere in the response", async () => {
     process.env.TIER_CONTINUATION_ENABLED = "true";

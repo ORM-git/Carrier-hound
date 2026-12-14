@@ -41,7 +41,6 @@ const renderCard = (props: Record<string, unknown>) =>
       isPro
       isSaved={false}
       matchScore={null}
-      cardZeroSkills={false}
       isRecent={false}
       postedRelative={null}
       companyPills={[]}

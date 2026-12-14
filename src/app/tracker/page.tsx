@@ -84,13 +84,16 @@ export default function TrackerPage() {
   const loadData = async (userId?: string) => {
     setIsLoading(true);
     setLoadError(null);
+    // The plan never gates the board. A billing read that fails re-checks for ~25s, and waiting on it left the
+    // page in a skeleton that never filled. It arrives on its own; the board or the neutral panel draws now.
+    void getProAccessStatus(userId)
+      .then((proRes) => {
+        setIsPro(Boolean(proRes.isPro));
+        setIsProDefinitive(Boolean(proRes.isDefinitive));
+      })
+      .catch(() => {});
     try {
-      const [proRes, apps] = await Promise.all([
-        getProAccessStatus(userId),
-        getTrackedApplications(userId),
-      ]);
-      setIsPro(proRes.isPro);
-      setIsProDefinitive(Boolean(proRes.isDefinitive));
+      const apps = await getTrackedApplications(userId);
       setApplications(apps);
     } catch (err: any) {
       setLoadError(err?.message || "Failed to load tracked applications.");

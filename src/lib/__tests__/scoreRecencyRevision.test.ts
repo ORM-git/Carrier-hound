@@ -61,19 +61,19 @@ const row = {
 };
 const answers: OnboardingAnswers = { roles: ["Frontend Engineer"] };
 
-// Continuous recency: 5 * 0.5^(ageHours/168), rounded at the display clamp. Base score here is an integer
-// (40), so the displayed score moves exactly when the integer recency contribution does.
+// Continuous recency: 5 * 0.5^(ageHours/168), rounded at the display clamp. The rest of this row's score is an
+// integer (70), so the displayed score moves exactly when the integer recency contribution does.
 const TABLE: [string, number, number][] = [
-  ["posted", at(0), 45],
-  ["24h", at(24), 45],   // recency 4.53 -> 44.53 -> 45
-  ["48h", at(48), 44],   // recency 4.10 -> 44
-  ["72h", at(72), 44],   // recency 3.72 -> 44
-  ["96h", at(96), 43],   // recency 3.36 -> 43
-  ["7d exactly", at(168), 43], // recency 2.5 -> 42.5 -> 43
-  ["8d", at(192), 42],   // recency 2.26 -> 42
-  ["14d", at(336), 41],  // recency 1.25 -> 41
-  ["30d", at(720), 40],  // recency 0.26 -> 40
-  ["90d", at(2160), 40],
+  ["posted", at(0), 75],
+  ["24h", at(24), 75],   // recency 4.53 -> 74.53 -> 75
+  ["48h", at(48), 74],   // recency 4.10 -> 74
+  ["72h", at(72), 74],   // recency 3.72 -> 74
+  ["96h", at(96), 73],   // recency 3.36 -> 73
+  ["7d exactly", at(168), 73], // recency 2.5 -> 72.5 -> 73
+  ["8d", at(192), 72],   // recency 2.26 -> 72
+  ["14d", at(336), 71],  // recency 1.25 -> 71
+  ["30d", at(720), 70],  // recency 0.26 -> 70
+  ["90d", at(2160), 70],
 ];
 
 describe("score-input revision follows the scorer's recency state", () => {
@@ -95,8 +95,8 @@ describe("score-input revision follows the scorer's recency state", () => {
     expect(scoreJobRecommendation(row, answers, at(1)).breakdown.recencyScore).toBeCloseTo(4.98, 2);
     expect(scoreJobRecommendation(row, answers, at(200)).breakdown.recencyScore).toBeCloseTo(2.19, 2);
     // Ranked scores keep the fractional recency (rounded only at the display clamp)
-    expect(rankJobsByRecommendation([row], answers, at(1))[0].matchScore).toBeCloseTo(44.98, 2);
-    expect(rankJobsByRecommendation([row], answers, at(800))[0].matchScore).toBeCloseTo(40.18, 2);
+    expect(rankJobsByRecommendation([row], answers, at(1))[0].matchScore).toBeCloseTo(74.98, 2);
+    expect(rankJobsByRecommendation([row], answers, at(800))[0].matchScore).toBeCloseTo(70.18, 2);
   });
 
   it("missing or invalid dates score no recency and never invalidate over time", () => {
@@ -106,7 +106,7 @@ describe("score-input revision follows the scorer's recency state", () => {
     ]) {
       const r = { ...row, ...dates };
       const scores = TABLE.map(([, now]) => sharedDisplayScore(r, answers, true, now));
-      expect(new Set(scores)).toEqual(new Set([40]));
+      expect(new Set(scores)).toEqual(new Set([70]));
       expect(new Set(TABLE.map(([, now]) => scoreInputRevision(r, true, now))).size).toBe(1);
     }
   });
@@ -115,15 +115,15 @@ describe("score-input revision follows the scorer's recency state", () => {
     const byCreated = { ...row, posted_at: null, created_at: "2026-11-20T00:00:00Z" };
     const byFirstSeen = { ...row, posted_at: null, created_at: null, first_seen_at: "2026-11-20T00:00:00Z" };
     for (const r of [byCreated, byFirstSeen]) {
-      expect(sharedDisplayScore(r, answers, true, at(24))).toBe(45);
-      expect(sharedDisplayScore(r, answers, true, at(48))).toBe(44);
+      expect(sharedDisplayScore(r, answers, true, at(24))).toBe(75);
+      expect(sharedDisplayScore(r, answers, true, at(48))).toBe(74);
       expect(scoreInputRevision(r, true, at(24))).not.toBe(scoreInputRevision(r, true, at(48)));
     }
     // posted_at wins over a newer created_at: still the posted_at tier
     const postedWins = { ...row, posted_at: "2026-10-01T00:00:00Z", created_at: "2026-11-20T00:00:00Z" };
-    expect(sharedDisplayScore(postedWins, answers, true, at(1))).toBe(40);
+    expect(sharedDisplayScore(postedWins, answers, true, at(1))).toBe(70);
     // A future date counts as fresh (age clamped at 0), as the scorer does today
-    expect(sharedDisplayScore(row, answers, true, at(-48))).toBe(45);
+    expect(sharedDisplayScore(row, answers, true, at(-48))).toBe(75);
   });
 
   it("keeps Free paid-field isolation and the salary_period invalidation", () => {
@@ -166,9 +166,9 @@ describe("cached and feed scores across a recency step", () => {
 
   it("feed score: adopted in the same recency step, dropped after one; unknown revision never adopted", () => {
     const feed = [live(at(23), true)];
-    expect(withFeedScore(live(at(24)), feed).matchScore).toBe(45);
+    expect(withFeedScore(live(at(24)), feed).matchScore).toBe(75);
     expect(withFeedScore(live(at(48)), feed).matchScore).toBeUndefined();
-    expect(reconcileFeedWithDetail(feed, live(at(96), true))[0].matchScore).toBe(43);
+    expect(reconcileFeedWithDetail(feed, live(at(96), true))[0].matchScore).toBe(73);
     expect(reconcileFeedWithDetail(feed, live(at(96)))[0].matchScore).toBeNull();
     expect(reconcileFeedWithDetail(feed, live(at(20), true))).toBe(feed);
     expect(withFeedScore({ id: "j1", scoreRevision: null, matchScore: undefined }, feed).matchScore).toBeUndefined();

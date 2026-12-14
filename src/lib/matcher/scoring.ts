@@ -731,7 +731,12 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
 }
 
 /** Bump when the shared recommendation scorer or computeFitDiagnostics changes, so cached display scores are dropped. */
-export const MATCH_SCORE_VERSION = 3;
+/**
+ * 5 (owner, 14 Dec): the role term no longer pays for a generic title noun or a field-collision word, and an entry or
+ * intern reader keeps a stretch title at a damped score instead of losing the row. Both change the number a row gets,
+ * so the version says so and the golden corpus and the row-75 baseline were regenerated in the same commit.
+ */
+export const MATCH_SCORE_VERSION = 5;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {
@@ -812,13 +817,12 @@ export function displayMatchScore(job: MatchScoreEvidence & { matchScore?: numbe
 }
 
 /** Display clamp shared by every match-score surface (cards, detail, Match Insights). Idempotent on a remapped score. */
-export const MATCH_SCORE_FLOOR = 50;
+// Owner, 14 Dec: the floor is gone. A 50 floor meant a weak match could never print below 50, so a feed of weak
+// matches all read 50 and the number stopped distinguishing anything. The scale is 0-99 and a low score prints low.
+export const MATCH_SCORE_FLOOR = 0;
 export const MATCH_SCORE_CEIL = 99;
 export function clampMatchScore(score: number): number {
-  // Owner, 13 Dec: a computed zero is a zero, so the floor applies to a positive score only. Without this a raw 0
-  // that reached the display as a wire score would be lifted back to 50 after the remap below let it through.
-  const floor = score > 0 ? MATCH_SCORE_FLOOR : 0;
-  return Math.max(floor, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
+  return Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
 }
 
 /**
@@ -841,14 +845,14 @@ export function clampMatchScore(score: number): number {
  */
 export function remapMatchScore(raw: number): number {
   if (typeof raw !== "number" || Number.isNaN(raw)) return MATCH_SCORE_FLOOR;
-  const r = Math.max(0, Math.min(100, raw));
-  // Owner, 13 Dec 20:20: a row whose relevance is genuinely zero shows 0, not the floor. Measured on live before this:
-  // Marketing + India served 65 of 75 cards at 50%, and the two sampled rows scored total 0 with all five breakdown
-  // parts at zero - a number invented over an empty breakdown. Only the exact zero moves; the curve above it, and
-  // every anchor on it (78 -> 95, 100 -> 99), is unchanged.
-  if (r <= 0) return 0;
-  const v = r <= 78 ? 50 + (r * 45) / 78 : 95 + ((r - 78) * 4) / 22;
-  return Math.round(Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, v)) * 100) / 100;
+  // Owner, 14 Dec: the curve is gone with the floor. It mapped raw 0 -> 50, 78 -> 95 and 100 -> 99, which compressed
+  // every real score into 50-99 and made a 20-point raw difference read as 12. The scorer's own total is now the
+  // number, clamped to 0-99 and kept to two decimals so ordering by it still matches ordering by the raw total. The
+  // function stays (rather than every call site inlining a clamp) so "apply the display transform exactly once" is
+  // still one call, and it is idempotent. Rounded to a whole number here so every surface prints the same integer and
+  // no surface can show 91.76 beside another's 92; the feed is ordered by the raw total, not by this value, so the
+  // rounding cannot reorder anything.
+  return Math.round(Math.max(0, Math.min(MATCH_SCORE_CEIL, raw)));
 }
 
 /**

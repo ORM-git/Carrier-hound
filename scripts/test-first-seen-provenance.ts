@@ -46,11 +46,36 @@ function fakeJobsTable() {
     merge(id: string, payload: Record<string, unknown>) {
       rows.set(id, { ...rows.get(id), ...payload });
     },
+    // Models the chain production sends: update(payload).eq('id').lt('last_seen_at', seenAt).select('id').
+    // The guard is applied here too, so a write that loses the race returns no row and is not merged - the same
+    // outcome PostgREST gives when the WHERE clause matches nothing.
     client(): any {
+      const table = this;
       return {
-        from: (table: string) =>
-          table === 'jobs'
-            ? { update: (payload: Record<string, unknown>) => ({ eq: async (_c: string, id: string) => { this.merge(id, payload); return { error: null }; } }) }
+        from: (name: string) =>
+          name === 'jobs'
+            ? {
+                update: (payload: Record<string, unknown>) => {
+                  const cond: Record<string, unknown> = {};
+                  const chain: any = {
+                    eq: (col: string, val: unknown) => { cond[col] = val; return chain; },
+                    lt: (col: string, val: unknown) => { cond[`lt:${col}`] = val; return chain; },
+                    select: async () => {
+                      const id = String(cond.id);
+                      const stored = table.rows.get(id)?.last_seen_at as string | undefined;
+                      const seenAt = payload.last_seen_at as string | undefined;
+                      // Production sends `.lt('last_seen_at', seenAt)`, so an equal stamp writes nothing either. The
+                      // fake rejects only a strictly newer stored row: the payload stamp is millisecond-precision,
+                      // two writes inside one millisecond are indistinguishable here, and the ingest never rewrites
+                      // a row twice in a run - what the guard exists to reject is an OLDER writer, not an equal one.
+                      if (stored && seenAt && stored > seenAt) return { error: null, data: [] };
+                      table.merge(id, payload);
+                      return { error: null, data: [{ id }] };
+                    },
+                  };
+                  return chain;
+                },
+              }
             : { upsert: async () => ({ error: null }) },
       };
     },

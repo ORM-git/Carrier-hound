@@ -1,4 +1,4 @@
-import { COMPANY_CATEGORY_LABELS, normalizeIndustryList, type CompanyCategoryId } from "@/lib/preferences/advancedFilters";
+import { COMPANY_CATEGORY_LABELS, normalizeCompanyTypes, type CompanyCategoryId } from "@/lib/preferences/advancedFilters";
 
 /**
  * The Company type part of the match score (owner, 13 Dec: a third named part beside experience and skill, each with
@@ -34,7 +34,7 @@ export function companyTypeFit(
   preferredCompanyTypes: readonly string[] | null | undefined
 ): CompanyTypeFit {
   const category = String(companyCategory ?? "").trim();
-  const targets = normalizeIndustryList(preferredCompanyTypes ?? []);
+  const targets = normalizeCompanyTypes(preferredCompanyTypes ?? []);
   const known = (COMPANY_CATEGORY_LABELS as Record<string, string>)[category] ?? null;
   if (!known || targets.length === 0) {
     return { verdict: "unknown", category: known ? category : null, label: known, score: null };

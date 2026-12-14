@@ -7,6 +7,8 @@ import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
+import { locationSummary } from "@/lib/jobs/locationParts";
+import { applicantLabel } from "@/lib/jobs/applicantLabel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
 import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
@@ -23,6 +25,14 @@ export interface JobCardContentProps {
   job: LiveJob;
   index: number;
   isPro: boolean;
+  /**
+   * Set when the feed grouped several open requisitions into this one card (owner, 13 Dec: several identical
+   * cards for one role read as broken). The count prints in plain type beside the location and nothing prints
+   * when it is 1; the requisitions themselves open from this card and stay applyable.
+   */
+  openings?: { count: number; locations: string[] };
+  /** The requisitions behind this card, in feed order. Each keeps its own location and apply link. */
+  openingsRows?: Array<{ id: string; title?: string | null; location?: string | null; applyUrl?: string | null }>;
   /** Pro sees the real location; everyone else gets a blurred placeholder (owner, 5 Dec). Defaults to isPro. */
   locationVisible?: boolean;
   /** The plan answer is not known yet: render neither the value nor a locked placeholder for the plan-gated facts. */
@@ -42,7 +52,6 @@ export interface JobCardContentProps {
    * Defaults to true so every existing call site keeps its number.
    */
   signedIn?: boolean;
-  cardZeroSkills: boolean;
   isRecent: boolean;
   postedRelative: string | null;
   companyPills: string[];
@@ -93,7 +102,7 @@ function SalaryIcon({ salary, className }: { salary: string | null | undefined; 
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, locationVisible, salaryVisible, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, cardZeroSkills, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
@@ -116,6 +125,86 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
   const canSeeLocation = !hidePlanSlots && (locationVisible ?? isPro) && job.comp_masked !== true;
   const showLocation = !hidePlanSlots && (!canSeeLocation || !facts.locationRepeatsWorkModel);
   const arrivalAt = cmArrivalAt(job);
+  // The panel's ticked lines. Each one is a fact the row carries; nothing is inferred.
+  // A card that stands for several requisitions shows their deduped locations in the slot a single row uses
+  // for its own packed places: the first place, then "+N more" naming the rest (owner, 13 Dec). One row keeps
+  // exactly the string it always had.
+  const location = (() => {
+    const own = locationSummary(facts.location);
+    if (!openings || openings.locations.length <= 1) return own;
+    return { primary: openings.locations[0], extra: openings.locations.length - 1, all: openings.locations };
+  })();
+  const [openingsOpen, setOpeningsOpen] = React.useState(false);
+  // The requisitions behind this card, when it stands for more than one. Every one keeps its own location and
+  // its own apply link, so a card that says "7 openings" can always produce the seven (owner, 13 Dec).
+  const openingsList = (testId: string) => openingsOpen && (openings?.count ?? 1) > 1 && (openingsRows?.length ?? 0) > 0 ? (
+    <ul data-testid={testId} className="mt-2 space-y-1 text-[13px] font-semibold text-[#1E293B]">
+      {(openingsRows ?? []).map((req) => (
+        <li key={req.id} data-requisition-id={req.id} className="flex items-center gap-2 min-w-0">
+          <MapPin className="w-3.5 h-3.5 text-[#475569] shrink-0" />
+          <span className="truncate" title={req.location || undefined}>{req.location || "Location unlisted"}</span>
+          {req.applyUrl ? (
+            <a
+              href={req.applyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="shrink-0 text-blue-600 underline-offset-2 hover:underline"
+            >
+              Apply
+            </a>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  ) : null;
+  // Applicant count: wired end to end but NOT rendered (owner, 14 Dec: no empty slot and no invented number until
+  // real counts exist). jobs.applicant_count is 0 of 689,500 active rows today. The label and the payload field stay
+  // so the day a source supplies a count the card only has to render applicantLabel(job.applicantCount).
+  const applicants = applicantLabel(job.applicantCount);
+  void applicants;
+  const chips: string[] = [];
+  // "Why this job is a match": collapsed by default so the card does not grow (owner, 14 Dec). The bars read the
+  // row's own computed breakdown, never a re-derivation. Industry Experience has no column on our side, so it is
+  // absent rather than invented.
+  const [whyOpen, setWhyOpen] = React.useState(false);
+  const whyBars: Array<{ label: string; value: number }> = [];
+  if (job.matchBreakdown) {
+    if (typeof job.matchBreakdown.level === "number") whyBars.push({ label: "Experience Level", value: job.matchBreakdown.level });
+    if (typeof job.matchBreakdown.preferredSkills === "number") whyBars.push({ label: "Skills", value: job.matchBreakdown.preferredSkills });
+  }
+  const whySentence = whyBars.length
+    ? `You match this job on ${whyBars.map((b) => `${b.label.toLowerCase()} ${b.value}%`).join(" and ")}.`
+    : null;
+  // One block for both layouts: a summary line that costs the collapsed card nothing, and the bars behind it.
+  const whyBlock = whyBars.length ? (
+    <div data-testid="card-why-match" className="w-full">
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); setWhyOpen((v) => !v); }}
+        aria-expanded={whyOpen}
+        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+      >
+        <span>Why this job is a match</span>
+        <span aria-hidden="true" className={`transition-transform ${whyOpen ? "rotate-180" : ""}`}>▾</span>
+      </button>
+      {whyOpen && (
+        <div className="mt-1.5 space-y-1.5">
+          <p className="text-[11px] text-[#475569] leading-snug">{whySentence}</p>
+          {whyBars.map((bar) => (
+            <div key={bar.label} className="flex items-center gap-2">
+              <span className="w-[112px] shrink-0 text-[11px] text-[#475569]">{bar.label}</span>
+              <span className="h-1.5 flex-1 rounded-full bg-[#E2E8F0] overflow-hidden">
+                <span className="block h-full rounded-full bg-[#2563EB]" style={{ width: `${bar.value}%` }} />
+              </span>
+              <span className="w-9 shrink-0 text-right text-[11px] font-semibold text-[#0F172A]">{bar.value}%</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  ) : null;
+  if (job.sponsorLikely === true) chips.push("H1B Sponsor Likely");
   return <>
                             {/* DESKTOP VIEW (sm and up: 768px, 1024px, 1440px) */}
                             <div className="hidden sm:flex items-stretch justify-between gap-4 flex-1 min-h-[196px] w-full">
@@ -197,34 +286,70 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
 
                                 {/* Role, tags and metadata remain one uninterrupted group. */}
 
-                                {/* Aligned 2-row × 3-column metadata grid, 16px SVG icons, 4px gap, 13px text.
-                                    Same six facts, same labels and values as the detail (owner, 12 Dec).
-                                    Owner, 13 Dec: salary moved to row 1, column 3 ("3rd column ke 1st row me payment
-                                    rakho") and the work model took the cell salary left in row 2. Each chip is placed in
-                                    its own cell instead of flowing, so the salary stays in column 3 even when the
-                                    location chip is suppressed for repeating the work model. */}
-                                <div data-testid="card-facts-desktop" className="grid grid-cols-3 grid-rows-2 gap-x-4 gap-y-2 text-[13px] font-semibold text-[#1E293B]">
+                                {/* Fact grid: two columns by three rows, as the reference draws it (owner, 14 Dec).
+                                    Same six facts, same labels and values as the detail (owner, 12 Dec); only the
+                                    shape changed. Reading order: location, work model / job type, level /
+                                    experience, salary. A location string that itself lists several places shows the
+                                    first and "+N more" (src/lib/jobs/locationParts.ts). */}
+                                <div data-testid="card-facts-desktop" className="grid grid-cols-2 grid-rows-3 gap-x-6 gap-y-2 text-[13px] font-semibold text-[#1E293B]">
                                   {/* Row 1, Col 1: Location (blurred placeholder for non-Pro; the real value never enters their DOM) */}
-                                  {showLocation && <div className="col-start-1 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    <MapPin className="w-4 h-4 text-[#475569] shrink-0" />
-                                    {canSeeLocation ? (
-                                      <span className="truncate" title={facts.location}>{facts.location}</span>
-                                    ) : (
-                                      <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
-                                    )}
-                                  </div>}
+                                  {showLocation && (
+                                    <div className="flex items-center gap-1.5 min-w-0 truncate h-5" title={canSeeLocation && location.extra > 0 ? location.all.join(" · ") : undefined}>
+                                      <MapPin className="w-4 h-4 text-[#475569] shrink-0" />
+                                      {canSeeLocation ? (
+                                        <>
+                                          <span className="truncate">{location.primary}</span>
+                                          {location.extra > 0 && (
+                                            <span data-testid="card-location-more" className="shrink-0 text-[#2563EB] font-semibold">+{location.extra} more</span>
+                                          )}
+                                          {openings && openings.count > 1 && (
+                                            <button
+                                              type="button"
+                                              data-testid="openings-toggle"
+                                              aria-expanded={openingsOpen}
+                                              aria-label={`${openings.count} openings, show them`}
+                                              onClick={(e) => { e.stopPropagation(); setOpeningsOpen((v) => !v); }}
+                                              className="shrink-0 text-[11px] font-semibold text-[#475569] underline-offset-2 hover:underline"
+                                            >
+                                              {openings.count} openings
+                                            </button>
+                                          )}
+                                        </>
+                                      ) : (
+                                        <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
+                                      )}
+                                    </div>
+                                  )}
 
-                                  {/* Row 1, Col 2: Job type */}
+                                  {/* Row 1, Col 2: Work model */}
+                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
+                                    <Laptop className="w-4 h-4 text-[#475569] shrink-0" />
+                                    <span className="truncate">{facts.workModel}</span>
+                                  </div>
+
+                                  {/* Row 2, Col 1: Job type */}
                                   {facts.jobType && (
-                                    <div className="col-start-2 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5">
+                                    <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
                                       <Briefcase className="w-4 h-4 text-[#475569] shrink-0" />
                                       <span className="truncate">{facts.jobType}</span>
                                     </div>
                                   )}
 
-                                  {/* Row 1, Col 3: Salary (blurred placeholder for non-Pro; the real value never enters their DOM) */}
+                                  {/* Row 2, Col 2: Seniority level */}
+                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
+                                    <TrendingUp className="w-4 h-4 text-[#475569] shrink-0" />
+                                    <span className="truncate">{facts.level}</span>
+                                  </div>
+
+                                  {/* Row 3, Col 1: Experience. "0+ years" when the row states no requirement (owner, 13 Dec). */}
+                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5" data-testid="card-experience">
+                                    <Clock className="w-4 h-4 text-[#475569] shrink-0" />
+                                    <span className="truncate">{facts.experience}</span>
+                                  </div>
+
+                                  {/* Row 3, Col 2: Salary (blurred placeholder for non-Pro; the real value never enters their DOM) */}
                                   <div
-                                    className="col-start-3 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5"
+                                    className="flex items-center gap-1.5 min-w-0 truncate h-5"
                                     title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
                                   >
                                     {!hidePlanSlots && (canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-4 h-4 text-[#475569] shrink-0" />}
@@ -243,25 +368,11 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                       <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
                                     ))}
                                   </div>
-
-                                  {/* Row 2, Col 1: Seniority level */}
-                                  <div className="col-start-1 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    <TrendingUp className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate">{facts.level}</span>
-                                  </div>
-
-                                  {/* Row 2, Col 2: Experience. "0+ years" when the row states no requirement (owner, 13 Dec). */}
-                                  <div className="col-start-2 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5" data-testid="card-experience">
-                                    <Clock className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate">{facts.experience}</span>
-                                  </div>
-
-                                  {/* Row 2, Col 3: Work model */}
-                                  <div className="col-start-3 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    <Laptop className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate">{facts.workModel}</span>
-                                  </div>
                                 </div>
+
+                                {openingsList("openings-list")}
+
+                                {whyBlock}
 
                                 {/* Horizontal divider 2: thin 1px light gray line */}
                                 <div className="border-b border-[#E2E8F0]" />
@@ -397,31 +508,39 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     {(() => {
                                       if (scoreDescription) return <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">PREVIEW SCORE</div>;
                                       // A computed 0% gets no verdict: the tier table's lowest band is "fair" for anything under
-                                      // 60, and a 0 beside "FAIR MATCH" (or "EXPERIENCE MATCH") reads as a rating the number
+                                      // 60, and a 0 beside a match label reads as a rating the number
                                       // does not support. The 0% is the whole answer.
                                       if (cardScore <= 0) return null;
-                                      if (cardZeroSkills) return <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">EXPERIENCE MATCH</div>;
+                                      // Owner report, 14 Dec: a 34% card labelled as an experience match sat beside a 34%
+                                      // FAIR MATCH in one list, and every card on a deep page carried that other label.
+                                      // Two labels for one number is the same
+                                      // defect the single tier table exists to prevent (see matchLabel.ts), so the verdict now
+                                      // derives from the score and nothing else. Whether the row's skills matched is a fact about
+                                      // the breakdown, not about the band, and it stays in the breakdown where it can be read
+                                      // without contradicting the ring.
                                       const tier = matchTier(cardScore);
                                       const verdict = tier ? MATCH_TIER_CARD_LABEL[tier] : null;
                                       return verdict
                                         ? <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">{verdict}</div>
                                         : null;
                                     })()}
+
+                                    {/* Ticked lines live INSIDE the panel, under the band, where the reference puts
+                                        them ("H1B Sponsor Likely", "Growth Opportunities"). A line prints only on a
+                                        fact the row carries; growth has no source in our data, so it is absent. */}
+                                    {chips.length > 0 && (
+                                      <div data-testid="card-panel-ticks" className="w-full mt-2 space-y-0.5 text-left pl-1">
+                                        {chips.map((chip) => (
+                                          <div key={chip} className="flex items-center gap-1 text-[10px] text-slate-300">
+                                            <span className="text-blue-300 font-bold">✓</span>
+                                            <span className="truncate">+ {chip}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
 
                                   {isPro && job.applyUrl && showDestinationLabel && <div data-testid="desktop-apply-destination" className="text-[10px] text-slate-300" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</div>}
-                                  <div className="w-full pt-2 border-t border-white/10 mt-2">
-                                    <div className="space-y-1 text-[11px] text-slate-300 text-left w-full pl-2">
-                                      <div className="flex items-center gap-1.5 text-slate-300">
-                                        <span className="text-blue-300 font-bold">✓</span>
-                                        <span className="truncate">{job.remote ? "Remote Eligible" : facts.workModel}</span>
-                                      </div>
-                                      <div className="flex items-center gap-1.5 text-slate-300">
-                                        <span className="text-blue-300 font-bold">✓</span>
-                                        <span className="truncate">{scoreDescription ? "Sample score" : (job.directSource ? "Source Feed" : "Active Feed")}</span>
-                                      </div>
-                                    </div>
-                                  </div>
                                 </div>
                                 );
                               })()}
@@ -479,15 +598,25 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                         </span>
                                       );
                                     }
+                                    // Owner, 14 Dec: "wo pop karna hai neon me" - the phone card carries the same
+                                    // gauge as the laptop, glow included, in place of the outlined pill he had before.
+                                    // The band label stays: the number is the measurement, the band is what it means.
+                                    const mobileTier = cardScore > 0 ? matchTier(cardScore) : null;
+                                    const mobileVerdict = mobileTier ? MATCH_TIER_CARD_LABEL[mobileTier] : null;
                                     return (
                                     <div
                                       data-testid="mobile-card-score"
-                                      className="flex"
+                                      className="flex flex-col items-center gap-1 shrink-0"
                                       role="img"
                                       title={scoreDescription || `Fit Match: ${cardScore}%`}
                                       aria-label={scoreDescription || `Fit Match: ${cardScore}%`}
                                     >
-                                      <CircularMatchRing score={cardScore} size={56} strokeWidth={2.4} light />
+                                      <CircularMatchRing score={cardScore} size={44} strokeWidth={3.5} shape="circle" glow />
+                                      {scoreDescription ? (
+                                        <span data-testid="mobile-card-score-band" className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">PREVIEW</span>
+                                      ) : mobileVerdict ? (
+                                        <span data-testid="mobile-card-score-band" className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">{mobileVerdict}</span>
+                                      ) : null}
                                     </div>
                                     );
                                   })()}
@@ -512,7 +641,28 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                               <div className="grid grid-cols-3 grid-rows-2 gap-1 pt-1" data-testid="mobile-card-facts">
                                 {showLocation && <span className="col-start-1 row-start-1 h-6 px-1.5 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   {canSeeLocation ? (
-                                    <span className="truncate">{facts.location}</span>
+                                    <>
+                                      {/* The location is the fact the reader came for, so it gets the width first: it never
+                                          shrinks below a readable prefix, and the count takes what is left. */}
+                                      <span className="truncate min-w-[7ch]">{facts.location}</span>
+                                      {/* Measured on a 390px and a 430px phone: the chip is about 111-125px wide and the
+                                          location needs 104px of it, so the word never fits beside a readable place. The
+                                          phone prints the bare number with its tooltip and the location keeps its width;
+                                          the desktop branch, from 640px up, carries the full "N openings". */}
+                                      {openings && openings.count > 1 && (
+                                        <button
+                                          type="button"
+                                          data-testid="openings-toggle-mobile"
+                                          aria-expanded={openingsOpen}
+                                          aria-label={`${openings.count} openings, show them`}
+                                          onClick={(e) => { e.stopPropagation(); setOpeningsOpen((v) => !v); }}
+                                          title={`${openings.count} openings`}
+                                          className="shrink-0 text-[11px] font-semibold text-[#475569] underline-offset-2"
+                                        >
+                                          {openings.count}
+                                        </button>
+                                      )}
+                                    </>
                                   ) : (
                                     <span className="filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••</span>
                                   )}
@@ -544,6 +694,9 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                   {facts.workModel}
                                 </span>
                               </div>
+                              {openingsList("openings-list-mobile")}
+                              {whyBlock}
+
                               {isRecent && (
                                 <span data-mobile-early="true" className="mt-1.5 self-start h-6 px-2.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#EFF6FF] text-[#1E40AF] shadow-[0_0_0_1px_rgba(37,99,235,0.18),0_1px_9px_rgba(37,99,235,0.42)] inline-flex items-center">
                                   Early applicant
@@ -621,6 +774,7 @@ function CircularMatchRing({
   strokeWidth = 4.5,
   light = false,
   shape = "capsule",
+  glow = false,
 }: {
   score: number;
   size?: number;
@@ -630,6 +784,13 @@ function CircularMatchRing({
   light?: boolean;
   /** Desktop ring (pre-#726): full circle; the mobile reference stays a capsule. */
   shape?: "capsule" | "circle";
+  /**
+   * Owner, 14 Dec: "wo pop karna hai neon me" - the phone card carries the same gauge as the laptop, and the glow is
+   * the reason he asked for it. A lime arc on a white card has nothing to glow against, so the glow variant sits on a
+   * small dark plate (the same gradient as the laptop panel) and the arc carries a lime drop shadow. The number and
+   * the arc are unchanged; only what is behind them is.
+   */
+  glow?: boolean;
 }) {
   const displayScore = Math.min(100, Math.max(0, score));
   const textClass = size >= 75 ? "text-2xl font-black" : size >= 65 ? "text-xl font-black" : size >= 50 ? "text-[16px] font-bold" : "text-[13px] font-bold";
@@ -640,17 +801,25 @@ function CircularMatchRing({
     const radius = (size - strokeWidth) / 2;
     const circumference = 2 * Math.PI * radius;
     const offset = circumference - (displayScore / 100) * circumference;
+    // A glowing ring is read against the dark plate, so it takes the light-on-dark text even when the card is white.
+    const onDark = !light || glow;
     return (
       <div
-        className="relative inline-flex items-center justify-center shrink-0"
+        className={`relative inline-flex items-center justify-center shrink-0 rounded-full${
+          glow
+            ? " bg-gradient-to-b from-[#0B1630] via-[#0F2146] to-[#0A1B3D] shadow-[0_0_0_1px_rgba(216,255,73,0.22),0_0_12px_rgba(216,255,73,0.30)]"
+            : ""
+        }`}
         style={{ width: size, height: size }}
       >
-        <svg aria-hidden="true" className="w-full h-full -rotate-90" viewBox={`0 0 ${size} ${size}`}>
+        {/* overflow-visible so the lime drop shadow below paints as a ring: clipped to the SVG's square viewport it
+            reads as a pale box behind the gauge, which is the opposite of a glow. */}
+        <svg aria-hidden="true" className="w-full h-full -rotate-90 overflow-visible" viewBox={`0 0 ${size} ${size}`}>
           <circle
             cx={size / 2}
             cy={size / 2}
             r={radius}
-            stroke={light ? "#DBEAFE" : "#1E293B"}
+            stroke={onDark ? "#1E293B" : "#DBEAFE"}
             strokeWidth={strokeWidth}
             fill="transparent"
           />
@@ -665,10 +834,11 @@ function CircularMatchRing({
             strokeLinecap="round"
             fill="transparent"
             className="transition-all duration-300 ease-out"
+            style={glow ? { filter: "drop-shadow(0 0 2px rgba(216,255,73,0.95)) drop-shadow(0 0 6px rgba(216,255,73,0.6))" } : undefined}
           />
         </svg>
         <div className="absolute inset-0 flex items-center justify-center">
-          <span className={`${textClass} ${light ? "text-[#0F172A]" : "text-white"} leading-none tracking-tight`}>
+          <span className={`${textClass} ${onDark ? "text-white" : "text-[#0F172A]"} leading-none tracking-tight`}>
             {displayScore}<span className="text-[0.6em] font-semibold ml-px">%</span>
           </span>
         </div>

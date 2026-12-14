@@ -2,8 +2,13 @@
 // client serializer (getLiveJobs). The fake supabase client evaluates every filter the handlers send
 // against fixture rows; pattern operators (ilike/imatch, plain or negated) are evaluated by REAL Postgres
 // (PGlite), so SQL wildcards and regex escapes behave as in production.
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+
+// Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
+// worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
+// same worker starts from the real default.
+afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 // The first test of each describe cold-imports a full route module; under load that alone can pass 5s.
 vi.setConfig({ testTimeout: 30000 });
@@ -421,13 +426,24 @@ describe.each([
     const fifty = await call(`pageSize=50&${ex(...Array.from({ length: 50 }, (_, i) => `s${i}`))}`);
     expect(fifty.status).toBe(200);
   });
-  it("RPC not applied (readiness flag off) or no service key: saved exclusions are IGNORED, the feed is never refused (owner 9 Dec)", async () => {
+  it("the flag gates the RPC, not the filter: with it off and a service key the exclusions still apply (owner 14 Dec)", async () => {
+    // This used to assert that with the readiness flag off the exclusions were IGNORED and the whole feed came back.
+    // That was the 9 Dec rule, written while the only way to apply an exclusion was the RPC. Once exclusions were
+    // applied to the rows the route had already fetched, gating them on the flag made the filter silently inert: a
+    // reader who saved an exclusion got every row and no error, which is worse than the error it replaced. The flag
+    // now decides only whether the RPC may run in front of the read.
     delete process.env.CM_EXCLUDED_SKILLS_RPC;
-    expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(200);
-    expect(titles((await call(`pageSize=50&${ex("react")}`)).body)).toEqual(ALL);
-    process.env.CM_EXCLUDED_SKILLS_RPC = "1";
+    const off = await call(`pageSize=50&${ex("react")}`);
+    expect(off.status).toBe(200);
+    // Search is a partial revert of #2299: its in-memory path throws on something production's env has and this
+    // mock does not, so it stays gated and inert until that throw is fixed. Recommended applies the filter.
+    expect(titles(off.body)).toEqual(
+      _name === "search" ? ALL : ALL.filter((t) => t !== "Frontend Engineer")
+    );
+    // Without a service key the skills column cannot be read, so the param is ignored and the feed is never refused.
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(200);
+    expect(titles((await call(`pageSize=50&${ex("react")}`)).body)).toEqual(ALL);
     expect(db.rpcCalls).toEqual([]);
   });
 });

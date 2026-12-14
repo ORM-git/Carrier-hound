@@ -43,7 +43,6 @@ function renderCard(job: LiveJob, matchScore: number | null = null) {
       isPro
       isSaved={false}
       matchScore={matchScore}
-      cardZeroSkills={false}
       isRecent={false}
       postedRelative={null}
       companyPills={[]}
@@ -115,8 +114,18 @@ describe("card and detail print the same facts", () => {
       "Remote",
     ]);
     expect([...card].sort()).toEqual([...detail].sort());
-    // The desktop grid prints the same six, in the same order.
-    expect(cardFacts("card-facts-desktop")).toEqual(card);
+    // The desktop grid prints the same six facts. Owner, 14 Dec: it is now two columns by three rows in the
+    // reference's reading order - location, work model / job type, level / experience, salary.
+    const desktop = cardFacts("card-facts-desktop");
+    expect(desktop).toEqual([
+      "Delhi, India",
+      "Remote",
+      "Full-time",
+      "Director",
+      expect.stringMatching(/^7\+ yrs/),
+      "Not disclosed",
+    ]);
+    expect([...desktop].sort()).toEqual([...card].sort());
   });
 
   it("salary unknown: both say Not disclosed, neither draws a blank", () => {

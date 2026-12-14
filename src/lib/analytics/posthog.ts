@@ -26,6 +26,8 @@ type QueuedEvent = { event: string; properties?: Record<string, unknown> };
 let preInitQueue: QueuedEvent[] = [];
 // Latest identify before init; applied on init so queued and later events land on the person.
 let pendingIdentify: { userId: string; properties?: Record<string, unknown> } | null = null;
+// Session-wide properties (campaign attribution) captured before init completed.
+let pendingRegister: Record<string, unknown> | null = null;
 
 /**
  * Single switch for session replay (owner, 2 Dec). false = recording fully off at init.
@@ -39,6 +41,19 @@ export function getPostHogKey(): string {
 
 export function getPostHogHost(): string {
   return (process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com").trim();
+}
+
+/**
+ * True when a capture right now would actually be recorded: consent exists and a key is configured. Callers
+ * that spend a once-only claim (a sign-in, a signup) check this first, so a moment that cannot be sent is not
+ * consumed and a later one can still record it.
+ */
+export function analyticsAllowed(): boolean {
+  try {
+    return Boolean(getPostHogKey()) && readCookieConsent();
+  } catch {
+    return false;
+  }
 }
 
 /** Resolve-only sleep; exempt from the lifecycle guard (no captured component callbacks). */
@@ -129,6 +144,11 @@ export async function initPostHog(): Promise<PostHog | null> {
           pendingIdentify = null;
           phIdentify(pending.userId, pending.properties);
         }
+        if (pendingRegister) {
+          const props = pendingRegister;
+          pendingRegister = null;
+          phRegister(props);
+        }
         const queued = preInitQueue;
         preInitQueue = [];
         for (const q of queued) phCapture(q.event, q.properties);
@@ -186,6 +206,25 @@ export function phIdentify(userId: string, properties?: Record<string, unknown>)
     }
     if (properties && Object.keys(properties).length > 0) client!.identify(userId, properties);
     else client!.identify(userId);
+  } catch {
+    // fail-open
+  }
+}
+
+/**
+ * Register session-wide properties so every later event in the session carries them. Used for the campaign
+ * attribution the visitor arrived with (see src/lib/analytics/utm.ts): posthog-js parses campaign params from
+ * the live URL at init, which misses a UTM folded into a returnTo= redirect or one the visitor navigated away
+ * from before init completed. Consent-gated and fail-open like the rest of this module.
+ */
+export function phRegister(properties: Record<string, unknown>): void {
+  try {
+    if (!readCookieConsent()) return;
+    if (!canCapture()) {
+      if (initPromise) pendingRegister = { ...(pendingRegister || {}), ...properties };
+      return;
+    }
+    client!.register(properties);
   } catch {
     // fail-open
   }

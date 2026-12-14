@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+// A2 and A3: a 503 that names the read it could not complete must say which read that was. Today the card told every
+// one of them "a temporary issue querying the jobs directory" - a claim about the data for a failure in a preference
+// read - and a failure that arrived while cards were already on screen had to keep them and say the same name.
+import React from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import type { FeedFailureReason } from "@/lib/jobs/feedFailureReason";
+import { fixtureJob, flush, h, installBrowserStandIns, page, range, resetHarness } from "./jobsHarness";
+
+vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
+vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
+vi.mock("@/lib/billing/subscription", async () => (await import("./jobsHarness")).billingMock());
+vi.mock("@/lib/tracker/storage", async () => (await import("./jobsHarness")).trackerMock());
+vi.mock("@/lib/resume/storage", async () => (await import("./jobsHarness")).resumeStorageMock());
+vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigationMock());
+vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
+vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
+vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
+
+import JobsPage from "@/app/jobs/page";
+
+const USER = { id: "fx-pro", email: "pro@example.invalid" };
+const jobs = (ids: number[]) => ids.map((i) => fixtureJob(i));
+const failed = (failureReason: FeedFailureReason) => ({
+  jobs: [],
+  totalCount: null,
+  nextCursor: null,
+  hasNextPage: false,
+  isDegraded: true,
+  error: "degraded",
+  failureReason,
+});
+
+beforeAll(installBrowserStandIns);
+beforeEach(() => {
+  resetHarness();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/jobs");
+  h.user = USER;
+  h.isPro = true;
+});
+afterEach(() => cleanup());
+
+describe("a failure that names the read it could not complete", () => {
+  it("names the company filter on the card instead of the jobs directory", async () => {
+    h.transport = async () => failed("company-preferences");
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 8000 });
+    const copy = screen.getByTestId("feed-failure-copy").textContent || "";
+    expect(copy).toContain("saved company filter");
+    expect(copy).not.toContain("jobs directory");
+    // The card keeps its Retry: the same request, asked again.
+    expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeNull();
+  }, 20000);
+
+  it("names the experience filter when that is the read that failed", async () => {
+    h.transport = async () => failed("experience-years");
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.queryByTestId("feed-failure-copy")).toBeTruthy(), { timeout: 8000 });
+    expect(screen.getByTestId("feed-failure-copy").textContent || "").toContain("experience filter");
+  }, 20000);
+
+  it("keeps the rows already drawn and names the read in the tail when a later page fails", async () => {
+    h.transport = async ({ page: p }: any) => {
+      if (p >= 2) return failed("company-preferences");
+      return page(jobs(range(1, 25)), true);
+    };
+    render(<JobsPage />);
+    await flush();
+    await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThanOrEqual(25));
+
+    // The chain reaches page 2 on its own, which fails with the named read.
+    await flush();
+    await flush();
+
+    // Nothing was cleared, and the block that replaces a list never appears over rows we still have.
+    expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThanOrEqual(25);
+    expect(screen.queryByTestId("search-degraded-state")).toBeNull();
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent || "").toContain("saved company filter");
+    expect(alert.textContent || "").toContain("next page did not load");
+    expect(alert.textContent || "").not.toContain("jobs directory");
+  }, 20000);
+
+  it("still says the plain continuation sentence for an unnamed failure", async () => {
+    h.transport = async ({ page: p }: any) => {
+      if (p >= 2) return { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "boom" };
+      return page(jobs(range(1, 25)), true);
+    };
+    render(<JobsPage />);
+    await flush();
+    await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThanOrEqual(25));
+    await flush();
+    await flush();
+
+    expect(screen.getByRole("alert").textContent || "").toContain("Couldn't load more jobs.");
+  }, 20000);
+});
+
+describe("a caller error still takes the card it always took", () => {
+  it("a 400 the page sent by mistake keeps the card, its generic sentence and its Retry", async () => {
+    // The route answers 400 for a malformed param; the service answers it once, without a retry (see
+    // feedCallerErrorOneRequest). Nothing about the reader's surface changes: the card, the generic sentence and the
+    // Retry are the same as before that change, because the field-level message is still an open design decision.
+    h.transport = async () => ({ jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, error: "bad-request" });
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 8000 });
+    expect(screen.getByTestId("feed-failure-copy").textContent || "").toContain("temporary issue querying the jobs directory");
+    expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeNull();
+  }, 20000);
+});
