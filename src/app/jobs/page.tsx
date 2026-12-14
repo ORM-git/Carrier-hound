@@ -599,19 +599,30 @@ function JobsPageInner() {
   // than taking a prop: a Next page's default export cannot declare props (that is what failed the build on #2342).
   // Read in an effect, never during render, so the prerendered HTML and the first client paint agree.
   const [demo, setDemo] = useState(false);
+  // The URL the page was opened at, captured during the first render. The filter-sync effect rewrites the query string
+  // on its first pass - it deletes a category the page has not restored yet - so an effect that read location.search
+  // afterwards saw a URL the demo's own params had already been stripped from. That is why the pricing return put the
+  // guest back on step 1 (owner report, 14 Dec).
+  const demoEntryRef = useRef<{ active: boolean; category: string; phase: DemoPhase } | null>(null);
+  if (demoEntryRef.current === null && typeof window !== "undefined") {
+    demoEntryRef.current = {
+      active: window.location.pathname.replace(/\/+$/, "") === DEMO_ROUTE,
+      ...parseDemoQuery(window.location.search),
+    };
+  }
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    if (window.location.pathname.replace(/\/+$/, "") === DEMO_ROUTE) setDemo(true);
+    if (demoEntryRef.current?.active) setDemo(true);
   }, []);
 
-  const [demoPhase, setDemoPhase] = useState<DemoPhase | null>(demo ? "category" : null);
+  const [demoPhase, setDemoPhase] = useState<DemoPhase | null>(null);
   const [demoCategory, setDemoCategory] = useState("");
-  const [demoResolved, setDemoResolved] = useState(!demo);
+  const [demoResolved, setDemoResolved] = useState(false);
   const [demoStepIndex, setDemoStepIndex] = useState(0);
+  const [demoNotice, setDemoNotice] = useState("");
 
   useEffect(() => {
-    if (!demo || typeof window === "undefined") return;
-    const { category, phase } = parseDemoQuery(window.location.search);
+    if (!demo || !demoEntryRef.current) return;
+    const { category, phase } = demoEntryRef.current;
     setDemoCategory(category);
     if (category) setSelectedCategory(category);
     setDemoPhase(phase);
@@ -654,9 +665,27 @@ function JobsPageInner() {
   // is. That is the ship-dark state: the category step still renders, and picking a category falls back to the
   // sign-up path the landing CTA used before the demo existed, rather than dead-ending on an empty feed.
   useEffect(() => {
-    if (!demo || demoFeed.status !== "unavailable") return;
-    router.push(`/signup?next=${encodeURIComponent("/jobs")}`);
-  }, [demo, demoFeed.status, router]);
+    if (!demo || !demoResolved) return;
+    // Only the funnel being dark sends a guest to the sign-up path. Every other failure goes back to step 1 with a
+    // line, so a mismatch between what the demo asked for and what the server has can never quietly become "sign up".
+    if (demoFeed.status === "unavailable") {
+      router.push(`/signup?next=${encodeURIComponent("/jobs")}`);
+      return;
+    }
+    if (demoFeed.status === "empty" || demoFeed.status === "error" || demoFeed.status === "rate_limited") {
+      setDemoNotice(
+        demoFeed.status === "empty"
+          ? "No demo jobs in that category just now. Pick another one."
+          : demoFeed.status === "rate_limited"
+            ? "That is a lot of demo starts in a row. Try again in a few minutes, or pick another category."
+            : "The demo could not load that category. Pick another one."
+      );
+      setDemoPhase("category");
+      setDemoCategory("");
+      setSelectedCategory("");
+      if (typeof window !== "undefined") window.history.replaceState({}, "", DEMO_ROUTE);
+    }
+  }, [demo, demoResolved, demoFeed.status, router]);
   const [apiSimilarJobs, setApiSimilarJobs] = useState<LiveJob[]>([]);
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
   const [detailStatus, setDetailStatus] = useState<"not-found" | "expired" | null>(null);
@@ -2050,7 +2079,11 @@ function JobsPageInner() {
     // unmasked, so the page's own filter pipeline never runs on them - a hidden-job list or a saved filter would
     // silently empty the tour. After the pricing return the guest feed's masked rows stay, with the one open row on
     // top, which is the state the funnel exists to end in.
-    if (demo && demoPhase === "tour" && demoFeed.rows.length) return demoFeed.rows;
+    // Before the demo's own state is known, render nothing rather than the guest feed: the masked rows of a guest feed
+    // arriving first and being replaced by the demo's unmasked ones is a flash that reads as "masked on one pass,
+    // unmasked on another" (keeper, 14 Dec). Same rule during the tour: the demo's rows or skeletons, never the feed's.
+    if (demo && !demoResolved) return [];
+    if (demo && demoPhase === "tour") return demoFeed.rows;
     if (demo && demoPhase === "post_pricing" && demoFeed.topRow) {
       const openJob = demoFeed.topRow;
       return [openJob, ...liveJobs.filter((job) => job.id !== openJob.id)];
@@ -3102,7 +3135,9 @@ function JobsPageInner() {
   return (
     <DemoFunnelProvider flags={demoFlags}>
     <div className={`cm-jobs-reference ${isListView ? "cm-mobile-list" : "cm-mobile-detail"} min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans`}>
-      {demo && demoResolved && demoPhase === "category" && <DemoCategoryStep onPick={pickDemoCategory} />}
+      {demo && demoResolved && demoPhase === "category" && (
+        <DemoCategoryStep onPick={pickDemoCategory} notice={demoNotice} />
+      )}
       {/* <GuideHeader /> replaced by unified AppIconRail / AppTopBar shell before and after login (!user) */}
 
       {/* Left Icon Rail (fixed 72px wide narrow / 240px expanded on desktop, bottom tab bar on mobile) */}

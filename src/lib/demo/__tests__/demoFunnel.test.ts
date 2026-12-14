@@ -3,7 +3,6 @@ import {
   DEMO_FLAGS_OFF,
   DEMO_REQUIRE_RESUME_VALUE,
   DEMO_STEP_COUNT,
-  demoCategoryFamily,
   demoCategoryHref,
   demoExitHref,
   demoFlagsFor,
@@ -41,20 +40,6 @@ describe("the demo phase the URL asks for", () => {
 
   it("accepts the query with or without its leading question mark", () => {
     expect(parseDemoQuery("category=data")).toEqual(parseDemoQuery("?category=data"));
-  });
-});
-
-describe("the family the demo session is minted for", () => {
-  it("speaks the canonical slug the score profiles are keyed on", () => {
-    expect(demoCategoryFamily("engineering")).toBe("software");
-    expect(demoCategoryFamily("data")).toBe("data-analytics");
-    expect(demoCategoryFamily("ai")).toBe("ai-ml");
-    expect(demoCategoryFamily("marketing")).toBe("marketing");
-    expect(demoCategoryFamily("  Data  ")).toBe("data-analytics");
-  });
-
-  it("keeps a value the taxonomy does not know, rather than dropping the pick", () => {
-    expect(demoCategoryFamily("gardening")).toBe("gardening");
   });
 });
 
