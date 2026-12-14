@@ -185,23 +185,17 @@ describe("JobsProductTour Component", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("renders 3 defined steps in order and progresses through Next/Back/Complete", () => {
-    // The "facts" step (Listing Facts panel) was removed along with the panel itself.
-    expect(TOUR_STEPS).toHaveLength(3);
-    expect(TOUR_STEPS.map((s) => s.id)).toEqual(["filters", "details", "apply"]);
+  it("renders the 5 defined steps in order and progresses through Next/Back/Complete", () => {
+    // Owner, 14 Dec: "5 step dem". Search and the card's match score joined the three original steps.
+    expect(TOUR_STEPS).toHaveLength(5);
+    expect(TOUR_STEPS.map((s) => s.id)).toEqual(["search", "filters", "save", "details", "apply"]);
 
     // Create target elements in DOM
-    const filterEl = document.createElement("button");
-    filterEl.setAttribute("data-tour", "tour-filters");
-    document.body.appendChild(filterEl);
-
-    const detailsEl = document.createElement("button");
-    detailsEl.setAttribute("data-tour", "tour-job-details");
-    document.body.appendChild(detailsEl);
-
-    const applyEl = document.createElement("button");
-    applyEl.setAttribute("data-tour", "tour-job-apply");
-    document.body.appendChild(applyEl);
+    for (const anchor of ["tour-search", "tour-filters", "tour-save", "tour-job-details", "tour-job-apply"]) {
+      const el = document.createElement("button");
+      el.setAttribute("data-tour", anchor);
+      document.body.appendChild(el);
+    }
 
     const handleComplete = vi.fn();
     const handleExit = vi.fn();
@@ -214,23 +208,28 @@ describe("JobsProductTour Component", () => {
       />
     );
 
-    // Step 1: Adjust Your Job Preferences
-    expect(screen.getByText("Adjust Your Job Preferences")).toBeInTheDocument();
-    expect(screen.getByText(/1 of 3/i)).toBeInTheDocument();
+    // Step 1: search
+    expect(screen.getByText("Search for a role or a company")).toBeInTheDocument();
+    expect(screen.getByText(/1 of 5/i)).toBeInTheDocument();
 
-    // Click Next -> Step 2
+    // Click Next -> Step 2: filters
     fireEvent.click(screen.getByRole("button", { name: /Next/i }));
-    expect(screen.getByText("View Job Details")).toBeInTheDocument();
-    expect(screen.getByText(/2 of 3/i)).toBeInTheDocument();
+    expect(screen.getByText("Adjust Your Job Preferences")).toBeInTheDocument();
+    expect(screen.getByText(/2 of 5/i)).toBeInTheDocument();
 
     // Click Back -> Step 1
     fireEvent.click(screen.getByRole("button", { name: /Back/i }));
-    expect(screen.getByText("Adjust Your Job Preferences")).toBeInTheDocument();
+    expect(screen.getByText("Search for a role or a company")).toBeInTheDocument();
 
-    // Advance to Step 3
-    fireEvent.click(screen.getByRole("button", { name: /Next/i })); // to step 2
-    fireEvent.click(screen.getByRole("button", { name: /Next/i })); // to step 3
+    // Advance to the last step
+    fireEvent.click(screen.getByRole("button", { name: /Next/i })); // filters
+    fireEvent.click(screen.getByRole("button", { name: /Next/i })); // save
+    expect(screen.getByText("Save a job you like")).toBeInTheDocument();
+    expect(screen.getByText(/3 of 5/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Next/i })); // details
+    fireEvent.click(screen.getByRole("button", { name: /Next/i })); // apply
     expect(screen.getByText("Apply")).toBeInTheDocument();
+    expect(screen.getByText(/5 of 5/i)).toBeInTheDocument();
 
     // Click Done button -> onComplete
     const finishBtn = screen.getByRole("button", { name: /Done/i });
