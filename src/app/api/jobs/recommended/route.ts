@@ -1228,7 +1228,12 @@ async function getHandler(
     // reader's rows because the pool is pre-personalisation by construction.
     // Bypassed when anything personal shapes the query itself (industry RPC, preference exclusions, excluded skills
     // change the select), and on the DB-paged and shared-ranking-cache paths, which carry their own semantics.
-    const poolCacheEligible = !dbPaging && !cachedIds && !industryActive && !preferenceExclusionsActive(prefExclusions) && excludedSkillKeys.length === 0;
+    // An excluded skill no longer bypasses the cache. It never changed the WHERE clause - the exclusion is applied to the
+    // rows in memory (applySkillExclusion) - it changed the SELECT list, which now travels in the key as its own marker.
+    // Measured live 15 Dec: the same request is poolcache miss 1,009ms / total 1,255ms / wall 2,362ms against hit 4-6ms
+    // / total 212-216ms / wall 1,109-1,146ms, and a reader with an exclusion set was paying the miss on every request
+    // because of this condition. The real reader has one (Terraform). Same queries, strictly fewer of them.
+    const poolCacheEligible = !dbPaging && !cachedIds && !industryActive && !preferenceExclusionsActive(prefExclusions);
     const poolCacheName = (() => {
       if (!poolCacheEligible) return null;
       const paramsSignature = Array.from(searchParams.entries())
@@ -1243,8 +1248,11 @@ async function getHandler(
       // (or an explicit ?eligibility=on|off, which is already in the params signature) - not part of `answers`. Two
       // readers with identical answers and different saved preferences therefore build DIFFERENT pool SQL, so the
       // flag belongs in the key. Without it one reader's narrowed pool would be served to the other.
+      // `skills` is part of the key because the exclusion needs that column: a pool read with it and one without are
+      // different row shapes, and a cached row set that lacks skills cannot have the exclusion applied to it.
       return `feedpool:v1:${targetTable}:${RECOMMENDED_POOL_SIZE}:${paramsSignature}:${fnv1aHex(JSON.stringify(answers))}`
-        + `:${getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) ?? ""}:${tierContinuationOn ? 1 : 0}:${isEligibilityActive ? 1 : 0}`;
+        + `:${getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) ?? ""}:${tierContinuationOn ? 1 : 0}:${isEligibilityActive ? 1 : 0}`
+        + `:${needsSkillsForExclusion ? "skills" : "plain"}`;
     })();
     let poolCacheState: "hit" | "miss" | "off" = "off";
     let poolOutcome: { kind: "ok"; result: any } | { kind: "timeout" };
