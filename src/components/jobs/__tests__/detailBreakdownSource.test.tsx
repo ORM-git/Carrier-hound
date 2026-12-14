@@ -100,7 +100,7 @@ describe("match score panel: one scorer for the total and its bars", () => {
     show(base({ matchScore: 92, scoreRevision: "rev1.f.1", matchBreakdown: { skills: 100, experience: 100, seniority: 100, industry: 100, recency: 100 } }), false);
     expect(screen.queryByTestId("mobile-pref-score")).toBeNull();
     const tiles = screen.getAllByTestId(/match-tile/);
-    expect(tiles).toHaveLength(5); // the total plus the four parts, masked
+    expect(tiles).toHaveLength(4); // this reader has no breakdown, so the fit tiles draw: overall plus three
     expect(tiles[1].textContent).toContain("••%");
   });
 });

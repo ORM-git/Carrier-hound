@@ -285,7 +285,7 @@ describe("masking", () => {
     });
     const section = screen.getByTestId("mobile-pref-score");
     expect(screen.queryByTestId("mobile-match-score")).toBeNull();
-    expect(tileTexts(section)).toEqual(["62% Good match", "100% Skills", "80% Industry", "67% Seniority"]);
+    expect(tileTexts(section)).toEqual(["62% Good match", "100% Skills", "50% Experience", "67% Seniority", "80% Industry"]);
     expect(screen.getByTestId("mobile-match-resume-nudge")).toBeTruthy();
   });
 
@@ -319,7 +319,7 @@ describe("masking", () => {
     expect(screen.queryByTestId("desktop-match-resume-nudge")).toBeNull();
     // The browser breakdown still needs the rich confirmed fields, which this door does not produce.
     const section = screen.getByTestId("mobile-pref-score");
-    expect(tileTexts(section)).toEqual(["62% Good match", "100% Skills", "80% Industry", "67% Seniority"]);
+    expect(tileTexts(section)).toEqual(["62% Good match", "100% Skills", "50% Experience", "67% Seniority", "80% Industry"]);
   });
 
   it("a resume on record that could not be used keeps the nudge, worded as confirm rather than add", () => {
@@ -351,9 +351,11 @@ describe("masking", () => {
     for (const label of ["Experience", "Recency"]) {
       expect(desktop.textContent).not.toContain(label);
     }
-    for (const label of ["Experience Level", "Skill", "Role Match"]) {
+    for (const label of ["Experience Level", "Role Match"]) {
       expect(desktop.textContent).not.toContain(label);
     }
+    // The fit sub-score is called "Skill"; the resume part beside it is "Skills". Only the fit label is the leak.
+    expect(desktop.textContent).not.toMatch(/\bSkill\b/);
   });
 
   it("desktop: Free never shows a stale Pro-tier (.p.) server score, and with no server score there is no card", () => {

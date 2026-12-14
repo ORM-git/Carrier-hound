@@ -1,13 +1,11 @@
 // Frozen copy of src/lib/jobs/recommendations.ts, kept ONLY as the reference implementation for
 // rankingEquivalence.test.ts. Do not edit or import from app code.
 //
-// Re-frozen on 14 Dec 2026 at MATCH_SCORE_VERSION 6, for the resume-led scoring change of that day: with a parsed
-// resume the Role tile is the resume's titles, the Experience tile is its years against the job's level band, and the
-// Resume tile is its skills (0-33) and field (0-12); the saved preferences answer only the parts the resume does not
-// cover, and the total is a weighted mix of the five tiles (role 30, resume 36, experience 16, location 12, job type
-// 6) on a 30 base, plus recency and saved preferred skills. The previous freeze was at version 5 (the role-dominant
-// formula). This file's job is to catch the next edit to the scorer that nobody mirrors here, so it is re-frozen
-// whenever the formula changes on purpose - never edited to make a comparison pass.
+// Re-frozen on 14 Dec 2026 at MATCH_SCORE_VERSION 7, for the resume-led scoring change of that day: the number is the
+// parsed resume compared against the job on four parts - skills, experience, seniority, industry - each skipped when
+// the job does not state it, with no preference parts, no base and no saved-level damping (that stays as an
+// eligibility rule only). This file's job is to catch the next edit to the scorer that nobody mirrors here, so it is
+// re-frozen whenever the formula changes on purpose - never edited to make a comparison pass.
 /**
  * src/lib/jobs/recommendations.ts
  *
@@ -1140,8 +1138,10 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // the breakdown because the page-order tie-break reads it.
   const recencyScore = recencyPoints(job, now);
 
-  // Seniority damping is an eligibility rule the owner set for mid readers and it stays: a title far above the reader's own
-  // saved level lowers the number without ever reaching 0.
+  // Owner, 14 Dec (second shape): the number is the four parts and nothing else. The saved-level damping that used to
+  // multiply it does not any more - a hidden factor is a number the four tiles cannot explain, and the saved level is a
+  // preference, which he took out of the number. What survives is the eligibility half: a title far above the reader's
+  // saved level is not offered at all.
   const seniorityFactor = Math.min(entrySeniorityFactor, userExp === "mid" ? seniorityFactorForMid(title) : 1);
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
   if (seniorityFactor === 0) {
@@ -1160,7 +1160,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // The number is the resume match itself, 0-99: 99 x the weighted mix of the four stated parts. There is no base any more -
   // a base was what let a row score with no resume at all, and the resume is now the only input. A row whose parts are all
   // unstated scores 0 with the reason saying so, rather than being handed a flattering floor.
-  const totalScore = 99 * mix * seniorityFactor;
+  const totalScore = 99 * mix;
 
   return {
     job,

@@ -176,36 +176,51 @@ function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = ""
 function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: {
   overall: number | null; parts: { label: string; value: number | null; unknownLabel?: string }[]; matchLabel: string; testId: string; className?: string;
 }) {
-  const tiles: ScoreTile[] = [{ label: "Overall", value: overall, overall: true }, ...parts];
+  // Owner, 14 Dec (second shape): the overall is the headline, and the row under it is the four parts - always four,
+  // always the same order, whatever their values. A part the job does not state keeps its tile and shows its own
+  // words ("Not stated") rather than shortening the row: the row used to draw the three parts that contributed most,
+  // so which tiles appeared changed from job to job, which is exactly what he ruled out.
   return (
     <section data-testid={testId} aria-labelledby={`${testId}-heading`} className={`space-y-2.5 ${className}`}>
       <h2 id={`${testId}-heading`} className="text-[16px] font-bold text-[#0F172A]">Match Score</h2>
-      {/* Owner, 14 Dec, on his phone screenshot: all four score tiles on one line. The phone row gives the
-          overall tile 1.2 shares so its tier label ("Good match") reads in full at 360 and 390; from sm up the
-          block keeps the three-column grid it has always had. */}
-      <dl className="grid grid-cols-[1.2fr_1fr_1fr_1fr] sm:grid-cols-3 gap-1.5 sm:gap-2">
-        {tiles.map(({ label, value, overall: isOverall, unknownLabel }: { label: string; value: number | null; overall?: boolean; unknownLabel?: string }) => (
+      <dl>
+        <div data-testid="match-tile-overall" className="flex items-baseline gap-1 text-[#0F172A]">
+          <dd className="flex items-baseline gap-px leading-none">
+            {overall !== null ? (
+              <>
+                <span className="font-black text-[26px] tabular-nums">{overall}</span>
+                <span className="text-[12px] font-semibold text-[#475569]">%</span>
+              </>
+            ) : (
+              <span className="font-semibold text-[26px] text-[#94A3B8]">—</span>
+            )}
+          </dd>
+          <dt className="ml-1 text-[11px] font-bold uppercase tracking-wide text-[#1E3A8A]">{matchLabel}</dt>
+        </div>
+      </dl>
+      <dl className="grid grid-cols-4 gap-1.5 sm:gap-2">
+        {parts.map(({ label, value, unknownLabel }: { label: string; value: number | null; unknownLabel?: string }) => (
           <div
             key={label}
-            data-testid={isOverall ? "match-tile-overall" : "match-tile"}
-            className={`flex flex-col overflow-hidden rounded-xl border min-w-0 ${isOverall ? "border-[#93C5FD] bg-white shadow-sm" : "border-[#E2E8F0] bg-white"}`}
+            data-testid="match-tile"
+            className="flex flex-col overflow-hidden rounded-xl border min-w-0 border-[#E2E8F0] bg-white"
           >
             <dd className="flex-1 flex items-baseline justify-center gap-px px-1 pt-3 pb-2.5 leading-none text-[#0F172A]">
               {value !== null ? (
                 <>
-                  <span className={`${isOverall ? "font-black" : "font-semibold"} text-[22px] min-[360px]:text-[26px] sm:text-[30px] tabular-nums`}>{value}</span>
+                  <span className="font-semibold text-[22px] min-[360px]:text-[26px] sm:text-[30px] tabular-nums">{value}</span>
                   <span className="text-[11px] sm:text-xs font-semibold text-[#475569]">%</span>
                 </>
               ) : unknownLabel ? (
-                // A part the reader never set says so, in words. A dash reads as "we could not measure it"; "Not set"
-                // says why (owner, 13 Dec: an unset preference must never render as a zero score).
+                // A part the job or the resume does not state says so, in words. A dash reads as "we could not
+                // measure it"; "Not stated" says why.
                 <span className="font-semibold text-[13px] sm:text-sm text-[#94A3B8]">{unknownLabel}</span>
               ) : (
                 <span className="font-semibold text-[22px] min-[360px]:text-[26px] sm:text-[30px] text-[#94A3B8]">—</span>
               )}
             </dd>
-            <dt className={`px-0 sm:px-1 pb-2 text-center text-[11px] font-semibold leading-tight truncate ${isOverall ? "text-[#1D4ED8]" : "text-[#475569]"}`}>
-              {isOverall ? matchLabel : label}
+            <dt className="px-0 sm:px-1 pb-2 text-center text-[11px] font-semibold leading-tight truncate text-[#475569]">
+              {label}
             </dt>
           </div>
         ))}
@@ -1191,7 +1206,7 @@ export default function JobDetailView({
               className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"
               matchLabel={matchLabel}
               overall={matchScore}
-              parts={topContributionParts(prefParts)}
+              parts={prefParts}
             />
           ) : prefParts ? (
             // Same row, same explanation: the phone prints the ring's number and the same basis sentence the desktop
