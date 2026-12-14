@@ -113,7 +113,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
   const canSeeLocation = (locationVisible ?? isPro) && job.comp_masked !== true;
   const showLocation = !canSeeLocation || !facts.locationRepeatsWorkModel;
   const arrivalAt = cmArrivalAt(job);
-  // Card chips outside the score panel. Each one is a fact the row carries; nothing is inferred.
+  // The panel's ticked lines. Each one is a fact the row carries; nothing is inferred.
   const location = locationSummary(facts.location);
   // Applicant count: wired end to end but NOT rendered (owner, 14 Dec: no empty slot and no invented number until
   // real counts exist). jobs.applicant_count is 0 of 689,500 active rows today. The label and the payload field stay
@@ -315,23 +315,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                   </div>
                                 </div>
 
-                                {/* Chips outside the score panel (owner, 14 Dec: the panel keeps the ring and the
-                                    band only; the sponsor and growth chips sit in the card body, as the reference
-                                    does). A chip prints only on a fact the row carries: sponsorship is the posting's
-                                    own stated_yes. Growth has no source in our data yet, so no chip is invented. */}
-                                {chips.length > 0 && (
-                                  <div data-testid="card-extra-chips" className="flex flex-wrap items-center gap-1.5">
-                                    {chips.map((chip) => (
-                                      <span
-                                        key={chip}
-                                        className="inline-flex items-center h-[22px] px-2 rounded-md text-[11px] font-semibold border border-[#BFDBFE] bg-[#EFF6FF] text-[#1E40AF]"
-                                      >
-                                        + {chip}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-
                                 {whyBlock}
 
                                 {/* Horizontal divider 2: thin 1px light gray line */}
@@ -478,6 +461,20 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                         ? <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">{verdict}</div>
                                         : null;
                                     })()}
+
+                                    {/* Ticked lines live INSIDE the panel, under the band, where the reference puts
+                                        them ("H1B Sponsor Likely", "Growth Opportunities"). A line prints only on a
+                                        fact the row carries; growth has no source in our data, so it is absent. */}
+                                    {chips.length > 0 && (
+                                      <div data-testid="card-panel-ticks" className="w-full mt-2 space-y-0.5 text-left pl-1">
+                                        {chips.map((chip) => (
+                                          <div key={chip} className="flex items-center gap-1 text-[10px] text-slate-300">
+                                            <span className="text-blue-300 font-bold">✓</span>
+                                            <span className="truncate">+ {chip}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
 
                                   {isPro && job.applyUrl && showDestinationLabel && <div data-testid="desktop-apply-destination" className="text-[10px] text-slate-300" title="Initial apply URL only. Employer ownership and redirects have not been verified.">{destinationLabel}</div>}
