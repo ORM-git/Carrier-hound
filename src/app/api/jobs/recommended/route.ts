@@ -2399,15 +2399,18 @@ async function cheapDegradedResponse(
   // were Free. The card already has an honest state for "we do not know" ("Plan unconfirmed"); this path has to say so
   // instead of claiming Free.
   const signedIn = Boolean(req.headers.get("authorization") || req.headers.get("Authorization"));
-  const answer = (body: any, status: number, reason: string) => {
+  const answer = (body: any, status: number, reason: string, relaxedHeader: string = "none") => {
     timing.finish(status);
     const response = NextResponse.json(body, {
       status,
       headers: {
         "x-cm-degraded": reason,
-        // Same convention as the healthy path: always present, `none` when nothing relaxed. A degraded page has
-        // relaxed nothing, and an absent header used to mean both that and "the header was dropped".
-        "x-cm-relaxed": "none",
+        // Always present, and `none` only when this answer really did keep every filter the reader set. It used to be
+        // hardcoded `none` under a comment saying a degraded page has relaxed nothing, while the read below ignored
+        // location, country, level, job type, work model, salary floor, experience and date: the one answer that
+        // dropped everything claimed it had dropped nothing, and the page and the feed's end-of-list logic both read
+        // this header to decide whether rungs gave way.
+        "x-cm-relaxed": relaxedHeader,
         ...(status >= 500 ? { "Retry-After": "2" } : {}),
         "Server-Timing": `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"`,
       },
@@ -2434,10 +2437,45 @@ async function cheapDegradedResponse(
       : "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code";
     const slug = (params.get("category") || "").toLowerCase().trim();
     const cats = slug && slug !== "all" ? expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c)) : [];
+    // The reader's filters, read here because this answer is composed outside the handler that normally parses them.
+    // It used to read pageSize and category only: a Pro session with Location = San Francisco was answered with a
+    // Front Desk Coordinator in New York and an SDR in New York, on roughly one load in three.
+    const locationParam = (params.get("location") || "").trim();
+    const countryCodeParam = (params.get("country_code") || params.get("countryCode") || "").trim();
+    const countryParam = (params.get("country") || "").trim();
+    const jobTypeParam = (params.get("jobType") || "").trim();
+    const levelParam = (params.get("level") || "").trim();
+    const experienceParam = (params.get("experience") || params.get("exp") || "").trim();
+    const workModelParam = (params.get("workModel") || "").trim();
+    const remoteOnly = params.get("remoteOnly") === "true";
+    const dateParam = (params.get("datePosted") || params.get("date") || "").trim();
+    const salaryFloor = Number.parseInt((params.get("salaryMin") || params.get("salary_min") || "").trim(), 10);
+    const eligibilityCodes = normalizeEligibleCountries([countryCodeParam, countryParam].filter(Boolean)).codes;
+    const eligibilityNames = countryParam ? [countryParam] : [];
+    // What this read still cannot carry, named instead of hidden. The rung vocabulary is the ladder's own, so the page
+    // and the end-of-list logic read one language: job type, seniority, work model, date and the country filter are not
+    // carried here; the location and the reader's eligibility are (below). The salary floor is carried, never dropped -
+    // a stated floor is not something this route gets to overrule.
+    const droppedFilters: Relaxation[] = [];
+    if (jobTypeParam && jobTypeParam.toLowerCase() !== "all") droppedFilters.push("job_type");
+    if (levelParam || experienceParam) droppedFilters.push("seniority");
+    if (workModelParam || remoteOnly) droppedFilters.push("work_model");
+    if (dateParam) droppedFilters.push("date");
+    if (countryParam || countryCodeParam) droppedFilters.push("other_countries");
+    const relaxedHeader = droppedFilters.length > 0 ? droppedFilters.join(",") : "none";
+    const relaxedBody = droppedFilters.length > 0 ? { relaxed: { rungs: droppedFilters, labels: rungLabels(droppedFilters) } } : {};
     const read = async (withCategory: boolean) => {
       let q = admin.from(targetTable).select(cols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) q = q.eq("is_active", true);
       if (withCategory && cats.length > 0) q = q.in("category", cats);
+      // The filters this path CAN carry, using the same predicates the pool itself uses so the rows are the reader's:
+      // the location filter through the shared resolver (the trigram clause the pool applies), the eligibility subset
+      // the route already probes with (eligibilityIndexedFilter: the partial btree on country_code and the GIN trigram
+      // on location), and the salary floor. If one of these makes the cheap read too slow it answers null and the 503
+      // below says so - being slow is recoverable, answering a San Francisco filter with New York is not.
+      if (locationParam) q = applyLocationPoolFilter(q, locationParam);
+      if (eligibilityCodes.length > 0 || eligibilityNames.length > 0) q = q.or(eligibilityIndexedFilter(eligibilityCodes, eligibilityNames));
+      if (Number.isFinite(salaryFloor) && salaryFloor > 0) q = q.gte("salary_min", salaryFloor);
       const query = Promise.resolve(q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize));
       query.catch(() => undefined);
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2533,6 +2571,7 @@ async function cheapDegradedResponse(
       jobs,
       totalCount: null,
       degraded: reason,
+      ...relaxedBody,
       hasNextPage: incomingCursor ? true : Boolean(jobs.length),
       // A resolved Pro reader is told Pro, and the rows above are theirs to read. Only a request whose entitlement is
       // still unknown says so, instead of claiming Free.
@@ -2541,7 +2580,7 @@ async function cheapDegradedResponse(
       page: 1,
       pageSize,
       ...anchor,
-    }, 200, reason);
+    }, 200, reason, relaxedHeader);
   } catch (err: any) {
     baseLog.error("Deadline fallback failed", { error: err?.message || err });
     return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
