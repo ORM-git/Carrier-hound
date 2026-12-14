@@ -29,8 +29,11 @@ The ledger goal (row 82) is an audit target. No owner message approving it as a 
 - Per-source rows are `report.sources[]`. The columns the aggregator reads are `PER_SOURCE_COLUMNS`
   (from source: `scripts/scraper/ingest_report.py:21-22`).
 - No `ingest_runs` change, and no edit to `scripts/ingest.ts` or `src/lib/observability/sourceHealth.ts`.
-  - from source: `ingest_runs` has one writer, `scripts/ingest.ts:1129` (`:261, 264, 553` are reads). The Python
-    pipeline does not write it.
+  - from source: `scripts/ingest.ts:1129` writes `ingest_runs`, and it is not the only writer. Corrected 14 Dec 2026:
+    the Python pipeline writes it too - `scripts/scraper/run_ingestion.py` opens a row in `start_ingest_run` and closes
+    it in `record_ingest_run` (with `finish_ingest_run` as the fallback). Those writes were being rejected with HTTP 400
+    because the start row carries a top-level `coverage` key that production `ingest_runs` does not have, which is why
+    no Python row was ever seen: absence of a row is not absence of a writer.
   - #791 (opt-in per-source freshness evaluator) is now merged as `69c97d92`. Whether #557 is still open is
     **unverified** (GitHub API not reachable from this session).
 

@@ -47,18 +47,22 @@ const REAL_GROUPED_ROWS = [
 function makeClient(groups: any[]) {
   const logs: string[] = [];
   const client = {
-    from: (table: string) => ({
-      select: () => ({
-        order: () => ({
-          limit: () => ({
-            maybeSingle: async () =>
-              table === "ingest_runs"
-                ? { data: { finished_at: "2026-12-12T21:17:56.081+00:00", total_active: 9, total_verified: 7 }, error: null }
-                : { data: null, error: null },
-          }),
-        }),
-      }),
-    }),
+    // A chainable stub: the ingest_runs read now filters status before it orders, and a stub that modelled only
+    // select/order/limit would fail on the new call instead of answering what the real client answers.
+    from: (table: string) => {
+      const row =
+        table === "ingest_runs"
+          ? { data: { finished_at: "2026-12-12T21:17:56.081+00:00", total_active: 9, total_verified: 7 }, error: null }
+          : { data: null, error: null };
+      const q: any = {
+        select: () => q,
+        in: () => q,
+        order: () => q,
+        limit: () => q,
+        maybeSingle: async () => row,
+      };
+      return q;
+    },
     rpc: async () => ({ data: groups, error: null }),
   };
   const originalLog = console.log;

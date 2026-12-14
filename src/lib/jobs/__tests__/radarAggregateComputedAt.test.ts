@@ -27,6 +27,7 @@ function makeClient(finishedAt: string | null) {
       this.table = table;
     }
     select() { return this; }
+    in() { return this; }
     or() { return this; }
     eq() { return this; }
     order() { return this; }
