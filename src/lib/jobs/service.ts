@@ -70,6 +70,12 @@ export interface LiveJob {
    */
   experience?: string | null;
   category: string;
+  /**
+   * Whether the route's own category predicate admitted this row (recommended feed only, and only when a category
+   * filter is resolved). A bridged chip is answered by title terms, so its rows carry another category's value and
+   * only this field can say they belong above the boundary.
+   */
+  categoryMatch?: boolean;
   role_category?: RoleCategory | string | null;
   company_category?: CompanyCategory | string | null;
   /** companies.industry: the sector id (24-value closed list), null when the company has not been classified. */

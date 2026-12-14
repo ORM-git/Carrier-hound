@@ -65,7 +65,7 @@ import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
-import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
+import { categoryFilterOrClause, categoryFilterSpec, matchesCategorySpec } from "@/lib/jobs/categoryTitleFallback";
 import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
 import { orderPageRows } from "@/lib/jobs/pageOrder";
@@ -1993,7 +1993,21 @@ async function getHandler(
 
     // Format response according to entitlement (Masked for Free, Unmasked for Pro)
     tierProvenance = markDegradedRows(paginatedJobs as any[], tierProvenance, degradedReason);
+    // What the boundary is drawn from, per row. A bridged chip (cyber-security, mobile-dev) is answered entirely by
+    // title terms because ingestion never writes those slugs, so its rows are stored devops, engineering or other and
+    // no value set can name them - the fact is per row, not per request. The stamp comes from the same spec the query
+    // above used, through the same module, so it cannot disagree with the filter that admitted the row: a row the
+    // predicate accepted is above the boundary, and a row it would reject (anything the ladder relaxed in, a tail or
+    // continuation row) stays below it.
+    const appliedCategorySpec = categoryResolution.kind === "resolved"
+      ? categoryFilterSpec(categoryResolution.key) ?? { categories: [categoryResolution.key], terms: [], exclude: [], allow: [] }
+      : null;
+    const categoryMatchOf = (row: any): boolean | undefined => appliedCategorySpec
+      ? matchesCategorySpec({ category: row?.category, title: row?.title }, appliedCategorySpec)
+      : undefined;
+
     const formattedJobs = paginatedJobs.map((row: any) => {
+      const categoryMatch = categoryMatchOf(row);
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = originalSalary;
 
@@ -2038,6 +2052,7 @@ async function getHandler(
           scoreBasis: scoreBasisOf(sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt)),
           scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswersFor(row)),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
+          ...(categoryMatch === undefined ? {} : { categoryMatch }),
         }, lockOn, true);
       }
 
@@ -2074,6 +2089,7 @@ async function getHandler(
         scoreBasis: scoreBasisOf((isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null),
         scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
+        ...(categoryMatch === undefined ? {} : { categoryMatch }),
       }, lockOn, false);
     });
 
