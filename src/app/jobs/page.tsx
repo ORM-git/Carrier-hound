@@ -100,7 +100,7 @@ import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
 import { feedFailureSentence, type FeedFailureReason } from "@/lib/jobs/feedFailureReason";
 import { useSecondsUntil } from "@/lib/ui/useSecondsUntil";
-import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS } from "@/lib/jobs/feedBootstrapGate";
+import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS, TIER_SETTLE_RACE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/lib/jobs/activeFilterCount";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
@@ -1138,29 +1138,68 @@ function JobsPageInner() {
             .catch(() => null);
           return;
         }
+        // Preferences need only the session, and so does the profile read above. Issued together so the first page
+        // waits for one round trip rather than two: measured on live (84801731, 390) the profile finished and the
+        // preferences read started 4-9ms later, taking another 633-959ms before the feed could leave - the largest
+        // single piece of the pre-feed offset that is not the document itself.
+        const prefsPromise: Promise<UserPreferences | null> = getUserPreferences(u.id).catch(() => null);
         const candidateResult = await Promise.allSettled([candidatePromise]);
         if (cancelled) return;
         const cp = candidateResult[0].status === "fulfilled" ? candidateResult[0].value : null;
 
-        // Only the auth read and the profile gate the first page. Billing and the tracker are what the page
-        // DRAWS (the Pro badge, the saved/applied counts), not what it asks the server for: both job routes
-        // resolve entitlement from the session themselves and gate the Pro fields on that answer, so a feed
-        // fired before either lands cannot unlock Pro data. They now run beside the feed instead of in front
-        // of it, which is what put two serial reads (billing, then tracker+prefs) on the first page's path.
+        // Billing and the tracker are what the page DRAWS (the Pro badge, the saved/applied counts), not what it asks
+        // the server for: both job routes resolve entitlement from the session themselves and gate the Pro fields on
+        // that answer. They run beside the reads above instead of in front of them, which is what put two serial reads
+        // (billing, then tracker+prefs) on the first page's path. The tier is awaited below only because it is already
+        // in flight by then - see the note there.
         const proRead = getProAccessStatus(u?.id).catch(() => null);
         const trackerRead: Promise<{ apps: TrackedApplication[]; degraded: boolean }> = u
           ? getTrackedApplications(u.id)
               .then((apps) => ({ apps, degraded: false }))
               .catch(() => ({ apps: [] as TrackedApplication[], degraded: true }))
           : Promise.resolve({ apps: [] as TrackedApplication[], degraded: false });
-        // Preferences are part of the request itself (salary currency, saved filters), so they do gate it.
-        const prefs: UserPreferences | null = u ? await getUserPreferences(u.id).catch(() => null) : null;
+        // Preferences are part of the request itself (salary currency, saved filters), so they do gate it - they were
+        // just already in flight while the profile read was awaited.
+        const prefs: UserPreferences | null = u ? await prefsPromise : null;
         if (cancelled) return;
+        // The tier is raced, not awaited: #1528 keeps billing off the first page's critical path, so a stalled read
+        // costs the first page TIER_SETTLE_RACE_MS and no more. Within that bound it is normally already resolved
+        // (live: 240-669ms against the preferences' 633-959ms), which is what makes the first request deterministic -
+        // it goes out once, carrying the reader's preferences AND their tier, instead of depending on whether React
+        // coalesced two updates into one render. Past the bound the gate opens with the tier unknown and the answer is
+        // applied when it lands; the query key deliberately excludes the tier, so a late one only unlocks the rows on
+        // screen (Row 38) and never refetches.
+        const tierSettled = await new Promise<{ done: boolean; answer: { isPro?: boolean; isDefinitive?: boolean } | null }>(
+          (resolve) => {
+            const timer = setTimeout(() => resolve({ done: false, answer: null }), TIER_SETTLE_RACE_MS);
+            proRead
+              .then((answer) => {
+                clearTimeout(timer);
+                resolve({ done: true, answer });
+              })
+              .catch(() => {
+                clearTimeout(timer);
+                resolve({ done: true, answer: null });
+              });
+          },
+        );
+        if (cancelled) return;
+        const applyTier = (answer: { isPro?: boolean; isDefinitive?: boolean } | null) => {
+          setIsPro(Boolean(answer?.isPro));
+          setIsProDefinitive(Boolean(answer?.isDefinitive));
+        };
 
         setUser(u);
         setAccessContextReady(true);
         setCandidate(cp && cp.confirmedAt ? cp : null);
         setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
+        if (tierSettled.done) applyTier(tierSettled.answer);
+        else
+          proRead
+            .then((answer) => {
+              if (!cancelled) applyTier(answer);
+            })
+            .catch(() => null);
         if (u) {
           setPreferences(prefs);
           // The other door: a resume uploaded at onboarding Step 2 ranks the feed but leaves no
@@ -1172,11 +1211,6 @@ function JobsPageInner() {
             })
             .catch(() => {});
         }
-
-        const proRes = await proRead;
-        if (cancelled) return;
-        setIsPro(Boolean(proRes?.isPro));
-        setIsProDefinitive(Boolean(proRes?.isDefinitive));
 
         const trackerResult = await trackerRead;
         if (cancelled) return;
