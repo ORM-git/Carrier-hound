@@ -400,3 +400,42 @@ describe("owner item 3: no e-mail sign-in link on /login or /signup", () => {
     expect(auth.signInWithOtp).not.toHaveBeenCalled();
   });
 });
+
+// Live defect, 14 Dec: on the shipped build the step rendered UNDER the login modal (login card z-71, step wrapper
+// z-70), so a guest clicking "Sign up now" saw nothing change and neither button could be clicked - the hit test at
+// both button centres returned the email INPUT. Owner's call: one dialog at a time, so the step replaces the card.
+describe("owner item 6: the sign-up step replaces the login card instead of stacking on it", () => {
+  it("unmounts the card and its backdrop while the step is open, and puts them back on close", async () => {
+    await mount(<LoginPage />, "/login");
+    expect(screen.getByTestId("login-auth-card")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("login-signup-link"));
+    await act(async () => {});
+
+    expect(screen.queryByTestId("login-auth-card")).toBeNull();
+    expect(screen.queryByTestId("auth-backdrop")).toBeNull();
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(screen.getByTestId("signup-interstitial")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await act(async () => {});
+    expect(screen.getByTestId("login-auth-card")).toBeTruthy();
+    expect(screen.queryByTestId("signup-interstitial")).toBeNull();
+  });
+
+  it("View demo takes the demo funnel", async () => {
+    await mount(<LoginPage />, "/login");
+    fireEvent.click(screen.getByTestId("login-signup-link"));
+    await act(async () => {});
+    fireEvent.click(screen.getByTestId("signup-interstitial-demo"));
+    expect(push).toHaveBeenCalledWith("/demo");
+  });
+
+  it("Sign up goes to the normal form and carries the reader's returnTo", async () => {
+    await mount(<LoginPage />, "/login?returnTo=%2Fjobs%2Fsaved");
+    fireEvent.click(screen.getByTestId("login-signup-link"));
+    await act(async () => {});
+    fireEvent.click(screen.getByTestId("signup-interstitial-signup"));
+    expect(push).toHaveBeenCalledWith(`/signup?next=${encodeURIComponent("/jobs/saved")}`);
+  });
+});
