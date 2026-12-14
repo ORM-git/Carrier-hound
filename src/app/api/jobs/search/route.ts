@@ -43,6 +43,7 @@ import { STABLE_SEARCH_FLAG, SESSION_HEADER, cursorPostedAt, openSearchSession, 
 import { isFlagEnabled } from "@/lib/flags/flags";
 import { buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { normalizeUserCountries, applyEligibilityFilter, isJobEligible } from "@/lib/jobs/eligibility";
+import { eligibilityOrFilter } from "@/lib/jobs/eligibilityPredicate";
 import {
   detectCompanyCategory,
   detectRoleCategory,
@@ -1331,32 +1332,48 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (marked.size > 0) tierProvenance = marked;
     }
     const ladderOn = ladderEnabled({ TIER_CONTINUATION_ENABLED: getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) });
+    // The rungs this request can step down, planned once, outside the guard below. The ladder and the tail are the
+    // same list in two states, so both read one plan: the ladder steps it, and the tail is the state past all of it.
+    // Planning it inside the ladder block is what left the tail with no rungs to name on a read where the block does
+    // not run - an eligibility read, an industry or excluded-skill read - and a tail row with no relaxation to name
+    // prints no "Broader match" chip and is numbered tier 0, so it is scored. Owner, 13 Dec: a row that appears only
+    // because a filter loosened shows no number, and every relaxation is visible.
+    // Neither the work model nor the category is a rung (owner, 13 Dec): the reader asked for them, and no rung may
+    // open them. They are absent from this input rather than passed and ignored, so a filter that cannot widen is
+    // visible at the call site. The tail names them separately, because the tail does clear them.
+    const plannedRungs: LadderRung[] = planRungs({
+      date: Boolean(dateParam && datePostedCutoff(dateParam)),
+      job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
+      seniority: Boolean((levelParam && levelParam.trim().toLowerCase() !== "all")
+        || (experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()))),
+      place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"),
+      other_countries: Boolean(countryCodeParam && countryCodeParam.trim() && countryCodeParam.trim().toLowerCase() !== "all"),
+    });
+    // The work-model chip filters in the query, and the tail is the one state that clears it, so the tail must be able
+    // to name it: an on-site row under a "Remote" chip that says nothing is the same silent widening in a different
+    // coat. It is not a rung, so it does not appear in `plannedRungs`.
+    const workModelActive = Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly);
+    const servedIds = new Set<string>((rows as any[]).map((r: any) => String(r.id)));
     // 0 is the strict query. A cursor written before the ladder existed carries no rung and decodes as 0, so an old
     // cursor continues the strict page instead of erroring or restarting the list.
     const startRung = cursor?.rung ?? 0;
     if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
       && !industryActive && rows.length < pageSize) {
-      const rungs = planRungs({
-        date: Boolean(dateParam && datePostedCutoff(dateParam)),
-        work_model: Boolean((workModelParam && workModelParam.trim().toLowerCase() !== "all") || remoteOnly),
-        job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
-        seniority: Boolean((levelParam && levelParam.trim().toLowerCase() !== "all")
-          || (experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()))),
-        place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"),
-        category: Boolean(category && category !== "all"),
-        other_countries: Boolean(countryCodeParam && countryCodeParam.trim() && countryCodeParam.trim().toLowerCase() !== "all"),
-      });
+      const rungs = plannedRungs;
       if (rungs.length > 0) {
         const baseProvenance = new Map<string, { tier: number; relaxations: Relaxation[] }>(
           rows.map((r: any) => [String(r.id), { tier: 0, relaxations: [] as Relaxation[] }]),
         );
         for (const [id, provenance] of tierProvenance ?? []) baseProvenance.set(id, provenance);
         tierProvenance = baseProvenance;
-        const have = new Set(rows.map((r: any) => String(r.id)));
+        // The tail's own accounting: what this page already served, not what the strict scan returned.
+        const have = servedIds;
+        // One entry per rung, and no entry for a filter that is not one: keying this map by LadderRung is what
+        // makes "a rung that clears the category" impossible to write by accident.
         const cleared: Record<LadderRung, Partial<FilterBar>> = {
-          date: { date: "" }, work_model: { workModel: "", remoteOnly: false },
+          date: { date: "" },
           job_type: { jobType: "" }, seniority: { level: "", experience: "" }, place: { location: "" },
-          category: { category: "" }, other_countries: { countryCode: "", location: "" },
+          other_countries: { countryCode: "", location: "" },
         };
         const firstRungIndex = Math.max(0, startRung - 1);
         const ladderDeadline = Date.now() + LADDER_BUDGET_MS;
@@ -1395,6 +1412,99 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             hasNextPage = rows.length >= pageSize;
           }
         }
+      }
+    }
+
+    // ---- The tail: the list does not end (owner, 13 Dec: "list khatma n hone wale") ----------------------
+    // /api/jobs/recommended continues past its composed ladder into rows that are not matches for the reader's
+    // filters, served with no score and no claim of a match. This is the same state for search: once the strict page
+    // and every softer rung are exhausted, the page continues newest-first past the oldest row served, with every
+    // soft filter cleared. Two things are NOT cleared, because they are not preferences: the reader's country (an
+    // ineligible row cannot appear at all) and the salary floor (a stated floor is not something the feed overrules).
+    // Removed with the tail, the page simply ends where it used to - which is what the test pins.
+    // The keyset sort only. Under the match sort the page order is a score order and a posted_at anchor does not
+    // describe it, so a "continue past the oldest row" query would re-serve rows this walk already saw - measured:
+    // 40 rows served over a 36-row corpus. The match sort is served by /api/jobs/recommended anyway (#2011).
+    // An eligibility-filtered read gets the tail too, and its query carries the eligibility predicate
+    // (eligibilityOrFilter, the clause /api/jobs/recommended's pool query uses) so the DATABASE drops the rows this
+    // reader cannot take. That is the decision on the bounded scan, and it is deliberate rather than a raised bound:
+    // the scan stays at 5 windows x 100 rows, because widening it is what made a degraded page slow (the p50 that
+    // #2213 reverted), and the tail costs one extra page-sized query whose predicate is indexable. A tail that
+    // filtered eligibility only in memory would fetch a page of rejects and leave the page short again, which is the
+    // state the reader must never see. The in-memory check below stays as the authority it always was.
+    if (ladderOn && sortByParam === "newest" && sessionServed === null && !rowsCache.hit && rows.length < pageSize) {
+      const anchorRow: any = rows.length > 0 ? rows[rows.length - 1] : null;
+      const tailNeed = pageSize - rows.length;
+      const tailFilters: FilterBar = {
+        ...strictFilterBar, date: "", workModel: "", remoteOnly: false, jobType: "", level: "", experience: "",
+        location: "", category: "",
+      };
+      // What the tail row stands on: every rung this request planned, plus each filter the tail clears that is not a
+      // rung - the category and the work model. All of them are filters the reader set and the tail gave way on, so a
+      // tail row must name every one: the list of reasons is the whole difference between a broader match and a row
+      // that looks like a match with no number on it. The rungs are read from the plan, not from the ladder's own
+      // bookkeeping, because the ladder does not run on an eligibility, industry or excluded-skill read - and those
+      // are exactly the reads whose tail would otherwise arrive with an empty list and a score.
+      const tailRelaxations: Relaxation[] = Array.from(new Set<Relaxation>([
+        ...plannedRungs.map((r) => RUNG_RELAXATION[r]),
+        ...(category && category !== "all" ? (["role"] as Relaxation[]) : []),
+        ...(workModelActive ? (["work_model"] as Relaxation[]) : []),
+      ]));
+      const tailTier = tailRelaxations.length > 0 ? plannedRungs.length + 1 : 0;
+      const previousFilterBar = filterBar;
+      filterBar = tailFilters;
+      try {
+        // Where the tail continues from: the last row served, else the request's cursor, else the boundary the
+        // strict scan stopped at. That last one matters on a page that came up empty - an eligibility read that
+        // scanned its bound and found nothing has already advanced past everything it read, so starting the tail at
+        // the top of the feed would only re-read the rows the scan rejected.
+        const scanBoundary = !anchorRow && !cursor && nextCursor ? decodeCursor(nextCursor) : null;
+        const tailAnchor = anchorRow
+          ? { posted_at: cursorTs(anchorRow.posted_at) ?? null, id: anchorRow.id }
+          : cursor
+            ? { posted_at: cursor.posted_at ?? null, id: cursor.id }
+            : scanBoundary
+              ? { posted_at: scanBoundary.posted_at ?? null, id: scanBoundary.id }
+              : null;
+        let tailQuery: any = buildSearchQuery(null, tailAnchor, 0, tailNeed + 1);
+        // Eligibility in the query as well as in memory. The strict page can filter in memory because its scan is
+        // bounded; the tail's job is to fetch past what the filters match, so without the clause a reader whose
+        // eligible rows sit far below the scan window gets a tail of rows that are all ineligible and an empty page
+        // again. The clause is the one /api/jobs/recommended's pool query already uses (route.ts:595). The in-memory
+        // check below stays as the authority it always was - eligibility.ts decides, this clause only narrows.
+        if (isEligibilityFilterActive) {
+          tailQuery = tailQuery.or(eligibilityOrFilter(normalizedUserCountries.codes, normalizedUserCountries.names));
+        }
+        const tailResult: any = await tailQuery;
+        if (tailResult?.error || !Array.isArray(tailResult?.data)) {
+          log.warn("search tail query failed; the page ends where the rungs ended", { error: tailResult?.error?.message });
+        } else {
+          const freshTail = (tailResult.data as any[]).filter((r) => !servedIds.has(String(r.id)));
+          // Eligibility holds here exactly as it holds on the strict page: same predicate, same country list.
+          const usable = isEligibilityFilterActive
+            ? freshTail.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true }))
+            : freshTail;
+          const take = usable.slice(0, tailNeed);
+          if (take.length > 0) {
+            const baseProvenance = tierProvenance ?? new Map<string, { tier: number; relaxations: Relaxation[] }>(
+              (rows as any[]).map((r: any) => [String(r.id), { tier: 0, relaxations: [] as Relaxation[] }]),
+            );
+            for (const r of take) {
+              rows.push(r);
+              servedIds.add(String(r.id));
+              // The terminal state says so: every rung, so the card can say why it is here and print no number.
+              baseProvenance.set(String(r.id), { tier: tailTier, relaxations: tailRelaxations });
+            }
+            tierProvenance = baseProvenance;
+            const lastTail: any = rows[rows.length - 1];
+            nextCursor = encodeCursor(cursorTs(lastTail.posted_at), lastTail.id, { ...(cursorKeyOpts(lastTail) ?? {}), rung: tailTier });
+            hasNextPage = rows.length >= pageSize;
+          }
+        }
+      } catch (err) {
+        log.warn("search tail threw; the page ends where the rungs ended", { error: err instanceof Error ? err.message : String(err) });
+      } finally {
+        filterBar = previousFilterBar;
       }
     }
 
@@ -1562,6 +1672,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           // Lean list row: description stays server-side; the single-job branch above stays complete.
           ...leanProListFields(row),
           scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),
+          // A widened row prints its number too. Owner, 13 Dec, in his own words: "har time har job ke liye dikhna
+          // chahiye" - the score should show for every job. Since the formula computes a real number for a relaxed
+          // row rather than a fabricated zero, printing it is honest; the tier still decides the position and the
+          // "Broader match" pill still marks it.
           matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
           // The card's "why this job matches" block reads these parts. Same call and inputs as the detail's.
           matchBreakdown: sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt),
@@ -1608,7 +1722,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         applicantCount: typeof row.applicant_count === "number" ? row.applicant_count : undefined,
         skills: [],
         scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswers),
-        // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
+        // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null. A widened row prints
+        // its number here too, for the same reason as the Pro branch: Pro and Free must not disagree about the same
+        // row, which is what the surface parity exists to prevent.
         matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
@@ -1628,7 +1744,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     });
     // Owner, 13 Dec: the rungs that actually put rows on this page, named the same way as on /api/jobs/recommended.
     const servedRelaxations = Array.from(new Set(
-      (tierProvenance ? formattedJobs.map((j: any) => j.tierProvenance?.relaxations?.[0]) : [])
+      formattedJobs
+        .flatMap((j: any) => (j.tierProvenance?.relaxations ?? []) as Relaxation[])
         .filter((r: any): r is Relaxation => Boolean(r)),
     ));
     return NextResponse.json({
