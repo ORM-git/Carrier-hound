@@ -1278,6 +1278,42 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("the deadline answer does not match a location alias inside a longer word", async () => {
+      // Live on the deadline answer, 5 of 5 runs: a reader who filtered San Francisco was served a Sales Advisor in
+      // Mansfield, Massachusetts, because the San Francisco entry carries the alias "sf" and "Man-sf-ield" contains it.
+      const row = (id: string, location: string, ageDays: number) => ({
+        id, title: `Sales Advisor ${id}`, company: `Company ${id}`, company_id: `co_${id}`, category: "sales",
+        job_type: "full-time", location, country_code: "US", country: "United States", remote: false, remote_scope: "onsite",
+        remote_eligibility: null, status: "active", is_active: true, verified: true,
+        posted_at: new Date(Date.now() - ageDays * 86400000).toISOString(), created_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+        salary_min: 50000, salary_max: 60000, currency: "USD", salary_period: "year", salary_text: "$50k - $60k",
+        apply_url: `https://careers.example.com/${id}`, description: `Description ${id}`, skills: ["Excel"],
+        logo_url: `https://cdn.example.com/${id}.png`,
+      });
+      // The Mansfield rows are newest, so an unfiltered read serves them first.
+      const mansfield = Array.from({ length: 4 }, (_, i) => row(`ma-${i}`, "Mansfield, MA, United States", 0.2 + i / 10));
+      const sf = Array.from({ length: 4 }, (_, i) => row(`sf-${i}`, "San Francisco, CA, US", 1 + i));
+      state.tables.jobs = [...mansfield, ...sf];
+      state.tables.jobs_public = state.tables.jobs;
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5&location=San%20Francisco", "tok-pro-with-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        const body = await res.json();
+        expect(body.jobs.length).toBeGreaterThan(0);
+        for (const job of body.jobs) {
+          expect(String(job.location)).toContain("San Francisco");
+        }
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 25000);
+
     it("a fallback page in the middle does not cost the reader the page it displaced", async () => {
       // Owner, 14 Dec: the chain must not shorten because a read was slow. A fallback page's rows were never part of
       // the walk, so its answer keeps the cursor it was called with; the retry from that cursor serves the page the

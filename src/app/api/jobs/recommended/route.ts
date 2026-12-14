@@ -9,7 +9,7 @@ import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { applyRequiredYears, parseExcludedSkillParams, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
-import { applyLocationPoolFilter } from "@/lib/jobs/locationFilter";
+import { applyLocationPoolFilter, locationMatchesFilter } from "@/lib/jobs/locationFilter";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
@@ -2501,9 +2501,11 @@ async function cheapDegradedResponse(
     // The exclusion, applied to the rows already fetched - a job that lists an excluded skill is dropped, a job with no
     // skill data is kept, the same rule the pool applies. A page that comes up short because of it is honest; a page that
     // carries the excluded skill is not.
-    const rows: any[] = excludedSkillKeys.length > 0
+    // The location, matched at token boundaries: the SQL clause above is an ILIKE prefilter and matches a pattern inside
+    // a longer word, which is how "sf" matched a Sales Advisor in Mansfield, Massachusetts on this exact answer.
+    const rows: any[] = (excludedSkillKeys.length > 0
       ? fetched.filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
-      : fetched;
+      : fetched).filter((row: any) => locationMatchesFilter(row?.location, locationParam));
     if (rows.length === 0) {
       return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
     }
