@@ -458,6 +458,9 @@ export function splitPositionLine(raw: string): PositionFields {
   return { role: segments[0], company: segments[1], confident: false };
 }
 
+/** A line that is only the name of a section ("Summary", "Experience", "Skills:"). Never a headline. */
+const SECTION_HEADING_ONLY = /^(summary|profile|about( me)?|objective|experience|work experience|employment( history)?|education|skills( & tools)?|technical skills|certifications?|projects?|awards?|achievements?|languages?|interests?|references?)\s*:?$/i;
+
 export function parseResumeText(inputRawText: string): ParsedResumeResult {
   const rawText = stripHtmlAndExecutableMarkup(inputRawText || "");
   if (!rawText || rawText.trim().length < 15) {
@@ -507,7 +510,12 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
     });
   }
 
-  const phoneMatch = rawText.match(/(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/);
+  // Owner, 15 Dec: a document with "+91 98765 43210" came back with an empty phone, because the pattern only knew the
+  // US 3-3-4 shape. Both shapes are read now, and both require a separator between groups so a digit run inside prose
+  // or a date range cannot be mistaken for a number.
+  const phoneMatch = rawText.match(
+    /(?:\+?\d{1,3}[-.\s]?)?(?:\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}|\d{5}[-.\s]\d{5})/
+  );
   const phone = phoneMatch ? phoneMatch[0] : "";
   if (phone) {
     facts.push({
@@ -558,8 +566,11 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       name = line.replace(/^(name\s*:\s*|resume\s*of\s*)/i, "").trim();
       continue;
     }
-    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http")) {
-      headline = line;
+    // Owner, 15 Dec: a document whose second line was the heading "Summary" came back with "Summary" in the Target
+    // Headline field. A heading names a section, not a job, so it is never taken as one - and neither is a blank line,
+    // which used to end the search early.
+    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http") && !SECTION_HEADING_ONLY.test(line.trim())) {
+      headline = line.trim();
       break;
     }
   }
@@ -840,7 +851,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
     ? `Professional with background in ${confirmedSkills.slice(0, 5).join(", ")}. Focused on delivering measurable results and collaborating across teams.`
     : "";
 
-  const factualHeadline = headline
+  const factualHeadline = headline && !SECTION_HEADING_ONLY.test(headline.trim())
     ? headline
     : experience.length > 0
     ? experience[0].role
