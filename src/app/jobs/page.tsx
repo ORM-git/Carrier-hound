@@ -415,6 +415,9 @@ function JobsPageInner() {
     }
   }, [user?.id]);
 
+  // The feed reports entitlementUnknown when a signed-in reader's entitlement read failed: the plan is not known,
+  // which is the same window as a pending billing read and gets the same silent treatment.
+  const [entitlementUnknown, setEntitlementUnknown] = useState<boolean>(false);
   const [isPro, setIsPro] = useState(false);
   const [isProDefinitive, setIsProDefinitive] = useState(false);
   // Unknown is not Free. Until the billing answer is definitive, the feed and the detail render the
@@ -424,7 +427,12 @@ function JobsPageInner() {
   // NOT a withhold for salary or location: /api/jobs/search sends both to any signed-in user, and
   // LOCK_LOCATION_SALARY_ENABLED defaults off. An unknown read can therefore show a paying user's
   // salary and location to someone whose plan we could not confirm.
-  const proFieldsVisible = isPro || !isProDefinitive;
+  // Unknown is not Pro. While the billing answer is pending - or a signed-in reader's entitlement read failed, which
+  // the feed reports as entitlementUnknown - the Pro furniture is not rendered, and neither is a lock: a lock that
+  // unlocks is the same wrong claim in the other direction. planUnknown marks that window and the plan-gated slots
+  // stay empty until a real answer arrives.
+  const planUnknown = !isProDefinitive || entitlementUnknown;
+  const proFieldsVisible = isPro && !planUnknown;
 
   // Owner's paid feature, 13 Dec: the Hidden Jobs view is Pro-only. Hiding is browser-local (cm_hidden_jobs_<userId>),
   // so there is no server list to refuse - what has to hold is that a non-Pro reader never sees the hidden view, whether
@@ -504,7 +512,6 @@ function JobsPageInner() {
   const [feedWiderSet, setFeedWiderSet] = useState<boolean>(false);
   // Entitlement could not be resolved server-side (both reads failed). Not Free: the rows carry no score and the page
   // says so in one line instead of offering a Free "add a resume" prompt to a Pro reader (owner, 12 Dec).
-  const [entitlementUnknown, setEntitlementUnknown] = useState<boolean>(false);
   // A category the server rejected (stale or mistyped link). Not a load failure: the feed clears it, lands on a
   // usable list, and says what happened instead of offering a Retry that can never work.
   const [rejectedCategory, setRejectedCategory] = useState<string>("");
@@ -2989,6 +2996,7 @@ function JobsPageInner() {
                 preferredCompanyTypes={preferences?.preferredIndustries ?? []}
                 user={user}
                 isPro={proFieldsVisible}
+                planUnknown={planUnknown}
                 isSaved={savedJobIds.includes(selectedJob.id)}
                 isApplied={Boolean(selectedJobTrackedApp && selectedJobTrackedApp.stage !== "saved")}
                 trackedStage={selectedJobTrackedApp?.stage || null}
@@ -3067,6 +3075,7 @@ function JobsPageInner() {
                   hasConfirmedResume={hasConfirmedResume}
                   savedDisplay={savedDisplay}
                   isPro={isPro}
+                  planUnknown={planUnknown}
                 />
 
                 <AllFiltersDrawer
@@ -3102,6 +3111,7 @@ function JobsPageInner() {
                       : undefined
                   }
                   isPro={isPro}
+                  planUnknown={planUnknown}
                   preferences={preferences}
                   accountPlan={isPro ? "pro" : isProDefinitive ? "free" : "unknown"}
                   onSavePreferences={async (next) => {
@@ -3344,6 +3354,7 @@ function JobsPageInner() {
                               isPro={proFieldsVisible}
                               locationVisible={proFieldsVisible}
                               salaryVisible={proFieldsVisible}
+                              planUnknown={planUnknown}
                               isSaved={isSaved}
                               matchScore={matchScore}
                               signedIn={Boolean(user)}

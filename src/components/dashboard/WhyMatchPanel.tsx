@@ -328,11 +328,13 @@ export default function WhyMatchPanel({
   onOpenFitAnalysis,
   className = "",
 }: WhyMatchPanelProps) {
-  // undefined means the plan answer is not definitive. Unknown is not Free: while it is unknown the
-  // panel shows the Pro shape rather than the free chrome, the same fail-open answer the jobs feed
-  // gives (#1660), and the diagnostics modal is handed no plan at all so it can resolve the question
-  // itself. Only a definitive Free answer renders the locks and the pricing links.
-  const isProView = isPro === true || isPro === undefined;
+  // undefined means the plan answer is not definitive. Unknown is not Pro and it is not Free: showing the Pro
+  // chrome while the answer is pending puts Pro furniture in front of a Free reader, and showing the locks is the
+  // same wrong claim in the other direction (a lock that unlocks is its own flash of a wrong state). So while it
+  // is unknown the plan-dependent slot renders nothing at all, and the real answer fills it in when it arrives.
+  // The diagnostics modal is still handed no plan in that window so it can resolve the question itself.
+  const isProView = isPro === true;
+  const planUnknown = isPro === undefined;
   const [isFitModalOpen, setIsFitModalOpen] = useState(false);
 
   // AI explanation state
@@ -486,7 +488,7 @@ export default function WhyMatchPanel({
             </div>
 
             {/* AI Action Button (Pro + Confirmed Resume ONLY) */}
-            {!isProView && candidate?.confirmedAt && (
+            {!isProView && !planUnknown && candidate?.confirmedAt && (
               <Link
                 href="/pricing"
                 data-testid="why-match-explain-pro-lock"
@@ -711,7 +713,7 @@ export default function WhyMatchPanel({
               onClick={(e) => e.stopPropagation()}
               className="px-5 h-9 min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white text-xs font-bold tracking-wide transition shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] cursor-pointer"
             >
-              {!isProView && <Lock className="w-3.5 h-3.5 text-white" />}
+              {!isProView && !planUnknown && <Lock className="w-3.5 h-3.5 text-white" />}
               <span>Apply</span>
               {isProView && <ArrowRight className="w-3.5 h-3.5 text-white" />}
             </Link>

@@ -89,6 +89,8 @@ interface AllFiltersDrawerProps {
   onYearsRecheck?: () => void;
   /** Paid account. The company controls read COMPANY_FILTER_REQUIRES_PRO, which is on: company filtering is paid-only. */
   isPro?: boolean;
+  /** The plan answer is not known yet: a Pro-only section is silent rather than shown locked. */
+  planUnknown?: boolean;
   /**
    * Saved preferences. The Areas of Interests and Company Insights controls write here (one source of truth with the
    * Preferences sheet), and Apply saves them, so they are applied by the server on every tab instead of only in the
@@ -122,6 +124,7 @@ export default function AllFiltersDrawer({
   yearsControl,
   onYearsRecheck,
   isPro = true,
+  planUnknown = false,
   preferences = null,
   onSavePreferences,
   capabilities,
@@ -201,6 +204,8 @@ export default function AllFiltersDrawer({
   };
   // Company filtering: one gate for the whole product (COMPANY_FILTER_REQUIRES_PRO, on: paid-only, as on 6 Dec).
   const companyLocked = COMPANY_FILTER_REQUIRES_PRO && !isPro;
+  // Unknown plan: the paid-only section is not drawn at all - a lock that unlocks is its own wrong claim.
+  const companySilent = companyLocked && planUnknown;
   // A preference control is only offered when the server would apply it: a visible control that cannot change
   // the feed is the exact thing this change is meant to remove.
   const prefsEditable = Boolean(preferences && onSavePreferences);
@@ -967,7 +972,7 @@ export default function AllFiltersDrawer({
             <section data-section="company" aria-label="Company Insights" className="space-y-4">
               {sectionHead("Company Insights")}
               <div className={CARD}>
-                {companyLocked ? (
+                {companySilent ? null : companyLocked ? (
                   <>
                     {/* No <label> here: with the box gone there is nothing to label, and a label pointing at an
                         id that is not in the document is announced as an unnamed control. */}
@@ -1012,7 +1017,7 @@ export default function AllFiltersDrawer({
               </div>
               {listsEnabled && (
                 <div className={CARD}>
-                  {companyLocked ? (
+                  {companySilent ? null : companyLocked ? (
                     <div className="space-y-2">
                       <span className={LABEL}>{LIST_LABELS.includedCompanies}</span>
                       <div className="flex items-center gap-2 text-[13px] text-[#94A3B8]">

@@ -25,17 +25,22 @@ describe("CompanyLogo locked silhouette (item 14)", () => {
     const page = readFileSync("src/app/jobs/page.tsx", "utf8");
     const card = readFileSync("src/components/jobs/JobCardContent.tsx", "utf8");
     // Intent, not literal: the card's isPro prop is what decides whether the unlocked logo renders, so assert the
-    // value is the Pro decision the page actually made. #1660 routes it through proFieldsVisible = isPro ||
-    // !isProDefinitive so an unresolved billing answer shows pro fields instead of locking a paying reader out;
-    // pinning the old token `isPro={isPro}` would fail that correct refactor while still passing a page that
-    // handed the card a constant.
-    expect(page).toMatch(/const proFieldsVisible = isPro \|\| !isProDefinitive;/);
+    // value is the Pro decision the page actually made. The rule changed on 14 Dec (owner decision): an unresolved
+    // billing answer is neither Pro nor Free, so the plan-gated slots are silent - proFieldsVisible is now the
+    // definitive Pro answer and planUnknown marks the window. Pinning the old `isPro || !isProDefinitive` would
+    // fail that correct refactor; pinning the derivation instead keeps a page that hands the card a constant out.
+    expect(page).toMatch(/const planUnknown = !isProDefinitive \|\| entitlementUnknown;/);
+    expect(page).toMatch(/const proFieldsVisible = isPro && !planUnknown;/);
     expect(page).toMatch(/<JobCardContent\b[\s\S]*?isPro=\{proFieldsVisible\}/);
     expect(page).not.toMatch(/<JobCardContent\b[\s\S]*?isPro=\{(?:true|false)\}/);
     const detail = readFileSync("src/components/jobs/JobDetailView.tsx", "utf8");
     expect(card.match(/<CompanyLogo\s+company=\{job\.company\}\s+locked=\{!isPro\}/g)).toHaveLength(2);
-    expect(detail.match(/<CompanyLogo\b[^>]*locked=\{!isUnlocked\}/g)).toHaveLength(6);
-    expect(detail).toMatch(/<JobCardMenu\b[^>]*locked=\{!isUnlocked\}/);
+    // Every logo and the menu still take the lock from the entitlement decision, never a constant: planLocked is
+    // that decision, minus the window where the plan is unread (a lock that unlocks is its own wrong claim).
+    expect(detail).toMatch(/const planLocked = !isUnlocked && !planUnknown;/);
+    expect(detail.match(/<CompanyLogo\b[^>]*locked=\{planLocked\}/g)).toHaveLength(6);
+    expect(detail).toMatch(/<JobCardMenu\b[^>]*locked=\{planLocked\}/);
+    expect(detail).not.toMatch(/locked=\{(?:true|false)\}/);
     expect(card).not.toContain('{job.company || "Verified Employer"}');
     expect(detail).not.toMatch(/\{(job|simJob)\.company \|\| "Verified Employer"\}/);
   });
