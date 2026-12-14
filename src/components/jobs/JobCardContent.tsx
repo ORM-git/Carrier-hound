@@ -119,6 +119,12 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // "\u20b92,40,000 - \u20b9\u2026" on every card. Compact spelling in the cell, full value in its title and on the
   // detail. See src/lib/jobs/salaryCell.ts.
   const salaryCell = salaryCellLabel(facts.salary);
+  // The cell prints the compact spelling, which drops the yearly suffix. The full value - exact numbers and the
+  // period - rides on the cell as its title and its aria-label, so hover and assistive tech still say what the number
+  // means (Main, 14 Dec). The visible label is unchanged; this only stops the period existing nowhere on the card.
+  const salaryFull = job.salary_original && job.salary_original !== job.salary
+    ? `${facts.salary} (original: ${job.salary_original})`
+    : facts.salary;
   // The phone chip holds 115px of text at 360; "Ahmedabad, Gujarat, India" needs 183px and was cut to "Ahmedabad, G...".
   // The chip prints the city and the detail keeps the full place (Main, 14 Dec). Never blank: the city, then the
   // country the row carries, then the row's own first place, then facts.location's "Unlisted".
@@ -380,14 +386,15 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   </div>
 
                                   {/* Row 2, Col 3: Salary (blurred placeholder for non-Pro; the real value never enters their DOM) */}
-                                  <div
-                                    className="col-start-3 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5"
-                                    title={canSeeSalary ? (job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : facts.salary) : undefined}
-                                  >
+                                  <div className="col-start-3 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5">
                                     {!hidePlanSlots && (canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-4 h-4 text-[#475569] shrink-0" />}
                                     {!hidePlanSlots && (canSeeSalary ? (
                                       <>
-                                        <span className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}>
+                                        <span
+                                          className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}
+                                          title={canSeeSalary ? salaryFull : undefined}
+                                          aria-label={canSeeSalary ? salaryFull : undefined}
+                                        >
                                           {salaryCell}
                                         </span>
                                         {job.salary_original && job.salary_original !== job.salary && (
@@ -719,7 +726,8 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   <span className="truncate">{facts.level}</span>
                                 </span>
                                 <span className="col-start-3 row-start-2 h-6 px-1 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate"
-                                  title={canSeeSalary ? (job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : facts.salary) : undefined}>
+                                  title={canSeeSalary ? salaryFull : undefined}
+                                  aria-label={canSeeSalary ? salaryFull : undefined}>
                                   {!hidePlanSlots && (canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-3 h-3 text-[#475569] shrink-0" />}
                                   {!hidePlanSlots && (canSeeSalary ? (
                                     <span className="truncate">
