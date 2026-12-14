@@ -27,6 +27,8 @@ export const h = {
   calls: [] as any[],
   /** The resume profile read. Default resolves null; a test can make it hang to prove the gate does not wait. */
   candidateProfile: (async () => null) as () => Promise<any>,
+  /** The Supabase session. Default null (signed out), which is what every existing fixture expects. */
+  session: null as null | { access_token: string },
   desktop: false,
   router: { replace: vi.fn(), push: vi.fn(), back: vi.fn(), prefetch: vi.fn() },
 };
@@ -42,6 +44,7 @@ export function resetHarness() {
   h.byIdMasked = false;
   h.calls = [];
   h.candidateProfile = async () => null;
+  h.session = null;
   h.desktop = false;
   h.router.replace.mockReset();
   h.router.push.mockReset();
@@ -105,7 +108,7 @@ export const funnelMock = () => funnelSurface();
 export const supabaseClientMock = () => ({
   createClient: () => ({
     auth: {
-      getSession: async () => ({ data: { session: null }, error: null }),
+      getSession: async () => ({ data: { session: h.session }, error: null }),
       getUser: async () => ({ data: { user: null }, error: null }),
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
     },
