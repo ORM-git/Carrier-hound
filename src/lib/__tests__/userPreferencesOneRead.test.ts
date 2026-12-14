@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { getUserPreferences } from "../auth/session";
 
 const SESSION_TS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../auth/session.ts");
@@ -178,5 +178,97 @@ describe("one load, one user_preferences read", () => {
     expect(prefs.preferenceExclusionsAvailable).toBeFalsy();
     // The fallback is the old path: the base row, then each slice on its own.
     expect(calls.length).toBeGreaterThan(1);
+  });
+
+  // Measured on build 3a1b9941, 14 Dec: the refused-slice memory was module-scoped, and a full page load is a fresh
+  // JS context, so every load paid the failed read again - not once per cold start as assumed - and the slice read sat
+  // third in line at 252-316 ms. These two pins hold the fixes: the refusal survives the load, and an already-refused
+  // slice is read beside the one read instead of after it.
+  const missingCompanyTypes = (cols: string) => cols.includes("preferred_company_types");
+
+  it("does not ask again for a slice it was refused on an earlier load", async () => {
+    const userId = "user-refusal-remembered";
+    const first = fakeClient((call) =>
+      missingCompanyTypes(call.cols)
+        ? { error: { code: "42703", message: "column user_preferences.preferred_company_types does not exist" } }
+        : { data: FULL_ROW }
+    );
+    await getUserPreferences(userId, first.client);
+    expect(first.calls.some((c) => missingCompanyTypes(c.cols))).toBe(true);
+
+    const second = fakeClient(() => ({ data: FULL_ROW }));
+    await getUserPreferences(userId, second.client);
+
+    // The one read no longer asks for the refused columns at all: no failed read to pay for on this load.
+    const oneRead = second.calls.find((c) => c.cols.includes("roles"));
+    expect(oneRead).toBeTruthy();
+    expect(missingCompanyTypes(oneRead!.cols)).toBe(false);
+    expect(oneRead!.cols).toContain("work_models");
+  });
+
+  it("reads an already-refused slice beside the one read, not after it", async () => {
+    const userId = "user-refusal-beside";
+    const first = fakeClient((call) =>
+      missingCompanyTypes(call.cols)
+        ? { error: { code: "42703", message: "column user_preferences.preferred_company_types does not exist" } }
+        : { data: FULL_ROW }
+    );
+    await getUserPreferences(userId, first.client);
+
+    const second = fakeClient(() => ({ data: FULL_ROW }));
+    await getUserPreferences(userId, second.client);
+
+    // Two reads, not three: the slice reader issues its read before the one read is awaited, so it comes first.
+    expect(second.calls.length).toBe(2);
+    expect(second.calls[0].cols).toContain("preferred_industries");
+    expect(second.calls[1].cols).toContain("roles");
+  });
+
+  // The stored timestamp is per slice and must never be refreshed: stamping the whole set on every write would push an
+  // earlier slice's expiry forward each time another slice was refused, so a slice could stay out of the one read for
+  // as long as something else kept being refused. Found in review before this shipped; pinned so it stays fixed.
+  it("keeps the first refusal's timestamp when a second slice is refused later", async () => {
+    const userId = "user-refusal-timestamps";
+    const key = "careermonke_prefs_refused_slices:" + userId;
+    const store = new Map<string, string>();
+    const previousWindow = (globalThis as any).window;
+    (globalThis as any).window = {
+      sessionStorage: {
+        getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+        setItem: (k: string, v: string) => { store.set(k, v); },
+        removeItem: (k: string) => { store.delete(k); },
+      },
+    };
+    const t0 = new Date("2026-12-14T10:00:00.000Z").getTime();
+    const nowSpy = vi.spyOn(Date, "now");
+    try {
+      // First load: the schema is missing a feed-constraint column and nothing else.
+      nowSpy.mockReturnValue(t0);
+      const first = fakeClient((call) =>
+        call.cols.includes("work_models")
+          ? { error: { code: "42703", message: "column user_preferences.work_models does not exist" } }
+          : { data: FULL_ROW }
+      );
+      await getUserPreferences(userId, first.client);
+      expect(JSON.parse(store.get(key)!).feed).toBe(t0);
+
+      // Two hours later the same browser also meets the industry columns missing.
+      const t1 = t0 + 2 * 60 * 60 * 1000;
+      nowSpy.mockReturnValue(t1);
+      const second = fakeClient((call) =>
+        call.cols.includes("preferred_company_types")
+          ? { error: { code: "42703", message: "column user_preferences.preferred_company_types does not exist" } }
+          : { data: FULL_ROW }
+      );
+      await getUserPreferences(userId, second.client);
+
+      const stored = JSON.parse(store.get(key)!);
+      expect(stored.feed).toBe(t0);
+      expect(stored.industry).toBe(t1);
+    } finally {
+      nowSpy.mockRestore();
+      if (previousWindow === undefined) delete (globalThis as any).window;
+      else (globalThis as any).window = previousWindow;
+    }
   });
 });

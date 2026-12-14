@@ -277,6 +277,13 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
       // A refused slice is dropped and the same read is asked once more, at most once per slice: the retry is what
       // keeps a missing column from costing the whole fallback chain (see refusedSlicesFor).
       const refusedSlices = refusedSlicesFor(userId);
+      // The slices this account was already refused are read on their own from here, beside the one read rather than
+      // after it: their readers need only the user id, and measured on build 3a1b9941 the slice read sat third in
+      // line at 252-316 ms per load. Only the slices known BEFORE the row arrives can start here; one refused during
+      // this call is read below, and the feed-constraint slice always waits for the row because its reader needs the
+      // row's remote_preference for the legacy work-model fallback.
+      const slicesStartedEarly = new Set<PreferenceSlice>(refusedSlices);
+      const earlySliceReads = readRefusedSlicesBesideTheRow(supabase, userId, refusedSlices);
       let oneRead = await supabase
         .from("user_preferences")
         .select(oneReadColumns(refusedSlices))
@@ -287,6 +294,9 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
         const refused = refusedSliceFrom(oneRead.error);
         if (!refused || refusedSlices.has(refused)) break;
         refusedSlices.add(refused);
+        // Remembered for this account across page loads: the in-memory set dies with the page, and the measurement on
+        // 3a1b9941 showed the failed read coming back on every full load.
+        writeStoredRefusals(userId, refusedSlices);
         log.warn("user_preferences slice missing; reading it on its own", { slice: refused });
         oneRead = await supabase
           .from("user_preferences")
@@ -310,9 +320,13 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
           ...(refusedSlices.has("industry") ? {} : mapIndustryColumns(data)),
           ...(refusedSlices.has("exclusions") ? {} : mapPreferenceExclusionColumns(data)),
         };
-        if (refusedSlices.size > 0) {
-          for (const slice of await readRefusedSlices(supabase, userId, remotePreference, refusedSlices)) Object.assign(prefs, slice);
+        // Anything refused during this call, and anything whose reader needs the row, is read now; the rest was
+        // already in flight beside the one read above.
+        const stillToRead = new Set([...refusedSlices].filter((slice) => !slicesStartedEarly.has(slice)));
+        if (stillToRead.size > 0) {
+          for (const slice of await readRefusedSlices(supabase, userId, remotePreference, stillToRead)) Object.assign(prefs, slice);
         }
+        if (earlySliceReads) for (const slice of await Promise.all(earlySliceReads)) Object.assign(prefs, slice);
         writePrefsCache(prefs, userId);
         return prefs;
       }
@@ -617,12 +631,98 @@ const refusedPreferenceSlicesByUser = new Map<string, Set<PreferenceSlice>>();
 const REFUSED_SLICE_USERS_MAX = 500;
 
 /**
+ * How long this browser remembers a refusal, in milliseconds.
+ *
+ * The in-memory set above dies with the page: a full load is a fresh JS context, and measured on build 3a1b9941 the
+ * failed read was paid on every full load, not once per cold start. Remembering it in sessionStorage is what turns
+ * that into a per-session cost.
+ *
+ * Six hours, chosen from how fast this schema actually moves: a column migration here waits for the owner to run it,
+ * and this one has been waiting since 8 Dec (drafted then, still unapplied on 14 Dec), so the realistic landing time is
+ * days, not minutes. A refusal that outlives its migration is cheap - one extra slice read of a few hundred ms - while
+ * a TTL short enough to expire inside a working session would put the failed read back on every load it covers. Six
+ * hours bounds the staleness to one working day and still re-learns twice a day, and a new tab starts clean.
+ */
+const REFUSED_SLICE_TTL_MS = 6 * 60 * 60 * 1000;
+const REFUSED_SLICE_STORAGE_PREFIX = "careermonke_prefs_refused_slices:";
+
+/** Per-slice timestamps: a later refusal must not extend an earlier one's staleness. */
+type StoredRefusals = Partial<Record<PreferenceSlice, number>>;
+
+function refusalStorage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.sessionStorage;
+  } catch {
+    // Storage blocked (private mode, a policy, a full quota): the in-memory set still covers this page.
+    return null;
+  }
+}
+
+/**
+ * The stored refusals that are still inside the TTL, with the timestamp each slice was FIRST refused at.
+ *
+ * The timestamp is per slice and is never refreshed: a later refusal must not extend an earlier one's staleness, or a
+ * slice could stay out of the one read forever as long as some other slice kept being refused.
+ */
+function storedRefusalTimestamps(userId: string): StoredRefusals {
+  const store = refusalStorage();
+  if (!store) return {};
+  try {
+    const raw = store.getItem(REFUSED_SLICE_STORAGE_PREFIX + userId);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as StoredRefusals;
+    if (!parsed || typeof parsed !== "object") return {};
+    const now = Date.now();
+    const kept: StoredRefusals = {};
+    for (const slice of Object.keys(PREFERENCE_SLICES) as PreferenceSlice[]) {
+      const at = parsed[slice];
+      if (typeof at === "number" && now - at <= REFUSED_SLICE_TTL_MS) kept[slice] = at;
+    }
+    return kept;
+  } catch {
+    return {};
+  }
+}
+
+/** The slices this account was already refused in this browser session and that are still inside the TTL. */
+function readStoredRefusals(userId: string): PreferenceSlice[] {
+  return Object.keys(storedRefusalTimestamps(userId)) as PreferenceSlice[];
+}
+
+/**
+ * Merge the set into what this browser already stored.
+ *
+ * Merged, not overwritten: the stored timestamp of a slice that was already there is kept as it is, and only a slice
+ * being refused for the first time gets `now`. Stamping every slice on every write would push an earlier slice's expiry
+ * forward each time another slice was refused, which is the one thing this memory must not do. Entries whose own
+ * timestamp is past the TTL are dropped rather than carried along.
+ */
+function writeStoredRefusals(userId: string, slices: Set<PreferenceSlice>): void {
+  const store = refusalStorage();
+  if (!store) return;
+  try {
+    const now = Date.now();
+    const existing = storedRefusalTimestamps(userId);
+    const payload: StoredRefusals = {};
+    for (const slice of slices) {
+      const firstRefusedAt = existing[slice];
+      payload[slice] = typeof firstRefusedAt === "number" ? firstRefusedAt : now;
+    }
+    store.setItem(REFUSED_SLICE_STORAGE_PREFIX + userId, JSON.stringify(payload));
+  } catch {
+    // A refused write is not a failed read: the in-memory set still covers this page.
+  }
+}
+
+/**
  * The slices this account's reads have been refused.
  *
  * Keyed by user, not process-wide: the refusal belongs to the row the schema could not answer, and a process-wide set
  * meant one transient "column does not exist" answer disabled that slice for every reader on the instance until the
  * next cold start - a preference would simply stop being read, silently. The map is bounded so a long-lived instance
  * cannot grow it without limit; the oldest account is dropped first, and a dropped account re-learns in one failed read.
+ * A new set is seeded from what this browser already paid for, so a page load does not re-learn it.
  */
 function refusedSlicesFor(userId: string): Set<PreferenceSlice> {
   const existing = refusedPreferenceSlicesByUser.get(userId);
@@ -631,7 +731,7 @@ function refusedSlicesFor(userId: string): Set<PreferenceSlice> {
     const oldest = refusedPreferenceSlicesByUser.keys().next().value;
     if (oldest !== undefined) refusedPreferenceSlicesByUser.delete(oldest);
   }
-  const created = new Set<PreferenceSlice>();
+  const created = new Set<PreferenceSlice>(readStoredRefusals(userId));
   refusedPreferenceSlicesByUser.set(userId, created);
   return created;
 }
@@ -662,6 +762,25 @@ function refusedSliceFrom(error: any): PreferenceSlice | null {
     if (columnsOf(PREFERENCE_SLICES[slice]).includes(column)) return slice;
   }
   return null;
+}
+
+/**
+ * The refused slices whose reader needs nothing but the user id, started beside the one read.
+ *
+ * The feed-constraint slice is left out on purpose: readFeedConstraintColumns needs the row's remote_preference for the
+ * legacy work-model fallback, so it cannot start before the row. Every reader here swallows its own failure and
+ * resolves to a partial, so an abandoned one (no row, a failed read) cannot surface as an unhandled rejection.
+ */
+function readRefusedSlicesBesideTheRow(
+  supabase: any,
+  userId: string,
+  refusedSlices: Set<PreferenceSlice>
+): Promise<Partial<UserPreferences>>[] | null {
+  const reads: Promise<Partial<UserPreferences>>[] = [];
+  if (refusedSlices.has("advanced")) reads.push(readAdvancedColumns(supabase, userId));
+  if (refusedSlices.has("industry")) reads.push(readIndustryColumns(supabase, userId));
+  if (refusedSlices.has("exclusions")) reads.push(readPreferenceExclusionColumns(supabase, userId));
+  return reads.length ? reads : null;
 }
 
 /** The refused slices, read on their own and together: one round trip, not one per slice. */
