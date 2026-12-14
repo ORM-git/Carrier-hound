@@ -749,7 +749,13 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
  * midpoint of its level. A degree row inside experience_json no longer counts as employment, so the years themselves
  * move. The number a row gets changes, so a cached row scored under 7 cannot be reused under 8.
  */
-export const MATCH_SCORE_VERSION = 8;
+/**
+ * 9 (owner, 14 Dec): a job that lists no skills of its own and whose text mentions none of the reader's no longer scores
+ * a stated 0 on the skills part - it is unstated, like the experience part when the job states no years. Measured: 373
+ * of the 600 newest rows list no skills, and every one of them produced a stated zero. The number a row gets changes,
+ * so a cached row scored under 8 cannot be reused under 9.
+ */
+export const MATCH_SCORE_VERSION = 9;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {
