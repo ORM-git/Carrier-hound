@@ -279,6 +279,14 @@ export default function SignupPage() {
     }
   };
 
+  /**
+   * The tick is the only thing standing between a filled form and a working button, so say so while that is true.
+   * The button keeps the product rule it has always had (submit stays disabled until the box is ticked, pinned by
+   * scripts/test-auth-presentation.ts); what was missing is the reason, and the reason already has a sentence.
+   * Not shown on an empty form: nothing is missing yet, and an empty form has no disabled button to explain.
+   */
+  const showTermsHint = !termsAccepted && email.trim().length > 0 && password.length > 0;
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between relative overflow-x-hidden">
       <GuideHeader />
@@ -486,6 +494,16 @@ export default function SignupPage() {
                     </Link>
                   </span>
                 </label>
+                {showTermsHint && (
+                  <p
+                    id="signup-terms-hint"
+                    data-testid="signup-terms-hint"
+                    role="status"
+                    className="mt-1.5 text-[13px] leading-snug text-[#B91C1C]"
+                  >
+                    {TERMS_REQUIRED_MESSAGE}
+                  </p>
+                )}
 
 
                 {/* Primary button: 48px high, 8px radius, our blue #2563EB, white semibold text */}

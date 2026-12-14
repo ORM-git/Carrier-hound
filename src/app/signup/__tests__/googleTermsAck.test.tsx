@@ -72,3 +72,35 @@ describe("the consent the server receives follows the checkbox", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+// The button keeps the rule it has always had (submit disabled until the box is ticked, pinned by
+// scripts/test-auth-presentation.ts). What was missing is the reason: a disabled button says nothing, so the same
+// sentence the handler already uses is shown next to the checkbox as soon as the tick is the only thing missing.
+describe("the reason the button cannot be pressed yet", () => {
+  it("says nothing on an empty form", async () => {
+    render(<Signup />);
+    await screen.findByTestId("signup-terms-checkbox");
+    expect(screen.queryByTestId("signup-terms-hint")).toBeNull();
+  });
+
+  it("appears once the form is filled and the box is still unticked, and goes when it is ticked", async () => {
+    render(<Signup />);
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "reader@example.test" } });
+    fireEvent.change(screen.getByPlaceholderText("Password (8+ characters)"), { target: { value: "long-enough-pw" } });
+    const hint = await screen.findByTestId("signup-terms-hint");
+    expect(hint.textContent).toContain("Please tick the box to confirm you have read the Terms & Conditions");
+    // The rule is untouched: the button is still disabled while the box is unticked.
+    expect((screen.getByRole("button", { name: /create account/i }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("signup-terms-checkbox"));
+    await waitFor(() => expect(screen.queryByTestId("signup-terms-hint")).toBeNull());
+    expect((screen.getByRole("button", { name: /create account/i }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("waits for both fields, not just one", async () => {
+    render(<Signup />);
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "reader@example.test" } });
+    expect(screen.queryByTestId("signup-terms-hint")).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText("Password (8+ characters)"), { target: { value: "long-enough-pw" } });
+    expect(await screen.findByTestId("signup-terms-hint")).toBeTruthy();
+  });
+});
