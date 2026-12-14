@@ -1,1 +1,0 @@
-{ "extends": "./tsconfig.json", "compilerOptions": { "incremental": false }, "include": ["next-env.d.ts","src/**/*.d.ts","src/lib/jobs/__tests__/sharedJsonFetch.test.ts","src/lib/jobs/__tests__/useRequiredYearsCapability.test.tsx","src/lib/jobs/sharedJsonFetch.ts","src/lib/jobs/useRequiredYearsCapability.ts"] }
