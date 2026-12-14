@@ -67,6 +67,15 @@ describe("JobFilterBar: locked for a Free reader, silent when no paywall is wire
     expect(onLockedFilterTap).toHaveBeenCalledTimes(expected.length);
   });
 
+  it("the locked All Filters chip carries the tour's filters anchor, so the step exists at desktop width too", () => {
+    // Owner, 14 Dec: the tour showed five steps on the phone and four on the desktop, and the missing one was filters.
+    // The step anchors on [data-tour="tour-filters"], which sat on the All Filters BUTTON - and a free reader never
+    // gets that button, the lock replaces it with this chip. The anchor has to follow the control wherever it renders.
+    renderBar({ isPro: false, onLockedFilterTap: vi.fn() });
+    const lockedAllFilters = screen.getByRole("button", { name: "All filters: Pro feature" });
+    expect(lockedAllFilters.getAttribute("data-tour")).toBe("tour-filters");
+  });
+
   it("the category chip is not locked and never calls the paywall", () => {
     const onLockedFilterTap = vi.fn();
     renderBar({ isPro: false, onLockedFilterTap });
