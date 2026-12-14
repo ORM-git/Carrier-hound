@@ -301,6 +301,9 @@ export default function JobDetailView({
   const isUnlocked = isPro && !job.proUnlockError;
   // Unknown plan: the plan-gated facts render neither a value nor a lock, so nothing in that slot until the answer.
   const hidePlanSlots = planUnknown === true;
+  // While the plan is unread the lock chrome is not rendered either: a lock that unlocks is the same wrong claim
+  // the silent state exists to prevent, so the unknown window behaves like the pre-answer shape for these too.
+  const planLocked = !isUnlocked && !planUnknown;
   // Location and salary show to everyone, but only Pro sees the real value; non-Pro gets a blurred
   // placeholder so no real value ships in their DOM (owner, 5 Dec).
   // Owner (5 Dec): location/salary stay blurred when the plan hides them OR the server masked the
@@ -608,7 +611,7 @@ export default function JobDetailView({
               >
                 <CompanyLogo
                   company={job.company}
-                  locked={!isUnlocked}
+                  locked={planLocked}
                   maskSeed={job.id}
                   applyUrl={job.applyUrl}
                   logoUrl={job.logoUrl}
@@ -664,7 +667,7 @@ export default function JobDetailView({
               >
                 <span>Position Closed</span>
               </button>
-            ) : isUnlocked && job.applyUrl ? (
+            ) : (isUnlocked || planUnknown) && job.applyUrl ? (
               <a
                 title={applyLinkTitle(job.applyUrl)}
                 href={job.applyUrl}
@@ -682,7 +685,7 @@ export default function JobDetailView({
                 onClick={onApply}
                 className="inline-flex items-center gap-1.5 px-5 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
               >
-                {!isUnlocked && <Lock className="w-3.5 h-3.5" />}
+                {!isUnlocked && !planUnknown && <Lock className="w-3.5 h-3.5" />}
                 <span>Apply</span>
               </button>
             )}
@@ -734,7 +737,7 @@ export default function JobDetailView({
           </div>
 
           {onHide ? (
-            <JobCardMenu className="-my-1" job={job} locked={!isUnlocked} onRemoveFromList={() => onHide()} onAlreadyApplied={() => onToggleApplied?.()} isApplied={isApplied} />
+            <JobCardMenu className="-my-1" job={job} locked={planLocked} onRemoveFromList={() => onHide()} onAlreadyApplied={() => onToggleApplied?.()} isApplied={isApplied} />
           ) : (
             <button
               type="button"
@@ -844,7 +847,7 @@ export default function JobDetailView({
         <div data-testid="overview-logo-row" className="md:hidden flex flex-wrap items-center gap-x-2.5 gap-y-2">
           <CompanyLogo
             company={job.company}
-            locked={!isUnlocked}
+            locked={planLocked}
             maskSeed={job.id}
             applyUrl={job.applyUrl}
             logoUrl={job.logoUrl}
@@ -884,7 +887,7 @@ export default function JobDetailView({
             >
               <span>Closed</span>
             </button>
-          ) : isUnlocked && job.applyUrl ? (
+          ) : (isUnlocked || planUnknown) && job.applyUrl ? (
             <a
               title={applyLinkTitle(job.applyUrl)}
                 href={job.applyUrl}
@@ -901,7 +904,7 @@ export default function JobDetailView({
               onClick={onApply}
               className="inline-flex items-center gap-1.5 px-5 max-sm:px-3 max-sm:text-[13px] whitespace-nowrap py-2 min-h-[40px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-sm font-bold transition shadow-none cursor-pointer shrink-0"
             >
-              {!isUnlocked && <Lock className="w-3.5 h-3.5" />}
+              {!isUnlocked && !planUnknown && <Lock className="w-3.5 h-3.5" />}
               <span className="sm:hidden">APPLY NOW</span><span className="hidden sm:inline">Apply</span><ArrowUpRight aria-hidden="true" className="w-5 h-5 sm:hidden max-[400px]:hidden" />
             </button>
           )}
@@ -913,7 +916,7 @@ export default function JobDetailView({
             <div className="max-md:hidden flex items-center gap-3">
               <CompanyLogo
                 company={job.company}
-                locked={!isUnlocked}
+                locked={planLocked}
                 maskSeed={job.id}
                 applyUrl={job.applyUrl}
                 logoUrl={job.logoUrl}
@@ -1410,7 +1413,7 @@ export default function JobDetailView({
             <div className="flex items-start gap-3.5">
               <CompanyLogo
                 company={job.company}
-                locked={!isUnlocked}
+                locked={planLocked}
                 maskSeed={job.id}
                 applyUrl={job.applyUrl}
                 logoUrl={job.logoUrl}
@@ -1491,7 +1494,7 @@ export default function JobDetailView({
                   >
                     <CompanyLogo
                       company={simJob.company}
-                      locked={!isUnlocked}
+                      locked={planLocked}
                       maskSeed={simJob.id}
                       applyUrl={simJob.applyUrl}
                       logoUrl={simJob.logoUrl}
@@ -1583,7 +1586,7 @@ export default function JobDetailView({
                 >
                   <CompanyLogo
                     company={simJob.company}
-                    locked={!isUnlocked}
+                    locked={planLocked}
                     maskSeed={simJob.id}
                     applyUrl={simJob.applyUrl}
                     logoUrl={simJob.logoUrl}

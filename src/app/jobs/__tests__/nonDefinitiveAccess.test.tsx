@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-// A billing answer that has not landed is not "Free". While the read is non-definitive the /jobs feed
-// must not mask salary and location, and the detail's Apply must not send a paying user to the paywall.
-// Before this, isPro=false from an unknown read painted the whole feed in the free shape (blurred salary,
-// lock icons) and the detail Apply opened the upgrade paywall.
+// A billing answer that has not landed is not "Free" and it is not "Pro" either. Two rules hold while the
+// read is non-definitive (owner decision, 14 Dec):
+//   1. The plan-gated slots are SILENT: no salary or location value, and no locked placeholder either - a
+//      lock that unlocks is its own flash of a wrong claim.
+//   2. Apply stays visible, enabled and pointed at the employer in every plan state, unknown included. A
+//      reader whose plan is unread must never lose the primary action, and must never be sent to the paywall
+//      for it. Hiding Apply is a worse outcome than the flash the silent state prevents.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -31,7 +34,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("a non-definitive billing read is not Free on /jobs", () => {
-  it("the feed keeps salary and location visible instead of the locked free shape", async () => {
+  it("the feed's plan-gated slots are silent: no value and no locked placeholder", async () => {
     h.isPro = false;
     h.proDefinitive = false;
     window.history.replaceState(null, "", "/jobs");
@@ -40,7 +43,31 @@ describe("a non-definitive billing read is not Free on /jobs", () => {
 
     expect(screen.getAllByRole("heading", { name: "Fixture Analyst 1" }).length).toBeGreaterThan(0);
     expect(screen.queryAllByLabelText("Salary locked")).toHaveLength(0);
-    expect(screen.getAllByText("₹12L - ₹18L").length).toBeGreaterThan(0);
+    expect(screen.queryAllByLabelText("Location locked")).toHaveLength(0);
+    expect(screen.queryAllByText("₹12L - ₹18L")).toHaveLength(0);
+  });
+
+  it("Apply stays present and enabled in all three plan states", async () => {
+    for (const [isPro, proDefinitive] of [[false, false], [false, true], [true, true]] as const) {
+      cleanup();
+      resetHarness();
+      h.user = { id: "u-unknown-plan", email: "payer@example.invalid" };
+      h.transport = async () => page([fixtureJob(1)], false);
+      h.byId = async () => fixtureJob(1);
+      h.isPro = isPro;
+      h.proDefinitive = proDefinitive;
+      window.history.replaceState(null, "", "/jobs");
+      render(<JobsPage />);
+      await flush();
+
+      const apply = screen.getAllByRole("button", { name: /^Apply$/i }).concat(
+        screen.queryAllByRole("link", { name: /^Apply$/i })
+      );
+      expect(apply.length, `Apply missing for isPro=${isPro} definitive=${proDefinitive}`).toBeGreaterThan(0);
+      expect(apply.every((el) => !(el as HTMLButtonElement).disabled)).toBe(true);
+      // No lock on the primary action while the plan is unread: unknown is silent, not "locked".
+      if (!proDefinitive) expect(apply.every((el) => !el.querySelector(".lucide-lock"))).toBe(true);
+    }
   });
 
   it("the detail Apply does not open the upgrade paywall", async () => {

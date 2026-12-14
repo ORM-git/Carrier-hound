@@ -317,7 +317,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     <Heart className={`w-4 h-4 ${isSaved ? "fill-rose-500 text-rose-500" : ""}`} />
                                   </button>
 
-                                  {isPro ? (
+                                  {isPro || planUnknown ? (
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -574,7 +574,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     <Heart className={`w-4 h-4 ${isSaved ? "fill-rose-500 text-rose-500" : ""}`} />
                                   </button>
 
-                                  {isPro ? (
+                                  {isPro || planUnknown ? (
                                     <button
                                       type="button"
                                       onClick={(e) => {
