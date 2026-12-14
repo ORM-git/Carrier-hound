@@ -38,6 +38,22 @@ describe('direct resume flow',()=>{
 
  it('focuses the actual review only after parsing, once, with reduced-motion scroll',async()=>{vi.stubGlobal('matchMedia',vi.fn(()=>({matches:true})));let resolve!:(s:string)=>void;h.extract.mockReturnValue(new Promise<string>(r=>{resolve=r}));h.parse.mockReturnValue({profile:{...empty,name:'Focus Test'}});render(<Upload selectedFile={new File(['x'],'focus.txt',{type:'text/plain'})} reviewOnly isPro/>);await screen.findByRole('status');expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled();resolve('A valid resume text containing more than forty characters for parsing');const heading=await screen.findByText('Review resume details');await waitFor(()=>expect(document.activeElement).toBe(heading));expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledWith({block:'start',behavior:'auto'});const count=vi.mocked(HTMLElement.prototype.scrollIntoView).mock.calls.length;fireEvent.change(screen.getByPlaceholderText('e.g. Alex Johnson'),{target:{value:'Edited'}});expect(vi.mocked(HTMLElement.prototype.scrollIntoView).mock.calls.length).toBe(count);expect(h.save).not.toHaveBeenCalled();vi.unstubAllGlobals();});
 
+ it('shows a busy upload button and blocks a second upload while the parse runs',async()=>{
+  // Owner, 15 Dec: live, a reader picked a file and the screen did not change until the review appeared - the button
+  // stayed live and said "Upload resume", so nothing said a parse was running and a second upload could be fired.
+  let resolve!:(s:string)=>void;
+  h.extract.mockReturnValue(new Promise<string>(r=>{resolve=r;}));
+  h.parse.mockReturnValue({profile:{...empty,name:'Busy Test'}});
+  render(<ResumePage/>);
+  await screen.findByRole('button',{name:'Upload resume'});
+  fireEvent.change(screen.getByLabelText('Choose resume file'),{target:{files:[new File(['x'],'busy.txt',{type:'text/plain'})]}});
+  const busy=await screen.findByRole('button',{name:'Uploading...'}) as HTMLButtonElement;
+  expect(busy.disabled).toBe(true);
+  expect(busy.getAttribute('aria-busy')).toBe('true');
+  expect(screen.getByRole('button',{name:'Fill manually'})).toHaveProperty('disabled',true);
+  resolve('A valid resume text containing more than forty characters for parsing');
+  await screen.findByText('Review resume details');
+ });
  it('uses the owner-final stacked left-aligned entry card',async()=>{render(<ResumePage/>);const card=await screen.findByTestId('resume-empty-state');expect(card.className).not.toContain('text-center');expect(card.querySelector('button')?.parentElement?.className).toContain('flex-col');expect(card.querySelectorAll('button')).toHaveLength(2);});
 
 });

@@ -89,6 +89,9 @@ export default function ResumePage() {
   const [isRenameModalOpen, setIsRenameModalOpen] = useState<boolean>(false);
   const [renameInput, setRenameInput] = useState<string>("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  // Owner, 15 Dec: the file picker closed and the screen did not change until the review appeared. The parse lives in
+  // ResumeUploadAndConfirm; it reports its state up so this card can show the reader that work is happening.
+  const [isParsing, setIsParsing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -677,9 +680,21 @@ export default function ResumePage() {
               </>
             )}
             <div className="flex flex-col sm:flex-row gap-3">
-              <button type="button" data-testid="empty-upload-resume-button" onClick={() => fileInputRef.current?.click()} className="min-h-[44px] px-5 py-2 rounded-full bg-blue-600 text-white font-semibold">Upload resume</button>
-              <button type="button" onClick={() => router.push("/resume/manual")} className="min-h-[44px] px-5 py-2 rounded-full border border-slate-300 font-semibold">Fill manually</button>
+              <button
+                type="button"
+                data-testid="empty-upload-resume-button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isParsing}
+                aria-busy={isParsing}
+                className="min-h-[44px] px-5 py-2 rounded-full bg-blue-600 text-white font-semibold disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
+              >
+                {isParsing && <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true" />}
+                {isParsing ? "Uploading..." : "Upload resume"}
+              </button>
+              <button type="button" onClick={() => router.push("/resume/manual")} disabled={isParsing} className="min-h-[44px] px-5 py-2 rounded-full border border-slate-300 font-semibold disabled:opacity-60">Fill manually</button>
             </div>
+            {/* The parse's own status line ("Reading your resume...") lives in ResumeUploadAndConfirm, which renders
+                as soon as a file is chosen; this card only needs to stop inviting a second upload and show it is busy. */}
             <p className="text-xs text-slate-500">PDF, DOCX or TXT. Up to 10MB.</p>
           </div>
           )
@@ -749,7 +764,7 @@ export default function ResumePage() {
 
       <input ref={fileInputRef} type="file" accept=".pdf,.docx,.txt" aria-label="Choose resume file" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (file) setSelectedFile(file); event.target.value = ""; }} />
       {selectedFile && <section aria-label="Review uploaded resume" className="w-full max-w-4xl mx-auto px-4 py-4">
-        <ResumeUploadAndConfirm key={`${selectedFile.name}-${selectedFile.lastModified}-${selectedFile.size}`} reviewOnly selectedFile={selectedFile} isPro={isProDefinitive ? isPro : undefined} onProfileConfirmed={handleProfileConfirmed} />
+        <ResumeUploadAndConfirm key={`${selectedFile.name}-${selectedFile.lastModified}-${selectedFile.size}`} reviewOnly selectedFile={selectedFile} isPro={isProDefinitive ? isPro : undefined} onProfileConfirmed={handleProfileConfirmed} onParsingChange={setIsParsing} />
       </section>}
 
       </div>
