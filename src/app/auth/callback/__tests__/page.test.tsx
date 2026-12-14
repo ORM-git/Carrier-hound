@@ -83,6 +83,9 @@ vi.mock("@/lib/resume/storage", () => ({
 
 vi.mock("@/lib/analytics/funnel", () => ({
   trackFunnelEvent: vi.fn(),
+  // The callback page asks before it records anything: without this export the page throws on the import and the
+  // sign-in redirects to the error path, which is how this mock failed once the consent gate landed.
+  hasAnalyticsConsent: vi.fn(() => true),
 }));
 
 vi.mock("@/components/BrandIcon", () => ({
