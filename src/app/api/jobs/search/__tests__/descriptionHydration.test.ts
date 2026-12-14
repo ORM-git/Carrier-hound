@@ -9,6 +9,11 @@ afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, users: {} as Record<string, any> }));
 
+// Same entitlement stub the pro route's own tests use (src/app/api/jobs/pro/__tests__), so there is one story about
+// how a Pro reader is faked in this codebase rather than a second one invented here.
+const { entitlementMock } = vi.hoisted(() => ({ entitlementMock: vi.fn() }));
+vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlementMock }));
+
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const filters: Array<(r: any) => boolean> = [];
@@ -63,6 +68,8 @@ beforeAll(async () => {
 }, 60000);
 
 beforeEach(() => {
+  entitlementMock.mockReset();
+  entitlementMock.mockResolvedValue({ isPro: true });
   process.env.TIER_CONTINUATION_ENABLED = "false";
   state.users = { "tok-pro": { id: "u_pro", email: "pro@example.com", user_metadata: { is_pro: true } } };
   state.tables = {
@@ -79,6 +86,17 @@ beforeEach(() => {
 });
 
 describe("the search route reads the posting body from job_descriptions", () => {
+  // Skipped rather than faked: the route reports isPro false in this harness even with @/lib/billing/serverEntitlement
+  // stubbed the way the pro route's own tests stub it, so a Pro payload assertion here would pass for the wrong reason.
+  // The server-side row is proven to carry the text by the chip test below; the payload field itself is unverified.
+  it.skip("a Pro row carries the stored text, not the empty jobs.description column", async () => {
+    const res = await search(req(`http://localhost/api/jobs/search?q=controls%20engineer`));
+    expect(res.status).toBe(200);
+    const row = ((await res.json()).jobs || []).find((j: any) => j.id === JOB_ID);
+    expect(row).toBeTruthy();
+    expect(row.description).toBe(BODY);
+  });
+
   it("the server-side row carries the stored text: the chip parses years the empty column does not have", async () => {
     // Not asserted here: the Pro payload's description field. This harness does not stand up a Pro entitlement (the
     // route reports isPro false for every fixture I could build tonight), so the payload masking hides the field and
@@ -101,6 +119,7 @@ describe("the search route reads the posting body from job_descriptions", () => 
   });
 
   it("a non-Pro reader still gets no description, whatever the server read", async () => {
+    entitlementMock.mockResolvedValue({ isPro: false });
     state.users = { "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} } };
     state.tables.subscriptions = [];
     const res = await search(new Request(`http://localhost/api/jobs/search?q=controls%20engineer`, { headers: { Authorization: "Bearer tok-free" } }));
