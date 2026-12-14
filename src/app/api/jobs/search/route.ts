@@ -13,7 +13,7 @@ import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceEx
 import { COMPANY_FILTERS_FLAG, COMPANY_FILTERS_RPC, companyFiltersArgs, companyFiltersRpcReady } from "@/lib/jobs/companyFilters";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
-import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
+import { applyExcludedCompanyIds, applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints, parseExcludedCompanyIds } from "@/lib/preferences/feedConstraints";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { experienceFact } from "@/lib/jobs/jobFacts";
 import { NextResponse } from "next/server";
@@ -457,6 +457,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       );
     }
 
+    // Exclude companies by id (stable across a rename), AND-ed with the name lists above.
+    const excludedCompanyIdsParse = parseExcludedCompanyIds(searchParams);
+    if (!excludedCompanyIdsParse.ok) {
+      return NextResponse.json({ ok: false, error: "Invalid excluded company ids" }, { status: 400 });
+    }
+    const excludedCompanyIds = hasServiceKey ? excludedCompanyIdsParse.ids : [];
     const requiredYears = requiredYearsFromParams(searchParams);
     // Experience bands (multi-select) as a years-overlap predicate. Flag OFF: param ignored. Same prerequisites as yearsMin/yearsMax.
     const yearsBandsExpr = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
@@ -781,6 +787,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     if (postedAfter) query = query.gte("posted_at", postedAfter);
 
     query = applyFeedConstraints(query, feedConstraints);
+    if (excludedCompanyIds.length) query = applyExcludedCompanyIds(query, excludedCompanyIds);
     query = applyRequiredYears(query, requiredYears);
     // Owner 9 Dec preference exclusions: SQL-side so paging/counts stay exact; unknown rows stay visible.
     if (preferenceExclusionsActive(prefExclusions)) query = applyPreferenceExclusions(query, prefExclusions);

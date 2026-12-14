@@ -467,6 +467,12 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
     // Owner 9 Dec preference exclusions: same contract as search (SQL filters before paging, unknown/unclear rows stay
     // visible, flag OFF ignores the params, service key required since jobs_public lacks the columns).
+    // Exclude companies by id (stable across a rename), AND-ed with the name lists above.
+    const excludedCompanyIdsParse = parseExcludedCompanyIds(searchParams);
+    if (!excludedCompanyIdsParse.ok) {
+      return respond({ error: "Invalid excluded company ids", jobs: [], totalCount: 0 }, { status: 400 });
+    }
+    const excludedCompanyIds = hasServiceKey ? excludedCompanyIdsParse.ids : [];
     const prefExclusionsRaw =
       getRuntimeEnv(PREFERENCE_EXCLUSIONS_FLAG, cfEnv) === "true" && hasServiceKey
         ? parsePreferenceExclusionParams(searchParams)
@@ -762,6 +768,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // 9b. Saved feed constraints (Preferences sheet), AND-ed with everything else, before the pool range.
     // Availability was checked above, before the query was built.
     query = applyFeedConstraints(query, feedConstraints);
+    if (excludedCompanyIds.length) query = applyExcludedCompanyIds(query, excludedCompanyIds);
     query = applyRequiredYears(query, requiredYears);
 
     // 10. Company hard filter (server-side, jobs table only). Paid-only (owner, 6 Dec): COMPANY_FILTER_REQUIRES_PRO
