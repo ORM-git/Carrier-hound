@@ -13,10 +13,22 @@ export interface TourStepDefinition {
 
 export const TOUR_STEPS: TourStepDefinition[] = [
   {
+    id: "search",
+    anchorSelector: '[data-tour="tour-search"]',
+    title: "Search for a role or a company",
+    description: "Type a job title or a company into the search bar to narrow the feed. Clear it with the cross to see everything again.",
+  },
+  {
     id: "filters",
     anchorSelector: '[data-tour="tour-filters"]',
     title: "Adjust Your Job Preferences",
     description: "Narrow the list anytime by location, job type, work model and experience level.",
+  },
+  {
+    id: "save",
+    anchorSelector: '[data-tour="tour-save"]',
+    title: "Save a job you like",
+    description: "Tap the heart on a listing to save it to your Tracker, so it is waiting for you next time.",
   },
   {
     id: "details",
