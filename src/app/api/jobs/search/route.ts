@@ -1558,6 +1558,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           ...leanProListFields(row),
           scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),
           matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
+          // The card's "why this job matches" block reads these parts. Same call and inputs as the detail's.
+          matchBreakdown: sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt),
           postedAt: row.posted_at || row.created_at,
           firstSeenAt: row.first_seen_at ?? null,
           sponsorLikely: row.work_authorization_requirements?.sponsorship?.status === "stated_yes",

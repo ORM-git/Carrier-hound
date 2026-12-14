@@ -17,7 +17,7 @@ describe("source provenance never becomes verified apply-destination claims",()=
    expect(r.getByTestId("desktop-apply-destination").textContent).toBe(label);
    expect(r.getByTestId("mobile-apply-destination").textContent).toBe(label);
    expect(r.queryByText("Verified Direct")).toBeNull();expect(r.queryByText("Direct Feed")).toBeNull();
-   expect(r.getByText("Source Feed")).toBeTruthy();
+   // The panel's "Source Feed" tick left the panel on 14 Dec (owner: ring and band only).
  });
  it.each([
   "https://careers.example.org/job",

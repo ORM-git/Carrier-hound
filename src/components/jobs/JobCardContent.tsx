@@ -116,6 +116,46 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
   // then stays empty: the number is never estimated (src/lib/jobs/applicantLabel.ts).
   const applicants = applicantLabel(job.applicantCount);
   const chips: string[] = [];
+  // "Why this job is a match": collapsed by default so the card does not grow (owner, 14 Dec). The bars read the
+  // row's own computed breakdown, never a re-derivation. Industry Experience has no column on our side, so it is
+  // absent rather than invented.
+  const [whyOpen, setWhyOpen] = React.useState(false);
+  const whyBars: Array<{ label: string; value: number }> = [];
+  if (job.matchBreakdown) {
+    if (typeof job.matchBreakdown.level === "number") whyBars.push({ label: "Experience Level", value: job.matchBreakdown.level });
+    if (typeof job.matchBreakdown.preferredSkills === "number") whyBars.push({ label: "Skills", value: job.matchBreakdown.preferredSkills });
+  }
+  const whySentence = whyBars.length
+    ? `You match this job on ${whyBars.map((b) => `${b.label.toLowerCase()} ${b.value}%`).join(" and ")}.`
+    : null;
+  // One block for both layouts: a summary line that costs the collapsed card nothing, and the bars behind it.
+  const whyBlock = whyBars.length ? (
+    <div data-testid="card-why-match" className="w-full">
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); setWhyOpen((v) => !v); }}
+        aria-expanded={whyOpen}
+        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] hover:text-[#1D4ED8] rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+      >
+        <span>Why this job is a match</span>
+        <span aria-hidden="true" className={`transition-transform ${whyOpen ? "rotate-180" : ""}`}>▾</span>
+      </button>
+      {whyOpen && (
+        <div className="mt-1.5 space-y-1.5">
+          <p className="text-[11px] text-[#475569] leading-snug">{whySentence}</p>
+          {whyBars.map((bar) => (
+            <div key={bar.label} className="flex items-center gap-2">
+              <span className="w-[112px] shrink-0 text-[11px] text-[#475569]">{bar.label}</span>
+              <span className="h-1.5 flex-1 rounded-full bg-[#E2E8F0] overflow-hidden">
+                <span className="block h-full rounded-full bg-[#2563EB]" style={{ width: `${bar.value}%` }} />
+              </span>
+              <span className="w-9 shrink-0 text-right text-[11px] font-semibold text-[#0F172A]">{bar.value}%</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  ) : null;
   if (job.sponsorLikely === true) chips.push("H1B Sponsor Likely");
   return <>
                             {/* DESKTOP VIEW (sm and up: 768px, 1024px, 1440px) */}
@@ -286,6 +326,8 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     ))}
                                   </div>
                                 )}
+
+                                {whyBlock}
 
                                 {/* Horizontal divider 2: thin 1px light gray line */}
                                 <div className="border-b border-[#E2E8F0]" />
@@ -559,6 +601,8 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                   {facts.workModel}
                                 </span>
                               </div>
+                              {whyBlock}
+
                               {isRecent && (
                                 <span data-mobile-early="true" className="mt-1.5 self-start h-6 px-2.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#EFF6FF] text-[#1E40AF] shadow-[0_0_0_1px_rgba(37,99,235,0.18),0_1px_9px_rgba(37,99,235,0.42)] inline-flex items-center">
                                   Early applicant
