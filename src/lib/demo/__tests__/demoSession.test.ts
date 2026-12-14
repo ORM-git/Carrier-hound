@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { mintDemoSession, verifyDemoSession, DEMO_SESSION_TTL_SECONDS } from "../demoSession";
 
 const SECRET = "service-role-key-for-tests";
-const IDS = Array.from({ length: 12 }, (_, i) => `job-${i + 1}`);
+const IDS = Array.from({ length: 10 }, (_, i) => `job-${i + 1}`);
 
 describe("the demo session token", () => {
-  it("round-trips the twelve ids and the category", async () => {
+  it("round-trips the ten ids and the category", async () => {
     const token = await mintDemoSession({ ids: IDS, category: "engineering", secret: SECRET });
     const read = await verifyDemoSession(token, { secret: SECRET });
     expect(read).not.toBeNull();

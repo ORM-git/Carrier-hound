@@ -20,7 +20,7 @@ const log = createLogger({ context: { route: "/api/jobs/demo" } });
 const NOT_FOUND = { error: "not_found" };
 
 /**
- * Nothing on this route is cacheable. The session names twelve rows a guest may see unmasked for fifteen minutes;
+ * Nothing on this route is cacheable. The session names ten rows a guest may see unmasked for fifteen minutes;
  * a cached copy would outlive the token that authorised it, so every answer says so explicitly.
  */
 const NO_STORE_HEADERS = { "cache-control": "no-store" };
@@ -99,11 +99,11 @@ function toDemoCard(row: any) {
 }
 
 /**
- * GET /api/jobs/demo?token=...            the twelve rows, every card open (the tour)
+ * GET /api/jobs/demo?token=...            the ten rows, every card open (the tour)
  * GET /api/jobs/demo?token=...&id=<jobId> one row, and only if the token named it (after the pricing return)
  *
  * The token is the authority: an id outside it is not found, so a guest cannot ask this route for a job the demo did
- * not choose, and the fifteen-minute expiry bounds the window even for the twelve it did.
+ * not choose, and the fifteen-minute expiry bounds the window even for the ten it did.
  *
  * Answers: 404 {error:"not_found"} while the flag is off, 401 {error:"invalid_token"} for a missing, forged or
  * expired token, 404 {error:"not_in_session"} for an id the token does not name.

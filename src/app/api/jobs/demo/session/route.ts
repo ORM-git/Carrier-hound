@@ -13,7 +13,7 @@ export const runtime = "edge";
 const log = createLogger({ context: { route: "/api/jobs/demo/session" } });
 
 /**
- * Minting is limited per client. The catalog is bounded (the same twelve most recent rows for a category), so nothing
+ * Minting is limited per client. The catalog is bounded (the same ten most recent rows for a category), so nothing
  * leaks by looping this route - but every call is a Supabase id query, an auth check and an HMAC on a public route,
  * and a guest can loop it for free. Ten mints per ten minutes is far more than the funnel uses (one per category
  * pick, plus reloads) and cheap to enforce. Owner asked for this on 14 Dec before the flag goes on.
@@ -24,7 +24,7 @@ const DEMO_SESSION_RATE_LIMIT = { maxRequests: 10, windowSeconds: 600 };
 const NOT_FOUND = { error: "not_found" };
 
 /**
- * Nothing on this route is cacheable. The session names twelve rows a guest may see unmasked for fifteen minutes;
+ * Nothing on this route is cacheable. The session names ten rows a guest may see unmasked for fifteen minutes;
  * a cached copy would outlive the token that authorised it, so every answer says so explicitly.
  */
 const NO_STORE_HEADERS = { "cache-control": "no-store" };
@@ -69,9 +69,9 @@ async function signedInReader(request: Request, supabaseAdmin: any): Promise<boo
 /**
  * POST /api/jobs/demo/session
  *
- * Mints the demo session: twelve active rows for one category, named by a signed token that lasts fifteen minutes.
+ * Mints the demo session: ten active rows for one category, named by a signed token that lasts fifteen minutes.
  * The ids are chosen here and never again, so the tour and the post-pricing return are guaranteed to be the same
- * twelve; the read route serves only what this token names.
+ * ten; the read route serves only what this token names.
  *
  * Answers: 404 {error:"not_found"} while the flag is off, 401 {error:"signed_in"} for a reader with a session,
  * 400 {error:"bad_category"} for input this route will not query with, 404 {error:"no_demo_jobs"} when the category

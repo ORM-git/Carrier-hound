@@ -40,7 +40,7 @@ vi.mock("@/lib/supabase/server", () => ({
 
 const ENV_KEYS = ["NEXT_PUBLIC_GUEST_DEMO_ENABLED", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SERVICE_KEY"];
 
-const IDS = Array.from({ length: 12 }, (_, i) => `11111111-1111-1111-1111-00000000000${i % 10}`);
+const IDS = Array.from({ length: 10 }, (_, i) => `11111111-1111-1111-1111-00000000000${i % 10}`);
 const jobRow = (id: string) => ({
   id,
   title: "Senior Backend Engineer",
@@ -139,7 +139,7 @@ describe("the demo routes while the flag is off", () => {
 });
 
 describe("POST /api/jobs/demo/session", () => {
-  it("names twelve ids and signs them into a token", async () => {
+  it("names ten ids and signs them into a token", async () => {
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
     const { res, body } = await mintSession();
     expect(res.status).toBe(200);
@@ -183,14 +183,14 @@ describe("GET /api/jobs/demo", () => {
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
   });
 
-  it("serves the twelve rows the token names, in the token's order, unmasked", async () => {
+  it("serves the ten rows the token names, in the token's order, unmasked", async () => {
     const { body } = await mintSession();
     db.jobRows = IDS.map(jobRow).reverse();
     const { GET } = await import("../demo/route");
     const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`));
     expect(res.status).toBe(200);
     const payload = await res.json();
-    expect(payload.jobs).toHaveLength(12);
+    expect(payload.jobs).toHaveLength(10);
     expect(payload.jobs.map((j: any) => j.id)).toEqual(IDS);
     expect(payload.jobs[0].comp_masked).toBe(false);
     expect(payload.jobs[0].salary).toContain("140");
