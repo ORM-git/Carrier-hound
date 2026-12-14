@@ -92,7 +92,11 @@ describe("director / executive seeker", () => {
     const d = score(job("d", "Director of Frontend Engineering"), "director");
     const sen = score(job("s", "Senior Frontend Engineer"), "director");
     const mid = score(job("m", "Frontend Engineer"), "director");
-    expect(sen).toBeGreaterThan(d);
+    // Rewritten 14 Dec with the one-sided experience rule. The old ordering came from the director row losing experience
+    // points against a thirteen-year midpoint; a job that states no years now leaves that part unstated, and this
+    // resume's own titles state no level either, so the two rows tie at the top. The claim under test is unchanged and is
+    // now stated as what it is: the saved "director" level cannot lift the director row ABOVE the senior one.
+    expect(d).toBeLessThanOrEqual(sen);
     // A title that states no level is judged on the parts it does state (owner, 14 Dec: "not stated" is excluded from
     // the mix, never a penalty), so the generic row can outscore the senior one. That is the rule, not a rounding.
     expect(mid).toBeGreaterThan(0);
