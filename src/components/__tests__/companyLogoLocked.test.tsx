@@ -3,6 +3,8 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import CompanyLogo from "../CompanyLogo";
+import JobCardContent from "@/components/jobs/JobCardContent";
+import type { LiveJob } from "@/lib/jobs/service";
 
 // CM mobile item 14: locked (free/guest) jobs get a silhouette with no protected identity in the DOM.
 describe("CompanyLogo locked silhouette (item 14)", () => {
@@ -34,7 +36,11 @@ describe("CompanyLogo locked silhouette (item 14)", () => {
     expect(page).toMatch(/<JobCardContent\b[\s\S]*?isPro=\{proFieldsVisible\}/);
     expect(page).not.toMatch(/<JobCardContent\b[\s\S]*?isPro=\{(?:true|false)\}/);
     const detail = readFileSync("src/components/jobs/JobDetailView.tsx", "utf8");
-    expect(card.match(/<CompanyLogo\s+company=\{job\.company\}\s+locked=\{!isPro\}/g)).toHaveLength(2);
+    // Owner, 14 Dec (guest demo funnel): Pro is no longer the only way out of the lock - the demo flag is the other,
+    // so the card derives the lock once and both logos take that decision. Still one derivation, still every call
+    // site, and a constant still fails.
+    expect(card).toMatch(/const identityVisible = isPro \|\| demoUnlocked === true;/);
+    expect(card.match(/<CompanyLogo\s+company=\{job\.company\}\s+locked=\{!identityVisible\}/g)).toHaveLength(2);
     // Every logo and the menu still take the lock from the entitlement decision, never a constant: planLocked is
     // that decision, minus the window where the plan is unread (a lock that unlocks is its own wrong claim).
     expect(detail).toMatch(/const planLocked = !isUnlocked && !planUnknown;/);
@@ -92,5 +98,61 @@ describe("approved job-list palette", () => {
     expect(source.match(/maskedPalette="job-list-preview"/g)).toHaveLength(1);
     const desktop=source.slice(source.indexOf("DESKTOP VIEW"),source.indexOf("MOBILE VIEW"));
     expect(desktop).not.toContain('maskedPalette="job-list-preview"');
+  });
+});
+
+// Owner, 14 Dec (guest demo funnel): the demo flag is the one other way out of the lock, and it opens only what a
+// guest is allowed to see. A card without the flag is locked exactly as it was, a comp_masked row keeps the place and
+// the pay masked even with the flag, and each path is asserted here rather than inferred from the source scan above.
+describe("the demo flag is the only other way out of the lock", () => {
+  const job = {
+    id: "lock-1",
+    title: "Social Media Executive",
+    company: "Acme Rockets",
+    location: "Ahmedabad, Gujarat, India",
+    country: "India",
+    remote: false,
+    remoteScope: "onsite",
+    salary: "₹2,40,000 - ₹3,60,000 /yr",
+    category: "marketing",
+    type: "Full-time",
+    description: "",
+    skills: [],
+    applyUrl: "https://example.test/apply",
+    date: "",
+    directSource: true,
+    logoUrl: "https://cdn.example/acme.png",
+    companyDomain: "acme.com",
+  } as unknown as LiveJob;
+  const props = {
+    index: 0, isPro: false, isSaved: false, matchScore: null, isRecent: false, postedRelative: null,
+    companyPills: [], getTagColorClass: () => "", formatRelativeTime: () => "",
+    handleHideJob: () => {}, handleToggleApplied: () => {}, handleSaveJob: () => {},
+    handleSelectJob: () => {}, handleLockedAction: () => {},
+  };
+
+  it("without the flag a guest card is locked: silhouette logo, placeholder company, locked place and pay", () => {
+    const html = renderToStaticMarkup(<JobCardContent job={job} {...props} />);
+    expect(html).toContain('data-testid="company-logo-locked"');
+    expect(html).not.toContain("Acme Rockets");
+    expect(html).not.toContain("cdn.example");
+    expect(html).toContain("Verified Employer");
+    expect(html).toContain("Location locked");
+    expect(html).toContain("Salary locked");
+  });
+
+  it("with the flag the card opens the company, the logo, the place and the pay", () => {
+    const html = renderToStaticMarkup(<JobCardContent job={job} demoUnlocked {...props} />);
+    expect(html).not.toContain('data-testid="company-logo-locked"');
+    expect(html).toContain("Acme Rockets");
+    expect(html).not.toContain("Verified Employer");
+    expect(html).not.toContain("Location locked");
+    expect(html).not.toContain("Salary locked");
+  });
+
+  it("a comp_masked row keeps the place and the pay masked even with the flag", () => {
+    const html = renderToStaticMarkup(<JobCardContent job={{ ...job, comp_masked: true } as LiveJob} demoUnlocked {...props} />);
+    expect(html).toContain("Location locked");
+    expect(html).toContain("Salary locked");
   });
 });
