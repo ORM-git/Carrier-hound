@@ -170,14 +170,19 @@ describe("/api/jobs/pro preference reads", () => {
     expect(foldedBody.jobs[0].matchScore).toBe(fallbackBody.jobs[0].matchScore);
   });
 
-  it("suppresses the Wise row's zero raw score and breakdown but keeps the strict job scored", async () => {
+  // Owner, 14 Dec: "every card carries a score ... No card may render without a number." A computed 0 is a score, so
+  // this route stops turning it into a null. The old mapping (null + matchScoreSuppressed) made the browser-pool path
+  // the last surface where a card rendered the "Not scored yet" placeholder for a row that had been scored, and it put
+  // the card and the detail at odds over the same job. This test fails on that mapping.
+  it("a zero raw score prints 0 with its basis, and only a row with no score at all stays null", async () => {
     holder.client = makeClient().client;
     const read = async (id: string) => {
       const res = await GET(new Request(`https://careermonke.test/api/jobs/pro?id=${id}`, { headers: { authorization: "Bearer t" } }));
       expect(res.status).toBe(200);
       return (await res.json()).job;
     };
-    expect(await read(WISE_ID)).toMatchObject({ id: WISE_ID, matchScore: null, matchBreakdown: null, matchScoreSuppressed: true });
+    expect(await read(WISE_ID)).toMatchObject({ id: WISE_ID, matchScore: 0, scoreBasis: "computed-zero" });
+    expect((await read(WISE_ID)).matchScoreSuppressed).toBeUndefined();
     const strict = await read(JOB.id);
     expect(strict.matchScore).toBeGreaterThan(50);
     expect(strict.matchBreakdown).not.toBeNull();

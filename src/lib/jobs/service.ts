@@ -1822,6 +1822,9 @@ export async function unlockProJobDetails(
                 if (u) {
                   job.matchScoreSuppressed = u.matchScoreSuppressed === true;
                   job.matchScore = job.matchScoreSuppressed ? null : typeof u.matchScore === "number" ? u.matchScore : rankedScores?.get(job.id) ?? null;
+                  // The unlock sends the same basis the recommended route does, so a card unlocked this way can tell a
+                  // computed 0% from a row nobody scored (scoreIsComputed) instead of inferring it from the number.
+                  if (u.scoreBasis) job.scoreBasis = u.scoreBasis;
                   if (u.scoreRevision) job.scoreRevision = u.scoreRevision;
                   if (u.company) job.company = stripHtmlAndExecutableMarkup(u.company);
                   if (u.companyProfile) job.companyProfile = mapCompanyProfilePayload(u.companyProfile, job.companyId);
@@ -2029,6 +2032,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
                 companyProfile: mapCompanyProfilePayload(job.companyProfile, job.company_id),
                 matchScore: typeof job.matchScore === "number" ? job.matchScore : null,
                 matchScoreSuppressed: job.matchScoreSuppressed === true,
+                scoreBasis: job.scoreBasis ?? null,
                 matchBreakdown: job.matchBreakdown && typeof job.matchBreakdown === "object" ? job.matchBreakdown : null,
                 scoreRevision: job.scoreRevision ?? null,
               },

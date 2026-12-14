@@ -107,14 +107,16 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
     expect(search).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),");
     expect(search).toContain("matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),");
     expect(pro).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),");
-    // #2175 moved the Pro detail off sharedDisplayScore and onto the same raw scorer plus the same remap, with an
-    // explicit null for a non-positive raw instead of the 50 that remapMatchScore(0) used to print. The property this
-    // guards is unchanged - one number from the same inputs at one instant - so the assertion follows the call site
-    // rather than being dropped: the detail still scores through sharedRawScore and still remaps with the list's own
-    // function, and only a rejected row differs, by design. Brittleness worth naming: this is a source-text check, so
-    // the next call-site move breaks it again; the behavioural proof of the same property is jobDetailMatchScore.
+    // #2175 moved the Pro detail off sharedDisplayScore and onto the same raw scorer plus the same remap. The
+    // property this guards is unchanged - one number from the same inputs at one instant - so the assertion follows
+    // the call site rather than being dropped: the detail still scores through sharedRawScore and still remaps with
+    // the list's own function. Owner, 14 Dec: the detail no longer nulls a computed 0 either ("no card may render
+    // without a number"), so the remap is unconditional and only a raw null stays null; the basis is stamped from the
+    // same value. Brittleness worth naming: this is a source-text check, so the next call-site move breaks it again;
+    // the behavioural proof of the same property is jobDetailMatchScore and the pro route's own prefs-once suite.
     expect(pro).toContain("sharedRawScore(row, answers, true, scoredAt)");
-    expect(pro).toContain("raw != null && raw > 0 ? remapMatchScore(raw) : null");
+    expect(pro).toContain("const matchScore = raw == null ? null : remapMatchScore(raw);");
+    expect(pro).toContain("return { matchScore, scoreBasis: scoreBasisOf(matchScore) };");
   });
 });
 
