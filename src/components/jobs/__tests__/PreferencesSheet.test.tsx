@@ -801,14 +801,17 @@ describe("PreferencesSheet titleless categories through the page's category filt
   };
   const rows = () => within(screen.getByRole("group", { name: "Categories" }));
 
-  it("a row applies the category through onPickCategory and never touches the saved preference draft", async () => {
+  it("a row applies the category through onPickCategory and the save call carries no category", async () => {
     const { onPickCategory, onSave } = pick();
     fireEvent.click(rows().getByRole("checkbox", { name: "Retail" }));
     expect(onPickCategory).toHaveBeenCalledWith("retail");
-    // The row is not a draft edit any more: nothing about it reaches the saved preferences.
+    // The row is a filter now, not a draft edit. Asserted on the save call itself, so re-adding a draft write
+    // anywhere in the picker fails this test instead of being satisfied by an unrelated reset.
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await act(async () => update());
+    expect(onSave).toHaveBeenCalledTimes(1);
     expect(lastSaved(onSave).categories).toEqual([]);
+    expect(lastSaved(onSave).roles).toEqual([]);
   });
 
   it("reopens with the applied row checked, and clicking it again clears the filter", () => {
