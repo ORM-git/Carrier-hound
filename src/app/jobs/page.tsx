@@ -110,7 +110,7 @@ import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
 import DemoCategoryStep from "@/components/demo/DemoCategoryStep";
 import { DemoFunnelProvider } from "@/components/demo/DemoFunnelContext";
-import { useDemoFeed } from "@/components/demo/useDemoFeed";
+import { rateLimitedNotice, useDemoFeed } from "@/components/demo/useDemoFeed";
 import {
   DEMO_FLAGS_OFF,
   DEMO_ROUTE,
@@ -680,7 +680,7 @@ function JobsPageInner() {
         demoFeed.status === "empty"
           ? "No demo jobs in that category just now. Pick another one."
           : demoFeed.status === "rate_limited"
-            ? "That is a lot of demo starts in a row. Try again in a few minutes, or pick another category."
+            ? rateLimitedNotice(demoFeed.retryAfterSeconds)
             : "The demo could not load that category. Pick another one."
       );
       setDemoPhase("category");
@@ -688,7 +688,7 @@ function JobsPageInner() {
       setSelectedCategory("");
       if (typeof window !== "undefined") window.history.replaceState({}, "", DEMO_ROUTE);
     }
-  }, [demo, demoResolved, demoFeed.status, router]);
+  }, [demo, demoResolved, demoFeed.status, demoFeed.retryAfterSeconds, router]);
   const [apiSimilarJobs, setApiSimilarJobs] = useState<LiveJob[]>([]);
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
   const [detailStatus, setDetailStatus] = useState<"not-found" | "expired" | null>(null);

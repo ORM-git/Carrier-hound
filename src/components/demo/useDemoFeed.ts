@@ -40,6 +40,33 @@ export interface DemoFeed {
   status: DemoFeedStatus;
   /** Retry after a refusal, for the category step's fallback path. */
   retry: () => void;
+  /**
+   * Seconds the demo asked the guest to wait, when the server said so. Null in every other state, and null on a 429
+   * that carried no retryAfter - the notice then falls back to a vaguer line rather than inventing a wait.
+   */
+  retryAfterSeconds: number | null;
+}
+
+/**
+ * The line the category step shows when the demo's budget refused the pick.
+ *
+ * Live, 14 Dec: the refusal arrives around 590 seconds in. The guest stays on the demo - a rate limit is "come back in
+ * a moment", never "the demo is off" - so the line has to say how long, and the server already knows. "A few minutes"
+ * against a ten-minute wait is the kind of copy that makes a reader think the thing is broken.
+ */
+export function rateLimitedNotice(retryAfterSeconds: number | null): string {
+  const tail = ", or pick another category.";
+  if (!retryAfterSeconds || !Number.isFinite(retryAfterSeconds)) {
+    return `That is a lot of demo starts in a row. Try again in a few minutes${tail}`;
+  }
+  const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+  return `That is a lot of demo starts in a row. Try again in about ${minutes} ${minutes === 1 ? "minute" : "minutes"}${tail}`;
+}
+
+/** The wait a 429 carried, in whole seconds, or null when it did not say. */
+function readRetryAfter(payload: unknown): number | null {
+  const value = asRecord(payload)?.retryAfter;
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.ceil(value)) : null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -90,6 +117,7 @@ export function useDemoFeed(input: {
   const [rows, setRows] = useState<LiveJob[]>([]);
   const [topRow, setTopRow] = useState<LiveJob | null>(null);
   const [status, setStatus] = useState<DemoFeedStatus>("idle");
+  const [retryAfterSeconds, setRetryAfterSeconds] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
   // The token outlives the phase change: the post-pricing read has to name the same ten the tour showed.
   const sessionRef = useRef<{ category: string; token: string; ids: string[] } | null>(null);
@@ -103,6 +131,7 @@ export function useDemoFeed(input: {
     }
     let cancelled = false;
     setStatus("loading");
+    setRetryAfterSeconds(null);
 
     const setStatusSafe = (next: DemoFeedStatus) => {
       if (cancelled) return;
@@ -128,7 +157,12 @@ export function useDemoFeed(input: {
         if (!res.ok) {
           const payload = await res.json().catch(() => null);
           const code = asRecord(payload)?.error;
-          if (res.status === 429) return setStatusSafe("rate_limited");
+          if (res.status === 429) {
+            // Keep the guest on the demo and say the real wait: a 429 is never "the demo is off".
+            setStatusSafe("rate_limited");
+            setRetryAfterSeconds(readRetryAfter(payload));
+            return;
+          }
           // 404 not_found is the flag off; 401 is a signed-in reader. Both mean: no demo here.
           if (res.status === 401) return setStatusSafe("unavailable");
           if (res.status === 404 && code !== "no_demo_jobs") return setStatusSafe("unavailable");
@@ -146,6 +180,13 @@ export function useDemoFeed(input: {
         const res = await fetch(`/api/jobs/demo?token=${encodeURIComponent(session.token)}`, {
           headers: { accept: "application/json" },
         });
+        if (res.status === 429) {
+          // The budget is spent (see DEMO_USED_SESSION_* in the read route): the guest stays on the demo with the wait.
+          const payload = await res.json().catch(() => null);
+          setStatusSafe("rate_limited");
+          setRetryAfterSeconds(readRetryAfter(payload));
+          return;
+        }
         if (!res.ok) return fail();
         const list = readDemoRows(await res.json().catch(() => null));
         if (!list.length) return setStatusSafe("empty");
@@ -163,6 +204,12 @@ export function useDemoFeed(input: {
         `/api/jobs/demo?token=${encodeURIComponent(session.token)}&id=${encodeURIComponent(topId)}`,
         { headers: { accept: "application/json" } }
       );
+      if (res.status === 429) {
+        const payload = await res.json().catch(() => null);
+        setStatusSafe("rate_limited");
+        setRetryAfterSeconds(readRetryAfter(payload));
+        return;
+      }
       if (!res.ok) return fail();
       const payload = await res.json().catch(() => null);
       const single = readDemoRows(payload)[0] ?? null;
@@ -178,5 +225,5 @@ export function useDemoFeed(input: {
     };
   }, [enabled, category, phase, attempt]);
 
-  return { rows, topRow, status, retry };
+  return { rows, topRow, status, retry, retryAfterSeconds };
 }

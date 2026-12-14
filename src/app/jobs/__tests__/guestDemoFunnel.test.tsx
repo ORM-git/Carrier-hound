@@ -171,6 +171,59 @@ describe("when the demo cannot show that category", () => {
   });
 });
 
+describe("when the demo's budget refuses the pick", () => {
+  it("a 429 on the mint keeps the guest on the demo with the real wait, never on /signup", async () => {
+    // Live, 14 Dec: the guest budget refused a category pick and the owner read the result as "engineering is still
+    // broken". A 429 is "come back in a moment", so it must stay on the demo and say how long the server said.
+    globalThis.fetch = (async (input: any) => {
+      const url = typeof input === "string" ? input : String(input?.url ?? input);
+      if (url.startsWith("/api/jobs/categories")) {
+        return jsonResponse({ categories: [{ id: "engineering", label: "Engineering", count: 10 }] });
+      }
+      if (url.startsWith("/api/jobs/demo/session")) {
+        return jsonResponse({ error: "rate_limited", retryAfter: 589 }, false, 429);
+      }
+      return jsonResponse({}, false, 404);
+    }) as typeof fetch;
+
+    render(<JobsPage />);
+    const rows = await screen.findAllByTestId("demo-category-option");
+    fireEvent.click(rows[0]);
+
+    const notice = await screen.findByTestId("demo-category-notice");
+    expect(notice.textContent).toContain("about 10 minutes");
+    expect(h.router.push).not.toHaveBeenCalledWith("/signup?next=%2Fjobs");
+    expect(screen.getByTestId("demo-category-step")).toBeTruthy();
+  });
+
+  it("a 429 on the read is the same state, not an unavailable demo", async () => {
+    // The budget is spent at the read now (DEMO_USED_SESSION_* in the read route), so this is the path that will fire
+    // in practice: the mint succeeds, the rows are refused.
+    globalThis.fetch = (async (input: any) => {
+      const url = typeof input === "string" ? input : String(input?.url ?? input);
+      if (url.startsWith("/api/jobs/categories")) {
+        return jsonResponse({ categories: [{ id: "engineering", label: "Engineering", count: 10 }] });
+      }
+      if (url.startsWith("/api/jobs/demo/session")) {
+        return jsonResponse({ token: "demo-token", ids: TWELVE.map((job) => job.id) });
+      }
+      if (url.startsWith("/api/jobs/demo?")) {
+        return jsonResponse({ error: "rate_limited", retryAfter: 120 }, false, 429);
+      }
+      return jsonResponse({}, false, 404);
+    }) as typeof fetch;
+
+    render(<JobsPage />);
+    const rows = await screen.findAllByTestId("demo-category-option");
+    fireEvent.click(rows[0]);
+
+    const notice = await screen.findByTestId("demo-category-notice");
+    expect(notice.textContent).toContain("about 2 minutes");
+    expect(h.router.push).not.toHaveBeenCalledWith("/signup?next=%2Fjobs");
+    expect(screen.getByTestId("demo-category-step")).toBeTruthy();
+  });
+});
+
 describe("the URL the pricing return lands on", () => {
   it("keeps its phase when the page's own filter sync rewrites the query string first", async () => {
     // The production race: the filter-sync effect runs on the first pass and deletes a category the page has not

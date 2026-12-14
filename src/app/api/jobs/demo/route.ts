@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRequestContext } from "@cloudflare/next-on-pages";
-import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
+import { checkRateLimit, getClientIpFromRequest, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
+import { checkSharedRateLimit, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { verifyDemoSession } from "@/lib/demo/demoSession";
 import { demoFunnelEnabled, demoSigningSecret } from "@/lib/demo/demoFlag";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
@@ -18,6 +19,23 @@ export const runtime = "edge";
 const log = createLogger({ context: { route: "/api/jobs/demo" } });
 
 const NOT_FOUND = { error: "not_found" };
+
+/**
+ * The guest's demo budget, counted where the demo is actually used.
+ *
+ * Owner's call, 14 Dec: 40 used sessions per IP per hour, incremented on the read that returns rows rather than on the
+ * mint, and deduped per (ip, category) so re-touring a category costs nothing. The property that matters: the whole
+ * catalog is 23 categories, so a guest who explores every one of them in a sitting is never refused, with room to go
+ * back. The ceiling that matters: 40 x 10 rows is 400 unmasked rows an hour against the 230 a full catalog sweep
+ * yields, so harvesting is still bounded.
+ *
+ * Honest about what this is: with no Upstash the fallback counter lives in the process, so the limit is per instance,
+ * not per IP - a scraper fans out across instances, and a guest is refused by whichever instance answers. While that
+ * is true this is a courtesy throttle, not a guard. The real protection is the fifteen-minute token and the ten
+ * ids it names.
+ */
+const DEMO_USED_SESSION_MAX = 40;
+const DEMO_USED_SESSION_WINDOW_SECONDS = 3600;
 
 /**
  * Nothing on this route is cacheable. The session names ten rows a guest may see unmasked for fifteen minutes;
@@ -165,6 +183,45 @@ export async function GET(request: Request) {
   }));
   if (jobs.length === 0) {
     return json({ error: "no_demo_jobs" }, 404);
+  }
+
+  // Counted here, on the read that actually returns rows, so a mint the guest abandons costs nothing.
+  const clientIp = getClientIpFromRequest(request);
+  const firstUseOfCategory = await checkSharedRateLimit(
+    `demo-used:ip:${clientIp}:cat:${session.category}`,
+    1,
+    DEMO_USED_SESSION_WINDOW_SECONDS,
+    // Same key string as the shared counter, prefixed: the bare client IP is what the mint route's memory fallback
+    // already uses, and sharing it would count mints as used sessions.
+    () =>
+      checkRateLimit(
+        `demo-used:${clientIp}:cat:${session.category}`,
+        searchRateLimitStore,
+        1,
+        DEMO_USED_SESSION_WINDOW_SECONDS * 1000
+      )
+  );
+  if (firstUseOfCategory.allowed) {
+    const budget = await checkSharedRateLimit(
+      `demo-used:ip:${clientIp}`,
+      DEMO_USED_SESSION_MAX,
+      DEMO_USED_SESSION_WINDOW_SECONDS,
+      () =>
+        checkRateLimit(
+          `demo-used:${clientIp}`,
+          searchRateLimitStore,
+          DEMO_USED_SESSION_MAX,
+          DEMO_USED_SESSION_WINDOW_SECONDS * 1000
+        )
+    );
+    if (!budget.allowed) {
+      const retryAfter = Math.max(1, budget.retryAfter);
+      log.info("demo read: used-session budget reached", { retryAfter });
+      return NextResponse.json(
+        { error: "rate_limited", retryAfter },
+        { status: 429, headers: { ...NO_STORE_HEADERS, "retry-after": String(retryAfter) } }
+      );
+    }
   }
 
   return json({ jobs });
