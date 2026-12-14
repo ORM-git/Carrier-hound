@@ -738,7 +738,12 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
  * 6 (owner, 14 Dec): the displayed number is the 9 Dec curve again (raw 0 -> 50, 78 -> 95, 100 -> 99, floor 50). The
  * computed total and the ranking are unchanged, but the number a row serves moves, so the version says so.
  */
-export const MATCH_SCORE_VERSION = 6;
+/**
+ * 7 (owner, 14 Dec): the score is the parsed resume compared against the job - four parts (skills, experience,
+ * seniority, industry), each skipped when the job does not state it, with no preference parts and no base. 6 was the
+ * display curve alone; this changes the number itself, so a cached row scored under 6 cannot be reused under 7.
+ */
+export const MATCH_SCORE_VERSION = 7;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {

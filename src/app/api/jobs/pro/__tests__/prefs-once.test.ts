@@ -32,6 +32,8 @@ const PREF_ROW = {
 };
 
 const WISE_ID = "68b1ebff-d2bd-46af-9ef7-f923356e35ad";
+const RESUME_PATH = "u1/onboarding/current.pdf";
+const RESUME_PROFILE = { jobTitles: ["Senior Backend Engineer"], skills: ["TypeScript", "Node.js"], preferredRoles: ["Senior Backend Engineer"], education: [], yearsOfExperience: 5, location: "Bengaluru, India" };
 const JOB = {
   id: "job-1",
   company_id: "co-1",
@@ -91,6 +93,12 @@ function makeClient(opts: { failFolded?: boolean } = {}) {
         return { data: PREF_ROW, error: null };
       }
       if (table === "jobs") return { data: id ? (id === WISE_ID ? WISE : JOB) : [JOB], error: null };
+      // Owner, 14 Dec: the number is the parsed resume against the job, so this reader has one. Without it every
+      // matchScore in this file would be null and the "same score on both read paths" claims would prove nothing.
+      if (table === "onboarding_resume_profiles") {
+        return { data: { parse_status: "parsed", source_storage_path: RESUME_PATH, profile: RESUME_PROFILE }, error: null };
+      }
+      if (table === "onboarding_resume_uploads") return { data: { storage_path: RESUME_PATH }, error: null };
       return { data: [], error: null };
     };
     chain.select = (c: string) => chainFor(table, c);
@@ -131,6 +139,7 @@ describe("/api/jobs/pro preference reads", () => {
     // Without this the preferred-skill list is empty on both paths, so skills would not be part of the
     // comparison at all: the byte-identical claim would be true but weaker than it says.
     process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS = "true";
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
     getUserMock.mockReset();
     fromMock.mockReset();
     entitlementMock.mockReset();
@@ -184,25 +193,30 @@ describe("/api/jobs/pro preference reads", () => {
       expect(res.status).toBe(200);
       return (await res.json()).job;
     };
+    // Owner, 14 Dec: a row the salary rule excludes has no parts to measure, so its raw score is 0 and the basis
+    // says it was computed rather than missing. Only a reader with no resume has no number at all.
     expect(await read(WISE_ID)).toMatchObject({ id: WISE_ID, matchScore: 0, scoreBasis: "computed-zero" });
     expect((await read(WISE_ID)).matchScoreSuppressed).toBeUndefined();
     const strict = await read(JOB.id);
     expect(strict.matchScore).toBeGreaterThan(50);
+    expect(strict.scoreBasis).toBe("computed");
     expect(strict.matchBreakdown).not.toBeNull();
     expect(strict.matchScoreSuppressed).toBeUndefined();
   });
 
-  it("the skill list is really scored, so its inclusion in the comparison means something", async () => {
+  it("the saved skill list is still read once, and it no longer moves the number", async () => {
+    // Owner, 14 Dec: saved preferred skills are out of the score (the four resume parts are the whole number), so this
+    // pins the new rule rather than the old one: the read still happens, the number does not follow it.
     const withSkills = makeClient();
     const withSkillsBody = await (await getWith(withSkills.client)).json();
 
-    // Same job and same preferences, but the saved skills do not match the job.
     PREF_ROW.preferred_skills = ["cobol"];
     const withoutMatch = makeClient();
     const withoutMatchBody = await (await getWith(withoutMatch.client)).json();
     PREF_ROW.preferred_skills = ["typescript"];
 
     expect(withSkills.prefSelects).toHaveLength(1);
-    expect(withSkillsBody.jobs[0].matchScore).not.toBe(withoutMatchBody.jobs[0].matchScore);
+    expect(withSkillsBody.jobs[0].matchScore).not.toBeNull();
+    expect(withSkillsBody.jobs[0].matchScore).toBe(withoutMatchBody.jobs[0].matchScore);
   });
 });

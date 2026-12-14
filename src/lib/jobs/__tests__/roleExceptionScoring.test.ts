@@ -40,20 +40,23 @@ const answers = {
   locations: ["Bengaluru, India"],
   countryCode: "IN",
   experienceLevel: "entry",
+  // Owner, 14 Dec: the score is the parsed resume against the job. Without a resume there is no number at all, so
+  // every "the row survives with a real score" claim below would be asserting null.
+  resumeProfile: { jobTitles: ["Frontend Developer"], skills: ["React", "TypeScript"], preferredRoles: ["Frontend Developer"], yearsOfExperience: 5 },
 } as any;
 
 describe("a saved role the Level filter excludes survives scoring", () => {
   it("rankJobsByRecommendation keeps it scored, with or without the exception, below the on-level row", () => {
     const rows = [job("saved", "Senior Frontend Developer"), job("other", "Junior Frontend Developer")];
 
-    // Without the exception the stretch title is damped, not dropped (owner, 14 Dec), and it sorts below the
-    // on-level row: a row that cannot be hidden still has to read as "not your level".
+    // Without the exception the stretch title is kept, not dropped (owner, 14 Dec), and it carries a real number.
+    // Where it sits now follows the four parts: a senior title the resume fits can outrank a junior row, and the
+    // panel's Seniority tile is what says so. The saved-level damping that used to push it down is out of the number.
     const without = rankJobsByRecommendation(rows, answers, NOW);
     const savedWithout = without.find((j) => j.id === "saved");
     expect(savedWithout).toBeTruthy();
     expect(typeof savedWithout!.matchScore).toBe("number");
     expect(savedWithout!.matchScore!).toBeGreaterThan(0);
-    expect(without[0].id).toBe("other");
 
     const withException = rankJobsByRecommendation(rows, answers, NOW, {
       roleExceptions: ["senior frontend developer"],
@@ -71,6 +74,9 @@ describe("a saved role the Level filter excludes survives scoring", () => {
     const without = rankContinuation(rows, answers, NOW);
     const savedWithout = without.find((j) => j.id === "saved");
     expect(savedWithout).toBeTruthy();
+    // Owner, 14 Dec: the continuation relaxes preferences, never the resume, so a row here carries the same parts it
+    // carries in the feed. It used to score 0 - the resume was blanked to loosen the relevance gate, and that gate no
+    // longer excludes anything - so one job read 0 in the tail and 88 in the feed.
     expect(savedWithout!.matchScore!).toBeGreaterThan(0);
 
     const withException = rankContinuation(rows, answers, NOW, { roleExceptions: ["senior frontend developer"] });
@@ -79,15 +85,18 @@ describe("a saved role the Level filter excludes survives scoring", () => {
     expect(saved!.matchScore!).toBeGreaterThan(0);
   });
 
-  it("the exception only claims rows whose title matches the saved role", () => {
-    // An unrelated senior title is still just a damped stretch row: the exception is the saved role, not "any senior
-    // row", so the row the reader never saved must score below the one they did.
+  it("the exception is admission, not a score boost: two senior titles score the same", () => {
+    // Owner, 14 Dec: the number is the resume against the job, and a saved role is a preference, so it cannot move
+    // the number. What the exception still buys is admission - the pool lets a row the Level filter excluded through,
+    // and the ranker scores it instead of zeroing it. Both senior rows here fit the resume the same way, saved or not.
     const rows = [job("saved", "Senior Frontend Developer"), job("unrelated", "Senior Backend Engineer")];
     const ranked = rankJobsByRecommendation(rows, answers, NOW, { roleExceptions: ["senior frontend developer"] });
     const saved = ranked.find((j) => j.id === "saved")!;
     const unrelated = ranked.find((j) => j.id === "unrelated")!;
+    expect(saved).toBeTruthy();
     expect(unrelated).toBeTruthy();
-    expect(saved.matchScore!).toBeGreaterThan(unrelated.matchScore!);
+    expect(saved.matchScore!).toBeGreaterThan(0);
+    expect(saved.matchScore!).toBe(unrelated.matchScore!);
   });
 
   it("no exception terms leaves both rankers exactly as they were", () => {

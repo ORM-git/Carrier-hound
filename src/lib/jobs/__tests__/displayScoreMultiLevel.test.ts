@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
-vi.mock("@/lib/onboarding/resumeParse", () => ({ loadResumeProfileForRanking: vi.fn(async () => null) }));
-vi.mock("@/config/onboarding", () => ({ isOnboardingStep2EnabledServer: () => false }));
+// Owner, 14 Dec: the number is the parsed resume against the job, so this reader has one. Without it every
+// sharedDisplayScore here is null and the parity claim would compare null against a remapped zero.
+vi.mock("@/lib/onboarding/resumeParse", () => ({ loadResumeProfileForRanking: vi.fn(async () => ({
+  jobTitles: ["Frontend Engineer"], skills: ["React"], preferredRoles: ["Frontend Engineer"], education: [], yearsOfExperience: 4, location: null,
+})) }));
+vi.mock("@/config/onboarding", () => ({ isOnboardingStep2EnabledServer: () => true }));
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "../displayScore";
 import { scoreJobRecommendation } from "../recommendations";
 import { clampMatchScore, remapMatchScore } from "@/lib/matcher/scoring";

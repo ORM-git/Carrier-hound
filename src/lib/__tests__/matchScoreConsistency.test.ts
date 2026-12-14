@@ -8,12 +8,15 @@ import {
 } from "@/lib/jobs/recommendations";
 
 describe("Match Score Consistency & Unified Label", () => {
+  // Owner, 14 Dec: the score is the parsed resume against the job, so these readers have one. Without it every score
+  // below is null and the consistency claims compare nothing.
   const answers: OnboardingAnswers = {
     roles: ["Frontend Engineer"],
     experienceLevel: "mid",
     remotePreference: "remote",
     locations: ["United States"],
     employmentTypes: ["full-time"],
+    resumeProfile: { jobTitles: ["Frontend Engineer"], skills: ["React", "TypeScript"], preferredRoles: ["Frontend Engineer"], yearsOfExperience: 5 },
   };
 
   it("produces identical match score with or without full description when job.matchScore is preserved", () => {
@@ -83,6 +86,7 @@ describe("Match Score Consistency & Unified Label", () => {
       roles: ["Fullstack Engineer"],
       experienceLevel: "entry",
       remotePreference: "remote",
+      resumeProfile: { jobTitles: ["Fullstack Engineer"], skills: ["React", "Node.js"], preferredRoles: ["Fullstack Engineer"], yearsOfExperience: 2 },
     };
 
     const jobs = [

@@ -6,6 +6,10 @@
 // Re-baselined once, for the role-dominant score formula (MATCH_SCORE_VERSION 4): 22 of the 29 job scores in it moved,
 // e.g. u1/all 81.46 -> 78, 78.1 -> 72, 66.79 -> 51. The flags are unchanged; the scorer they sit in front of changed,
 // which is what this file has to pin from now on.
+// Re-baselined again for the resume-driven score (MATCH_SCORE_VERSION 7, owner 14 Dec): the number is the parsed resume
+// against the job, so a fixture reader with saved preferences and no resume now serves matchScore null, with scoreBasis
+// saying so, and the rows reorder because the ranking changed with it. Every changed field in the diff is one of those
+// three; no flag, filter or field set moved.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";

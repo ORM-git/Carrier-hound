@@ -42,7 +42,17 @@ const PRO_TOKEN = "pro-session-token";
 const PRO_USER = { id: "aaaaaaaa-0000-4000-8000-000000000001", aud: "authenticated", role: "authenticated", user_metadata: {} };
 
 type Exchange = { status: number; contentRange: string | null; body: string };
-const recorded: Record<string, Exchange> = RECORD ? {} : JSON.parse(readFileSync(RECORDED, "utf8"));
+// An `in.(a,b,c)` list is a SET: PostgREST returns the same rows whatever order the ids arrive in, and the page
+// order that decides the list order is a ranking output, not part of the filter. Keying the evidence on the id
+// order made the fixture brittle - a scoring change that reordered the page looked like an unrecorded request -
+// so the list is sorted on both sides before the key is built. Everything else still has to match byte for byte.
+const canonInList = (key: string) =>
+  key.replace(/([?&]id=in\.(?:%28|\())([^&]*?)((?:%29|\)))/g, (_m, open: string, ids: string, close: string) =>
+    open + ids.split(/%2C|,/).sort().join(",") + close
+  );
+const recorded: Record<string, Exchange> = RECORD
+  ? {}
+  : Object.fromEntries(Object.entries(JSON.parse(readFileSync(RECORDED, "utf8")) as Record<string, Exchange>).map(([k, v]) => [canonInList(k), v]));
 const used = new Set<string>();
 const realFetch = globalThis.fetch;
 
@@ -59,7 +69,7 @@ async function shim(input: RequestInfo | URL, init?: RequestInit): Promise<Respo
   if (url.pathname.startsWith("/rest/v1/rpc/")) return new Response('{"message":"no rpc in fixture"}', { status: 404 });
   if (!url.pathname.startsWith("/rest/v1/")) throw new Error(`unexpected path ${url.pathname}`);
   const rest = url.pathname.slice("/rest/v1".length) + url.search;
-  const key = `${req.method} ${rest} | prefer=${req.headers.get("prefer") ?? ""} | accept=${req.headers.get("accept") ?? ""} | role=${roleOf(req.headers.get("authorization"))}`;
+  const key = canonInList(`${req.method} ${rest} | prefer=${req.headers.get("prefer") ?? ""} | accept=${req.headers.get("accept") ?? ""} | role=${roleOf(req.headers.get("authorization"))}`);
   let ex: Exchange | undefined;
   if (LIVE) {
     const headers: Record<string, string> = {};

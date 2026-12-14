@@ -19,7 +19,8 @@ describe("mobile detail order (item 17)", () => {
   it("score row keeps the overall and all three component scores with readable, honest labels", () => {
     const score = detail.slice(detail.indexOf('testId="mobile-match-score"'), detail.indexOf("(3) CONTENT ORDER"));
     for (const label of ["Experience Level", "Skill", "Role Match", "matchLabel", "expSubScore", "skillSubScore", "roleSubScore"]) expect(score).toContain(label);
-    expect(detail).not.toMatch(/Industry/); // no industry dimension exists in FitDiagnosticsResult
+    // Owner, 14 Dec: the score panel is the four resume questions, so the word Industry is on the page by design now.
+    // What this case still pins is the fit sub-scores' own labels below the number.
     const tiles = detail.slice(detail.indexOf("function MatchScoreTiles"), detail.indexOf("function MatchScorePrompt"));
     expect(score + tiles).not.toMatch(/text-\[(9|10)px\]/);
   });

@@ -177,9 +177,12 @@ export default function TopTenCompatibleJobs({
         </div>
       ) : rankedJobs.length === 0 ? (
         <div className="p-10 bg-white rounded-2xl border border-slate-200 text-center space-y-3 shadow-2xs">
+          {/* Owner, 14 Dec: this list omits rows that score 0, so an empty list has to say why rather than look broken.
+              What it is ranked on is the resume, so the sentence names the resume and what to change in it. */}
           <p className="text-sm font-bold text-slate-800">No compatible openings found yet.</p>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            Try adding additional skills or certifications to your resume profile.
+            This list is ranked on your resume, and nothing in it matches these roles yet. Add the skills you actually
+            use, or a job title you would take, and the matches will follow.
           </p>
         </div>
       ) : (

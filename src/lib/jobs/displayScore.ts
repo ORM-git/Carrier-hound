@@ -76,10 +76,17 @@ export async function loadDisplayScoreAnswers(
   } catch { return null; }
 }
 
+/**
+ * Owner, 14 Dec (second shape): the number is the resume compared against the job, so a reader with no parsed resume has no
+ * number - not a zero, and not a preference score wearing a resume label. Returning null here is what makes the card show the
+ * "add your resume to see your match" state instead of a percentage, and it also keeps the display floor lane honest: a raw 0
+ * from a resume-less reader would otherwise be lifted to 50 by the restored curve and printed as a real match.
+ */
 /** Display score is separate from list ordering. Detail reloads must not switch to a different scoring algorithm. */
 /** `now`: the response's reference instant, also passed to scoreInputRevision for the same row. */
 export function sharedRawScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
   if (!answers) return null;
+  if (!hasResumeSignals(answers.resumeProfile)) return null;
   const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
   return scoreJobRecommendation(input, answers, now).score;
 }
@@ -89,14 +96,18 @@ export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, 
   return raw === null ? null : remapMatchScore(raw);
 }
 
-// `level` is null when the reader has saved no seniority level: a part that was never set is not a 0% match, and the
-// panel must say so rather than print a zero (owner, 13 Dec).
+// Owner, 14 Dec (second shape): the panel's tiles are the four questions the score is made of - the resume against the
+// job on skills, experience, seniority and industry. A part the job does not state is null, not 0: the tile reads "not
+// stated" and the number was computed over the parts that were stated. Recency is the feed's tie-break only.
 export interface MatchBreakdown {
-  role: number; location: number; level: number | null; jobType: number; recency: number;
-  /** The two parts of the total that are not preference parts. Null when that part was not measured at all. */
-  resume?: number | null; preferredSkills?: number | null;
+  skills: number | null;
+  experience: number | null;
+  seniority: number | null;
+  industry: number | null;
+  recency: number;
 }
-const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency: 5, resume: 15, preferredSkills: 6 } as const;
+// The four tile maxima, from SCORE_PART_MAX in recommendations.ts.
+const BREAKDOWN_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15, recency: 5 } as const;
 
 /**
  * The preference parts of the same score sharedDisplayScore returns, each as a whole % of its own maximum (role 40,
@@ -105,18 +116,17 @@ const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency:
  */
 export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): MatchBreakdown | null {
   if (!answers) return null;
+  // No resume, no number, so no breakdown either: four "not stated" tiles under nothing is a worse answer than the
+  // add-a-resume state the card and detail already have.
+  if (!hasResumeSignals(answers.resumeProfile)) return null;
   const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
   const b = scoreJobRecommendation(input, answers, now).breakdown;
   const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
   return {
-    role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct(b.locationScore, BREAKDOWN_MAX.location),
-    // No saved level means the part was never measured, not that it scored zero: report it as unset.
-    level: answers.experienceLevel ? pct(b.experienceScore, BREAKDOWN_MAX.level) : null,
-    jobType: pct(b.jobTypeScore, BREAKDOWN_MAX.jobType), recency: pct(b.recencyScore, BREAKDOWN_MAX.recency),
-    // The two components the panel used to leave out, which is why the ring could read 95 over tiles that summed to
-    // 80.45 (owner report, 13 Dec). They are part of the same total, so they are part of the same breakdown: null when
-    // the reader has no parsed resume / no saved preferred skills, because then the part was never measured.
-    resume: typeof b.resumeScore === "number" ? pct(b.resumeScore, BREAKDOWN_MAX.resume) : null,
-    preferredSkills: typeof b.preferredSkillsScore === "number" ? pct(b.preferredSkillsScore, BREAKDOWN_MAX.preferredSkills) : null,
+    skills: b.stated.skills ? pct(b.skillsScore, BREAKDOWN_MAX.skills) : null,
+    experience: b.stated.experience ? pct(b.experienceScore, BREAKDOWN_MAX.experience) : null,
+    seniority: b.stated.seniority ? pct(b.seniorityScore, BREAKDOWN_MAX.seniority) : null,
+    industry: b.stated.industry ? pct(b.industryScore, BREAKDOWN_MAX.industry) : null,
+    recency: pct(b.recencyScore, BREAKDOWN_MAX.recency),
   };
 }

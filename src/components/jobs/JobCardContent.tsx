@@ -187,10 +187,14 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // row's own computed breakdown, never a re-derivation. Industry Experience has no column on our side, so it is
   // absent rather than invented.
   const [whyOpen, setWhyOpen] = React.useState(false);
+  // Owner, 14 Dec (second shape): the same four parts the score is made of, in the same order as the detail panel.
+  // A part the job does not state is left out of the sentence rather than read as 0%.
   const whyBars: Array<{ label: string; value: number }> = [];
   if (job.matchBreakdown) {
-    if (typeof job.matchBreakdown.level === "number") whyBars.push({ label: "Experience Level", value: job.matchBreakdown.level });
-    if (typeof job.matchBreakdown.preferredSkills === "number") whyBars.push({ label: "Skills", value: job.matchBreakdown.preferredSkills });
+    if (typeof job.matchBreakdown.skills === "number") whyBars.push({ label: "Skills", value: job.matchBreakdown.skills });
+    if (typeof job.matchBreakdown.experience === "number") whyBars.push({ label: "Experience", value: job.matchBreakdown.experience });
+    if (typeof job.matchBreakdown.seniority === "number") whyBars.push({ label: "Seniority", value: job.matchBreakdown.seniority });
+    if (typeof job.matchBreakdown.industry === "number") whyBars.push({ label: "Industry", value: job.matchBreakdown.industry });
   }
   const whySentence = whyBars.length
     ? `You match this job on ${whyBars.map((b) => `${b.label.toLowerCase()} ${b.value}%`).join(" and ")}.`

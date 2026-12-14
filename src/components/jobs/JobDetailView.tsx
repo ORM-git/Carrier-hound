@@ -61,7 +61,7 @@ import {
 } from "lucide-react";
 
 import JobAiToolsPanel from "@/components/jobs/JobAiToolsPanel";
-import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
+import { MATCH_TIER_SENTENCE_LABEL, NO_MATCH_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import type { RequirementCheck } from "@/lib/matcher/requirementChecklist";
 import { postedAgeLabel } from "@/lib/jobs/cardAge";
 import { companyTypeFit } from "@/lib/matcher/companyTypeFit";
@@ -176,36 +176,51 @@ function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = ""
 function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: {
   overall: number | null; parts: { label: string; value: number | null; unknownLabel?: string }[]; matchLabel: string; testId: string; className?: string;
 }) {
-  const tiles: ScoreTile[] = [{ label: "Overall", value: overall, overall: true }, ...parts];
+  // Owner, 14 Dec (second shape): the overall is the headline, and the row under it is the four parts - always four,
+  // always the same order, whatever their values. A part the job does not state keeps its tile and shows its own
+  // words ("Not stated") rather than shortening the row: the row used to draw the three parts that contributed most,
+  // so which tiles appeared changed from job to job, which is exactly what he ruled out.
   return (
     <section data-testid={testId} aria-labelledby={`${testId}-heading`} className={`space-y-2.5 ${className}`}>
       <h2 id={`${testId}-heading`} className="text-[16px] font-bold text-[#0F172A]">Match Score</h2>
-      {/* Owner, 14 Dec, on his phone screenshot: all four score tiles on one line. The phone row gives the
-          overall tile 1.2 shares so its tier label ("Good match") reads in full at 360 and 390; from sm up the
-          block keeps the three-column grid it has always had. */}
-      <dl className="grid grid-cols-[1.2fr_1fr_1fr_1fr] sm:grid-cols-3 gap-1.5 sm:gap-2">
-        {tiles.map(({ label, value, overall: isOverall, unknownLabel }: { label: string; value: number | null; overall?: boolean; unknownLabel?: string }) => (
+      <dl>
+        <div data-testid="match-tile-overall" className="flex items-baseline gap-1 text-[#0F172A]">
+          <dd className="flex items-baseline gap-px leading-none">
+            {overall !== null ? (
+              <>
+                <span className="font-black text-[26px] tabular-nums">{overall}</span>
+                <span className="text-[12px] font-semibold text-[#475569]">%</span>
+              </>
+            ) : (
+              <span className="font-semibold text-[26px] text-[#94A3B8]">—</span>
+            )}
+          </dd>
+          <dt className="ml-1 text-[11px] font-bold uppercase tracking-wide text-[#1E3A8A]">{matchLabel}</dt>
+        </div>
+      </dl>
+      <dl className="grid grid-cols-4 gap-1.5 sm:gap-2">
+        {parts.map(({ label, value, unknownLabel }: { label: string; value: number | null; unknownLabel?: string }) => (
           <div
             key={label}
-            data-testid={isOverall ? "match-tile-overall" : "match-tile"}
-            className={`flex flex-col overflow-hidden rounded-xl border min-w-0 ${isOverall ? "border-[#93C5FD] bg-white shadow-sm" : "border-[#E2E8F0] bg-white"}`}
+            data-testid="match-tile"
+            className="flex flex-col overflow-hidden rounded-xl border min-w-0 border-[#E2E8F0] bg-white"
           >
             <dd className="flex-1 flex items-baseline justify-center gap-px px-1 pt-3 pb-2.5 leading-none text-[#0F172A]">
               {value !== null ? (
                 <>
-                  <span className={`${isOverall ? "font-black" : "font-semibold"} text-[22px] min-[360px]:text-[26px] sm:text-[30px] tabular-nums`}>{value}</span>
+                  <span className="font-semibold text-[22px] min-[360px]:text-[26px] sm:text-[30px] tabular-nums">{value}</span>
                   <span className="text-[11px] sm:text-xs font-semibold text-[#475569]">%</span>
                 </>
               ) : unknownLabel ? (
-                // A part the reader never set says so, in words. A dash reads as "we could not measure it"; "Not set"
-                // says why (owner, 13 Dec: an unset preference must never render as a zero score).
+                // A part the job or the resume does not state says so, in words. A dash reads as "we could not
+                // measure it"; "Not stated" says why.
                 <span className="font-semibold text-[13px] sm:text-sm text-[#94A3B8]">{unknownLabel}</span>
               ) : (
                 <span className="font-semibold text-[22px] min-[360px]:text-[26px] sm:text-[30px] text-[#94A3B8]">—</span>
               )}
             </dd>
-            <dt className={`px-0 sm:px-1 pb-2 text-center text-[11px] font-semibold leading-tight truncate ${isOverall ? "text-[#1D4ED8]" : "text-[#475569]"}`}>
-              {isOverall ? matchLabel : label}
+            <dt className="px-0 sm:px-1 pb-2 text-center text-[11px] font-semibold leading-tight truncate text-[#475569]">
+              {label}
             </dt>
           </div>
         ))}
@@ -418,16 +433,14 @@ export default function JobDetailView({
   const freeServerScore = typeof job.matchScore === "number" && !Number.isNaN(job.matchScore) && typeof job.scoreRevision === "string" && job.scoreRevision.includes(".f.")
     ? displayMatchScore(job, null) : null;
   const matchScore = isUnlocked ? displayMatchScore(job, diagnostics) : freeServerScore;
-  // Owner, 13 Dec: the same rule as the card, on this surface too - a computed 0 is not a percentage worth printing and
-  // "0%" over "Fair match" contradicts itself. So a zero is treated as no score: the panel shows the existing unscored
-  // wording, and neither the number nor its verdict appears.
-  const hasComputedScore = matchScore !== null && matchScore !== 0;
+  // Owner, 14 Dec: a computed 0 is a score and the panel prints it. Treating it as "unavailable" made the card (0%) and
+  // the panel ("not available") disagree about the same number, and under the four-part rule a zero is common - a resume
+  // that does not match the job's field earns one. What the 13 Dec rule was really about was the contradiction of
+  // "0% / Fair match", so the label for a zero comes from its own word (NO_MATCH_LABEL), never from the band table.
+  const hasComputedScore = matchScore !== null;
   // Real percentages need a confirmed resume AND usable diagnostics; anything else gets an honest state, never a number.
   const scoreState: "loading" | "none" | "unconfirmed" | "unavailable" | "ready" =
-    // A computed zero is its own answer: the panel says the details are not available rather than showing 0%, and it
-    // does not offer the resume prompt for a score that was actually computed.
-    matchScore === 0 ? "unavailable"
-    : !isUnlocked && hasComputedScore ? "ready"
+    !isUnlocked && hasComputedScore ? "ready"
     // Owner 9 Dec: a viewer with no confirmed resume still sees the real (server, preference-based) percentage; the upload prompt is a secondary nudge below it.
     : hasComputedScore && !hasConfirmedResume ? "ready"
     // A read that has overstayed the window settles on the unavailable sentence rather than checking forever.
@@ -455,19 +468,16 @@ export default function JobDetailView({
   // The tiles are only drawn from the source that produced the ring: the server score with its own breakdown, or the
   // browser fit with its own sub-scores. The 13 Dec 95-over-80.45 panel was not this guard failing - it was the server
   // adopting the feed's number over the detail's breakdown, closed by making the revision cover the answers.
+  // Owner, 14 Dec (second shape): the tiles are the four the score is made of - the resume against the job on skills,
+  // experience, seniority and industry. He rejected Role / Job type / Location on the live page: those were the saved
+  // preference filters, not the resume. A part the job does not state reads "Not stated" rather than a zero, because a
+  // zero there would be a verdict on data the posting never gave.
   const prefParts = job.matchBreakdown && ((isUnlocked && serverScore) || !hasConfirmedResume || !diagnostics)
     ? [
-        { label: "Role", value: job.matchBreakdown.role },
-        { label: "Location", value: job.matchBreakdown.location },
-        // A level the reader never set is not a 0% match. Say "Not set" rather than a number that reads as a verdict.
-        { label: "Level", value: job.matchBreakdown.level, unknownLabel: "Not set" },
-        { label: "Job type", value: job.matchBreakdown.jobType },
-        { label: "Recency", value: job.matchBreakdown.recency },
-        // The two parts of the same total that have no preference equivalent. Shown only when they were measured, so a
-        // reader with no resume and no preferred skills sees exactly the five tiles they saw before (owner, 13 Dec: the
-        // parts must add up to the ring, which they cannot while 15 points have no tile).
-        ...(typeof job.matchBreakdown.resume === "number" ? [{ label: "Resume", value: job.matchBreakdown.resume }] : []),
-        ...(typeof job.matchBreakdown.preferredSkills === "number" ? [{ label: "Preferred skills", value: job.matchBreakdown.preferredSkills }] : []),
+        { label: "Skills", value: job.matchBreakdown.skills, unknownLabel: "Not stated" },
+        { label: "Experience", value: job.matchBreakdown.experience, unknownLabel: "Not stated" },
+        { label: "Seniority", value: job.matchBreakdown.seniority, unknownLabel: "Not stated" },
+        { label: "Industry", value: job.matchBreakdown.industry, unknownLabel: "Not stated" },
       ]
     : null;
   // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
@@ -482,7 +492,7 @@ export default function JobDetailView({
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
   // and "STRONG MATCH" on the card).
   const matchTierValue = hasComputedScore ? matchTier(matchScore) : null;
-  const matchLabel = matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : "";
+  const matchLabel = matchScore === 0 ? NO_MATCH_LABEL : matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : "";
 
   // One posted-age label, computed once. A date that exists but does not parse (a literal "recently"
   // from a feed) renders nothing at all: no dangling "· " in the header and no empty pill on mobile.
@@ -1194,7 +1204,7 @@ export default function JobDetailView({
               className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"
               matchLabel={matchLabel}
               overall={matchScore}
-              parts={topContributionParts(prefParts)}
+              parts={prefParts}
             />
           ) : prefParts ? (
             // Same row, same explanation: the phone prints the ring's number and the same basis sentence the desktop

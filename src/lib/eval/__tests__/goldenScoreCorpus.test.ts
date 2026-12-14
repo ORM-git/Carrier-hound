@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import corpusJson from "../__fixtures__/golden-score-corpus.json";
-import { computeGolden, diffGolden, goldenGate, type GoldenCorpus } from "../goldenScoreCorpus";
+import { computeGolden, diffGolden, goldenAnswers, goldenGate, type GoldenCorpus } from "../goldenScoreCorpus";
 import { scoreJobRecommendation } from "@/lib/jobs/recommendations";
 import { computeFitDiagnostics, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 
@@ -31,7 +31,10 @@ describe("row 75: mutation tests (a 1-point change must be caught)", () => {
   it("scorer +1 on a single (job, profile) fails the gate with a readable line", () => {
     const plusOne: typeof scoreJobRecommendation = (j, a, n) => {
       const r = scoreJobRecommendation(j, a, n);
-      return (j as { id?: string }).id === target.job && a === corpus.profiles.find((p) => p.key === target.profile)!.answers ? { ...r, score: r.score + 1 } : r;
+      // The corpus profiles carry their resume as a CandidateProfile, so the answers the scorer sees are the mapped
+      // ones - compare against the same object the harness builds, not the raw fixture row.
+      const targetAnswers = goldenAnswers(corpus.profiles.find((p) => p.key === target.profile)!, Date.parse(corpus.now));
+      return (j as { id?: string }).id === target.job && a === targetAnswers ? { ...r, score: r.score + 1 } : r;
     };
     const diff = diffGolden(corpus.expected, computeGolden(corpus, plusOne));
     expect(diff).toHaveLength(1);

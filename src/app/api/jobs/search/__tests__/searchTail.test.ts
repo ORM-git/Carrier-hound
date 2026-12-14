@@ -103,6 +103,9 @@ beforeAll(async () => {
     SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
     COMPANY_GROUP_ID_SECRET: "group-secret-for-tests-0123456789",
     __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
+    // Owner, 14 Dec: the number is the resume against the job, so this reader needs a parsed resume to have one at all.
+    // The flag is what makes the resume read happen on the display path.
+    NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED: "true",
   });
   search = (await import("@/app/api/jobs/search/route")).GET;
 }, 60000);
@@ -112,9 +115,14 @@ beforeEach(() => {
   state.queries = 0;
   state.users = { "tok-in": { id: "u_in", email: "in@example.com", user_metadata: {} } };
   state.tables = {
-    // A reader with a profile, so the rows that ARE matches get a real number and the assertion below is about the
-    // tail rather than about a reader who prints nothing anywhere.
+    // A reader with a parsed resume, so the rows that ARE matches get a real number and the assertion below is about
+    // the tail rather than about a reader who prints nothing anywhere. Owner, 14 Dec: no resume means no number.
     user_preferences: [{ user_id: "u_in", roles: ["Backend Engineer"], categories: ["engineering"], locations: ["India"], experience_level: null, eligibility_filter: false, salary_currency: null }],
+    onboarding_resume_profiles: [{
+      user_id: "u_in", parse_status: "parsed", source_storage_path: "resumes/u_in.pdf",
+      profile: { jobTitles: ["Backend Engineer"], skills: ["Go", "Postgres"], yearsOfExperience: 5, preferredRoles: ["Backend Engineer"] },
+    }],
+    onboarding_resume_uploads: [{ user_id: "u_in", storage_path: "resumes/u_in.pdf" }],
     subscriptions: [],
     jobs: [STRICT, PART_TIME, SALES, DESIGN, US_SALES],
     jobs_public: [STRICT, PART_TIME, SALES, DESIGN, US_SALES],

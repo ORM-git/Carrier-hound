@@ -1,7 +1,7 @@
 // Continuous recency (owner, 6 Dec): exact-age decay instead of 0/1/3/5 buckets, so near-identical jobs no
 // longer land on identical sums and whole card rows stop showing the same score. Rounded at the display clamp.
 import { describe, expect, it } from "vitest";
-import { recencyPoints, scoreJobRecommendation, type OnboardingAnswers } from "@/lib/jobs/recommendations";
+import { rankJobsByRecommendation, recencyPoints, scoreJobRecommendation, type OnboardingAnswers } from "@/lib/jobs/recommendations";
 import { clampMatchScore } from "@/lib/matcher/scoring";
 
 const H = 3600e3;
@@ -30,20 +30,24 @@ describe("recencyPoints is continuous in the exact age", () => {
   });
 });
 
-describe("identical jobs no longer tie on the displayed score", () => {
-  const answers: OnboardingAnswers = { roles: ["Frontend Engineer"], remotePreference: "remote" };
+describe("identical jobs tie on the number, and recency decides their order", () => {
+  // Owner, 14 Dec: recency is out of the number - it is the tie-break inside equal scores. Two jobs identical but for
+  // their posting age therefore print the same number, and the newer one comes first in the list.
+  const answers: OnboardingAnswers = {
+    roles: ["Frontend Engineer"], remotePreference: "remote",
+    resumeProfile: { jobTitles: ["Frontend Engineer"], skills: ["React"], preferredRoles: ["Frontend Engineer"], yearsOfExperience: 5 },
+  };
   const base = {
     id: "x", title: "Frontend Engineer", category: "software", location: "Remote", remote: true,
     remote_scope: "worldwide", job_type: "full-time", country_code: "US",
   };
-  it("cards identical but for posting age no longer cluster on one displayed score", () => {
-    // Same-day jobs can still round to the same point (display grid is 1); across a feed's usual age
-    // spread the old bucket plateaus - and the 14-of-25 identical scores they caused - are gone.
-    const displayed = [24, 96, 192, 336, 720].map((a) =>
-      clampMatchScore(scoreJobRecommendation({ ...base, posted_at: posted(a) }, answers, NOW).score)
-    );
-    for (let i = 1; i < displayed.length; i++) expect(displayed[i]).toBeLessThan(displayed[i - 1]);
-    expect(new Set(displayed).size).toBe(displayed.length);
+  it("cards identical but for posting age print one number, and the ranker orders them newest first", () => {
+    const ages = [24, 96, 192, 336, 720];
+    const jobs = ages.map((a) => ({ ...base, id: `a${a}`, category: "engineering", skills: ["React"], posted_at: posted(a) }));
+    const displayed = jobs.map((j) => clampMatchScore(scoreJobRecommendation(j, answers, NOW).score));
+    expect(new Set(displayed).size).toBe(1);
+    const ranked = rankJobsByRecommendation(jobs, answers, NOW);
+    expect(ranked.map((j) => j.id)).toEqual(["a24", "a96", "a192", "a336", "a720"]);
   });
 });
 

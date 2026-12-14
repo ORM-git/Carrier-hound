@@ -28,40 +28,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 94.92,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.c3b22a03.a-b962d3d7"
-   },
-   {
-    "id": "m-strict-2",
-    "title": "Senior Frontend Engineer",
-    "company": "Verified Employer",
-    "companyGroupId": "6750990f2f53",
-    "location": "Bengaluru, India",
-    "date": "3d ago",
-    "salary": "$100,000 - $120,000 /yr",
-    "salary_display": "$100,000 - $120,000 /yr",
-    "salary_original": "$100,000 - $120,000 /yr",
-    "category": "engineering",
-    "remote": false,
-    "remoteScope": "onsite",
-    "country": "IN",
-    "type": "full-time",
-    "directSource": true,
-    "applyUrl": "",
-    "applyDestination": {
-     "kind": "unknown",
-     "domain": null
-    },
-    "description": "",
-    "skills": [],
-    "postedAt": "2026-11-28T09:00:00.000Z",
-    "firstSeenAt": null,
-    "logoUrl": null,
-    "logo_url": null,
-    "matchScore": 91.46,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.530ba306.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -89,9 +58,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 79.72,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.a7e151f0.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.a7e151f0.a-b962d3d7"
    },
    {
     "id": "m-twin-known",
@@ -120,9 +89,40 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 79.72,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.d5d6d505.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.d5d6d505.a-b962d3d7"
+   },
+   {
+    "id": "m-strict-2",
+    "title": "Senior Frontend Engineer",
+    "company": "Verified Employer",
+    "companyGroupId": "6750990f2f53",
+    "location": "Bengaluru, India",
+    "date": "3d ago",
+    "salary": "$100,000 - $120,000 /yr",
+    "salary_display": "$100,000 - $120,000 /yr",
+    "salary_original": "$100,000 - $120,000 /yr",
+    "category": "engineering",
+    "remote": false,
+    "remoteScope": "onsite",
+    "country": "IN",
+    "type": "full-time",
+    "directSource": true,
+    "applyUrl": "",
+    "applyDestination": {
+     "kind": "unknown",
+     "domain": null
+    },
+    "description": "",
+    "skills": [],
+    "postedAt": "2026-11-28T09:00:00.000Z",
+    "firstSeenAt": null,
+    "logoUrl": null,
+    "logo_url": null,
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.530ba306.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -168,40 +168,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 94.92,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.c3b22a03.a-b962d3d7"
-   },
-   {
-    "id": "m-strict-2",
-    "title": "Senior Frontend Engineer",
-    "company": "Verified Employer",
-    "companyGroupId": "6750990f2f53",
-    "location": "Bengaluru, India",
-    "date": "3d ago",
-    "salary": "$100,000 - $120,000 /yr",
-    "salary_display": "$100,000 - $120,000 /yr",
-    "salary_original": "$100,000 - $120,000 /yr",
-    "category": "engineering",
-    "remote": false,
-    "remoteScope": "onsite",
-    "country": "IN",
-    "type": "full-time",
-    "directSource": true,
-    "applyUrl": "",
-    "applyDestination": {
-     "kind": "unknown",
-     "domain": null
-    },
-    "description": "",
-    "skills": [],
-    "postedAt": "2026-11-28T09:00:00.000Z",
-    "firstSeenAt": null,
-    "logoUrl": null,
-    "logo_url": null,
-    "matchScore": 91.46,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.530ba306.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -229,28 +198,10 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 79.72,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.a7e151f0.a-b962d3d7"
-   }
-  ],
-  "totalCount": 4,
-  "nextCursor": "t1|2026-11-29T09:00:00.000Z|m-twin-unknown",
-  "hasNextPage": true,
-  "personalized": true,
-  "isPro": false,
-  "appliedEligibility": {
-   "countries": [
-    "India"
-   ],
-   "filteredOut": 0
-  },
-  "page": 1,
-  "pageSize": 3,
-  "referenceInstant": "2026-12-01T09:00:00.000Z"
- },
- "u1 page 2 of 2": {
-  "jobs": [
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.a7e151f0.a-b962d3d7"
+   },
    {
     "id": "m-twin-known",
     "title": "React Developer",
@@ -278,9 +229,58 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 79.72,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.d5d6d505.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.d5d6d505.a-b962d3d7"
+   }
+  ],
+  "totalCount": 4,
+  "nextCursor": "t1|2026-11-29T09:00:00.000Z|m-twin-known",
+  "hasNextPage": true,
+  "personalized": true,
+  "isPro": false,
+  "appliedEligibility": {
+   "countries": [
+    "India"
+   ],
+   "filteredOut": 0
+  },
+  "page": 1,
+  "pageSize": 3,
+  "referenceInstant": "2026-12-01T09:00:00.000Z"
+ },
+ "u1 page 2 of 2": {
+  "jobs": [
+   {
+    "id": "m-strict-2",
+    "title": "Senior Frontend Engineer",
+    "company": "Verified Employer",
+    "companyGroupId": "6750990f2f53",
+    "location": "Bengaluru, India",
+    "date": "3d ago",
+    "salary": "$100,000 - $120,000 /yr",
+    "salary_display": "$100,000 - $120,000 /yr",
+    "salary_original": "$100,000 - $120,000 /yr",
+    "category": "engineering",
+    "remote": false,
+    "remoteScope": "onsite",
+    "country": "IN",
+    "type": "full-time",
+    "directSource": true,
+    "applyUrl": "",
+    "applyDestination": {
+     "kind": "unknown",
+     "domain": null
+    },
+    "description": "",
+    "skills": [],
+    "postedAt": "2026-11-28T09:00:00.000Z",
+    "firstSeenAt": null,
+    "logoUrl": null,
+    "logo_url": null,
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.530ba306.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -326,40 +326,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 94.92,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.c3b22a03.a-b962d3d7"
-   },
-   {
-    "id": "m-strict-2",
-    "title": "Senior Frontend Engineer",
-    "company": "Verified Employer",
-    "companyGroupId": "6750990f2f53",
-    "location": "Bengaluru, India",
-    "date": "3d ago",
-    "salary": "$100,000 - $120,000 /yr",
-    "salary_display": "$100,000 - $120,000 /yr",
-    "salary_original": "$100,000 - $120,000 /yr",
-    "category": "engineering",
-    "remote": false,
-    "remoteScope": "onsite",
-    "country": "IN",
-    "type": "full-time",
-    "directSource": true,
-    "applyUrl": "",
-    "applyDestination": {
-     "kind": "unknown",
-     "domain": null
-    },
-    "description": "",
-    "skills": [],
-    "postedAt": "2026-11-28T09:00:00.000Z",
-    "firstSeenAt": null,
-    "logoUrl": null,
-    "logo_url": null,
-    "matchScore": 91.46,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.530ba306.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -387,9 +356,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 79.72,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.a7e151f0.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.a7e151f0.a-b962d3d7"
    },
    {
     "id": "m-twin-known",
@@ -418,9 +387,40 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 79.72,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.d5d6d505.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.d5d6d505.a-b962d3d7"
+   },
+   {
+    "id": "m-strict-2",
+    "title": "Senior Frontend Engineer",
+    "company": "Verified Employer",
+    "companyGroupId": "6750990f2f53",
+    "location": "Bengaluru, India",
+    "date": "3d ago",
+    "salary": "$100,000 - $120,000 /yr",
+    "salary_display": "$100,000 - $120,000 /yr",
+    "salary_original": "$100,000 - $120,000 /yr",
+    "category": "engineering",
+    "remote": false,
+    "remoteScope": "onsite",
+    "country": "IN",
+    "type": "full-time",
+    "directSource": true,
+    "applyUrl": "",
+    "applyDestination": {
+     "kind": "unknown",
+     "domain": null
+    },
+    "description": "",
+    "skills": [],
+    "postedAt": "2026-11-28T09:00:00.000Z",
+    "firstSeenAt": null,
+    "logoUrl": null,
+    "logo_url": null,
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.530ba306.a-b962d3d7"
    },
    {
     "id": "m-occ-in",
@@ -449,9 +449,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 71,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.bc1e0f5.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.bc1e0f5.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -497,40 +497,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 94.92,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.c3b22a03.a-b962d3d7"
-   },
-   {
-    "id": "m-strict-2",
-    "title": "Senior Frontend Engineer",
-    "company": "Verified Employer",
-    "companyGroupId": "6750990f2f53",
-    "location": "Bengaluru, India",
-    "date": "3d ago",
-    "salary": "$100,000 - $120,000 /yr",
-    "salary_display": "$100,000 - $120,000 /yr",
-    "salary_original": "$100,000 - $120,000 /yr",
-    "category": "engineering",
-    "remote": false,
-    "remoteScope": "onsite",
-    "country": "IN",
-    "type": "full-time",
-    "directSource": true,
-    "applyUrl": "",
-    "applyDestination": {
-     "kind": "unknown",
-     "domain": null
-    },
-    "description": "",
-    "skills": [],
-    "postedAt": "2026-11-28T09:00:00.000Z",
-    "firstSeenAt": null,
-    "logoUrl": null,
-    "logo_url": null,
-    "matchScore": 91.46,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.530ba306.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -558,9 +527,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 79.72,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.a7e151f0.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.a7e151f0.a-b962d3d7"
    },
    {
     "id": "m-twin-known",
@@ -589,9 +558,40 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 79.72,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.d5d6d505.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.d5d6d505.a-b962d3d7"
+   },
+   {
+    "id": "m-strict-2",
+    "title": "Senior Frontend Engineer",
+    "company": "Verified Employer",
+    "companyGroupId": "6750990f2f53",
+    "location": "Bengaluru, India",
+    "date": "3d ago",
+    "salary": "$100,000 - $120,000 /yr",
+    "salary_display": "$100,000 - $120,000 /yr",
+    "salary_original": "$100,000 - $120,000 /yr",
+    "category": "engineering",
+    "remote": false,
+    "remoteScope": "onsite",
+    "country": "IN",
+    "type": "full-time",
+    "directSource": true,
+    "applyUrl": "",
+    "applyDestination": {
+     "kind": "unknown",
+     "domain": null
+    },
+    "description": "",
+    "skills": [],
+    "postedAt": "2026-11-28T09:00:00.000Z",
+    "firstSeenAt": null,
+    "logoUrl": null,
+    "logo_url": null,
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.530ba306.a-b962d3d7"
    },
    {
     "id": "m-occ-in",
@@ -620,9 +620,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 71,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.bc1e0f5.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.bc1e0f5.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -668,40 +668,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 94.92,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.c3b22a03.a-b962d3d7"
-   },
-   {
-    "id": "m-strict-2",
-    "title": "Senior Frontend Engineer",
-    "company": "Verified Employer",
-    "companyGroupId": "6750990f2f53",
-    "location": "Bengaluru, India",
-    "date": "3d ago",
-    "salary": "$100,000 - $120,000 /yr",
-    "salary_display": "$100,000 - $120,000 /yr",
-    "salary_original": "$100,000 - $120,000 /yr",
-    "category": "engineering",
-    "remote": false,
-    "remoteScope": "onsite",
-    "country": "IN",
-    "type": "full-time",
-    "directSource": true,
-    "applyUrl": "",
-    "applyDestination": {
-     "kind": "unknown",
-     "domain": null
-    },
-    "description": "",
-    "skills": [],
-    "postedAt": "2026-11-28T09:00:00.000Z",
-    "firstSeenAt": null,
-    "logoUrl": null,
-    "logo_url": null,
-    "matchScore": 91.46,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.530ba306.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.c3b22a03.a-b962d3d7"
    },
    {
     "id": "m-twin-unknown",
@@ -729,9 +698,9 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 79.72,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.a7e151f0.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.a7e151f0.a-b962d3d7"
    },
    {
     "id": "m-twin-known",
@@ -760,9 +729,40 @@
     "firstSeenAt": null,
     "logoUrl": null,
     "logo_url": null,
-    "matchScore": 79.72,
-    "scoreBasis": "computed",
-    "scoreRevision": "6.f.d5d6d505.a-b962d3d7"
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.d5d6d505.a-b962d3d7"
+   },
+   {
+    "id": "m-strict-2",
+    "title": "Senior Frontend Engineer",
+    "company": "Verified Employer",
+    "companyGroupId": "6750990f2f53",
+    "location": "Bengaluru, India",
+    "date": "3d ago",
+    "salary": "$100,000 - $120,000 /yr",
+    "salary_display": "$100,000 - $120,000 /yr",
+    "salary_original": "$100,000 - $120,000 /yr",
+    "category": "engineering",
+    "remote": false,
+    "remoteScope": "onsite",
+    "country": "IN",
+    "type": "full-time",
+    "directSource": true,
+    "applyUrl": "",
+    "applyDestination": {
+     "kind": "unknown",
+     "domain": null
+    },
+    "description": "",
+    "skills": [],
+    "postedAt": "2026-11-28T09:00:00.000Z",
+    "firstSeenAt": null,
+    "logoUrl": null,
+    "logo_url": null,
+    "matchScore": null,
+    "scoreBasis": "not-computed",
+    "scoreRevision": "7.f.530ba306.a-b962d3d7"
    }
   ],
   "totalCount": 4,
@@ -810,7 +810,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "6.f.c3b22a03.a-none"
+    "scoreRevision": "7.f.c3b22a03.a-none"
    },
    {
     "id": "m-occ-in",
@@ -841,7 +841,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "6.f.bc1e0f5.a-none"
+    "scoreRevision": "7.f.bc1e0f5.a-none"
    },
    {
     "id": "m-geo-us",
@@ -872,7 +872,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "6.f.6052b0e.a-none"
+    "scoreRevision": "7.f.6052b0e.a-none"
    },
    {
     "id": "m-twin-unknown",
@@ -902,7 +902,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "6.f.a7e151f0.a-none"
+    "scoreRevision": "7.f.a7e151f0.a-none"
    },
    {
     "id": "m-twin-known",
@@ -933,7 +933,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "6.f.d5d6d505.a-none"
+    "scoreRevision": "7.f.d5d6d505.a-none"
    },
    {
     "id": "m-strict-2",
@@ -964,7 +964,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "6.f.530ba306.a-none"
+    "scoreRevision": "7.f.530ba306.a-none"
    },
    {
     "id": "m-occ-us",
@@ -995,7 +995,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "6.f.4755cc04.a-none"
+    "scoreRevision": "7.f.4755cc04.a-none"
    }
   ],
   "totalCount": 7,

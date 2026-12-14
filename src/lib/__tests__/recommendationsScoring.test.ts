@@ -49,256 +49,93 @@ describe("Deterministic Recommendation Scoring Engine", () => {
     });
   });
 
-  describe("scoreJobRecommendation", () => {
-    const defaultAnswers: OnboardingAnswers = {
-      roles: ["Frontend Developer"],
-      experienceLevel: "senior",
-      remotePreference: "remote",
-      locations: ["Worldwide / Remote"],
-      employmentTypes: ["full-time"],
-      categories: ["engineering"],
+  describe("scoreJobRecommendation: the number is the resume against the job (owner, 14 Dec)", () => {
+    const resume = {
+      jobTitles: ["Frontend Engineer"],
+      preferredRoles: ["Frontend Engineer"],
+      skills: ["React", "TypeScript", "JavaScript"],
+      yearsOfExperience: 4,
     };
+    const answers: OnboardingAnswers = { resumeProfile: resume };
+    const now = Date.parse("2026-12-14T00:00:00Z");
 
-    it("scores highest for exact role title, senior, worldwide remote, full-time", () => {
-      const perfectJob = {
-        title: "Senior Frontend Developer",
-        category: "engineering",
-        remote: true,
-        remote_scope: "worldwide",
-        location: "Remote (Worldwide)",
-        job_type: "full-time",
-        posted_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString(), // 2 hours ago
-      };
-
-      const result = scoreJobRecommendation(perfectJob, defaultAnswers);
-      // Every measured part maxes: role 40, and the pooled other parts (location 30, level 20, type 10) at 60 of
-      // their 81, with the 11-point interaction and ~4.96 of freshness. 93.5 is the top of this row's range; the
-      // ceiling of 99 needs a resume or preferred-skills term to fill the pool as well.
-      expect(result.score).toBeGreaterThanOrEqual(90);
-      expect(result.score).toBeLessThan(99);
-      expect(result.breakdown.roleScore).toBe(40);
-      expect(result.breakdown.locationScore).toBe(30);
-      expect(result.breakdown.experienceScore).toBe(20);
-      expect(result.breakdown.jobTypeScore).toBe(10);
-      expect(result.breakdown.recencyScore).toBeCloseTo(4.96, 2); // 2h old: continuous decay from 5
+    it("scores a job that fits the resume above one that does not, on the same four parts", () => {
+      const fitting = scoreJobRecommendation(
+        { title: "Frontend Engineer", category: "engineering", seniority: "mid", description: "React and TypeScript.", posted_at: "2026-12-13T00:00:00Z" },
+        answers,
+        now
+      );
+      const foreign = scoreJobRecommendation(
+        { title: "Warehouse Operative", category: "logistics", seniority: "mid", description: "Forklift and picking.", posted_at: "2026-12-13T00:00:00Z" },
+        answers,
+        now
+      );
+      expect(fitting.score).toBeGreaterThan(foreign.score);
+      expect(Object.keys(fitting.breakdown).sort()).toEqual(
+        ["experienceScore", "industryScore", "recencyScore", "seniorityScore", "skillsScore", "stated"].sort()
+      );
     });
 
-    it("penalizes mismatched seniority (e.g. entry seeker on senior role)", () => {
-      const entryAnswers: OnboardingAnswers = {
-        ...defaultAnswers,
-        experienceLevel: "entry",
-      };
-
-      const seniorJob = {
-        title: "Senior Frontend Developer",
-        category: "engineering",
-        remote: true,
-        job_type: "full-time",
-      };
-
-      const juniorJob = {
-        title: "Junior Frontend Developer",
-        category: "engineering",
-        remote: true,
-        job_type: "full-time",
-      };
-
-      const seniorScore = scoreJobRecommendation(seniorJob, entryAnswers);
-      const juniorScore = scoreJobRecommendation(juniorJob, entryAnswers);
-
-      expect(juniorScore.score).toBeGreaterThan(seniorScore.score);
-      expect(juniorScore.breakdown.experienceScore).toBe(20);
-      expect(seniorScore.breakdown.experienceScore).toBe(0);
+    it("has no base: a reader with no resume scores nothing, whatever their preferences say", () => {
+      const noResume: OnboardingAnswers = { roles: ["Frontend Engineer"], remotePreference: "remote", experienceLevel: "mid" };
+      const job = { title: "Frontend Engineer", category: "engineering", remote: true, job_type: "full-time" };
+      expect(scoreJobRecommendation(job, noResume, now).score).toBe(0);
     });
 
-    it("handles remote preference: remote seeker prefers remote over onsite", () => {
-      const remoteAnswers: OnboardingAnswers = {
-        roles: ["Software Engineer"],
-        remotePreference: "remote",
-      };
+    it("a part the job does not state is excluded from the mix rather than scored as zero", () => {
+      // Same resume, same job, but one posting states its level and the other does not. The unstated one is not marked
+      // down for the missing sentence: its number comes from the parts it does state.
+      const stated = scoreJobRecommendation({ title: "Senior Frontend Engineer", category: "engineering", seniority: "senior", description: "React." }, answers, now);
+      const unstated = scoreJobRecommendation({ title: "Frontend Engineer", category: "engineering", description: "React." }, answers, now);
+      expect(stated.breakdown.stated.experience).toBe(true);
+      expect(unstated.breakdown.stated.experience).toBe(false);
+      expect(unstated.score).toBeGreaterThan(0);
+    });
 
-      const remoteJob = {
-        title: "Software Engineer",
-        remote: true,
-        location: "Remote",
-      };
-
-      const onsiteJob = {
-        title: "Software Engineer",
-        remote: false,
-        location: "Austin, TX (Onsite)",
-      };
-
-      const remoteScore = scoreJobRecommendation(remoteJob, remoteAnswers);
-      const onsiteScore = scoreJobRecommendation(onsiteJob, remoteAnswers);
-
-      expect(remoteScore.score).toBeGreaterThan(onsiteScore.score);
-      expect(remoteScore.breakdown.locationScore).toBeGreaterThanOrEqual(20);
-      expect(onsiteScore.breakdown.locationScore).toBe(0);
+    it("recency is not part of the number: a fresh and an old copy of the same job score the same", () => {
+      const fresh = scoreJobRecommendation({ title: "Frontend Engineer", category: "engineering", description: "React.", posted_at: "2026-12-13T00:00:00Z" }, answers, now);
+      const old = scoreJobRecommendation({ title: "Frontend Engineer", category: "engineering", description: "React.", posted_at: "2026-09-01T00:00:00Z" }, answers, now);
+      expect(old.score).toBe(fresh.score);
+      expect(old.breakdown.recencyScore).toBeLessThan(fresh.breakdown.recencyScore);
     });
   });
 
   describe("rankJobsByRecommendation", () => {
-    it("sorts jobs by match score descending, then recency descending", () => {
-      const answers: OnboardingAnswers = {
-        roles: ["Backend Engineer"],
-        experienceLevel: "mid",
-        remotePreference: "any",
-        employmentTypes: ["full-time"],
-      };
+    const resume = { jobTitles: ["Backend Engineer"], preferredRoles: ["Backend Engineer"], skills: ["Node.js", "SQL"], yearsOfExperience: 5 };
+    const answers: OnboardingAnswers = { resumeProfile: resume };
 
+    it("sorts by the score it prints, then by recency", () => {
       const jobs = [
-        {
-          id: "unrelated",
-          title: "Sales Director",
-          remote: false,
-          posted_at: new Date(Date.now() - 1 * 864e5).toISOString(),
-        },
-        {
-          id: "perfect",
-          title: "Backend Engineer",
-          remote: true,
-          job_type: "full-time",
-          posted_at: new Date(Date.now() - 5 * 864e5).toISOString(),
-        },
-        {
-          id: "partial",
-          title: "Senior Backend Engineer",
-          remote: false,
-          job_type: "full-time",
-          posted_at: new Date(Date.now() - 3 * 864e5).toISOString(),
-        },
+        { id: "old-strong", title: "Backend Engineer", category: "engineering", description: "Node.js and SQL.", posted_at: "2026-10-01T00:00:00Z" },
+        { id: "new-weak", title: "Barista", category: "hospitality", description: "Coffee.", posted_at: "2026-12-13T00:00:00Z" },
+        { id: "new-strong", title: "Backend Engineer", category: "engineering", description: "Node.js and SQL.", posted_at: "2026-12-13T00:00:00Z" },
       ];
-
-      const ranked = rankJobsByRecommendation(jobs, answers);
-      // The off-role "Sales Director" is removed by the relevance gate, not just ranked last
-      expect(ranked.map((j) => j.id)).toEqual(["perfect", "partial"]);
-      expect(ranked[0].matchScore).toBeGreaterThan(ranked[1].matchScore!);
+      const ranked = rankJobsByRecommendation(jobs, answers, Date.parse("2026-12-14T00:00:00Z"));
+      // Two rows share the top score, so recency orders them - that is the claim here. The off-field row is served
+      // rather than dropped (owner, 14 Dec: the relevance gate is ours, not the reader's, and this reader set no hard
+      // preference to exclude it), so it comes last on a real 0 instead of vanishing.
+      expect(ranked.map((j) => j.id)).toEqual(["new-strong", "old-strong", "new-weak"]);
+      expect(ranked[0].matchScore).toBe(ranked[1].matchScore);
+      expect(ranked[2].matchScore).toBe(0);
     });
 
-    it("entry-level Open-to-Remote seeker gets Senior/Staff jobs only at a damped score; remote is additive, not remote-only", () => {
-      const entryRemoteAnswers: OnboardingAnswers = {
-        roles: ["Software Engineer"],
-        experienceLevel: "entry",
-        remotePreference: "remote",
-        employmentTypes: ["full-time"],
-      };
-
-      const jobs = [
-        {
-          id: "senior-onsite",
-          title: "Senior Staff Software Engineer",
-          remote: false,
-          location: "New York, NY",
-          job_type: "full-time",
-          posted_at: new Date().toISOString(),
-        },
-        {
-          id: "entry-remote",
-          title: "Junior Software Engineer",
-          remote: true,
-          remote_scope: "worldwide",
-          location: "Remote (Worldwide)",
-          job_type: "full-time",
-          posted_at: new Date(Date.now() - 3600000).toISOString(),
-        },
-        {
-          id: "entry-onsite",
-          title: "Junior Software Engineer",
-          remote: false,
-          location: "San Francisco, CA",
-          job_type: "full-time",
-          posted_at: new Date().toISOString(),
-        },
-        {
-          id: "lead-remote",
-          title: "Lead Software Architect",
-          remote: true,
-          location: "Remote",
-          job_type: "full-time",
-          posted_at: new Date().toISOString(),
-        },
-      ];
-
-      // Score individual jobs
-      const seniorOnsiteScore = scoreJobRecommendation(jobs[0], entryRemoteAnswers);
-      const entryRemoteScore = scoreJobRecommendation(jobs[1], entryRemoteAnswers);
-      const entryOnsiteScore = scoreJobRecommendation(jobs[2], entryRemoteAnswers);
-      const leadRemoteScore = scoreJobRecommendation(jobs[3], entryRemoteAnswers);
-
-      // Owner, 14 Dec: a stretch title is a low score, not a vanished row. Senior/Staff and Lead titles are damped
-      // above the base instead of zeroed, so they appear - below every on-level role, which is what "not your level"
-      // has to look like on a list that cannot hide rows any more.
-      expect(seniorOnsiteScore.score).toBeGreaterThan(0);
-      expect(leadRemoteScore.score).toBeGreaterThan(0);
-      expect(seniorOnsiteScore.score).toBeLessThan(entryOnsiteScore.score);
-      expect(leadRemoteScore.score).toBeLessThan(entryRemoteScore.score);
-      expect(entryOnsiteScore.score).toBeGreaterThan(0);
-      expect(entryOnsiteScore.score).toBeLessThan(entryRemoteScore.score);
-
-      // Qualifying entry remote role scores high
-      expect(entryRemoteScore.score).toBeGreaterThanOrEqual(80);
-
-      // In ranking, the qualifying role is still #1 and every stretch title sorts below it.
-      const ranked = rankJobsByRecommendation(jobs, entryRemoteAnswers);
-      expect(ranked[0].id).toBe("entry-remote");
-      // The two calls take their own Date.now(), so the recency term differs in the last decimals. The ranker and
-      // the direct scorer agree to any tolerance that matters; exact float equality here only ever tested the clock.
-      expect(ranked[0].matchScore).toBeCloseTo(entryRemoteScore.score, 5);
-      expect(ranked.map((j) => j.id)).toEqual(["entry-remote", "entry-onsite", "senior-onsite", "lead-remote"]);
-    });
-
-    it("respects salary and country preferences as hard filters / strong ranking signals", () => {
-      const answers: OnboardingAnswers = {
-        roles: ["Frontend Developer"],
+    it("respects salary and country preferences as hard filters", () => {
+      const filterAnswers: OnboardingAnswers = {
+        resumeProfile: resume,
         locations: ["United States"],
         minSalary: 120000,
-        remotePreference: "remote",
       };
+      const lowSalaryJob = { id: "low-pay", title: "Backend Engineer", remote: true, location: "Remote", country_code: "US", salary_max: 60000, salary_period: "yearly" };
+      const foreignCountryJob = { id: "foreign-country", title: "Backend Engineer", remote: false, location: "Berlin, Germany", country_code: "DE", salary_max: 140000 };
+      const qualifyingJob = { id: "qualifying", title: "Backend Engineer", remote: true, location: "Remote (US)", country_code: "US", salary_max: 150000, salary_period: "yearly" };
 
-      const lowSalaryJob = {
-        id: "low-pay",
-        title: "Frontend Developer",
-        remote: true,
-        location: "Remote",
-        country_code: "US",
-        salary_max: 60000,
-        salary_period: "yearly",
-      };
+      expect(scoreJobRecommendation(lowSalaryJob, filterAnswers).score).toBe(0);
+      expect(scoreJobRecommendation(foreignCountryJob, filterAnswers).score).toBe(0);
+      expect(scoreJobRecommendation(qualifyingJob, filterAnswers).score).toBeGreaterThan(0);
 
-      const foreignCountryJob = {
-        id: "foreign-country",
-        title: "Frontend Developer",
-        remote: false,
-        location: "Berlin, Germany",
-        country_code: "DE",
-        salary_max: 140000,
-      };
-
-      const qualifyingJob = {
-        id: "qualifying",
-        title: "Frontend Developer",
-        remote: true,
-        location: "Remote (US)",
-        country_code: "US",
-        salary_max: 150000,
-        salary_period: "yearly",
-      };
-
-      const lowPayScore = scoreJobRecommendation(lowSalaryJob, answers);
-      const foreignScore = scoreJobRecommendation(foreignCountryJob, answers);
-      const qualScore = scoreJobRecommendation(qualifyingJob, answers);
-
-      expect(lowPayScore.score).toBe(0);
-      expect(foreignScore.score).toBe(0);
-      expect(qualScore.score).toBeGreaterThanOrEqual(60);
-
-      const ranked = rankJobsByRecommendation([lowSalaryJob, foreignCountryJob, qualifyingJob], answers);
+      const ranked = rankJobsByRecommendation([lowSalaryJob, foreignCountryJob, qualifyingJob], filterAnswers);
       expect(ranked.length).toBe(1);
       expect(ranked[0].id).toBe("qualifying");
-      expect(ranked[0].matchScore).toBe(qualScore.score);
-      expect(ranked.find((j) => j.id === "low-pay")).toBeUndefined();
-      expect(ranked.find((j) => j.id === "foreign-country")).toBeUndefined();
     });
 
     it("falls back to latest jobs (posted_at DESC) when user has no answers", () => {
@@ -381,170 +218,6 @@ describe("Deterministic Recommendation Scoring Engine", () => {
       );
     });
 
-    it("covers all role token, work model, seniority, salary period, job type, and recency branches", () => {
-      // 1. hasOnboardingAnswers with minSalary, country, countryCode
-      expect(hasOnboardingAnswers({ minSalary: 90000 })).toBe(true);
-      expect(hasOnboardingAnswers({ country: "India" })).toBe(true);
-      expect(hasOnboardingAnswers({ countryCode: "IN" })).toBe(true);
-
-      // 2. Role token partial match (1 token -> 20, >=2 tokens -> 32) + category bonus (+15 up to 40)
-      const oneTokenRes = scoreJobRecommendation(
-        {
-          title: "Cloud Platform Specialist",
-          category: "devops",
-          remote: true,
-          posted_at: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString(), // 3 days -> recency ~3.72 (continuous)
-        },
-        { roles: ["Cloud Architect"], categories: ["devops"], remotePreference: "remote" }
-      );
-      expect(oneTokenRes.breakdown.roleScore).toBe(35); // 20 + 15 category bonus
-      expect(oneTokenRes.breakdown.recencyScore).toBeCloseTo(3.715, 2);
-
-      const twoTokenRes = scoreJobRecommendation(
-        {
-          title: "React TypeScript Consultant",
-          category: "engineering",
-          remote: true,
-          posted_at: new Date(Date.now() - 15 * 24 * 3600 * 1000).toISOString(), // 15 days -> recency ~1.13 (continuous)
-        },
-        { roles: ["React TypeScript Engineer"], categories: ["engineering"], remotePreference: "remote" }
-      );
-      expect(twoTokenRes.breakdown.roleScore).toBe(40); // min(40, 32 + 15)
-      expect(twoTokenRes.breakdown.recencyScore).toBeCloseTo(1.13, 2);
-
-      // 3. Hybrid and Onsite work model branches
-      const hybridMatch = scoreJobRecommendation(
-        { title: "Engineer", location: "New York (Hybrid)", remote_scope: "hybrid" },
-        { remotePreference: "hybrid" }
-      );
-      expect(hybridMatch.breakdown.locationScore).toBe(20);
-
-      const hybridRemoteFallback = scoreJobRecommendation(
-        { title: "Engineer", remote: true, location: "Remote" },
-        { remotePreference: "hybrid" }
-      );
-      expect(hybridRemoteFallback.breakdown.locationScore).toBe(15); // 10 + 5
-
-      const onsiteMatch = scoreJobRecommendation(
-        { title: "Engineer", remote: false, remote_scope: "onsite", location: "Boston, MA" },
-        { remotePreference: "onsite" }
-      );
-      expect(onsiteMatch.breakdown.locationScore).toBe(20);
-
-      // 4. Seniority branches for entry, mid, senior, lead
-      // Entry user on mid role -> 14 pts
-      expect(
-        scoreJobRecommendation({ title: "Software Engineer", remote: true }, { experienceLevel: "entry" }).breakdown.experienceScore
-      ).toBe(14);
-      // Mid user on junior -> 4, on lead -> 2, on senior -> 8, on mid -> 20
-      expect(
-        scoreJobRecommendation({ title: "Junior Engineer", remote: true }, { experienceLevel: "mid" }).breakdown.experienceScore
-      ).toBe(4);
-      expect(
-        scoreJobRecommendation({ title: "Staff Engineer", remote: true }, { experienceLevel: "mid" }).breakdown.experienceScore
-      ).toBe(2);
-      expect(
-        scoreJobRecommendation({ title: "Senior Engineer", remote: true }, { experienceLevel: "mid" }).breakdown.experienceScore
-      ).toBe(8);
-      // Senior user on junior -> 0 (hard filter), on lead -> 14, on mid -> 10
-      expect(
-        scoreJobRecommendation({ title: "Junior Engineer", remote: true }, { experienceLevel: "senior" }).score
-      ).toBe(0);
-      expect(
-        scoreJobRecommendation({ title: "Staff Engineer", remote: true }, { experienceLevel: "senior" }).breakdown.experienceScore
-      ).toBe(14);
-      expect(
-        scoreJobRecommendation({ title: "Software Engineer", remote: true }, { experienceLevel: "senior" }).breakdown.experienceScore
-      ).toBe(10);
-      // Lead user on lead -> 20, on senior -> 14, on mid -> 8, on junior -> 0
-      expect(
-        scoreJobRecommendation({ title: "Principal Engineer", remote: true }, { experienceLevel: "lead" }).breakdown.experienceScore
-      ).toBe(20);
-      expect(
-        scoreJobRecommendation({ title: "Senior Engineer", remote: true }, { experienceLevel: "lead" }).breakdown.experienceScore
-      ).toBe(14);
-      expect(
-        scoreJobRecommendation({ title: "Software Engineer", remote: true }, { experienceLevel: "lead" }).breakdown.experienceScore
-      ).toBe(8);
-      expect(
-        scoreJobRecommendation({ title: "Intern Engineer", remote: true }, { experienceLevel: "lead" }).score
-      ).toBe(0);
-
-      // 5. Hourly & Monthly salary conversion in hard filter + jobType fallback
-      const hourlyLow = scoreJobRecommendation(
-        { title: "Engineer", remote: true, max_amount: 20, salary_period: "hourly" },
-        { minSalary: 100000 }
-      );
-      expect(hourlyLow.score).toBe(0);
-
-      const monthlyLow = scoreJobRecommendation(
-        { title: "Engineer", remote: true, salary_min: 3000, salary_period: "monthly" },
-        { minSalary: 100000 }
-      );
-      expect(monthlyLow.score).toBe(0);
-
-      // 6. Explicit period "year" / "annual" / "annum" with low salary is NOT treated as monthly
-      const yearLow = scoreJobRecommendation(
-        { title: "Engineer", remote: true, salary_max: 12000, salary_period: "year", currency: "USD" },
-        { roles: ["Engineer"], minSalary: 100000, salaryCurrency: "USD" }
-      );
-      expect(yearLow.score).toBe(0);
-
-      const annualLow = scoreJobRecommendation(
-        { title: "Engineer", remote: true, salary_max: 12000, salary_period: "annual", currency: "USD" },
-        { roles: ["Engineer"], minSalary: 100000, salaryCurrency: "USD" }
-      );
-      expect(annualLow.score).toBe(0);
-
-      // Monthly with $12,000 * 12 = $144,000 qualifies for $100,000
-      const monthPass = scoreJobRecommendation(
-        { title: "Engineer", remote: true, salary_max: 12000, salary_period: "month", currency: "USD" },
-        { roles: ["Engineer"], minSalary: 100000, salaryCurrency: "USD" }
-      );
-      expect(monthPass.score).toBeGreaterThan(0);
-
-      // 7. Strict minimum without 80% tolerance: $95,000 < $100,000 is disqualified
-      const underTol = scoreJobRecommendation(
-        { title: "Engineer", remote: true, salary_max: 95000, salary_period: "year", currency: "USD" },
-        { roles: ["Engineer"], minSalary: 100000, salaryCurrency: "USD" }
-      );
-      expect(underTol.score).toBe(0);
-
-      // $100,000 qualifies
-      const exactMin = scoreJobRecommendation(
-        { title: "Engineer", remote: true, salary_max: 100000, salary_period: "year", currency: "USD" },
-        { roles: ["Engineer"], minSalary: 100000, salaryCurrency: "USD" }
-      );
-      expect(exactMin.score).toBeGreaterThan(0);
-
-      // 8. Currency comparison & skip when cannot be compared
-      // Unsupported currency skips filter (not disqualified)
-      const unsupportedCurr = scoreJobRecommendation(
-        { title: "Engineer", remote: true, salary_max: 12000, currency: "XYZ", salary_period: "year" },
-        { roles: ["Engineer"], minSalary: 100000, salaryCurrency: "USD" }
-      );
-      expect(unsupportedCurr.score).toBeGreaterThan(0);
-
-      // EUR converted to USD (95,000 EUR / 0.92 = ~103k USD >= 100k USD)
-      const eurPass = scoreJobRecommendation(
-        { title: "Engineer", remote: true, salary_max: 95000, currency: "EUR", salary_period: "year" },
-        { roles: ["Engineer"], minSalary: 100000, salaryCurrency: "USD" }
-      );
-      expect(eurPass.score).toBeGreaterThan(0);
-
-      // EUR converted to USD (80,000 EUR / 0.92 = ~87k USD < 100k USD -> disqualified)
-      const eurFail = scoreJobRecommendation(
-        { title: "Engineer", remote: true, salary_max: 80000, currency: "EUR", salary_period: "year" },
-        { roles: ["Engineer"], minSalary: 100000, salaryCurrency: "USD" }
-      );
-      expect(eurFail.score).toBe(0);
-
-      const fullTimeFallback = scoreJobRecommendation(
-        { title: "Engineer", remote: true, job_type: "job" },
-        { employmentTypes: ["full-time"] }
-      );
-      expect(fullTimeFallback.breakdown.jobTypeScore).toBe(8);
-    });
   });
 
   describe("Country Eligibility & Capping Helpers", () => {

@@ -1,8 +1,15 @@
 import { describe, it, expect } from "vitest";
 import { scoreJobRecommendation, rankJobsByRecommendation, type OnboardingAnswers } from "@/lib/jobs/recommendations";
 
-const base: OnboardingAnswers = { roles: ["Frontend Engineer"], remotePreference: "remote", employmentTypes: ["full-time"] };
-const job = (id: string, title: string, job_type = "full-time") => ({ id, title, remote: true, location: "Remote", job_type, posted_at: new Date("2026-11-20T00:00:00Z").toISOString() });
+// Owner, 14 Dec: the score is the parsed resume against the job, so the fixture reader has one, and the fixture job
+// states the parts a real posting states (a field and its skills).
+const base: OnboardingAnswers = {
+  roles: ["Frontend Engineer"],
+  remotePreference: "remote",
+  employmentTypes: ["full-time"],
+  resumeProfile: { jobTitles: ["Frontend Engineer"], skills: ["React"], preferredRoles: ["Frontend Engineer"], yearsOfExperience: 5 },
+};
+const job = (id: string, title: string, job_type = "full-time") => ({ id, title, remote: true, location: "Remote", job_type, category: "engineering", skills: ["React"], posted_at: new Date("2026-11-20T00:00:00Z").toISOString() });
 const NOW = new Date("2026-11-26T00:00:00Z").getTime();
 const score = (j: ReturnType<typeof job>, level?: string) =>
   scoreJobRecommendation(j, { ...base, experienceLevel: level }, NOW).score;
@@ -41,13 +48,13 @@ describe("saved multi-level experience: the scorer reads levels through the shar
     }
   });
 
-  it("entry,senior: both an entry job and a senior job fit; a single-level seeker damps the other", () => {
-    // Owner, 14 Dec: a stretch title is damped, not zeroed, so the claim is no longer "0" but "far below the row at
-    // the reader's own level" - a senior title still must not score like a match for an entry seeker.
+  it("entry,senior: both an entry job and a senior job fit; a single-level seeker keeps the row, not a damped copy", () => {
+    // Owner, 14 Dec: the saved level no longer touches the number - the four resume parts are all of it - so the same
+    // job scores the same for one saved level and for two. What the level still decides is which rows are offered.
     const entry = job("e", "Junior Frontend Engineer");
     const senior = job("s", "Senior Frontend Engineer");
     expect(score(senior, "entry")).toBeGreaterThan(0);
-    expect(score(senior, "entry")).toBeLessThan(score(senior, "entry,senior"));
+    expect(score(senior, "entry")).toBe(score(senior, "entry,senior"));
     // The asymmetry is deliberate: only the entry-level hard zero was turned into a damping (owner, 14 Dec). A senior
     // seeker still loses a junior title outright, so this direction is unchanged and this assertion is the guard that
     // the change stayed on the side it was asked for.
@@ -78,12 +85,18 @@ describe("saved multi-level experience: the scorer reads levels through the shar
 });
 
 describe("director / executive seeker", () => {
-  it("scores director titles above lead/senior and generic roles, and never zeroes 'Associate Director'", () => {
+  it("a director seeker's own level no longer lifts director rows: the resume decides, and 'Associate Director' still scores", () => {
+    // Owner, 14 Dec: the number is the resume against the job. This resume is a five-year frontend engineer's, so a
+    // Senior title fits it better than a Director title, which is measured against about thirteen years - and the
+    // saved "director" level cannot lift the director row any more, because the level is not an input to the number.
     const d = score(job("d", "Director of Frontend Engineering"), "director");
     const sen = score(job("s", "Senior Frontend Engineer"), "director");
     const mid = score(job("m", "Frontend Engineer"), "director");
-    expect(d).toBeGreaterThan(sen);
-    expect(sen).toBeGreaterThan(mid);
+    expect(sen).toBeGreaterThan(d);
+    // A title that states no level is judged on the parts it does state (owner, 14 Dec: "not stated" is excluded from
+    // the mix, never a penalty), so the generic row can outscore the senior one. That is the rule, not a rounding.
+    expect(mid).toBeGreaterThan(0);
+    expect(d).toBeGreaterThan(0);
     expect(score(job("a", "Associate Director, Frontend"), "director")).toBeGreaterThan(0);
   });
 
@@ -91,10 +104,11 @@ describe("director / executive seeker", () => {
     expect(score(job("j", "Junior Frontend Engineer"), "director")).toBe(0);
   });
 
-  it("a director-titled job is a damped stretch row for an entry seeker, not a match", () => {
-    // Owner, 14 Dec: the row appears now, so the rule is measured by what it scores rather than by exclusion.
+  it("a director-titled job is a stretch row for an entry seeker, scored on its parts", () => {
+    // Owner, 14 Dec: the row is admitted and scored, and the saved level no longer damps the number - the Seniority
+    // tile is what says the title is a stretch. So the claim is that it carries its parts, not that it is held down.
     const director = score(job("d", "Head of Frontend"), "entry");
     expect(director).toBeGreaterThan(0);
-    expect(director).toBeLessThan(60);
+    expect(director).toBeLessThanOrEqual(99);
   });
 });

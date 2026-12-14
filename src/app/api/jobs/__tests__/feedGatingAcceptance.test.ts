@@ -105,6 +105,13 @@ function seed() {
     jobs_public: [],
     subscriptions: [{ user_id: "pro-1", status: "active", plan_id: "monthly", current_period_end: new Date(NOW + 864e6).toISOString(), grace_period_end: null, created_at: iso(24) }],
     user_preferences: ["free-1", "pro-1"].map((user_id) => ({ user_id, roles: ["Backend Engineer"], experience_level: "mid", remote_preference: "any", locations: [], employment_types: [], categories: ["engineering"] })),
+    // Owner, 14 Dec: the number is the parsed resume against the job, so a signed-in reader needs one to be scored at
+    // all. The rows below are what makes `scored: true` true for Free and Pro in EXPECT.
+    onboarding_resume_profiles: ["free-1", "pro-1"].map((user_id) => ({
+      user_id, parse_status: "parsed", source_storage_path: `resumes/${user_id}.pdf`,
+      profile: { jobTitles: ["Backend Engineer"], skills: ["Node.js"], preferredRoles: ["Backend Engineer"], education: [], yearsOfExperience: 4, location: null },
+    })),
+    onboarding_resume_uploads: ["free-1", "pro-1"].map((user_id) => ({ user_id, storage_path: `resumes/${user_id}.pdf` })),
     job_descriptions: [],
   };
 }
@@ -137,6 +144,7 @@ const identityLeaks = (body: unknown) => JSON.stringify(body).toLowerCase().matc
 const ALL_FLAGS_ON = {
   TIER_CONTINUATION_ENABLED: "true", SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "pool-acceptance-1",
   CM_EXCLUDED_SKILLS_RPC: "1", CM_PREFERRED_SKILLS_RANKING: "1", NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS: "true",
+  NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED: "true",
 };
 
 let client: any;

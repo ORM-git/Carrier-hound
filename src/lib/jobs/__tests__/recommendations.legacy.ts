@@ -1,11 +1,13 @@
 // Frozen copy of src/lib/jobs/recommendations.ts, kept ONLY as the reference implementation for
 // rankingEquivalence.test.ts. Do not edit or import from app code.
 //
-// Re-frozen on 14 Dec 2026 at MATCH_SCORE_VERSION 5, for the two deliberate scoring changes of that day: the role term
-// no longer pays for a generic title noun or a field-collision word, and an entry or intern reader keeps a stretch
-// title at a damped score instead of losing the row. The previous freeze was at version 4 (the role-dominant formula).
-// This file's job is to catch the next edit to the scorer that nobody mirrors here, so it is re-frozen whenever the
-// formula changes on purpose - never edited to make a comparison pass.
+// Re-frozen on 14 Dec 2026 at MATCH_SCORE_VERSION 7, for the resume-led scoring change of that day: the number is the
+// parsed resume compared against the job on four parts - skills, experience, seniority, industry - each skipped when
+// the job does not state it, with no preference parts, no base and no saved-level damping (that stays as an
+// eligibility rule only). The continuation and the category fallback relax the relevance gate through their own
+// option instead of blanking the reader's resume, and the resume-only path no longer filters on that gate. This file's
+// job is to catch the next edit to the scorer that nobody mirrors here, so it is re-frozen whenever the formula
+// changes on purpose - never edited to make a comparison pass.
 /**
  * src/lib/jobs/recommendations.ts
  *
@@ -25,12 +27,12 @@
  */
 
 
-import { isJobEligible, normalizeUserCountries, type NormalizedUserCountries } from "../eligibility";
-import { isEarlyCareerJob, isDirectorTitle, parseExperienceLevels, CANONICAL_EXPERIENCE_LEVELS, type CanonicalExperienceLevel } from "../experienceLevels";
+import { isJobEligible, normalizeUserCountries, type NormalizedUserCountries } from ".././eligibility";
+import { isEarlyCareerJob, isDirectorTitle, parseExperienceLevels, CANONICAL_EXPERIENCE_LEVELS, type CanonicalExperienceLevel } from ".././experienceLevels";
 import { detectPayPeriod, parseSalary } from "../../salary/parser";
 import { convertCurrency } from "../../salary/fx";
 import type { CandidateProfile } from "../../resume/types";
-import { skillKey } from "../skillKey";
+import { skillKey } from ".././skillKey";
 
 export interface OnboardingAnswers {
   roles?: string[];
@@ -62,16 +64,19 @@ export interface ResumeRankingSignals {
   yearsOfExperience?: number | null;
 }
 
+/**
+ * The four parts the page draws as tiles, each out of its own maximum (skills 35, experience 30, seniority 20, industry 15).
+ * `stated` says whether the job gave enough to measure the part at all - a tile whose job side is unstated reads "not stated"
+ * rather than a zero, and the number is computed over the parts that were stated.
+ */
 export interface JobScoreBreakdown {
-  roleScore: number;
-  locationScore: number;
+  skillsScore: number;
   experienceScore: number;
-  jobTypeScore: number;
+  seniorityScore: number;
+  industryScore: number;
+  /** Tie-break only: not part of the number (owner, 14 Dec). */
   recencyScore: number;
-  /** 0 - 15 pts from the parsed resume (absent when the user has none). */
-  resumeScore?: number;
-  /** 0 - PREFERRED_SKILLS_MAX pts, only when preferred skills are saved. */
-  preferredSkillsScore?: number;
+  stated: { skills: boolean; experience: boolean; seniority: boolean; industry: boolean };
 }
 
 export const PREFERRED_SKILL_POINTS = 2;
@@ -132,6 +137,10 @@ interface PreparedResume {
   roleTermsLower: string[];
   tokenRes: RegExp[];
   skills: { skill: string; re: RegExp }[];
+  /** Fields the resume belongs to, from its titles and its skills (same classifier the job side uses). */
+  fields: Set<string>;
+  /** Years of experience the parser read, or null when it read none. */
+  years: number | null;
 }
 
 /** Resume terms and matchers, built once per ranking call. Null when the resume carries no signals. */
@@ -145,11 +154,21 @@ function prepareResume(resume?: ResumeRankingSignals | null): PreparedResume | n
     const re = typeof s === "string" ? termRegex(s) : null;
     if (re) skills.push({ skill: s, re });
   }
+  // The resume's fields: its titles decide first (the classifier is title-shaped), then its skills, so a resume
+  // whose titles are generic ("Consultant") still lands in a field through its tools.
+  const fields = new Set<string>();
+  for (const term of roleTerms) for (const f of fieldsForTitle(term)) fields.add(f);
+  for (const { skill } of skills) for (const f of fieldsForTitle(skill)) fields.add(f);
+  const years = typeof resume!.yearsOfExperience === "number" && Number.isFinite(resume!.yearsOfExperience)
+    ? Math.max(0, resume!.yearsOfExperience)
+    : null;
   return {
     roleTerms,
     roleTermsLower: roleTerms.map((r) => r.toLowerCase().trim()),
     tokenRes: termRegexes(extractRoleTokens(roleTerms).filter((t) => t.length >= 3 && !t.includes(" "))),
     skills,
+    fields,
+    years,
   };
 }
 
@@ -192,6 +211,195 @@ function scorePreparedResume(job: JobScoringCandidate, resume: PreparedResume | 
   if (matched.length > 0) reasons.push(`Matches your resume skills: ${matched.slice(0, 3).join(", ")}`);
 
   return { score: Math.min(RESUME_TITLE_MAX + RESUME_SKILL_MAX, titleScore + skillScore), reasons };
+}
+
+// =============================================================================
+// RESUME FIT (owner, 14 Dec, second shape)
+//
+// He rejected the first shape on the live page: the tiles were Role / Job type / Location, i.e. the saved preference filters, and he
+// asked for JobRight's four - "resume se uthaoo jobright jese lagao". JobRight's own match page compares the resume against each
+// job's requirements on skills, experience, seniority and industry background, and its insights view shows those four.
+//
+// So the score is four questions about the resume against the job, and each one is a different question rather than the same signal
+// twice (main's instruction, 18:09):
+//   1. Skills (0-35)     - resume skills vs the job's listed skills, else title + description ("found in the posting").
+//   2. Experience (0-30) - resume years vs the years the job's level implies. The level comes from jobs.seniority where it is a real
+//                          label, otherwise from the job's title.
+//   3. Seniority (0-20)  - the level the resume's own titles imply vs the level the job's title implies. Different from years: a
+//                          staff-titled resume against a mid-titled job scores badly here even when the years line up.
+//   4. Industry (0-15)   - derived: the repo's field classifier over the resume's titles and skills, against the job's category and
+//                          title. Labelled derived, never presented as something the resume stated.
+//
+// Location, job type and saved preferred skills are NOT in this number any more. They stay as feed filters. Recency is not in it
+// either: it is the ordering tie-break inside equal scores.
+//
+// A part the job does not state is reported as not stated, not scored as a zero: the number is computed over the parts that exist
+// and the breakdown carries which ones those were, so a job that says nothing about level cannot be quietly marked down for it.
+// =============================================================================
+
+export const SCORE_PART_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15 } as const;
+export const SCORE_PART_WEIGHTS = { skills: 0.35, experience: 0.3, seniority: 0.2, industry: 0.15 } as const;
+
+/** One part of the number: points out of its own maximum, whether the job stated enough to measure it, and why. */
+export interface ResumePartResult {
+  points: number;
+  stated: boolean;
+  reason?: string;
+}
+
+const notStated = (reason: string): ResumePartResult => ({ points: 0, stated: false, reason });
+
+/**
+ * The job's level, 0 entry / 1 mid / 2 senior / 3 staff-lead / 4 director, or null when the job says nothing.
+ *
+ * jobs.seniority is the ingest's own label and it is a real statement when it is one of the six known values; "unknown" is not.
+ * The title is the fallback. A title with no level word ("Social Media Executive") answers null rather than being assumed to be
+ * mid: assuming a level is exactly the invented number this shape exists to avoid.
+ */
+export function jobLevel(job: JobScoringCandidate): { level: number | null; source: "seniority" | "title" | null } {
+  const raw = typeof job.seniority === "string" ? job.seniority.toLowerCase().trim() : "";
+  const fromLabel: Record<string, number> = { entry: 0, mid: 1, senior: 2, staff: 3, lead: 3, director: 4 };
+  if (raw in fromLabel) return { level: fromLabel[raw], source: "seniority" };
+  const level = levelFromTitle(job.title);
+  return level === null ? { level: null, source: null } : { level, source: "title" };
+}
+
+/** The level a title states, or null when it states none. No default: an unstated level is unstated. */
+export function levelFromTitle(title?: string | null): number | null {
+  const t = (title || "").toLowerCase();
+  if (!t) return null;
+  if (/\b(director|vp|vice president|chief|cto|ceo|cfo|head of|head of engineering)\b/.test(t)) return 4;
+  if (/\b(manager|lead|staff|principal|architect)\b/.test(t)) return 3;
+  if (/\b(senior|sr\.?)\b/.test(t)) return 2;
+  if (/\b(junior|jr\.?|intern|internship|entry|graduate|trainee|fresher)\b/.test(t)) return 0;
+  return null;
+}
+
+/** The level a resume's own titles imply: the highest level any of its titles states, or null. */
+export function resumeTitleLevel(resume: PreparedResume | null): number | null {
+  if (!resume || resume.roleTerms.length === 0) return null;
+  let best: number | null = null;
+  for (const term of resume.roleTerms) {
+    const level = levelFromTitle(term);
+    if (level !== null && (best === null || level > best)) best = level;
+  }
+  return best;
+}
+
+/** The years a level implies, as the midpoint of its usual band. */
+export function yearsForLevel(level: number): number {
+  return [0.5, 3, 6, 9, 13][Math.min(4, Math.max(0, level))];
+}
+
+const LEVEL_WORD = ["entry-level", "mid-level", "senior-level", "staff/lead-level", "director-level"];
+
+/** 1. Skills: resume skills vs the job's listed skills, else a mention in the title/description. */
+function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
+  if (!resume || resume.skills.length === 0) {
+    return notStated("No skills were found in your resume, so skills cannot be compared");
+  }
+  const max = SCORE_PART_MAX.skills;
+  const jobSkills = Array.isArray(job.skills)
+    ? job.skills.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0)
+    : [];
+  if (jobSkills.length > 0) {
+    const listed = new Set(jobSkills.map((x) => skillKey(x)).filter(Boolean));
+    const resumeKeys = new Set(resume.skills.map((s) => skillKey(s.skill)).filter(Boolean));
+    let hit = 0;
+    for (const k of listed) if (resumeKeys.has(k)) hit++;
+    if (listed.size === 0) return notStated("This job lists no skills, so skills cannot be compared");
+    const points = Math.round(max * Math.min(1, (hit / listed.size) * 1.5));
+    return {
+      points,
+      stated: true,
+      reason: hit > 0
+        ? `Your resume covers ${hit} of this job's ${listed.size} listed skills`
+        : "None of this job's listed skills appear on your resume",
+    };
+  }
+  const description = typeof job.description === "string" ? job.description.slice(0, RESUME_DESCRIPTION_SCAN_CHARS) : "";
+  if (!description.trim()) {
+    return notStated("This job lists no skills and carries no description, so skills cannot be compared");
+  }
+  const haystack = `${(job.title || "").toLowerCase()} | ${description.toLowerCase()}`;
+  const matched: string[] = [];
+  for (const { skill, re } of resume.skills) if (re.test(haystack)) matched.push(skill);
+  const points = Math.min(max, Math.round(matched.length * (max / 8)));
+  return {
+    points,
+    stated: true,
+    reason: matched.length > 0
+      ? `Found in the posting: ${matched.slice(0, 3).join(", ")} (the job lists no skills of its own)`
+      : "None of your resume's skills appear in this posting",
+  };
+}
+
+/** 2. Experience: resume years vs the years the job's level implies. */
+function resumeExperiencePart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
+  if (!resume || resume.years === null) {
+    return notStated("Your resume did not state how many years of experience you have");
+  }
+  const { level, source } = jobLevel(job);
+  if (level === null) {
+    return notStated("This job does not state a level, so years cannot be compared to one");
+  }
+  const expected = yearsForLevel(level);
+  const distance = Math.abs(resume.years - expected);
+  const fit = Math.max(0, 1 - distance / 6);
+  const points = Math.round(SCORE_PART_MAX.experience * fit);
+  const where = source === "seniority" ? "this job's stated level" : "this job's title";
+  return {
+    points,
+    stated: true,
+    reason: points > 0
+      ? `Your ${resume.years} years fits a ${LEVEL_WORD[level]} role (about ${expected} years), read from ${where}`
+      : `This job is ${LEVEL_WORD[level]} (about ${expected} years), well away from your ${resume.years}`,
+  };
+}
+
+/** 3. Seniority: the level your resume's titles imply vs the level this job's title implies. */
+function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
+  const mine = resumeTitleLevel(resume);
+  if (mine === null) {
+    return notStated("Your resume's titles do not state a level");
+  }
+  const theirs = levelFromTitle(job.title);
+  if (theirs === null) {
+    return notStated("This job's title does not state a level");
+  }
+  const gap = theirs - mine;
+  const points = gap === 0 ? SCORE_PART_MAX.seniority
+    : gap === 1 ? 12
+    : gap === 2 ? 5
+    : gap === -1 ? 8
+    : gap === -2 ? 3
+    : 0;
+  const reason = gap === 0
+    ? `Your titles are ${LEVEL_WORD[mine]}, the same level as this job`
+    : gap > 0
+      ? `This job is ${LEVEL_WORD[theirs]}; your titles are ${LEVEL_WORD[mine]} - a stretch`
+      : `This job is ${LEVEL_WORD[theirs]}; your titles are ${LEVEL_WORD[mine]} - above this level`;
+  return { points, stated: true, reason };
+}
+
+/** 4. Industry: the field your resume falls into vs the job's category and title. Derived, and said to be. */
+function resumeIndustryPart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
+  if (!resume || resume.fields.size === 0) {
+    return notStated("No field could be read from your resume's titles or skills");
+  }
+  const titleFields = fieldsForTitle(job.title);
+  const categoryField = fieldForCategory(job.category);
+  if (titleFields.size === 0 && !categoryField) {
+    return notStated("This job does not state a category, and its title names no field");
+  }
+  const shared = Array.from(titleFields).filter((f) => resume.fields.has(f));
+  if (shared.length > 0) {
+    return { points: SCORE_PART_MAX.industry, stated: true, reason: `Same field as your resume: ${shared[0]} (derived from your titles and skills)` };
+  }
+  if (categoryField && resume.fields.has(categoryField)) {
+    return { points: 10, stated: true, reason: `Same industry as your resume: ${categoryField} (derived from your titles and skills)` };
+  }
+  return { points: 0, stated: true, reason: "A different field from your resume" };
 }
 
 // =============================================================================
@@ -286,16 +494,6 @@ const GATE_GENERIC_TOKENS = new Set([
   "internship", "associate", "analyst", "consultant", "coordinator", "officer", "executive", "representative",
   "assistant", "administrator", "remote", "contract", "full", "time", "part", "level", "entry", "mid",
 ]);
-
-/**
- * Title nouns that name a generic role slot rather than a role.
- *
- * Owner, 14 Dec: a sales reader (SDR / BDR / Account Executive) scored "Accounts Executive - US Accounting" at 82
- * because "executive" and "account" are tokens of their own saved role, so a title from another field carried the role
- * term. These words are not role evidence on their own; they still count beside a real role token, which is the
- * difference between "Sales Executive" for a sales reader and "Accounts Executive" for the same reader.
- */
-const ROLE_GENERIC_TITLE_NOUNS = new Set(["executive", "officer", "associate", "manager", "specialist"]);
 
 const MAX_PROFILE_SKILLS = 40;
 const MAX_PREFILTER_SKILLS = 15;
@@ -491,6 +689,12 @@ export interface ScoredJobResult<T = any> {
   score: number;
   breakdown: JobScoreBreakdown;
   reasons: string[];
+  /**
+   * True when an eligibility rule excluded the row (seniority, country, salary, or a title far above the reader's level).
+   * Distinct from "scored 0": since the number became the resume against the job, a row can score 0 for reasons that have
+   * nothing to do with eligibility, and the ranker must not drop a row for a score it was never able to earn.
+   */
+  ineligible?: boolean;
 }
 
 const GENERIC_ROLE_STOPWORDS = new Set([
@@ -706,16 +910,9 @@ function scorePrepared(job: JobScoringCandidate, p: PreparedAnswers, now: number
 }
 
 function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now: number): ScoredJobResult {
-  const { answers, userRemote, userExp, userLocations } = p;
+  const { answers, userExp, userLocations } = p;
   const reasons: string[] = [];
   const title = (job.title || "").toLowerCase();
-  const category = (job.category || "").toLowerCase();
-  const location = (job.location || "").toLowerCase();
-  const country = (job.country || "").toLowerCase();
-  const countryCode = (job.country_code || "").toLowerCase();
-  const isRemote = isRemoteJob(job);
-  const remoteScope = (job.remote_scope || job.remoteScope || "").toLowerCase();
-  const jobType = (job.job_type || "").toLowerCase();
 
   // --- HARD FILTERS & STRONG RANKING SIGNALS ---
 
@@ -743,14 +940,12 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
 
   if ((userExp === "senior" || userExp === "lead") && isJuniorOrEntry) {
     return {
+      ineligible: true,
       job,
       score: 0,
       breakdown: {
-        roleScore: 0,
-        locationScore: 0,
-        experienceScore: 0,
-        jobTypeScore: 0,
-        recencyScore: 0,
+        skillsScore: 0, experienceScore: 0, seniorityScore: 0, industryScore: 0, recencyScore: 0,
+        stated: { skills: false, experience: false, seniority: false, industry: false },
       },
       reasons: ["Seniority mismatch: Entry/Junior/Intern role for senior/lead seeker"],
     };
@@ -758,14 +953,12 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
 
   if (userExp === "director" && isJuniorOrEntry && !isDirectorTitle(job.title)) {
     return {
+      ineligible: true,
       job,
       score: 0,
       breakdown: {
-        roleScore: 0,
-        locationScore: 0,
-        experienceScore: 0,
-        jobTypeScore: 0,
-        recencyScore: 0,
+        skillsScore: 0, experienceScore: 0, seniorityScore: 0, industryScore: 0, recencyScore: 0,
+        stated: { skills: false, experience: false, seniority: false, industry: false },
       },
       reasons: ["Seniority mismatch: Entry/Junior/Intern role for director/executive seeker"],
     };
@@ -777,14 +970,12 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     const eligible = isJobEligible(job, p.countries);
     if (!eligible) {
       return {
+      ineligible: true,
         job,
         score: 0,
         breakdown: {
-          roleScore: 0,
-          locationScore: 0,
-          experienceScore: 0,
-          jobTypeScore: 0,
-          recencyScore: 0,
+          skillsScore: 0, experienceScore: 0, seniorityScore: 0, industryScore: 0, recencyScore: 0,
+          stated: { skills: false, experience: false, seniority: false, industry: false },
         },
         reasons: ["Location mismatch: job restricted outside user preferences"],
       };
@@ -871,14 +1062,12 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
         // No 80% tolerance: minimum means minimum
         if (comparableAnnualMax !== null && comparableAnnualMax < answers.minSalary) {
           return {
+      ineligible: true,
             job,
             score: 0,
             breakdown: {
-              roleScore: 0,
-              locationScore: 0,
-              experienceScore: 0,
-              jobTypeScore: 0,
-              recencyScore: 0,
+              skillsScore: 0, experienceScore: 0, seniorityScore: 0, industryScore: 0, recencyScore: 0,
+              stated: { skills: false, experience: false, seniority: false, industry: false },
             },
             reasons: ["Salary mismatch: compensation below minimum salary requirement"],
           };
@@ -899,251 +1088,75 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
 
   // --- DETERMINISTIC SCORING (For Qualifying Roles) ---
 
-  // 1. ROLE & CATEGORY MATCHING (0 - 40 pts)
-  let roleScore = 0;
-  const { userRoles, userCategories } = p;
-
-  if (userRoles.length > 0) {
-    let exactPhraseMatch = false;
-    for (const [r, cleanR] of userRoles) {
-      if (cleanR.length >= 3 && title.includes(cleanR)) {
-        exactPhraseMatch = true;
-        reasons.push(`Target role match: "${r}"`);
-        break;
-      }
-    }
-
-    if (exactPhraseMatch) {
-      roleScore = 40;
-    } else {
-      // A title that names another field cannot carry the role term on a shared word: "Accounts Payable" is finance,
-      // and "account" is a token of the reader's own "Account Executive". The exact-phrase check above still runs, so a
-      // real "Account Executive" posting keeps its 40; what stops counting is the field collision.
-      const titleFields = fieldsForTitle(title);
-      const readerFields = p.relevance?.fields;
-      const offFieldTitle = Boolean(
-        readerFields && readerFields.size > 0 && titleFields.size > 0 &&
-        !Array.from(titleFields).some((f) => readerFields.has(f)),
-      );
-      let matchedTokens = 0;
-      let matchedGeneric = 0;
-      for (const t of p.roleTokens) {
-        if (title.includes(t)) {
-          if (ROLE_GENERIC_TITLE_NOUNS.has(t) || offFieldTitle) matchedGeneric++;
-          else matchedTokens++;
-        }
-      }
-      // A generic title noun never carries the role term alone; it adds only beside a real role token.
-      if (matchedTokens > 0) matchedTokens += matchedGeneric;
-      if (matchedTokens >= 2) {
-        roleScore = 32;
-        reasons.push("Strong title keyword match");
-      } else if (matchedTokens === 1) {
-        roleScore = 20;
-        reasons.push("Title keyword match");
-      }
-    }
+  // --- THE NUMBER: four questions about the resume against this job (owner, 14 Dec, second shape) ---
+  //
+  // The saved preferences no longer contribute: he rejected Role / Job type / Location on the live page. They stay as the feed's
+  // filters, and the eligibility rules above (seniority, country, salary, relevance) still decide which rows are offered at all.
+  const skillsPart = resumeSkillsPart(job, p.resume);
+  const experiencePart = resumeExperiencePart(job, p.resume);
+  const seniorityPart = resumeSeniorityPart(job, p.resume);
+  const industryPart = resumeIndustryPart(job, p.resume);
+  for (const part of [skillsPart, experiencePart, seniorityPart, industryPart]) {
+    if (part.reason) reasons.push(part.reason);
   }
 
-  // Category match bonus if role didn't hit max 40
-  if (roleScore < 40 && userCategories.length > 0 && category) {
-    if (userCategories.some((c) => c === category || category.includes(c))) {
-      roleScore = Math.min(40, roleScore + 15);
-      reasons.push(`Category match: ${category}`);
-    }
-  }
+  const parts = [
+    { key: "skills" as const, weight: SCORE_PART_WEIGHTS.skills, max: SCORE_PART_MAX.skills, part: skillsPart },
+    { key: "experience" as const, weight: SCORE_PART_WEIGHTS.experience, max: SCORE_PART_MAX.experience, part: experiencePart },
+    { key: "seniority" as const, weight: SCORE_PART_WEIGHTS.seniority, max: SCORE_PART_MAX.seniority, part: seniorityPart },
+    { key: "industry" as const, weight: SCORE_PART_WEIGHTS.industry, max: SCORE_PART_MAX.industry, part: industryPart },
+  ];
+  // A part the job does not state is not a zero: the mix is taken over the parts that exist, so a posting that never mentions a
+  // level is judged on skills, seniority and industry instead of being marked down for the missing sentence.
+  const statedWeight = parts.reduce((n, x) => n + (x.part.stated ? x.weight : 0), 0);
+  const stated = {
+    skills: skillsPart.stated,
+    experience: experiencePart.stated,
+    seniority: seniorityPart.stated,
+    industry: industryPart.stated,
+  };
+  const mix = statedWeight === 0
+    ? 0
+    : parts.reduce((n, x) => n + (x.part.stated ? x.weight * Math.min(1, x.part.points / x.max) : 0), 0) / statedWeight;
 
-  // 2. LOCATION & REMOTE WORK MODEL MATCHING (0 - 30 pts)
-  let locationScore = 0;
-
-  // Work model component (up to 20 pts)
-  if (userRemote === "remote" || userRemote === "any") {
-    if (isRemote) {
-      locationScore += 20;
-      reasons.push("Remote match");
-      if (remoteScope === "worldwide" || location.includes("worldwide") || location.includes("global")) {
-        locationScore += 5; // Worldwide bonus
-      }
-    } else if (userRemote === "any") {
-      locationScore += 10;
-    }
-  } else if (userRemote === "hybrid") {
-    if (remoteScope === "hybrid" || location.includes("hybrid")) {
-      locationScore += 20;
-      reasons.push("Hybrid match");
-    } else if (isRemote) {
-      locationScore += 10;
-    }
-  } else if (userRemote === "onsite") {
-    if (!isRemote && (remoteScope === "onsite" || location.includes("onsite") || (!location.includes("remote") && location.length > 0))) {
-      locationScore += 20;
-      reasons.push("On-site match");
-    }
-  }
-
-  // Region / Country component (up to 10 pts)
-  if (userLocations.length > 0) {
-    let countryMatched = false;
-    for (const [loc, cleanLoc] of userLocations) {
-      if (cleanLoc.includes("worldwide") || cleanLoc.includes("remote")) {
-        if (isRemote) {
-          countryMatched = true;
-          break;
-        }
-      } else if (
-        (country && (country.includes(cleanLoc) || cleanLoc.includes(country))) ||
-        (countryCode && (countryCode === cleanLoc || cleanLoc.includes(countryCode))) ||
-        location.includes(cleanLoc)
-      ) {
-        countryMatched = true;
-        reasons.push(`Location match: ${loc}`);
-        break;
-      }
-    }
-    if (countryMatched) {
-      locationScore = Math.min(30, locationScore + 10);
-    }
-  } else if (userRemote && isRemote) {
-    locationScore = Math.min(30, locationScore + 5);
-  }
-
-  // 3. EXPERIENCE / SENIORITY LEVEL MATCHING (0 - 20 pts)
-  let experienceScore = 0;
-
-  if (userExp) {
-    if (userExp === "entry" || userExp === "intern") {
-      if (isJuniorOrEntry) {
-        experienceScore = 20;
-        reasons.push("Entry/Junior seniority match");
-      } else if (!isSenior && !isLeadOrPrincipal) {
-        experienceScore = 14;
-      } else {
-        experienceScore = 0;
-      }
-    } else if (userExp === "mid") {
-      if (!isJuniorOrEntry && !isLeadOrPrincipal) {
-        experienceScore = isSenior ? 8 : 20;
-        if (!isSenior) reasons.push("Mid-level seniority match");
-      } else if (isJuniorOrEntry) {
-        experienceScore = 4;
-      } else {
-        experienceScore = 2;
-      }
-    } else if (userExp === "senior") {
-      if (isSenior && !isLeadOrPrincipal) {
-        experienceScore = 20;
-        reasons.push("Senior role match");
-      } else if (isLeadOrPrincipal) {
-        experienceScore = 14;
-      } else if (!isJuniorOrEntry) {
-        experienceScore = 10;
-      } else {
-        experienceScore = 0;
-      }
-    } else if (userExp === "director") {
-      if (isDirectorTitle(job.title)) {
-        experienceScore = 20;
-        reasons.push("Director/Executive role match");
-      } else if (isLeadOrPrincipal || isSenior) {
-        experienceScore = 12;
-      } else if (!isJuniorOrEntry) {
-        experienceScore = 6;
-      } else {
-        experienceScore = 0;
-      }
-    } else if (userExp === "lead") {
-      if (isLeadOrPrincipal) {
-        experienceScore = 20;
-        reasons.push("Lead/Principal role match");
-      } else if (isSenior) {
-        experienceScore = 14;
-      } else if (!isJuniorOrEntry) {
-        experienceScore = 8;
-      } else {
-        experienceScore = 0;
-      }
-    }
-  }
-
-  // 4. JOB TYPE / EMPLOYMENT TYPE MATCHING (0 - 10 pts)
-  let jobTypeScore = 0;
-  const { userJobTypes } = p;
-
-  if (userJobTypes.length > 0) {
-    if (userJobTypes.some((t) => jobType.includes(t) || t.includes(jobType))) {
-      jobTypeScore = 10;
-      reasons.push("Employment type match");
-    } else if (userJobTypes.includes("full-time") && (jobType.includes("full") || !jobType || jobType === "job")) {
-      jobTypeScore = 8;
-    }
-  }
-
-  // 5. FRESHNESS RECENCY TIE-BREAKER (0 - 5 pts)
+  // Recency is NOT part of the number any more (owner, 14 Dec): it orders rows that score the same. It is still returned in
+  // the breakdown because the page-order tie-break reads it.
   const recencyScore = recencyPoints(job, now);
 
-  // 6. RESUME / LINKEDIN PDF BOOST (0 - 15 pts, only when a parsed profile exists)
-  const resume = scorePreparedResume(job, p.resume);
-  reasons.push(...resume.reasons);
-
-  // 7. PREFERRED SKILLS (0 - PREFERRED_SKILLS_MAX pts). Ranking only: added after eligibility is decided on the base answers.
-  const preferredSkillsScore = scorePreferredSkills(job.skills, p.preferredKeys);
-  if (preferredSkillsScore > 0) reasons.push("Matches your preferred skills");
-
-  // Seniority factor: the 100 cap swallows the small experience penalty, so titles far above a mid
-  // seeker are scaled after the cap (entry seekers are already hard-filtered above).
+  // Owner, 14 Dec (second shape): the number is the four parts and nothing else. The saved-level damping that used to
+  // multiply it does not any more - a hidden factor is a number the four tiles cannot explain, and the saved level is a
+  // preference, which he took out of the number. What survives is the eligibility half: a title far above the reader's
+  // saved level is not offered at all.
   const seniorityFactor = Math.min(entrySeniorityFactor, userExp === "mid" ? seniorityFactorForMid(title) : 1);
   if (seniorityFactor < 1) reasons.push("Seniority well above preferred level");
-  // A VP or Director title for a mid-level seeker is an eligibility rule, not a score: the row is not offered at all,
-  // which is why it stays 0 here rather than reading the base. Damping applies to the partial factors below.
   if (seniorityFactor === 0) {
     return {
       job,
       score: 0,
-      breakdown: { roleScore: 0, locationScore: 0, experienceScore: 0, jobTypeScore: 0, recencyScore: 0 },
+      breakdown: {
+        skillsScore: 0, experienceScore: 0, seniorityScore: 0, industryScore: 0, recencyScore,
+        stated: { skills: false, experience: false, seniority: false, industry: false },
+      },
       reasons: [...reasons, "Title far above your level"],
+      ineligible: true,
     };
   }
-  // The five parts below are 40/30/20/10/5 points, so this sum runs on a 105-point scale before the cap. The UI
-  // shows each part as a percentage of its own maximum and the ring as remapMatchScore(totalScore), which is why
-  // a zero part and a high ring coexist. See the note on remapMatchScore.
-  //
-  // Owner, 14 Dec: role dominates, and the parts that are not role earn real credit only when they genuinely match.
-  // The additive sum this replaces let an off-role row reach 65 points on location, seniority, job type and freshness
-  // alone, which the old display curve then printed as 87% - an engineering job beside a marketing reader's own roles
-  // at the same number. Weights: role 40, the other measured parts 18, an 11-point interaction so a row has to match
-  // on both to climb. The ceiling is 99.
-  //
-  // What the weights are tuned to produce, measured on the real scorer:
-  //   off-role, city + level + job type + freshness all match   43-48   (he asked for these in the 40s)
-  //   off-role, the city matches and nothing else does           ~36     (never reaches 40 on city alone)
-  //   off-role, nothing matches                                  ~30
-  //   on-role, other parts weak                                  ~76
-  //   on-role, other parts strong                                ~92-99
-  // So a row cannot buy its way into the 40s with one matching dimension, and cannot reach the top without the role.
-  const roleNorm = Math.min(1, roleScore / 40);
-  // Freshness carries its own additive term instead of a share of otherNorm: at a fifth of 18 points it moved the
-  // displayed number by under a point, so two identical postings a week apart printed the same score.
-  const otherPoints = locationScore + experienceScore + jobTypeScore + resume.score;
-  const otherNorm = Math.min(1, otherPoints / 75);
-  // Saved preferred skills keep their own additive term (0-6). Pooled with the other parts they were worth about a
-  // third of a point, which quietly retired a feature the reader opted into. The role term is still the only route
-  // into the 70s and 80s: off-role with every other part maxed, freshness and saved skills included, tops out at 55.
-  const blended = SCORE_BASE + 40 * roleNorm + 14 * otherNorm + 11 * roleNorm * otherNorm + recencyScore + preferredSkillsScore;
-  // Seniority damping sits above the base, so a title far above the reader's level lowers the score without ever
-  // reaching 0 - a director title used to multiply the whole total by 0 and print 0%.
-  const totalScore = SCORE_BASE + (blended - SCORE_BASE) * seniorityFactor;
+
+  // The number is the resume match itself, 0-99: 99 x the weighted mix of the four stated parts. There is no base any more -
+  // a base was what let a row score with no resume at all, and the resume is now the only input. A row whose parts are all
+  // unstated scores 0 with the reason saying so, rather than being handed a flattering floor.
+  const totalScore = 99 * mix;
 
   return {
     job,
     score: totalScore,
     breakdown: {
-      roleScore,
-      locationScore,
-      experienceScore,
-      jobTypeScore,
+      skillsScore: skillsPart.points,
+      experienceScore: experiencePart.points,
+      seniorityScore: seniorityPart.points,
+      industryScore: industryPart.points,
       recencyScore,
-      ...(p.resume ? { resumeScore: resume.score } : {}),
-      ...(p.preferredKeys.size ? { preferredSkillsScore } : {}),
+      stated,
     },
     reasons,
   };
@@ -1167,7 +1180,7 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
    * It is scored, not exempted: an exempted row would carry a matchScore that means nothing and the card would
    * describe a match that was never computed.
    */
-  options?: { roleExceptions?: string[] }
+  options?: { roleExceptions?: string[]; relaxRelevance?: boolean }
 ): (T & { _matchScore?: number; matchScore?: number })[] {
   if (!Array.isArray(jobs) || jobs.length === 0) {
     return [];
@@ -1189,14 +1202,13 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
       });
     }
 
-    // With resume but no other onboarding answers: every job relevant to the resume stays eligible
-    // (relevance gate only); resume match provides a soft score boost for ranking order.
-    const relevance = prepareRelevance(answers);
-    const resume = prepareResume(answers!.resumeProfile);
-    const scored = jobs.filter((job) => isRelevantPrepared(job, relevance)).map((job) => ({
-      job,
-      score: scorePreparedResume(job, resume).score,
-    }));
+    // With a resume but no other onboarding answers: every row is scored and served, and the resume decides the order.
+    // Owner, 14 Dec: this path used to keep only rows the relevance gate passed - a filter the reader never set - so a
+    // reader who uploaded a resume and skipped the questions got a feed thinned by it. Under the four-part rule no
+    // overlap is a weak match, not a zero one: the parts say what matched, and a row with nothing in common lands at 0
+    // and sorts last.
+    const prepared = prepareAnswers(answers!);
+    const scored = jobs.map((job) => ({ job, score: scorePrepared(job, prepared, now).score }));
 
     scored.sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
@@ -1235,19 +1247,25 @@ export function rankJobsByRecommendation<T extends JobScoringCandidate = JobScor
     const isRoleException = baseForException !== null && exceptionTerms.some((t) => title.includes(t));
     const baseHere = isRoleException ? baseForException! : base;
     const fullHere = isRoleException ? (fullForException ?? baseHere) : full;
-    // Must have positive score from base onboarding answers (resume never qualifies on its own).
-    // A positive base score already passed the seniority and country hard filters (scorePrepared returns 0 on them).
+    // Eligibility is the hard filters, stated as such (owner, 14 Dec): the base answers carry no resume, so the base
+    // score is 0 for every row now - it can no longer be read as "ineligible". ineligible is set by the rules themselves
+    // (seniority, country, salary, title far above the reader's level), and the number a row is ranked by comes from the
+    // full answers, resume included.
     const baseScored = scorePrepared(job, baseHere, now);
-    if (baseScored.score <= 0) continue;
-    // The relevance gate also counts resume titles/skills, so it is checked on the full answers
+    if (baseScored.ineligible) continue;
     const fullScored = fullHere ? scorePrepared(job, fullHere, now) : baseScored;
-    if (fullScored.score <= 0) continue;
+    if (fullScored.ineligible) continue;
     // Relevance decides what the ranked feed admits; the score only describes a row that is admitted. Those used to
     // be one thing - an off-role row scored 0 and the check above dropped it. The score no longer zeroes an off-role
     // row (it describes the match instead, see scoreJobRecommendation), so the admission rule is stated here, on the
     // same profile the score was built from, to keep the ranked feed's membership exactly as it was.
-    if (!isRelevantPrepared(job, baseHere.relevance)) continue;
-    if (fullHere && !isRelevantPrepared(job, fullHere.relevance)) continue;
+    // The role/field relevance gate. The continuation relaxes it (that is the whole point of the tier), and it does so
+    // here rather than by blanking the reader's roles and resume: blanking the resume to loosen the gate also deleted
+    // the score, so the same job read 0 in the tail and 88 in the feed.
+    if (!options?.relaxRelevance) {
+      if (!isRelevantPrepared(job, baseHere.relevance)) continue;
+      if (fullHere && !isRelevantPrepared(job, fullHere.relevance)) continue;
+    }
     // Work model: "remote" is additive (see scoreJobRecommendation); only "onsite" (not open to remote) excludes.
     if (base.userRemote === "onsite" && isRemoteJob(job)) continue;
     qualifyingScored.push(fullScored);
@@ -1296,16 +1314,18 @@ export function rankContinuation<T extends JobScoringCandidate = JobScoringCandi
   options?: { roleExceptions?: string[] }
 ): (T & { _matchScore?: number; matchScore?: number })[] {
   if (!answers || jobs.length === 0) return jobs.length ? [...jobs] : [];
+  // Owner, 14 Dec: the continuation relaxes the reader's PREFERENCES - that is what it is for - but the resume is the
+  // number, not a preference. Blanking its titles and skills here left the ranker with no resume at all, so the same
+  // job scored 0 in the tail and its four parts in the feed: a reader cannot tell those two rankers apart, and a 0
+  // next to an 88 for one job reads as a bug because it is one. The relevance gate this used to loosen no longer
+  // excludes a row (a row with no overlap is a weak match, not a zero one), so the resume passes through untouched.
   const relaxed: OnboardingAnswers = {
     ...answers,
     roles: [],
     categories: [],
     preferredSkills: undefined,
-    resumeProfile: answers.resumeProfile
-      ? { ...answers.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] }
-      : answers.resumeProfile,
   };
-  const ranked = rankJobsByRecommendation(jobs, relaxed, now, options);
+  const ranked = rankJobsByRecommendation(jobs, relaxed, now, { ...options, relaxRelevance: true });
   // No score gate here either: rankJobsByRecommendation already decided relevance, and a row is never absent from the
   // continuation because of the number it printed (owner, 13 Dec).
   return ranked;
