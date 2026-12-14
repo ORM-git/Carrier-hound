@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Pricing offer (owner's design, 5 Dec, superseding the 4 Dec preview): the 24-hour
+ * Pricing offer (owner's design, 5 Dec, superseding the 4 Dec preview): the ten-minute
  * "% off expires" bar, the "Spin to unlock your personal plan!" sheet and the "You won a
  * discount" sheet, ported from the owner's HTML. His markup, styles and behavior are kept
  * as-is: brand lime/deep-navy wheel with dark labels on lime slices, segments [10,30,15,25,20,40],
@@ -256,7 +256,7 @@ const CONFIG = {
   monthly: PLAN_PRICING.monthly.price_inr, // single source of truth, never hardcoded
   daysInMonth: PLAN_PRICING.monthly.duration_days,
   autoOpenDelayMs: 1200,
-  offerMinutes: 24 * 60, // the offer really ends when the timer hits zero (owner, 14 Dec: 24 hours, not 10 minutes)
+  offerMinutes: 10, // the offer really ends when the timer hits zero (owner, 14 Dec 2026: ten minutes, "wohi rakho")
   showOncePerUser: true, // add ?resetoffer to the URL to see it again
   checkoutUrl: null as string | null, // discount is UI/state only; never a payment-amount change
   spinMs: 5400,

@@ -1,10 +1,11 @@
 /**
  * The claimed-offer countdown, as the pricing page's timer bar and result sheet show it.
  *
- * The window is 24 hours (owner, 14 Dec 2026), so a plain minutes:seconds clock would sit at "1440:00" for the
- * first hour and read as broken. Above an hour the bar shows hours and minutes; under that it keeps the
- * minutes:seconds a short window has always shown. Both the bar's two big numbers and the sheet's one-line
- * sentence come from here so they can never disagree.
+ * The window is ten minutes (owner, 14 Dec 2026: "wohi rakho"), so in practice this always renders the
+ * minutes:seconds a short window has always shown. The hours branch stays because the same formatter serves any
+ * longer window: above an hour a plain minutes:seconds clock would sit at "60:00" and read as broken, so it
+ * shows hours and minutes there. Both the bar's two big numbers and the sheet's one-line sentence come from
+ * here so they can never disagree.
  */
 export interface OfferCountdown {
   /** Big first number: hours while an hour or more is left, minutes under that. */

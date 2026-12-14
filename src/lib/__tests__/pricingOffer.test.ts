@@ -105,8 +105,8 @@ describe("/api/billing/offer", () => {
     const offer = (await res.json()).offer;
     expect(offer).toMatchObject({ id: ID, status: "active", regularPaise: REG, discountedPaise: OFF });
     expect("percent" in offer).toBe(false);
-    // 1440 minutes: the 24-hour window the owner set on 14 Dec (was 10 minutes).
-    expect(calls).toEqual([`issue_pricing_offer:${JSON.stringify({ p_user_id: "u1", p_percent: 40, p_minutes: 1440 })}`]);
+    // 10 minutes: the window the owner settled on for the second time on 14 Dec ("wohi rakho").
+    expect(calls).toEqual([`issue_pricing_offer:${JSON.stringify({ p_user_id: "u1", p_percent: 40, p_minutes: 10 })}`]);
   });
   it("GET never issues; no offer yet returns null", async () => {
     const calls: string[] = [];

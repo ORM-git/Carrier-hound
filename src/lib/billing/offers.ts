@@ -7,9 +7,10 @@
 //
 // One row per user, and that row is reissued once it lapses unused (20261212a): a wheel that looks alive has
 // to produce a usable offer. Before that change a short-lived offer that went unpaid was dead for good while
-// the page kept inviting the spin, and the only way to be charged was the full list price. The window is now
-// 24 hours (owner, 14 Dec 2026). What never comes back is a used offer, or a row for a user who has already
-// paid: 20261212a rewrites a row only when it has lapsed and the user has no paid order.
+// the page kept inviting the spin, and the only way to be charged was the full list price. The window is ten
+// minutes (owner, 14 Dec 2026: "wohi rakho", after a 24-hour window was tried and reverted the same day).
+// What never comes back is a used offer, or a row for a user who has already paid: 20261212a rewrites a row
+// only when it has lapsed and the user has no paid order.
 
 import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
 
@@ -22,11 +23,13 @@ export const OFFER_PERCENT = 40;
  */
 export const OFFER_FIRST_PAYMENT_PAISE: number | null = null;
 /**
- * How long a claimed offer can be used, in minutes (owner, 14 Dec 2026: 24 hours, up from the 10 minutes set
- * on 5 Dec). 1440 is also the ceiling public.issue_pricing_offer accepts (20261204a, kept in 20261212a), so a
- * longer window would need a migration before this number could go up again.
+ * How long a claimed offer can be used, in minutes. Ten minutes, which is what the owner settled on for the
+ * second time on 14 Dec 2026: the 24-hour window he asked for that morning was reverted in the evening, and
+ * when he saw a ten-minute countdown on his own screen he said "wohi rakho" - keep exactly that. The window
+ * started at 10 minutes on 5 Dec, so this is the original value restored. public.issue_pricing_offer accepts
+ * 1 to 1440 minutes (20261204a, kept in 20261212a), so no migration is needed at either end of that range.
  */
-export const OFFER_MINUTES = 24 * 60;
+export const OFFER_MINUTES = 10;
 /** Issue-time plan label stored on the row (the DB constraint allows only 'monthly'). The offer itself is
  *  percent-based and applies to the first period of any plan (owner, 5 Dec 2026). */
 export const OFFER_PLAN_CODE = "monthly" as const;
