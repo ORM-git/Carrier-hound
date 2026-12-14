@@ -455,19 +455,16 @@ export default function JobDetailView({
   // The tiles are only drawn from the source that produced the ring: the server score with its own breakdown, or the
   // browser fit with its own sub-scores. The 13 Dec 95-over-80.45 panel was not this guard failing - it was the server
   // adopting the feed's number over the detail's breakdown, closed by making the revision cover the answers.
+  // Owner, 14 Dec (second shape): the tiles are the four the score is made of - the resume against the job on skills,
+  // experience, seniority and industry. He rejected Role / Job type / Location on the live page: those were the saved
+  // preference filters, not the resume. A part the job does not state reads "Not stated" rather than a zero, because a
+  // zero there would be a verdict on data the posting never gave.
   const prefParts = job.matchBreakdown && ((isUnlocked && serverScore) || !hasConfirmedResume || !diagnostics)
     ? [
-        { label: "Role", value: job.matchBreakdown.role },
-        { label: "Location", value: job.matchBreakdown.location },
-        // A level the reader never set is not a 0% match. Say "Not set" rather than a number that reads as a verdict.
-        { label: "Level", value: job.matchBreakdown.level, unknownLabel: "Not set" },
-        { label: "Job type", value: job.matchBreakdown.jobType },
-        { label: "Recency", value: job.matchBreakdown.recency },
-        // The two parts of the same total that have no preference equivalent. Shown only when they were measured, so a
-        // reader with no resume and no preferred skills sees exactly the five tiles they saw before (owner, 13 Dec: the
-        // parts must add up to the ring, which they cannot while 15 points have no tile).
-        ...(typeof job.matchBreakdown.resume === "number" ? [{ label: "Resume", value: job.matchBreakdown.resume }] : []),
-        ...(typeof job.matchBreakdown.preferredSkills === "number" ? [{ label: "Preferred skills", value: job.matchBreakdown.preferredSkills }] : []),
+        { label: "Skills", value: job.matchBreakdown.skills, unknownLabel: "Not stated" },
+        { label: "Experience", value: job.matchBreakdown.experience, unknownLabel: "Not stated" },
+        { label: "Seniority", value: job.matchBreakdown.seniority, unknownLabel: "Not stated" },
+        { label: "Industry", value: job.matchBreakdown.industry, unknownLabel: "Not stated" },
       ]
     : null;
   // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
