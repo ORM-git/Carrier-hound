@@ -27,7 +27,8 @@ export interface BreezyJob {
     name?: string;
     is_remote?: boolean;
     city?: string;
-    state?: string;
+    /** Live payloads send an object here ({ id: 'ON', name: 'Ontario' }), not a string. */
+    state?: string | { id?: string; name?: string };
     country?: {
       name?: string;
       code?: string;
@@ -77,6 +78,16 @@ export function breezySalaryColumns(
   };
 }
 
+/** A place name from either shape a board sends: a string, or an object carrying name/id. */
+function placeName(value: string | { name?: string; id?: string } | null | undefined): string | undefined {
+  if (!value) return undefined;
+  if (typeof value === 'string') return value.trim() || undefined;
+  const named = typeof value.name === 'string' ? value.name.trim() : '';
+  if (named) return named;
+  const coded = typeof value.id === 'string' ? value.id.trim() : '';
+  return coded || undefined;
+}
+
 export class BreezyAdapter implements SourceAdapter {
   readonly type = 'breezy';
 
@@ -100,11 +111,14 @@ export class BreezyAdapter implements SourceAdapter {
       .filter((j) => j && j.name && j.id)
       .map((j): NormalizedJob => {
         const title = cleanText(j.name);
+        // city and country were already strings, state was not: the live payload sends it as
+        // { id, name }, and joining the object produced "Toronto, [object Object], Canada" on every
+        // breezy row (23,147 active rows on 14 Dec 2026). placeName() flattens both shapes.
         const locParts = [
-          j.location?.city,
-          j.location?.state,
-          j.location?.country?.name || j.location?.country?.code,
-        ].filter(Boolean);
+          placeName(j.location?.city),
+          placeName(j.location?.state),
+          placeName(j.location?.country?.name || j.location?.country?.code),
+        ].filter((part): part is string => Boolean(part));
         const location =
           locParts.length > 0
             ? cleanText(locParts.join(', '))
