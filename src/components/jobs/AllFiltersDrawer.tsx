@@ -54,6 +54,7 @@ const prefDraftFrom = (p: UserPreferences | null | undefined) => {
     preferredCompanyTypes: companyTypeIds(p?.preferredCompanyTypes),
     excludedCompanyTypes: companyTypeIds(p?.excludedCompanyTypes),
     preferredSkills: normalizeSkillList(p?.preferredSkills ?? []),
+    includedSkills: normalizeSkillList(p?.includedSkills ?? []),
     excludedSkills: normalizeSkillList(p?.excludedSkills ?? []),
     roleTrack: (track === "ic" || track === "manager" ? track : null) as "ic" | "manager" | null,
     excludeStaffingAgencies: p?.preferenceExclusions?.excludeStaffingAgencies === true,
@@ -68,6 +69,7 @@ const samePrefDraft = (a: PrefDraft, b: PrefDraft): boolean =>
   a.preferredCompanyTypes.join("|") === b.preferredCompanyTypes.join("|") &&
   a.excludedCompanyTypes.join("|") === b.excludedCompanyTypes.join("|") &&
   a.preferredSkills.join("|") === b.preferredSkills.join("|") &&
+  a.includedSkills.join("|") === b.includedSkills.join("|") &&
   a.excludedSkills.join("|") === b.excludedSkills.join("|");
 
 /** Shared look: white field cards on a pale panel, 13px labels, CM blue instead of Jobright green. */
@@ -110,7 +112,14 @@ interface AllFiltersDrawerProps {
   /** Persists the merged preferences once; must reject on failure (Apply then keeps the drawer open). */
   onSavePreferences?: (next: UserPreferences) => Promise<void>;
   /** What the server can apply now (GET /api/jobs/capabilities). Fetched when omitted; a failure means false. */
-  capabilities?: { industryFilter?: boolean; companyTypeFilter?: boolean; titleExclusions?: boolean; excludedSkillsFilter?: boolean; preferredSkillsRanking?: boolean };
+  capabilities?: {
+    industryFilter?: boolean;
+    companyTypeFilter?: boolean;
+    titleExclusions?: boolean;
+    excludedSkillsFilter?: boolean;
+    includedSkillsFilter?: boolean;
+    preferredSkillsRanking?: boolean;
+  };
   /** This account's plan, for the one control that only acts for Pro (preferred-skill ordering). */
   accountPlan?: "pro" | "free" | "unknown";
   /**
@@ -186,7 +195,14 @@ export default function AllFiltersDrawer({
 
   // What the server can apply right now. Never carried over: closed, a new open, a failed answer all mean false,
   // so a control is only shown when the server would honour it.
-  const NO_CAPS = { industryFilter: false, companyTypeFilter: false, titleExclusions: false, excludedSkillsFilter: false, preferredSkillsRanking: false };
+  const NO_CAPS = {
+    industryFilter: false,
+    companyTypeFilter: false,
+    titleExclusions: false,
+    excludedSkillsFilter: false,
+    includedSkillsFilter: false,
+    preferredSkillsRanking: false,
+  };
   const [fetchedCaps, setFetchedCaps] = useState(NO_CAPS);
   useEffect(() => {
     setFetchedCaps(NO_CAPS);
@@ -212,6 +228,7 @@ export default function AllFiltersDrawer({
     companyTypeFilter: capabilities?.companyTypeFilter ?? fetchedCaps.companyTypeFilter,
     titleExclusions: capabilities?.titleExclusions ?? fetchedCaps.titleExclusions,
     excludedSkillsFilter: capabilities?.excludedSkillsFilter ?? fetchedCaps.excludedSkillsFilter,
+    includedSkillsFilter: capabilities?.includedSkillsFilter ?? fetchedCaps.includedSkillsFilter,
     preferredSkillsRanking: capabilities?.preferredSkillsRanking ?? fetchedCaps.preferredSkillsRanking,
   };
   // Company filtering: one gate for the whole product (COMPANY_FILTER_REQUIRES_PRO, on: paid-only, as on 6 Dec).
@@ -226,6 +243,7 @@ export default function AllFiltersDrawer({
   const exclusionsAvailable = prefsEditable && caps.titleExclusions;
   const preferredSkillsAvailable = prefsEditable && caps.preferredSkillsRanking && accountPlan === "pro";
   const excludedSkillsAvailable = prefsEditable && caps.excludedSkillsFilter;
+  const includedSkillsAvailable = prefsEditable && caps.includedSkillsFilter;
 
   const recheckRef = useRef(onYearsRecheck);
   const confirmingRef = useRef(false);
@@ -424,6 +442,7 @@ export default function AllFiltersDrawer({
               preferredCompanyTypes: prefDraft.preferredCompanyTypes,
               excludedCompanyTypes: prefDraft.excludedCompanyTypes,
               preferredSkills: prefDraft.preferredSkills,
+              includedSkills: prefDraft.includedSkills,
               excludedSkills: prefDraft.excludedSkills,
               preferenceExclusions: {
                 ...(preferences.preferenceExclusions ?? {}),
@@ -974,12 +993,20 @@ export default function AllFiltersDrawer({
                   </div>
                 </div>
               )}
-              {(preferredSkillsAvailable || prefsEditable) && (
+              {(preferredSkillsAvailable || includedSkillsAvailable || excludedSkillsAvailable || prefsEditable) && (
                 <div className={CARD}>
                   {preferredSkillsAvailable &&
                     tagList("Preferred skills", prefDraft.preferredSkills, (v) => setPrefDraft((p) => ({ ...p, preferredSkills: v })), "Skills you want more of. Pro ordering moves jobs that list them up.")}
                   {/* Excluded skills are stored now and applied once the database function exists: the control is
                       shown with the truth rather than as a stub that pretends it filters. */}
+                  {tagList(
+                    "Include skills",
+                    prefDraft.includedSkills,
+                    (v) => setPrefDraft((p) => ({ ...p, includedSkills: v })),
+                    includedSkillsAvailable
+                      ? "Keeps only jobs that list at least one of these skills. A job with no skill data cannot match, so it is left out."
+                      : "Saved, but not applied to your feed yet: the include filter is not enabled on this deployment."
+                  )}
                   {tagList(
                     "Excluded skills",
                     prefDraft.excludedSkills,
@@ -1010,7 +1037,7 @@ export default function AllFiltersDrawer({
                   <p className="text-[11px] leading-snug text-[#8A94AE] italic">Titles decide: manager/head/director/VP titles are manager roles, clear IC titles are individual contributor, anything unclear stays visible under both.</p>
                 </div>
               )}
-              {!industryAvailable && !preferredSkillsAvailable && !excludedSkillsAvailable && !exclusionsAvailable &&
+              {!industryAvailable && !preferredSkillsAvailable && !includedSkillsAvailable && !excludedSkillsAvailable && !exclusionsAvailable &&
                 unavailable("Nothing in this section can change your feed right now.")}
             </section>
 

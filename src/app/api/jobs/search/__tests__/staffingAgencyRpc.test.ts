@@ -98,18 +98,24 @@ describe("staffing agency exclusion", () => {
     expect(nameListApplied()).toBe(false);
   });
 
-  it("flag on with industries: both filters travel in the one relation call", async () => {
+  it("flag on with the industry and company-type axes: all of them travel in the one relation call", async () => {
     process.env.CM_COMPANY_FILTERS_RPC = "1";
+    // The company-type axis has its own readiness flag; without it the params are ignored by design.
+    process.env.CM_COMPANY_TYPE_FILTER_RPC = "1";
+    // industries = the sector taxonomy (companies.industry); companyTypes = the four buckets (companies.category).
     await run(
-      `&excludeStaffing=true&industriesInclude=${encodeURIComponent(JSON.stringify(["OTHER_STARTUPS"]))}&industriesExclude=${encodeURIComponent(
+      `&excludeStaffing=true&industriesInclude=${encodeURIComponent(JSON.stringify(["software-saas"]))}&industriesExclude=${encodeURIComponent(
+        JSON.stringify(["hr-recruiting"])
+      )}&companyTypesInclude=${encodeURIComponent(JSON.stringify(["OTHER_STARTUPS"]))}&companyTypesExclude=${encodeURIComponent(
         JSON.stringify(["MNC_BIGTECH"])
       )}`
     );
+    delete process.env.CM_COMPANY_TYPE_FILTER_RPC;
     expect(companyFilterCall()!.args).toEqual({
-      p_include_industries: ["OTHER_STARTUPS"],
-      p_exclude_industries: ["MNC_BIGTECH"],
-      p_type_include: [],
-      p_type_exclude: [],
+      p_include_industries: ["software-saas"],
+      p_exclude_industries: ["hr-recruiting"],
+      p_type_include: ["OTHER_STARTUPS"],
+      p_type_exclude: ["MNC_BIGTECH"],
       p_exclude_staffing: true,
     });
   });

@@ -27,6 +27,17 @@ export function jobHasAnySkill(jobSkills: unknown, wanted: readonly string[]): b
   return jobSkills.some((s) => set.has(skillKey(s)));
 }
 
+/**
+ * Include and exclude together, over one row's skills. Exclude drops a row that lists any excluded skill (a row with
+ * no skills is kept: unknown is not a match). Include keeps a row only when it lists at least one included skill, so a
+ * row with no skill data cannot match an include - the control says so, rather than quietly returning everything.
+ */
+export function jobPassesSkillFilters(jobSkills: unknown, excluded: readonly string[], included: readonly string[]): boolean {
+  if (excluded.length && jobHasAnySkill(jobSkills, excluded)) return false;
+  if (included.length && !jobHasAnySkill(jobSkills, included)) return false;
+  return true;
+}
+
 export const MAX_SKILLS = 50;
 export const MAX_SKILL_LENGTH = 100;
 

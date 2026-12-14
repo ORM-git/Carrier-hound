@@ -7,8 +7,8 @@ import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
-import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
-import { jobHasAnySkill } from "@/lib/jobs/skillKey";
+import { applyRequiredYears, parseExcludedSkillParams, parseIncludedSkillParams, includedSkillsFilterReady, INCLUDED_SKILLS_FLAG, excludedSkillsRpcReady, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { jobPassesSkillFilters } from "@/lib/jobs/skillKey";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { COMPANY_FILTERS_FLAG, COMPANY_FILTERS_RPC, companyFiltersArgs, companyFiltersRpcReady } from "@/lib/jobs/companyFilters";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -495,6 +495,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // (never a 503): a saved preference must not degrade anyone's feed. Same rule as industries below.
     const excludedSkillKeys =
       hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
+    // Include skills: the mirror of Exclude. Flag off (or no service key): the param is ignored, never a 400 - a saved
+    // preference must not break a feed.
+    const includedParse = parseIncludedSkillParams(searchParams);
+    if (!includedParse.ok) {
+      return NextResponse.json({ ok: false, error: "Invalid included skills" }, { status: 400 });
+    }
+    const includedSkillKeys =
+      hasServiceKey && includedSkillsFilterReady(getRuntimeEnv(INCLUDED_SKILLS_FLAG, cfEnv)) ? includedParse.keys : [];
     // Excluded skills are applied to the rows this route already fetched, never by swapping the base relation for
     // the jobs_without_excluded_skills RPC. Owner report 13 Dec, measured live on an onboarded Free account: the
     // RPC read answered 3.6-4.4 s for 25 rows against ~0.3 s for the same read on the table, because PostgREST wraps
@@ -503,12 +511,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // that latency and served a partial page: with excludedSkills=["zzzznotaskill"], a set that matches nothing,
     // the route answered 1 job in 11.5 s where no exclusion answered 8 jobs in 4.9 s. Same rule as the recommended
     // route (route.ts:520-523 there): keep the table relation, carry `skills`, filter in memory.
-    const needsSkillsForExclusion = excludedSkillKeys.length > 0;
+    const needsSkills = excludedSkillKeys.length > 0 || includedSkillKeys.length > 0;
     // A filtered page can come back short, so the read asks for this many extra rows. The windowed branch below
     // fills a page from successive windows and needs no slack; this is for the single-read branches.
     const EXCLUSION_OVERFETCH_ROWS = 100;
     const selectColumnsWithSkills =
-      needsSkillsForExclusion && !selectColumns.includes("skills") ? `${selectColumns}, skills` : selectColumns;
+      needsSkills && !selectColumns.includes("skills") ? `${selectColumns}, skills` : selectColumns;
 
     // Industry include/exclude (the 24-sector axis over companies.industry) and company type include/exclude (the
     // four-bucket axis over companies.category): decided in the database before paging, by one RPC that takes both.
@@ -609,7 +617,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       estimatedCountFlagOn
     );
     // fetch 1 extra to determine hasNextPage, plus slack when rows can be dropped after the read
-    const fetchLimit = pageSize + 1 + (needsSkillsForExclusion ? EXCLUSION_OVERFETCH_ROWS : 0);
+    const fetchLimit = pageSize + 1 + (needsSkills ? EXCLUSION_OVERFETCH_ROWS : 0);
     const isMultiWord = cleanQuery && cleanQuery.includes(" ");
 
     const sortByParam = searchParams.get("sortBy") || "match";
@@ -933,7 +941,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (!sErr) {
         let survivors: any[] = orderSurvivors(sessionRead.ids, (sData || []) as any[]);
         // A frozen page must honour the current exclusions too, or a session page shows a row the reader excluded.
-        if (needsSkillsForExclusion) survivors = survivors.filter((r) => !jobHasAnySkill(r?.skills, excludedSkillKeys));
+        if (needsSkills) survivors = survivors.filter((r) => jobPassesSkillFilters(r?.skills, excludedSkillKeys, includedSkillKeys));
         if (isEligibilityFilterActive) {
           const kept = survivors.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true }));
           appliedEligibility = { countries: normalizedUserCountries.names, filteredOut: survivors.length - kept.length };
@@ -955,7 +963,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // A session page serves its own frozen ids: it neither reads nor writes the shared rows cache (its rows are not the keyset page for this query).
     // The shared rows cache holds rows fetched by whoever filled it, and those rows may carry no `skills` column, so
     // an exclusion could not be applied to them. A request with exclusions neither reads nor writes it.
-    const rowsCache = sessionServed !== null || needsSkillsForExclusion ? { hit: null, store: async () => {} } as Awaited<ReturnType<typeof signedInRowsCache>> : await signedInRowsCache(req, (n) => getRuntimeEnv(n, cfEnv), {
+    const rowsCache = sessionServed !== null || needsSkills ? { hit: null, store: async () => {} } as Awaited<ReturnType<typeof signedInRowsCache>> : await signedInRowsCache(req, (n) => getRuntimeEnv(n, cfEnv), {
       tier: userId ? (isPro && hasServiceKey ? "pro" : "free") : null,
       eligibilityActive: isEligibilityFilterActive,
     });
@@ -966,7 +974,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       ({ hasNextPage, nextCursor, approximateTotalCount } = rowsCache.hit);
       if (feedNoCount) approximateTotalCount = null;
       totalCountScope = rowsCache.hit.totalCountScope as typeof totalCountScope;
-    } else if ((isEligibilityFilterActive || needsSkillsForExclusion) && !isMultiWord) {
+    } else if ((isEligibilityFilterActive || needsSkills) && !isMultiWord) {
       // (1) Search windowed fetching: keep fetching windows until pageSize eligible rows or a 5-window cap
       let accumulatedEligible: any[] = [];
       let totalFilteredOut = 0;
@@ -978,7 +986,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
       // Bounded scan: each window reads at least 100 raw rows (not just pageSize), 5 windows max.
       // A small page after many ineligible rows no longer comes back empty.
-      const scanSize = isEligibilityFilterActive || needsSkillsForExclusion ? Math.max(pageSize, 100) : pageSize; // this branch only runs when an in-memory filter is active; the guard keeps any other caller at pageSize
+      const scanSize = isEligibilityFilterActive || needsSkills ? Math.max(pageSize, 100) : pageSize; // this branch only runs when an in-memory filter is active; the guard keeps any other caller at pageSize
       // A total budget for this branch, not a per-query one. The window loop below can stack a first window, an
       // estimated-count fallback and up to three narrower retries, and each of those is a round trip to a slow
       // query. Without a deadline the worst case is unbounded and the caller gets no status code at all. 8000ms
@@ -1076,7 +1084,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // Filter candidate rows for eligibility and for the saved skill exclusions
         let batchFiltered = 0;
         for (const item of candidateRows) {
-          if (needsSkillsForExclusion && jobHasAnySkill(item.skills, excludedSkillKeys)) {
+          if (needsSkills && !jobPassesSkillFilters(item.skills, excludedSkillKeys, includedSkillKeys)) {
             batchFiltered++;
             continue;
           }
@@ -1230,10 +1238,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       rows = data || [];
       // Saved skill exclusions: drop the rows that list an excluded skill and keep the rest in place. The read asked
       // for EXCLUSION_OVERFETCH_ROWS extra rows, so a page is still full when a few rows drop out.
-      if (needsSkillsForExclusion) rows = rows.filter((r: any) => !jobHasAnySkill(r?.skills, excludedSkillKeys));
+      if (needsSkills) rows = rows.filter((r: any) => jobPassesSkillFilters(r?.skills, excludedSkillKeys, includedSkillKeys));
       // The database count still includes the excluded rows, so it is not the filtered total: say so, as the
       // eligibility path does.
-      if (needsSkillsForExclusion) totalCountScope = "unfiltered_estimate";
+      if (needsSkills) totalCountScope = "unfiltered_estimate";
 
       // Smarter search (flag-free, additive): a SHORT first page for a text query is topped up with related titles (stage B,
       // title-only, 2.5s budget), then with the latest title-token matches (stage C) if still empty. Exact rows stay first,
@@ -1549,11 +1557,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     let sessionOpened: OpenedSearchSession | null = null;
     if (sessionKey && binding && sessionServed === null && page === 1 && !cursorParam && hasNextPage && rows.length === pageSize) {
       try {
-        const memberCols = `id, company_id, verified, posted_at, location, remote, remote_scope, remote_eligibility, country_code${hasServiceKey ? ", country" : ""}${needsSkillsForExclusion ? ", skills" : ""}`;
+        const memberCols = `id, company_id, verified, posted_at, location, remote, remote_scope, remote_eligibility, country_code${hasServiceKey ? ", country" : ""}${needsSkills ? ", skills" : ""}`;
         const { data: mData, error: mErr } = await buildSearchQuery(null, null, 0, MAX_MEMBERS + 1, memberCols);
         if (!mErr && Array.isArray(mData)) {
           const raw = ((mData as any[]).slice(0, MAX_MEMBERS))
-            .filter((r) => !needsSkillsForExclusion || !jobHasAnySkill(r?.skills, excludedSkillKeys));
+            .filter((r) => !needsSkills || jobPassesSkillFilters(r?.skills, excludedSkillKeys, includedSkillKeys));
           const eligible = isEligibilityFilterActive ? raw.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true })) : raw;
           const ranked = rankByCompany(eligible as any[]);
           const page1Ids = ranked.slice(0, pageSize).map((r: any) => String(r.id));

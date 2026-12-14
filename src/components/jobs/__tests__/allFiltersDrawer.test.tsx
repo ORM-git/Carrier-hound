@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import AllFiltersDrawer from "../AllFiltersDrawer";
 import type { JobFilterValues } from "../JobFilterBar";
 
@@ -54,6 +54,25 @@ describe("All Filters drawer (desktop, four sections)", () => {
     open();
     expect(screen.getByText(/Jobs with no stated salary stay in/)).toBeTruthy();
     expect(screen.getByText(/period was only guessed is left out/)).toBeTruthy();
+  });
+
+  it("include skills: saved with the other preferences and applied in the same Confirm; the unknown-skill rule is stated", async () => {
+    const onSavePreferences = vi.fn(async () => {});
+    const { onApply } = open({}, vi.fn(), vi.fn(), {
+      capabilities: { includedSkillsFilter: true },
+      accountPlan: "pro",
+      preferences: { includedSkills: [] } as any,
+      onSavePreferences,
+    });
+    fireEvent.change(screen.getByLabelText("Add Include skills"), { target: { value: "Go" } });
+    fireEvent.submit(screen.getByLabelText("Add Include skills").closest("form") as HTMLFormElement);
+    expect(screen.getByText(/cannot match, so it is left out/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Confirm"));
+    // The save resolves first, then the apply runs: both are awaited so the assertion is not a race.
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(onSavePreferences).toHaveBeenCalledTimes(1);
+    expect((onSavePreferences.mock.calls[0] as any)[0].includedSkills).toEqual(["Go"]);
+    expect(onApply).toHaveBeenCalled();
   });
 
   it("Confirm applies exactly what was picked; closing without Confirm applies nothing", () => {

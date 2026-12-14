@@ -6,8 +6,8 @@ import { RECOMMENDED_DEADLINE_ENV, resolveResponseDeadlineMs, withResponseDeadli
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
-import { jobHasAnySkill } from "@/lib/jobs/skillKey";
-import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { jobPassesSkillFilters } from "@/lib/jobs/skillKey";
+import { applyRequiredYears, parseExcludedSkillParams, parseIncludedSkillParams, includedSkillsFilterReady, INCLUDED_SKILLS_FLAG, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { COMPANY_FILTERS_FLAG, COMPANY_FILTERS_RPC, companyFiltersArgs, companyFiltersRpcReady } from "@/lib/jobs/companyFilters";
 import { applyLocationPoolFilter } from "@/lib/jobs/locationFilter";
@@ -437,11 +437,18 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
     const excludedSkillKeys =
       hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
+    // Include skills: the mirror of Exclude, same gate shape (flag off = param ignored, never a 400).
+    const includedParse = parseIncludedSkillParams(searchParams);
+    if (!includedParse.ok) {
+      return respond({ error: "Invalid included skills", jobs: [], totalCount: 0 }, { status: 400 });
+    }
+    const includedSkillKeys =
+      hasServiceKey && includedSkillsFilterReady(getRuntimeEnv(INCLUDED_SKILLS_FLAG, cfEnv)) ? includedParse.keys : [];
     // An active exclusion filters the pool in memory (see the post-filter below), so the pool has to carry the skill
     // list it is filtered on. Measured free: a 300-row select costs the same with skills as without. (The readiness
     // flag still gates it: with the flag off the saved exclusions stay IGNORED, never a 503 - owner, 9 Dec.)
-    const needsSkillsForExclusion = excludedSkillKeys.length > 0;
-    const selectCols = needsSkillsForExclusion && !selectColsBase.includes("skills") ? `${selectColsBase}, skills` : selectColsBase;
+    const needsSkills = excludedSkillKeys.length > 0 || includedSkillKeys.length > 0;
+    const selectCols = needsSkills && !selectColsBase.includes("skills") ? `${selectColsBase}, skills` : selectColsBase;
     // Industry include/exclude: real companies.category ids, decided in the database by jobs_matching_industry_filter
     // BEFORE paging. This route used to ignore the params the client already sends for the For-you tab, so the saved
     // industry filter was silently decorative on the tab most readers land on (owner report, 12 Dec). Same contract as
@@ -1319,8 +1326,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // with no skill data is kept (it has nothing that matches). Same rule the RPC enforced, moved off the query
     // because running it there cost the pool ten times the time.
     const applySkillExclusion = (rows: any[] | null | undefined): any[] =>
-      needsSkillsForExclusion
-        ? (rows || []).filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
+      needsSkills
+        ? (rows || []).filter((row: any) => jobPassesSkillFilters(row?.skills, excludedSkillKeys, includedSkillKeys))
         : (rows || []);
     // Belt and braces on the pool: the query narrowed to eligible rows, and this is the authority that decides. A
     // remote row whose location names a foreign country, and an "India" that means Indiana, both pass the SQL

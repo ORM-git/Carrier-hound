@@ -18,6 +18,7 @@ export interface JobCapabilityFlags {
   companyTypeFilter: boolean;
   titleExclusions: boolean;
   excludedSkillsFilter: boolean;
+  includedSkillsFilter: boolean;
   preferredSkillsRanking: boolean;
 }
 
@@ -103,6 +104,7 @@ export function useRequiredYearsCapability(): {
         industryFilter: payload.industryFilter === true,
         companyTypeFilter: payload.companyTypeFilter === true,
         titleExclusions: payload.titleExclusions === true,
+        includedSkillsFilter: payload.includedSkillsFilter === true,
         excludedSkillsFilter: payload.excludedSkillsFilter === true,
         preferredSkillsRanking: payload.preferredSkillsRanking === true,
       } : null);
