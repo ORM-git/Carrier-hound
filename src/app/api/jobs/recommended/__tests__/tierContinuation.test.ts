@@ -416,6 +416,58 @@ describe("owner 14 Dec: the client's cursor is the anchor, not the page number",
     state.tables.jobs_public = corpus;
   });
 
+  // Owner 14 Dec, his words: "Wo niche nhi jaa rha he". Measured signed in on marketing + IN + full-time: page 1 served
+  // 25, page 2 served 22 and answered hasNextPage false with no cursor, while the same position on the offset path
+  // served a full 25 and kept going. A short cursor page was being read as the end of the feed.
+  it("a short cursor page carries on in the terminal state instead of ending the feed", async () => {
+    const strict = Array.from({ length: 35 }, (_, i) =>
+      job(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: rowAt(i), created_at: rowAt(i) }),
+    );
+    const other = Array.from({ length: 20 }, (_, i) =>
+      job(`00000000-0000-4000-9000-${String(i).padStart(12, "0")}`, { title: "Sales Manager", category: "sales", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: rowAt(i + 40), created_at: rowAt(i + 40) }),
+    );
+    state.tables.jobs = [...strict, ...other];
+    state.tables.jobs_public = [...strict, ...other];
+
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
+    const firstBody = await first.json();
+    expect(firstBody.jobs).toHaveLength(25);
+    const cursor = firstBody.nextCursor as string;
+    expect(cursor).toBeTruthy();
+
+    const second = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=2&cursor=${encodeURIComponent(cursor)}&category=engineering`, { headers: { Authorization: "Bearer tok-free" } }));
+    const secondBody = await second.json();
+    // The strict filters have 10 rows left below the anchor; the page continues past them rather than ending at ten.
+    expect(secondBody.jobs.length).toBe(25);
+    expect(secondBody.hasNextPage).toBe(true);
+    expect(secondBody.nextCursor).toBeTruthy();
+    // The rows past the strict ones are marked with what gave way, never served as strict matches - and the settled
+    // ladder is the only vocabulary used: work model is never named, because it stopped being a rung (owner, 13 Dec).
+    const relaxedHeader = second.headers.get("x-cm-relaxed") || "";
+    expect(relaxedHeader).toBeTruthy();
+    expect(relaxedHeader).not.toContain("work_model");
+    // And nothing already served comes back.
+    const served = new Set(firstBody.jobs.map((j: any) => j.id));
+    expect(secondBody.jobs.some((j: any) => served.has(j.id))).toBe(false);
+  });
+
+  it("a genuinely exhausted set still reports the end", async () => {
+    const small = Array.from({ length: 30 }, (_, i) =>
+      job(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: rowAt(i), created_at: rowAt(i) }),
+    );
+    state.tables.jobs = small;
+    state.tables.jobs_public = small;
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
+    const firstBody = await first.json();
+    const cursor = firstBody.nextCursor as string;
+    const second = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=2&cursor=${encodeURIComponent(cursor)}&category=engineering`, { headers: { Authorization: "Bearer tok-free" } }));
+    const secondBody = await second.json();
+    // Five rows left, nothing behind them: the feed ends honestly rather than promising a page that does not exist.
+    expect(secondBody.jobs).toHaveLength(5);
+    expect(secondBody.hasNextPage).toBe(false);
+    expect(secondBody.nextCursor).toBeFalsy();
+  });
+
   it("a page sent with a cursor starts below that cursor, whatever page number it carries", async () => {
     const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
     const firstBody = await first.json();

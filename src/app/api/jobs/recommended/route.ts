@@ -578,11 +578,13 @@ async function getHandler(
       relevanceOrClause: buildRelevancePrefilter(answers)?.orClause ?? null,
     };
 
-    // Which relaxation names to put on a terminal row: the filters this request actually set, in ladder vocabulary.
+    // Which relaxation names to put on a terminal row: the filters this request actually set, in the settled ladder
+    // order - date, job type, seniority, place, category, other countries, country last. Work model is deliberately not
+    // here: a relaxed work model answers a "Remote" chip with on-site rows (owner, 13 Dec), and it stopped being a rung
+    // for the same reason. Category is named "role" because that is the vocabulary a row already carries for it.
     const relaxedRungsFor = (filters: typeof strictFilters): Relaxation[] => {
       const rungs: Relaxation[] = [];
       if (filters.date) rungs.push("date");
-      if (filters.workModel || filters.remoteOnly) rungs.push("work_model");
       if (filters.jobType) rungs.push("job_type");
       if (filters.level || filters.experience) rungs.push("seniority");
       if (filters.location) rungs.push("place");
@@ -1551,6 +1553,31 @@ async function getHandler(
             strictContinuationCovered = true;
             skipTierContinuation = true;
             cursorPageServed = true;
+            // Owner 14 Dec ("Wo niche nhi jaa rha he"): a short cursor page used to end the feed. Measured signed in on
+            // marketing + IN + full-time: page 1 served 25, page 2 served 22 and answered hasNextPage false with no
+            // cursor, while the same position on the offset path served a full 25 and kept going. The strict filters
+            // were genuinely finished below the anchor - what was missing is the step the rest of the route already
+            // takes: carry on in the terminal state from the last row actually served, one rung at a time, marked.
+            const lastStrict = admitted[admitted.length - 1];
+            const need = Math.max(0, pageSize - admitted.length);
+            if (need > 0 && lastStrict) {
+              const terminalOutcome = await withQueryBudget(
+                buildPoolQuery(answers, true, false, { cursor: { postedAt: (lastStrict as any).posted_at ?? null, id: String(lastStrict.id) }, from: 0, to: need, keyset: true }, TERMINAL_FILTERS),
+                Math.min(1200, TIER_QUERY_CAP_MS),
+              );
+              const terminalRows = terminalOutcome.kind === "ok" && !terminalOutcome.result?.error
+                ? admitRows(terminalOutcome.result?.data || [])
+                : [];
+              const fill = terminalRows.slice(0, need);
+              if (fill.length > 0) {
+                const givenWay = relaxedRungsFor(strictFilters);
+                if (!tierProvenance) tierProvenance = new Map();
+                for (const row of fill) tierProvenance.set(String(row.id), { tier: 1, relaxations: givenWay });
+                strictContinuationRows = [...admitted, ...fill];
+              }
+              // Evidence, not arithmetic: a probe row past what this page took is what says there is more.
+              strictContinuationHasNext = terminalRows.length > need;
+            }
           } else if (feedCursor) {
             // The strict filters are finished below this anchor. The reader's filters have genuinely run out, so the
             // feed continues in its terminal state - every filter dropped except the salary floor - read by the SAME
@@ -2225,7 +2252,10 @@ async function getHandler(
             ? tailHasNext || (to + 1 < cappedJobs.length)
             : cachedIds
               ? page * pageSize < cachedIds.length
-              : tailFailed || ladderTailHasNext || formattedJobs.length >= pageSize,
+              // Evidence, not arithmetic: a cursor page that came up short carries the terminal rows it continued with,
+              // and strictContinuationHasNext is the probe row past them. Nothing here consults a cached list, because
+              // a cached request never reaches the cursor path (the cache is only read when the ladder is off).
+              : tailFailed || ladderTailHasNext || strictContinuationHasNext || formattedJobs.length >= pageSize,
       // Which filters gave way to fill this page. Absent when every row is a strict match, so a filtered feed that
       // needed no widening answers exactly as it did before.
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
