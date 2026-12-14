@@ -273,23 +273,45 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
       // exclusions - and the feed sat behind all four extra round trips. The slice readers below are still
       // here as the fallback for a schema that has not been migrated: there, one missing column must degrade
       // only its own slice instead of blanking every preference.
-      let { data, error } = await supabase
+      //
+      // A refused slice is dropped and the same read is asked once more, at most once per slice: the retry is what
+      // keeps a missing column from costing the whole fallback chain (see refusedPreferenceSlices).
+      let oneRead = await supabase
         .from("user_preferences")
-        .select(PREFERENCE_ONE_READ_COLUMNS)
+        .select(oneReadColumns())
         .eq("user_id", userId)
         .is("deleted_at", null)
         .maybeSingle();
+      for (let attempt = 0; oneRead.error && attempt < 3; attempt++) {
+        const refused = refusedSliceFrom(oneRead.error);
+        if (!refused || refusedPreferenceSlices.has(refused)) break;
+        refusedPreferenceSlices.add(refused);
+        log.warn("user_preferences slice missing; reading it on its own", { slice: refused });
+        oneRead = await supabase
+          .from("user_preferences")
+          .select(oneReadColumns())
+          .eq("user_id", userId)
+          .is("deleted_at", null)
+          .maybeSingle();
+      }
+      let { data, error } = oneRead;
 
       if (!error && data) {
         if (data.deleted_at) return emptyUserPreferences();
         const remotePreference = data.remote_preference || "any";
+        // A refused slice is not in the row, so it is not mapped from it: mapping absent columns would report an
+        // empty preference where the slice reader reports "unavailable", and the next save would write the empty
+        // list over a value the schema is only temporarily unable to return.
         const prefs: UserPreferences = {
           ...mapBasePreferenceRow(data),
-          ...mapFeedConstraintColumns(data, remotePreference),
-          ...mapAdvancedColumns(data),
-          ...mapIndustryColumns(data),
-          ...mapPreferenceExclusionColumns(data),
+          ...(refusedPreferenceSlices.has("feed") ? {} : mapFeedConstraintColumns(data, remotePreference)),
+          ...(refusedPreferenceSlices.has("advanced") ? {} : mapAdvancedColumns(data)),
+          ...(refusedPreferenceSlices.has("industry") ? {} : mapIndustryColumns(data)),
+          ...(refusedPreferenceSlices.has("exclusions") ? {} : mapPreferenceExclusionColumns(data)),
         };
+        if (refusedPreferenceSlices.size > 0) {
+          for (const slice of await readRefusedSlices(supabase, userId, remotePreference)) Object.assign(prefs, slice);
+        }
         writePrefsCache(prefs, userId);
         return prefs;
       }
@@ -343,10 +365,15 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
       if (data && !error) {
         if (data.deleted_at) return emptyUserPreferences();
         const prefs: UserPreferences = mapBasePreferenceRow(data);
-        Object.assign(prefs, await readFeedConstraintColumns(supabase, userId, prefs.remotePreference));
-        Object.assign(prefs, await readAdvancedColumns(supabase, userId));
-        Object.assign(prefs, await readIndustryColumns(supabase, userId));
-        Object.assign(prefs, await readPreferenceExclusionColumns(supabase, userId));
+        // The four slices are independent reads of the same row: in series they cost their sum, and measured live
+        // on 14 Dec the same four answered in 666 ms together against 2328 ms one after another.
+        const slices = await Promise.all([
+          readFeedConstraintColumns(supabase, userId, prefs.remotePreference),
+          readAdvancedColumns(supabase, userId),
+          readIndustryColumns(supabase, userId),
+          readPreferenceExclusionColumns(supabase, userId),
+        ]);
+        for (const slice of slices) Object.assign(prefs, slice);
         writePrefsCache(prefs, userId);
         return prefs;
       }
@@ -563,6 +590,65 @@ async function readPreferenceExclusionColumns(supabase: any, userId: string): Pr
  * and a test pins that this list is exactly the union of the constants it is built from.
  */
 const PREFERENCE_ONE_READ_COLUMNS = `${PREFERENCE_BASE_COLUMNS}, ${FEED_CONSTRAINT_COLUMNS}, ${ADVANCED_COLUMNS}, ${INDUSTRY_COLUMNS}, ${PREFERENCE_EXCLUSION_COLUMNS}`;
+
+/** The slices the one read is built from, so a refusal can drop exactly one of them. */
+const PREFERENCE_SLICES = {
+  feed: FEED_CONSTRAINT_COLUMNS,
+  advanced: ADVANCED_COLUMNS,
+  industry: INDUSTRY_COLUMNS,
+  exclusions: PREFERENCE_EXCLUSION_COLUMNS,
+} as const;
+type PreferenceSlice = keyof typeof PREFERENCE_SLICES;
+
+/**
+ * Slices this browser has been told the schema does not have.
+ *
+ * A missing column answers 42703 and fails the WHOLE select, not just that column. Production on 14 Dec was missing
+ * preferred_company_types / excluded_company_types (migration 20261214a not yet applied), so the one read failed on
+ * every load and every load paid the six-read fallback in series - measured live that day: 2328 ms of chain against
+ * 239-269 ms for the one read. The refused slice's columns now leave the one read and that slice is read on its own, in
+ * parallel, so a missing column costs one extra round trip instead of five. Module-scoped because a column does not
+ * disappear and come back inside one page session; a fresh load re-learns it in one failed read.
+ */
+const refusedPreferenceSlices = new Set<PreferenceSlice>();
+
+function columnsOf(list: string): string[] {
+  return list.split(",").map((c) => c.trim()).filter(Boolean);
+}
+
+/** The one read's column list, without the slices this schema has refused. */
+function oneReadColumns(): string {
+  const refused = new Set<string>();
+  for (const slice of refusedPreferenceSlices) for (const c of columnsOf(PREFERENCE_SLICES[slice])) refused.add(c);
+  return columnsOf(PREFERENCE_ONE_READ_COLUMNS).filter((c) => !refused.has(c)).join(", ");
+}
+
+/**
+ * The slice a 42703 names, or null when the column is not one this file owns.
+ *
+ * Only our own slices are droppable: a column this file does not read failing means something else is wrong, and
+ * retrying without it would hide that behind an empty preference.
+ */
+function refusedSliceFrom(error: any): PreferenceSlice | null {
+  if (!(error?.code === "42703" || error?.code === "PGRST204")) return null;
+  const named = /column\s+(?:user_preferences\.)?([a-z_]+)\s+does not exist/i.exec(String(error?.message || ""));
+  const column = named?.[1];
+  if (!column) return null;
+  for (const slice of Object.keys(PREFERENCE_SLICES) as PreferenceSlice[]) {
+    if (columnsOf(PREFERENCE_SLICES[slice]).includes(column)) return slice;
+  }
+  return null;
+}
+
+/** The refused slices, read on their own and together: one round trip, not one per slice. */
+async function readRefusedSlices(supabase: any, userId: string, remotePreference: string): Promise<Partial<UserPreferences>[]> {
+  const reads: Promise<Partial<UserPreferences>>[] = [];
+  if (refusedPreferenceSlices.has("feed")) reads.push(readFeedConstraintColumns(supabase, userId, remotePreference));
+  if (refusedPreferenceSlices.has("advanced")) reads.push(readAdvancedColumns(supabase, userId));
+  if (refusedPreferenceSlices.has("industry")) reads.push(readIndustryColumns(supabase, userId));
+  if (refusedPreferenceSlices.has("exclusions")) reads.push(readPreferenceExclusionColumns(supabase, userId));
+  return Promise.all(reads);
+}
 
 async function writePreferenceExclusionColumns(supabase: any, userId: string, p: UserPreferences): Promise<void> {
   if (p.advancedPreferencesAvailable === false) return;
