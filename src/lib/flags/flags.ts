@@ -49,6 +49,12 @@ export const SHIP_ON_FLAGS: readonly { envVar: string; reason: string }[] = [
     // must not end; it relaxes one filter at a time instead, and says which one on every row it widens.
     reason: "The feed must never end: it relaxes one filter at a time instead, in the ladder order, marking every widened row (owner, 13 Dec).",
   },
+  {
+    envVar: "NEXT_PUBLIC_GUEST_DEMO_ENABLED",
+    // Owner, 14 Dec: the demo goes live by deploying code, not by editing the Pages env map, because a PATCH there
+    // round-trips sixteen secret_text entries that come back empty. Unset = on; "0" is the kill switch.
+    reason: "The guest demo is on when nothing is set, so the flip is a reviewed deploy rather than a production config edit; NEXT_PUBLIC_GUEST_DEMO_ENABLED=0 turns it off without a code change (owner, 14 Dec).",
+  },
 ];
 
 const SHIP_ON = new Set(SHIP_ON_FLAGS.map((f) => f.envVar));
@@ -79,8 +85,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "#1144 decision: the dashboard WhyMatchPanel shows the server matchScore (as the card and detail do), else the fit score. Same layout and labels." },
   { envVar: "NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "public-build",
     description: "Enables onboarding step 2 profile enrichment (LinkedIn URL and resume upload)." },
-  { envVar: "NEXT_PUBLIC_GUEST_DEMO_ENABLED", rule: "strict_one", defaultEnabled: false, scope: "public-build",
-    description: "Guest demo funnel. ON (exact \"1\"): the landing CTA opens /demo, and /api/jobs/demo/session and /api/jobs/demo serve the twelve scoped rows the tour shows, unmasked, for fifteen minutes. OFF: both demo routes answer 404 {error:\"not_found\"} and the CTA goes to /signup?next=%2Fjobs as before. One name for both sides because the landing reads it at build time and the routes read it per request: set it for the build AND the runtime in the same change, or the CTA advertises a demo the API refuses." },
+  { envVar: "NEXT_PUBLIC_GUEST_DEMO_ENABLED", rule: "off_by_explicit_false", defaultEnabled: false, scope: "public-build",
+    description: "Guest demo funnel. Ships ON (owner, 14 Dec: the flip is a code change, not a production config edit - a Pages env PATCH would round-trip 16 secret_text entries that come back empty). With nothing set: the landing CTA opens /demo, and /api/jobs/demo/session and /api/jobs/demo serve the twelve scoped rows the tour shows, unmasked, for fifteen minutes. Set it to 0/false/off/no for a kill switch with no code change: both demo routes answer 404 {error:\"not_found\"} and the CTA goes back to /signup?next=%2Fjobs. One resolution (src/lib/demo/demoFunnelFlag.ts) is read by the landing at build time and by the routes per request, so the CTA can never advertise a demo the API refuses." },
   { envVar: "ALLOW_LOCALHOST_CORS", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Allows localhost origins in the Netlify functions CORS list outside development." },
   { envVar: "PUBLIC_EDGE_CACHE_DISABLED", rule: "strict_true", defaultEnabled: false, scope: "server",

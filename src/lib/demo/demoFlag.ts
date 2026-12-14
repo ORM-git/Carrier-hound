@@ -11,14 +11,18 @@
  */
 
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
-import { isFlagEnabled } from "@/lib/flags/flags";
+import { DEMO_FUNNEL_FLAG, demoFunnelEnabledFrom } from "@/lib/demo/demoFunnelFlag";
 
-export const DEMO_FUNNEL_FLAG = "NEXT_PUBLIC_GUEST_DEMO_ENABLED";
+export { DEMO_FUNNEL_FLAG } from "@/lib/demo/demoFunnelFlag";
 
-/** True only for the exact string "1". Unset, "true", "yes" and every other spelling are off. */
+/**
+ * The routes' side of the one resolution: read the host environment (Cloudflare binding first, then process.env) and
+ * hand the raw value to demoFunnelEnabledFrom, the same function the landing resolves at build time.
+ *
+ * Unset is ON (the registry entry ships on, owner 14 Dec); an explicit 0/false/off/no is OFF.
+ */
 export function demoFunnelEnabled(cfEnv?: Record<string, any>): boolean {
-  const raw = getRuntimeEnv(DEMO_FUNNEL_FLAG, cfEnv);
-  return isFlagEnabled(DEMO_FUNNEL_FLAG, { [DEMO_FUNNEL_FLAG]: raw });
+  return demoFunnelEnabledFrom(getRuntimeEnv(DEMO_FUNNEL_FLAG, cfEnv));
 }
 
 /**

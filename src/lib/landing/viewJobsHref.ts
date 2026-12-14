@@ -1,3 +1,5 @@
+import { DEMO_FUNNEL_ENABLED_AT_BUILD } from "@/lib/demo/demoFunnelFlag";
+
 /**
  * Every landing "View Jobs" / "Apply" / "Explore jobs" CTA points here.
  *
@@ -16,8 +18,7 @@ export function viewJobsHrefFor(demoFunnelOn: boolean): string {
   return demoFunnelOn ? "/demo" : VIEW_JOBS_SIGNUP_HREF;
 }
 
-// The literal name and the literal comparison are both load-bearing. Next inlines only a static
-// `process.env.NEXT_PUBLIC_X` access - a computed key ships a webpack process shim, so the browser read is undefined
-// and the CTA would take the sign-up branch even with the variable set. And the flag registry is strict_one, so the
-// exact value is "1"; "true" would leave this CTA on sign-up while the API routes answer 404.
-export const VIEW_JOBS_AUTH_HREF = viewJobsHrefFor(process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED === "1");
+// Resolved through the same function the demo routes use (src/lib/demo/demoFunnelFlag.ts), at build time: the landing
+// is a static export and its primary CTA is decided when the HTML is written, so this must stay static. Two readers of
+// one flag with two spellings is how a CTA ends up advertising a demo the API refuses.
+export const VIEW_JOBS_AUTH_HREF = viewJobsHrefFor(DEMO_FUNNEL_ENABLED_AT_BUILD);

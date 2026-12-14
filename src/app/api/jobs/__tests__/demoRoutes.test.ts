@@ -95,7 +95,8 @@ async function mintSession() {
 }
 
 describe("the demo routes while the flag is off", () => {
-  it("answers 404 not_found from both routes when the variable is unset", async () => {
+  it("answers 404 not_found from both routes when the kill switch is set", async () => {
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "0";
     const { res, body } = await mintSession();
     expect(res.status).toBe(404);
     expect(body.error).toBe("not_found");
@@ -106,10 +107,21 @@ describe("the demo routes while the flag is off", () => {
     expect((await read.json()).error).toBe("not_found");
   });
 
-  it("treats \"true\" as off, because the rule is strict_one", async () => {
-    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "true";
-    const { res } = await mintSession();
-    expect(res.status).toBe(404);
+  it("ships on with nothing set, and the override wins in both directions", async () => {
+    // Owner, 14 Dec: the demo goes live by deploying code, so unset is ON.
+    const unset = await mintSession();
+    expect(unset.res.status).toBe(200);
+
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "0";
+    const off = await mintSession();
+    expect(off.res.status).toBe(404);
+    expect(off.body.error).toBe("not_found");
+
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "false";
+    expect((await mintSession()).res.status).toBe(404);
+
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    expect((await mintSession()).res.status).toBe(200);
   });
 
   it("reads the flag from the runtime environment too, not only process.env", async () => {
