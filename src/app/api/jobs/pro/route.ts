@@ -3,6 +3,7 @@ import { withWorkAuthorizationRequirements } from "@/lib/jobs/workAuthorizationR
 import { withStoredSupplementalFields } from "@/lib/jobs/supplementalJobFieldsWire";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedRawScore } from "@/lib/jobs/displayScore";
+import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { NextResponse } from "next/server";
 import { remapMatchScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { createClient } from "@supabase/supabase-js";
@@ -226,14 +227,18 @@ async function loadCompanyProfiles(supabaseAdmin: any, jobs: any[], currentJobId
 
 
 // GET: Unlocks a single job by id or returns filtered jobs for a verified Pro subscriber
-// The standalone detail read has no feed-specific tier. Refuse a zero raw score here;
-// the browser separately preserves the tier when opening a row from a particular feed.
+//
+// Owner, 14 Dec: "every card carries a score ... No card may render without a number." A row the scorer rated at
+// exactly 0 was scored, so it prints 0 here too. This route used to turn that 0 into null plus matchScoreSuppressed,
+// which made the browser-pool unlock path the last surface where a card rendered the "Not scored yet" placeholder for
+// a row that had been scored, and left the card and the detail disagreeing about the same job.
+//
+// Only a row with no score at all (no answers to score against) stays null. scoreBasis names which case this is, the
+// same word the recommended route sends and the card reads through scoreIsComputed.
 function proScoreFields(row: any, answers: Awaited<ReturnType<typeof loadDisplayScoreAnswers>>, scoredAt: number) {
   const raw = sharedRawScore(row, answers, true, scoredAt);
-  return {
-    matchScore: raw != null && raw > 0 ? remapMatchScore(raw) : null,
-    ...(raw != null && raw <= 0 ? { matchScoreSuppressed: true as const } : {}),
-  };
+  const matchScore = raw == null ? null : remapMatchScore(raw);
+  return { matchScore, scoreBasis: scoreBasisOf(matchScore) };
 }
 
 export async function GET(req: Request) {
