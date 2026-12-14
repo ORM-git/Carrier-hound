@@ -121,7 +121,11 @@ describe("the category holds until everything softer has opened", () => {
     expect(ids(body)).toEqual([STRICT.id, PART_TIME.id, WORLDWIDE.id, SALES.id]);
     expect(body.jobs.slice(0, 3).map((j: any) => j.tierProvenance.relaxations)).toEqual([[], ["job_type"], ["other_countries"]]);
     expect(body.jobs[3].tierProvenance.tier).toBe(3);
-    expect(body.jobs[3].matchScore).toBeNull();
+    // This fixture saves no answers, so no row here carries a number - measured, not assumed: all four rows
+    // are unscored, the three strict ones included. That makes the old toBeNull() true for the wrong reason,
+    // so it no longer stands as the guard for a relaxed row printing nothing. The relaxed-row rule is pinned
+    // where answers exist: searchTail.test.ts, where a tail row must print the number the sort used.
+    expect(body.jobs.every((j: any) => j.matchScore === null)).toBe(true);
     // Same vocabulary as /api/jobs/recommended: rungs in ladder order, reader-facing labels. The category is on the
     // list because the tail row names it: the summary is every reason a row on this page is here, and the tail row
     // stands on all three. A summary that named only the rungs would disagree with the card's own tooltip.

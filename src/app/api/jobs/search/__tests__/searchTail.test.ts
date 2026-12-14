@@ -117,6 +117,8 @@ beforeEach(() => {
 });
 afterEach(() => { process.env.TIER_CONTINUATION_ENABLED = "false"; });
 
+// Owner, 13 Dec, in his own words: "har time har job ke liye dikhna chahiye" - the score shows for every job.
+// A relaxed row prints the number the sort used; the tier and the "Broader match" pill are what mark it.
 describe("the list does not end at the last rung", () => {
   it("a narrow filter keeps getting rows past the strict pool and past every rung", async () => {
     const body = await (await get(QS)).json();
@@ -134,7 +136,7 @@ describe("the list does not end at the last rung", () => {
     for (const id of [SALES.id, DESIGN.id]) {
       const row = byId.get(id) as any;
       expect(row, `${id} must be served by the tail`).toBeTruthy();
-      expect(row.matchScore, `${id} is not a match and must print no score`).toBeNull();
+      expect(typeof row.matchScore, `${id} prints the number the sort used`).toBe("number");
       expect(row.tierProvenance?.tier, `${id} must say it is past the rungs`).toBeGreaterThan(1);
       expect(row.tierProvenance?.relaxations?.length, `${id} must name the rungs it stands on`).toBeGreaterThan(0);
     }
@@ -155,7 +157,7 @@ describe("the list does not end at the last rung", () => {
     const body = await (await get("category=design&page=1&pageSize=5&sortBy=newest")).json();
     const tailRow = body.jobs.find((j: any) => j.id === oldSales.id) as any;
     expect(tailRow, "the off-category row must be served by the tail").toBeTruthy();
-    expect(tailRow.matchScore).toBeNull();
+    expect(typeof tailRow.matchScore).toBe("number");
     expect(tailRow.tierProvenance.tier).toBeGreaterThan(0);
     expect(tailRow.tierProvenance.relaxations).toContain("role");
   });
@@ -197,7 +199,7 @@ describe("the tail says which filter gave way, whatever the reader's filters are
       const row = (body.jobs as any[]).find((j) => j.id === id);
       expect(row, `${id} must be served by the tail`).toBeTruthy();
       expect(row.tierProvenance?.tier, `${id} must be marked as past the rungs`).toBeGreaterThan(0);
-      expect(row.matchScore, `${id} is not a match and must print no score`).toBeNull();
+      expect(typeof row.matchScore, `${id} prints the number the sort used`).toBe("number");
       expect(row.tierProvenance.relaxations, `${id} must name the filter that gave way`).toContain("job_type");
     }
     expect(ids(body)).not.toContain(usOld.id);
@@ -212,7 +214,7 @@ describe("the tail says which filter gave way, whatever the reader's filters are
     const body = await (await get("workModel=remote&page=1&pageSize=2&sortBy=newest")).json();
     const row = (body.jobs as any[]).find((j) => j.id === onsiteOld.id);
     expect(row, "the on-site row continues the list rather than ending it").toBeTruthy();
-    expect(row.matchScore).toBeNull();
+    expect(typeof row.matchScore).toBe("number");
     expect(row.tierProvenance.tier).toBeGreaterThan(0);
     expect(row.tierProvenance.relaxations).toContain("work_model");
   });

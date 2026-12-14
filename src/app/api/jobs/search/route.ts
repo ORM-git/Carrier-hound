@@ -1672,9 +1672,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           // Lean list row: description stays server-side; the single-job branch above stays complete.
           ...leanProListFields(row),
           scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),
-          // A widened row prints no number (owner, 13 Dec: a row that is not a match must not wear a percentage).
-          // The rungs and the tail both mark their rows, so this one rule covers every row that is here by relaxing.
-          matchScore: (tierProvenance?.get(String(row.id))?.tier ?? 0) > 0 ? null : sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
+          // A widened row prints its number too. Owner, 13 Dec, in his own words: "har time har job ke liye dikhna
+          // chahiye" - the score should show for every job. Since the formula computes a real number for a relaxed
+          // row rather than a fabricated zero, printing it is honest; the tier still decides the position and the
+          // "Broader match" pill still marks it.
+          matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
           // The card's "why this job matches" block reads these parts. Same call and inputs as the detail's.
           matchBreakdown: sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt),
           postedAt: row.posted_at || row.created_at,
@@ -1720,9 +1722,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         applicantCount: typeof row.applicant_count === "number" ? row.applicant_count : undefined,
         skills: [],
         scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswers),
-        // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null. A widened row is null
-        // too: the same rule as the Pro branch above.
-        matchScore: (isPro || userId) && !((tierProvenance?.get(String(row.id))?.tier ?? 0) > 0) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
+        // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null. A widened row prints
+        // its number here too, for the same reason as the Pro branch: Pro and Free must not disagree about the same
+        // row, which is what the surface parity exists to prevent.
+        matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
