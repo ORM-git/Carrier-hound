@@ -56,7 +56,8 @@ import { combineLevelClause, levelExceptionClause, levelExceptionTerms } from "@
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
-import { planRungs, rungLabels, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION, DEGRADED_RELAXATION } from "@/lib/jobs/relaxationLadder";
+import { planRungs, rungLabels, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
+import { markDegradedRows } from "@/lib/jobs/degradedRowMarking";
 import { strictContinuationCovers, strictContinuationWindow } from "@/lib/jobs/strictContinuation";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
@@ -1954,13 +1955,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
 
     // Format response according to entitlement (Masked for Free, Unmasked for Pro)
-    if (degradedReason) {
-      if (!tierProvenance) tierProvenance = new Map();
-      for (const row of paginatedJobs as any[]) {
-        const id = String(row.id);
-        if (!tierProvenance.has(id)) tierProvenance.set(id, { tier: 1, relaxations: [DEGRADED_RELAXATION as unknown as Relaxation] });
-      }
-    }
+    tierProvenance = markDegradedRows(paginatedJobs as any[], tierProvenance, degradedReason);
     const formattedJobs = paginatedJobs.map((row: any) => {
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = originalSalary;

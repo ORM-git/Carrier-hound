@@ -603,6 +603,13 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(typeof body.nextCursor).toBe("string");
         expect(body.nextCursor.length).toBeGreaterThan(0);
         expect(elapsed).toBeLessThan(10000); // well under the client abort
+        // Owner, 14 Dec: the pool fallback that widened this list raises no banner; every row it served says so
+        // itself, with the pill the card already renders, and the page is told the same in the header and the body.
+        expect(res.headers.get("x-cm-relaxed")).toContain("slow_search");
+        expect((body as any).relaxed?.rungs).toContain("slow_search");
+        for (const job of body.jobs) {
+          expect(job.tierProvenance?.relaxations ?? []).toContain("slow_search");
+        }
       } finally {
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
         delete (globalThis as any).__mockSupabaseClient;
