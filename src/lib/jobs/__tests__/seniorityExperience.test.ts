@@ -88,3 +88,30 @@ describe("company-history sentences (QA 6 Dec)", () => {
     expect(r.years.max).toBe(5);
   });
 });
+
+describe("employer claims vs candidate requirements (14 Dec)", () => {
+  it("does not read the company's age as a requirement", () => {
+    const r = seniorityExperience({
+      description:
+        "Anovia is an industry-leading technology outsourcing support provider. Operating for over 20 years, we specialize in workflow and knowledge processes.",
+    });
+    expect(r.years.min).toBeNull();
+    expect(r.years.max).toBeNull();
+  });
+
+  it("keeps a candidate requirement phrased with we", () => {
+    expect(seniorityExperience({ description: "We need 5-8 years of experience." }).years).toMatchObject({ min: 5, max: 8 });
+  });
+
+  it("reads the requirement sentence after a company-history sentence", () => {
+    const r = seniorityExperience({
+      description:
+        "Operating for over 20 years, we specialize in support. This role needs 5+ years of experience in networking.",
+    });
+    expect(r.years).toMatchObject({ min: 5, max: null });
+  });
+
+  it("reads a plain 'N years of experience' with no other bound wording", () => {
+    expect(seniorityExperience({ description: "5 years of experience required." }).years).toMatchObject({ min: 5, max: 5 });
+  });
+});
