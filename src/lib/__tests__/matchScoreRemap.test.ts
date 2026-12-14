@@ -63,11 +63,14 @@ describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", ()
   });
   it("a title a step above the reader's level is damped toward the base, not to 0", () => {
     // Owner, 14 Dec: the saved-level damping is out of the number, so this is no longer about damping at all. A Staff
-    // title earns less than an on-level one because its Experience part is measured against a staff band (about nine
-    // years) and this resume is five years in: the same ordering, for a reason the four tiles can show.
-    const row = { id: "a", title: "Staff Backend Engineer", location: "Remote", remote: true, job_type: "full-time", category: "engineering", posted_at: new Date().toISOString() };
-    const onLevel = { ...row, id: "b", title: "Backend Engineer" };
-    const answers = { roles: ["backend"], experienceLevel: "mid", resumeProfile: RESUME } as never;
+    // title earns less than an on-level one because of the SENIORITY part: this resume's own title is senior-level, so a
+    // staff-titled job is one step above it and a senior-titled job is on its level. Rewritten the same day the
+    // experience part started reading the years a job states: with no stated years on either row that part is unstated
+    // on both, and the two rows scored the same, so the fixture now states years and a level rather than relying on a
+    // level-derived experience score to tell the titles apart.
+    const row = { id: "a", title: "Staff Backend Engineer", location: "Remote", remote: true, job_type: "full-time", category: "engineering", description: "Node.js services. 5+ years of experience.", posted_at: new Date().toISOString() };
+    const onLevel = { ...row, id: "b", title: "Senior Backend Engineer" };
+    const answers = { roles: ["backend"], experienceLevel: "mid", resumeProfile: { ...RESUME, jobTitles: ["Senior Backend Engineer"] } } as never;
     const staffRaw = sharedRawScore(row, answers, false) ?? -1;
     const plainRaw = sharedRawScore(onLevel, answers, false) ?? -1;
     expect(staffRaw).toBeGreaterThan(0);
