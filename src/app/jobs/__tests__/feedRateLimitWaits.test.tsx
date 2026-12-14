@@ -49,10 +49,14 @@ describe("a rate limit the reader has to sit out", () => {
     ));
 
   it("pauses the feed and says it is a rate limit, never the jobs directory", async () => {
-    // Ten seconds: long enough that a slow mount cannot outlast it, and inside the wait the service will sit out -
-    // it stops waiting a limit out at RATE_LIMIT_MAX_WAIT_MS, so a huge window lands in the ordinary failure path and
-    // the Retry is not held at all. Nothing here asserts the rendered seconds; those belong to the clock.
-    rateLimited(10);
+    // An hour, not the ten seconds this used to pass. The assertion below reads the Retry at whatever instant the
+    // mount happens to finish, so a ten-second hold made the test a race against the runner: on a loaded shard the
+    // mount took longer than the window, the countdown had already reached zero, and `disabled` was false for a reason
+    // that had nothing to do with the page. The hold has to be long enough that no mount can outlast it - that is the
+    // only way this asserts the behaviour rather than the machine. It still exercises the same path: the service hands
+    // back the rate-limit answer for any wait above RATE_LIMIT_MAX_WAIT_MS, and the page holds the Retry for the wait
+    // it was given. Nothing here asserts the rendered seconds; those belong to the clock, and to the test below.
+    rateLimited(3600);
 
     render(<JobsPage />);
 
