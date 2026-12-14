@@ -18,6 +18,7 @@ const REVIEWED_WRITERS: readonly string[] = [
   "scripts/discovery.ts",
   "scripts/repair-company-logos.ts", // logo columns only
   "scripts/backfill-company-logos.ts", // logo columns only
+  "scripts/backfill-company-industry.ts", // industry columns only (industry, industry_source, industry_confidence, industry_matched_term, industry_updated_at)
 ];
 
 export function writesCompanies(src: string): boolean {

@@ -15,6 +15,7 @@ export const YEARS_CAPABILITY_FETCH_DEADLINE_MS = 5_000;
  */
 export interface JobCapabilityFlags {
   industryFilter: boolean;
+  companyTypeFilter: boolean;
   titleExclusions: boolean;
   excludedSkillsFilter: boolean;
   preferredSkillsRanking: boolean;
@@ -91,6 +92,7 @@ export function useRequiredYearsCapability(): {
       // Booleans only, and only when there was an answer: a failed or aborted check leaves nothing to offer.
       setCapabilities(payload ? {
         industryFilter: payload.industryFilter === true,
+        companyTypeFilter: payload.companyTypeFilter === true,
         titleExclusions: payload.titleExclusions === true,
         excludedSkillsFilter: payload.excludedSkillsFilter === true,
         preferredSkillsRanking: payload.preferredSkillsRanking === true,
