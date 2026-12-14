@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { passesFilter, relaxedBy } from "../relaxedRow";
+import { passesFilter, relaxedBy, type RelaxationCarrier } from "../relaxedRow";
 
 /**
  * Owner, 14 Dec, measured live: category=engineering + part-time answered 25 rows with rung "job_type", 20 of them
@@ -7,9 +7,11 @@ import { passesFilter, relaxedBy } from "../relaxedRow";
  * deliberately relaxed row was dropped before it could carry its "Broader match" pill.
  */
 describe("a relaxed row survives the client's own copy of the filter", () => {
-  const strict = { id: "a", tierProvenance: { tier: 0, relaxations: [] as string[] } };
-  const relaxedType = { id: "b", tierProvenance: { tier: 1, relaxations: ["job_type"] } };
-  const noProvenance = { id: "c" };
+  // Typed as carriers so the no-provenance fixture is legal: an object with no properties in common with
+  // RelaxationCarrier is rejected by tsc's weak-type rule, which is what redded the Static job.
+  const strict: { id: string } & RelaxationCarrier = { id: "a", tierProvenance: { tier: 0, relaxations: [] as string[] } };
+  const relaxedType: { id: string } & RelaxationCarrier = { id: "b", tierProvenance: { tier: 1, relaxations: ["job_type"] } };
+  const noProvenance: { id: string } & RelaxationCarrier = { id: "c" };
 
   it("a row that says the filter relaxed passes it; a strict row still has to match", () => {
     const matches = (row: { id: string }) => row.id === "a";
