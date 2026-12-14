@@ -116,6 +116,9 @@ const BREAKDOWN_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15,
  */
 export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): MatchBreakdown | null {
   if (!answers) return null;
+  // No resume, no number, so no breakdown either: four "not stated" tiles under nothing is a worse answer than the
+  // add-a-resume state the card and detail already have.
+  if (!hasResumeSignals(answers.resumeProfile)) return null;
   const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
   const b = scoreJobRecommendation(input, answers, now).breakdown;
   const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));

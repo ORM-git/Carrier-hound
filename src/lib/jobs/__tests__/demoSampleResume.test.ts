@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { DEMO_SAMPLE_RESUME, demoSampleAnswers, isDemoSampleAnswers } from "../demoSampleResume";
+import {
+  DEMO_SAMPLE_PROFILES,
+  DEMO_SAMPLE_RESUME,
+  demoSampleAnswers,
+  isDemoSampleAnswers,
+  sampleResumeForCategory,
+} from "../demoSampleResume";
 import { scoreJobRecommendation, hasResumeSignals } from "../recommendations";
 
 /**
@@ -9,6 +15,32 @@ import { scoreJobRecommendation, hasResumeSignals } from "../recommendations";
  */
 describe("guest demo sample resume", () => {
   const now = new Date("2026-12-14T12:00:00Z").getTime();
+  const CATEGORIES = ["engineering", "devops", "qa-testing", "data", "ai", "marketing", "sales", "design", "product", "finance", "hr", "operations", "healthcare", "customer-support", "legal", "other"];
+
+  it("has a profile for every field the demo can offer, each with its own titles and tools", () => {
+    for (const category of CATEGORIES) {
+      const profile = sampleResumeForCategory(category);
+      expect(profile.jobTitles?.length).toBeGreaterThan(0);
+      expect(profile.skills?.length).toBeGreaterThan(3);
+    }
+    // Distinct fields must not share one widened profile: that would be tuning the demo number.
+    expect(sampleResumeForCategory("engineering")).not.toBe(sampleResumeForCategory("marketing"));
+    expect(sampleResumeForCategory("marketing")).not.toBe(sampleResumeForCategory("design"));
+  });
+
+  it("a profile scores its own field above another field - the honest pairing the demo needs", () => {
+    const engineeringJob = { title: "Backend Engineer", category: "engineering", seniority: "mid", description: "TypeScript, Node.js, SQL and AWS." };
+    const marketingJob = { title: "Digital Marketing Executive", category: "marketing", seniority: "mid", description: "SEO, paid ads and email campaigns." };
+    const eng = scoreJobRecommendation(engineeringJob, demoSampleAnswers("engineering"), now);
+    const mkt = scoreJobRecommendation(marketingJob, demoSampleAnswers("marketing"), now);
+    expect(eng.score).toBeGreaterThan(scoreJobRecommendation(marketingJob, demoSampleAnswers("engineering"), now).score);
+    expect(mkt.score).toBeGreaterThan(scoreJobRecommendation(engineeringJob, demoSampleAnswers("marketing"), now).score);
+  });
+
+  it("falls back to the general profile for a category no fixture names, rather than to nothing", () => {
+    expect(sampleResumeForCategory("something-new")).toBe(DEMO_SAMPLE_RESUME);
+    expect(sampleResumeForCategory(null)).toBe(DEMO_SAMPLE_RESUME);
+  });
 
   it("is a usable resume profile: titles, skills and years", () => {
     expect(hasResumeSignals(DEMO_SAMPLE_RESUME)).toBe(true);
