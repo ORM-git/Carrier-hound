@@ -915,7 +915,18 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     // logistics at 8.84s, while /api/jobs/search answered normally in the same seconds), and the page rendered
     // "Couldn't load jobs" over zero cards. The pool, the plain pool and the windowed pool are budgeted; the
     // answer to losing that race is now one cheap recent read, and only a real failure is a non-2xx.
-    const hangFirstJobsQueries = async (hangCount: number) => {
+    // The top-up must cost nothing on a normal load: one pool read, no narrowed read, no extra query.
+  it("the healthy path still pays for exactly one jobs read", async () => {
+    state.reads = [];
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-degraded")).toBeNull();
+    expect(res.headers.get("Server-Timing") || "").not.toContain("cheaptopup");
+    const jobsReads = state.reads.filter((r) => r.table.startsWith("jobs"));
+    expect(jobsReads.length).toBe(1);
+  }, 25000);
+
+  const hangFirstJobsQueries = async (hangCount: number) => {
       const { createClient } = await import("@supabase/supabase-js");
       const db: any = (createClient as any)();
       let jobsQueries = 0;
@@ -3494,15 +3505,27 @@ describe("6. A degraded answer never ships an empty page", () => {
       const body = await res.json();
       const foreignIds = new Set(foreignOnsite.map((r: any) => r.id));
       const servedForeign = (body.jobs || []).filter((j: any) => foreignIds.has(j.id)).map((j: any) => j.id);
-      // The claim: no ineligible row reaches the page. It holds because the in-memory authority filters whatever the
-      // read returned, not because the cheap read is narrowed.
+      // The claim: no ineligible row reaches the page, by either door. It holds because the in-memory authority
+      // filters whatever a read returned, not because the cheap read is narrowed.
       expect(servedForeign).toEqual([]);
-      // And the honest cost of that, which the comment above the fallback gets wrong: the cheapest read returns the
-      // newest rows corpus-wide, the filter drops every one of them here, and the reader gets a 503 with the eligible
-      // older rows still sitting in the table. Not a wrong row - a missing page.
-      expect(res.status).toBe(503);
-      expect(body.degraded).toBe("pool-timeout-empty");
-      expect(body.jobs).toEqual([]);
+      // Before the top-up this was a 503 with the eligible older rows sitting in the table: the newest rows corpus-wide
+      // were all inadmissible, the filter dropped them, and the page was judged empty. The top-up runs the narrowed
+      // read only in that case, so the page is filled from rows the reader can take.
+      expect(res.status).toBe(200);
+      expect(body.degraded).toBe("pool-timeout-fallback");
+      expect(res.headers.get("Server-Timing")).toContain("cheaptopup;dur=");
+      const servedIds = (body.jobs || []).map((j: any) => j.id);
+      expect(servedIds.length).toBeGreaterThan(0);
+      for (const id of servedIds) expect(eligibleIndia.map((r: any) => r.id)).toContain(id);
+      // Exactly one extra read, and only on this path: the blind cheap read, then the narrowed top-up. (The three hung
+      // pool reads record nothing here - they are still deferred when the request finishes.)
+      // Two reads, the same two this path made before the top-up: the eligibility-narrowed probe, then the blind cheap
+      // read. The top-up itself issues no query here because the probe's rows were still in hand - it reuses them, so
+      // the fix costs nothing on the database.
+      const jobsReads = state.reads.filter((r) => r.table.startsWith("jobs"));
+      expect(jobsReads.length).toBe(2);
+      expect(jobsReads.some((r) => r.clauses.join(" | ").includes("country_code.eq.IN"))).toBe(true);
+      expect(jobsReads.some((r) => !r.clauses.join(" | ").includes("country_code.eq.IN"))).toBe(true);
     } finally {
       restore();
       delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
@@ -3749,11 +3772,19 @@ describe("6. A degraded answer never ships an empty page", () => {
       const res = await recommendedRoute(
         req("http://localhost/api/jobs/recommended?page=1&pageSize=5", TOKEN)
       );
-      await res.json();
-      const fallbackRead = [...state.reads].reverse().find((r) => r.table === "jobs" || r.table === "jobs_public");
-      expect(fallbackRead).toBeTruthy();
-      // No eligibility clause on this read: that is the whole point of the revert.
-      expect(fallbackRead!.clauses.join(" | ")).not.toContain("country_code.eq.IN");
+      const body = await res.json();
+      const jobsReads = state.reads.filter((r) => r.table === "jobs" || r.table === "jobs_public");
+      expect(jobsReads.length).toBeGreaterThan(0);
+      // The cheap fallback read itself is still the indexed newest-rows read with no eligibility clause: that is the
+      // whole point of the revert, and the top-up added on 15 Dec did not narrow it.
+      const eligibilityBlind = jobsReads.filter((r) => !r.clauses.join(" | ").includes("country_code.eq.IN"));
+      expect(eligibilityBlind.length).toBeGreaterThan(0);
+      // What changed: when that blind read's rows are all inadmissible, the page is topped up from a second, narrowed
+      // read instead of being answered 503. This corpus is that case (the newest rows are on-site in the US, the
+      // reader can only take the older Indian ones), so the answer is now a filled page of admissible rows.
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Server-Timing")).toContain("cheaptopup;dur=");
+      for (const job of body.jobs || []) expect(eligibleIndia.map((r: any) => r.id)).toContain(job.id);
     } finally {
       restore();
       delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
