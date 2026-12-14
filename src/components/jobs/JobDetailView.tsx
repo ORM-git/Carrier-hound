@@ -23,7 +23,6 @@ import { CandidateProfile } from "@/lib/resume/types";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, isMatchScoreSuppressed, toFitInput } from "@/lib/matcher/scoring";
 import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
 import { barsHaveEvidence } from "@/lib/matcher/prefPartsEvidence";
-import { topContributionParts } from "@/lib/matcher/topParts";
 import { companySourceLabel } from "@/lib/company-profile/industryTags";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { jobDescriptionText } from "@/lib/jobs/descriptionText";
@@ -472,12 +471,19 @@ export default function JobDetailView({
   // experience, seniority and industry. He rejected Role / Job type / Location on the live page: those were the saved
   // preference filters, not the resume. A part the job does not state reads "Not stated" rather than a zero, because a
   // zero there would be a verdict on data the posting never gave.
+  // Which side was silent, when a part is unstated. The scorer records it at the moment it gives up on the part
+  // (breakdown.unstated), so the tile repeats that rather than working it out again from what the row happens to
+  // carry: a reader told "not stated by your resume" on a job that did state a level is being told something false
+  // about their own resume. Falls back to the plain words when the field is absent, which is what an older row sends.
+  const unstatedLabel = (side: "job" | "resume" | undefined): string =>
+    side === "job" ? "Not stated by this job" : side === "resume" ? "Not stated by your resume" : "Not stated";
+  const unstated = job.matchBreakdown?.unstated;
   const prefParts = job.matchBreakdown && ((isUnlocked && serverScore) || !hasConfirmedResume || !diagnostics)
     ? [
-        { label: "Skills", value: job.matchBreakdown.skills, unknownLabel: "Not stated" },
-        { label: "Experience", value: job.matchBreakdown.experience, unknownLabel: "Not stated" },
-        { label: "Seniority", value: job.matchBreakdown.seniority, unknownLabel: "Not stated" },
-        { label: "Industry", value: job.matchBreakdown.industry, unknownLabel: "Not stated" },
+        { label: "Skills", value: job.matchBreakdown.skills, unknownLabel: unstatedLabel(unstated?.skills) },
+        { label: "Experience", value: job.matchBreakdown.experience, unknownLabel: unstatedLabel(unstated?.experience) },
+        { label: "Seniority", value: job.matchBreakdown.seniority, unknownLabel: unstatedLabel(unstated?.seniority) },
+        { label: "Industry", value: job.matchBreakdown.industry, unknownLabel: unstatedLabel(unstated?.industry) },
       ]
     : null;
   // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
@@ -1142,9 +1148,13 @@ export default function JobDetailView({
                 {prefParts ? (
                   prefPartsHaveEvidence ? (
                   <div data-testid="desktop-pref-subscores" className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
-                    {/* Owner, 13 Dec: the overall score plus the three parts that contributed most to it - not all
-                        six. A part that contributed nothing is never one of the three (see topContributionParts). */}
-                    {topContributionParts(prefParts).map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} />)}
+                    {/* Owner, 14 Dec (second shape): the four parts the number is made of, in the same order as the
+                        phone's tiles - Skills, Experience, Seniority, Industry - and all four, every time. The 13 Dec
+                        rule that drew only the three biggest contributors belonged to the six-part score and died with
+                        it: under it this card dropped whichever part scored lowest, so the reader saw the number and
+                        three quarters of its explanation, and the part they most needed to understand was the missing
+                        one. A part the job does not state keeps its row and says so in words. */}
+                    {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} />)}
                   </div>
                   ) : (
                     // Owner, 13 Dec: the number stays, the contradiction goes. Five empty bars under a total read as an

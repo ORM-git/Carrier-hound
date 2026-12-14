@@ -53,10 +53,12 @@ describe("match score panel: one scorer for the total and its bars", () => {
     // The total first, then the four parts that make it up - all four, in order, whatever their size.
     expect(tileValues()).toEqual([92, 100, 100, 100, 100]);
 
-    // The desktop bar row names the same three parts, by contribution.
+    // The desktop bar row names the same four parts, in the same order. It used to name the three biggest
+    // contributors - a 13 Dec rule written for a six-part score. Against four parts that rule silently dropped the
+    // lowest one, which is the part a reader most needs explained, so the card now draws all four whatever their size.
     const bars = within(screen.getByTestId("desktop-pref-subscores"));
     expect(bars.getAllByRole("progressbar").map((b) => Number(b.getAttribute("aria-valuenow"))))
-      .toEqual([100, 100, 100]);
+      .toEqual([100, 100, 100, 100]);
     expect(bars.queryByText("Role")).toBeNull();
   });
 

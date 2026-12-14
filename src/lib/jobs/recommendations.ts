@@ -69,6 +69,22 @@ export interface JobScoreBreakdown {
   stated: { skills: boolean; experience: boolean; seniority: boolean; industry: boolean };
 }
 
+/**
+ * Which side was silent for each unstated part, keyed by the breakdown object that produced it.
+ *
+ * It lives here rather than as a field on JobScoreBreakdown for one reason: the breakdown's key set is pinned by the
+ * frozen-baseline equivalence test and by two guards that exist to stop a part coming back. A new key would make the
+ * baseline unreachable ("update the test" there really means "delete the equivalence guarantee"), so the fact is kept
+ * beside the breakdown instead of inside it. The scorer still records it at the moment it gives up on a part; nothing
+ * is reconstructed downstream.
+ */
+const UNSTATED_SIDES = new WeakMap<object, Partial<Record<"skills" | "experience" | "seniority" | "industry", UnstatedSide>>>();
+
+/** The sides recorded for a breakdown this scorer produced. Empty for a breakdown from anywhere else. */
+export function unstatedSidesFor(breakdown: unknown): Partial<Record<"skills" | "experience" | "seniority" | "industry", UnstatedSide>> {
+  return (breakdown && typeof breakdown === "object" ? UNSTATED_SIDES.get(breakdown as object) : undefined) ?? {};
+}
+
 export const PREFERRED_SKILL_POINTS = 2;
 export const PREFERRED_SKILLS_MAX = 6;
 
@@ -230,14 +246,23 @@ function scorePreparedResume(job: JobScoringCandidate, resume: PreparedResume | 
 export const SCORE_PART_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15 } as const;
 export const SCORE_PART_WEIGHTS = { skills: 0.35, experience: 0.3, seniority: 0.2, industry: 0.15 } as const;
 
+/** Which side of the comparison did not say enough for a part to be measured. */
+export type UnstatedSide = "job" | "resume";
+
 /** One part of the number: points out of its own maximum, whether the job stated enough to measure it, and why. */
 export interface ResumePartResult {
   points: number;
   stated: boolean;
   reason?: string;
+  /**
+   * Set only when the part is unstated: which side was silent. The scorer knows this at the moment it gives up, so it
+   * says it here instead of leaving the page to reconstruct it from what the row happens to carry. A reader told
+   * "not stated by your resume" on a job that did state one is being told something false about their own resume.
+   */
+  missing?: UnstatedSide;
 }
 
-const notStated = (reason: string): ResumePartResult => ({ points: 0, stated: false, reason });
+const notStated = (reason: string, missing: UnstatedSide): ResumePartResult => ({ points: 0, stated: false, reason, missing });
 
 /**
  * The job's level, 0 entry / 1 mid / 2 senior / 3 staff-lead / 4 director, or null when the job says nothing.
@@ -286,7 +311,7 @@ const LEVEL_WORD = ["entry-level", "mid-level", "senior-level", "staff/lead-leve
 /** 1. Skills: resume skills vs the job's listed skills, else a mention in the title/description. */
 function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
   if (!resume || resume.skills.length === 0) {
-    return notStated("No skills were found in your resume, so skills cannot be compared");
+    return notStated("No skills were found in your resume, so skills cannot be compared", "resume");
   }
   const max = SCORE_PART_MAX.skills;
   const jobSkills = Array.isArray(job.skills)
@@ -297,7 +322,7 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
     const resumeKeys = new Set(resume.skills.map((s) => skillKey(s.skill)).filter(Boolean));
     let hit = 0;
     for (const k of listed) if (resumeKeys.has(k)) hit++;
-    if (listed.size === 0) return notStated("This job lists no skills, so skills cannot be compared");
+    if (listed.size === 0) return notStated("This job lists no skills, so skills cannot be compared", "job");
     const points = Math.round(max * Math.min(1, (hit / listed.size) * 1.5));
     return {
       points,
@@ -309,7 +334,7 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
   }
   const description = typeof job.description === "string" ? job.description.slice(0, RESUME_DESCRIPTION_SCAN_CHARS) : "";
   if (!description.trim()) {
-    return notStated("This job lists no skills and carries no description, so skills cannot be compared");
+    return notStated("This job lists no skills and carries no description, so skills cannot be compared", "job");
   }
   const haystack = `${(job.title || "").toLowerCase()} | ${description.toLowerCase()}`;
   const matched: string[] = [];
@@ -327,11 +352,11 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
 /** 2. Experience: resume years vs the years the job's level implies. */
 function resumeExperiencePart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
   if (!resume || resume.years === null) {
-    return notStated("Your resume did not state how many years of experience you have");
+    return notStated("Your resume did not state how many years of experience you have", "resume");
   }
   const { level, source } = jobLevel(job);
   if (level === null) {
-    return notStated("This job does not state a level, so years cannot be compared to one");
+    return notStated("This job does not state a level, so years cannot be compared to one", "job");
   }
   const expected = yearsForLevel(level);
   const distance = Math.abs(resume.years - expected);
@@ -351,11 +376,11 @@ function resumeExperiencePart(job: JobScoringCandidate, resume: PreparedResume |
 function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
   const mine = resumeTitleLevel(resume);
   if (mine === null) {
-    return notStated("Your resume's titles do not state a level");
+    return notStated("Your resume's titles do not state a level", "resume");
   }
   const theirs = levelFromTitle(job.title);
   if (theirs === null) {
-    return notStated("This job's title does not state a level");
+    return notStated("This job's title does not state a level", "job");
   }
   const gap = theirs - mine;
   const points = gap === 0 ? SCORE_PART_MAX.seniority
@@ -375,12 +400,12 @@ function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | 
 /** 4. Industry: the field your resume falls into vs the job's category and title. Derived, and said to be. */
 function resumeIndustryPart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
   if (!resume || resume.fields.size === 0) {
-    return notStated("No field could be read from your resume's titles or skills");
+    return notStated("No field could be read from your resume's titles or skills", "resume");
   }
   const titleFields = fieldsForTitle(job.title);
   const categoryField = fieldForCategory(job.category);
   if (titleFields.size === 0 && !categoryField) {
-    return notStated("This job does not state a category, and its title names no field");
+    return notStated("This job does not state a category, and its title names no field", "job");
   }
   const shared = Array.from(titleFields).filter((f) => resume.fields.has(f));
   if (shared.length > 0) {
@@ -1105,6 +1130,11 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     seniority: seniorityPart.stated,
     industry: industryPart.stated,
   };
+  const unstated: Partial<Record<"skills" | "experience" | "seniority" | "industry", UnstatedSide>> = {};
+  if (!skillsPart.stated && skillsPart.missing) unstated.skills = skillsPart.missing;
+  if (!experiencePart.stated && experiencePart.missing) unstated.experience = experiencePart.missing;
+  if (!seniorityPart.stated && seniorityPart.missing) unstated.seniority = seniorityPart.missing;
+  if (!industryPart.stated && industryPart.missing) unstated.industry = industryPart.missing;
   const mix = statedWeight === 0
     ? 0
     : parts.reduce((n, x) => n + (x.part.stated ? x.weight * Math.min(1, x.part.points / x.max) : 0), 0) / statedWeight;
@@ -1137,19 +1167,18 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // unstated scores 0 with the reason saying so, rather than being handed a flattering floor.
   const totalScore = 99 * mix;
 
-  return {
-    job,
-    score: totalScore,
-    breakdown: {
-      skillsScore: skillsPart.points,
-      experienceScore: experiencePart.points,
-      seniorityScore: seniorityPart.points,
-      industryScore: industryPart.points,
-      recencyScore,
-      stated,
-    },
-    reasons,
+  const breakdown: JobScoreBreakdown = {
+    skillsScore: skillsPart.points,
+    experienceScore: experiencePart.points,
+    seniorityScore: seniorityPart.points,
+    industryScore: industryPart.points,
+    recencyScore,
+    stated,
   };
+  // Recorded beside the breakdown, not on it (see UNSTATED_SIDES). Only when a part is actually unstated.
+  if (Object.keys(unstated).length > 0) UNSTATED_SIDES.set(breakdown, unstated);
+
+  return { job, score: totalScore, breakdown, reasons };
 }
 
 /**
