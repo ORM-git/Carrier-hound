@@ -3669,6 +3669,7 @@ function JobsPageInner() {
                               scoreDescription={demoScore !== null ? "Example score: what your match will look like once your resume is in." : undefined}
                               signedIn={Boolean(user)}
                               scoreUnavailable={entitlementUnknown}
+                              resumeMissing={resumeState === "none"}
                               isRecent={isRecent}
                               postedRelative={postedRelative}
                               companyPills={companyPills}
