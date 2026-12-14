@@ -1316,14 +1316,16 @@ export function rankContinuation<T extends JobScoringCandidate = JobScoringCandi
   options?: { roleExceptions?: string[] }
 ): (T & { _matchScore?: number; matchScore?: number })[] {
   if (!answers || jobs.length === 0) return jobs.length ? [...jobs] : [];
+  // Owner, 14 Dec: the continuation relaxes the reader's PREFERENCES - that is what it is for - but the resume is the
+  // number, not a preference. Blanking its titles and skills here left the ranker with no resume at all, so the same
+  // job scored 0 in the tail and its four parts in the feed: a reader cannot tell those two rankers apart, and a 0
+  // next to an 88 for one job reads as a bug because it is one. The relevance gate this used to loosen no longer
+  // excludes a row (a row with no overlap is a weak match, not a zero one), so the resume passes through untouched.
   const relaxed: OnboardingAnswers = {
     ...answers,
     roles: [],
     categories: [],
     preferredSkills: undefined,
-    resumeProfile: answers.resumeProfile
-      ? { ...answers.resumeProfile, jobTitles: [], preferredRoles: [], skills: [] }
-      : answers.resumeProfile,
   };
   const ranked = rankJobsByRecommendation(jobs, relaxed, now, options);
   // No score gate here either: rankJobsByRecommendation already decided relevance, and a row is never absent from the

@@ -71,18 +71,18 @@ describe("a saved role the Level filter excludes survives scoring", () => {
   it("rankContinuation forwards the exception (category branch, continuation rows, tail page)", () => {
     const rows = [job("saved", "Senior Frontend Developer"), job("other", "Junior Frontend Developer")];
 
-    // rankContinuation still zeroes a stretch title for an entry reader when the exception is absent, which is the
-    // difference between the two rankers today; the exception is what makes this row carry a number here.
     const without = rankContinuation(rows, answers, NOW);
-    expect(without.find((j) => j.id === "saved")).toBeTruthy();
+    const savedWithout = without.find((j) => j.id === "saved");
+    expect(savedWithout).toBeTruthy();
+    // Owner, 14 Dec: the continuation relaxes preferences, never the resume, so a row here carries the same parts it
+    // carries in the feed. It used to score 0 - the resume was blanked to loosen the relevance gate, and that gate no
+    // longer excludes anything - so one job read 0 in the tail and 88 in the feed.
+    expect(savedWithout!.matchScore!).toBeGreaterThan(0);
 
     const withException = rankContinuation(rows, answers, NOW, { roleExceptions: ["senior frontend developer"] });
     const saved = withException.find((j) => j.id === "saved");
     expect(saved).toBeTruthy();
-    // A number, whatever its value: this ranker still scores a stretch title for an entry reader at 0 even with the
-    // exception, where rankJobsByRecommendation gives it its four parts. That difference is the rankers', not the
-    // exception's, and it is written down here instead of being asserted away.
-    expect(typeof saved!.matchScore).toBe("number");
+    expect(saved!.matchScore!).toBeGreaterThan(0);
   });
 
   it("the exception is admission, not a score boost: two senior titles score the same", () => {
