@@ -3471,6 +3471,45 @@ describe("6. A degraded answer never ships an empty page", () => {
     mk(`de-${i}`, `Software Engineer ${i}`, { location: "Remote, Germany", country_code: null, remote: true, remote_scope: "remote" }, 0.1)
   );
 
+  // Verifier question, 15 Dec: on the cheap recommended path the probe's shortfall falls through to
+  // buildCheapRecentQuery(true) with NO eligibility argument, and the comment above that call claims "we fall back to
+  // the full predicate below, so a page is never short and no admissible row is ever lost". This corpus answers whether
+  // an ineligible row can reach the page through that read: the twelve newest rows are on-site in the United States and
+  // the reader is in India, and the two rows it can take are older, so an unfiltered newest-first read returns nothing
+  // but rows the reader cannot take.
+  it("the cheap fallback cannot serve a row the reader is not eligible for", async () => {
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    const restore = await hangFirstJobsQueries(3);
+    try {
+      state.tables.jobs = [...foreignOnsite, ...eligibleIndia];
+      state.tables.jobs_public = [...foreignOnsite, ...eligibleIndia];
+      // The shared fixture's reader is in the United States as well as worldwide, which would make the US rows eligible
+      // and prove nothing. This reader is in India only, so a US on-site row fails eligibility and nothing else does.
+      state.tables.user_preferences = state.tables.user_preferences.map((p: any) =>
+        p.user_id === "u_free_answers" ? { ...p, locations: ["India"], country_code: "IN", country: "India" } : p
+      );
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers")
+      );
+      const body = await res.json();
+      const foreignIds = new Set(foreignOnsite.map((r: any) => r.id));
+      const servedForeign = (body.jobs || []).filter((j: any) => foreignIds.has(j.id)).map((j: any) => j.id);
+      // The claim: no ineligible row reaches the page. It holds because the in-memory authority filters whatever the
+      // read returned, not because the cheap read is narrowed.
+      expect(servedForeign).toEqual([]);
+      // And the honest cost of that, which the comment above the fallback gets wrong: the cheapest read returns the
+      // newest rows corpus-wide, the filter drops every one of them here, and the reader gets a 503 with the eligible
+      // older rows still sitting in the table. Not a wrong row - a missing page.
+      expect(res.status).toBe(503);
+      expect(body.degraded).toBe("pool-timeout-empty");
+      expect(body.jobs).toEqual([]);
+    } finally {
+      restore();
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    }
+  }, 25000);
+
+
   const hangFirstJobsQueries = async (hangCount: number) => {
     const { createClient } = await import("@supabase/supabase-js");
     const db: any = (createClient as any)();

@@ -1334,9 +1334,16 @@ async function getHandler(
         // Indexed probe first. The full eligibility predicate is an OR whose branches cannot all be served by an index,
         // so on its own it turned this read - the cheapest in the route - into a scan of the whole table. The probe uses
         // only the branches that ARE indexed (partial btrees on remote_scope and country_code, the GIN trigram index on
-        // location), which admit a subset of the same rows. When it fills the page we are done in milliseconds; when it
-        // comes up short we fall back to the full predicate below, so a page is never short and no admissible row is
-        // ever lost. Measured 13 Dec: 33,662 of the 42,078 admissible rows come through the indexed branches.
+        // location), which admit a subset of the same rows. Measured 13 Dec: 33,662 of the 42,078 admissible rows come
+        // through the indexed branches.
+        //
+        // When the probe comes up short, the next read is the plain newest-rows read with NO eligibility predicate, and
+        // the in-memory authority (applyEligibilityFilter on rawPoolRows below) is what keeps an ineligible row off the
+        // page. It does keep one off the page - proved by "the cheap fallback cannot serve a row the reader is not
+        // eligible for", 15 Dec - but it is not true that "a page is never short and no admissible row is ever lost":
+        // with a corpus whose newest rows are all inadmissible for the reader, that read returns rows the filter drops
+        // and the answer is a 503 (pool-timeout-empty) while admissible older rows sit in the table. A short page is
+        // possible; a wrong row is not.
         const neededRows = to - from + 2;
         let cheapOutcome: { kind: "ok"; result: any } | { kind: "timeout" } = { kind: "timeout" };
         let cheap: any[] = [];
