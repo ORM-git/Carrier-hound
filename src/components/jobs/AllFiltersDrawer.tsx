@@ -217,6 +217,7 @@ export default function AllFiltersDrawer({
           companyTypeFilter: j.companyTypeFilter === true,
           titleExclusions: j.titleExclusions === true,
           excludedSkillsFilter: j.excludedSkillsFilter === true,
+          includedSkillsFilter: j.includedSkillsFilter === true,
           preferredSkillsRanking: j.preferredSkillsRanking === true,
         } : NO_CAPS);
       })
