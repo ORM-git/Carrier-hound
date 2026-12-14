@@ -1,5 +1,6 @@
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { SourceAdapter } from './types';
+import { SourceAdapter, FetchContext } from './types';
+import { BOARD_PAGE_SIZE, boardPageCeiling, ceilingPageAttempt } from './pagination';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
@@ -48,13 +49,16 @@ export interface LeverJob {
 export class LeverAdapter implements SourceAdapter {
   readonly type = 'lever';
 
-  async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     // Lever company slugs are case-sensitive (e.g. CesiumAstro 200, cesiumastro 404): keep the configured case.
     const slug = source.target.trim();
-    const limit = 100;
+    const limit = BOARD_PAGE_SIZE;
     let skip = 0;
     const allJobs: LeverJob[] = [];
-    const MAX_PAGES = 50; // Safety cap: max 5,000 jobs per board
+    // Lever publishes no total, so the page count cannot be derived: this adapter reads until the board
+    // runs out and only the absolute ceiling can stop it.
+    const ceiling = boardPageCeiling(null);
+    const pages: { index: number; status: 'ok' | 'error'; httpStatus: number | null; jobsReturned: number }[] = [];
     let pageCount = 0;
 
     // Check global host first; fallback to EU host (api.eu.lever.co) if global returns non-array/404
@@ -85,11 +89,14 @@ export class LeverAdapter implements SourceAdapter {
     }
 
     // Paginate through postings: do not assume boards are capped at 100
-    while (Array.isArray(pageData) && pageData.length > 0 && pageCount < MAX_PAGES) {
+    let exhausted = false;
+    while (Array.isArray(pageData) && pageData.length > 0 && pageCount < ceiling) {
       pageCount++;
+      pages.push({ index: pages.length, status: 'ok', httpStatus: null, jobsReturned: pageData.length });
       allJobs.push(...pageData);
 
       if (pageData.length < limit) {
+        exhausted = true;
         break; // Board exhausted
       }
 
@@ -97,6 +104,11 @@ export class LeverAdapter implements SourceAdapter {
       const nextUrl = `${activeHost}/v0/postings/${slug}?mode=json&limit=${limit}&skip=${skip}`;
       pageData = await politeFetchJson<LeverJob[]>(nextUrl);
     }
+
+    // A board the ceiling cut is not a board that ended: record it as a failed page so the evidence
+    // layer reports page_error instead of letting a truncated read look like the whole board.
+    if (!exhausted && pageCount >= ceiling) pages.push(ceilingPageAttempt(pages.length));
+    if (ctx) ctx.report = { pages, reportedTotal: null };
 
     if (allJobs.length === 0) {
       return [];
