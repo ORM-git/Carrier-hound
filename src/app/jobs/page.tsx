@@ -571,10 +571,21 @@ function JobsPageInner() {
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const [tourActive, setTourActive] = useState(false);
   const welcomeTriggeredRef = useRef(false);
+  /**
+   * Who owns the reader's first tour: the post-onboarding demo, or the legacy first-run tour.
+   *
+   * "pending" until the demo has been decided, and the legacy welcome does not open while it is pending. Two tours that
+   * can both fire at one reader is not a choice, it is a bug: measured on live (15 Dec) the legacy welcome opened and
+   * its desktop-only tour ran, while the post-onboarding demo was still deciding. One reader, one demo (owner, 15 Dec).
+   */
+  const [postDemoDecision, setPostDemoDecision] = useState<"pending" | "demo" | "none">("pending");
 
   useEffect(() => {
     // Once per mount; only after the verified user's recommended feed has loaded (not degraded).
     if (welcomeTriggeredRef.current || !isDesktop || loadingJobs || isDegraded || !user?.id) return;
+    // The post-onboarding demo has not decided yet, or it owns this reader's tour: the legacy welcome stays shut, so a
+    // reader can never be handed the old tour and then the new one.
+    if (postDemoDecision !== "none") return;
     if (
       shouldShowFirstJobsWelcome({
         userId: user.id,
@@ -585,7 +596,7 @@ function JobsPageInner() {
       welcomeTriggeredRef.current = true;
       setWelcomeOpen(true);
     }
-  }, [isDesktop, loadingJobs, isDegraded, user, activeTab]);
+  }, [isDesktop, loadingJobs, isDegraded, user, activeTab, postDemoDecision]);
 
   const finishWelcome = (levels: CanonicalExperienceLevel[] | null) => {
     if (user?.id) consumeFirstRunMarker(user.id);
@@ -1274,31 +1285,38 @@ function JobsPageInner() {
   const hasConfirmedResume = Boolean(candidate && candidate.confirmedAt);
 
   useEffect(() => {
-    if (!user?.id || isPro || postDemo) return;
-    // WAIT for the resume state before deciding. Measured on the preview (15 Dec): this effect used to latch its
-    // one-shot ref on the first run, which happens before the candidate profile has loaded, so hasResume was false,
-    // the rule declined, and the reader never got the demo even after their resume arrived. The resume is an async
-    // read, so the decision has to wait for it.
-    if (!hasConfirmedResume) return;
+    if (!user?.id) { setPostDemoDecision("none"); return; }
+    if (isPro || postDemo) { setPostDemoDecision(isPro ? "none" : "demo"); return; }
+    // WAIT for the rows before deciding, and judge on the rows themselves: the demo's precondition is that the feed
+    // can score this reader, not that a candidate profile is confirmed. Onboarding's step-2 upload writes the resume
+    // profile the FEED scores with and does not write candidate_profiles.confirmed_at, so the old check excluded
+    // exactly the readers this funnel creates (measured on live, 15 Dec: an account that finished onboarding with a
+    // parsed resume, whose feed showed 99%, never saw the demo).
+    if (liveJobs.length === 0 || typeof (liveJobs[0] as any)?.matchScore !== "number") return;
     if (postDemoCheckedRef.current) return;
     postDemoCheckedRef.current = true;
     (async () => {
       try {
         const { data: { session } } = await createClient().auth.getSession();
-        if (!session) return;
+        // Every path that cannot answer resolves the decision to "none", so the legacy welcome is never left waiting
+        // on a demo that will not come.
+        if (!session) { setPostDemoDecision("none"); return; }
         const res = await fetch("/api/account/status", { headers: { Authorization: `Bearer ${session.access_token}` } });
-        if (!res.ok) return;
+        if (!res.ok) { setPostDemoDecision("none"); return; }
         const status = await res.json();
         const run = shouldRunPostOnboardingDemo({
           onboardingCompletedAt: status?.onboardingCompletedAt ?? null,
           dismissed: isPostOnboardingDemoDismissed(user.id),
-          hasResume: Boolean(hasConfirmedResume),
+          scoresAvailable: typeof (liveJobs[0] as any)?.matchScore === "number",
           enabled: true,
         });
+        setPostDemoDecision(run ? "demo" : "none");
         if (run) setPostDemo("tour");
-      } catch {}
+      } catch {
+        setPostDemoDecision("none");
+      }
     })();
-  }, [user?.id, isPro, hasConfirmedResume, postDemo]);
+  }, [user?.id, isPro, liveJobs, postDemo]);
   // Completion hands off to pricing and spends the one showing; coming back is the one-open feed.
   const finishPostDemoToPricing = useCallback(() => {
     // Two records, on purpose. The local one keeps this browser from offering the tour again; the SERVER one is what

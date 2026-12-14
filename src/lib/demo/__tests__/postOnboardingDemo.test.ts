@@ -7,7 +7,7 @@ import {
   shouldRunPostOnboardingDemo,
 } from "../postOnboardingDemo";
 
-const base = { dismissed: false, hasResume: true, enabled: true };
+const base = { dismissed: false, scoresAvailable: true, enabled: true };
 const justAfter = "2026-12-14T19:31:00.000Z";
 const justBefore = "2026-12-14T19:29:00.000Z";
 const longBefore = "2026-12-01T09:00:00.000Z";
@@ -34,10 +34,10 @@ describe("who gets the post-onboarding demo", () => {
     }
   });
 
-  it("does not run twice, without a resume, or when the demo is switched off", () => {
+  it("does not run twice, without scores to show, or when the demo is switched off", () => {
     const at = justAfter;
     expect(shouldRunPostOnboardingDemo({ ...base, dismissed: true, onboardingCompletedAt: at })).toBe(false);
-    expect(shouldRunPostOnboardingDemo({ ...base, hasResume: false, onboardingCompletedAt: at })).toBe(false);
+    expect(shouldRunPostOnboardingDemo({ ...base, scoresAvailable: false, onboardingCompletedAt: at })).toBe(false);
     expect(shouldRunPostOnboardingDemo({ ...base, enabled: false, onboardingCompletedAt: at })).toBe(false);
   });
 
