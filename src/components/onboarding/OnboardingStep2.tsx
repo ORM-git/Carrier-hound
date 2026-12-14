@@ -124,6 +124,10 @@ export default function OnboardingStep2({
   const [resumeName, setResumeName] = useState<string | null>(initialResumeName);
   const [resumeParse, setResumeParse] = useState<ResumeParseSummary | null>(initialResumeParse);
   const [resumeSkipped, setResumeSkipped] = useState(false);
+  // Owner, 14 Dec: "Skip resume and LinkedIn upload = trigger popup 'Are you sure? ...'". Nothing saved yet is the
+  // skip path, so it asks before it leaves the step. The copy is his, minus the "AI match" framing he approved
+  // dropping on 14 Dec: matching here is rule-based, and the launch-scope guard keeps "AI" off product pages.
+  const [skipConfirmOpen, setSkipConfirmOpen] = useState(false);
   const [resumeUploading, setResumeUploading] = useState(initialUploading);
   const [pendingUploadName, setPendingUploadName] = useState<string | null>(
     initialUploading ? (initialResumeName || "Alex_Morgan_Resume_2026.pdf") : null
@@ -252,6 +256,18 @@ export default function OnboardingStep2({
 
   const handleFinish = () => {
     if (isSaving || resumeUploading || linkedinSaving) return;
+    // Ask once, on the only path that actually skips both: nothing uploaded and no LinkedIn URL saved. Anything
+    // saved goes straight through, and with the flag OFF there is nothing to upload, so there is nothing to warn
+    // about.
+    if (isFeatureEnabled && !resumeName && !linkedinSaved) {
+      setSkipConfirmOpen(true);
+      return;
+    }
+    onFinish();
+  };
+
+  const confirmSkipAnyway = () => {
+    setSkipConfirmOpen(false);
     onFinish();
   };
 
@@ -826,6 +842,58 @@ export default function OnboardingStep2({
           </div>
         </section>
       </div>
+
+      {/* Skip confirmation. One dialog for both breakpoints: the phone and the desktop trees both call handleFinish,
+          and the reader sees the same question either way. */}
+      {skipConfirmOpen && (
+        <div
+          className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-900/60"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSkipConfirmOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="skip-upload-confirm-title"
+            aria-describedby="skip-upload-confirm-body"
+            data-testid="skip-upload-confirm"
+            className="w-full max-w-sm bg-white dark:bg-zinc-900 rounded-3xl p-6 shadow-2xl text-center space-y-3"
+          >
+            <h2
+              id="skip-upload-confirm-title"
+              className="text-lg font-bold text-zinc-900 dark:text-zinc-100"
+            >
+              Are you sure?
+            </h2>
+            <p
+              id="skip-upload-confirm-body"
+              className="text-sm leading-relaxed text-zinc-600 dark:text-zinc-400"
+            >
+              Your match is 70% more accurate after a resume upload.
+            </p>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setSkipConfirmOpen(false)}
+                data-testid="skip-upload-confirm-cancel"
+                className="min-h-[44px] px-5 rounded-full text-sm font-bold text-zinc-900 dark:text-zinc-100 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition"
+              >
+                Let me upload
+              </button>
+              <button
+                type="button"
+                onClick={confirmSkipAnyway}
+                data-testid="skip-upload-confirm-continue"
+                className="min-h-[44px] px-5 rounded-full text-sm font-bold text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 underline underline-offset-2 transition"
+              >
+                Skip anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }
