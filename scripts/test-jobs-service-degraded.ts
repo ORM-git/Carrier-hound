@@ -169,7 +169,10 @@ async function main() {
 
     // ---------------------------------------------------------------------------
     // TEST 4: Server search non-ok / thrown fetch where direct fallback SUCCEEDS
-    // Must NOT be degraded; returns direct fallback jobs
+    // The rows are served, and the answer is MARKED: a preview list is not the search the reader asked for, so it
+    // carries isDegraded, widerSet and the preview-fallback reason. This used to assert isDegraded false, which was
+    // the rule before the marking landed - the rows rendered either way, but the page could not tell a preview from a
+    // real search. See the searchPreviewFallbackMarked suite for the same rule at the route seam.
     // ---------------------------------------------------------------------------
     console.log("\n[4/6] Testing server search failure where direct fallback SUCCEEDS...");
     (global as any).window = { location: { search: "" } };
@@ -186,7 +189,9 @@ async function main() {
     }));
 
     const fallbackSuccessResult = await getLiveJobs({ search: "platform" });
-    assert.strictEqual(Boolean(fallbackSuccessResult.isDegraded), false, "Must NOT be degraded when direct fallback succeeds");
+    assert.strictEqual(Boolean(fallbackSuccessResult.isDegraded), true, "A preview fallback answer is marked degraded");
+    assert.strictEqual(Boolean((fallbackSuccessResult as any).widerSet), true, "A preview fallback is a wider set than the search");
+    assert.strictEqual((fallbackSuccessResult as any).degradedReason, "preview-fallback", "The reason names the preview fallback");
     assert.strictEqual(fallbackSuccessResult.jobs.length, 1, "jobs must be returned from successful direct fallback");
     assert.strictEqual(fallbackSuccessResult.jobs[0].title, "Staff Platform Engineer", "Job title matches fallback row");
     console.log("  [PASS] Server search thrown fetch successfully rescued by direct fallback");
