@@ -1482,6 +1482,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       let candidatePool = res.data || [];
       count = res.count;
 
+      // Set when this request's pool came from the category fallback below. That fallback exists to end an empty
+      // list, so the relevance gate is relaxed over it - running the strict gate on a pool built only because nothing
+      // matched puts the emptiness back (owner, 14 Dec: same reasoning as the continuation).
+      let poolFromCategoryFallback = false;
       if (candidatePool.length === 0 && preferences?.categories?.length) {
         let catQuery = supabase
           .from("jobs_public")
@@ -1558,6 +1562,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           return DEGRADED_JOBS_RESULT;
         }
         candidatePool = catRes.data || [];
+        poolFromCategoryFallback = candidatePool.length > 0;
         count = catRes.count;
       }
 
@@ -1574,7 +1579,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       } else {
         // Shared recommendation scorer (relevance gate, seniority/location/salary filters, score, order),
         // with the resume's titles, headline and skills added to the saved preferences.
-        const ranked = rankJobsByRecommendation(candidatePool, answersFromCandidate(candidate, preferences), scoredAt);
+        const ranked = rankJobsByRecommendation(candidatePool, answersFromCandidate(candidate, preferences), scoredAt, {
+          relaxRelevance: poolFromCategoryFallback,
+        });
         const cappedPool = capJobsPerCompany(ranked, 3, 30);
         // Option A: the list does not end at the last match.
         // 1. The same filtered pool without the relevance gate follows the ranked rows, exactly as on main:
