@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import FirstJobsWelcome from "../FirstJobsWelcome";
 import JobsProductTour, { TOUR_STEPS, FILTERS_STEP_LOCKED_DESCRIPTION } from "../JobsProductTour";
 import {
@@ -277,6 +277,9 @@ describe("JobsProductTour Component", () => {
     const filterEl = document.createElement("button");
     filterEl.setAttribute("data-tour", "tour-filters");
     document.body.appendChild(filterEl);
+    const scoreEl = document.createElement("div");
+    scoreEl.setAttribute("data-tour", "tour-score");
+    document.body.appendChild(scoreEl);
 
     const handleExit = vi.fn();
     render(
@@ -451,16 +454,57 @@ describe("Jobs welcome/tour: desktop integration contracts", () => {
     expect(screen.getByText("Adjust Your Job Preferences")).toBeInTheDocument();
   });
 
-  it("skips absent targets and renumbers; ends immediately when nothing is visible", () => {
+  it("skips absent targets and renumbers", () => {
     anchor("tour-filters");
     anchor("tour-score");
     render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} />);
     expect(screen.getByText(/1 of 2|1 \/ 2|Step 1 of 2/)).toBeInTheDocument();
-    cleanup();
-    document.body.replaceChildren();
+  });
+
+  // Live, 14 Dec, buildId fe0b28ea3374: with nothing visible at activation this effect used to call onComplete at
+  // once, and completion in the demo is the sign-up hand-off - a guest who clicked a category landed on /signup with
+  // no tour, about half the time. Now it waits, then shows the first step with nothing to point at.
+  it("does not complete when nothing is visible: it shows the first step unanchored instead", async () => {
     const onComplete = vi.fn();
     render(<JobsProductTour isActive onComplete={onComplete} onExit={vi.fn()} />);
-    expect(onComplete).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onComplete).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument(), { timeout: 4000 });
+    expect(screen.getByText("Your compatibility score")).toBeInTheDocument();
+    expect(screen.getByText(/1 of 1/)).toBeInTheDocument();
+    expect(onComplete).not.toHaveBeenCalled();
+
+    // Done advances the funnel exactly as a normal last step would.
+    fireEvent.click(screen.getByRole("button", { name: /Done/i }));
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts on the real steps when the anchors arrive inside the wait", async () => {
+    const onComplete = vi.fn();
+    render(<JobsProductTour isActive onComplete={onComplete} onExit={vi.fn()} />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    anchor("tour-score");
+    anchor("tour-filters");
+
+    await waitFor(() => expect(screen.getByText(/1 of 2/)).toBeInTheDocument(), { timeout: 4000 });
+    expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it("waits for the card anchors when only the filter bar has painted, and counts all of them", async () => {
+    render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} />);
+    anchor("tour-filters");
+    // Long enough for the old behaviour (take whatever exists at the first look) to have locked on the filters alone.
+    await new Promise((r) => setTimeout(r, 400));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    anchor("tour-score");
+    anchor("tour-company");
+    anchor("tour-card-facts");
+    anchor("tour-job-details");
+
+    await waitFor(() => expect(screen.getByText(/1 of 5/)).toBeInTheDocument(), { timeout: 4000 });
   });
 
   it("keyboard-only Escape exits the tour", () => {
