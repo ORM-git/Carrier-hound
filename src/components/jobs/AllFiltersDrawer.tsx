@@ -9,6 +9,7 @@ import { activeFilterGroupCount } from "@/lib/jobs/activeFilterCount";
 import { CANONICAL_EXPERIENCE_LEVELS, EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
 import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
 import MinimumSalaryControl from "@/components/jobs/MinimumSalaryControl";
+import YearsRangeControl from "@/components/jobs/YearsRangeControl";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import {
   DATE_POSTED_FILTER_LABELS,
@@ -347,6 +348,7 @@ export default function AllFiltersDrawer({
   const setList = (key: ListKey, values: string[]) => setDraft((p) => ({ ...p, [key]: values }));
 
   const yearsOn = Boolean(yearsControl?.ready && yearsControl.tabSupported && !yearsControl.checking);
+  const yearsOpenToAll = (draft.requiredYears ?? { mode: "inherit" }).mode === "any";
 
   const toggleIndustry = (field: "preferredIndustries" | "excludedIndustries", id: IndustryId) =>
     setPrefDraft((p) => ({ ...p, [field]: p[field].includes(id) ? p[field].filter((x) => x !== id) : [...p[field], id] }));
@@ -807,75 +809,58 @@ export default function AllFiltersDrawer({
                   unavailable("Required years applies to the Recommended feed only. Switch to Recommended to use it.")
                 ) : (
                   <>
-                    <div className="grid grid-cols-1 gap-2" role="radiogroup" aria-label="Required years mode">
-                      {(
-                        [
-                          ["inherit", "Saved range", yearsControl.saved && (yearsControl.saved.min != null || yearsControl.saved.max != null)
-                            ? `Using your saved range: ${yearsControl.saved.min ?? 0}-${yearsControl.saved.max ?? "no upper limit"} yrs`
-                            : "You have no saved range, so no years limit applies"],
-                          ["any", "Any", "No years limit, even if you saved a range"],
-                          ["range", "Set a range", "Replaces your saved range for this search"],
-                        ] as const
-                      ).map(([mode, title, sub]) => {
-                        const cur = (draft.requiredYears ?? { mode: "inherit" }).mode;
-                        return (
-                          <label key={mode} className={`${OPTION_BASE} items-start ${cur === mode ? "bg-[#DCE5FF]" : ""}`}>
-                            <input
-                              type="radio"
-                              name="required-years-mode"
-                              checked={cur === mode}
-                              onChange={() => setDraft((p) => ({
-                                ...p,
-                                requiredYears: mode === "range" ? { mode: "range", min: p.requiredYears?.mode === "range" ? p.requiredYears.min : null, max: p.requiredYears?.mode === "range" ? p.requiredYears.max : null } : { mode },
-                              }))}
-                              aria-label={title}
-                              className={CHECK}
-                            />
-                            <span className="flex flex-col">
-                              <span>{title}</span>
-                              <span className="text-[11px] text-[#8A94AE]">{sub}</span>
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                    {draft.requiredYears?.mode === "range" && (
-                      <div className="grid grid-cols-2 gap-3">
-                        {(["min", "max"] as const).map((k) => {
-                          const r = draft.requiredYears as Extract<ExplicitYears, { mode: "range" }>;
-                          return (
-                            <label key={k} className="flex flex-col gap-1 text-[12px] font-semibold text-[#0B1437]">
-                              {k === "min" ? "Min years" : "Max years"}
-                              <input
-                                type="number"
-                                inputMode="numeric"
-                                min={0}
-                                max={40}
-                                step={1}
-                                
-                                placeholder={k === "min" ? "e.g. 2" : "No limit"}
-                                value={r[k] ?? ""}
-                                onChange={(e) => {
-                                  const raw = e.target.value.trim();
-                                  const n = raw === "" ? null : Math.min(40, Math.max(0, Math.floor(Number(raw))));
-                                  const v = n !== null && Number.isFinite(n) ? n : null;
-                                  setDraft((p) => {
-                                    const cur = p.requiredYears?.mode === "range" ? p.requiredYears : { mode: "range" as const, min: null, max: null };
-                                    const next = { ...cur, [k]: v };
-                                    if (next.min != null && next.max != null && next.min > next.max) {
-                                      if (k === "min") next.max = next.min; else next.min = next.max;
-                                    }
-                                    return { ...p, requiredYears: next };
-                                  });
-                                }}
-                                className="h-10 rounded-lg bg-[#F3F5FA] border border-transparent px-3 text-sm text-[#0B1437] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#1C41BA]"
-                              />
-                            </label>
-                          );
-                        })}
+                    {/* One control, one way to say "no limit": the switch. The saved range is where the handles start;
+                        moving a handle makes it an explicit range for this search. */}
+                    <div className="flex items-center justify-between">
+                      <span className="text-[13px] text-[#0B1437]">{yearsOpenToAll ? "No years limit" : "Range applies"}</span>
+                      <div className="inline-flex items-center gap-2 text-[13px] text-[#0B1437]">
+                        <span>Open to all</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={yearsOpenToAll}
+                          aria-label="Open to all years of experience"
+                          onClick={() =>
+                            setDraft((p) => ({ ...p, requiredYears: yearsOpenToAll ? { mode: "inherit" } : { mode: "any" } }))
+                          }
+                          className={`w-10 h-[22px] rounded-full transition-colors relative cursor-pointer ${yearsOpenToAll ? "bg-[#1C41BA]" : "bg-[#C5CCDA]"}`}
+                        >
+                          <span className={`block w-5 h-5 rounded-full bg-white shadow-xs transition-transform ${yearsOpenToAll ? "translate-x-6" : "translate-x-1"}`} />
+                        </button>
                       </div>
+                    </div>
+                    {!yearsOpenToAll && (
+                      <YearsRangeControl
+                        idPrefix="af-years"
+                        value={draft.requiredYears?.mode === "range" ? draft.requiredYears : yearsControl.saved ?? null}
+                        onChange={(next) =>
+                          setDraft((p) => ({
+                            ...p,
+                            // A range that covers everything is "any": the adapter normalizes it to the same request.
+                            requiredYears: next ? { mode: "range", min: next.min, max: next.max } : { mode: "any" },
+                          }))
+                        }
+                      />
                     )}
-                    <p className="text-[11px] text-[#8A94AE] italic">Uses the years a posting states. Jobs that state no years are still included. Separate from Experience Level. An empty range is treated as Saved range, and a range that covers everything as Any.</p>
+                    <p className="text-[11px] text-[#8A94AE]">
+                      {draft.requiredYears?.mode === "range"
+                        ? "This range replaces your saved range for this search."
+                        : yearsControl.saved && (yearsControl.saved.min != null || yearsControl.saved.max != null)
+                          ? `Using your saved range: ${yearsControl.saved.min ?? 0}-${yearsControl.saved.max ?? "no upper limit"} yrs`
+                          : "You have no saved range, so no years limit applies"}
+                    </p>
+                    {draft.requiredYears?.mode === "range" &&
+                      yearsControl.saved &&
+                      (yearsControl.saved.min != null || yearsControl.saved.max != null) && (
+                        <button
+                          type="button"
+                          onClick={() => setDraft((p) => ({ ...p, requiredYears: { mode: "inherit" } }))}
+                          className="text-[12px] font-semibold text-[#1C41BA] hover:underline cursor-pointer"
+                        >
+                          Use my saved range
+                        </button>
+                      )}
+                    <p className="text-[11px] text-[#8A94AE] italic">Uses the years a posting states. Jobs that state no years are still included. Separate from Experience Level. A range that covers everything is treated as Open to all.</p>
                   </>
                 )}
               </div>

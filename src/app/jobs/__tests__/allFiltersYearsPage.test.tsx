@@ -64,20 +64,19 @@ describe("required years in the real drawer on the real page", () => {
   it("ready: choosing a range and Confirm reaches the request; Any and Saved range are distinct requests", async () => {
     await mount();
     let d = await openDrawer();
-    fireEvent.click(within(d).getByLabelText("Set a range"));
-    fireEvent.change(within(d).getByLabelText("Min years"), { target: { value: "1" } });
-    fireEvent.change(within(d).getByLabelText("Max years"), { target: { value: "4" } });
+    fireEvent.change(within(d).getByLabelText("Minimum years of experience"), { target: { value: "1" } });
+    fireEvent.change(within(d).getByLabelText("Maximum years of experience"), { target: { value: "4" } });
     fireEvent.click(within(d).getByRole("button", { name: "Confirm" }));
     await flush();
     expect(last().requiredYears).toEqual({ mode: "range", min: 1, max: 4 });
     expect(last().page).toBe(1);
     d = await openDrawer();
-    fireEvent.click(within(d).getByLabelText("Any"));
+    fireEvent.click(within(d).getByRole("switch", { name: "Open to all years of experience" }));
     fireEvent.click(within(d).getByRole("button", { name: "Confirm" }));
     await flush();
     expect(last().requiredYears).toEqual({ mode: "any" });
     d = await openDrawer();
-    fireEvent.click(within(d).getByLabelText("Saved range"));
+    fireEvent.click(within(d).getByRole("switch", { name: "Open to all years of experience" }));
     fireEvent.click(within(d).getByRole("button", { name: "Confirm" }));
     await flush();
     expect(last().requiredYears?.mode ?? "inherit").toBe("inherit");
@@ -88,7 +87,7 @@ describe("required years in the real drawer on the real page", () => {
     await mount();
     const d = await openDrawer();
     expect(within(d).getByText(/not available right now/)).toBeTruthy();
-    expect(within(d).queryByLabelText("Min years")).toBeNull();
+    expect(within(d).queryByLabelText("Minimum years of experience")).toBeNull();
     fireEvent.click(within(d).getByRole("button", { name: "Confirm" }));
     await flush();
     expect(last().requiredYears?.mode ?? "inherit").toBe("inherit");
@@ -101,7 +100,7 @@ describe("required years in the real drawer on the real page", () => {
     const d = await openDrawer();
     expect(capCalls).toBe(2);
     expect(within(d).getByText(/not available right now/)).toBeTruthy();
-    expect(within(d).queryByRole("radiogroup", { name: "Required years mode" })).toBeNull();
+    expect(within(d).queryByRole("switch", { name: "Open to all years of experience" })).toBeNull();
   });
 
   it("while the recheck is in flight the control is disabled (no choice rides stale readiness)", async () => {
@@ -113,10 +112,10 @@ describe("required years in the real drawer on the real page", () => {
     await flush();
     const d = screen.getByRole("dialog", { name: "All Filters" });
     expect(within(d).getByText(/Checking whether required years can be used/)).toBeTruthy();
-    expect(within(d).queryByRole("radiogroup", { name: "Required years mode" })).toBeNull();
+    expect(within(d).queryByRole("switch", { name: "Open to all years of experience" })).toBeNull();
     await act(async () => { release(); await Promise.resolve(); });
     await flush();
-    expect(within(d).getByRole("radiogroup", { name: "Required years mode" })).toBeTruthy();
+    expect(within(d).getByRole("switch", { name: "Open to all years of experience" })).toBeTruthy();
   });
 
   describe("async Confirm commit races (old answer must not commit)", () => {
@@ -137,9 +136,8 @@ describe("required years in the real drawer on the real page", () => {
       return d;
     };
     const chooseRangeAndConfirm = async (d: HTMLElement) => {
-      fireEvent.click(within(d).getByLabelText("Set a range"));
-      fireEvent.change(within(d).getByLabelText("Min years"), { target: { value: "1" } });
-      fireEvent.change(within(d).getByLabelText("Max years"), { target: { value: "4" } });
+      fireEvent.change(within(d).getByLabelText("Minimum years of experience"), { target: { value: "1" } });
+      fireEvent.change(within(d).getByLabelText("Maximum years of experience"), { target: { value: "4" } });
       fireEvent.click(within(d).getByRole("button", { name: "Confirm" }));
       await flush();
     };
