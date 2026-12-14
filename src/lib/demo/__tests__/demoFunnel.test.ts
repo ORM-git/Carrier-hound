@@ -1,0 +1,170 @@
+import { describe, expect, it } from "vitest";
+import {
+  DEMO_FLAGS_OFF,
+  DEMO_REQUIRE_RESUME_VALUE,
+  DEMO_STEP_COUNT,
+  demoCategoryFamily,
+  demoCategoryHref,
+  demoExitHref,
+  demoFlagsFor,
+  demoOnboardingHref,
+  demoPricingHref,
+  demoReturnHref,
+  demoSignupHref,
+  isDemoLastStep,
+  isDemoOriginTarget,
+  parseDemoQuery,
+  requiresResumeOnboarding,
+} from "../demoFunnel";
+import { getValidReturnUrl } from "@/lib/auth/returnTo";
+import { safeInternalPath } from "@/lib/billing/returnTo";
+
+describe("the demo phase the URL asks for", () => {
+  it("starts on the category step until a category is chosen", () => {
+    expect(parseDemoQuery("")).toEqual({ category: "", phase: "category" });
+    expect(parseDemoQuery("?phase=post_pricing")).toEqual({ category: "", phase: "category" });
+  });
+
+  it("runs the tour once a category is chosen", () => {
+    expect(parseDemoQuery("?category=engineering")).toEqual({ category: "engineering", phase: "tour" });
+    // A stale or unknown phase on a chosen category is the tour, not a third state.
+    expect(parseDemoQuery("?category=engineering&phase=tour")).toEqual({ category: "engineering", phase: "tour" });
+    expect(parseDemoQuery("?category=engineering&phase=banana")).toEqual({ category: "engineering", phase: "tour" });
+  });
+
+  it("reads the pricing return as the one-open state", () => {
+    expect(parseDemoQuery("?category=engineering&phase=post_pricing")).toEqual({
+      category: "engineering",
+      phase: "post_pricing",
+    });
+  });
+
+  it("accepts the query with or without its leading question mark", () => {
+    expect(parseDemoQuery("category=data")).toEqual(parseDemoQuery("?category=data"));
+  });
+});
+
+describe("the family the demo session is minted for", () => {
+  it("speaks the canonical slug the score profiles are keyed on", () => {
+    expect(demoCategoryFamily("engineering")).toBe("software");
+    expect(demoCategoryFamily("data")).toBe("data-analytics");
+    expect(demoCategoryFamily("ai")).toBe("ai-ml");
+    expect(demoCategoryFamily("marketing")).toBe("marketing");
+    expect(demoCategoryFamily("  Data  ")).toBe("data-analytics");
+  });
+
+  it("keeps a value the taxonomy does not know, rather than dropping the pick", () => {
+    expect(demoCategoryFamily("gardening")).toBe("gardening");
+  });
+});
+
+describe("the URLs the funnel walks survive the real validators", () => {
+  it("keeps the chosen category on the category URL", () => {
+    expect(demoCategoryHref("engineering")).toBe("/demo?category=engineering");
+    expect(demoCategoryHref("")).toBe("/demo");
+    expect(demoCategoryHref("  data science  ")).toBe("/demo?category=data%20science");
+  });
+
+  it("carries the category into the pricing return state", () => {
+    expect(demoReturnHref("engineering")).toBe("/demo?category=engineering&phase=post_pricing");
+    expect(parseDemoQuery(new URL(demoReturnHref("engineering"), "https://x.test").search)).toEqual({
+      category: "engineering",
+      phase: "post_pricing",
+    });
+  });
+
+  it("survives return validation from pricing", () => {
+    const pricing = demoPricingHref("engineering");
+    const next = new URL(pricing, "https://x.test").searchParams.get("next");
+    // The pricing page refuses anything that is not a same-site path.
+    expect(safeInternalPath(next)).toBe("/demo?category=engineering&phase=post_pricing");
+  });
+
+  it("survives sign-up and lands on pricing, not on the app", () => {
+    const signup = demoSignupHref("engineering");
+    const url = new URL(signup, "https://x.test");
+    expect(url.pathname).toBe("/signup");
+    const next = getValidReturnUrl(url.searchParams.get("next"), "/jobs");
+    expect(next).toBe(demoPricingHref("engineering"));
+    expect(isDemoOriginTarget(next)).toBe(true);
+  });
+
+  it("survives the onboarding hand-off with the resume requirement intact", () => {
+    const onboarding = demoOnboardingHref("/jobs");
+    const url = new URL(onboarding, "https://x.test");
+    expect(url.pathname).toBe("/onboarding");
+    expect(url.searchParams.get("requireResume")).toBe(DEMO_REQUIRE_RESUME_VALUE);
+    expect(url.searchParams.get("next")).toBe("/jobs");
+    // Onboarding validates its own return target before using it.
+    expect(getValidReturnUrl(url.searchParams.get("next"), "/jobs")).toBe("/jobs");
+  });
+});
+
+describe("step five's exit", () => {
+  it("sends a guest to sign-up first", () => {
+    expect(demoExitHref({ category: "engineering", signedIn: false })).toBe(demoSignupHref("engineering"));
+  });
+
+  it("sends a reader who already has an account straight to pricing", () => {
+    expect(demoExitHref({ category: "engineering", signedIn: true })).toBe(demoPricingHref("engineering"));
+  });
+
+  it("counts the fifth of five steps as the last one", () => {
+    expect(isDemoLastStep(0)).toBe(false);
+    expect(isDemoLastStep(3)).toBe(false);
+    expect(isDemoLastStep(4)).toBe(true);
+    expect(isDemoLastStep(DEMO_STEP_COUNT - 1, DEMO_STEP_COUNT)).toBe(true);
+    expect(isDemoLastStep(4, 0)).toBe(false);
+  });
+});
+
+describe("telling the demo's pricing visit apart", () => {
+  it("needs the explicit marker on a pricing URL", () => {
+    expect(isDemoOriginTarget(demoPricingHref("engineering"))).toBe(true);
+    expect(isDemoOriginTarget("/pricing?next=%2Fjobs")).toBe(false);
+    expect(isDemoOriginTarget("/pricing")).toBe(false);
+    expect(isDemoOriginTarget("/demo?category=engineering")).toBe(false);
+    expect(isDemoOriginTarget("https://careermonke.com/pricing?demo=1")).toBe(false);
+    expect(isDemoOriginTarget(null)).toBe(false);
+  });
+
+  it("only reads the resume flag as the value the funnel sets", () => {
+    expect(requiresResumeOnboarding("1")).toBe(true);
+    expect(requiresResumeOnboarding("true")).toBe(false);
+    expect(requiresResumeOnboarding(null)).toBe(false);
+  });
+});
+
+describe("the flags the card and filter lanes read", () => {
+  it("is all off outside the demo", () => {
+    expect(DEMO_FLAGS_OFF.demoActive).toBe(false);
+    expect(DEMO_FLAGS_OFF.demoCardsUnblocked).toBe(false);
+    expect(DEMO_FLAGS_OFF.demoOneOpenRestMasked).toBe(false);
+    expect(DEMO_FLAGS_OFF.demoFiltersHidden).toBe(false);
+  });
+
+  it("hides the filter bar on the category step", () => {
+    const flags = demoFlagsFor({ category: "", phase: "category" });
+    expect(flags.demoActive).toBe(true);
+    expect(flags.demoFiltersHidden).toBe(true);
+    expect(flags.demoCardsUnblocked).toBe(false);
+    expect(flags.demoOneOpenRestMasked).toBe(false);
+  });
+
+  it("unblocks every card while the five steps run", () => {
+    const flags = demoFlagsFor({ category: "engineering", phase: "tour", openJobId: "job-1" });
+    expect(flags.demoCardsUnblocked).toBe(true);
+    expect(flags.demoOneOpenRestMasked).toBe(false);
+    expect(flags.demoFiltersHidden).toBe(false);
+    // No single open job while the tour runs: every card is open.
+    expect(flags.demoOpenJobId).toBeNull();
+  });
+
+  it("leaves exactly one job open after the pricing return", () => {
+    const flags = demoFlagsFor({ category: "engineering", phase: "post_pricing", openJobId: "job-1" });
+    expect(flags.demoCardsUnblocked).toBe(false);
+    expect(flags.demoOneOpenRestMasked).toBe(true);
+    expect(flags.demoOpenJobId).toBe("job-1");
+    expect(flags.demoCategory).toBe("engineering");
+  });
+});

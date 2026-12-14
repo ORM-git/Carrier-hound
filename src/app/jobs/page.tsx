@@ -108,6 +108,21 @@ import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type S
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
 import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
+import DemoCategoryStep from "@/components/demo/DemoCategoryStep";
+import { DemoFunnelProvider } from "@/components/demo/DemoFunnelContext";
+import { useDemoFeed } from "@/components/demo/useDemoFeed";
+import {
+  DEMO_FLAGS_OFF,
+  DEMO_ROUTE,
+  demoCategoryHref,
+  demoExitHref,
+  demoFlagsFor,
+  demoReturnHref,
+  isDemoLastStep,
+  parseDemoQuery,
+  type DemoFlags,
+  type DemoPhase,
+} from "@/lib/demo/demoFunnel";
 import {
   consumeFirstRunMarker,
   isTourDismissed,
@@ -575,6 +590,73 @@ function JobsPageInner() {
     if (user?.id) markTourDismissed(user.id);
     setTourActive(false);
   };
+
+  // --- The guest demo funnel (owner, 14 Dec) ------------------------------------------------------------------
+  // The phase lives in the URL, so a reload, a sign-up round trip and a return from pricing all land in the same
+  // place without client storage. `demoResolved` keeps the category step from painting for a frame on
+  // /demo?category=..., which is the tour's URL.
+  // The demo is this same page at a different address (/demo), so the page reads its own mode from the path rather
+  // than taking a prop: a Next page's default export cannot declare props (that is what failed the build on #2342).
+  // Read in an effect, never during render, so the prerendered HTML and the first client paint agree.
+  const [demo, setDemo] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (window.location.pathname.replace(/\/+$/, "") === DEMO_ROUTE) setDemo(true);
+  }, []);
+
+  const [demoPhase, setDemoPhase] = useState<DemoPhase | null>(demo ? "category" : null);
+  const [demoCategory, setDemoCategory] = useState("");
+  const [demoResolved, setDemoResolved] = useState(!demo);
+  const [demoStepIndex, setDemoStepIndex] = useState(0);
+
+  useEffect(() => {
+    if (!demo || typeof window === "undefined") return;
+    const { category, phase } = parseDemoQuery(window.location.search);
+    setDemoCategory(category);
+    if (category) setSelectedCategory(category);
+    setDemoPhase(phase);
+    setDemoResolved(true);
+  }, [demo]);
+
+  const demoFeed = useDemoFeed({ category: demoCategory, phase: demoPhase, enabled: demo });
+
+  // Step 1: the category is the only thing the demo asks for, and the feed it opens is that category's.
+  const pickDemoCategory = useCallback((category: string) => {
+    setDemoCategory(category);
+    setSelectedCategory(category);
+    setDemoStepIndex(0);
+    setDemoPhase("tour");
+    if (typeof window !== "undefined") window.history.replaceState({}, "", demoCategoryHref(category));
+  }, []);
+
+  // Dismissing the tour ends the demo: the guest lands in the one-open state rather than keeping a full free feed.
+  const endDemoTour = useCallback(() => {
+    if (!demoCategory) return;
+    setDemoPhase("post_pricing");
+    if (typeof window !== "undefined") window.history.replaceState({}, "", demoReturnHref(demoCategory));
+  }, [demoCategory]);
+
+  // Step five: an account first if they have none, then the pricing tab. A reader who already signed up goes straight
+  // to pricing - the demo is the only thing that needed the account step.
+  const exitDemoToPricing = useCallback(() => {
+    if (!demoCategory) return;
+    router.push(demoExitHref({ category: demoCategory, signedIn: Boolean(user) }));
+  }, [demoCategory, router, user]);
+
+  // The demo is for people without an account. A signed-in reader who reaches /demo is sent to the real feed: a guest
+  // tour of a product they already own is a downgrade, and the demo routes refuse a session anyway.
+  useEffect(() => {
+    if (!demo || !user) return;
+    router.replace("/jobs");
+  }, [demo, user, router]);
+
+  // NEXT_PUBLIC_GUEST_DEMO_ENABLED is off in production until the owner turns it on, and both demo routes answer 404 while it
+  // is. That is the ship-dark state: the category step still renders, and picking a category falls back to the
+  // sign-up path the landing CTA used before the demo existed, rather than dead-ending on an empty feed.
+  useEffect(() => {
+    if (!demo || demoFeed.status !== "unavailable") return;
+    router.push(`/signup?next=${encodeURIComponent("/jobs")}`);
+  }, [demo, demoFeed.status, router]);
   const [apiSimilarJobs, setApiSimilarJobs] = useState<LiveJob[]>([]);
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
   const [detailStatus, setDetailStatus] = useState<"not-found" | "expired" | null>(null);
@@ -1958,6 +2040,16 @@ function JobsPageInner() {
 
   // Filtered Jobs based on activeTab, client-side secondary filters, and hidden ids
   const filteredJobs = useMemo(() => {
+    // Demo (owner, 14 Dec): the rows the demo session minted are already scoped to the chosen category and already
+    // unmasked, so the page's own filter pipeline never runs on them - a hidden-job list or a saved filter would
+    // silently empty the tour. After the pricing return the guest feed's masked rows stay, with the one open row on
+    // top, which is the state the funnel exists to end in.
+    if (demo && demoPhase === "tour" && demoFeed.rows.length) return demoFeed.rows;
+    if (demo && demoPhase === "post_pricing" && demoFeed.topRow) {
+      const openJob = demoFeed.topRow;
+      return [openJob, ...liveJobs.filter((job) => job.id !== openJob.id)];
+    }
+
     let sourceJobs: LiveJob[];
     const isSavedTab = activeTab === "saved" || activeTab === "liked";
     const isAppliedTab = activeTab === "applied";
@@ -2079,6 +2171,10 @@ function JobsPageInner() {
     sortBy,
     candidate,
     preferences,
+    demo,
+    demoPhase,
+    demoFeed.rows,
+    demoFeed.topRow,
   ]);
 
   const displayedJobs = filteredJobs;
@@ -2428,10 +2524,17 @@ function JobsPageInner() {
   };
 
   const handleSelectJob = async (job: LiveJob) => {
+    // Demo (owner, 14 Dec): while the five steps run a card opens its full detail. On the last step the card click is
+    // the funnel's exit - sign up if they have no account, then the pricing tab. After the pricing return every tap
+    // is the paywall again, which the guest gate below already answers.
+    if (demo && demoPhase === "tour" && isDemoLastStep(demoStepIndex)) {
+      exitDemoToPricing();
+      return;
+    }
     // Owner, 5 Dec: guests and known-Free who tap a job see the same full-page upgrade screen that
     // the Radar/Tracker nav taps show (ProUpgradeScreen); Pro opens the detail. While the plan is
     // still unknown (initial load, or signed in with no definitive answer) fall through to the detail path.
-    if (shouldShowUpgradeOnTap({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
+    if (!(demo && demoPhase === "tour") && shouldShowUpgradeOnTap({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
       // Capture the list offset so "Back to all jobs" returns to the same scroll position,
       // and open the upgrade screen from the top like the detail view does.
       if (typeof window !== "undefined") {
@@ -2979,8 +3082,21 @@ function JobsPageInner() {
     },
   ];
 
+  // The demo's flags, published to every surface under the page so the card and filter lanes read them without
+  // taking props from here. Outside the demo this is DEMO_FLAGS_OFF.
+  // The one row the post-pricing state leaves open, named once: the flags below and the card's own demoUnlocked prop
+  // both read it, so the context and the cards can never disagree about which job is open.
+  const demoOpenJobId = demo && demoPhase === "post_pricing" ? demoFeed.topRow?.id ?? null : null;
+
+  const demoFlags: DemoFlags =
+    demo && demoPhase
+      ? demoFlagsFor({ category: demoCategory, phase: demoPhase, openJobId: demoOpenJobId })
+      : DEMO_FLAGS_OFF;
+
   return (
+    <DemoFunnelProvider flags={demoFlags}>
     <div className={`cm-jobs-reference ${isListView ? "cm-mobile-list" : "cm-mobile-detail"} min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans`}>
+      {demo && demoResolved && demoPhase === "category" && <DemoCategoryStep onPick={pickDemoCategory} />}
       {/* <GuideHeader /> replaced by unified AppIconRail / AppTopBar shell before and after login (!user) */}
 
       {/* Left Icon Rail (fixed 72px wide narrow / 240px expanded on desktop, bottom tab bar on mobile) */}
@@ -3489,6 +3605,10 @@ function JobsPageInner() {
                               job={job}
                               index={index}
                               isPro={proFieldsVisible}
+                              // Owner, 14 Dec: every card is open while the five steps run; after the pricing return
+                              // only the top row is, and every other card is masked exactly as it is today. Without
+                              // this the card lane's own demoUnlocked prop is inert and the tour shows masked cards.
+                              demoUnlocked={Boolean(demo && demoPhase && (demoPhase === "tour" || job.id === demoOpenJobId))}
                               openings={openings.get(job.id)}
                               openingsRows={(openings.get(job.id)?.rows ?? []).map((req) => ({
                                 id: req.id,
@@ -3760,10 +3880,21 @@ function JobsPageInner() {
             initialLevels={selectedLevel}
             savedExperienceLevel={preferences?.experienceLevel}
           />
-          <JobsProductTour isActive={tourActive && !welcomeOpen} onComplete={endTour} onExit={endTour} />
         </>
       )}
+
+      {/* The demo runs the same five steps at every width (owner, 14 Dec: identical on phone and PC). The first-run
+          tour for a signed-in reader stays desktop-only, as it shipped. A demo tour only starts once its rows are on
+          screen: the steps anchor on the cards, and a tour that activates against an empty feed skips every step. */}
+      {(isDesktop || demo) && (
+        <JobsProductTour
+          isActive={demo ? demoPhase === "tour" && demoFeed.status === "ready" : tourActive && !welcomeOpen}
+          onComplete={demo ? exitDemoToPricing : endTour}
+          onExit={demo ? endDemoTour : endTour}
+        />
+      )}
     </div>
+    </DemoFunnelProvider>
   );
 }
 

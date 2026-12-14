@@ -1,0 +1,148 @@
+// @vitest-environment jsdom
+// Owner, 14 Dec: the guest demo funnel around the five follow-up steps - the category step, the twelve unlocked rows
+// during the tour, the one-open state after the pricing return, and the ship-dark fallback when the demo routes 404.
+import React from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fixtureJob, installBrowserStandIns, page, resetHarness, h } from "./jobsHarness";
+
+vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
+vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
+vi.mock("@/lib/billing/subscription", async () => (await import("./jobsHarness")).billingMock());
+vi.mock("@/lib/tracker/storage", async () => (await import("./jobsHarness")).trackerMock());
+vi.mock("@/lib/resume/storage", async () => (await import("./jobsHarness")).resumeStorageMock());
+vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigationMock());
+vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
+vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
+vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
+
+import JobsPage from "@/app/jobs/page";
+
+const TWELVE = Array.from({ length: 12 }, (_, i) =>
+  fixtureJob(i + 1, {
+    id: `demo-${i + 1}`,
+    title: `Demo Role ${i + 1}`,
+    company: `Demo Company ${i + 1}`,
+    category: "engineering",
+  })
+);
+
+type FetchCall = { url: string; init?: RequestInit };
+const fetchCalls: FetchCall[] = [];
+/** 404 is what both demo routes answer while NEXT_PUBLIC_GUEST_DEMO_ENABLED is off. */
+let demoRoutesLive = true;
+
+function jsonResponse(payload: unknown, ok = true, status = 200) {
+  return { ok, status, json: async () => payload } as unknown as Response;
+}
+
+function installFetch() {
+  fetchCalls.length = 0;
+  globalThis.fetch = (async (input: any, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : String(input?.url ?? input);
+    fetchCalls.push({ url, init });
+    if (url.startsWith("/api/jobs/categories")) {
+      return jsonResponse({
+        categories: [
+          { id: "engineering", label: "Engineering", count: 4200 },
+          { id: "marketing", label: "Marketing & Growth", count: 310 },
+        ],
+      });
+    }
+    if (url.startsWith("/api/jobs/demo/session")) {
+      if (!demoRoutesLive) return jsonResponse({ error: "not_found" }, false, 404);
+      return jsonResponse({ token: "demo-token", ids: TWELVE.map((job) => job.id) });
+    }
+    if (url.startsWith("/api/jobs/demo?")) {
+      if (!demoRoutesLive) return jsonResponse({ error: "not_found" }, false, 404);
+      const parsed = new URL(url, "https://x.test");
+      const id = parsed.searchParams.get("id");
+      if (id) {
+        const one = TWELVE.find((job) => job.id === id);
+        return one ? jsonResponse({ jobs: [one] }) : jsonResponse({ error: "not_found" }, false, 404);
+      }
+      return jsonResponse({ jobs: TWELVE });
+    }
+    return jsonResponse({}, false, 404);
+  }) as typeof fetch;
+}
+
+const demoCalls = () => fetchCalls.filter((call) => call.url.includes("/api/jobs/demo"));
+
+beforeAll(() => {
+  installBrowserStandIns();
+});
+
+beforeEach(() => {
+  resetHarness();
+  installFetch();
+  demoRoutesLive = true;
+  window.history.replaceState({}, "", "/demo");
+});
+
+afterEach(cleanup);
+
+describe("the demo's category step", () => {
+  it("asks for a category and nothing else before the tour starts", async () => {
+    render(<JobsPage />);
+
+    expect(await screen.findByTestId("demo-category-step")).toBeTruthy();
+    const rows = await screen.findAllByTestId("demo-category-option");
+    expect(rows.map((row) => row.getAttribute("data-category"))).toEqual(["engineering", "marketing"]);
+    // Nothing has been minted yet: the demo session starts when a category is chosen.
+    expect(demoCalls()).toHaveLength(0);
+  });
+
+  it("opens the tour on the chosen category, with the twelve rows the session minted", async () => {
+    render(<JobsPage />);
+    const rows = await screen.findAllByTestId("demo-category-option");
+    fireEvent.click(rows[0]);
+
+    await waitFor(() => expect(demoCalls().some((call) => call.url.startsWith("/api/jobs/demo/session"))).toBe(true));
+    const session = demoCalls().find((call) => call.url.startsWith("/api/jobs/demo/session"))!;
+    expect(session.init?.method).toBe("POST");
+    // Normalised to the canonical slug the score profiles are keyed on, not the raw data value.
+    expect(JSON.parse(String(session.init?.body))).toEqual({ category: "software" });
+
+    // The tour's rows are the demo's own, not the guest feed's. A card prints its title twice at phone width, so the
+    // count is not the assertion - its presence is.
+    expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("demo-category-step")).toBeNull();
+  });
+});
+
+describe("the state the pricing return leaves", () => {
+  it("keeps one row open and the rest of the page on the masked guest feed", async () => {
+    window.history.replaceState({}, "", "/demo?category=engineering&phase=post_pricing");
+    h.transport = async () => page([fixtureJob(9, { id: "feed-9", title: "Masked Feed Role", category: "engineering" })], false);
+
+    render(<JobsPage />);
+
+    // Exactly one unmasked read, by id, and it is the top id the session named.
+    await waitFor(() => {
+      const reads = demoCalls().filter((call) => call.url.startsWith("/api/jobs/demo?"));
+      expect(reads).toHaveLength(1);
+      expect(reads[0].url).toContain("id=demo-1");
+    });
+    // The list read that would hand back all twelve is never made after the pricing return.
+    expect(demoCalls().some((call) => !call.url.includes("id=") && call.url.startsWith("/api/jobs/demo?"))).toBe(false);
+
+    expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("Masked Feed Role")).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("demo-category-step")).toBeNull();
+  });
+});
+
+describe("ship dark", () => {
+  it("falls back to the sign-up path when the demo routes are off", async () => {
+    demoRoutesLive = false;
+    render(<JobsPage />);
+
+    const rows = await screen.findAllByTestId("demo-category-option");
+    fireEvent.click(rows[0]);
+
+    await waitFor(() => {
+      expect(h.router.push).toHaveBeenCalledWith("/signup?next=%2Fjobs");
+    });
+  });
+});

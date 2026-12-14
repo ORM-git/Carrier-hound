@@ -1,0 +1,164 @@
+/**
+ * The guest demo funnel: the walkthrough a visitor sees before they have an account.
+ *
+ * Owner, 14 Dec (app chat): a guest who takes the demo sees the five follow-up steps with every job card unblocked,
+ * the last step signs them up and sends them to pricing, and coming back from pricing leaves exactly one job open.
+ *
+ * One page hosts the funnel (`/demo`, the jobs page mounted in demo mode) and the phase lives in the URL, so a
+ * reload, a sign-up round trip or a return from pricing all land in the same place with no client storage to lose.
+ *
+ * Nothing here renders. This module owns the phase names, the URLs the funnel walks, the one predicate that tells a
+ * demo-origin pricing visit apart, and the flags the card and filter lanes read through `useDemoFunnel`.
+ */
+
+import { resolveCategorySlug } from "@/lib/taxonomy";
+
+export type DemoPhase = "category" | "tour" | "post_pricing";
+
+/** The demo is the jobs page in demo mode, so this is the only entry the landing links to. */
+export const DEMO_ROUTE = "/demo";
+
+export const DEMO_CATEGORY_PARAM = "category";
+export const DEMO_PHASE_PARAM = "phase";
+export const DEMO_POST_PRICING_PHASE = "post_pricing";
+
+/**
+ * Marks a pricing URL as the demo's own. The funnel's sign-up has to reach pricing before onboarding (owner, 14 Dec:
+ * sign up, then pricing, then onboarding after payment), and this marker is what the auth hand-off reads instead of
+ * guessing from a referrer.
+ */
+export const DEMO_MARKER_PARAM = "demo";
+export const DEMO_MARKER_VALUE = "1";
+
+/** Resume is required for an arrival carrying this flag. Only the demo's paid path sets it. */
+export const DEMO_REQUIRE_RESUME_PARAM = "requireResume";
+export const DEMO_REQUIRE_RESUME_VALUE = "1";
+
+/** The five follow-up steps the tour lane owns: AI score, filters, company and designation, details, card click. */
+export const DEMO_STEP_COUNT = 5;
+export const DEMO_LAST_STEP_INDEX = DEMO_STEP_COUNT - 1;
+
+/** Every flag the rest of the page reads. All off outside the demo, so no surface has to ask "am I in the demo". */
+export type DemoFlags = {
+  /** This page is the guest demo. */
+  demoActive: boolean;
+  /** Where in the funnel we are, or null when this is not the demo. */
+  demoPhase: DemoPhase | null;
+  /** Phase "tour": every card renders fully - logo, all details, nothing masked. */
+  demoCardsUnblocked: boolean;
+  /** Phase "post_pricing": only demoOpenJobId is fully visible, every other card masked as it is today. */
+  demoOneOpenRestMasked: boolean;
+  /** The single job left open after the pricing return: the top row of the chosen category. */
+  demoOpenJobId: string | null;
+  /** The category picked at step 1 - the only filter the demo applies. */
+  demoCategory: string;
+  /** Phase "category": the feed's own filter bar is not rendered at all. */
+  demoFiltersHidden: boolean;
+};
+
+export const DEMO_FLAGS_OFF: DemoFlags = {
+  demoActive: false,
+  demoPhase: null,
+  demoCardsUnblocked: false,
+  demoOneOpenRestMasked: false,
+  demoOpenJobId: null,
+  demoCategory: "",
+  demoFiltersHidden: false,
+};
+
+/** The phase the URL asks for. No category chosen yet is the category step, whatever else the URL carries. */
+export function parseDemoQuery(search: string): { category: string; phase: DemoPhase } {
+  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
+  const category = (params.get(DEMO_CATEGORY_PARAM) || "").trim();
+  const rawPhase = params.get(DEMO_PHASE_PARAM);
+  const phase: DemoPhase = !category
+    ? "category"
+    : rawPhase === DEMO_POST_PRICING_PHASE
+      ? "post_pricing"
+      : "tour";
+  return { category, phase };
+}
+
+/**
+ * The picked catalog id in the one vocabulary the demo speaks.
+ *
+ * The catalog hands back the value ingestion writes ("engineering"); the demo session and the score side's sample
+ * profiles are keyed on the canonical slug ("software"). Normalising here means a token and a profile can never name
+ * the same family two ways, which would show up as a demo with no score.
+ */
+export function demoCategoryFamily(category: string): string {
+  const picked = category.trim();
+  return resolveCategorySlug(picked) ?? picked;
+}
+
+/** Step 1: the category on its own, so a reload of the chosen category starts the tour instead of asking again. */
+export function demoCategoryHref(category: string): string {
+  const picked = category.trim();
+  return picked ? `${DEMO_ROUTE}?${DEMO_CATEGORY_PARAM}=${encodeURIComponent(picked)}` : DEMO_ROUTE;
+}
+
+/** The state a reader comes back to from pricing without paying: one job open, the rest masked. */
+export function demoReturnHref(category: string): string {
+  const base = demoCategoryHref(category);
+  const separator = base.includes("?") ? "&" : "?";
+  return `${base}${separator}${DEMO_PHASE_PARAM}=${DEMO_POST_PRICING_PHASE}`;
+}
+
+/** The pricing tab, carrying the demo marker and the return state. */
+export function demoPricingHref(category: string): string {
+  return `/pricing?next=${encodeURIComponent(demoReturnHref(category))}&${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`;
+}
+
+/** Step 5 for a guest: sign up first, and sign-up hands them to pricing with the return state intact. */
+export function demoSignupHref(category: string): string {
+  return `/signup?next=${encodeURIComponent(demoPricingHref(category))}`;
+}
+
+/** Where step 5 sends the reader: an account is the only difference between the two. */
+export function demoExitHref(input: { category: string; signedIn: boolean }): string {
+  return input.signedIn ? demoPricingHref(input.category) : demoSignupHref(input.category);
+}
+
+/** The post-payment entry: onboarding first, with the resume it needs, then the app. */
+export function demoOnboardingHref(next: string): string {
+  return `/onboarding?${DEMO_REQUIRE_RESUME_PARAM}=${DEMO_REQUIRE_RESUME_VALUE}&next=${encodeURIComponent(next)}`;
+}
+
+/** Is this destination the demo's own pricing visit? Keyed to the explicit marker, never to a referrer. */
+export function isDemoOriginTarget(target: string | null | undefined): boolean {
+  if (!target) return false;
+  const path = target.split(/[?#]/)[0];
+  if (path !== "/pricing") return false;
+  const queryAt = target.indexOf("?");
+  if (queryAt < 0) return false;
+  const params = new URLSearchParams(target.slice(queryAt + 1));
+  return params.get(DEMO_MARKER_PARAM) === DEMO_MARKER_VALUE;
+}
+
+/** Does this arrival ask for onboarding to require a resume? */
+export function requiresResumeOnboarding(value: string | null | undefined): boolean {
+  return value === DEMO_REQUIRE_RESUME_VALUE;
+}
+
+/** The last follow-up step is the card click that leaves the tour, so the shell has to know it is showing. */
+export function isDemoLastStep(index: number, total: number = DEMO_STEP_COUNT): boolean {
+  if (!Number.isFinite(index) || total <= 0) return false;
+  return index >= total - 1;
+}
+
+export function demoFlagsFor(input: {
+  category: string;
+  phase: DemoPhase;
+  openJobId?: string | null;
+}): DemoFlags {
+  const phase = input.phase;
+  return {
+    demoActive: true,
+    demoPhase: phase,
+    demoCardsUnblocked: phase === "tour",
+    demoOneOpenRestMasked: phase === "post_pricing",
+    demoOpenJobId: phase === "post_pricing" ? input.openJobId ?? null : null,
+    demoCategory: input.category,
+    demoFiltersHidden: phase === "category",
+  };
+}

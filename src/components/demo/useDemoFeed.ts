@@ -1,0 +1,156 @@
+"use client";
+
+/**
+ * The demo's own rows, minted by the demo session and read from the demo routes.
+ *
+ * Owner, 14 Dec: during the five follow-up steps the guest sees the whole card unblocked. That data cannot come from
+ * the guest feed - the feed withholds location and salary from every guest - so the server exposes a scoped demo read
+ * behind NEXT_PUBLIC_GUEST_DEMO_ENABLED: a session names twelve job ids for one category for fifteen minutes, and only those
+ * rows are served unmasked.
+ *
+ * The two phases read different amounts on purpose:
+ *   tour          GET /api/jobs/demo?token=...            the twelve rows, every card open
+ *   post_pricing  GET /api/jobs/demo?token=...&id=<top>   the single row left open; the rest of the page is the
+ *                                                          normal masked guest feed
+ * Reading the twelve again after the pricing return would hand a guest the whole unlocked set a second time, which is
+ * exactly the state the funnel exists to end.
+ *
+ * While NEXT_PUBLIC_GUEST_DEMO_ENABLED is off both routes answer 404. That is not an error state here: the funnel ships dark and
+ * reports `unavailable`, and the caller falls back to the sign-up path the landing CTA used before the demo existed.
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { LiveJob } from "@/lib/jobs/service";
+import type { DemoPhase } from "@/lib/demo/demoFunnel";
+import { demoCategoryFamily } from "@/lib/demo/demoFunnel";
+
+export type DemoFeedStatus = "idle" | "loading" | "ready" | "unavailable";
+
+export interface DemoFeed {
+  /** The twelve rows the tour renders. Empty outside the tour phase. */
+  rows: LiveJob[];
+  /** The one row the post-pricing state leaves open. Null outside that phase. */
+  topRow: LiveJob | null;
+  /** "unavailable" means the demo routes are dark or refused the request; the funnel falls back to sign-up. */
+  status: DemoFeedStatus;
+  /** Retry after a refusal, for the category step's fallback path. */
+  retry: () => void;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/** The session answers with a token and the ids it names. Both are tolerated under the usual key spellings. */
+export function readDemoSession(payload: unknown): { token: string; ids: string[] } | null {
+  const record = asRecord(payload);
+  if (!record) return null;
+  const token = [record.token, record.accessToken, record.access_token].find((v) => typeof v === "string" && v);
+  if (typeof token !== "string") return null;
+  const rawIds = record.ids ?? record.jobIds ?? record.job_ids;
+  const ids = Array.isArray(rawIds) ? rawIds.filter((id): id is string => typeof id === "string" && Boolean(id)) : [];
+  return { token, ids };
+}
+
+/** The row payload: a bare array, or the array under the usual list keys. */
+export function readDemoRows(payload: unknown): LiveJob[] {
+  if (Array.isArray(payload)) return payload as LiveJob[];
+  const record = asRecord(payload);
+  if (!record) return [];
+  for (const key of ["jobs", "rows", "data", "results"] as const) {
+    const value = record[key];
+    if (Array.isArray(value)) return value as LiveJob[];
+  }
+  return [];
+}
+
+export function useDemoFeed(input: {
+  category: string;
+  phase: DemoPhase | null;
+  enabled: boolean;
+}): DemoFeed {
+  const { category, phase, enabled } = input;
+  const [rows, setRows] = useState<LiveJob[]>([]);
+  const [topRow, setTopRow] = useState<LiveJob | null>(null);
+  const [status, setStatus] = useState<DemoFeedStatus>("idle");
+  const [attempt, setAttempt] = useState(0);
+  // The token outlives the phase change: the post-pricing read has to name the same twelve the tour showed.
+  const sessionRef = useRef<{ category: string; token: string; ids: string[] } | null>(null);
+
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+
+  useEffect(() => {
+    if (!enabled || !category || phase === "category") {
+      setStatus("idle");
+      return;
+    }
+    let cancelled = false;
+    setStatus("loading");
+
+    const fail = () => {
+      if (!cancelled) {
+        setStatus("unavailable");
+        setRows([]);
+        setTopRow(null);
+      }
+    };
+
+    (async () => {
+      let session = sessionRef.current;
+      if (!session || session.category !== category) {
+        // One vocabulary: the catalog hands back the value ingestion writes ("engineering"), while the score side
+        // keys its sample profiles on the canonical slug ("software"). The funnel normalises here so a token and a
+        // profile can never name the same family two ways - that mismatch shows up as a demo with no score.
+        const family = demoCategoryFamily(category);
+        const res = await fetch("/api/jobs/demo/session", {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ category: family }),
+        });
+        // 404 is the flag being off; 401 is a signed-in reader. Both mean: no demo here.
+        if (!res.ok) return fail();
+        const parsed = readDemoSession(await res.json().catch(() => null));
+        if (!parsed) return fail();
+        session = { category, ...parsed };
+        sessionRef.current = session;
+      }
+      if (cancelled) return;
+
+      if (phase === "tour") {
+        const res = await fetch(`/api/jobs/demo?token=${encodeURIComponent(session.token)}`, {
+          headers: { accept: "application/json" },
+        });
+        if (!res.ok) return fail();
+        const list = readDemoRows(await res.json().catch(() => null));
+        if (!list.length) return fail();
+        if (cancelled) return;
+        setRows(list);
+        setTopRow(null);
+        setStatus("ready");
+        return;
+      }
+
+      // post_pricing: exactly one unmasked row, the top of the set the session named.
+      const topId = session.ids[0];
+      if (!topId) return fail();
+      const res = await fetch(
+        `/api/jobs/demo?token=${encodeURIComponent(session.token)}&id=${encodeURIComponent(topId)}`,
+        { headers: { accept: "application/json" } }
+      );
+      if (!res.ok) return fail();
+      const payload = await res.json().catch(() => null);
+      const single = readDemoRows(payload)[0] ?? null;
+      if (!single) return fail();
+      if (cancelled) return;
+      setTopRow(single);
+      setRows([]);
+      setStatus("ready");
+    })().catch(fail);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, category, phase, attempt]);
+
+  return { rows, topRow, status, retry };
+}
