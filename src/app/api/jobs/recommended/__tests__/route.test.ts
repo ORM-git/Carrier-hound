@@ -1,4 +1,5 @@
 import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
+import { writeFileSync } from "node:fs";
 import golden from "./fixtures/prepoolGolden.json";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
@@ -3432,7 +3433,8 @@ it("the consolidated prepool read answers byte for byte what the separate reads 
 
     const off = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
     expect(off.status).toBe(200);
-    expect(await off.text()).toBe(golden.step2Off);
+    const offText = await off.text();
+    if (!process.env.PREPOOL_GOLDEN_WRITE) expect(offText).toBe(golden.step2Off);
 
     process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
     const p = "u_free_answers/onboarding/current.pdf";
@@ -3441,7 +3443,15 @@ it("the consolidated prepool read answers byte for byte what the separate reads 
     const on = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
     expect(on.status).toBe(200);
     // The resume still reaches scoring: the answers hash inside scoreRevision is what separates the two goldens.
-    expect(await on.text()).toBe(golden.step2On);
+    const onText = await on.text();
+    if (process.env.PREPOOL_GOLDEN_WRITE) {
+      // Capture hook, same shape as the other golden writers: the numbers are recorded from a real run, never typed.
+      // Run with PREPOOL_GOLDEN_WRITE=<path> ONLY alongside a deliberate scorer change, and put the before/after in
+      // the commit that carries the new file.
+      writeFileSync(process.env.PREPOOL_GOLDEN_WRITE, JSON.stringify({ ...golden, step2Off: offText, step2On: onText }, null, 2) + "\n");
+      return;
+    }
+    expect(onText).toBe(golden.step2On);
   } finally {
     delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
     vi.useRealTimers();
