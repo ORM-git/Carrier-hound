@@ -84,6 +84,7 @@ import {
   extractTopKeywords,
   computeDedupeHash,
   getSourcePriority,
+  CATEGORY_MODEL_VERSION,
 } from './utils/sanitizer';
 import { dropFeedJobsAlreadyCoveredByAts } from './utils/crossSourceDedupe';
 import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../src/lib/jobs/highVolumeEnrichment';
@@ -556,6 +557,9 @@ let hasIngestRunsTable = false;
 let hasVerifiedColumn = false;
 let hasHighVolumeJobColumns = false;
 let hasCoverageColumn = false;
+// jobs.category_source / category_model_version: present in production since 14 Dec, probed like every other optional
+// column so a deployment without them keeps writing.
+let hasCategoryProvenanceColumns = false;
 // Set once a run is far enough along to be recordable, so the process-level catch can still write a row
 // for a run that throws. A run that throws used to write nothing at all, which is indistinguishable from
 // a run that never started.
@@ -718,6 +722,10 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     if (hasIngestRunsTable) {
       const { error: covErr } = await supabase.from('ingest_runs').select('coverage').limit(1);
       hasCoverageColumn = !covErr;
+    }
+    {
+      const { error: catSrcErr } = await supabase.from('jobs').select('category_source, category_model_version').limit(1);
+      hasCategoryProvenanceColumns = !catSrcErr;
     }
 
     const { error: verErr } = await supabase.from('jobs').select('verified').limit(1);
@@ -2571,6 +2579,15 @@ async function main() {
                 salary_max: orderSalaryRange({ min: j.salary_min, max: j.salary_max }).max,
                 currency: resolveCurrency(j),
                 category: titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title),
+                // Provenance: the adapters compute it and this writer used to drop it, which left
+                // jobs.category_source and category_model_version null on all 697,540 active rows - so "where did
+                // this category come from" could only be answered by re-reading the rules and fetching the board.
+                ...(hasCategoryProvenanceColumns
+                  ? {
+                      category_source: j.category_source || (source.category ? 'source' : 'rules'),
+                      category_model_version: j.category_model_version || CATEGORY_MODEL_VERSION,
+                    }
+                  : {}),
                 posted_at: normalizeDate(j.posted_at),
                 // Skills at write time: the adapter's own list, else a deterministic match of this row's
                 // title and description against SKILLS_TAXONOMY (src/lib/ingest/rowSkills.ts). The text is
