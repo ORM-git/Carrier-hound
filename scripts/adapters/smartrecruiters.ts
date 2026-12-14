@@ -277,9 +277,12 @@ export class SmartRecruitersAdapter implements SourceAdapter {
 
       const jobType = sourceEmploymentType(title, j.typeOfEmployment?.label);
       const postedAt = normalizeDate(j.releasedDate);
+      // Prefer the board's FUNCTION over its DEPARTMENT: a function is the discipline the role belongs to
+      // ("Engineering"), while a department is the org unit that owns it ("Strategy and Marketing - 003" at Coface,
+      // which put a Software Engineer in marketing). Department stays as the fallback for boards that send only that.
       const category =
         source.category ||
-        detectCategory(title, [j.function?.label || '', j.department?.label || '']);
+        detectCategory(title, [j.function?.label || j.department?.label || '']);
       const category_source = source.category ? 'source' : 'rules';
       const seniority = detectSeniority(title);
       const countryCode = locObj?.country ? locObj.country.toUpperCase() : detectCountryCode(location);

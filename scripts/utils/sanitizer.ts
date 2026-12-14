@@ -1306,7 +1306,7 @@ export function normalizeDate(input: string | number | Date | null | undefined):
  * it. Before this existed, `category_source` and `category_model_version` were null on all 689,468 active rows and
  * "why is this row devops" could only be answered by re-reading the rule text and guessing.
  */
-export const CATEGORY_MODEL_VERSION = "2026-12-14.1";
+export const CATEGORY_MODEL_VERSION = "2026-12-14.2";
 
 export type CategorySource = "rules" | "source" | "unattributed";
 
@@ -1498,17 +1498,28 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   ) {
     return 'product';
   }
+  // A department label is a hint, not a verdict. When the title itself names a technical discipline, the marketing
+  // words have to be in the TITLE: a tag cannot outvote it. Owner, 14 Dec - "Software Engineer" at Coface sat in
+  // marketing because its department is "Strategy and Marketing - 003" while its function is Engineering, and
+  // Marrina's Frontend Engineer because the department label is MARKETING. 818 active marketing rows carry
+  // engineer/developer in the title; 223 of them have no marketing word in the title at all, which is this case.
+  const marketingScope = hasTechnicalWord ? titleOnly : combined;
+  // "Community" and "culture" name a community or a medium, not a discipline, so they classify a job only when they
+  // ARE the role: a Community Manager is marketing, "Software Engineers - Join our Engineering Talent Community" is
+  // not, and neither is a Community Engineer. Owner, 14 Dec - the Forterro row is the second case.
+  const isCommunityRole =
+    /\b(community|culture)\b/i.test(marketingScope) &&
+    /\b(manager|management|lead|leader|head|director|specialist|coordinator|executive|strategist|officer|associate|intern)\b/i.test(marketingScope);
   if (
-    combined.includes('marketing') ||
-    combined.includes('growth') ||
-    combined.includes('content') ||
-    combined.includes('seo') ||
-    /\binfluencer\b/i.test(combined) ||
-    (/\bsocial\b/i.test(combined) && !/social work/i.test((title || '').toLowerCase())) ||
-    /\bculture\b/i.test(combined) ||
-    /\bcommunity\b/i.test(combined) ||
-    /\bbrand\b/i.test(combined) ||
-    combined.includes('public relations')
+    marketingScope.includes('marketing') ||
+    marketingScope.includes('growth') ||
+    marketingScope.includes('content') ||
+    marketingScope.includes('seo') ||
+    /\binfluencer\b/i.test(marketingScope) ||
+    (/\bsocial\b/i.test(marketingScope) && !/social work/i.test(titleOnly)) ||
+    /\bbrand\b/i.test(marketingScope) ||
+    marketingScope.includes('public relations') ||
+    isCommunityRole
   ) {
     return 'marketing';
   }
