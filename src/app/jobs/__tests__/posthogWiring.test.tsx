@@ -65,6 +65,36 @@ describe("PostHog events on the jobs page", () => {
     expect(captures("job_apply_clicked")).toEqual([["job_apply_clicked", { jobId: "fx-1" }]]);
   });
 
+  // Owner question, 15 Dec: why did 77 readers use the feed once and open nothing. Answered from PostHog only if the
+  // impression itself is captured - the card count and how long the first card took, once per page-1 request.
+  it("the first page captures feed_impression once, with the card count and the first-card wait", async () => {
+    render(<JobsPage />);
+    await flush();
+    await waitFor(() => expect(document.querySelector('[data-testid="job-card"]')).toBeTruthy());
+    await flush();
+    const calls = captures("feed_impression");
+    expect(calls).toHaveLength(1);
+    const props = calls[0][1] as any;
+    expect(props.card_count).toBe(2);
+    expect(typeof props.first_card_ms).toBe("number");
+    expect(props.first_card_ms).toBeGreaterThanOrEqual(0);
+    await flush();
+    expect(captures("feed_impression")).toHaveLength(1);
+  });
+
+  it("the failure state captures feed_error once, with its reason and the wait", async () => {
+    h.transport = async () => ({ ...page([], false, 0), error: "boom", failureReason: "timeout" } as any);
+    render(<JobsPage />);
+    await flush();
+    await waitFor(() => expect(captures("feed_error").length).toBeGreaterThan(0));
+    const calls = captures("feed_error");
+    expect(calls).toHaveLength(1);
+    const props = calls[0][1] as any;
+    // The server's own reason, not a constant: a capture that always said "degraded" would answer nothing.
+    expect(props.reason).toBe("timeout");
+    expect(typeof props.waited_ms).toBe("number");
+  });
+
   it("a change in the filter bar captures filter_changed for the feed", async () => {
     // The bar's own change path, not the drawer's: before this fix only handleApplyAllFiltersNow emitted, so a
     // location change straight from the bar was invisible.
