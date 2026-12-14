@@ -1,3 +1,7 @@
+-- SUPERSEDED 14 Dec 2026 (owner): no route calls this any more. Excluded skills are filtered in memory over the rows
+-- the feed routes have already fetched (src/app/api/jobs/search/route.ts, src/app/api/jobs/recommended/route.ts), so
+-- this function, its readiness flag and this migration are unnecessary. Kept for history and for the normalizer
+-- fixture parity test; do not apply.
 -- PROPOSED, NOT APPLIED. Review-only service-side candidate relation.
 -- READINESS BLOCKERS: shared JS/SQL normalization fixtures, real PostgREST query
 -- composition, API masking/gates, preview EXPLAIN/capacity, catalog/privileges.

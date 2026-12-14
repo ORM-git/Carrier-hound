@@ -88,10 +88,12 @@ check("truthy_words: unset, false, 0, no, empty are off",
   [undefined, "false", "0", "no", ""].every((v) => isFlagEnabled("AI_GLOBAL_DISABLE", { AI_GLOBAL_DISABLE: v }) === false));
 check("AI_GLOBAL_DISABLE rule matches the handler's own parser",
   /normalized === "true" \|\| normalized === "1" \|\| normalized === "yes" \|\| normalized === "on"/.test(fs.readFileSync(path.join(root, "src/lib/ai/serviceHandler.ts"), "utf8")));
-// The strict_one shape is exercised through AI_STREAMING_ENABLED below. It used to be exercised through
-// CM_EXCLUDED_SKILLS_RPC, which this branch deletes: the flag gated a database function the filter no longer calls, so
-// there is no flag left to parse - the shape it tested is still covered, one check further down.
-
+// Owner 14 Dec: CM_EXCLUDED_SKILLS_RPC was deleted with the RPC it gated, so this check moved to a flag that still
+// exists and still uses the rule (CM_PREFERRED_SKILLS_RANKING). Dropping the check instead would have left the
+// strict_one shape untested the moment its only other user went away.
+check("strict_one: only exact 1 is on",
+  isFlagEnabled("CM_PREFERRED_SKILLS_RANKING", { CM_PREFERRED_SKILLS_RANKING: "1" }) === true
+  && ["true", " 1", "yes", "", undefined].every((v) => isFlagEnabled("CM_PREFERRED_SKILLS_RANKING", { CM_PREFERRED_SKILLS_RANKING: v }) === false));
 check("one_or_true: exact 1 or true is on, nothing else",
   ["1", "true"].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === true)
   && ["TRUE", "yes", " 1", "on", "", undefined].every((v) => isFlagEnabled("AI_STREAMING_ENABLED", { AI_STREAMING_ENABLED: v }) === false));

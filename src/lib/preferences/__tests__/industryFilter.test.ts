@@ -65,7 +65,7 @@ describe("company type params (the four-bucket axis)", () => {
 });
 
 describe("readiness + capability", () => {
-  const base = { enforced: true, hasServiceKey: true, excludedSkillsRpcFlag: undefined, preferredSkillsRankingFlag: undefined };
+  const base = { enforced: true, hasServiceKey: true, preferredSkillsRankingFlag: undefined };
 
   it("only flag value 1 enables, and it needs the gate and service key", () => {
     expect(industryFilterRpcReady("1")).toBe(true);

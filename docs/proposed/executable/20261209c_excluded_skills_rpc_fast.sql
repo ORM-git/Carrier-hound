@@ -1,3 +1,7 @@
+-- SUPERSEDED 14 Dec 2026 (owner): no route calls this any more. Excluded skills are filtered in memory over the rows
+-- the feed routes have already fetched (src/app/api/jobs/search/route.ts, src/app/api/jobs/recommended/route.ts), so
+-- this function, its readiness flag and this migration are unnecessary. Kept for history and for the normalizer
+-- fixture parity test; do not apply.
 -- APPLIED (verified 12 Dec 2026: the live objects match this file part for part).
 -- When, as tightly as Postgres allows: all four statements appear once each in pg_stat_statements, whose
 -- window opens 8 Dec 10:02 UTC, executed as the postgres role, the CREATE INDEX CONCURRENTLY taking 16.7 s.

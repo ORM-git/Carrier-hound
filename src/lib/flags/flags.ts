@@ -15,7 +15,7 @@
 
 /** "strict_true": only the exact string "true" turns it on (as the call sites do). */
 /** "truthy_words": true, 1, yes or on, case-insensitive after trim (AI_GLOBAL_DISABLE). */
-/** "strict_one": only the exact string "1" (CM_EXCLUDED_SKILLS_RPC, CM_PREFERRED_SKILLS_RANKING). */
+/** "strict_one": only the exact string "1" (CM_PREFERRED_SKILLS_RANKING). */
 /** "one_or_true": exactly "1" or "true" (the AI streaming flags). */
 /** "off_by_explicit_false": on unless the value is explicitly false-y. For behaviour that ships with the deploy. */
 export type FlagRule = "strict_true" | "truthy_words" | "strict_one" | "one_or_true" | "off_by_explicit_false";
