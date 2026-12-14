@@ -39,8 +39,15 @@ export interface PostOnboardingDemoInput {
   onboardingCompletedAt: string | null | undefined;
   /** Whether this account has already been shown (or dismissed) the post-onboarding demo in this browser. */
   dismissed: boolean;
-  /** Whether the account has a confirmed resume. No resume, no scores, so no demo. */
-  hasResume: boolean;
+  /**
+   * Whether the feed can score this reader's rows - the demo's real precondition.
+   *
+   * It used to be "the account has a confirmed candidate profile", which was wrong: onboarding's step-2 upload writes
+   * the resume profile the FEED scores with and does not write candidate_profiles.confirmed_at, so checking the
+   * candidate profile excluded exactly the readers this funnel creates (measured on live, 15 Dec:
+   * xbsuryakant+cmdemo1220 finished onboarding with a parsed resume, the feed scored 99%, and the demo never ran).
+   */
+  scoresAvailable: boolean;
   /** Whether the demo is switched on at all. */
   enabled: boolean;
 }
@@ -52,7 +59,7 @@ export interface PostOnboardingDemoInput {
  * reader this must not surprise.
  */
 export function shouldRunPostOnboardingDemo(input: PostOnboardingDemoInput, since: string = POST_ONBOARDING_DEMO_SINCE): boolean {
-  if (!input.enabled || input.dismissed || !input.hasResume) return false;
+  if (!input.enabled || input.dismissed || !input.scoresAvailable) return false;
   const completed = input.onboardingCompletedAt ? Date.parse(input.onboardingCompletedAt) : NaN;
   const cutoff = Date.parse(since);
   if (!Number.isFinite(completed) || !Number.isFinite(cutoff)) return false;
@@ -75,4 +82,20 @@ export function markPostOnboardingDemoSeen(userId: string | null | undefined): v
   try {
     window.localStorage.setItem(postOnboardingDemoKey(userId), "1");
   } catch {}
+}
+
+/**
+ * What the page should do with the demo, given the feed's state - the one place the wait/decide choice lives.
+ *
+ * "wait" is only for a feed that is still loading. Once the feed has settled the answer is final: either row 0 carries
+ * a number and the demo can be judged, or it does not and this reader gets "none". The first version left the wait as
+ * the only exit that set nothing, so a reader whose feed settled without a numeric score stayed pending forever - and
+ * because the legacy welcome is gated on the decision being "none", that reader got neither the demo nor the welcome.
+ * Worse than either, and a regression for readers who get the welcome today (main, 15 Dec).
+ */
+export type PostDemoGate = "wait" | "scored" | "none";
+
+export function resolvePostDemoGate(input: { loading: boolean; firstScore: number | null | undefined }): PostDemoGate {
+  if (input.loading) return "wait";
+  return typeof input.firstScore === "number" ? "scored" : "none";
 }

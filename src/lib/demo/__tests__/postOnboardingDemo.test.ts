@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   POST_ONBOARDING_DEMO_SINCE,
+  resolvePostDemoGate,
   isPostOnboardingDemoDismissed,
   markPostOnboardingDemoSeen,
   postOnboardingDemoKey,
   shouldRunPostOnboardingDemo,
 } from "../postOnboardingDemo";
 
-const base = { dismissed: false, hasResume: true, enabled: true };
+const base = { dismissed: false, scoresAvailable: true, enabled: true };
 const justAfter = "2026-12-14T19:31:00.000Z";
 const justBefore = "2026-12-14T19:29:00.000Z";
 const longBefore = "2026-12-01T09:00:00.000Z";
@@ -34,10 +35,10 @@ describe("who gets the post-onboarding demo", () => {
     }
   });
 
-  it("does not run twice, without a resume, or when the demo is switched off", () => {
+  it("does not run twice, without scores to show, or when the demo is switched off", () => {
     const at = justAfter;
     expect(shouldRunPostOnboardingDemo({ ...base, dismissed: true, onboardingCompletedAt: at })).toBe(false);
-    expect(shouldRunPostOnboardingDemo({ ...base, hasResume: false, onboardingCompletedAt: at })).toBe(false);
+    expect(shouldRunPostOnboardingDemo({ ...base, scoresAvailable: false, onboardingCompletedAt: at })).toBe(false);
     expect(shouldRunPostOnboardingDemo({ ...base, enabled: false, onboardingCompletedAt: at })).toBe(false);
   });
 
@@ -55,5 +56,24 @@ describe("who gets the post-onboarding demo", () => {
 
   it("the cutoff is a real instant", () => {
     expect(Number.isFinite(Date.parse(POST_ONBOARDING_DEMO_SINCE))).toBe(true);
+  });
+});
+
+describe("what the page does while it waits for the feed", () => {
+  it("waits only while the feed is loading", () => {
+    expect(resolvePostDemoGate({ loading: true, firstScore: undefined })).toBe("wait");
+    expect(resolvePostDemoGate({ loading: true, firstScore: 91 })).toBe("wait");
+  });
+
+  it("decides as soon as the feed has settled - a settled feed with no score is a NO, not a wait", () => {
+    expect(resolvePostDemoGate({ loading: false, firstScore: 91 })).toBe("scored");
+    expect(resolvePostDemoGate({ loading: false, firstScore: null })).toBe("none");
+    expect(resolvePostDemoGate({ loading: false, firstScore: undefined })).toBe("none");
+  });
+
+  it("a settled feed with no rows is a NO, so the legacy welcome is not left waiting on a demo that will not come", () => {
+    // This is the case that was broken: the reader got neither the demo nor the welcome.
+    expect(resolvePostDemoGate({ loading: false, firstScore: undefined })).toBe("none");
+    // "none" is exactly what the welcome effect requires before it opens (page.tsx: postDemoDecision !== "none").
   });
 });
