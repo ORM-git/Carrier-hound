@@ -6,12 +6,14 @@
  * recorded at most once per user per sink.
  */
 
+// Supabase hands these back as null, not undefined, whenever it has no value for them - an OAuth signup can arrive
+// with last_sign_in_at null. The type says so; ms() already treats anything that is not a date string as "no value".
 type SignInUser = {
-  id?: string;
-  created_at?: string;
-  last_sign_in_at?: string;
-  email_confirmed_at?: string;
-  confirmed_at?: string;
+  id?: string | null;
+  created_at?: string | null;
+  last_sign_in_at?: string | null;
+  email_confirmed_at?: string | null;
+  confirmed_at?: string | null;
 };
 
 export type SignInKind = "signup" | "login";
