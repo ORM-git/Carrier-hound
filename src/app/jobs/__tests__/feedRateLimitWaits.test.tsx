@@ -84,11 +84,18 @@ describe("a rate limit the reader has to sit out", () => {
     await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 15000 });
     const card = screen.getByTestId("search-degraded-state");
 
+    // Both halves wait, in one waitFor: the button's disabled flag and its label are rendered from two different
+    // values, so the flag can flip a tick before the label does. Asserting the label after the waitFor had already
+    // returned read "Retry in 3s" on an enabled button (shard 1/2 at 6e337295) - a snapshot of a render that was
+    // correct one tick later. Waiting for the pair is the claim: the wait ended and the label says so.
     await waitFor(
-      () => expect((within(card).getByRole("button") as HTMLButtonElement).disabled).toBe(false),
+      () => {
+        const retry = within(card).getByRole("button") as HTMLButtonElement;
+        expect(retry.disabled).toBe(false);
+        expect(retry.textContent || "").toContain("Retry");
+        expect(retry.textContent || "").not.toContain("Retry in");
+      },
       { timeout: 15000 }
     );
-    expect(within(card).getByRole("button").textContent || "").toContain("Retry");
-    expect(within(card).getByRole("button").textContent || "").not.toContain("Retry in");
   }, 30000);
 });
