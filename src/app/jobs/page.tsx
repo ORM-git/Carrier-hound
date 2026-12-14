@@ -112,6 +112,7 @@ import {
   POST_DEMO_DECISION_CEILING_MS,
   isPostOnboardingDemoDismissed,
   markPostOnboardingDemoSeen,
+  postDemoOwnsFirstTour,
   resolvePostDemoGate,
   resolvePostDemoOwner,
   shouldRunPostOnboardingDemo,
@@ -1334,13 +1335,15 @@ function JobsPageInner() {
         const res = await fetch("/api/account/status", { headers: { Authorization: `Bearer ${session.access_token}` } });
         if (!res.ok) { resolvePostDemoDecision("none"); return; }
         const status = await res.json();
+        const alreadySeen = isPostOnboardingDemoDismissed(user.id);
         const run = shouldRunPostOnboardingDemo({
           onboardingCompletedAt: status?.onboardingCompletedAt ?? null,
-          dismissed: isPostOnboardingDemoDismissed(user.id),
+          dismissed: alreadySeen,
           scoresAvailable: typeof (liveJobs[0] as any)?.matchScore === "number",
           enabled: true,
         });
-        resolvePostDemoDecision(run ? "demo" : "none");
+        // A reader who has already had the demo still has the demo as their first tour: the legacy welcome stays shut.
+        resolvePostDemoDecision(postDemoOwnsFirstTour({ run, alreadySeen }) ? "demo" : "none");
         // The ceiling may have handed this reader to the welcome while the status read was in flight. One reader, one
         // tour: the demo does not start behind an open welcome.
         if (run && postDemoDecisionRef.current === "demo") setPostDemo("tour");

@@ -27,6 +27,7 @@ vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.f
 
 import JobsPage from "@/app/jobs/page";
 import { setFirstJobsMarker } from "@/lib/onboarding/firstJobsExperience";
+import { markPostOnboardingDemoSeen } from "@/lib/demo/postOnboardingDemo";
 
 const USER = "user-one-tour";
 /** A little past POST_DEMO_DECISION_CEILING_MS, so a late second overlay has had its chance to appear. */
@@ -94,6 +95,17 @@ describe("one reader, one first tour", () => {
     await waitFor(() => expect(welcome()).toBeTruthy(), { timeout: 5000 });
     await new Promise((resolve) => setTimeout(resolve, PAST_THE_CEILING_MS));
     expect(welcome()).toBeTruthy();
+    expect(tour()).toBeNull();
+  }, 20000);
+
+  it("does not hand a reader who already had the demo the legacy welcome on their next visit", async () => {
+    // Measured on live (97e58c67, 1440): the demo played and completed, and the very next load opened the welcome.
+    signedInReader(AFTER_CUTOFF);
+    markPostOnboardingDemoSeen(USER);
+    render(<JobsPage />);
+
+    await new Promise((resolve) => setTimeout(resolve, PAST_THE_CEILING_MS));
+    expect(welcome()).toBeNull();
     expect(tour()).toBeNull();
   }, 20000);
 
