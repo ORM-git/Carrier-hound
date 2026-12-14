@@ -10,6 +10,7 @@ import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
+import { COMPANY_FILTERS_FLAG, COMPANY_FILTERS_RPC, companyFiltersArgs, companyFiltersRpcReady } from "@/lib/jobs/companyFilters";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, hasFeedConstraints } from "@/lib/preferences/feedConstraints";
@@ -484,7 +485,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         : {};
     // Clearance/citizen read jobs.work_authorization_requirements (20261204e, owner-applied). While the column is
     // missing those two exclusions degrade to no-ops - never an error (QA2 r397). Title/staffing are unaffected.
-    const prefExclusions = await resolvePreferenceExclusionsForQuery(supabaseAdmin, prefExclusionsRaw);
+    const prefExclusionsResolved = await resolvePreferenceExclusionsForQuery(supabaseAdmin, prefExclusionsRaw);
 
     const excludedParse = parseExcludedSkillParams(searchParams);
     if (!excludedParse.ok) {
@@ -529,6 +530,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     const companyTypesInclude = companyTypeReady ? companyTypeParse.include : [];
     const companyTypesExclude = companyTypeReady ? companyTypeParse.exclude : [];
     const industryActive = industryInclude.length > 0 || industryExclude.length > 0 || companyTypesInclude.length > 0 || companyTypesExclude.length > 0;
+    // Staffing agencies: with the company-filters RPC applied, the exclusion rides the same relation as the industry
+    // and company-type filters (one boolean on companies) instead of the curated name list. Off: today's name list.
+    // The company-filters RPC carries all three axes because two relation-returning RPCs cannot be combined.
+    const companyFiltersReady = hasServiceKey && companyFiltersRpcReady(getRuntimeEnv(COMPANY_FILTERS_FLAG, cfEnv));
+    const excludeStaffingByFlag = prefExclusionsResolved.excludeStaffingAgencies === true;
+    const useCompanyFiltersRpc = companyFiltersReady && (industryActive || excludeStaffingByFlag);
+    const prefExclusions = useCompanyFiltersRpc
+      ? { ...prefExclusionsResolved, excludeStaffingAgencies: false }
+      : prefExclusionsResolved;
     if (industryActive && excludedSkillKeys.length > 0) {
       return NextResponse.json(
         { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -633,8 +643,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       titleOnlyOr?: string,
       postedAfter?: string | null
     ) => {
-      const relationRpc = industryActive;
-      let query = (industryActive
+      const relationRpc = useCompanyFiltersRpc || industryActive;
+      let query = (useCompanyFiltersRpc
+        ? (supabaseAdmin as any).rpc(
+            COMPANY_FILTERS_RPC,
+            companyFiltersArgs(industryInclude, industryExclude, companyTypesInclude, companyTypesExclude, excludeStaffingByFlag),
+            countMode ? { count: countMode } : undefined
+          )
+        : industryActive
         ? (supabaseAdmin as any).rpc(
             INDUSTRY_FILTER_RPC,
             { p_include: industryInclude, p_exclude: industryExclude, p_type_include: companyTypesInclude, p_type_exclude: companyTypesExclude },

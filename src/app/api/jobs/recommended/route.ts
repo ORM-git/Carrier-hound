@@ -9,6 +9,7 @@ import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
+import { COMPANY_FILTERS_FLAG, COMPANY_FILTERS_RPC, companyFiltersArgs, companyFiltersRpcReady } from "@/lib/jobs/companyFilters";
 import { applyLocationPoolFilter } from "@/lib/jobs/locationFilter";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
@@ -465,7 +466,15 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
         : {};
     // Clearance/citizen read jobs.work_authorization_requirements (20261204e, owner-applied). While the column is
     // missing those two exclusions degrade to no-ops - never an error (QA2 r397). Title/staffing are unaffected.
-    const prefExclusions = await resolvePreferenceExclusionsForQuery(supabaseAdmin, prefExclusionsRaw);
+    const prefExclusionsResolved = await resolvePreferenceExclusionsForQuery(supabaseAdmin, prefExclusionsRaw);
+    // Staffing agencies: same contract as /api/jobs/search - with the company-filters RPC applied the exclusion rides
+    // the industry relation as a boolean on companies; with it off, today's curated name list, unchanged.
+    const companyFiltersReady = hasServiceKey && companyFiltersRpcReady(getRuntimeEnv(COMPANY_FILTERS_FLAG, cfEnv));
+    const excludeStaffingByFlag = prefExclusionsResolved.excludeStaffingAgencies === true;
+    const useCompanyFiltersRpc = companyFiltersReady && (industryActive || excludeStaffingByFlag);
+    const prefExclusions = useCompanyFiltersRpc
+      ? { ...prefExclusionsResolved, excludeStaffingAgencies: false }
+      : prefExclusionsResolved;
     // RECOMMENDED_FILTERED_DB_PAGING (default off): with explicit filters the feed is filtered, ordered and paged IN THE
     // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
     // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.
@@ -573,8 +582,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
     // RPC, i.e. one query at ten times the cost, and it sometimes runs to its budget ceiling instead of finishing.
-    const relationRpc = industryActive;
-    let query = (industryActive
+    const relationRpc = useCompanyFiltersRpc || industryActive;
+    let query = (useCompanyFiltersRpc
+      ? (supabaseAdmin as any).rpc(
+          COMPANY_FILTERS_RPC,
+          companyFiltersArgs(industryInclude, industryExclude, [], [], excludeStaffingByFlag),
+          dbPaging && !feedNoCount ? { count: "estimated" } : undefined
+        )
+      : industryActive
       ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
       : supabaseAdmin.from(targetTable))
       .select(selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
@@ -1150,7 +1165,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // reader's rows because the pool is pre-personalisation by construction.
     // Bypassed when anything personal shapes the query itself (industry RPC, preference exclusions, excluded skills
     // change the select), and on the DB-paged and shared-ranking-cache paths, which carry their own semantics.
-    const poolCacheEligible = !dbPaging && !cachedIds && !industryActive && !preferenceExclusionsActive(prefExclusions) && excludedSkillKeys.length === 0;
+    const poolCacheEligible = !dbPaging && !cachedIds && !industryActive && !useCompanyFiltersRpc && !preferenceExclusionsActive(prefExclusions) && excludedSkillKeys.length === 0;
     const poolCacheName = (() => {
       if (!poolCacheEligible) return null;
       const paramsSignature = Array.from(searchParams.entries())
