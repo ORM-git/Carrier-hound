@@ -13,12 +13,19 @@ export const runtime = "edge";
 const log = createLogger({ context: { route: "/api/jobs/demo/session" } });
 
 /**
- * Minting is limited per client. The catalog is bounded (the same ten most recent rows for a category), so nothing
- * leaks by looping this route - but every call is a Supabase id query, an auth check and an HMAC on a public route,
- * and a guest can loop it for free. Ten mints per ten minutes is far more than the funnel uses (one per category
- * pick, plus reloads) and cheap to enforce. Owner asked for this on 14 Dec before the flag goes on.
+ * A flood guard on minting, not the guest's budget.
+ *
+ * The old shape counted every mint, ten per ten minutes, and it refused the eleventh category pick - which a curious
+ * guest reaches in one sitting, because the tour invites them to go back and pick again. Live on 14 Dec that read to
+ * the owner as "engineering is still broken": the guest was dropped back on the category list with a line.
+ *
+ * So the guest budget moved to where a session is actually used (DEMO_USED_SESSION_* in the read route): a category
+ * that returns rows counts once per window, and re-touring a category is free. What is left here is the cost guard -
+ * every mint is a Supabase id query, an auth check and an HMAC on a public route - set far above anything a guest
+ * does and below anything a scraper wants. Owner's call, 14 Dec: 40 used sessions per IP per hour, and no human
+ * should ever meet the mint guard.
  */
-const DEMO_SESSION_RATE_LIMIT = { maxRequests: 10, windowSeconds: 600 };
+const DEMO_SESSION_RATE_LIMIT = { maxRequests: 60, windowSeconds: 3600 };
 
 /** Off is a 404, not a 403: while the funnel is dark the route does not exist, which is what the client falls back on. */
 const NOT_FOUND = { error: "not_found" };

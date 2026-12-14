@@ -269,19 +269,52 @@ describe("the score the demo shows", () => {
   });
 });
 
-describe("minting is rate limited", () => {
-  it("refuses the eleventh mint in the window with a retry-after", async () => {
-    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
-    const { searchRateLimitStore } = await import("@/lib/api/sharedRateLimit");
-    searchRateLimitStore.clear();
+describe("the guest budget", () => {
+  async function mintFor(category: string) {
+    const { POST } = await import("../demo/session/route");
+    const res = await POST(
+      new Request("https://careermonke.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ category }),
+      })
+    );
+    return { res, body: await res.json() };
+  }
 
-    for (let i = 0; i < 10; i++) {
-      const { res } = await mintSession();
-      expect(res.status).toBe(200);
+  async function readWith(token: string) {
+    const { GET } = await import("../demo/route");
+    const res = await GET(
+      new Request(`https://careermonke.test/api/jobs/demo?token=${encodeURIComponent(token)}`)
+    );
+    return { res, body: await res.json() };
+  }
+
+  it("serves the eleventh mint: the mint guard is a flood guard, not the guest's budget", async () => {
+    // Live, 14 Dec: ten mints per ten minutes refused the eleventh category pick, which the tour itself invites.
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    for (let i = 0; i < 11; i += 1) {
+      expect((await mintFor("engineering")).res.status).toBe(200);
     }
-    const { res, body } = await mintSession();
-    expect(res.status).toBe(429);
-    expect(body.error).toBe("rate_limited");
-    expect(Number(res.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
+
+  it("counts a used category once however many times it is read, and refuses a new one past 40", async () => {
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    const engineering = (await mintFor("engineering")).body.token;
+    for (let i = 0; i < 5; i += 1) {
+      expect((await readWith(engineering)).res.status).toBe(200);
+    }
+
+    // 39 more categories fill the 40-session budget; the whole catalog is 23, so a guest exploring every one of them
+    // in a sitting never reaches this.
+    for (let i = 1; i <= 39; i += 1) {
+      const token = (await mintFor(`cat-${i}`)).body.token;
+      expect((await readWith(token)).res.status).toBe(200);
+    }
+
+    const over = await readWith((await mintFor("cat-40")).body.token);
+    expect(over.res.status).toBe(429);
+    expect(over.body.error).toBe("rate_limited");
+    expect(Number(over.res.headers.get("retry-after"))).toBeGreaterThan(0);
   });
 });
