@@ -23,6 +23,7 @@ import { detectPayPeriod, parseSalary } from "../salary/parser";
 import { convertCurrency } from "../salary/fx";
 import type { CandidateProfile } from "../resume/types";
 import { skillKey } from "./skillKey";
+import { statedMinExperienceYears } from "./jobFacts";
 
 export interface OnboardingAnswers {
   roles?: string[];
@@ -229,8 +230,10 @@ function scorePreparedResume(job: JobScoringCandidate, resume: PreparedResume | 
 // So the score is four questions about the resume against the job, and each one is a different question rather than the same signal
 // twice (main's instruction, 18:09):
 //   1. Skills (0-35)     - resume skills vs the job's listed skills, else title + description ("found in the posting").
-//   2. Experience (0-30) - resume years vs the years the job's level implies. The level comes from jobs.seniority where it is a real
-//                          label, otherwise from the job's title.
+//   2. Experience (0-30) - the years the job asks for vs the years the resume states. One-sided: meeting or beating
+//                          the requirement is full credit and only a shortfall is penalised. The requirement is read from
+//                          the same source that draws the card's years chip, so a job that states no years leaves the part
+//                          unstated instead of being scored against an assumed one.
 //   3. Seniority (0-20)  - the level the resume's own titles imply vs the level the job's title implies. Different from years: a
 //                          staff-titled resume against a mid-titled job scores badly here even when the years line up.
 //   4. Industry (0-15)   - derived: the repo's field classifier over the resume's titles and skills, against the job's category and
@@ -244,6 +247,10 @@ function scorePreparedResume(job: JobScoringCandidate, resume: PreparedResume | 
 // =============================================================================
 
 export const SCORE_PART_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15 } as const;
+
+/** How many years short of the requirement it takes to reach 0 on the experience part. Same ramp the symmetric rule
+ *  used on either side of the midpoint, kept so a shortfall still costs what it cost before. */
+const SHORTFALL_RAMP_YEARS = 6;
 export const SCORE_PART_WEIGHTS = { skills: 0.35, experience: 0.3, seniority: 0.2, industry: 0.15 } as const;
 
 /** Which side of the comparison did not say enough for a part to be measured. */
@@ -349,27 +356,38 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
   };
 }
 
-/** 2. Experience: resume years vs the years the job's level implies. */
+/**
+ * 2. Experience: the years the job asks for, against the years the resume states.
+ *
+ * One-sided on purpose. Meeting or beating the requirement is full credit; only a shortfall costs anything, and it
+ * costs on the same 6-year ramp the symmetric rule used below the midpoint. Being above the job's level is the
+ * seniority part's question, not this one's.
+ *
+ * The symmetric rule this replaces compared the resume to the midpoint of the job's LEVEL, so on a measured account it
+ * zeroed the tile for a reader who was simply more experienced than the posting asked for (12.6 years against a
+ * senior midpoint of 6), and it did that on rows whose own years chip read "0+ years" - the label for a job that
+ * states none. Two surfaces disagreeing about whether the job stated a requirement is worse than either answer alone,
+ * so the requirement now comes from experienceFact, the same function behind the chip, and a job that states no years
+ * leaves the part unstated.
+ */
 function resumeExperiencePart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
   if (!resume || resume.years === null) {
     return notStated("Your resume did not state how many years of experience you have", "resume");
   }
-  const { level, source } = jobLevel(job);
-  if (level === null) {
-    return notStated("This job does not state a level, so years cannot be compared to one", "job");
+  const required = statedMinExperienceYears(job);
+  if (required === null) {
+    return notStated("This job does not state how many years of experience it wants", "job");
   }
-  const expected = yearsForLevel(level);
-  const distance = Math.abs(resume.years - expected);
-  const fit = Math.max(0, 1 - distance / 6);
-  const points = Math.round(SCORE_PART_MAX.experience * fit);
-  const where = source === "seniority" ? "this job's stated level" : "this job's title";
-  return {
-    points,
-    stated: true,
-    reason: points > 0
-      ? `Your ${resume.years} years fits a ${LEVEL_WORD[level]} role (about ${expected} years), read from ${where}`
-      : `This job is ${LEVEL_WORD[level]} (about ${expected} years), well away from your ${resume.years}`,
-  };
+  const shortfall = required - resume.years;
+  const points = shortfall <= 0
+    ? SCORE_PART_MAX.experience
+    : Math.round(SCORE_PART_MAX.experience * Math.max(0, 1 - shortfall / SHORTFALL_RAMP_YEARS));
+  const reason = points === SCORE_PART_MAX.experience
+    ? resume.years > required
+      ? `Your ${resume.years} years is more than the ${required} this job asks for`
+      : `Your ${resume.years} years meets the ${required} this job asks for`
+    : `This job asks for ${required} years; your resume states ${resume.years}`;
+  return { points, stated: true, reason };
 }
 
 /** 3. Seniority: the level your resume's titles imply vs the level this job's title implies. */

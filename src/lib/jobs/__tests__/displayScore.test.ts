@@ -60,13 +60,17 @@ describe("an unstated part says which side was silent", () => {
 
   it("a resume that states no years blames the resume", () => {
     const noYears = { roles: ["Frontend Engineer"], resumeProfile: { jobTitles: ["Frontend Engineer"], skills: ["React", "TypeScript"], yearsOfExperience: null } } as any;
-    const b = sharedDisplayBreakdown({ ...row, title: "Senior Frontend Engineer", experience: "senior", seniority: "senior" }, noYears)!;
+    const b = sharedDisplayBreakdown({ ...row, title: "Senior Frontend Engineer", experience: "6+ yrs", seniority: "senior" }, noYears)!;
     expect(b.experience).toBeNull();
     expect(b.unstated?.experience).toBe("resume");
   });
 
   it("leaves the field off entirely when every part is stated", () => {
-    const b = sharedDisplayBreakdown({ ...row, title: "Senior Frontend Engineer", experience: "senior", seniority: "senior" }, answers)!;
+    // The row states its years ("6+ yrs"). Until 14 Dec this fixture carried experience: "senior", which is a level, not
+    // a number of years: the experience part reads the requirement the years chip draws, so a row whose only years-shaped
+    // fact is the word "senior" now has nothing to compare and is unstated. The fixture was stating a requirement in a
+    // field that does not carry one, which is exactly the disagreement between the chip and the tile this change removes.
+    const b = sharedDisplayBreakdown({ ...row, title: "Senior Frontend Engineer", experience: "6+ yrs", seniority: "senior" }, answers)!;
     expect(b.experience).not.toBeNull();
     expect(b.seniority).not.toBeNull();
     expect("unstated" in b).toBe(false);

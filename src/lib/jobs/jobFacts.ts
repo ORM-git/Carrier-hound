@@ -98,6 +98,27 @@ export function experienceFact(job: FactSource | null | undefined): string | nul
   return shortYears(lo, hi) || null;
 }
 
+/**
+ * The minimum years the job asks for, read from the same source that draws the years chip.
+ *
+ * The scorer compared the resume against the midpoint of the job's LEVEL instead, which is a different question: a
+ * posting asking for "2+ years" and a posting asking for nothing scored the same, and a reader with twelve years was
+ * zeroed on a senior role whose own row said "0+ years". Reading the requirement from experienceFact means the chip
+ * and the experience tile answer from one source, so the two surfaces cannot disagree about whether the job stated one.
+ *
+ * Null means the job states no years at all (the chip prints UNKNOWN_EXPERIENCE). "Up to 3 yrs" is a ceiling rather
+ * than a minimum, so it reads as 0: there is nothing for a reader to fall short of.
+ */
+export function statedMinExperienceYears(
+  job: { title?: string | null; description?: string | null; experience?: unknown; min_experience_years?: unknown; max_experience_years?: unknown } | null | undefined
+): number | null {
+  const label = experienceFact(job);
+  if (!label) return null;
+  if (/^up to\s+\d/i.test(label)) return 0;
+  const m = label.match(/^(\d+)/);
+  return m ? Number(m[1]) : null;
+}
+
 export function jobFacts(job: FactSource): JobFacts {
   const workModel = workModelDetailLabel(job);
   const location = job.location?.trim() || UNKNOWN_LOCATION;

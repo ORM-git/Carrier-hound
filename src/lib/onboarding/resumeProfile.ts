@@ -320,6 +320,23 @@ function candidateMonthIndex(token: string, now: Date): number | null {
 }
 
 /**
+ * A row inside experience_json that is really a degree, not a job.
+ *
+ * The Resume page writes what the resume editor holds, and an education entry can land in experience_json: on a
+ * measured account a "B.Tech" row with 2014-2018 dates sat beside the real jobs. Counting it as employment merged the
+ * ranges into one run from 2014 and produced 12.6 years for a resume that says 8.4, and put "B.Tech" in the titles
+ * that feed the level and field readings. Structural keys decide first (an education-only shape is decisive), then the
+ * degree words, and the narrow set here deliberately excludes the two-letter forms ("MS", "BA") that real job titles
+ * use - "MS Dynamics Developer" is a job.
+ */
+const EDUCATION_ENTRY = /\b(bachelor'?s?|master'?s?|b\.?\s?tech|m\.?\s?tech|b\.?e\b|m\.?e\b|b\.?sc|m\.?sc|bca|mca|mba|bba|ph\.?d|doctorate|diploma|high school|class xii|hsc|ssc)\b/i;
+
+function isEducationEntry(e: Record<string, any>): boolean {
+  if (e.degree || e.institution || e.school || e.university || e.fieldOfStudy) return true;
+  return EDUCATION_ENTRY.test(String(e.role || e.title || ""));
+}
+
+/**
  * The same signals, mapped from a confirmed candidate_profiles row.
  *
  * The Resume page and onboarding Step 2 are two doors onto one resume, and until now only the onboarding door
@@ -335,7 +352,9 @@ export function profileFromCandidateRow(
 
   const skills = Array.isArray(row.skills) ? row.skills.filter((s): s is string => typeof s === "string") : [];
   const experience = Array.isArray(row.experience_json)
-    ? row.experience_json.filter((e): e is Record<string, any> => Boolean(e) && typeof e === "object")
+    ? row.experience_json
+        .filter((e): e is Record<string, any> => Boolean(e) && typeof e === "object")
+        .filter((e) => !isEducationEntry(e))
     : [];
   const titles = experience.map((e) => String(e.role || "")).filter((t) => t && !PLACEHOLDER.test(t));
 
