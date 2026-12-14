@@ -544,23 +544,24 @@ describe("/api/jobs/recommended preferred skills: ranking only, Pro only effect,
   });
   afterEach(() => { delete process.env.CM_PREFERRED_SKILLS_RANKING; delete process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS; db.failPreferredRead = false; db.cfEnv = undefined; });
 
-  it("flag off: identical order for everyone. Flag on: Pro moves the React job up within its tier, Free is unchanged, nothing is hidden", async () => {
+  it("the saved skill list no longer moves the order for anyone, Pro or Free, flag on or off", async () => {
+    // Owner, 14 Dec: saved preferred skills are out of the score, so the flag has nothing to boost. What it still does
+    // is allow the read; the assertions below are that the order is identical with it on and off, and across tiers.
     const proOff = await order("tok-pro");
     const freeOff = await order("tok-free");
     process.env.CM_PREFERRED_SKILLS_RANKING = "1";
     process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS = "true";
     const proOn = await order("tok-pro");
     const freeOn = await order("tok-free");
-    expect(proOn.slice().sort()).toEqual(proOff.slice().sort());
+    expect(proOn).toEqual(proOff);
     expect(freeOn).toEqual(freeOff);
-    expect(proOff.indexOf("CX Developer")).toBeGreaterThan(proOff.indexOf("Editor"));
-    expect(proOn.indexOf("CX Developer")).toBeLessThan(proOn.indexOf("Editor"));
+    expect(proOn.indexOf("CX Developer")).toBe(proOff.indexOf("CX Developer"));
   });
 
   const cx = (body: any) => body.jobs.find((j: any) => byTitle[j.id] === "CX Developer");
   const detail = async (id: string, token: string) => (await search(`id=${id}`, token)).body;
 
-  it("route parity: card (recommended) and detail (search?id=) show the same score for Pro with the boost on; Free equals its no-preference score", async () => {
+  it("route parity: card (recommended), detail (search?id=) and Free all show the same score with the flag on and off", async () => {
     const cxId = (rows as any[]).find((r) => r.title === "CX Developer").id;
     process.env.NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS = "true";
     const freeOff = cx((await recommended("pageSize=50", "tok-free")).body).matchScore;
@@ -570,7 +571,7 @@ describe("/api/jobs/recommended preferred skills: ranking only, Pro only effect,
     const freeCard = cx((await recommended("pageSize=50", "tok-free")).body);
     const proDetail = (await detail(cxId, "tok-pro")).jobs[0];
     const freeDetail = (await detail(cxId, "tok-free")).jobs[0];
-    expect(proCard.matchScore).toBeGreaterThan(proOff);
+    expect(proCard.matchScore).toBe(proOff);
     expect(proDetail.matchScore).toBe(proCard.matchScore);
     expect(freeCard.matchScore).toBe(freeOff);
     expect(freeDetail.matchScore).toBe(freeCard.matchScore);
@@ -614,7 +615,8 @@ describe("/api/jobs/recommended preferred skills: ranking only, Pro only effect,
     const on = await unlock("tok-pro");
     expect(on.status).toBe(200);
     expect(db.preferredReads).toBe(1);
-    expect(on.body.jobs[0].matchScore).toBeGreaterThan(off.body.jobs[0].matchScore);
+    // No boost on the unlock either: the number is the resume against the job.
+    expect(on.body.jobs[0].matchScore).toBe(off.body.jobs[0].matchScore);
     const card = cx((await recommended("pageSize=50", "tok-pro")).body);
     expect(on.body.jobs[0].matchScore).toBe(card.matchScore);
     expect(on.body.jobs[0].scoreRevision).toBe(card.scoreRevision);
@@ -639,7 +641,7 @@ describe("/api/jobs/recommended preferred skills: ranking only, Pro only effect,
     const det = (await detail(cxId, "tok-pro")).jobs[0];
     db.cfEnv = undefined;
     const off = cx((await recommended("pageSize=50", "tok-pro")).body);
-    expect(card.matchScore).toBeGreaterThan(off.matchScore);
+    expect(card.matchScore).toBe(off.matchScore);
     expect(det.matchScore).toBe(card.matchScore);
     expect(proJob.matchScore).toBe(card.matchScore);
   });

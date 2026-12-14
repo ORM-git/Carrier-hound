@@ -83,7 +83,10 @@ export function validateDataset(d: EvalDataset): void {
 /** Same pipeline as /api/jobs/recommended: rank, drop non-qualifying when personalized, cap per company. */
 export function rankLikeRecommendedFeed(jobs: EvalJob[], answers: OnboardingAnswers | null, now: number) {
   const ranked = rankJobsByRecommendation(jobs, answers, now);
-  const qualifying = hasOnboardingAnswers(answers) ? ranked.filter((j) => (j.matchScore ?? j._matchScore ?? 0) > 0) : ranked;
+  // Owner, 14 Dec: a row is never absent from the feed because of its score - the ranker drops the ineligible rows
+  // itself and a zero-scoring row is served. The old score>0 filter here emptied the eval list the moment the score
+  // became the resume against the job, so the eval was measuring nothing.
+  const qualifying = ranked;
   return capJobsPerCompany(qualifying, 3, 30);
 }
 

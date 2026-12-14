@@ -7,6 +7,7 @@
  */
 import { scoreJobRecommendation, type JobScoringCandidate, type OnboardingAnswers } from "@/lib/jobs/recommendations";
 import { computeFitDiagnostics, gradeForScore, toFitInput } from "@/lib/matcher/scoring";
+import { profileFromCandidateRow } from "@/lib/onboarding/resumeProfile";
 import type { CandidateProfile } from "@/lib/resume/types";
 
 export interface GoldenProfile { key: string; answers: OnboardingAnswers; candidate: CandidateProfile }
@@ -20,14 +21,43 @@ type Fit = typeof computeFitDiagnostics;
 /** Label exactly as the shared score is graded for display (withSharedScore: round, clamp 0-100, gradeForScore). */
 const label = (s: number) => gradeForScore(Math.max(0, Math.min(100, Math.round(s))));
 
+/**
+ * The answers a corpus profile is scored with. Exported so the mutation tests can build the same object: the mapped
+ * answers are a fresh object per call, so an identity check inside a wrapped scorer has to compare against this.
+ */
+const answersCache = new Map<GoldenProfile, OnboardingAnswers>();
+export function goldenAnswers(p: GoldenProfile, now: number): OnboardingAnswers {
+  if (p.answers.resumeProfile) return p.answers;
+  // One object per profile: the mutation tests compare the answers a wrapped scorer receives by identity, and a fresh
+  // object per call would make every wrapped run look like a different reader.
+  const cached = answersCache.get(p);
+  if (cached) return cached;
+  const built: OnboardingAnswers = {
+    ...p.answers,
+    resumeProfile: profileFromCandidateRow({
+      skills: p.candidate?.skills,
+      headline: p.candidate?.headline,
+      location: (p.candidate as { location?: string } | undefined)?.location,
+      experience_json: (p.candidate as { experience?: unknown } | undefined)?.experience,
+      education_json: (p.candidate as { education?: unknown } | undefined)?.education,
+    }, new Date(now)),
+  };
+  answersCache.set(p, built);
+  return built;
+}
+
 export function computeGolden(c: Pick<GoldenCorpus, "now" | "jobs" | "profiles">, score: Scorer = scoreJobRecommendation, fit: Fit = computeFitDiagnostics): GoldenRow[] {
   const now = Date.parse(c.now);
+  // Owner, 14 Dec: the score is the parsed resume against the job, and these profiles carry their resume as a
+  // CandidateProfile - the shape a resume confirmed on the Resume page has. Mapping it through the same door the app
+  // uses (profileFromCandidateRow) is what makes the corpus measure the real scorer; without it every pair scored 0
+  // and the whole golden read "low", which would have made the gate pass on nothing.
   const rows: GoldenRow[] = [];
   for (const j of c.jobs) {
     const fitInput = toFitInput({ id: j.id, title: j.title, company: j.company ?? undefined, location: j.location ?? undefined, remote: j.remote ?? undefined,
       remoteScope: j.remote_scope ?? undefined, category: j.category ?? undefined, skills: j.skills, description: j.description, salary: j.salary_text });
     for (const p of c.profiles) {
-      const s = score(j, p.answers, now).score;
+      const s = score(j, goldenAnswers(p, now), now).score;
       const f = fit(p.candidate, fitInput);
       rows.push({ job: j.id, profile: p.key, score: s, label: label(s), fitScore: f.score, fitLabel: f.scoreGrade });
     }
