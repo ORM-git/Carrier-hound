@@ -7,6 +7,7 @@ import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
+import { locationSummary } from "@/lib/jobs/locationParts";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
 
@@ -109,6 +110,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
   const showLocation = !canSeeLocation || !facts.locationRepeatsWorkModel;
   const arrivalAt = cmArrivalAt(job);
   // Card chips outside the score panel. Each one is a fact the row carries; nothing is inferred.
+  const location = locationSummary(facts.location);
   const chips: string[] = [];
   if (job.sponsorLikely === true) chips.push("H1B Sponsor Likely");
   return <>
@@ -192,34 +194,58 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
 
                                 {/* Role, tags and metadata remain one uninterrupted group. */}
 
-                                {/* Aligned 2-row × 3-column metadata grid, 16px SVG icons, 4px gap, 13px text.
-                                    Same six facts, same labels and values as the detail (owner, 12 Dec).
-                                    Owner, 13 Dec: salary moved to row 1, column 3 ("3rd column ke 1st row me payment
-                                    rakho") and the work model took the cell salary left in row 2. Each chip is placed in
-                                    its own cell instead of flowing, so the salary stays in column 3 even when the
-                                    location chip is suppressed for repeating the work model. */}
-                                <div data-testid="card-facts-desktop" className="grid grid-cols-3 grid-rows-2 gap-x-4 gap-y-2 text-[13px] font-semibold text-[#1E293B]">
+                                {/* Fact grid: two columns by three rows, as the reference draws it (owner, 14 Dec).
+                                    Same six facts, same labels and values as the detail (owner, 12 Dec); only the
+                                    shape changed. Reading order: location, work model / job type, level /
+                                    experience, salary. A location string that itself lists several places shows the
+                                    first and "+N more" (src/lib/jobs/locationParts.ts). */}
+                                <div data-testid="card-facts-desktop" className="grid grid-cols-2 grid-rows-3 gap-x-6 gap-y-2 text-[13px] font-semibold text-[#1E293B]">
                                   {/* Row 1, Col 1: Location (blurred placeholder for non-Pro; the real value never enters their DOM) */}
-                                  {showLocation && <div className="col-start-1 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    <MapPin className="w-4 h-4 text-[#475569] shrink-0" />
-                                    {canSeeLocation ? (
-                                      <span className="truncate" title={facts.location}>{facts.location}</span>
-                                    ) : (
-                                      <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
-                                    )}
-                                  </div>}
+                                  {showLocation && (
+                                    <div className="flex items-center gap-1.5 min-w-0 truncate h-5" title={canSeeLocation && location.extra > 0 ? location.all.join(" · ") : undefined}>
+                                      <MapPin className="w-4 h-4 text-[#475569] shrink-0" />
+                                      {canSeeLocation ? (
+                                        <>
+                                          <span className="truncate">{location.primary}</span>
+                                          {location.extra > 0 && (
+                                            <span data-testid="card-location-more" className="shrink-0 text-[#2563EB] font-semibold">+{location.extra} more</span>
+                                          )}
+                                        </>
+                                      ) : (
+                                        <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Location locked">••••••••••</span>
+                                      )}
+                                    </div>
+                                  )}
 
-                                  {/* Row 1, Col 2: Job type */}
+                                  {/* Row 1, Col 2: Work model */}
+                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
+                                    <Laptop className="w-4 h-4 text-[#475569] shrink-0" />
+                                    <span className="truncate">{facts.workModel}</span>
+                                  </div>
+
+                                  {/* Row 2, Col 1: Job type */}
                                   {facts.jobType && (
-                                    <div className="col-start-2 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5">
+                                    <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
                                       <Briefcase className="w-4 h-4 text-[#475569] shrink-0" />
                                       <span className="truncate">{facts.jobType}</span>
                                     </div>
                                   )}
 
-                                  {/* Row 1, Col 3: Salary (blurred placeholder for non-Pro; the real value never enters their DOM) */}
+                                  {/* Row 2, Col 2: Seniority level */}
+                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5">
+                                    <TrendingUp className="w-4 h-4 text-[#475569] shrink-0" />
+                                    <span className="truncate">{facts.level}</span>
+                                  </div>
+
+                                  {/* Row 3, Col 1: Experience. "0+ years" when the row states no requirement (owner, 13 Dec). */}
+                                  <div className="flex items-center gap-1.5 min-w-0 truncate h-5" data-testid="card-experience">
+                                    <Clock className="w-4 h-4 text-[#475569] shrink-0" />
+                                    <span className="truncate">{facts.experience}</span>
+                                  </div>
+
+                                  {/* Row 3, Col 2: Salary (blurred placeholder for non-Pro; the real value never enters their DOM) */}
                                   <div
-                                    className="col-start-3 row-start-1 flex items-center gap-1.5 min-w-0 truncate h-5"
+                                    className="flex items-center gap-1.5 min-w-0 truncate h-5"
                                     title={canSeeSalary && job.salary_original && job.salary_original !== job.salary ? `Original: ${job.salary_original}` : undefined}
                                   >
                                     {(canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-4 h-4 text-[#475569] shrink-0" />}
@@ -237,24 +263,6 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                     ) : (
                                       <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
                                     )}
-                                  </div>
-
-                                  {/* Row 2, Col 1: Seniority level */}
-                                  <div className="col-start-1 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    <TrendingUp className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate">{facts.level}</span>
-                                  </div>
-
-                                  {/* Row 2, Col 2: Experience. "0+ years" when the row states no requirement (owner, 13 Dec). */}
-                                  <div className="col-start-2 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5" data-testid="card-experience">
-                                    <Clock className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate">{facts.experience}</span>
-                                  </div>
-
-                                  {/* Row 2, Col 3: Work model */}
-                                  <div className="col-start-3 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    <Laptop className="w-4 h-4 text-[#475569] shrink-0" />
-                                    <span className="truncate">{facts.workModel}</span>
                                   </div>
                                 </div>
 
