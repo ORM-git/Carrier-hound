@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Search, Menu, X, LogOut, Settings, User as UserIcon, ChevronDown } from "lucide-react";
+import { Search, Menu, X, ChevronDown } from "lucide-react";
 import BrandIcon from "@/components/BrandIcon";
-import { NAV_ITEMS, prefetchFor } from "./AppIconRail";
+import { prefetchFor } from "./AppIconRail";
+import AppNavDrawer from "./AppNavDrawer";
+import AccountMenu from "./AccountMenu";
 import { signOutUser } from "@/lib/auth/session";
 import type { User } from "@supabase/supabase-js";
 
@@ -61,75 +63,12 @@ export default function AppTopBar({
   const mobileHide = mobileTabs ? "hidden sm:flex" : "flex";
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-  const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const drawerRef = useRef<HTMLDivElement>(null);
-  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const pathname = usePathname() || "";
   const router = useRouter();
   // Owner order 6 Dec (mobile only): the second row goes away on every page except the Jobs feed, which keeps its
   // hamburger + tabs row exactly as before. Elsewhere the hamburger moves up beside the logo.
   const keepSecondRow = Boolean(mobileTabs) || pathname === "/jobs" || pathname.startsWith("/jobs/");
-
-  // Mobile drawer focus trapping, initial focus, Escape key to close, and body scroll lock
-  useEffect(() => {
-    if (!drawerOpen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    // Move focus into the drawer upon opening
-    const timer = setTimeout(() => {
-      if (closeButtonRef.current) {
-        closeButtonRef.current.focus();
-      } else if (drawerRef.current) {
-        const first = drawerRef.current.querySelector<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-        );
-        first?.focus();
-      }
-    }, 0);
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setDrawerOpen(false);
-        menuButtonRef.current?.focus();
-        return;
-      }
-
-      if (e.key === "Tab") {
-        if (!drawerRef.current) return;
-        const focusables = Array.from(
-          drawerRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-          )
-        ).filter((el) => !el.hasAttribute("disabled") && !el.getAttribute("aria-hidden"));
-
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-
-        if (e.shiftKey) {
-          if (document.activeElement === first || !drawerRef.current.contains(document.activeElement)) {
-            e.preventDefault();
-            last.focus();
-          }
-        } else {
-          if (document.activeElement === last || !drawerRef.current.contains(document.activeElement)) {
-            e.preventDefault();
-            first.focus();
-          }
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      clearTimeout(timer);
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [drawerOpen]);
 
   const handleSignOut = async () => {
     await signOutUser();
@@ -389,77 +328,34 @@ export default function AppTopBar({
                 </button>
               )}
 
-              {/* Circular avatar with user's initial on #2563EB + full name bold 13px + Dropdown */}
-              <div className="relative max-md:hidden">
-                <button
-                  type="button"
-                  onClick={() => setAvatarMenuOpen((prev) => !prev)}
-                  aria-label="User avatar menu"
-                  aria-haspopup="true"
-                  aria-expanded={avatarMenuOpen}
-                  className="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded-full cursor-pointer"
-                >
-                  <div className="w-8 h-8 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
-                    {userInitial}
-                  </div>
-                  {pathname !== "/jobs" && (
-                    <span className="font-bold text-[13px] text-[#0F172A] hidden lg:inline truncate max-w-[120px]">
-                      {displayName}
-                    </span>
-                  )}
-                  <ChevronDown className={`w-3 h-3 text-[#475569] hidden sm:inline transition-transform ${avatarMenuOpen ? "rotate-180" : ""}`} />
-                </button>
-
-                {avatarMenuOpen && (
-                  <>
-                    <div className="fixed inset-0 z-40" role="presentation" onClick={() => setAvatarMenuOpen(false)} />
-                    <div
-                      data-testid="avatar-menu-dropdown"
-                      className="absolute right-0 top-full mt-2 w-56 bg-white border border-[#E2E8F0] rounded-xl shadow-xl z-50 overflow-hidden text-left py-1.5 animate-fadeIn"
-                    >
-                      <div className="px-4 py-2.5 border-b border-[#F1F5F9]">
-                        <p className="text-[11px] font-semibold text-[#475569] uppercase tracking-wider">Signed in as</p>
-                        <p className="text-[13px] font-bold text-[#0F172A] truncate mt-0.5">{displayName}</p>
-                        <p className="text-[11px] text-[#475569] truncate">{user?.email}</p>
-                      </div>
-
-                      <div className="p-1 space-y-0.5">
-                        <Link
-                          href="/profile"
-                          prefetch={prefetchFor("/profile", pathname)}
-                          onClick={() => setAvatarMenuOpen(false)}
-                          className="flex items-center gap-2.5 px-3 py-2 text-[13px] text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#2563EB] rounded-lg transition-colors font-medium"
-                        >
-                          <UserIcon className="w-4 h-4 text-[#475569]" />
-                          <span>Profile</span>
-                        </Link>
-                        <Link
-                          href="/settings"
-                          prefetch={prefetchFor("/settings", pathname)}
-                          onClick={() => setAvatarMenuOpen(false)}
-                          className="flex items-center gap-2.5 px-3 py-2 text-[13px] text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#2563EB] rounded-lg transition-colors font-medium"
-                        >
-                          <Settings className="w-4 h-4 text-[#475569]" />
-                          <span>Settings</span>
-                        </Link>
-                        <div className="my-1 border-t border-[#F1F5F9]" />
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            setAvatarMenuOpen(false);
-                            await signOutUser();
-                            router.push("/");
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] text-[#DC2626] hover:bg-[#FEF2F2] rounded-lg transition-colors font-medium text-left cursor-pointer"
-                        >
-                          <LogOut className="w-4 h-4" />
-                          <span>Sign Out</span>
-                        </button>
-                      </div>
+              {/* Circular avatar with user's initial on #2563EB + full name bold 13px + Dropdown.
+                  The panel itself is AccountMenu, which the Radar globe's own header uses too. */}
+              <AccountMenu
+                user={user}
+                pathname={pathname}
+                onSignOut={handleSignOut}
+                className="max-md:hidden"
+                trigger={({ open, toggle }) => (
+                  <button
+                    type="button"
+                    onClick={toggle}
+                    aria-label="User avatar menu"
+                    aria-haspopup="true"
+                    aria-expanded={open}
+                    className="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded-full cursor-pointer"
+                  >
+                    <div className="w-8 h-8 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
+                      {userInitial}
                     </div>
-                  </>
+                    {pathname !== "/jobs" && (
+                      <span className="font-bold text-[13px] text-[#0F172A] hidden lg:inline truncate max-w-[120px]">
+                        {displayName}
+                      </span>
+                    )}
+                    <ChevronDown className={`w-3 h-3 text-[#475569] hidden sm:inline transition-transform ${open ? "rotate-180" : ""}`} />
+                  </button>
                 )}
-              </div>
+              />
 
               {/* Plan Pill ("Free" or "Pro") with neutral outline */}
               {!hidePlanPill && isPro !== undefined && (
@@ -530,153 +426,16 @@ export default function AppTopBar({
         )}
       </header>
 
-      {/* =================================================================== */}
-      {/* MOBILE FULL-HEIGHT DRAWER (0.3s cubic-bezier slide-in from left)    */}
-      {/* =================================================================== */}
-      {/* Backdrop: raised to z-[60] above CookieNotice z-50 */}
-      <div
-        role="presentation"
-        onClick={() => {
-          setDrawerOpen(false);
-          menuButtonRef.current?.focus();
-        }}
-        className={`fixed inset-0 bg-[#0F172A]/60 z-[60] transition-opacity duration-300 md:hidden ${
-          drawerOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
-        }`}
+      <AppNavDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        user={user}
+        isPro={isPro}
+        authResolved={authResolved}
+        pathname={pathname}
+        onSignOut={handleSignOut}
+        returnFocusRef={menuButtonRef}
       />
-
-      {/* Drawer: raised to z-[61] above backdrop z-[60] and CookieNotice z-50; scrollable on short screens */}
-      <div
-        ref={drawerRef}
-        id="mobile-nav-drawer"
-        role="dialog"
-        aria-label="Mobile Navigation"
-        aria-modal="true"
-        aria-hidden={!drawerOpen}
-        inert={(!drawerOpen ? "" : undefined) as any}
-        className={`fixed inset-y-0 left-0 z-[61] w-full max-w-[280px] bg-white h-full shadow-2xl flex flex-col justify-between p-5 transition-transform duration-300 ease-[cubic-bezier(0.2,0,0,1)] md:hidden overflow-y-auto overscroll-contain ${
-          drawerOpen ? "translate-x-0" : "-translate-x-full invisible pointer-events-none"
-        }`}
-      >
-        <div className="space-y-4 min-h-0">
-          {/* Header: Brand Logo + Close */}
-          <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
-            <Link
-              href="/"
-              onClick={() => setDrawerOpen(false)}
-              aria-label="Career Monke home"
-              className="flex items-center min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
-            >
-              <BrandIcon variant="full" width={32} height={39} className="h-8 w-auto" />
-            </Link>
-            <button
-              ref={closeButtonRef}
-              type="button"
-              onClick={() => {
-                setDrawerOpen(false);
-                menuButtonRef.current?.focus();
-              }}
-              aria-label="Close navigation menu"
-              className="inline-flex items-center justify-center w-10 h-10 min-h-[44px] min-w-[44px] rounded-full text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-
-          {/* Navigation Links */}
-          <nav aria-label="Mobile Primary Navigation" className="space-y-1">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = item.isActive(pathname);
-              return (
-                <Link
-                  key={item.id}
-                  href={item.href}
-                  prefetch={prefetchFor(item.href, pathname)}
-                  onClick={() => setDrawerOpen(false)}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex items-center gap-3 px-3 py-2 min-h-[44px] rounded-xl text-[14px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                    active
-                      ? "bg-[#EFF6FF] text-[#2563EB] font-bold"
-                      : "text-[#475569] hover:text-[#0F172A] hover:bg-[#F8FAFC] font-medium"
-                  }`}
-                >
-                  <Icon className="w-5 h-5 stroke-[1.75] shrink-0" />
-                  <span>{item.label}</span>
-                </Link>
-              );
-            })}
-
-            {/* Settings Link */}
-            <Link
-              href="/settings"
-              prefetch={prefetchFor("/settings", pathname)}
-              onClick={() => setDrawerOpen(false)}
-              aria-current={pathname === "/settings" ? "page" : undefined}
-              className={`flex items-center gap-3 px-3 py-2 min-h-[44px] rounded-xl text-[14px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                pathname === "/settings"
-                  ? "bg-[#EFF6FF] text-[#2563EB] font-bold"
-                  : "text-[#475569] hover:text-[#0F172A] hover:bg-[#F8FAFC] font-medium"
-              }`}
-            >
-              <Settings className="w-5 h-5 stroke-[1.75] shrink-0" />
-              <span>Settings</span>
-            </Link>
-          </nav>
-        </div>
-
-        {/* Drawer Footer: User Profile & Sign Out (User) OR Log In & Get Started (Guest) */}
-        <div className="pt-3 border-t border-[#E2E8F0] space-y-2 shrink-0">
-          {user ? (
-            <>
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
-                  {userInitial}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13px] font-bold text-[#0F172A] truncate">
-                    {displayName}
-                  </p>
-                  <p className="text-[11px] text-[#475569] truncate">
-                    {user?.email || "Signed in"}
-                  </p>
-                </div>
-                {isPro !== undefined && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shrink-0">
-                    {isPro ? "Pro" : "Free"}
-                  </span>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2 rounded-xl text-[14px] font-medium text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>Sign Out</span>
-              </button>
-            </>
-          ) : !authResolved ? null : (
-            <div className="space-y-2">
-              <Link prefetch={false}
-                href="/login"
-                onClick={() => setDrawerOpen(false)}
-                className="w-full min-h-[44px] rounded-full border border-[#CBD5E1] text-[#0F172A] hover:bg-[#F1F5F9] flex items-center justify-center font-medium text-[14px] transition-colors"
-              >
-                Log in
-              </Link>
-              <Link prefetch={false}
-                href="/signup"
-                onClick={() => setDrawerOpen(false)}
-                className="w-full min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white flex items-center justify-center font-medium text-[14px] shadow-sm transition-colors"
-              >
-                Get started
-              </Link>
-            </div>
-          )}
-        </div>
-      </div>
     </>
   );
 }

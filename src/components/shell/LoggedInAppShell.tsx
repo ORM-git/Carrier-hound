@@ -21,6 +21,13 @@ interface LoggedInAppShellProps {
   hideFooter?: boolean;
   /** The page renders its own <h1>; the bar's label then stops being a heading. */
   hasOwnPageHeading?: boolean;
+  /**
+   * The page draws its own header and must not get the white app bar above it. Radar only: the globe's dark
+   * header carries the same hamburger, account menu and plan link, so leaving the bar in place stacked two
+   * navbars on top of each other (owner, 14 Dec). Nothing else about the shell changes: the icon rail, main and
+   * footer stay, and every page that does not pass this keeps its bar exactly as it is.
+   */
+  hideTopBar?: boolean;
   children: React.ReactNode;
 }
 
@@ -35,6 +42,7 @@ export default function LoggedInAppShell({
   mainClassName,
   hideFooter = false,
   hasOwnPageHeading = false,
+  hideTopBar = false,
   children,
 }: LoggedInAppShellProps) {
   const { isExpanded } = useSidebarMode();
@@ -65,16 +73,18 @@ export default function LoggedInAppShell({
           isExpanded ? "md:pl-[240px]" : "md:pl-[72px]"
         }`}
       >
-        <AppTopBar
-          pageLabel={pageLabel}
-          tabs={tabs}
-          searchValue={searchValue}
-          onSearchChange={onSearchChange}
-          searchPlaceholder={searchPlaceholder}
-          user={user}
-          isPro={isPro}
-          hasOwnPageHeading={hasOwnPageHeading}
-        />
+        {!hideTopBar && (
+          <AppTopBar
+            pageLabel={pageLabel}
+            tabs={tabs}
+            searchValue={searchValue}
+            onSearchChange={onSearchChange}
+            searchPlaceholder={searchPlaceholder}
+            user={user}
+            isPro={isPro}
+            hasOwnPageHeading={hasOwnPageHeading}
+          />
+        )}
         <main id="main-content" className={mainClassName || "flex-1 min-w-0"}>
           {children}
         </main>

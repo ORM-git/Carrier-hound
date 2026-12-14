@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import { radarCityBucket } from "@/lib/geo/radarCityBucket";
 import { readFileSync } from "node:fs";
@@ -211,7 +211,9 @@ beforeEach(() => {
   vi.stubGlobal("requestAnimationFrame", (cb: any) => setTimeout(() => cb(performance.now()), 16));
   vi.stubGlobal("cancelAnimationFrame", (id: any) => clearTimeout(id));
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  // next/link (the drawer and the account menu in the globe's header) unobserves on unmount, so the stub
+  // needs it: without it every teardown threw "observer.unobserve is not a function".
+  vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
 });
 
@@ -221,9 +223,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** Listeners the globe added on its own elements or on window, i.e. the ones its teardown owes us. */
+/**
+ * Listeners the globe added on its own elements or on window, i.e. the ones its teardown owes us.
+ *
+ * The header slot is excluded: it holds React-portalled controls (the plan link and the account menu), and
+ * React attaches its own delegated listeners to any container it renders a portal into. Those belong to
+ * React and leave with the React root, not with the globe's runtime. The hamburger that opens the drawer
+ * lives in the ported header itself rather than in the slot, so the teardown below still covers it.
+ */
 function globeListeners() {
-  const owned = (t: any) => t === window || t === document || (t?.closest && t.closest(".cm-globe-root"));
+  const owned = (t: any) =>
+    t === window ||
+    t === document ||
+    (t?.closest && t.closest(".cm-globe-root") && !t.closest("#cmHeaderActions"));
   return h.added.filter((l) => owned(l.target));
 }
 
@@ -256,6 +268,24 @@ describe("the ported globe builds and draws real cities", () => {
     const { container } = render(<CmGlobe />);
     await waitFor(() => expect(h.fetched.some((u) => u.startsWith("/api/radar"))).toBe(true), { timeout: 4000 });
     await waitFor(() => expect(container.querySelectorAll(".pin").length).toBe(CITIES.length), { timeout: 4000 });
+  }, 30000);
+
+  it("opens the app's navigation drawer from the header's hamburger", async () => {
+    // The globe's dark header is the only header on /radar now, so its hamburger has to open the same
+    // drawer the white app bar opened on every other page (owner, 14 Dec).
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { container } = render(<CmGlobe />);
+    const menuButton = container.querySelector("#menuBtn") as HTMLElement;
+    expect(menuButton).toBeTruthy();
+    expect(menuButton.getAttribute("aria-controls")).toBe("cm-radar-nav-drawer");
+
+    const drawer = screen.getByLabelText("Mobile Navigation");
+    expect(drawer.getAttribute("id")).toBe("cm-radar-nav-drawer");
+    expect(drawer.getAttribute("aria-hidden")).toBe("true");
+
+    fireEvent.click(menuButton);
+    expect(drawer.getAttribute("aria-hidden")).toBe("false");
+    expect(menuButton.getAttribute("aria-expanded")).toBe("true");
   }, 30000);
 
   it("opens the drawer from a pin and lists the jobs the route returns", async () => {
@@ -365,6 +395,8 @@ describe("the ported globe builds and draws real cities", () => {
     await waitFor(() => expect(h.renders).toBeGreaterThan(0), { timeout: 4000 });
     expect(container.querySelectorAll(".pin").length).toBe(CITIES.length);
 
+    // The header's hamburger is the page's only navigation control now that the app bar is gone from
+    // /radar, so the component binds it - and has to unbind it with everything else.
     const owed = globeListeners();
     expect(owed.length).toBeGreaterThan(0);
     // The harness has to see window listeners, not just document and element ones: in jsdom window's
