@@ -4,6 +4,11 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import BrandIcon from "@/components/BrandIcon";
 import { X, ChevronRight, ChevronLeft, Check } from "lucide-react";
 
+/** How long the tour waits for its first anchor before showing a step with nothing to point at. */
+const TOUR_ANCHOR_WAIT_MS = 2500;
+/** How often it looks again while waiting: short enough to start as soon as the feed paints. */
+const TOUR_ANCHOR_POLL_MS = 150;
+
 export interface TourStepDefinition {
   id: string;
   anchorSelector: string;
@@ -135,14 +140,57 @@ export default function JobsProductTour({
   }, [findVisibleTarget]);
 
   const [availableSteps, setAvailableSteps] = useState<TourStepDefinition[]>([]);
+  /**
+   * The step shown when there is nothing to anchor on.
+   *
+   * Owner's call, 14 Dec: if the anchors never arrive, show the tour anyway instead of completing into the sign-up
+   * hand-off. The first step's existing copy, centred, no spotlight - Done moves the funnel on with the reader's
+   * consent rather than behind their back.
+   */
+  const [unanchoredStep, setUnanchoredStep] = useState<TourStepDefinition | null>(null);
 
+  /**
+   * Anchors that have not arrived yet are not a finished tour.
+   *
+   * This effect used to call onComplete() the moment it found nothing to anchor on. When the tour activates before the
+   * demo feed has painted, no anchor exists yet, so it completed instantly - and completion in the demo is the
+   * sign-up hand-off. Live on 14 Dec that put a guest who clicked a category on /signup with no tour, about half the
+   * time (reproduced twice in four cold attempts on buildId fe0b28ea3374). The guard in updateTargetPosition could not
+   * help: this effect ran first.
+   *
+   * So it waits: poll for a short window, start as soon as an anchor appears, and if none ever does, show the first
+   * step unanchored rather than completing. The wait is bounded because a tour that never starts is its own dead end.
+   */
   useEffect(() => {
     if (!isActive) return;
     const visible = getVisibleSteps();
     setAvailableSteps(visible);
-    if (visible.length === 0) {
-      onComplete();
+    if (visible.length > 0) {
+      setUnanchoredStep(null);
+      return;
     }
+
+    let cancelled = false;
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      if (cancelled) return;
+      const later = getVisibleSteps();
+      if (later.length > 0) {
+        clearInterval(timer);
+        setUnanchoredStep(null);
+        setAvailableSteps(later);
+        return;
+      }
+      if (Date.now() - startedAt >= TOUR_ANCHOR_WAIT_MS) {
+        clearInterval(timer);
+        setAvailableSteps([TOUR_STEPS[0]]);
+        setUnanchoredStep(TOUR_STEPS[0]);
+      }
+    }, TOUR_ANCHOR_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [isActive, getVisibleSteps, onComplete]);
 
   // One report per active step, including the first one on mount, so the caller's index always matches what the
@@ -164,7 +212,7 @@ export default function JobsProductTour({
     }
   }, [isActive]);
 
-  const activeStep = availableSteps[currentStepIndex];
+  const activeStep = unanchoredStep ?? availableSteps[currentStepIndex];
 
   // Update target rect with viewport awareness
   const updateTargetPosition = useCallback(() => {
@@ -269,26 +317,34 @@ export default function JobsProductTour({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isActive, handleKeyDown]);
 
-  if (!isActive || !activeStep || !targetRect) return null;
+  if (!isActive || !activeStep || (!targetRect && !unanchoredStep)) return null;
 
   const isLastStep = currentStepIndex >= availableSteps.length - 1;
   const padding = 6;
+  const centred = Boolean(unanchoredStep);
 
   // Viewport-aware card position calculation
   const cardWidth = Math.min(360, window.innerWidth - 32);
   const cardHeight = 220; // approximate estimate
-  const spaceBelow = window.innerHeight - (targetRect.top + targetRect.height + padding);
-  const placeAbove = spaceBelow < cardHeight && targetRect.top > cardHeight;
 
-  let cardTop = placeAbove
-    ? Math.max(16, targetRect.top - cardHeight - 12)
-    : targetRect.top + targetRect.height + padding + 12;
-
-  let cardLeft = targetRect.left;
-  if (cardLeft + cardWidth > window.innerWidth - 16) {
-    cardLeft = window.innerWidth - cardWidth - 16;
+  let cardTop: number;
+  let cardLeft: number;
+  if (centred || !targetRect) {
+    // Nothing to sit beside: centre the card and drop the spotlight so the step reads on its own.
+    cardTop = Math.max(16, Math.round((window.innerHeight - cardHeight) / 2));
+    cardLeft = Math.max(16, Math.round((window.innerWidth - cardWidth) / 2));
+  } else {
+    const spaceBelow = window.innerHeight - (targetRect.top + targetRect.height + padding);
+    const placeAbove = spaceBelow < cardHeight && targetRect.top > cardHeight;
+    cardTop = placeAbove
+      ? Math.max(16, targetRect.top - cardHeight - 12)
+      : targetRect.top + targetRect.height + padding + 12;
+    cardLeft = targetRect.left;
+    if (cardLeft + cardWidth > window.innerWidth - 16) {
+      cardLeft = window.innerWidth - cardWidth - 16;
+    }
+    if (cardLeft < 16) cardLeft = 16;
   }
-  if (cardLeft < 16) cardLeft = 16;
 
   return (
     <div
@@ -297,18 +353,20 @@ export default function JobsProductTour({
       aria-modal="true"
       className="fixed inset-0 z-50 pointer-events-auto"
     >
-      {/* Target spotlight cutout */}
-      <div
-        className="fixed rounded-xl transition-all duration-300 ease-out pointer-events-none"
-        style={{
-          top: `${Math.max(0, targetRect.top - padding)}px`,
-          left: `${Math.max(0, targetRect.left - padding)}px`,
-          width: `${targetRect.width + padding * 2}px`,
-          height: `${targetRect.height + padding * 2}px`,
-          boxShadow: "0 0 0 9999px rgba(15, 23, 42, 0.7)",
-          border: "2px solid #3B82F6",
-        }}
-      />
+      {/* Target spotlight cutout - none when the tour had nothing to anchor on. */}
+      {targetRect && !centred && (
+        <div
+          className="fixed rounded-xl transition-all duration-300 ease-out pointer-events-none"
+          style={{
+            top: `${Math.max(0, targetRect.top - padding)}px`,
+            left: `${Math.max(0, targetRect.left - padding)}px`,
+            width: `${targetRect.width + padding * 2}px`,
+            height: `${targetRect.height + padding * 2}px`,
+            boxShadow: "0 0 0 9999px rgba(15, 23, 42, 0.7)",
+            border: "2px solid #3B82F6",
+          }}
+        />
+      )}
 
       {/* Tour Card */}
       <div
