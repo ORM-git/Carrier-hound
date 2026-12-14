@@ -23,6 +23,7 @@ import { createLogger } from "@/lib/observability/logger";
 import { evaluateCompanyProfileFreshness } from "@/lib/company-profile/enrichment";
 import { isEligibleCompanyJob, sanitizeCompanyProfile, type CompanyProfile } from "@/lib/company-profile/types";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/pro" } });
 
@@ -410,7 +411,7 @@ export async function GET(req: Request) {
         return NextResponse.json(parsed, { status: 500 });
       }
     } catch {}
-    log.error("GET error", { error: err?.message || String(err) });
+    log.error("GET error", routeErrorContext("GET /api/jobs/pro", err));
     reportRequestErrorToSentry(req, err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
