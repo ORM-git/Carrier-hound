@@ -284,9 +284,8 @@ export async function POST(req: Request) {
       });
     }
 
-    // Offer orders: the offer has no time limit (owner, 14 Dec 2026), so this only proves the order's offer is
-    // still the caller's. The offer_id link is read separately so a database without the column (migration
-    // 20261204c not applied) cannot have offer orders and verify is unchanged.
+    // Offer orders: refuse once the offer expired beyond the grace window. The offer_id link is read separately so a
+    // database without the column (migration 20261204c not applied) cannot have offer orders and verify is unchanged.
     {
       let linkedOfferId: string | null = null;
       try {

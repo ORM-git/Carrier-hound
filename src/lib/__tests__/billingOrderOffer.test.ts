@@ -174,6 +174,7 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
   });
 
   it.each([
+    ["expired", { expired: true }, 409, "OFFER_EXPIRED"],
     ["already paid before the offer was issued (wheel eligibility)", { consumed: true }, 409, "OFFER_USED"],
     ["someone else's / wrong id", { id: "22222222-2222-4222-8222-222222222222" }, 409, "OFFER_INVALID"],
     ["unexpected percent", { percent: 95 }, 409, "OFFER_INVALID"],
@@ -184,18 +185,6 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
     expect((await res.json()).code).toBe(code);
     expect(state.fetchFn).not.toHaveBeenCalled();
     expect(state.admin.calls.paymentOrdersInsert).toBe(0);
-  });
-
-  it("a lapsed offer is accepted: the clock no longer refuses it, and the discount is honoured server side", async () => {
-    // Owner, 14 Dec 2026: the 40% offer has no time limit. expires_at is ten days past and the database still
-    // reports expired true; the order is priced at 40% off and nothing about the clock is consulted.
-    state.offerRow = offerRow({ expired: true, expires_at: "2026-12-04T00:10:00Z", server_now: "2026-12-14T00:00:00Z" });
-    const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
-    expect(res.status).toBe(200);
-    expect(rzpBody().amount).toBe(47900);
-    expect(rzpBody().notes).toMatchObject({ offer_id: OFFER_ID, offer_percent: "40" });
-    expect(state.fetchFn).toHaveBeenCalledTimes(1);
-    expect(state.admin.calls.inserted[0]).toMatchObject({ amount_paise: 47900, offer_id: OFFER_ID });
   });
 
   it("no offer row, bad id format, lookup error: refused, never a silent full-price order", async () => {
@@ -275,7 +264,7 @@ describe("POST /api/billing/razorpay/order first-payment offer", () => {
     expect(rzpBody().notes).toMatchObject({ offer_id: OFFER_ID, offer_percent: "40", code: "weekly" });
   });
 
-  it("a paid discounted order for ANOTHER plan does not block this plan: every plan buyable once (owner, 5 Dec)", async () => {
+  it("a paid discounted order for ANOTHER plan does not block this plan: every plan buyable once in the window (owner, 5 Dec)", async () => {
     state.openOrders = [{ provider_order_id: "order_old", amount_paise: 29900, currency: "INR", mode: "test", status: "paid", plan_code: "weekly" }];
     const res = await POST(makeRequest({ planId: "monthly", offerId: OFFER_ID }));
     expect(res.status).toBe(200);

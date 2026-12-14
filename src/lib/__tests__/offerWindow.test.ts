@@ -1,70 +1,43 @@
 import { describe, it, expect } from "vitest";
-import {
-  OFFER_WINDOW_MINUTES,
-  offerStatus,
-  toOfferView,
-  validateOfferForOrder,
-  checkOfferOrderStillPayable,
-} from "@/lib/billing/offers";
+import { OFFER_MINUTES } from "@/lib/billing/offers";
+import { offerCountdown } from "@/lib/billing/offerCountdown";
 import { safeInternalPath } from "@/lib/billing/returnTo";
-import { PLAN_DEFINITIONS } from "@/lib/billing/quota";
 
 /**
- * Owner, 14 Dec 2026: "24 hours nhi banana, 40 unlimited chalte rahe". The 40% offer had a 10-minute window
- * on 5 Dec, then 24 hours on 14 Dec; it now has no time limit at all and lasts until it is used. The percent,
- * the prices and the first-payment-only rule are untouched; only the clock went.
+ * Owner, 14 Dec 2026: the 40% offer lasts 24 hours, not the 10 minutes it was given on 5 Dec. The percent,
+ * the prices and the used/lapsed lock are untouched; only the window moved.
  */
-const ID = "11111111-1111-4111-8111-111111111111";
-const row = (o: Record<string, unknown> = {}) => ({
-  id: ID,
-  plan_code: "monthly",
-  percent: 40,
-  issued_at: "2026-12-04T00:00:00Z",
-  expires_at: "2026-12-04T00:10:00Z", // long past
-  server_now: "2026-12-14T00:00:00Z",
-  expired: true, // the database still reports it; nothing here acts on it
-  consumed: false,
-  ...o,
+describe("offer window", () => {
+  it("is 24 hours, and stays inside the duration the database function accepts", () => {
+    expect(OFFER_MINUTES).toBe(1440);
+    expect(OFFER_MINUTES).toBe(24 * 60);
+    // public.issue_pricing_offer raises 'invalid offer duration' above 1440 minutes.
+    expect(OFFER_MINUTES).toBeLessThanOrEqual(1440);
+  });
 });
-const admin = (r: any, err: any = null) => ({ rpc: async () => ({ data: r ? [r] : [], error: err }) });
-const monthly = { type: "plan", code: "monthly", amount_paise: PLAN_DEFINITIONS.monthly.price_paise };
 
-describe("the 40% offer has no time limit", () => {
-  it("a row whose window closed long ago is still an active offer", () => {
-    expect(offerStatus({ consumed: false })).toBe("active");
-    expect(offerStatus({ consumed: true })).toBe("used");
-    const view = toOfferView(row() as any);
-    expect(view.status).toBe("active");
-    // Nothing to count down: the view carries no deadline at all.
-    expect("expiresAt" in view).toBe(false);
-    expect("serverNow" in view).toBe(false);
-  });
-
-  it("the order path prices a lapsed row at 40% off instead of refusing it", async () => {
-    const r = await validateOfferForOrder(admin(row({ expired: true })), "u1", ID, monthly);
-    expect(r).toMatchObject({ ok: true, percent: 40 });
-  });
-
-  it("a paid order still ends it (first payment only, owner 5 Dec)", async () => {
-    expect(await validateOfferForOrder(admin(row({ consumed: true })), "u1", ID, monthly)).toMatchObject({
-      ok: false,
-      code: "OFFER_USED",
+describe("offerCountdown", () => {
+  it("shows hours and minutes while an hour or more is left", () => {
+    expect(offerCountdown(24 * 60 * 60 * 1000)).toEqual({
+      primary: "24", primaryUnit: "hr", secondary: "00", secondaryUnit: "min", text: "24h 00m",
+    });
+    expect(offerCountdown(23 * 60 * 60 * 1000 + 59 * 60 * 1000)).toEqual({
+      primary: "23", primaryUnit: "hr", secondary: "59", secondaryUnit: "min", text: "23h 59m",
     });
   });
 
-  it("the verify gate only proves the offer is the caller's, never that a clock still runs", async () => {
-    expect(await checkOfferOrderStillPayable(admin(row({ expired: true })), "u1", ID)).toEqual({ ok: true });
-    expect(
-      await checkOfferOrderStillPayable(admin(row()), "u1", "22222222-2222-4222-8222-222222222222")
-    ).toMatchObject({ ok: false, code: "OFFER_UNAVAILABLE" });
-    expect(await checkOfferOrderStillPayable(admin(null), "u1", ID)).toMatchObject({ ok: false, code: "OFFER_UNAVAILABLE" });
+  it("falls back to minutes and seconds under an hour, as a short window always showed", () => {
+    expect(offerCountdown(59 * 60 * 1000 + 58 * 1000)).toEqual({
+      primary: "59", primaryUnit: "min", secondary: "58", secondaryUnit: "sec", text: "59:58",
+    });
+    expect(offerCountdown(0)).toEqual({
+      primary: "00", primaryUnit: "min", secondary: "00", secondaryUnit: "sec", text: "00:00",
+    });
   });
 
-  it("the duration handed to the database stays inside what the function accepts", () => {
-    // public.issue_pricing_offer raises 'invalid offer duration' above 1440 minutes. That argument is storage,
-    // not a validity rule: nothing reads expires_at to decide whether an offer still works.
-    expect(OFFER_WINDOW_MINUTES).toBe(24 * 60);
-    expect(OFFER_WINDOW_MINUTES).toBeLessThanOrEqual(1440);
+  it("never counts below zero and survives a bad reading", () => {
+    expect(offerCountdown(-5000).text).toBe("00:00");
+    expect(offerCountdown(Number.NaN).text).toBe("00:00");
   });
 });
 
