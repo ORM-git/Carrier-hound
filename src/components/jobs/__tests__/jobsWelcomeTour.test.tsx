@@ -3,7 +3,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import FirstJobsWelcome from "../FirstJobsWelcome";
-import JobsProductTour, { TOUR_STEPS } from "../JobsProductTour";
+import JobsProductTour, { TOUR_STEPS, FILTERS_STEP_LOCKED_DESCRIPTION } from "../JobsProductTour";
 import {
   shouldShowFirstJobsWelcome,
   consumeFirstRunMarker,
@@ -496,5 +496,34 @@ describe("Jobs welcome/tour: desktop integration contracts", () => {
     fireEvent.click(screen.getByLabelText(/Senior Level/));
     fireEvent.click(screen.getByText("Confirm & See Jobs"));
     expect(onConfirm).toHaveBeenCalledWith(["entry", "senior"]);
+  });
+});
+
+// Owner, 14 Dec: every filter except category is locked for a free reader and a tap opens the paywall. The filters
+// step must therefore invite that tap instead of promising filters the reader cannot use.
+describe("the filters step, when filters are locked", () => {
+  afterEach(cleanup);
+
+  function mountTour(filtersLocked?: boolean) {
+    for (const anchor of ["tour-score", "tour-filters", "tour-company", "tour-card-facts", "tour-job-details"]) {
+      const el = document.createElement("button");
+      el.setAttribute("data-tour", anchor);
+      document.body.appendChild(el);
+    }
+    render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} filtersLocked={filtersLocked} />);
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+  }
+
+  it("asks the reader to tap, and does not promise filters the paywall owns", () => {
+    mountTour(true);
+    expect(screen.getByText("Adjust Your Job Preferences")).toBeInTheDocument();
+    expect(screen.getByText(FILTERS_STEP_LOCKED_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByText(/Narrow the list anytime/)).not.toBeInTheDocument();
+  });
+
+  it("a reader who is not locked keeps the original line", () => {
+    mountTour(false);
+    expect(screen.getByText(/Narrow the list anytime by location, job type, work model and experience level\./)).toBeInTheDocument();
+    expect(screen.queryByText(FILTERS_STEP_LOCKED_DESCRIPTION)).not.toBeInTheDocument();
   });
 });

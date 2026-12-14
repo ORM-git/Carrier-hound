@@ -3938,6 +3938,8 @@ function JobsPageInner() {
           isActive={demo ? demoPhase === "tour" && demoFeed.status === "ready" : tourActive && !welcomeOpen}
           onComplete={demo ? exitDemoToPricing : endTour}
           onExit={demo ? endDemoTour : endTour}
+          // A guest on the demo is never Pro, so the filters step must not promise filters the paywall owns.
+          filtersLocked={demo ? true : !isPro}
         />
       )}
     </div>

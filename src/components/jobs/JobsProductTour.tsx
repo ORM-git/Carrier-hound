@@ -44,6 +44,14 @@ export const TOUR_STEPS: TourStepDefinition[] = [
   },
 ];
 
+/**
+ * Owner, 14 Dec: every filter except category is locked for a free reader, and any tap opens the tracker paywall.
+ * The filters step therefore invites the tap instead of promising filters the reader cannot use - the paywall is
+ * what explains Pro. Pro readers keep the original line, which is true for them.
+ */
+export const FILTERS_STEP_LOCKED_DESCRIPTION =
+  "Tap a filter to see what Pro unlocks - the category you picked stays free.";
+
 export interface JobsProductTourProps {
   isActive: boolean;
   onComplete: () => void;
@@ -54,6 +62,8 @@ export interface JobsProductTourProps {
    * apart from a step change without the index (owner's funnel lane, 14 Dec). Completion stays the fallback.
    */
   onStepChange?: (index: number, total: number) => void;
+  /** True when filters other than category open the paywall for this reader (see FILTERS_STEP_LOCKED_DESCRIPTION). */
+  filtersLocked?: boolean;
 }
 
 interface TargetRect {
@@ -68,6 +78,7 @@ export default function JobsProductTour({
   onComplete,
   onExit,
   onStepChange,
+  filtersLocked = false,
 }: JobsProductTourProps) {
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
   // Held in a ref so a caller passing a fresh lambda each render does not re-fire the report on every render.
@@ -321,7 +332,7 @@ export default function JobsProductTour({
           {activeStep.title}
         </h3>
         <p className="text-xs text-slate-600 leading-relaxed mb-4">
-          {activeStep.description}
+          {filtersLocked && activeStep.id === "filters" ? FILTERS_STEP_LOCKED_DESCRIPTION : activeStep.description}
         </p>
 
         {/* Navigation Actions */}
