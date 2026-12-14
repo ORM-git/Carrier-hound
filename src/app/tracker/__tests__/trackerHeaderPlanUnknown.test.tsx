@@ -8,6 +8,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
 const h = vi.hoisted(() => ({
   pro: { isPro: false, isDefinitive: true } as any,
+  hang: false,
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
@@ -20,7 +21,9 @@ vi.mock("next/link", () => ({
 }));
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => ({ id: "tracker-user", email: "fixture@example.invalid" }) }));
-vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => h.pro }));
+vi.mock("@/lib/billing/subscription", () => ({
+  getProAccessStatus: async () => (h.hang ? new Promise(() => {}) : h.pro),
+}));
 vi.mock("@/lib/tracker/storage", () => ({
   getTrackedApplications: async () => [],
   updateApplicationStage: vi.fn(),
@@ -47,6 +50,7 @@ import TrackerPage from "@/app/tracker/page";
 
 beforeEach(() => {
   h.pro = { isPro: false, isDefinitive: true };
+  h.hang = false;
 });
 afterEach(cleanup);
 
@@ -58,6 +62,15 @@ describe("/tracker header and a plan it has not read", () => {
     await waitFor(() => expect(screen.getAllByTestId("shell-plan").length).toBeGreaterThan(0));
     const plans = screen.getAllByTestId("shell-plan").map((n) => n.textContent);
     expect(plans.every((p) => p === "unknown")).toBe(true);
+  });
+
+  it("clears the skeleton even when the billing read never answers", async () => {
+    h.hang = true;
+    render(<TrackerPage />);
+
+    await screen.findByTestId("tracker-plan-retry");
+    expect(document.querySelectorAll(".animate-pulse").length).toBe(0);
+    expect(screen.queryByTestId("pro-lock")).toBeNull();
   });
 
   it("says it could not confirm the plan instead of holding a skeleton that never fills", async () => {
