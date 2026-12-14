@@ -111,6 +111,7 @@ import DemoCategoryStep from "@/components/demo/DemoCategoryStep";
 import {
   isPostOnboardingDemoDismissed,
   markPostOnboardingDemoSeen,
+  resolvePostDemoGate,
   shouldRunPostOnboardingDemo,
 } from "@/lib/demo/postOnboardingDemo";
 import { DemoFunnelProvider } from "@/components/demo/DemoFunnelContext";
@@ -1292,7 +1293,11 @@ function JobsPageInner() {
     // profile the FEED scores with and does not write candidate_profiles.confirmed_at, so the old check excluded
     // exactly the readers this funnel creates (measured on live, 15 Dec: an account that finished onboarding with a
     // parsed resume, whose feed showed 99%, never saw the demo).
-    if (liveJobs.length === 0 || typeof (liveJobs[0] as any)?.matchScore !== "number") return;
+    // The wait/decide choice lives in one tested place. A settled feed with no numeric score on row 0 is a NO, not a
+    // wait: leaving it pending meant the reader got neither the demo nor the legacy welcome, which is worse than either.
+    const gate = resolvePostDemoGate({ loading: loadingJobs, firstScore: (liveJobs[0] as any)?.matchScore });
+    if (gate === "wait") return;
+    if (gate === "none") { setPostDemoDecision("none"); return; }
     if (postDemoCheckedRef.current) return;
     postDemoCheckedRef.current = true;
     (async () => {
@@ -1316,7 +1321,7 @@ function JobsPageInner() {
         setPostDemoDecision("none");
       }
     })();
-  }, [user?.id, isPro, liveJobs, postDemo]);
+  }, [user?.id, isPro, liveJobs, postDemo, loadingJobs]);
   // Completion hands off to pricing and spends the one showing; coming back is the one-open feed.
   const finishPostDemoToPricing = useCallback(() => {
     // Two records, on purpose. The local one keeps this browser from offering the tour again; the SERVER one is what

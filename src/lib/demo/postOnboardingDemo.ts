@@ -83,3 +83,19 @@ export function markPostOnboardingDemoSeen(userId: string | null | undefined): v
     window.localStorage.setItem(postOnboardingDemoKey(userId), "1");
   } catch {}
 }
+
+/**
+ * What the page should do with the demo, given the feed's state - the one place the wait/decide choice lives.
+ *
+ * "wait" is only for a feed that is still loading. Once the feed has settled the answer is final: either row 0 carries
+ * a number and the demo can be judged, or it does not and this reader gets "none". The first version left the wait as
+ * the only exit that set nothing, so a reader whose feed settled without a numeric score stayed pending forever - and
+ * because the legacy welcome is gated on the decision being "none", that reader got neither the demo nor the welcome.
+ * Worse than either, and a regression for readers who get the welcome today (main, 15 Dec).
+ */
+export type PostDemoGate = "wait" | "scored" | "none";
+
+export function resolvePostDemoGate(input: { loading: boolean; firstScore: number | null | undefined }): PostDemoGate {
+  if (input.loading) return "wait";
+  return typeof input.firstScore === "number" ? "scored" : "none";
+}
