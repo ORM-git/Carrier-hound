@@ -20,6 +20,7 @@ import { createLogger } from "@/lib/observability/logger";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { displayCountry } from "@/lib/countries";
+import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/top10" } });
 
@@ -372,7 +373,7 @@ export async function POST(req: Request) {
         return NextResponse.json(parsed, { status: 500 });
       }
     } catch {}
-    log.error("fatal error", { error: err?.message || String(err) });
+    log.error("fatal error", routeErrorContext("GET /api/jobs/top10", err));
     reportRequestErrorToSentry(req, err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

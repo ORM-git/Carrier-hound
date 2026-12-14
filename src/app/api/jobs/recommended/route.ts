@@ -69,6 +69,7 @@ import { categoryFilterOrClause, categoryFilterSpec, matchesCategorySpec } from 
 import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
 import { orderPageRows } from "@/lib/jobs/pageOrder";
+import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -2235,7 +2236,7 @@ async function getHandler(
       "Server-Timing": [...serverTiming, `total;dur=${Date.now() - strictStart}`].join(", "),
     } });
   } catch (err: any) {
-    baseLog.error("Unhandled error in /api/jobs/recommended", { error: err?.message || err });
+    baseLog.error("Unhandled error in /api/jobs/recommended", routeErrorContext("GET /api/jobs/recommended", err));
     return respond(
       { error: "Failed to generate recommended jobs", jobs: [], totalCount: null },
       { status: 500 }

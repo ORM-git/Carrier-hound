@@ -69,6 +69,7 @@ import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { orderByExactCategory } from "@/lib/jobs/exactCategory";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
+import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
@@ -1819,7 +1820,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         return NextResponse.json({ ...parsed, jobs: [], totalCount: null }, { status: 500 });
       }
     } catch {}
-    log.error("fatal error", { error: err?.message || String(err) });
+    log.error("fatal error", routeErrorContext("GET /api/jobs/search", err));
     reportRequestErrorToSentry(req, err);
     return NextResponse.json(
       { error: "Internal server error", jobs: [], totalCount: null },
