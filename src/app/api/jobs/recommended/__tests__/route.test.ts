@@ -2147,7 +2147,7 @@ describe("6. Non-success HTTP from /api/jobs/recommended is a retryable error, n
     delete (globalThis as any).__mockSupabaseClient;
   });
 
-  for (const status of [500, 502, 503, 429]) {
+  for (const status of [500, 502, 503]) {
     it(`HTTP ${status} -> isDegraded + error "degraded" (UI shows Retry)`, async () => {
       respond(status);
       const res = await call();
@@ -2156,6 +2156,25 @@ describe("6. Non-success HTTP from /api/jobs/recommended is a retryable error, n
       expect(res.jobs).toEqual([]);
     });
   }
+
+  // A 429 is not this shape. It is the caller's own request rate rather than a failed read, so it carries its own
+  // error and the wait the route asked for: painting it "degraded" is what told the reader the jobs directory was
+  // broken when the burst was theirs (A9). The two facts that matter here are unchanged - it is still degraded (so
+  // the UI shows the card, never an empty market) and it still carries no rows.
+  it('HTTP 429 -> isDegraded + error "rate-limited" with the wait it was given, never an empty feed', async () => {
+    failRecommended(async () =>
+      new Response(JSON.stringify({ error: "Rate limit exceeded. Please try again shortly.", retryAfter: 30 }), {
+        status: 429,
+        headers: { "Retry-After": "30" },
+      })
+    );
+    const res = await call();
+    expect(res.isDegraded).toBe(true);
+    expect(res.error).toBe("rate-limited");
+    expect(res.failureReason).toBe("rate-limited");
+    expect(res.retryAfterMs).toBe(30_000);
+    expect(res.jobs).toEqual([]);
+  });
 
   it("network failure (fetch throws) -> isDegraded, never a fallback unpersonalized feed", async () => {
     failRecommended(async () => {
