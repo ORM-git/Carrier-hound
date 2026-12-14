@@ -129,7 +129,7 @@ export const CM_GLOBE_MARKUP = `<body>
 <aside class="board" id="board" aria-label="Top hiring cities">
   <span class="live"><i></i>Live job globe</span>
   <div class="total" id="total">0</div>
-  <p class="tsub">open roles across every city on this globe, from 2.8 million jobs scanned every day</p>
+  <p class="tsub">open roles, from 2.8 million jobs scanned every day</p>
   <h3>Top hiring cities</h3>
   <ol class="rank" id="rank"></ol>
   <p class="fine" style="margin-top:4px;font-size:12px;opacity:.85"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">India boundary &copy; OpenStreetMap contributors</a></p>
