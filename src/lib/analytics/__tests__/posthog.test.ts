@@ -101,6 +101,20 @@ describe("posthog facade", () => {
     expect(posthogMock.init).toHaveBeenCalledTimes(1);
   });
 
+  // Measured 15 Dec on the live build: the jobs page fires feed_impression when the first card paints at 2.5-3.2s,
+  // and the provider that calls initPostHog only mounts after window load plus idle, at 2.8-4.8s. Before this, the
+  // facade dropped an event fired in that window instead of queueing it, because the queue was only used when init
+  // was already in flight - so no ingest request ever appeared for the event, and every early event on a returning
+  // reader's session was lost. This test is the returning reader: consent stored, nothing has asked for init yet.
+  it("an event fired before anything asked for init starts init and is sent, not dropped", async () => {
+    consent(true);
+    const ph = await freshFacade();
+    ph.phCapture("feed_impression", { card_count: 19, first_card_ms: 2600 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(posthogMock.init).toHaveBeenCalledTimes(1);
+    expect(posthogMock.capture).toHaveBeenCalledWith("feed_impression", { card_count: 19, first_card_ms: 2600 });
+  });
+
   it("events and identify before init completes are queued and flushed after", async () => {
     consent(true);
     let idle: (() => void) | null = null;

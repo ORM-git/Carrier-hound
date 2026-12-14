@@ -181,10 +181,15 @@ export function phCapture(event: string, properties?: Record<string, unknown>): 
   try {
     if (!readCookieConsent()) return;
     if (!canCapture()) {
-      if (initPromise) {
-        preInitQueue.push({ event, properties });
-        if (preInitQueue.length > PRE_INIT_QUEUE_LIMIT) preInitQueue.shift();
-      }
+      // Start init if nothing has asked for it yet, then queue. Before this, an event fired before the provider
+      // mounted (which waits for window load plus idle) was DROPPED rather than queued, because the queue was only
+      // used when init was already in flight - measured 15 Dec on the live build: feed_impression fires when the
+      // first card paints at 2.5-3.2s, the provider mounts at 2.8-4.8s, and no ingest request ever appeared for the
+      // event. Asking for init here does not put the library in the critical path: initPostHog awaits load and idle
+      // itself before importing anything, so this records the intent and returns.
+      if (!initPromise) void initPostHog();
+      preInitQueue.push({ event, properties });
+      if (preInitQueue.length > PRE_INIT_QUEUE_LIMIT) preInitQueue.shift();
       return;
     }
     client!.capture(event, properties);
