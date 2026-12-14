@@ -67,7 +67,10 @@ class StartTests(unittest.TestCase):
         row = call["json"][0]
         self.assertEqual(row["status"], "running")
         self.assertIn("started_at", row)
-        coverage = row["coverage"]
+        # The coverage block rides inside per_source_counts: production has no top-level coverage column and
+        # a body with an unknown key is a 400 that writes nothing.
+        self.assertNotIn("coverage", row)
+        coverage = row["per_source_counts"]["coverage"]
         self.assertEqual(coverage["cycle_id"], "48825773115-python")
         self.assertEqual(coverage["shard_id"], 0)
         self.assertEqual(coverage["expected_shards"], 2)

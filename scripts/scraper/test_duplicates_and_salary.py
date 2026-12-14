@@ -395,8 +395,9 @@ class PythonIngestRunRecordTests(unittest.TestCase):
         row = captured["row"]
         self.assertIn("/rest/v1/ingest_runs", captured["url"])
         self.assertEqual(row["status"], "success")
-        self.assertEqual(row["coverage"]["cycle_id"], "48726914615-python")
-        self.assertEqual(row["coverage"]["covered_shards"], [0, 1])
+        self.assertNotIn("coverage", row)  # no such column in production: a top-level key is a 400
+        self.assertEqual(row["per_source_counts"]["coverage"]["cycle_id"], "48726914615-python")
+        self.assertEqual(row["per_source_counts"]["coverage"]["covered_shards"], [0, 1])
         self.assertEqual(row["per_source_counts"]["greenhouse:acme"], 5)
         self.assertEqual(row["duration_seconds"], 3208)
 

@@ -1112,7 +1112,6 @@ def record_ingest_run(credentials, report: dict[str, Any], row_id: str | None = 
             for s in sources if s.get("source_type") in ("greenhouse", "lever", "ashby")
         ),
         "per_source_counts": per_source,
-        "coverage": coverage,
         "status": status,
     }
     # A row opened by start_ingest_run is closed in place; without one (the start write failed) the finished
@@ -1167,10 +1166,13 @@ def start_ingest_run(credentials, cohort: str | None, run_id: str | None) -> str
         return None
     base_url, service_key = credentials[0], credentials[1]
     coverage = python_run_coverage(cohort, run_id)
+    # No top-level "coverage" key: production ingest_runs has no such column, and PostgREST rejects a body
+    # with an unknown key with a 400 that writes nothing - which is how every python cohort run since the
+    # record was added left no row behind. The coverage block rides inside per_source_counts, where the
+    # TypeScript writer keeps it too, so the source-health gate still reads the same cycle.
     row = {
         "started_at": datetime.now(timezone.utc).isoformat(),
         "status": "running",
-        "coverage": coverage,
         "per_source_counts": {"coverage": coverage},
     }
     try:
