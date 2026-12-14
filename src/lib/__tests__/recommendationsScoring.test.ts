@@ -239,7 +239,9 @@ describe("Deterministic Recommendation Scoring Engine", () => {
       // In ranking, only qualifying role is returned as #1 top match; disqualified roles are strictly excluded
       const ranked = rankJobsByRecommendation(jobs, entryRemoteAnswers);
       expect(ranked[0].id).toBe("entry-remote");
-      expect(ranked[0].matchScore).toBe(entryRemoteScore.score);
+      // The two calls take their own Date.now(), so the recency term differs in the last decimals. The ranker and
+      // the direct scorer agree to any tolerance that matters; exact float equality here only ever tested the clock.
+      expect(ranked[0].matchScore).toBeCloseTo(entryRemoteScore.score, 5);
       const seniorOnsiteRanked = ranked.find((j) => j.id === "senior-onsite");
       expect(seniorOnsiteRanked).toBeUndefined();
       expect(ranked.map((j) => j.id)).toEqual(["entry-remote", "entry-onsite"]);
