@@ -3561,7 +3561,11 @@ function JobsPageInner() {
                         // carries no number at all is the emergency deadline read (no preferences read, so nothing
                         // was scored): that one shows the explicit unavailable tile, never the resume prompt, because
                         // a resume cannot change a list that was never ranked against the reader.
-                        const matchScore = getJobMatchScore(job, candidate, isPro, Boolean(user));
+                        // Demo (owner, 14 Dec): the demo's own number comes from the server's sample profile, so it is
+                        // printed as-is - a guest would otherwise get null from every gate above. The card is told the
+                        // number is an example, in the card's own framing rather than by the tour line above it.
+                        const demoScore = demo && typeof job.matchScore === "number" ? job.matchScore : null;
+                        const matchScore = demoScore ?? getJobMatchScore(job, candidate, isPro, Boolean(user));
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
@@ -3621,6 +3625,7 @@ function JobsPageInner() {
                               planUnknown={planUnknown}
                               isSaved={isSaved}
                               matchScore={matchScore}
+                              scoreDescription={demoScore !== null ? "Example score: what your match will look like once your resume is in." : undefined}
                               signedIn={Boolean(user)}
                               scoreUnavailable={entitlementUnknown}
                               isRecent={isRecent}
