@@ -218,7 +218,9 @@ export async function GET(request: Request) {
       const retryAfter = Math.max(1, budget.retryAfter);
       log.info("demo read: used-session budget reached", { retryAfter });
       return NextResponse.json(
-        { error: "rate_limited", retryAfter },
+        // Spelled out, not shorthand: the error-shape guard parses these literals and cannot read a shorthand
+        // property, so `retryAfter` alone fails the build with "unanalyzable object literal syntax".
+        { error: "rate_limited", retryAfter: retryAfter },
         { status: 429, headers: { ...NO_STORE_HEADERS, "retry-after": String(retryAfter) } }
       );
     }
