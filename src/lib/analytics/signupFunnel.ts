@@ -10,12 +10,14 @@
 import { hasAnalyticsConsent, trackFunnelEvent } from "@/lib/analytics/funnel";
 import { claimNewSignup } from "@/lib/analytics/signInOnce";
 
+// Supabase hands these back as null, not undefined, whenever it has no value for them - an OAuth signup can arrive
+// with last_sign_in_at null. Same shape as SignInUser in signInOnce.ts, for the same reason.
 type SignupUser = {
-  id?: string;
-  created_at?: string;
-  last_sign_in_at?: string;
-  email_confirmed_at?: string;
-  confirmed_at?: string;
+  id?: string | null;
+  created_at?: string | null;
+  last_sign_in_at?: string | null;
+  email_confirmed_at?: string | null;
+  confirmed_at?: string | null;
 };
 
 /** True when this page load recorded the signup. False covers no consent, an old account, and an already-recorded one. */
