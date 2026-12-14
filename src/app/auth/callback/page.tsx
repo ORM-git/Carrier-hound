@@ -9,9 +9,9 @@ import { termsGateDestination } from "@/lib/auth/termsGate";
 import { clearCandidateProfileMemoryCache } from "@/lib/resume/storage";
 import { hasAnalyticsConsent, trackFunnelEvent } from "@/lib/analytics/funnel";
 import BrandIcon from "@/components/BrandIcon";
+import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import { Card } from "@/components/ui/card";
 import { buttonClasses } from "@/components/ui/button";
-import { Loader2 } from "lucide-react";
 import { claimSignIn } from "@/lib/analytics/signInOnce";
 
 // Hard ceiling for the whole callback: it always ends in a redirect or the error state, never a spinner.
@@ -271,6 +271,20 @@ export default function AuthCallbackPage() {
     };
   }, []);
 
+  // The sign-in hand-off is a full load screen, not a small card on a grey page (owner, 14 Dec, verbatim:
+  // "After signin - load screen"). A failure keeps the card, because that card carries the way back.
+  if (!failed) {
+    return (
+      <div data-testid="auth-callback-container" className="min-h-screen bg-white dark:bg-zinc-950">
+        <AppLoadScreen
+          label="Signing you in to Career Monke…"
+          detail="Verifying your secure credentials. This only takes a moment."
+          testId="auth-callback-loading"
+        />
+      </div>
+    );
+  }
+
   return (
     <div
       data-testid="auth-callback-container"
@@ -284,25 +298,15 @@ export default function AuthCallbackPage() {
         <div className="flex items-center justify-center mx-auto">
           <BrandIcon variant="full" height={40} className="h-10 w-auto" priority />
         </div>
-        {failed ? (
-          <div className="space-y-3" role="alert" data-testid="auth-callback-error">
-            <h1 className="text-tk-body font-bold text-ink">We couldn&apos;t sign you in</h1>
-            <p className="text-tk-caption text-ink-muted">
-              The sign-in link may have expired or was opened in a different browser. Please try again.
-            </p>
-            <a href="/login" className={buttonClasses({ variant: "primary", fullWidth: true })}>
-              Back to sign in
-            </a>
-          </div>
-        ) : (
-          <div className="space-y-1.5" role="status" aria-label="Signing you in">
-            <Loader2 aria-hidden="true" className="w-6 h-6 text-brand-600 animate-spin mx-auto" />
-            <h1 className="text-tk-body font-bold text-ink">Signing you in to Career Monke…</h1>
-            <p className="text-tk-caption text-ink-muted">
-              Verifying your secure credentials. This only takes a moment.
-            </p>
-          </div>
-        )}
+        <div className="space-y-3" role="alert" data-testid="auth-callback-error">
+          <h1 className="text-tk-body font-bold text-ink">We couldn&apos;t sign you in</h1>
+          <p className="text-tk-caption text-ink-muted">
+            The sign-in link may have expired or was opened in a different browser. Please try again.
+          </p>
+          <a href="/login" className={buttonClasses({ variant: "primary", fullWidth: true })}>
+            Back to sign in
+          </a>
+        </div>
       </Card>
       <footer className="py-2 text-center text-xs text-ink-subtle">
         © 2026 Olive Ridley Media Private Limited. All rights reserved.
