@@ -942,7 +942,7 @@ export default function AllFiltersDrawer({
               {companyTypeAvailable && (
                 <div className={CARD} data-testid="company-type-filter">
                   <span className={LABEL}>Company type: include only</span>
-                  <p className="text-[11px] leading-snug text-[#8A94AE]">The employer's kind (MNC, product company, startup), not its sector. Jobs whose company has no type are never matched by Include and never hidden by Exclude.</p>
+                  <p className="text-[11px] leading-snug text-[#8A94AE]">The employer&apos;s kind (MNC, product company, startup), not its sector. Jobs whose company has no type are never matched by Include and never hidden by Exclude.</p>
                   <div className="grid grid-cols-2 gap-2">
                     {COMPANY_CATEGORY_IDS.map((id) => (
                       <label key={`ct-inc-${id}`} className={OPTION_BASE}>
