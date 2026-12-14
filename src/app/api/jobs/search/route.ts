@@ -187,6 +187,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
 
     // Check optional Pro entitlement and user preferences via Bearer token
     let isPro = false;
+    // Owner, 14 Dec: a token was presented and the entitlement read failed - that is "unknown", not Free. The body says
+    // so and the card renders the honest state instead of telling a paying reader they are not Pro.
+    let entitlementUnknown = false;
     let userId: string | null = null;
     let userLocations: string[] = [];
     let userSalaryCurrency: string | undefined;
@@ -218,8 +221,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           }
         }
       } catch (_authErr) {
-        // Fall back to safe preview
+        // Fall back to safe preview, and say the answer is unknown rather than a Free verdict: the request carried a
+        // session, so "not Pro" is a claim about the reader that this path cannot make.
         isPro = false;
+        entitlementUnknown = true;
       }
     }
 
@@ -1642,6 +1647,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       page,
       pageSize,
       isPro: Boolean(isPro && hasServiceKey),
+      ...(entitlementUnknown ? { entitlementUnknown: true } : {}),
       appliedEligibility,
       ...(sessionOpened ? { session: sessionOpened } : sessionServed !== null ? { session: { page: sessionServed } } : {}),
     }, {

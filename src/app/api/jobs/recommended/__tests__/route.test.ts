@@ -1132,7 +1132,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body.degraded).toBe("deadline-fallback");
         expect(body.jobs.length).toBe(5);
         // Masked, always: a degraded page is never the reason a paid field shows.
-        expect(body.isPro).toBe(false);
+        // Owner, 14 Dec: but the reader is NOT called Free. This answer is composed before the entitlement read
+        // completes, so it reports the entitlement as unknown and omits isPro; a signed-in Pro request that hit this
+        // deadline used to come back isPro:false with every row unscored.
+        expect(body.isPro).toBeUndefined();
+        expect(body.entitlementUnknown).toBe(true);
         for (const job of body.jobs) {
           expect(job.company).toBe("Verified Employer");
           expect(job.applyUrl).toBe("");
@@ -1144,6 +1148,23 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
       }
     }, 25000);
+
+    it("a guest deadline answer is Free, because a guest is", async () => {
+      // The other half of the same rule: with no session there is no entitlement to be unknown about, so the answer
+      // keeps saying Free. Without this, "never call anyone Free" would pass while making the field meaningless.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=5"));
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        const body = await res.json();
+        expect(body.isPro).toBe(false);
+        expect(body.entitlementUnknown).toBeUndefined();
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 20000);
 
     it("a degraded page with rows hands back a cursor, so the list does not look finished", async () => {
       // Measured on production: a deadline-fallback page returned 25 rows, no nextCursor and no hasNextPage, so the
@@ -2412,14 +2433,16 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
   // The budgets are only real if a read that misses them is visible in the answer. Both tests below fail when the
   // corresponding budget is removed or widened past the point where it can bite: the first would render Pro data
   // for a reader whose entitlement read never answered, the second would hold the request until the test times out.
-  it("an entitlement read that misses its budget treats the reader as Free, never as Pro", async () => {
+  it("an entitlement read that misses its budget is unknown: never Pro, and no longer a Free verdict either", async () => {
     // Only the subscription read hangs: getServerEntitlement is its one caller, so this is exactly the read whose
-    // budget decides isPro.
+    // budget decides isPro. Owner, 14 Dec: a missed read used to answer isPro:false, which is a claim about the reader
+    // made from no evidence - the card now gets entitlementUnknown and says "Plan unconfirmed" instead.
     state.hangWhen = (table) => table === "subscriptions";
     const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.isPro).toBe(false);
+    expect(body.isPro).not.toBe(true);
+    expect(body.entitlementUnknown).toBe(true);
     expect(body.jobs.length).toBeGreaterThan(0);
     // Free rows are masked: no employer name, no apply destination. Pro data behind a missed read would be a leak.
     expect(body.jobs.every((j: any) => j.company === "Verified Employer")).toBe(true);

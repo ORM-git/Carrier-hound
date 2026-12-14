@@ -129,6 +129,20 @@ export default function PhoneVideoFilters({
         ?.querySelector<HTMLButtonElement>(`[data-picker-trigger="${pickerTrigger.current}"]`)
         ?.focus();
   }, [picker]);
+  // Countries from the data (owner, 14 Dec): every country with active jobs, most first. The static list is the
+  // fallback while the request is in flight or if it fails.
+  const [liveCountries, setLiveCountries] = useState<CountryOptionWithCount[] | null>(null);
+  useEffect(() => {
+    // These hooks sit above the `!present` return, so the fetch asks for the sheet's own state rather than running
+    // against a closed sheet: nothing is requested until the sheet is on screen.
+    if (!present) return;
+    let cancelled = false;
+    fetch("/api/jobs/countries")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (!cancelled && Array.isArray(d?.countries) && d.countries.length) setLiveCountries(d.countries); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [present]);
   if (!present) return null;
   const set = <K extends keyof JobFilterValues>(key: K, value: JobFilterValues[K]) =>
     setDraft((d) => ({ ...d, [key]: value }));
@@ -337,17 +351,6 @@ export default function PhoneVideoFilters({
   const unavailable = (text: string) => (
     <p className="cm-vf-unavailable">{text} Not available in Jobs filters yet.</p>
   );
-  // Countries from the data (owner, 14 Dec): every country with active jobs, most first. The static list is the
-  // fallback while the request is in flight or if it fails.
-  const [liveCountries, setLiveCountries] = useState<CountryOptionWithCount[] | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/jobs/countries")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (!cancelled && Array.isArray(d?.countries) && d.countries.length) setLiveCountries(d.countries); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
   const countryChoices: Array<[string, string]> = liveCountries && liveCountries.length
     ? liveCountries.map((c) => [c.code, c.count ? `${c.name} (${c.count})` : c.name] as [string, string])
     : SUPPORTED_COUNTRIES.map((c) => [c.code, c.name] as [string, string]);
