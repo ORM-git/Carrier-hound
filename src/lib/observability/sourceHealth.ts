@@ -55,6 +55,12 @@ export interface RunCoverageInput {
   coveredShards?: readonly number[] | null;
   /** When this fire started, for the completion estimate. Absent leaves the estimate null rather than invented. */
   shardStartedAt?: string | null;
+  /**
+   * The coverage the previous fire wrote, when the caller has it. A fire continues that fire's cycle if it covers a
+   * shard the cycle has not covered yet; otherwise it starts a new one. Without this every fire carries its own run
+   * id as the cycle id and recomputes "11 remaining", so the counter and the completion estimate never advance.
+   */
+  previousCoverage?: IngestRunCoverage | null;
 }
 
 function coverageTiming(startedAt: string | null | undefined, expected: number, covered: number) {
@@ -77,9 +83,22 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
   // machine's shard count, and the timing is measured against that, because "when is a board seen again" is a
   // question about the whole cycle, not about what one fire set out to do.
   const cycleShards = total ?? (input.isScheduledRun ? 12 : 1);
+  // Continue the previous fire's cycle when this fire adds a shard it has not covered. Owner, 14 Dec: the shard-8 and
+  // shard-9 fires both said "11 remaining" because the cycle id was `<run_id>-1`, so the counter could never show a
+  // cycle advancing and the completion estimate was per-fire arithmetic that never moved.
+  const previous = input.previousCoverage ?? null;
+  const previousCovered = previous ? normalizeShardIds(previous.covered_shards ?? []) : [];
+  const continuesCycle =
+    Boolean(previous && previous.cycle_id) &&
+    previousCovered.length > 0 &&
+    previousCovered.length < cycleShards &&
+    declared.length > 0 &&
+    declared.every((id) => !previousCovered.includes(id));
+  const cycleId = continuesCycle ? (previous as IngestRunCoverage).cycle_id : input.cycleId;
+  const accumulated = continuesCycle ? normalizeShardIds([...previousCovered, ...declared]) : declared;
   if (declared.length === 0) {
     return {
-      cycle_id: input.cycleId,
+      cycle_id: cycleId,
       shard_id: input.shardId ?? 0,
       expected_shards: cycleShards,
       total_shards_in_cycle: cycleShards,
@@ -88,13 +107,13 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
     };
   }
   return {
-    cycle_id: input.cycleId,
+    cycle_id: cycleId,
     shard_id: input.shardId ?? declared[0],
     expected_shards: declared.length,
-    covered_shards: declared,
+    covered_shards: accumulated,
     total_shards_in_cycle: cycleShards,
     shard_started_at: input.shardStartedAt ?? null,
-    ...coverageTiming(input.shardStartedAt, cycleShards, declared.length),
+    ...coverageTiming(input.shardStartedAt, cycleShards, accumulated.length),
   };
 }
 
