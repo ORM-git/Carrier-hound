@@ -58,10 +58,14 @@ export function stripHtml(input: string | null | undefined): string {
 export function cleanText(input: string | null | undefined, maxLength?: number): string {
   if (!input) return '';
   const cleaned = input.trim();
-  if (maxLength && cleaned.length > maxLength) {
-    return cleaned.slice(0, maxLength).trim() + '...';
-  }
-  return cleaned;
+  if (maxLength === undefined || maxLength === null) return cleaned;
+  // maxLength is a real cap: the returned string, ellipsis included, is never longer than it. 0 is a real zero, and
+  // so is anything else that cannot describe a length - a caller that wants no limit passes nothing. Before this,
+  // maxLength 5 returned 8 characters (slice then append "...") and maxLength 0 meant "unlimited".
+  if (!Number.isFinite(maxLength) || maxLength <= 0) return '';
+  if (cleaned.length <= maxLength) return cleaned;
+  if (maxLength <= 3) return cleaned.slice(0, maxLength); // no room for an ellipsis
+  return cleaned.slice(0, maxLength - 3).trimEnd() + '...';
 }
 
 /**
