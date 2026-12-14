@@ -459,12 +459,20 @@ async function run() {
     console.log("\nTEST 8: In-memory mutation negative controls verification...");
 
     // Real Negative Control 1: Mutate Confirm handler in memory to drop countryCode
+    // The mutation is pattern-based on purpose. A literal replace of one exact call text turns this control into a
+    // no-op the moment the Confirm call's arguments change (a .trim() added, a field renamed), and a no-op control
+    // reports "validator did NOT detect" when the truth is "the mutation no longer matches the file". The guard
+    // below separates those two cases so this cannot pass by accident or fail for the wrong reason.
     const corruptedBarSource = barCode.replace(
-      "handleConfirm({ countryCode: draftFilters.countryCode || \"\", location: draftFilters.location })",
-      "handleConfirm({ location: draftFilters.location })"
+      /handleConfirm\(\s*\{[^}]*draftFilters\.location[^}]*\}\s*\)/,
+      (call) => call.replace(/\s*countryCode:\s*draftFilters\.countryCode\s*(\|\|\s*""\s*)?,?/, "")
     );
-    const caughtConfirmRegression = validateJobFilterBarConfirmHandler(corruptedBarSource);
-    if (caughtConfirmRegression.length === 0) {
+    const caughtConfirmRegression = corruptedBarSource === barCode
+      ? ["mutation-no-longer-matches"]
+      : validateJobFilterBarConfirmHandler(corruptedBarSource);
+    if (corruptedBarSource === barCode) {
+      failures.push("Negative Control 1 FAILED: the in-memory Confirm mutation no longer matches JobFilterBar.tsx - repair this control, do not delete it.");
+    } else if (caughtConfirmRegression.length === 0) {
       failures.push("Negative Control 1 FAILED: Validator did NOT detect corrupted Confirm handler!");
     } else {
       console.log(`  [PASS] Negative Control 1: In-memory Confirm mutation successfully caught: "${caughtConfirmRegression[0]}"`);

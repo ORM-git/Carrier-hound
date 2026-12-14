@@ -67,17 +67,22 @@ beforeAll(async () => {
   search = (await import("@/app/api/jobs/search/route")).GET;
 }, 60000);
 
-const get = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`));
+// Owner, 13 Dec 15:04 ("login jaroori he"): search requires a session. These cases assert the query shape,
+// not the reader, so the caller is a plain signed-in Free account.
+const AUTH = { Authorization: "Bearer tok-free" };
+const get = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`, { headers: AUTH }));
 const ids = async (res: Response) => ((await res.json()).jobs as any[]).map((j) => j.id);
 const QS = "country=IN&jobType=full-time&workModel=remote";
 
 describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
   beforeEach(() => {
     delete process.env.SEARCH_ID_FIRST_PAGE_ENABLED;
+    // Query-count assertions: the ladder would add its own queries to a short page, so it is off here.
+    process.env.TIER_CONTINUATION_ENABLED = "false";
     state.selects = [];
     state.inFilters = [];
     state.shuffleOnIn = false;
-    state.users = {};
+    state.users = { "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} } };
     state.tables = { jobs: [mk(1), mk(2), mk(3)], jobs_public: [mk(1), mk(2), mk(3)], subscriptions: [] };
   });
 
@@ -105,6 +110,41 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     expect(inF[0].col).toBe("id");
     expect(inF[0].vals).toEqual(state.tables.jobs.map((r) => r.id));
     expect(await ids(res)).toEqual(state.tables.jobs.map((r) => r.id));
+  });
+
+  it("flag OFF and flag ON return the same body: rows, order, count, cursor, hasNextPage", async () => {
+    // The claim is that the two-pass fetch is invisible to the client, so compare the whole response, not just ids.
+    // scoreRevision is the only field that can differ: it hashes the recency points at the response's own reference
+    // instant, so two requests a second apart legitimately differ there. Everything else must be deep equal.
+    const strip = (body: any) => ({
+      ...body,
+      // Destructured out on purpose, not read: the `_` name is what the lint config's unused-vars allowlist expects.
+      jobs: (body.jobs as any[]).map(({ scoreRevision: _scoreRevision, ...rest }) => rest),
+    });
+    const compare = async () => {
+      delete process.env.SEARCH_ID_FIRST_PAGE_ENABLED;
+      const off = strip(await (await get(QS)).json());
+      process.env.SEARCH_ID_FIRST_PAGE_ENABLED = "true";
+      const on = strip(await (await get(QS)).json());
+      expect(on.jobs.map((j: any) => j.id)).toEqual(off.jobs.map((j: any) => j.id));
+      expect(on.totalCount).toBe(off.totalCount);
+      expect(on.hasNextPage).toBe(off.hasNextPage);
+      expect(on.nextCursor).toBe(off.nextCursor);
+      expect(on.totalCountScope).toBe(off.totalCountScope);
+      expect(on).toEqual(off);
+      return off;
+    };
+
+    await compare();
+
+    // A page that is not the whole result set: the cursor and hasNextPage have to agree too, and pass 2 comes back
+    // in primary-key order, so the re-sort is what keeps the order identical.
+    state.tables = { jobs: Array.from({ length: 30 }, (_, i) => mk(i + 1)), jobs_public: Array.from({ length: 30 }, (_, i) => mk(i + 1)), subscriptions: [] };
+    state.shuffleOnIn = true;
+    const off = await compare();
+    expect(off.jobs.length).toBeGreaterThan(0);
+    expect(off.hasNextPage).toBe(true);
+    expect(typeof off.nextCursor).toBe("string");
   });
 
   it("flag ON: a shuffled pass-2 result is re-sorted into the pass-1 id order (orderSurvivors)", async () => {

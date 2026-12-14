@@ -84,14 +84,14 @@ describe("mobile card score weight (item 19)", () => {
   });
 
   it("renders the real matchScore in a 56px light ring with an accessible label", () => {
-    const block = card.slice(card.indexOf('data-testid="mobile-card-score"') - 200, card.indexOf('data-testid="mobile-card-score"') + 700);
-    expect(block).toContain("matchScore !== null ? (");
-    expect(block).toContain("aria-label={scoreDescription || `Fit Match: ${matchScore}%`}");
-    expect(block).toContain("<CircularMatchRing score={matchScore} size={56} strokeWidth={2.4} light />");
+    const block = card.slice(card.indexOf('data-testid="mobile-card-score"') - 1200, card.indexOf('data-testid="mobile-card-score"') + 700);
+    expect(block).toContain("const cardScore = matchScore;");
+    expect(block).toContain("aria-label={scoreDescription || `Fit Match: ${cardScore}%`}");
+    expect(block).toContain("<CircularMatchRing score={cardScore} size={56} strokeWidth={2.4} light />");
     expect(card).not.toContain("w-[54px] h-[30px]");
   });
 
-  it("the capsule is a solid arc on a pale track with a bold percent; no-score cards keep the resume link", () => {
+  it("the capsule is a solid arc on a pale track with a bold percent; the resume link is gone (owner, 13 Dec)", () => {
     // Every arc uses the Apply-button lime #d8ff49 (owner, 5 Dec), mobile capsule included.
     expect(ring).not.toContain('linearGradient id');
     expect(ring).not.toContain('{gradient && (');
@@ -107,7 +107,7 @@ describe("mobile card score weight (item 19)", () => {
     // The arc starts where the bottom edge meets the right end and runs clockwise (reference).
     expect(ring).toContain('M ${right} ${height - inset} H ${left}');
     expect(ring).toContain('displayScore > 0 &&');
-    expect(card).toContain("+Score");
+    expect(card).not.toContain("+Score"); // owner, 13 Dec: the pill is gone
   });
 
   it("Early applicant tags carry the blue glow on desktop and mobile", () => {
@@ -120,9 +120,9 @@ describe("mobile card score weight (item 19)", () => {
     expect(panel).toContain("<CircularMatchRing");
     expect(panel).toContain('shape="circle"');
     expect(panel).not.toMatch(/^\s*gradient\s*$/m);
-    expect(panel).toContain("score={matchScore}");
+    expect(panel).toContain("score={cardScore}");
     expect(panel).not.toContain("emerald");
     expect(panel).not.toContain("hidden md:block");
-    expect(card).toContain("<CircularMatchRing score={matchScore} size={56} strokeWidth={2.4} light />");
+    expect(card).toContain("<CircularMatchRing score={cardScore} size={56} strokeWidth={2.4} light />");
   });
 });

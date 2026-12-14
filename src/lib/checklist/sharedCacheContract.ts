@@ -149,6 +149,12 @@ export interface RankedListKeyInput {
   scoreRevision: string;
   /** Who may see salary in this list; caller-supplied and opaque here (no audience values are invented). */
   salaryAudience: string;
+  /**
+   * The ranking SHAPE this list was ordered and marked under: the relaxation ladder's rungs, their order, labels, the
+   * pill, the salary-floor wording and the score revision (src/lib/jobs/rankingShape.ts). A change to any of those makes
+   * a stored page wrong in the same way a new data wave does, so it belongs in the key beside the data version.
+   */
+  ladderConfigVersion: string;
 }
 
 /**
@@ -171,18 +177,34 @@ export function filterSignature(filters: Record<string, FilterValue>): string {
 /** cc:v1:ranking:u-{userId}:p-{filterSignature}:pv-{profileVersion}:pool-{poolVersion}:sr-{scoreRevision}:aud-{salaryAudience} */
 export function buildRankedListKey(i: RankedListKeyInput): string {
   return [KEY_PREFIX, "ranking", `u-${part("userId", i?.userId)}`, `p-${filterSignature(i.filters)}`, `pv-${part("profileVersion", i.profileVersion)}`,
-    `pool-${part("poolVersion", i.poolVersion)}`, `sr-${part("scoreRevision", i.scoreRevision)}`, `aud-${part("salaryAudience", i.salaryAudience)}`].join(":");
+    `pool-${part("poolVersion", i.poolVersion)}`, `sr-${part("scoreRevision", i.scoreRevision)}`, `aud-${part("salaryAudience", i.salaryAudience)}`,
+    `cfg-${part("ladderConfigVersion", i.ladderConfigVersion)}`].join(":");
+}
+
+/** Where a row came from: the tier it was ranked in, and which filters gave way to admit it. */
+export interface RankedRowProvenance {
+  id: string;
+  /** 0 = the strict pool, 1+ = a wider tier. Ordering is tier-first, so this is not decoration: without it a replayed
+   *  page cannot reproduce the order or the "Broader match" pill it was served with. */
+  tier: number;
+  /** The relaxations that admitted the row, in the ladder's own vocabulary. Empty for a strict-pool row. */
+  relaxations: string[];
 }
 
 export interface RankedListValue {
   contractVersion: string;
   /** Ranked order, best-first as the ranker returned it. */
   jobIds: string[];
+  /**
+   * One entry per id, in the same order as jobIds. This is what makes a replayed page identical to the page that was
+   * computed: the tier decides position, the relaxations decide the pill and the served `relaxed.rungs` line.
+   */
+  provenance: RankedRowProvenance[];
   /** Caller-supplied instant the list was scored at. */
   scoredAt: string;
   ttlSeconds: number;
   /** The revisions the list was computed with; must equal the key's parts. */
-  revisions: { profileVersion: string; filterSignature: string; poolVersion: string; scoreRevision: string; salaryAudience: string };
+  revisions: { profileVersion: string; filterSignature: string; poolVersion: string; scoreRevision: string; salaryAudience: string; ladderConfigVersion: string };
 }
 
 const valueGaps = (v: Partial<RankedListValue> | null | undefined) => [
@@ -190,7 +212,12 @@ const valueGaps = (v: Partial<RankedListValue> | null | undefined) => [
   Array.isArray(v?.jobIds) && new Set(v!.jobIds).size !== v!.jobIds.length && "jobIds (duplicates)",
   !Number.isFinite(time(v?.scoredAt)) && "scoredAt",
   !(Number.isSafeInteger(v?.ttlSeconds) && v!.ttlSeconds! > 0) && "ttlSeconds",
-  !(v?.revisions && ["profileVersion", "filterSignature", "poolVersion", "scoreRevision", "salaryAudience"].every((k) => str((v.revisions as Record<string, unknown>)[k]))) && "revisions",
+  !(v?.revisions && ["profileVersion", "filterSignature", "poolVersion", "scoreRevision", "salaryAudience", "ladderConfigVersion"].every((k) => str((v.revisions as Record<string, unknown>)[k]))) && "revisions",
+  // Provenance is not optional and not partial: a value whose tiers are missing, short or in a different order from its
+  // ids cannot reproduce the page, so it is unknown rather than served with a guessed tier.
+  !(Array.isArray(v?.provenance) && Array.isArray(v?.jobIds) && v!.provenance.length === v!.jobIds.length) && "provenance (one entry per id)",
+  Array.isArray(v?.provenance) && !v!.provenance.every((p) => str(p?.id) && Number.isSafeInteger(p?.tier) && (p!.tier as number) >= 0 && Array.isArray(p?.relaxations) && p!.relaxations.every(str)) && "provenance (entries)",
+  Array.isArray(v?.provenance) && Array.isArray(v?.jobIds) && v!.provenance.map((p) => p?.id).join("\u0000") !== v!.jobIds.join("\u0000") && "provenance (order or ids differ from jobIds)",
 ].filter(Boolean) as string[];
 
 export function encodeRankedListValue(v: RankedListValue): string {
@@ -213,7 +240,7 @@ export function decodeRankedListValue(raw: string | null | undefined) {
 
 /** A value may only be served under the key built from the same revisions. */
 export function valueMatchesKey(i: RankedListKeyInput, v: RankedListValue) {
-  const expected = { profileVersion: i.profileVersion, filterSignature: filterSignature(i.filters), poolVersion: i.poolVersion, scoreRevision: i.scoreRevision, salaryAudience: i.salaryAudience };
+  const expected = { profileVersion: i.profileVersion, filterSignature: filterSignature(i.filters), poolVersion: i.poolVersion, scoreRevision: i.scoreRevision, salaryAudience: i.salaryAudience, ladderConfigVersion: i.ladderConfigVersion };
   const diff = (Object.keys(expected) as Array<keyof typeof expected>).filter((k) => v.revisions?.[k] !== expected[k]);
   return { contractVersion: CONTRACT_VERSION, row: "73", claim: CLAIM, state: (diff.length ? "conflicting" : "present") as EvidenceState,
     reason: diff.length ? `value revisions differ from key on ${diff.join(", ")}` : "value revisions equal key parts", diff };

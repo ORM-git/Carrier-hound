@@ -197,16 +197,16 @@ describe("row 70: PINNED current behaviour (owner questions, runtime not changed
   });
 });
 
-describe("row 70: PINNED, found live on 4 Dec (owner question Q3)", () => {
-  it("the cursor is taken from the sorted window BEFORE capJobsPerCompany reorders the page, so display order inside a page is not the keyset order", async () => {
-    const { readFileSync } = await import("node:fs");
-    const src = readFileSync("src/app/api/jobs/search/route.ts", "utf8");
-    const cursorAt = src.indexOf("nextCursor = encodeCursor(cursorTs(lastItem.posted_at), lastItem.id, cursorKeyOpts(lastItem));");
-    const capAt = src.indexOf("rows = capJobsPerCompany(rows, 3, 30);");
-    expect(cursorAt).toBeGreaterThan(0);
-    expect(capAt).toBeGreaterThan(cursorAt);
-  });
-});
+// Row 70 was pinned here on 4 Dec: the cursor came from the sorted window and `capJobsPerCompany` then reordered the
+// page, so a row could sit at the bottom of a page while the cursor above it pointed elsewhere - and once the page was
+// a keyset slice, a row moved that way could fall past the cursor and never be served at all.
+//
+// #2132 removed the per-page cap from `src/app/api/jobs/search/route.ts` for exactly that reason and moved diversity
+// into the order itself (`rankByCompany` over the membership pool, src/lib/jobs/companyOrder.ts). No step reorders a
+// page after its cursor is taken, so the source-grep this case performed has nothing left to assert. The behaviour it
+// protected is covered without grepping source by src/app/api/jobs/search/__tests__/companyOrderRoute.test.ts: page 1
+// serves 25 rows from 25 distinct companies, its cursor is the oldest row that page actually served, and a walk
+// through the continuation tokens serves every seeded row exactly once.
 
 describe("rows 63/64: EXPLAIN checker", () => {
   it("selftest passes (index used = PASS, seq scan / no index / error = FAIL)", async () => {

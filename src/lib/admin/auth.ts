@@ -4,6 +4,7 @@ import { noteAdminAuthFailure } from "../security/authMonitor";
 import { isLockedOut, recordFailureAndMaybeLock } from "../security/progressiveLockout";
 import { getRequestIp } from "../security/authMonitor";
 import { isUserEmailVerified } from "./constants";
+import { RECOVERY_HEADER, secondFactorSatisfied } from "./mfa";
 import {
   ADMIN_EMAIL,
   ADMIN_EMAIL_LIST,
@@ -174,7 +175,15 @@ export async function verifyAdminSession(req?: Request): Promise<{
         error,
       } = await adminClient.auth.getUser(candidate);
       if (!error && user && isVerifiedAdminUser(user)) {
-        return { isAdmin: true, user };
+        // Second factor. Off unless ADMIN_REQUIRE_AAL2 is "true"; when it is on, an aal1 session needs a
+        // recovery code for this request. The allow-list, confirmed email and Google identity above are
+        // already satisfied, so a code substitutes for the factor and never for the identity checks.
+        const factor = await secondFactorSatisfied(candidate, req?.headers.get(RECOVERY_HEADER));
+        if (factor.ok) {
+          return { isAdmin: true, user };
+        }
+        log.warn("admin second factor refused", { reason: factor.reason });
+        return { isAdmin: false, user: null, error: "Forbidden: admin second factor required." };
       }
     }
 

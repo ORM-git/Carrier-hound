@@ -54,6 +54,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-salary-parser.ts", command: "npx tsx scripts/test-salary-parser.ts", classification: "offline" },
   { name: "scripts/test-ingestion-safety.ts", command: "npx tsx scripts/test-ingestion-safety.ts", classification: "offline" },
   { name: "scripts/test-ingest-regressions.ts", command: "npx tsx scripts/test-ingest-regressions.ts", classification: "offline" },
+  { name: "scripts/test-cleanup-scope-gate.ts", command: "npx tsx scripts/test-cleanup-scope-gate.ts", classification: "offline" },
   { name: "scripts/test-backfill-drain.ts", command: "npx tsx scripts/test-backfill-drain.ts", classification: "offline" },
   { name: "scripts/test-ingest-heartbeat-wiring.ts", command: "npx tsx scripts/test-ingest-heartbeat-wiring.ts", classification: "offline" },
   { name: "scripts/test-ingest-visit-order-wiring.ts", command: "npx tsx scripts/test-ingest-visit-order-wiring.ts", classification: "offline" },
@@ -129,6 +130,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-smartrecruiters-detail-budget.ts", command: "npx tsx scripts/test-smartrecruiters-detail-budget.ts", classification: "offline" },
   { name: "scripts/test-ats-pipeline-repair.ts", command: "npx tsx scripts/test-ats-pipeline-repair.ts", classification: "offline" },
   { name: "scripts/test-null-posted-at-ordering.ts", command: "npx tsx scripts/test-null-posted-at-ordering.ts", classification: "offline" },
+  { name: "scripts/test-greenhouse-posted-at.ts", command: "npx tsx scripts/test-greenhouse-posted-at.ts", classification: "offline" },
   { name: "scripts/test-ai-tools-panel.ts", command: "npx tsx scripts/test-ai-tools-panel.ts", classification: "offline" },
   { name: "scripts/test-search-track-rate-limits.ts", command: "npx tsx scripts/test-search-track-rate-limits.ts", classification: "offline" },
   { name: "scripts/test-early-access.ts", command: "npx tsx scripts/test-early-access.ts", classification: "offline" },
@@ -188,6 +190,7 @@ export const SUITES: SuiteSpec[] = [
   // Adapter and robots tests that back data already shipped: registered here because a test that only
   // runs when someone types it by hand is not a test. All 16 are offline (mock fetches, no network, no DB).
   { name: "scripts/test-careerplug-adapter.ts", command: "npx tsx scripts/test-careerplug-adapter.ts", classification: "offline" },
+  { name: "scripts/test-rippling-detail.ts", command: "npx tsx scripts/test-rippling-detail.ts", classification: "offline" },
   { name: "scripts/test-comeet-paylocity-adapters.ts", command: "npx tsx scripts/test-comeet-paylocity-adapters.ts", classification: "offline" },
   { name: "scripts/test-embeddedjson-adapter.ts", command: "npx tsx scripts/test-embeddedjson-adapter.ts", classification: "offline" },
   { name: "scripts/test-htmllist-adapter.ts", command: "npx tsx scripts/test-htmllist-adapter.ts", classification: "offline" },
@@ -291,6 +294,8 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-idempotent-seed-policy.ts", command: "npx tsx scripts/test-idempotent-seed-policy.ts", classification: "offline" },
   { name: "scripts/test-search-path-pinning-policy.ts", command: "npx tsx scripts/test-search-path-pinning-policy.ts", classification: "offline" },
   { name: "scripts/test-analyze-after-ingest-policy.ts", command: "npx tsx scripts/test-analyze-after-ingest-policy.ts", classification: "offline" },
+  { name: "scripts/test-analyze-after-ingest-gate.ts", command: "npx tsx scripts/test-analyze-after-ingest-gate.ts", classification: "offline" },
+  { name: "scripts/test-analyze-after-ingest-fallback.ts", command: "npx tsx scripts/test-analyze-after-ingest-fallback.ts", classification: "offline" },
   { name: "scripts/test-migration-rollback-policy.ts", command: "npx tsx scripts/test-migration-rollback-policy.ts", classification: "offline" },
   { name: "scripts/test-migration-raise-placeholders.ts", command: "npx tsx scripts/test-migration-raise-placeholders.ts", classification: "offline" },
   { name: "scripts/test-pending-apply-markers-policy.ts", command: "npx tsx scripts/test-pending-apply-markers-policy.ts", classification: "offline" },

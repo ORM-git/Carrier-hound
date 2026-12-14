@@ -28,7 +28,13 @@ export interface RadarFreshnessInput {
 }
 
 export interface RadarFreshnessResult {
-  status: "ok" | "behind" | "insufficient";
+  /**
+   * `missing` is its own verdict on purpose. `behind` means a measured lag past the threshold; `insufficient` means
+   * there was nothing to judge. A payload that answers with no `dataAsOf` while ingest is completing normally is
+   * neither: it is a live site making no freshness claim at all, which is a failure of the same kind as being behind
+   * and was previously indistinguishable from "nothing to judge" - so the check could not fire on it.
+   */
+  status: "ok" | "behind" | "missing" | "insufficient";
   /** newestIngestFinishedAt - payloadDataAsOf, in hours, one decimal. Null when it cannot be measured. */
   lagHours: number | null;
   thresholdHours: number;
@@ -51,6 +57,29 @@ export function evaluateRadarFreshness(input: RadarFreshnessInput): RadarFreshne
   const thresholdHours = input.maxLagHours;
   const payloadAt = parse(input.payloadDataAsOf);
   const ingestAt = parse(input.newestIngestFinishedAt);
+
+  if (payloadAt === null && ingestAt !== null) {
+    // The payload answered with no data timestamp. That is a failure when ingest is completing normally - the site is
+    // serving counts while declining to say when they are from - and it is not a failure when ingest itself has gone
+    // quiet, because then the ingest gap check owns the outage and this one has nothing to add. `dataAsOf` is null by
+    // design in that state (radarAggregate builds it from the newest completed ingest, and there is none).
+    const nowAt = input.now instanceof Date ? input.now.getTime() : parse(input.now) ?? Date.now();
+    const sinceIngestHours = Math.max(0, (nowAt - ingestAt) / 3600000);
+    if (sinceIngestHours <= thresholdHours) {
+      return {
+        status: "missing",
+        lagHours: null,
+        thresholdHours,
+        reason: `the live payload carries no dataAsOf while an ingest completed ${Math.round(sinceIngestHours * 10) / 10}h ago (${input.newestIngestFinishedAt})`,
+      };
+    }
+    return {
+      status: "insufficient",
+      lagHours: null,
+      thresholdHours,
+      reason: "the live payload carries no readable dataAsOf, and no ingest completed inside the threshold to compare against",
+    };
+  }
 
   if (payloadAt === null || ingestAt === null) {
     return {

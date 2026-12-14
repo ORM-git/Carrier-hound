@@ -22,9 +22,11 @@ describe("jobs page saved preselection", () => {
     expect(src).not.toContain('<SavedPrioritiesNote where="bar"');
     expect(src).toMatch(/savedPriorities=\{[\s\S]{0,200}setPreferencesOpen\(true\)/);
   });
-  it("dismisses saved display on patch, reset and apply-all", () => {
+  it("dismisses explicit controls, but resets the session back to saved display", () => {
     expect(src).toMatch(/handleFilterChange[\s\S]{0,120}dismissSaved\(/);
-    expect(src).toMatch(/handleResetFilters = \(\) => \{\s*dismissSaved\(SAVED_CONTROL_KEYS\)/);
+    expect(src).toMatch(/handleResetFilters = \(\) => \{\s*resetSessionFilters\(\)/);
+    expect(src).toMatch(/resetSessionFilters = \(\) => \{\s*setDismissedSaved\(\[\]\)/);
+    expect(src).toMatch(/handleClearSavedPriorities = \(\) => \{\s*resetSessionFilters\(\);\s*dismissSaved\(SAVED_CONTROL_KEYS\)/);
     expect(src).toMatch(/handleApplyAllFilters[\s\S]{0,120}dismissSaved\(SAVED_CONTROL_KEYS\)/);
   });
 });

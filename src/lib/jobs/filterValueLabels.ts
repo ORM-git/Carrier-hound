@@ -32,7 +32,12 @@ export const SOURCE_TYPE_FILTER_LABELS: Record<string, string> = {
 
 /** Label for one stored value; falls back to the raw value when no label is known. */
 export function filterValueLabel(labels: Record<string, string>, raw: string): string {
-  return labels[raw] ?? raw;
+  // The value comes from a URL param or a stored row, so it is data, not a promise that it is a plain string. A
+  // prototype key ("__proto__", "constructor") resolves through the prototype chain to an object, and a non-string
+  // resolves to itself; either one rendered as a chip is a React child of the wrong type, which throws and takes the
+  // page to its error boundary. Own keys only, and only a string ever comes back.
+  if (typeof raw !== "string" || !raw) return "";
+  return Object.prototype.hasOwnProperty.call(labels, raw) ? labels[raw] : raw;
 }
 
 /** Labels for a comma-separated stored multi-value, joined for display. */

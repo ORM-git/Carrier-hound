@@ -206,7 +206,11 @@ export function phIdentify(userId: string, properties?: Record<string, unknown>)
  * page without `crypto.subtle` (this app is served over https, where it always exists) nothing is marked
  * internal: an unavailable digest never turns into an internal classification.
  */
-const INTERNAL_EMAIL_DOMAINS = ["careermonke.com"];
+// Two more domains are ours by construction and can hold no customer: example.org is IANA's reserved
+// documentation domain (the QA accounts are instinct.qa.<timestamp>@example.org, a fresh one per run), and
+// mail.instinct.com is the mailbox our agents create test accounts on. Both are judged by domain so the list
+// does not grow by one address per test run.
+const INTERNAL_EMAIL_DOMAINS = ["careermonke.com", "example.org", "mail.instinct.com"];
 const INTERNAL_EMAIL_SHA256 = ["257b7dd7d2470238848cf32921d94331a57bd6400daa4e14cbf13613b701f78a"];
 
 async function sha256Hex(value: string): Promise<string | null> {
@@ -233,7 +237,16 @@ export async function internalTrafficProperties(
     return { $internal_or_test_user: true };
   }
   const digest = await sha256Hex(value);
-  return digest && INTERNAL_EMAIL_SHA256.includes(digest) ? { $internal_or_test_user: true } : {};
+  if (digest && INTERNAL_EMAIL_SHA256.includes(digest)) return { $internal_or_test_user: true };
+  // A plus-alias (name+tag@domain) is delivered to the same mailbox as name@domain, and our test accounts are
+  // created that way one per QA run, so the alias is judged by the mailbox it reaches. A tag on an address that
+  // is not ours stays not-ours.
+  const plus = value.indexOf("+");
+  if (plus > 0 && plus < at) {
+    const aliasDigest = await sha256Hex(value.slice(0, plus) + value.slice(at));
+    if (aliasDigest && INTERNAL_EMAIL_SHA256.includes(aliasDigest)) return { $internal_or_test_user: true };
+  }
+  return {};
 }
 
 /**

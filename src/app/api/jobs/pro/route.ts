@@ -2,14 +2,14 @@ import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { withWorkAuthorizationRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import { withStoredSupplementalFields } from "@/lib/jobs/supplementalJobFieldsWire";
 import { leanProListFields } from "@/lib/jobs/leanList";
-import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedRawScore } from "@/lib/jobs/displayScore";
 import { NextResponse } from "next/server";
-import { scoreInputRevision } from "@/lib/matcher/scoring";
+import { remapMatchScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
-import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
+import { countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
 import { sanitizeSearchQuery } from "@/lib/api/jobs";
 import { detectCompanyCategory, detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 
@@ -226,6 +226,16 @@ async function loadCompanyProfiles(supabaseAdmin: any, jobs: any[], currentJobId
 
 
 // GET: Unlocks a single job by id or returns filtered jobs for a verified Pro subscriber
+// The standalone detail read has no feed-specific tier. Refuse a zero raw score here;
+// the browser separately preserves the tier when opening a row from a particular feed.
+function proScoreFields(row: any, answers: Awaited<ReturnType<typeof loadDisplayScoreAnswers>>, scoredAt: number) {
+  const raw = sharedRawScore(row, answers, true, scoredAt);
+  return {
+    matchScore: raw != null && raw > 0 ? remapMatchScore(raw) : null,
+    ...(raw != null && raw <= 0 ? { matchScoreSuppressed: true as const } : {}),
+  };
+}
+
 export async function GET(req: Request) {
   return withRouteSpan("/api/jobs/pro", req, async () => {
     const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
@@ -310,8 +320,8 @@ export async function GET(req: Request) {
             applyDestination: classifyApplyDestination(j.apply_url),
             companyProfile: j.company_id ? profileMap.get(j.company_id) || null : null,
             description: resolvedDesc,
-            scoreRevision: scoreInputRevision(j, true, scoredAt),
-            matchScore: sharedDisplayScore(j, displayAnswers, true, scoredAt),
+            scoreRevision: scoreInputRevision(j, true, scoredAt, displayAnswers),
+            ...proScoreFields(j, displayAnswers, scoredAt),
             role_category: j.role_category || detectRoleCategory(j.title, j.category, j.skills),
             top_keywords: Array.isArray(j.top_keywords) && j.top_keywords.length > 0
               ? j.top_keywords.slice(0, 8)
@@ -325,7 +335,8 @@ export async function GET(req: Request) {
           };
         });
 
-        return NextResponse.json({ jobs: formattedJobs, isPro: true });
+        // Same reference instant the scores above were computed at (row 43 card-vs-detail).
+        return NextResponse.json({ jobs: formattedJobs, isPro: true, referenceInstant: new Date(scoredAt).toISOString() });
       }
 
       return NextResponse.json({ error: "Missing required query parameter: id" }, { status: 400 });
@@ -360,13 +371,14 @@ export async function GET(req: Request) {
       : originalSalary;
     const isInactive = Boolean(row.is_active === false || row.status === "expired" || row.status === "closed");
     const resolvedSingleDesc = resolveDescription(job.description, descMap.get(job.id));
+    const scoreFields = proScoreFields(row, displayAnswers, scoredAt);
     const formattedJob = {
       ...job,
       companyProfile: job.company_id ? profileMap.get(job.company_id) || null : null,
       description: resolvedSingleDesc,
-      scoreRevision: scoreInputRevision(row, true, scoredAt),
-      matchScore: sharedDisplayScore(row, displayAnswers, true, scoredAt),
-      matchBreakdown: sharedDisplayBreakdown(row, displayAnswers, true, scoredAt),
+      scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),
+      ...scoreFields,
+      matchBreakdown: scoreFields.matchScore === null ? null : sharedDisplayBreakdown(row, displayAnswers, true, scoredAt),
       role_category: job.role_category || detectRoleCategory(job.title, job.category, job.skills),
       top_keywords: Array.isArray(job.top_keywords) && job.top_keywords.length > 0
         ? job.top_keywords.slice(0, 8)
@@ -384,7 +396,8 @@ export async function GET(req: Request) {
       applyDestination: classifyApplyDestination(isInactive ? "" : job.apply_url),
     };
 
-    return NextResponse.json({ job: withWorkAuthorizationRequirements(await withStoredSupplementalFields(formattedJob, supabaseAdmin as never)), isPro: true });
+    // Same reference instant the scores above were computed at (row 43 card-vs-detail).
+    return NextResponse.json({ job: withWorkAuthorizationRequirements(await withStoredSupplementalFields(formattedJob, supabaseAdmin as never)), isPro: true, referenceInstant: new Date(scoredAt).toISOString() });
   } catch (err: any) {
     try {
       const parsed = JSON.parse(err?.message);
@@ -488,8 +501,8 @@ export async function POST(req: Request) {
         ...(leanBatch
           ? leanProListFields({ title: j.title, description: resolvedDesc, skills: j.skills, category: j.category })
           : { description: resolvedDesc }),
-        scoreRevision: scoreInputRevision(j, true, scoredAt),
-            matchScore: sharedDisplayScore(j, displayAnswers, true, scoredAt),
+        scoreRevision: scoreInputRevision(j, true, scoredAt, displayAnswers),
+        ...proScoreFields(j, displayAnswers, scoredAt),
         role_category: j.role_category || detectRoleCategory(j.title, j.category, j.skills),
         top_keywords: Array.isArray(j.top_keywords) && j.top_keywords.length > 0
           ? j.top_keywords.slice(0, 8)

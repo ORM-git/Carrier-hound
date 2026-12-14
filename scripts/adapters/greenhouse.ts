@@ -32,6 +32,8 @@ export interface GreenhouseJob {
     name?: string;
   };
   updated_at?: string;
+  first_published?: string | null;
+  first_published_at?: string | null;
   content?: string;
   metadata?: Array<{ name: string; value: any }>;
   pay_input_ranges?: GreenhousePayInputRange[] | null;
@@ -142,7 +144,9 @@ export class GreenhouseAdapter implements SourceAdapter {
           }
         }
 
-        const postedAt = normalizeDate(j.updated_at);
+        // updated_at is a last-modified time that moves on every edit/re-crawl, so it is NOT a posting date.
+        // Use the first-published date; if absent, leave null so updateExistingJobs keeps any known posted_at.
+        const postedAt = normalizeDate(j.first_published ?? j.first_published_at ?? null);
         const category = source.category || detectCategory(title);
         const seniority = detectSeniority(title);
         const countryCode = detectCountryCode(location);

@@ -37,6 +37,14 @@ export const CATEGORY_TITLE_FALLBACK_TERMS: Record<string, string[]> = {
   finance: ["finance", "financial", "accountant", "accounting", "controller", "treasury", "fp&a", "financial analyst", "bookkeeper"],
   // Phrases only: a bare "product" is what turned "production" into a product job.
   product: ["product manager", "product owner", "product management", "product lead", "product analyst", "product designer", "head of product", "product operations", "product marketing", "director of product", "vp product"],
+  // 13 Dec: the delivery family the classifier now sends here. Product manager is NOT in this list - it stays a
+  // product title, and a chip term that disagrees with the classifier is how a row becomes unexplainable.
+  "program-management": ["program manager", "programme manager", "program management", "programme management",
+    "technical program manager", "technical programme manager", "technical program", "tpm", "scrum master", "scrum",
+    "delivery manager", "delivery lead", "delivery management", "pmo", "project coordinator", "project planner",
+    "program coordinator", "programme coordinator", "project lead", "program lead", "project administrator",
+    "program administrator", "project specialist", "release train engineer",
+    "projektleiter", "projektmanager", "projektmanagement"],
   design: ["designer", "design", "ux", "ui", "graphic design", "product design", "visual design", "interaction design", "design lead", "design system"],
   hr: ["human resources", "human resource", "recruiter", "recruiting", "recruitment", "talent acquisition", "people operations", "people ops", "people partner", "head of people", "talent partner", "hr", "hrbp", "hr manager", "hr generalist", "payroll", "compensation", "employee relations", "learning and development", "hris"],
   // Owner, 11 Dec: mobile-dev was the last live chip with no branch anywhere, so it fell to the same raw

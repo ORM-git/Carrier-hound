@@ -3,7 +3,7 @@
  * Fixtures are synthetic. Run: npx tsx scripts/test-careerplug-adapter.ts
  */
 import assert from "assert";
-import { CareerPlugAdapter, CAREERPLUG_SLUG_RE, CAREERPLUG_MAX_PAGES, parseCareerPlugRows, parseRobotsDisallows } from "./adapters/careerplug";
+import { CareerPlugAdapter, CAREERPLUG_SLUG_RE, CAREERPLUG_MAX_PAGES, parseCareerPlugRows, parseCareerPlugPostedAt, parseRobotsDisallows } from "./adapters/careerplug";
 
 const calls: string[] = [];
 const realFetch = globalThis.fetch;
@@ -14,6 +14,15 @@ const row = (id: number, title: string, loc: string) => `<div style="background-
         </div>
       </div></div></a></div>`;
 const page = (n: number, off: number) => `<div id="job_table">${Array.from({ length: n }, (_, i) => row(off + i, `Role ${off + i} &amp; Co`, "OR-Gresham-97030")).join("")}</div>`;
+// The posting page: body in div.job-description-container, date in the one JSON-LD JobPosting block (live shape,
+// culligan-careers 13 Dec 2026: datePosted "2026-12-11T14:19:35+00:00").
+const detailPage = (id: string, datePosted?: string) =>
+  `<html><head><script type="application/ld+json">${JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "JobPosting",
+    title: `Role ${id}`,
+    ...(datePosted ? { datePosted } : {}),
+  })}</script></head><body><div class="job-description-container"><p>${"D".repeat(500)}</p></div></body></html>`;
 globalThis.fetch = (async (input: any) => {
   const u = String(input);
   calls.push(u);
@@ -25,6 +34,9 @@ globalThis.fetch = (async (input: any) => {
     return new Response("User-agent: *\nDisallow: /j/\nDisallow: /jobs.js\n", { status: 200 });
   }
   const host = new URL(u).hostname.split(".")[0];
+  const detail = /\/jobs\/(\d+)$/.exec(u);
+  // Job 100 is dated, 101 answers with a JobPosting that carries no datePosted.
+  if (detail) return new Response(detailPage(detail[1], detail[1] === "100" ? "2026-12-11T14:19:35+00:00" : undefined), { status: 200 });
   const p = Number(/page=(\d+)/.exec(u)?.[1] || 1);
   if (host === "small" || host === "norobots") return new Response(page(2, 100), { status: 200 });
   if (host === "empty") return new Response("<div id=\"job_table\"></div>", { status: 200 });
@@ -38,13 +50,23 @@ globalThis.fetch = (async (input: any) => {
   assert.strictEqual(rows[0].location, "Gresham, OR");
   assert.strictEqual(parseCareerPlugRows(row(9, "Remote Role", "Remote")).at(0)!.location, "Remote");
 
+  // datePosted parsing: the one JobPosting block, an array of nodes, a malformed block, a non-JobPosting block
+  assert.strictEqual(parseCareerPlugPostedAt(detailPage("1", "2026-12-11T14:19:35+00:00")), "2026-12-11T14:19:35.000Z");
+  assert.strictEqual(parseCareerPlugPostedAt(detailPage("1")), null);
+  assert.strictEqual(parseCareerPlugPostedAt('<script type="application/ld+json">{"@type":"Organization","datePosted":"2026-12-11"}</script>'), null, "only a JobPosting block counts");
+  assert.strictEqual(parseCareerPlugPostedAt('<script type="application/ld+json">{not json</script>'), null, "a malformed block is not a date");
+  assert.strictEqual(parseCareerPlugPostedAt('<script type="application/ld+json">[{"@type":"JobPosting","datePosted":"nope"}]</script>'), null, "an unparseable date stays null");
+  assert.strictEqual(parseCareerPlugPostedAt(""), null);
+
   const ad = new CareerPlugAdapter();
   const ctx: any = {};
   const small = await ad.fetchJobs({ id: "cp-small", name: "Small Co", type: "careerplug" as any, target: "small", enabled: true }, ctx);
   assert.strictEqual(small.length, 2);
   assert.strictEqual(small[0].apply_url, "https://small.careerplug.com/jobs/100");
   assert.strictEqual(small[0].source_job_id, "small-100");
-  assert.strictEqual(small[0].description, "");
+  assert.ok((small[0].description || "").includes("D".repeat(100)), "body from the posting page");
+  assert.strictEqual(small[0].posted_at, "2026-12-11T14:19:35.000Z", "posted_at from the JSON-LD datePosted");
+  assert.strictEqual(small[1].posted_at, null, "a JobPosting with no datePosted leaves posted_at null");
   assert.strictEqual(ctx.report.pages.length, 1, "a short page is the last page");
 
   const big = await ad.fetchJobs({ id: "cp-big", name: "Big Co", type: "careerplug" as any, target: "big-co", enabled: true });

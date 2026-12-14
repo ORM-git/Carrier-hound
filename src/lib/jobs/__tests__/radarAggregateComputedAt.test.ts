@@ -56,13 +56,15 @@ describe("radar payload computedAt", () => {
     expect(payload.header.computedAt).toBe(NOW);
   });
 
-  it("still stamps a build time when no ingest has completed", async () => {
+  it("stamps a build time and no data time when no ingest has completed", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(NOW));
 
     const payload = await buildRadarPayload(makeClient(null) as any);
 
-    expect(payload.header.dataAsOf).toBe(NOW);
+    // The build time is still known and still reported. The data time is not known, so it says so: this test used
+    // to assert `dataAsOf === NOW`, which is the wall clock standing in for evidence that did not exist.
+    expect(payload.header.dataAsOf).toBeNull();
     expect(payload.header.computedAt).toBe(NOW);
   });
 });

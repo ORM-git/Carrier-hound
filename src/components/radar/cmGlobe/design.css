@@ -215,3 +215,14 @@
 /* The failure card had no rule of its own, so a device without WebGL saw plain text in the corner. */
 .cm-globe-root .cm-globe-fallback{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;text-align:center;background:var(--night);color:#fff;z-index:5}
 .cm-globe-root .cm-globe-fallback-detail{color:var(--sky);font-size:14px;max-width:36ch}
+.cm-globe-root .logo{position:relative;overflow:hidden}
+.cm-globe-root .logo img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#fff}
+/* Whole-card tap target: a stretched link over his card, so the padding and the border are clickable and the
+   keyboard gets one focusable stop per role. */
+.cm-globe-root .job{position:relative}
+.cm-globe-root .job .joblink{position:absolute;inset:0;border-radius:inherit;z-index:1}
+.cm-globe-root .job .joblink:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+/* The city name in the drawer header is the link to the filtered feed; it keeps his heading type. */
+.cm-globe-root #shCity a.citylink{color:inherit;text-decoration:none;border-bottom:1px solid transparent}
+.cm-globe-root #shCity a.citylink:hover{border-bottom-color:currentColor}
+.cm-globe-root #shCity a.citylink:focus-visible{outline:2px solid var(--lime);outline-offset:2px}

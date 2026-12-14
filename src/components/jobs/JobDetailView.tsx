@@ -1,4 +1,6 @@
 "use client";
+// How long the score area waits on a resume read before it settles on the unavailable sentence.
+const SCORE_LOADING_SETTLE_MS = 2500;
 import { applyDestinationLabel, feedSourceAttribution, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
 
 /** Owner (3 Dec): the unverified label is never shown; the caution text stays either way. */
@@ -16,8 +18,10 @@ import Link from "next/link";
 import { LiveJob, isEarlyApplicant } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
 import { CandidateProfile } from "@/lib/resume/types";
-import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, toFitInput } from "@/lib/matcher/scoring";
+import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, isMatchScoreSuppressed, toFitInput } from "@/lib/matcher/scoring";
+import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
 import { barsHaveEvidence } from "@/lib/matcher/prefPartsEvidence";
+import { topContributionParts } from "@/lib/matcher/topParts";
 import { companySourceLabel } from "@/lib/company-profile/industryTags";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { jobDescriptionText } from "@/lib/jobs/descriptionText";
@@ -166,14 +170,14 @@ function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = ""
 // percent of its own maximum (Role /40, Location /30, Level /20, Job type /10, Recency /5). A separate block from
 // MatchScoreTiles on purpose: the four-column resume tiles row is pinned by scripts/test-job-detail-redesign.ts.
 function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: {
-  overall: number | null; parts: { label: string; value: number }[]; matchLabel: string; testId: string; className?: string;
+  overall: number | null; parts: { label: string; value: number | null; unknownLabel?: string }[]; matchLabel: string; testId: string; className?: string;
 }) {
   const tiles: ScoreTile[] = [{ label: "Overall", value: overall, overall: true }, ...parts];
   return (
     <section data-testid={testId} aria-labelledby={`${testId}-heading`} className={`space-y-2.5 ${className}`}>
       <h2 id={`${testId}-heading`} className="text-[16px] font-bold text-[#0F172A]">Match Score</h2>
       <dl className="grid grid-cols-3 gap-1.5 sm:gap-2">
-        {tiles.map(({ label, value, overall: isOverall }) => (
+        {tiles.map(({ label, value, overall: isOverall, unknownLabel }: { label: string; value: number | null; overall?: boolean; unknownLabel?: string }) => (
           <div
             key={label}
             data-testid={isOverall ? "match-tile-overall" : "match-tile"}
@@ -185,6 +189,10 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
                   <span className={`${isOverall ? "font-black" : "font-semibold"} text-[22px] min-[360px]:text-[26px] sm:text-[30px] tabular-nums`}>{value}</span>
                   <span className="text-[11px] sm:text-xs font-semibold text-[#475569]">%</span>
                 </>
+              ) : unknownLabel ? (
+                // A part the reader never set says so, in words. A dash reads as "we could not measure it"; "Not set"
+                // says why (owner, 13 Dec: an unset preference must never render as a zero score).
+                <span className="font-semibold text-[13px] sm:text-sm text-[#94A3B8]">{unknownLabel}</span>
               ) : (
                 <span className="font-semibold text-[22px] min-[360px]:text-[26px] sm:text-[30px] text-[#94A3B8]">—</span>
               )}
@@ -202,6 +210,13 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
 /** Honest non-score states. Never shows a percentage. */
 /** One desktop sub-score row: label, masked-or-real % and a bar of the same value. The bar never renders a
  *  width for a locked or unavailable score (empty track), so the mask cannot leak through styling. */
+/** The one line that explains a total whose preference parts are all zero. Both surfaces print this exact sentence. */
+function scoreBasisLine(matchScore: number | null): string {
+  return (matchScore ?? 0) > 0
+    ? "None of your preference parts matched this job, so this score comes from your resume and skills."
+    : "Nothing in your preferences, resume or skills matched this job.";
+}
+
 function SubScoreBar({ label, value, isUnlocked, unknownLabel = "—" }: { label: string; value: number | null; isUnlocked: boolean; unknownLabel?: string }) {
   const shown = isUnlocked && value !== null;
   return (
@@ -290,7 +305,16 @@ export default function JobDetailView({
   const canSeeSalary = isUnlocked && job.comp_masked !== true;
   // Location is visible to every signed-in user (Free or Pro); only guests see the lock.
   // Salary is visible to every signed-in user (Free or Pro); only guests see the mask. (owner, 24 Nov)
-  const resumeState: ResumeState = resumeStateProp ?? (candidate?.confirmedAt ? "confirmed" : candidate ? "unconfirmed" : "none");
+  const resumeStateRaw: ResumeState = resumeStateProp ?? (candidate?.confirmedAt ? "confirmed" : candidate ? "unconfirmed" : "none");
+  // Owner, 13 Dec: no element in the score area may wait forever. A resume read that does not resolve inside this window
+  // settles on the unavailable sentence, which is a true, final answer; a permanent "checking" reads as broken.
+  const [loadingSettled, setLoadingSettled] = useState(false);
+  useEffect(() => {
+    if (resumeStateRaw !== "loading") { setLoadingSettled(false); return; }
+    const timer = setTimeout(() => setLoadingSettled(true), SCORE_LOADING_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [resumeStateRaw]);
+  const resumeState: ResumeState = resumeStateRaw;
   // Two different questions that used to be one. `resumeFeedsScore` is "a resume is ranking this score", which the
   // onboarding store answers with no candidate row at all. `hasConfirmedResume` is "we hold the rich fields the
   // browser breakdown needs", which only a confirmed candidate profile gives.
@@ -363,29 +387,39 @@ export default function JobDetailView({
     }
   };
 
+  const scoreSuppressed = isMatchScoreSuppressed(job);
+  const broaderReason = (job.tierProvenance?.tier ?? 0) > 0 ? relaxedReason(job.tierProvenance?.relaxations) : null;
   const diagnostics: FitDiagnosticsResult | null = useMemo(() => {
-    if (!hasConfirmedResume || !candidate) return null;
+    if (scoreSuppressed || !hasConfirmedResume || !candidate) return null;
     try {
       return computeFitDiagnostics(candidate, toFitInput(job));
     } catch {
       return null;
     }
-  }, [hasConfirmedResume, candidate, job]);
+  }, [hasConfirmedResume, candidate, job, scoreSuppressed]);
 
   // Locked viewers (guest, Free, or a Pro row that failed to unlock) get only the server's Free-tier number (revision ".f.", non-paid
   // inputs); never the browser fit fallback or a stale Pro score. Breakdown tiles stay masked. Owner 28 Nov.
   const freeServerScore = typeof job.matchScore === "number" && !Number.isNaN(job.matchScore) && typeof job.scoreRevision === "string" && job.scoreRevision.includes(".f.")
     ? displayMatchScore(job, null) : null;
   const matchScore = isUnlocked ? displayMatchScore(job, diagnostics) : freeServerScore;
+  // Owner, 13 Dec: the same rule as the card, on this surface too - a computed 0 is not a percentage worth printing and
+  // "0%" over "Fair match" contradicts itself. So a zero is treated as no score: the panel shows the existing unscored
+  // wording, and neither the number nor its verdict appears.
+  const hasComputedScore = matchScore !== null && matchScore !== 0;
   // Real percentages need a confirmed resume AND usable diagnostics; anything else gets an honest state, never a number.
   const scoreState: "loading" | "none" | "unconfirmed" | "unavailable" | "ready" =
-    !isUnlocked && matchScore !== null ? "ready"
+    // A computed zero is its own answer: the panel says the details are not available rather than showing 0%, and it
+    // does not offer the resume prompt for a score that was actually computed.
+    matchScore === 0 ? "unavailable"
+    : !isUnlocked && hasComputedScore ? "ready"
     // Owner 9 Dec: a viewer with no confirmed resume still sees the real (server, preference-based) percentage; the upload prompt is a secondary nudge below it.
-    : matchScore !== null && !hasConfirmedResume ? "ready"
-    : resumeState === "loading" ? "loading"
+    : hasComputedScore && !hasConfirmedResume ? "ready"
+    // A read that has overstayed the window settles on the unavailable sentence rather than checking forever.
+    : resumeState === "loading" ? (loadingSettled ? "unavailable" : "loading")
     : resumeState === "unconfirmed" ? "unconfirmed"
     : !hasConfirmedResume ? "none"
-    : diagnostics && matchScore !== null ? "ready"
+    : diagnostics && hasComputedScore ? "ready"
     : "unavailable";
 
   const subScore = (points: number, max: number) => Math.min(100, Math.max(0, Math.round((points / max) * 100)));
@@ -403,13 +437,22 @@ export default function JobDetailView({
   // experience/15) and only belong on screen when the total itself came from them, which happens only when the row carries
   // no server score and displayMatchScore fell back to the fit diagnostics. Locked viewers keep the masked tile row.
   const serverScore = typeof job.matchScore === "number" && !Number.isNaN(job.matchScore);
+  // The tiles are only drawn from the source that produced the ring: the server score with its own breakdown, or the
+  // browser fit with its own sub-scores. The 13 Dec 95-over-80.45 panel was not this guard failing - it was the server
+  // adopting the feed's number over the detail's breakdown, closed by making the revision cover the answers.
   const prefParts = job.matchBreakdown && ((isUnlocked && serverScore) || !hasConfirmedResume || !diagnostics)
     ? [
         { label: "Role", value: job.matchBreakdown.role },
         { label: "Location", value: job.matchBreakdown.location },
-        { label: "Level", value: job.matchBreakdown.level },
+        // A level the reader never set is not a 0% match. Say "Not set" rather than a number that reads as a verdict.
+        { label: "Level", value: job.matchBreakdown.level, unknownLabel: "Not set" },
         { label: "Job type", value: job.matchBreakdown.jobType },
         { label: "Recency", value: job.matchBreakdown.recency },
+        // The two parts of the same total that have no preference equivalent. Shown only when they were measured, so a
+        // reader with no resume and no preferred skills sees exactly the five tiles they saw before (owner, 13 Dec: the
+        // parts must add up to the ring, which they cannot while 15 points have no tile).
+        ...(typeof job.matchBreakdown.resume === "number" ? [{ label: "Resume", value: job.matchBreakdown.resume }] : []),
+        ...(typeof job.matchBreakdown.preferredSkills === "number" ? [{ label: "Preferred skills", value: job.matchBreakdown.preferredSkills }] : []),
       ]
     : null;
   // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
@@ -423,7 +466,7 @@ export default function JobDetailView({
 
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
   // and "STRONG MATCH" on the card).
-  const matchTierValue = matchTier(matchScore);
+  const matchTierValue = hasComputedScore ? matchTier(matchScore) : null;
   const matchLabel = matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : "";
 
   // One posted-age label, computed once. A date that exists but does not parse (a literal "recently"
@@ -1058,8 +1101,8 @@ export default function JobDetailView({
           </div>
 
           {/* Right: Match card on the right with total % and sub-scores (Desktop) */}
-          <div className="hidden lg:block w-[280px] shrink-0">
-            {scoreState === "ready" && matchScore !== null ? (
+          {!scoreSuppressed && <div className="hidden lg:block w-[280px] shrink-0">
+            {scoreState === "ready" && hasComputedScore ? (
               <div data-testid="desktop-match-score" className="p-1.5 rounded-[18px] bg-gradient-to-b from-[#DBEAFE] to-[#EFF6FF] ring-1 ring-[#BFDBFE]">
                 <div className="flex items-end justify-between gap-3 px-3.5 pt-3 pb-3">
                   <div className="text-[34px] font-bold text-[#0F172A] leading-none tabular-nums">
@@ -1074,9 +1117,17 @@ export default function JobDetailView({
                 {prefParts ? (
                   prefPartsHaveEvidence ? (
                   <div data-testid="desktop-pref-subscores" className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
-                    {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked />)}
+                    {/* Owner, 13 Dec: the overall score plus the three parts that contributed most to it - not all
+                        six. A part that contributed nothing is never one of the three (see topContributionParts). */}
+                    {topContributionParts(prefParts).map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} />)}
                   </div>
-                  ) : null
+                  ) : (
+                    // Owner, 13 Dec: the number stays, the contradiction goes. Five empty bars under a total read as an
+                    // invented number, so instead of the bars the panel says what the score is actually based on.
+                    <p data-testid="desktop-score-basis" className="rounded-[14px] bg-white px-3.5 py-3 text-[12px] text-[#475569] leading-snug">
+                      {scoreBasisLine(matchScore)}
+                    </p>
+                  )
                 ) : (
                   <div className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
                     <SubScoreBar label="Experience Level" value={expSubScore} isUnlocked={isUnlocked} />
@@ -1114,12 +1165,13 @@ export default function JobDetailView({
             ) : (
               <MatchScorePrompt state={scoreState === "ready" ? "unavailable" : scoreState} testId="desktop-match-state" className="p-4 rounded-[18px] bg-gradient-to-b from-[#EFF6FF] to-white ring-1 ring-[#BFDBFE]" />
             )}
-          </div>
+          </div>}
         </div>
+        {broaderReason && <p data-testid="detail-broader-match" title={broaderReason} className="text-xs text-[#475569]">{RELAXED_PILL}</p>}
 
         {/* Match score below desktop (phones + tablets): heading, four tiles in one row (overall highlighted with its
             match label, then Experience Level, Skill and Role Match). Numbers only with real diagnostics. */}
-        {scoreState === "ready" ? (
+        {!scoreSuppressed && (scoreState === "ready" ? (
           <>
           {prefParts && prefPartsHaveEvidence ? (
             <PrefMatchScore
@@ -1127,8 +1179,19 @@ export default function JobDetailView({
               className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"
               matchLabel={matchLabel}
               overall={matchScore}
-              parts={prefParts}
+              parts={topContributionParts(prefParts)}
             />
+          ) : prefParts ? (
+            // Same row, same explanation: the phone prints the ring's number and the same basis sentence the desktop
+            // does, rather than a second, different story built from the fit sub-scores (owner, 13 Dec).
+            <section data-testid="mobile-score-basis" className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0] space-y-1.5">
+              <div className="flex items-baseline gap-1 text-[#0F172A]">
+                <span className="font-black text-[26px] tabular-nums">{matchScore}</span>
+                <span className="text-[12px] font-semibold text-[#475569]">%</span>
+                <span className="ml-1 text-[11px] font-bold uppercase tracking-wide text-[#1E3A8A]">{matchLabel}</span>
+              </div>
+              <p className="text-[12px] text-[#475569] leading-snug">{scoreBasisLine(matchScore)}</p>
+            </section>
           ) : (
           <MatchScoreTiles
             testId="mobile-match-score"
@@ -1153,7 +1216,7 @@ export default function JobDetailView({
             testId="mobile-match-resume-prompt"
             className="lg:hidden mt-4 sm:mt-3 pt-3 border-t border-[#E2E8F0]"
           />
-        )}
+        ))}
       </div>
 
       {/* (3) CONTENT ORDER & (4) RIGHT RAIL */}

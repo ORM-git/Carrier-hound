@@ -79,3 +79,30 @@ export function locationOrClause(patterns: readonly string[]): string | null {
   if (usable.length === 1) return null;
   return usable.map((p) => `location.ilike.%${p}%`).join(",");
 }
+
+/**
+ * Apply a location term to a pool query (the Supabase builder both feed routes use to decide which rows are even
+ * considered).
+ *
+ * WHY THIS EXISTS AT ALL: the alias resolution below already existed, and it could not recover rows the pool had
+ * never selected. A filter that runs after the pool has excluded rows cannot add them back, so every normalisation
+ * that lives only on the filter or display side is a normalisation that does nothing - a value rewritten after the
+ * decision has been made is decoration. Any new alias, spelling rule or place normalisation has to be reachable from
+ * here, or it will look correct in the tests and change nothing for a reader. The pool query used to be a bare `location ilike %term%`, so a reader typing "Gurgaon" never let a
+ * "Gurugram" row into the pool at all - the alias resolution downstream could not recover rows that were never read.
+ *
+ * Returns the query it was given, chained, so a caller can keep the same `let query` shape it already has.
+ */
+export function applyLocationPoolFilter<T extends { or: (clause: string) => T; ilike: (column: string, pattern: string) => T }>(
+  query: T,
+  input: string,
+): T {
+  const normalised = normaliseLocationInput(input);
+  if (!normalised || normalised === "all") return query;
+  if (REMOTE.test(normalised)) return query.or("remote.eq.true,location.ilike.%remote%");
+  const resolved = resolveLocationFilter(normalised);
+  const clause = resolved.kind === "patterns" ? locationOrClause(resolved.patterns) : null;
+  if (clause) return query.or(clause);
+  const single = resolved.patterns[0];
+  return single ? query.ilike("location", `%${single}%`) : query;
+}

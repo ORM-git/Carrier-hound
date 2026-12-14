@@ -1,6 +1,7 @@
 import { CandidateProfile, WorkExperienceItem } from "../resume/types";
 import { SKILLS_TAXONOMY } from "../resume/parser";
 import { recencyPoints } from "../jobs/recommendations";
+import { extractJobExperience } from "../jobs/jobExperience";
 
 export interface FitDiagnosticsResult {
   score: number; // 0 to 100
@@ -555,10 +556,22 @@ export function computeFitDiagnostics(
     }
   }
 
-  // 3. Experience & Seniority Alignment (Weight: 15% - based on actual years, not position count)
+  // 3. Years of experience (Weight: 15%). This is the YEARS part, not relevant experience: the job's stated
+  // requirement is a number of years and belongs to the tile that says years.
+  //
+  // Until 13 Dec 2026 this part read the candidate's years alone, so "7+ years" and "new grad" scored identically for
+  // the same candidate. When the ad states a figure, the candidate's years are compared against it: inside or above
+  // the band scores full, one year short scores 12, two or more short scores 8. Being over the band is deliberately
+  // not penalised here - the seniority rule owns over-qualification, and penalising one mismatch twice would stop the
+  // composition being explainable. A row that states no figure keeps the old candidate-side ladder, because absent
+  // data must not become a penalty.
+  const jobYears = extractJobExperience({ title: normalizedJob.title, description: normalizedJob.description });
   let experienceScore = 0;
 
-  if (yearsOfExperience >= 5) experienceScore = 15;
+  if (jobYears.requiredYearsMin !== null) {
+    const shortfall = jobYears.requiredYearsMin - yearsOfExperience;
+    experienceScore = shortfall <= 0 ? 15 : shortfall <= 1 ? 12 : 8;
+  } else if (yearsOfExperience >= 5) experienceScore = 15;
   else if (yearsOfExperience >= 2) experienceScore = 12;
   else if (yearsOfExperience >= 0.5) experienceScore = 8;
   else if (yearsOfExperience > 0) experienceScore = 4;
@@ -745,19 +758,55 @@ const PAID_SCORE_INPUT_COLUMNS = ["description", "skills", "salary_text", "salar
  * the non-recency base can be fractional, the displayed score can differ by at most 1 point inside one recency
  * step window without the revision moving; the drift self-heals at the next step.
  */
-export function scoreInputRevision(row: Record<string, unknown>, includePaidInputs: boolean, now: number): string {
+/**
+ * A stable digest of the answers a score was computed over.
+ *
+ * The revision used to cover only the row, so two routes that scored the same row against different answers produced the
+ * same revision: the detail adopted the feed's number and printed its own breakdown underneath it (owner report, 13 Dec:
+ * ring 95 over tiles that sum to 80.45 on a Marketing Manager row). The digest is part of the revision now, so a number is
+ * only reused by a surface that scored the same row with the same answers. Keys are sorted at every level, so two
+ * equal answer objects always hash the same whatever order they were built in.
+ */
+export function scoreAnswersRevision(answers: unknown): string {
+  if (answers === null || answers === undefined) return "none";
+  const canonical = (value: any): any => {
+    if (Array.isArray(value)) return value.map(canonical);
+    if (value && typeof value === "object") {
+      const out: Record<string, any> = {};
+      for (const k of Object.keys(value).sort()) out[k] = canonical(value[k]);
+      return out;
+    }
+    return value;
+  };
+  return fnv1aHex(JSON.stringify(canonical(answers)));
+}
+
+export function scoreInputRevision(row: Record<string, unknown>, includePaidInputs: boolean, now: number, answers?: unknown): string {
   const cols: readonly string[] = includePaidInputs ? [...SCORE_INPUT_COLUMNS, ...PAID_SCORE_INPUT_COLUMNS] : SCORE_INPUT_COLUMNS;
   // Recency is a continuous decay now, so hash its integer contribution: the revision stays stable between
   // refetches (the score cache keeps working) and moves when the job ages into another recency point.
   const inputs = [...cols.map((c) => row[c] ?? null), Math.round(recencyPoints(row as Parameters<typeof recencyPoints>[0], now))];
-  return `${MATCH_SCORE_VERSION}.${includePaidInputs ? "p" : "f"}.${fnv1aHex(JSON.stringify(inputs))}`;
+  // The answers segment: the same row scored against different answers is a different score, so it is a different
+  // revision. Cost of the stricter revision: within one reader it only moves when their saved answers change (a
+  // preference save, a resume confirmation), which is one cache miss and one recompute per row - not per request.
+  return `${MATCH_SCORE_VERSION}.${includePaidInputs ? "p" : "f"}.${fnv1aHex(JSON.stringify(inputs))}.a-${scoreAnswersRevision(answers)}`;
 }
 
 /**
  * The one displayed score for card, detail and Match Insights: the job's shared (server) score, else the fit
  * fallback computed from the same job object, one clamp. Same job object + candidate => same number everywhere.
  */
-export function displayMatchScore(job: { matchScore?: number | null }, fallback: { score: number } | null): number | null {
+type MatchScoreEvidence = { matchScoreSuppressed?: boolean; tierProvenance?: { tier: number } };
+
+export function isMatchScoreSuppressed(job: MatchScoreEvidence): boolean {
+  // Only an explicit server flag suppresses a number now. A broader tier used to suppress it too, because the number
+  // could not be printed under a lower-scoring exact row; the owner settled that on 13 Dec - every served job shows
+  // its score, the tier decides the position and the card's pill says why it is there.
+  return job.matchScoreSuppressed === true;
+}
+
+export function displayMatchScore(job: MatchScoreEvidence & { matchScore?: number | null }, fallback: { score: number } | null): number | null {
+  if (isMatchScoreSuppressed(job)) return null;
   if (typeof job.matchScore === "number" && !Number.isNaN(job.matchScore)) return clampMatchScore(job.matchScore);
   return fallback && typeof fallback.score === "number" && !Number.isNaN(fallback.score) ? clampMatchScore(remapMatchScore(fallback.score)) : null;
 }
@@ -766,7 +815,10 @@ export function displayMatchScore(job: { matchScore?: number | null }, fallback:
 export const MATCH_SCORE_FLOOR = 50;
 export const MATCH_SCORE_CEIL = 99;
 export function clampMatchScore(score: number): number {
-  return Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
+  // Owner, 13 Dec: a computed zero is a zero, so the floor applies to a positive score only. Without this a raw 0
+  // that reached the display as a wire score would be lifted back to 50 after the remap below let it through.
+  const floor = score > 0 ? MATCH_SCORE_FLOOR : 0;
+  return Math.max(floor, Math.min(MATCH_SCORE_CEIL, Math.round(score)));
 }
 
 /**
@@ -790,6 +842,11 @@ export function clampMatchScore(score: number): number {
 export function remapMatchScore(raw: number): number {
   if (typeof raw !== "number" || Number.isNaN(raw)) return MATCH_SCORE_FLOOR;
   const r = Math.max(0, Math.min(100, raw));
+  // Owner, 13 Dec 20:20: a row whose relevance is genuinely zero shows 0, not the floor. Measured on live before this:
+  // Marketing + India served 65 of 75 cards at 50%, and the two sampled rows scored total 0 with all five breakdown
+  // parts at zero - a number invented over an empty breakdown. Only the exact zero moves; the curve above it, and
+  // every anchor on it (78 -> 95, 100 -> 99), is unchanged.
+  if (r <= 0) return 0;
   const v = r <= 78 ? 50 + (r * 45) / 78 : 95 + ((r - 78) * 4) / 22;
   return Math.round(Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, v)) * 100) / 100;
 }
@@ -908,6 +965,8 @@ export interface RecommendedRankingJobInput {
   postedAt?: string | null;
   /** Shared recommendation score from the server (src/lib/jobs/recommendations.ts), when the feed provides one. */
   matchScore?: number | null;
+  /** Which tier admitted the row (0 = the strict pool, >0 = admitted by a relaxation). Absent means strict. */
+  tierProvenance?: { tier?: number | null; relaxations?: string[] } | null;
 }
 
 export interface RecommendedRankingPreferences {
@@ -1140,6 +1199,15 @@ export function shouldApplyRecommendedRanking(activeTab: string, sortBy: string)
  * (take it once before calling Array#sort, not inside this comparator) so every
  * comparison is evaluated against the same instant.
  */
+/**
+ * The tier a row was admitted in: 0 is the strict pool, above 0 means a relaxation let it in. A row with no
+ * provenance is a strict row, because every path that widens a row marks it.
+ */
+export function recommendedRowTier(job: RecommendedRankingJobInput): number {
+  const tier = job.tierProvenance?.tier;
+  return typeof tier === "number" && Number.isFinite(tier) ? tier : 0;
+}
+
 export function compareByRecommendedRanking(
   a: RecommendedRankingJobInput,
   b: RecommendedRankingJobInput,
@@ -1147,6 +1215,15 @@ export function compareByRecommendedRanking(
   preferences?: RecommendedRankingPreferences | null,
   now: number = Date.now()
 ): number {
+  // Tier before score (owner, 13 Dec): a row admitted by relaxing a filter is a broader match, and no score can
+  // make it an exact one. The server already sends the page tier-then-score (recommended/route.ts); the browser
+  // re-sorts the merged list to order it by the score it prints, and that pass used to lift a relaxed row above
+  // an exact one whenever the relaxed row printed a bigger number (audit: an engineering row at 82 above five
+  // design rows at 50). Comparing the tier first keeps the server's boundary and the browser's order the same.
+  const tierA = recommendedRowTier(a);
+  const tierB = recommendedRowTier(b);
+  if (tierA !== tierB) return tierA - tierB;
+
   // The feed already ranked these with the shared recommendation score: keep that order (one scoring path).
   // The weighted local score below only orders lists that carry no shared score.
   //

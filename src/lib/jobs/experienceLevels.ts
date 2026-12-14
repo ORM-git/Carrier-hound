@@ -70,6 +70,16 @@ const LEVEL_ALIASES: Record<string, CanonicalExperienceLevel> = {
   exec: "director",
   "director / executive": "director",
   "director/executive": "director",
+  // The labels the product shows. The settings select saves the canonical value, so these are belt and braces: any future
+  // surface that stores what it displays must not become a silent zero in the experience block (13 Dec: a label the UI
+  // can save and the scorer cannot parse scores 0 on every job).
+  "internship / student": "intern",
+  "entry-level (0 - 2 years)": "entry",
+  "mid-level (2 - 5 years)": "mid",
+  "senior (5 - 8 years)": "senior",
+  "lead / staff (8+ years)": "lead",
+  "mid-senior": "mid",
+  "mid senior": "mid",
 };
 
 // shortcut: input bounded to 200 chars / 20 tokens; 6 levels exist, so anything longer is junk.

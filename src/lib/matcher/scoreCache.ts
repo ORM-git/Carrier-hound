@@ -6,7 +6,7 @@
  * the job plus MATCH_SCORE_VERSION). The whole store belongs to one snapshot (scoring version + candidate profile
  * version + saved preferences); any snapshot change drops every entry together. No revision => never cached.
  */
-import { MATCH_SCORE_VERSION, fnv1aHex } from "./scoring";
+import { isMatchScoreSuppressed, MATCH_SCORE_VERSION, fnv1aHex } from "./scoring";
 import { withFeedScore } from "@/lib/jobs/recommendations";
 
 const KEY = "cm_match_scores";
@@ -32,7 +32,7 @@ export function candidateProfileVersion(c: CandidateLike): string {
   return fnv1aHex(JSON.stringify([skills, experience, education, certifications, headline, summary, location, updatedAt, confirmedAt]));
 }
 
-type JobLike = { id: string; scoreRevision?: string | null };
+type JobLike = { id: string; scoreRevision?: string | null; matchScoreSuppressed?: boolean; tierProvenance?: { tier: number; relaxations: string[] } };
 
 const entryKey = (job: JobLike) => (job.scoreRevision ? `${job.id}|${job.scoreRevision}` : null);
 
@@ -56,7 +56,7 @@ export function rememberMatchScores(snap: string | null, jobs: readonly (JobLike
   let changed = false;
   for (const job of jobs) {
     const key = entryKey(job);
-    if (!key || typeof job.matchScore !== "number" || Number.isNaN(job.matchScore) || scores[key] === job.matchScore) continue;
+    if (!key || isMatchScoreSuppressed(job) || typeof job.matchScore !== "number" || Number.isNaN(job.matchScore) || scores[key] === job.matchScore) continue;
     delete scores[key]; // re-insert so the newest entries survive the cap
     scores[key] = job.matchScore;
     changed = true;
@@ -88,7 +88,14 @@ export function reconcileFeedWithDetail<T extends JobLike & { matchScore?: numbe
   const i = feed.findIndex((j) => j.id === detail.id);
   if (i < 0 || !detail.scoreRevision || feed[i].scoreRevision === detail.scoreRevision) return feed;
   const next = [...feed];
-  next[i] = { ...detail, matchScore: typeof detail.matchScore === "number" && Number.isFinite(detail.matchScore) ? detail.matchScore : null };
+  // A standalone detail read cannot replace a feed row's query-relative tier.
+  const tierProvenance = feed[i].tierProvenance;
+  const suppress = isMatchScoreSuppressed({ ...detail, tierProvenance });
+  next[i] = {
+    ...detail,
+    ...(tierProvenance ? { tierProvenance } : {}),
+    matchScore: !suppress && typeof detail.matchScore === "number" && Number.isFinite(detail.matchScore) ? detail.matchScore : null,
+  };
   // Rows 12/43, behind NEXT_PUBLIC_SCORE_REVISION_CHECK_ENABLED: the replaced row records the stale revision it superseded.
   if (markStale) next[i] = { ...next[i], scoreRevisionStaleFrom: feed[i].scoreRevision ?? null };
   return next;
@@ -115,14 +122,18 @@ export function scoreRevisionCheck(card: JobLike | null | undefined, detail: Job
  * Detail job for the current entitlement. Paid-only score (owner, 24 Nov): Free, guest or downgraded sessions never get a
  * stale Pro detail score, the feed score or a remembered score. Pro: feed score, else remembered score, else unchanged.
  */
-export function detailJobForEntitlement<T extends { id: string; matchScore?: number | null; scoreRevision?: string | null }>(
+export function detailJobForEntitlement<T extends JobLike & { matchScore?: number | null }>(
   selected: T | null,
-  feed: readonly { id: string; matchScore?: number | null; scoreRevision?: string | null }[],
+  feed: readonly (JobLike & { matchScore?: number | null })[],
   isPro: boolean,
   snap: string | null,
   recall: (snap: string | null, job: T) => number | null = recallMatchScore as any,
 ): T | null {
   if (!selected) return null;
+  const tier = feed.find((row) => row.id === selected.id)?.tierProvenance ?? selected.tierProvenance;
+  if (isMatchScoreSuppressed({ matchScoreSuppressed: selected.matchScoreSuppressed, tierProvenance: tier })) {
+    return { ...selected, tierProvenance: tier, matchScore: null, matchBreakdown: null };
+  }
   // Free/guest/downgraded: keep only the server's Free-tier number (revision ".f.", non-paid inputs); drop any Pro, feed-remembered or unversioned score.
   if (!isPro) return selected.matchScore == null || (typeof selected.scoreRevision === "string" && selected.scoreRevision.includes(".f.")) ? selected : { ...selected, matchScore: null };
   const job = withFeedScore(selected, feed);

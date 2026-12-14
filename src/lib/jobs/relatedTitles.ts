@@ -38,7 +38,8 @@ const GROUPS: string[][] = [
   ["product manager", "product owner", "technical product manager"],
   // 13 Dec: program and project management became its own category (ffbf210) and these titles were left in the product
   // group, so a program manager was expanded into product roles by name.
-  ["program manager", "project manager", "technical program manager", "tpm", "scrum master", "delivery manager", "pmo"],
+  ["program manager", "project manager", "technical program manager", "tpm", "scrum master", "delivery manager", "pmo",
+    "project coordinator", "project lead", "program lead", "delivery lead", "project planner", "release train engineer"],
   ["ux designer", "ui designer", "product designer", "user experience designer", "interaction designer"],
   ["graphic designer", "visual designer", "brand designer", "creative designer"],
   ["technical writer", "documentation specialist", "content writer"],

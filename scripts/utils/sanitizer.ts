@@ -1271,35 +1271,109 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   // before the devops rule on purpose: a "Technical Program Manager, Infrastructure" is a program role, and the
   // platform/infrastructure terms used to claim it first. Construction keeps its own project managers - a site
   // project manager is construction, not delivery.
+  // 13 Dec, owner-visible decision on the counts: the DELIVERY family moves here, the PRODUCT-MANAGER family stays in
+  // product. Measured on jobs_public before this rule: product holds 4,620 delivery titles and 5,743 product-manager
+  // titles, so the earlier version of this change - which moved product manager too - would have gutted product and
+  // filled this category with work that is not delivery.
+  //
+  // Dual titles are settled by this branch running before the product rule, not by a first-word heuristic: a title
+  // that names a delivery role anywhere is delivery. The five rows that made this a decision rather than a guess are
+  // pinned in src/lib/jobs/__tests__/programManagementCategory.test.ts with their categories, so a future reader does
+  // not have to trust that the rule was arbitrary.
   if (
     !/construction/i.test((title || '').toLowerCase()) &&
     (combined.includes('program manager') ||
+      combined.includes('programme manager') ||
       combined.includes('program management') ||
+      combined.includes('programme management') ||
+      combined.includes('technical program') ||
       combined.includes('project manager') ||
       combined.includes('project management') ||
       /\btpm\b/i.test(combined) ||
-      combined.includes('scrum master') ||
+      // Bare "scrum": "Scrum Master" is the common title, "Scrum Product Owner" is still a delivery role.
+      combined.includes('scrum') ||
       combined.includes('delivery manager') ||
+      combined.includes('delivery lead') ||
+      combined.includes('delivery management') ||
       (/\b(program|programme) director\b/i.test(combined) &&
         !/\b(school|early childhood|education|academic|faculty|university|college|student|counseling|nursing|residency)\b/i.test(titleOnly)) ||
       combined.includes('project planner') ||
-      /\bpmo\b/i.test(combined))
+      /\bpmo\b/i.test(combined) ||
+      // Coordinator, lead, administrator and specialist titles are delivery unless a technical word says otherwise:
+      // "Project Lead Engineer" and "Sr. Technical Project Lead (Silicon Engineering)" are engineering roles, and 23
+      // of the 207 project-lead titles in the corpus carry a technical word.
+      (!hasTechnicalWord &&
+        (combined.includes('project coordinator') ||
+          combined.includes('program coordinator') ||
+          combined.includes('programme coordinator') ||
+          combined.includes('project lead') ||
+          combined.includes('program lead') ||
+          combined.includes('project administrator') ||
+          combined.includes('program administrator') ||
+          combined.includes('project specialist'))) ||
+      combined.includes('release train engineer') ||
+      // German delivery titles: "Projektleiter*in" and "Projektmanager" are project managers, and an English-only
+      // list left 16 of them in product. "Projektmanagement" covers "im Projektmanagement-Umfeld".
+      combined.includes('projektleiter') ||
+      combined.includes('projektmanager') ||
+      combined.includes('projektmanagement'))
   ) {
     return 'program-management';
   }
 
-  if (
+  // 14 Dec: 'cloud', 'platform' and 'infrastructure' only mean DevOps when the title also names a technical role or
+  // an IT object. Measured on jobs_public - 56,308 active rows in devops/data/design/product, classified by title -
+  // the three words alone were pulling in "Cloud Sales Executive" (sales), "Platform Marketing Lead" (marketing),
+  // "Director, Legal Counsel - Critical Infrastructure" (legal), "Strategic Advisor - Bridges and Transportation
+  // Infrastructure" (other) and every "St. Cloud, Minnesota" clinical role (healthcare). Requiring the second signal
+  // moves 1,805 rows out of devops: 979 into a named category and 826 into `other`, so devops goes 18,802 -> 16,997.
+  // Of the 1,805 that leave, 58 still carry a technical word and 57 of those are product-manager titles (the 58th is
+  // a construction program manager), which is where they belong. The five role words below are unchanged because
+  // each of them is the role rather than a word that can turn up in a sales or legal title.
+  // The cost is a leadership title that says nothing else technical: "Infrastructure Lead", "Director of
+  // Infrastructure" and "Infrastructure Manager" now land in `other`. That is the honest bucket for a title with no
+  // other content, and those rows are the description's job at ingest, not another keyword here.
+  const devopsStrongSignal =
     combined.includes('devops') ||
     /\bsre\b/i.test(combined) ||
-    combined.includes('infrastructure') ||
-    combined.includes('cloud') ||
-    combined.includes('platform') ||
     combined.includes('site reliability') ||
-    /\bnetwork engineer\b/i.test(combined) ||
+    /\bnetwork engineer\b/i.test(combined);
+  const devopsLooseWord = combined.includes('infrastructure') || combined.includes('cloud') || combined.includes('platform');
+  const devopsItContext =
+    /\b(engineer|engineering|developer|programmer|architect|administrator|admin|sysadmin|sre|reliability|operations|ops|technician|operational|devops|automation|specialist|analyst)\b/i.test(
+      titleOnly
+    ) ||
+    /\b(it|compute|storage|network|networking|virtualisation|virtualization|linux|kubernetes|k8s|aws|azure|gcp|oracle|database|dba|security|server|data cent(er|re)|hosting|vmware|terraform|openshift|technical|software|systems?|infra)\b/i.test(
+      titleOnly
+    );
+  // A product, program or project title stays a delivery role: "Technical Product Manager, Platform" matched on
+  // 'platform' plus the word 'technical', and it is a product role. The exclusion moves 60 more rows to `product`.
+  const devopsDeliveryTitle = /\b(product|program|programme|project) (manager|owner|lead|management)\b/i.test(titleOnly);
+  if (
+    devopsStrongSignal ||
+    (devopsLooseWord && devopsItContext && !devopsDeliveryTitle) ||
     // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
-    (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test((title || '').toLowerCase()))
+    (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test(titleOnly))
   ) {
     return 'devops';
+  }
+  // 13 Dec: a title that names an engineering discipline AND says design is an engineering role, not a visual one.
+  // "Structural Design Engineer" (nine rows, plus "Civil Structural Design Engineer - Nuclear") was landing in
+  // `design` while "Site Civil Engineer - Steel Structures" landed in `engineering` - the same discipline, decided by
+  // whether the word "design" appears. Measured on jobs_public: 3,606 active rows in `design` carry an
+  // engineering-design title, 1,404 civil/structural/mechanical and 787 hardware/electrical. The hardware rows stay in
+  // engineering rather than opening `electrical-engineering`, which exists in the taxonomy but holds zero active rows:
+  // 787 rows is 5.9% of one category, not worth a new destination.
+  const engineeringDesignTitle =
+    /\b(?:civil|structural|mechanical|electrical|electronic|hardware|pcb|vlsi|asic|fpga|analog|analogue|semiconductor|embedded|circuit|silicon|chassis|hvac|piping|thermal|geotechnical|facade|tooling|jig|fixture)\b/i.test(
+      titleOnly
+    );
+  // The title must also say design. Two rows in the corpus name an engineering discipline without saying design and
+  // are not engineering roles: "Director, UX - Hardware" is a UX role that mentions hardware, and "Master - Elektro- und
+  // Informationstechnik Analog Chipdesign" does not contain the word design at all (Chipdesign is one word). Requiring
+  // the design word keeps both in design, and it is what makes this a rule rather than a keyword match.
+  if (engineeringDesignTitle && /\b(design|designer|designs|drafting|draftsman|\bcad\b|\bbim\b)\b/i.test(titleOnly)) {
+    return 'engineering';
   }
   if (
     combined.includes('design') ||
@@ -1314,6 +1388,9 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   ) {
     return 'design';
   }
+  // 13 Dec: the product-manager family stays here and the delivery family left for program-management above. These
+  // are the titles a reader who picks Product expects to see; 'technical product manager' is one of them, which is why
+  // it must not be caught by the bare-tpm term in the branch above.
   if (
     combined.includes('product manager') ||
     // 13 Dec: 'product owner' was reaching 'other' here while categoryTitleFallback, occupationClassifier and
@@ -1321,7 +1398,14 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     // rule; the product owner stayed behind with no rule to claim it.
     combined.includes('product owner') ||
     combined.includes('product management') ||
-    combined.includes('head of product')
+    combined.includes('product lead') ||
+    combined.includes('head of product') ||
+    combined.includes('director of product') ||
+    combined.includes('vp product') ||
+    combined.includes('vp of product') ||
+    combined.includes('product analyst') ||
+    combined.includes('product operations') ||
+    combined.includes('chief product officer')
   ) {
     return 'product';
   }
@@ -1338,6 +1422,29 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('public relations')
   ) {
     return 'marketing';
+  }
+  // 13 Dec: "data center" is a building, not a discipline. Measured on jobs_public before this rule: 1,132 active
+  // rows in `data` are data-center technicians and facilities roles, and the phrase hits 1,769 rows across ten
+  // categories (292 engineering, 105 devops, 79 design, 77 program-management, 44 ai, 38 product).
+  // Deliberately one phrase and not a place-word list: warehouse->logistics (2,079 rows), store->retail (2,828),
+  // hotel/kitchen->hospitality (1,478) and site->engineering (824) all land correctly today, and a blacklist would
+  // eat "site reliability" (503 devops rows) and "data warehouse" (53) along with the contamination. 'data' is the
+  // only word in this taxonomy that names both a discipline and a building.
+  // It sits here, immediately before the data branch, rather than at the top of the function on purpose: a title that
+  // names a stronger discipline first keeps it. "Construction Project Safety Advisor - Data Center" is construction
+  // work at a data center, and the corpus fixture pins that it must not become a data role.
+  // A construction title at a data center is construction work: "Construction Project Safety Advisor - Data Center" is
+  // a safety role on a construction site that happens to be a data center. Decided here as its own case, not as an
+  // exclusion on the rule below, because the construction-trades branch that owns this shape sits after the data branch
+  // and would never see the title.
+  // The rule only fires when the title also names a facility role, so a job that is really another discipline keeps it:
+  // "Recruiter, Data Center Infrastructure" is not claimed here.
+  const dataCenterRole =
+    /\b(technicians?|engineers?|operators?|managers?|facilit\w+|specialists?|supervisors?|leads?|directors?|coordinators?|associates?|apprentices?|mechanics?|electricians?|planners?|administrators?|admin|staff|analysts?|advisors?|consultants?)\b/i.test(
+      titleOnly
+    );
+  if (/\bdata cent(?:er|re)\b/i.test(titleOnly) && dataCenterRole) {
+    return /\bconstruction\b/i.test(titleOnly) ? 'construction-trades' : 'operations';
   }
   if (
     combined.includes('data ') ||

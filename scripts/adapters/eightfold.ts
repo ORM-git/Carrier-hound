@@ -20,7 +20,14 @@ import {
 // prefix (aexp.eightfold.ai with domain aexp.com answered an HTML page, so a wrong pair must be treated as a failure, not "0 jobs").
 // robots.txt on the tenant allows /api/pcsx and /careers. Page size is capped at 10 server-side (num=50 still returns 10), so a
 // 2,642-job board is 265 requests: run per-tenant at the polite 1 req/s pacing, and cap with MAX_PAGES.
-// List only: no description (a per-job position_details call exists but doubles the requests). Detail not requested here.
+// List only: no description in the search payload (checked 13 Dec 2026: the response carries no
+// description field at all). The body is one request per posting at
+//   GET https://{host}/api/pcsx/position_details?position_id={id}&domain={domain}  -> data.jobDescription (HTML)
+// (3,930 / 3,393 / 8,205 chars on three sampled NVIDIA postings). The old comment here said that call
+// "doubles the requests"; it does not - the list returns 10 postings per request and the detail returns
+// one, so details multiply a board's requests by about eleven (2,642 postings: 265 list calls become
+// 2,907). Costed on the actual backlog - 2,878 rows missing a body - that is ~48 minutes at the 1 req/s
+// politeness floor, so the reason this is not fetched yet is the tenfold per-run cost, not the size.
 const PAGE = 10;
 const MAX_PAGES = 600; // 6,000 jobs ceiling per tenant; hitting it is recorded as an error page
 

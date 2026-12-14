@@ -10,6 +10,9 @@
  */
 export function formatJobType(type?: string | null): string | null {
   if (!type) return null;
+  // The value comes off the wire, so a row can carry a number or an object where a string is expected. `type.trim()`
+  // on either throws during a card's render, which is a page-level error state; an unusable type is simply no type.
+  if (typeof type !== "string") return null;
   const trimmed = type.trim();
   if (!trimmed) return null;
 

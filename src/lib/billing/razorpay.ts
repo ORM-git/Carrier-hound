@@ -4,6 +4,43 @@ import type { AutoRenewConsent } from "./types";
 import { createLogger } from "@/lib/observability/logger";
 
 const log = createLogger({ context: { module: "billing/razorpay" } });
+
+/**
+ * Stable, groupable codes for a checkout that ended before the provider sheet could charge anything.
+ * Analytics and ops group on these, so they are constants - never prose, never provider free text.
+ */
+export const CHECKOUT_FAILURE_CODES = {
+  BILLING_DISABLED: "BILLING_DISABLED",
+  NO_KEY: "NO_KEY",
+  NO_SESSION: "NO_SESSION",
+  ORDER_NETWORK: "ORDER_NETWORK",
+  SUBSCRIPTION_NETWORK: "SUBSCRIPTION_NETWORK",
+  SCRIPT_LOAD_FAILED: "SCRIPT_LOAD_FAILED",
+  MODAL_OPEN_FAILED: "MODAL_OPEN_FAILED",
+  PAYMENT_FAILED: "PAYMENT_FAILED",
+} as const;
+
+/** ORDER_<server code> for a refused order, ORDER_HTTP_<status> when the route sent no code. */
+export function orderFailureCode(serverCode: unknown, status: number): string {
+  const raw = typeof serverCode === "string" ? serverCode.trim() : "";
+  const safe = raw.toUpperCase().replace(/[^A-Z0-9_]/g, "_").slice(0, 48);
+  return safe ? `ORDER_${safe}` : `ORDER_HTTP_${Math.max(0, Math.trunc(status) || 0)}`;
+}
+
+/** SUBSCRIPTION_<server code> / SUBSCRIPTION_HTTP_<status> for the auto-renew route. */
+export function subscriptionFailureCode(serverCode: unknown, status: number): string {
+  const raw = typeof serverCode === "string" ? serverCode.trim() : "";
+  const safe = raw.toUpperCase().replace(/[^A-Z0-9_]/g, "_").slice(0, 48);
+  return safe ? `SUBSCRIPTION_${safe}` : `SUBSCRIPTION_HTTP_${Math.max(0, Math.trunc(status) || 0)}`;
+}
+
+/** PAYMENT_FAILED_<provider code> from the provider's own error entity, else PAYMENT_FAILED. */
+export function paymentFailureCode(razorpayError: any): string {
+  const raw =
+    razorpayError && typeof razorpayError === "object" ? razorpayError.code || razorpayError.reason : "";
+  const safe = typeof raw === "string" ? raw.trim().toUpperCase().replace(/[^A-Z0-9_]/g, "_").slice(0, 48) : "";
+  return safe ? `PAYMENT_FAILED_${safe}` : CHECKOUT_FAILURE_CODES.PAYMENT_FAILED;
+}
 /**
  * Loads Razorpay Standard Checkout SDK dynamically
  */
@@ -52,6 +89,11 @@ export interface RazorpayCheckoutOptions {
   onDismiss?: () => void;
   /** Analytics hook: called once the server has created the order, before the modal opens. Errors are swallowed. */
   onOrderCreated?: () => void;
+  /**
+   * Failure hook: called once per exit that ends the checkout before a charge, with a stable code from
+   * CHECKOUT_FAILURE_CODES. The message is the same text the user is shown. Errors are swallowed.
+   */
+  onFailure?: (code: string, message: string) => void;
 }
 
 /**
@@ -60,9 +102,19 @@ export interface RazorpayCheckoutOptions {
  * Fails safe immediately if NEXT_PUBLIC_BILLING_ENABLED !== "true" without making network calls.
  */
 export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}): Promise<void> {
+  // One exit for every failure: a stable code for analytics and ops, and the message the caller shows.
+  const fail = (code: string, message: string) => {
+    try {
+      options.onFailure?.(code, message);
+    } catch {
+      // never let reporting break checkout
+    }
+    options.onError?.(new Error(message));
+  };
+
   // Flag-off gate: if billing is not enabled, do NOT make any call to /api/billing/razorpay/order
   if (process.env.NEXT_PUBLIC_BILLING_ENABLED !== "true") {
-    options.onError?.(new Error("Payments not enabled. Billing is currently disabled."));
+    fail(CHECKOUT_FAILURE_CODES.BILLING_DISABLED, "Payments not enabled. Billing is currently disabled.");
     return;
   }
 
@@ -72,7 +124,7 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
     process.env.RAZORPAY_KEY_ID;
 
   if (!keyId) {
-    options.onError?.(new Error("Payments not enabled. Razorpay is not configured."));
+    fail(CHECKOUT_FAILURE_CODES.NO_KEY, "Payments not enabled. Razorpay is not configured.");
     return;
   }
 
@@ -90,7 +142,7 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
   }
 
   if (!token) {
-    options.onError?.(new Error("Please sign in to proceed with payment."));
+    fail(CHECKOUT_FAILURE_CODES.NO_SESSION, "Please sign in to proceed with payment.");
     return;
   }
 
@@ -127,13 +179,13 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
         options.onOfferRejected(code);
         return;
       }
-      options.onError?.(new Error(errJson.error || "Failed to create payment order"));
+      fail(orderFailureCode(errJson.code, res.status), errJson.error || "Failed to create payment order");
       return;
     }
 
     orderData = await res.json();
   } catch (err: any) {
-    options.onError?.(new Error(err?.message || "Network error while creating payment order"));
+    fail(CHECKOUT_FAILURE_CODES.ORDER_NETWORK, err?.message || "Network error while creating payment order");
     return;
   }
   try { options.onOrderCreated?.(); } catch {}
@@ -141,7 +193,7 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
   // 3. Ensure Razorpay Checkout SDK is ready
   const isLoaded = await scriptPromise;
   if (!isLoaded) {
-    options.onError?.(new Error("Failed to load Razorpay payment gateway"));
+    fail(CHECKOUT_FAILURE_CODES.SCRIPT_LOAD_FAILED, "Failed to load Razorpay payment gateway");
     return;
   }
 
@@ -215,12 +267,15 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
           resp?.error?.description ||
           resp?.error?.reason ||
           "Payment failed. Please try again.";
-        options.onError?.(new Error(errorDesc));
+        fail(paymentFailureCode(resp?.error), errorDesc);
       });
     }
     rzp.open();
-  } catch (err) {
-    options.onError?.(err);
+  } catch (err: any) {
+    fail(
+      CHECKOUT_FAILURE_CODES.MODAL_OPEN_FAILED,
+      err?.message || "Could not open the payment window. Please try again."
+    );
   }
 }
 
@@ -264,6 +319,8 @@ export interface RazorpaySubscriptionOptions {
   onDismiss?: () => void;
   /** Analytics hook: called once the server has created the subscription, before the modal opens. Errors are swallowed. */
   onOrderCreated?: () => void;
+  /** Failure hook: one stable code per failed exit (see CHECKOUT_FAILURE_CODES). Errors are swallowed. */
+  onFailure?: (code: string, message: string) => void;
 }
 
 /**
@@ -274,12 +331,22 @@ export interface RazorpaySubscriptionOptions {
 export async function openRazorpaySubscription(
   options: RazorpaySubscriptionOptions
 ): Promise<void> {
+  // Same one-exit contract as the prepaid checkout: a stable code for analytics, one message for the user.
+  const fail = (code: string, message: string) => {
+    try {
+      options.onFailure?.(code, message);
+    } catch {
+      // never let reporting break checkout
+    }
+    options.onError?.(new Error(message));
+  };
+
   // Flag-off gate: if auto-renew or billing is disabled, fail immediately without network calls
   if (
     process.env.NEXT_PUBLIC_AUTORENEW_ENABLED !== "true" ||
     process.env.NEXT_PUBLIC_BILLING_ENABLED !== "true"
   ) {
-    options.onError?.(new Error("Auto-renew subscriptions are currently disabled."));
+    fail(CHECKOUT_FAILURE_CODES.BILLING_DISABLED, "Auto-renew subscriptions are currently disabled.");
     return;
   }
 
@@ -288,7 +355,7 @@ export async function openRazorpaySubscription(
     process.env.RAZORPAY_KEY_ID;
 
   if (!keyId) {
-    options.onError?.(new Error("Payments not enabled. Razorpay is not configured."));
+    fail(CHECKOUT_FAILURE_CODES.NO_KEY, "Payments not enabled. Razorpay is not configured.");
     return;
   }
 
@@ -305,7 +372,7 @@ export async function openRazorpaySubscription(
   }
 
   if (!token) {
-    options.onError?.(new Error("Please sign in to proceed with payment."));
+    fail(CHECKOUT_FAILURE_CODES.NO_SESSION, "Please sign in to proceed with payment.");
     return;
   }
 
@@ -326,13 +393,13 @@ export async function openRazorpaySubscription(
 
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
-      options.onError?.(new Error(errJson.error || "Failed to create subscription"));
+      fail(subscriptionFailureCode(errJson.code, res.status), errJson.error || "Failed to create subscription");
       return;
     }
 
     subData = await res.json();
   } catch (err: any) {
-    options.onError?.(new Error(err?.message || "Network error while creating subscription"));
+    fail(CHECKOUT_FAILURE_CODES.SUBSCRIPTION_NETWORK, err?.message || "Network error while creating subscription");
     return;
   }
   try { options.onOrderCreated?.(); } catch {}
@@ -340,7 +407,7 @@ export async function openRazorpaySubscription(
   // 2. Load Razorpay Checkout SDK
   const isLoaded = await loadRazorpayScript();
   if (!isLoaded) {
-    options.onError?.(new Error("Failed to load Razorpay payment gateway"));
+    fail(CHECKOUT_FAILURE_CODES.SCRIPT_LOAD_FAILED, "Failed to load Razorpay payment gateway");
     return;
   }
 
@@ -380,11 +447,14 @@ export async function openRazorpaySubscription(
           resp?.error?.description ||
           resp?.error?.reason ||
           "Subscription payment failed. Please try again.";
-        options.onError?.(new Error(errorDesc));
+        fail(paymentFailureCode(resp?.error), errorDesc);
       });
     }
     rzp.open();
-  } catch (err) {
-    options.onError?.(err);
+  } catch (err: any) {
+    fail(
+      CHECKOUT_FAILURE_CODES.MODAL_OPEN_FAILED,
+      err?.message || "Could not open the payment window. Please try again."
+    );
   }
 }

@@ -137,8 +137,12 @@ describe("posthog facade", () => {
       "suryakant@careermonke.com",
       "SURYAKANT@CAREERMONKE.COM",
       "someone@mail.careermonke.com",
+      "instinct.qa.1797129199@example.org",
+      "sq23uo+cmtest@mail.instinct.com",
       "xbsuryakant@gmail.com",
       "  xbsuryakant@gmail.com  ",
+      "xbsuryakant+cmtest1@gmail.com",
+      "Xbsuryakant+cmflag1202@Gmail.com",
     ]) {
       expect(await ph.internalTrafficProperties(email), email).toEqual({ $internal_or_test_user: true });
     }
@@ -147,6 +151,8 @@ describe("posthog facade", () => {
       "notcareermonke.com@example.com",
       "someone@careermonke.com.evil.test",
       "someone@sub.gmail.com",
+      "someone@instinct.com",
+      "customer+tag@gmail.com",
       "",
       null,
       undefined,

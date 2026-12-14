@@ -2,6 +2,7 @@ import { hasOnboardingAnswers, hasResumeSignals, scoreJobRecommendation, type On
 import { normalizeUserCountries } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
+import type { OnboardingResumeProfile } from "@/lib/onboarding/resumeProfile";
 import { remapMatchScore } from "@/lib/matcher/scoring";
 import { normalizeSkillList } from "./skillKey";
 import { savedFeedConstraintsEnforcedFor } from "@/lib/preferences/feedConstraints";
@@ -39,8 +40,10 @@ export async function loadDisplayScoreAnswers(
   db: any,
   userId: string | null,
   env?: Record<string, any>,
-  /** A user_preferences row the caller already read. Must contain the display columns plus preferred_skills. */
-  preloaded?: { row: any },
+  /** A user_preferences row the caller already read. Must contain the display columns plus preferred_skills.
+   * When the caller has also already loaded the resume profile it passes it here, and this builder issues no reads
+   * at all; without that key it reads the profile itself, which is what every other caller keeps doing. */
+  preloaded?: { row: any; resumeProfile?: OnboardingResumeProfile | null },
 ): Promise<OnboardingAnswers | null> {
   if (!userId) return null;
   try {
@@ -63,7 +66,9 @@ export async function loadDisplayScoreAnswers(
       categories: Array.isArray(p?.categories) ? p.categories : [],
       minSalary: p?.min_salary == null ? null : Number(p.min_salary), salaryCurrency: p?.salary_currency || null,
       country: countries.names[0] || null, countryCode: countries.codes[0] || null,
-      resumeProfile: isOnboardingStep2EnabledServer(env) ? await loadResumeProfileForRanking(db, userId) : null,
+      resumeProfile: preloaded && "resumeProfile" in preloaded
+        ? (preloaded.resumeProfile ?? null)
+        : (isOnboardingStep2EnabledServer(env) ? await loadResumeProfileForRanking(db, userId) : null),
     };
     const preferredSkills = preloaded ? preferredSkillsFromRow(p, env) : await loadPreferredSkills(db, userId, env);
     if (preferredSkills.length) answers.preferredSkills = preferredSkills;
@@ -84,8 +89,14 @@ export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, 
   return raw === null ? null : remapMatchScore(raw);
 }
 
-export interface MatchBreakdown { role: number; location: number; level: number; jobType: number; recency: number }
-const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency: 5 } as const;
+// `level` is null when the reader has saved no seniority level: a part that was never set is not a 0% match, and the
+// panel must say so rather than print a zero (owner, 13 Dec).
+export interface MatchBreakdown {
+  role: number; location: number; level: number | null; jobType: number; recency: number;
+  /** The two parts of the total that are not preference parts. Null when that part was not measured at all. */
+  resume?: number | null; preferredSkills?: number | null;
+}
+const BREAKDOWN_MAX = { role: 40, location: 30, level: 20, jobType: 10, recency: 5, resume: 15, preferredSkills: 6 } as const;
 
 /**
  * The preference parts of the same score sharedDisplayScore returns, each as a whole % of its own maximum (role 40,
@@ -98,7 +109,14 @@ export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | nu
   const b = scoreJobRecommendation(input, answers, now).breakdown;
   const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
   return {
-    role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct(b.locationScore, BREAKDOWN_MAX.location), level: pct(b.experienceScore, BREAKDOWN_MAX.level),
+    role: pct(b.roleScore, BREAKDOWN_MAX.role), location: pct(b.locationScore, BREAKDOWN_MAX.location),
+    // No saved level means the part was never measured, not that it scored zero: report it as unset.
+    level: answers.experienceLevel ? pct(b.experienceScore, BREAKDOWN_MAX.level) : null,
     jobType: pct(b.jobTypeScore, BREAKDOWN_MAX.jobType), recency: pct(b.recencyScore, BREAKDOWN_MAX.recency),
+    // The two components the panel used to leave out, which is why the ring could read 95 over tiles that summed to
+    // 80.45 (owner report, 13 Dec). They are part of the same total, so they are part of the same breakdown: null when
+    // the reader has no parsed resume / no saved preferred skills, because then the part was never measured.
+    resume: typeof b.resumeScore === "number" ? pct(b.resumeScore, BREAKDOWN_MAX.resume) : null,
+    preferredSkills: typeof b.preferredSkillsScore === "number" ? pct(b.preferredSkillsScore, BREAKDOWN_MAX.preferredSkills) : null,
   };
 }

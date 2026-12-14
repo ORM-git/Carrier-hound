@@ -332,6 +332,23 @@ paths:
       responses:
         "200": { description: "{ isAdmin: true, email: string | null }" }
         "403": { description: Not an admin }
+  /api/admin/mfa:
+    get:
+      tags: [admin]
+      summary: The caller's own TOTP factors, assurance level and whether the enforcement flag can enforce
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: "{ factors: [], verifiedFactors: number, assuranceLevel: string, readiness: object }" }
+        "403": { description: Not an admin }
+  /api/admin/mfa/recover:
+    post:
+      tags: [admin]
+      summary: Redeem a recovery code, which deletes every second factor so a fresh enrolment is required
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Factors removed; sign in again and enrol }"
+        "403": { description: Not an admin }
+        "409": { description: Second factor is not enforced, so there is nothing to recover }
   /api/admin/stats:
     get:
       tags: [admin]

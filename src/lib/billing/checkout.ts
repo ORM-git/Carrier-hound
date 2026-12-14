@@ -31,6 +31,8 @@ export async function handleProCheckout(
     onDismiss?: () => void;
     onOfferRejected?: (code: string) => void;
     onOrderCreated?: () => void;
+    /** Failure hook: one stable code per failed exit, so a Buy that never reaches the sheet is recorded. */
+    onFailure?: (code: string, message: string) => void;
   } = {}
 ) {
   const {
@@ -46,6 +48,7 @@ export async function handleProCheckout(
     onDismiss,
     onOfferRejected,
     onOrderCreated,
+    onFailure,
   } = options;
 
   const supabase = createClient();
@@ -59,6 +62,7 @@ export async function handleProCheckout(
 
   // 1. If visitor is NOT signed in, send them through sign-in first
   if (!user) {
+    onFailure?.("NO_SESSION", "Please sign in to proceed with payment.");
     const loginUrl = `/login?next=${encodeURIComponent(target)}`;
     if (typeof window !== "undefined") {
       window.location.href = loginUrl;
@@ -77,6 +81,7 @@ export async function handleProCheckout(
     promoCode,
     onOfferRejected,
     onOrderCreated,
+    onFailure,
     authToken: session?.access_token,
     userEmail: user.email,
     userName: user.user_metadata?.full_name,
@@ -113,6 +118,7 @@ export async function openRazorpaySubscription(
     onSuccess?: () => void;
     onDismiss?: () => void;
     onOrderCreated?: () => void;
+    onFailure?: (code: string, message: string) => void;
   } = {}
 ) {
   if (
@@ -132,6 +138,7 @@ export async function openRazorpaySubscription(
     onSuccess,
     onDismiss,
     onOrderCreated,
+    onFailure,
   } = options;
 
   if (!consent || !consent.agreed) {
@@ -149,6 +156,7 @@ export async function openRazorpaySubscription(
   const target = redirectTarget || currentPath;
 
   if (!user) {
+    onFailure?.("NO_SESSION", "Please sign in to proceed with payment.");
     const loginUrl = `/login?next=${encodeURIComponent(target)}`;
     if (typeof window !== "undefined") {
       window.location.href = loginUrl;
@@ -162,6 +170,7 @@ export async function openRazorpaySubscription(
     planCode,
     consent,
     onOrderCreated,
+    onFailure,
     authToken: session?.access_token,
     userEmail: user.email,
     userName: user.user_metadata?.full_name,

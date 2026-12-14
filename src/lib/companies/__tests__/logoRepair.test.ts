@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { classifyLogoUrl, eligibleLogoUrl, firstEligibleLogo, logoObjectKey } from "../logoEligibility";
 import { decodesAsRaster, MAX_LOGO_ATTEMPTS, nextAttempt, repairCompanyLogo, type ClaimedCompany, type LogoRepairDeps } from "../logoRepair";
+import { isReplaceableHomepageIcon } from "../logoResolver";
 import { makePng } from "./pngFixture";
 
 const SB = "https://proj.supabase.co";
@@ -35,6 +36,51 @@ function deps(over: Partial<LogoRepairDeps> = {}) {
   };
   return d;
 }
+
+describe("a stored homepage icon is a placeholder, not an answer", () => {
+  it("is replaceable only when it came from the site icon and something is actually stored", () => {
+    expect(isReplaceableHomepageIcon({ logo_url: HOSTED, logo_source: "homepage-icon" })).toBe(true);
+    expect(isReplaceableHomepageIcon({ logo_url: HOSTED, logo_source: " Homepage-Icon " })).toBe(true);
+    expect(isReplaceableHomepageIcon({ logo_url: HOSTED, logo_source: "ats-board" })).toBe(false);
+    expect(isReplaceableHomepageIcon({ logo_url: HOSTED, logo_source: "free-service" })).toBe(false);
+    expect(isReplaceableHomepageIcon({ logo_url: HOSTED, logo_source: null })).toBe(false);
+    expect(isReplaceableHomepageIcon({ logo_url: null, logo_source: "homepage-icon" })).toBe(false);
+  });
+
+  it("keeps an already-hosted homepage icon unless the caller asks for a revisit", async () => {
+    const d = deps();
+    const out = await repairCompanyLogo(company({ logo_url: HOSTED, logo_source: "homepage-icon" }), d);
+    expect(out.status).toBe("already-eligible");
+    expect(d.resolve).not.toHaveBeenCalled();
+  });
+
+  it("revisits it on request, and replaces it with the wordmark the board carries", async () => {
+    const d = deps();
+    // The stored row already holds the homepage icon; the commit is a compare-and-swap against that value.
+    d.rows.set(ID, { logo_url: HOSTED, token: "tok-1" });
+    const out = await repairCompanyLogo(
+      company({ logo_url: HOSTED, logo_source: "homepage-icon" }),
+      { ...d, revisitHomepageIcons: true }
+    );
+    expect(out.status).toBe("repaired");
+    expect(out.source).toBe("ats-board");
+    expect(out.previousLogoUrl).toBe(HOSTED);
+    expect((d.resolve as any).mock.calls[0][2]).toMatchObject({ wordmarkOnly: true });
+  });
+
+  it("keeps the icon when a revisit finds nothing better, rather than clearing it", async () => {
+    const d = deps({ resolve: vi.fn(async () => null) });
+    d.rows.set(ID, { logo_url: HOSTED, token: "tok-1" });
+    const out = await repairCompanyLogo(
+      company({ logo_url: HOSTED, logo_source: "homepage-icon" }),
+      { ...d, revisitHomepageIcons: true }
+    );
+    expect(out.status).toBe("already-eligible");
+    expect(out.reason).toBe("no-better-candidate");
+    expect(out.logoUrl).toBe(HOSTED);
+    expect(d.recordFailure).not.toHaveBeenCalled();
+  });
+});
 
 describe("logo eligibility contract", () => {
   it("accepts only this project's company-logos objects with id-scoped raster keys", () => {
@@ -106,15 +152,35 @@ describe("repairCompanyLogo", () => {
     expect(d.upload).not.toHaveBeenCalled();
   });
 
-  it("when every source fails: keeps logo null, clears an external URL, records the reason and a backoff", async () => {
+  it("when every source fails on a company that has a domain: says the domain produced nothing", async () => {
     const d = deps({ resolve: vi.fn(async () => null) });
     d.rows.get(ID)!.logo_url = "https://unavatar.io/acme.com";
     const out = await repairCompanyLogo(company({ logo_url: "https://unavatar.io/acme.com" }), d);
     expect(out.status).toBe("missing");
-    expect(out.reason).toMatch(/^no-source/);
+    expect(out.reason).toMatch(/^domain-no-image: acme\.com /);
     expect(out.nextAttemptAt).toBe("2026-11-22T11:00:00.000Z");
     expect(d.rows.get(ID)!.logo_url).toBeNull();
     expect(d.upload).not.toHaveBeenCalled();
+  });
+
+  /**
+   * "We cannot find this company's website" and "we found the website and it has nothing usable" are different
+   * problems. They were one reason code until 13 Dec 2026, when a dry run reported 146 of 200 rejections as
+   * `no-source` - a single number that could not say which of the two the tail was, and therefore could not say
+   * where the next month of work goes.
+   */
+  it("when there is no domain at all: says no domain could be derived, not that an image was missing", async () => {
+    const d = deps({
+      resolve: vi.fn(async () => null),
+      jobsFor: vi.fn(async () => [{ apply_url: "https://www.comeet.com/jobs/acme/37.001/role/0A.478" }]),
+    });
+    const out = await repairCompanyLogo(
+      company({ domain: null, careers_url: null, logo_url: "https://unavatar.io/acme.com" }),
+      d
+    );
+    expect(out.status).toBe("missing");
+    expect(out.reason).toMatch(/^no-domain: /);
+    expect(out.reason).not.toMatch(/domain-no-image/);
   });
 
   it("rejects known default branding and images shared with other companies", async () => {

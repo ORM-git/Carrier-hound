@@ -15,6 +15,11 @@ const log = createLogger({ context: { module: "middleware" } });
  * Any guest or expired session accessing these will be redirected to /login with ?returnTo=...
  */
 export const PROTECTED_ROUTES: readonly string[] = [
+  // Owner, 13 Dec 15:04, on being asked whether the View Jobs path should stay open to guests: "login jaroori he".
+  // The feed is the product he charges for, so a guest who types or shares /jobs now lands on /login?returnTo=/jobs
+  // like every other protected route. The landing CTAs already send guests through /signup?next=%2Fjobs, so the
+  // funnel entry is unchanged; what changed is direct access. See the corrected note at the retired-dashboard rule.
+  "/jobs",
   "/resume",
   "/tracker",
   "/profile",
@@ -29,7 +34,6 @@ export const PROTECTED_ROUTES: readonly string[] = [
  */
 export const PUBLIC_ROUTES: readonly string[] = [
   "/",
-  "/jobs",
   "/job-search",
   "/job-detail",
   "/remote",
@@ -562,8 +566,10 @@ async function middlewareImpl(request: NextRequest) {
     return NextResponse.redirect(new URL("/signup", request.url), 301);
   }
 
-  // 1a'. Retired Dashboard: legacy /dashboard and /dashboard/* links land on Jobs, the
-  // signed-in home. /jobs is public, so no protected content is exposed and it never loops back.
+  // 1a'. Retired Dashboard: legacy /dashboard and /dashboard/* links land on Jobs, the signed-in home.
+  // Corrected 13 Dec: /jobs was public when this note was written; it is now protected (owner, 13 Dec 15:04,
+  // "login jaroori he"), so this redirect sends a signed-out visitor on to /login?returnTo=/jobs rather than into
+  // the feed. No loop: /login is public and its own handler sends a signed-in reader on to the validated target.
   if (pathname === "/dashboard" || pathname.startsWith("/dashboard/")) {
     return NextResponse.redirect(new URL("/jobs", request.url), 301);
   }
