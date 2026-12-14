@@ -416,8 +416,18 @@ describe("owner 14 Dec: the client's cursor is the anchor, not the page number",
     const next = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=5&cursor=${encodeURIComponent(cursor)}&category=engineering`, { headers: { Authorization: "Bearer tok-free" } }));
     const nextBody = await next.json();
     expect(nextBody.jobs.map((j: any) => j.id)).toEqual(corpus.slice(25, 50).map((j) => j.id));
+    // Exactly one page, not the page-number window with these rows appended to it: a cursor page is the keyset read.
+    expect(nextBody.jobs).toHaveLength(25);
     // Nothing the reader has already been shown comes back, and the new cursor is the last row served.
     expect(nextBody.nextCursor).not.toBe(cursor);
+
+    // And the page number a real client sends alongside the cursor must not add a second window: page 2 with page 1's
+    // cursor is rows 25..49 once, not those rows plus the page-number slice. Measured live on 54c5f138 as 50 rows per
+    // cursor page, every one of them starting at the same row.
+    const second = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=2&cursor=${encodeURIComponent(cursor)}&category=engineering`, { headers: { Authorization: "Bearer tok-free" } }));
+    const secondBody = await second.json();
+    expect(secondBody.jobs).toHaveLength(25);
+    expect(secondBody.jobs.map((j: any) => j.id)).toEqual(corpus.slice(25, 50).map((j) => j.id));
   });
 });
 

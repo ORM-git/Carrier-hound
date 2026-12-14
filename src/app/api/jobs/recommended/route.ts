@@ -1490,6 +1490,10 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
             strictContinuationRows = admitted.slice(0, window.need);
             strictContinuationCovered = true;
             skipTierContinuation = true;
+            // A cursor page IS these rows: without this the page-number slice also runs and the page comes back with
+            // the keyset rows appended to a window the anchor never named - measured live on 54c5f138 as 50 rows per
+            // cursor page instead of 25, each one starting at the same row.
+            if (feedCursor) cursorPageServed = true;
           } else if (feedCursor && admitted.length > 0) {
             // A cursor page serves exactly what the anchor found, even when that is a short page: repeating the last
             // window to fill it is the defect this exists to remove.
