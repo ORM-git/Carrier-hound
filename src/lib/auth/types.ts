@@ -30,6 +30,8 @@ export interface UserPreferences {
   requiredYearsMax?: number | null; // null = no upper bound
   preferredSkills?: string[];
   excludedSkills?: string[];
+  /** Skills a job must list at least one of. A job with no skill data cannot match (stated in the control). */
+  includedSkills?: string[];
   /** The four-bucket employer type (companies.category). Labelled "Company type" in the UI. */
   preferredCompanyTypes?: string[];
   excludedCompanyTypes?: string[];

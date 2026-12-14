@@ -49,11 +49,14 @@ export default function YearsRangeControl({
   onChange,
   disabled = false,
   action,
+  idPrefix = "pref-years",
 }: {
   value: RequiredYearsRange | null | undefined;
   onChange: (next: RequiredYearsRange | null) => void;
   disabled?: boolean;
   action?: React.ReactNode;
+  /** Two surfaces can render this control; the input ids must not collide (All Filters uses af-years). */
+  idPrefix?: string;
 }) {
   const r = normalizeRequiredYearsRange(value);
   const [lo, hi] = handlesFromRange(r);
@@ -77,7 +80,7 @@ export default function YearsRangeControl({
           aria-hidden="true"
         />
         <input
-          id="pref-years-min"
+          id={`${idPrefix}-min`}
           aria-label="Minimum years of experience"
           type="range"
           min={0}
@@ -92,7 +95,7 @@ export default function YearsRangeControl({
           }}
         />
         <input
-          id="pref-years-max"
+          id={`${idPrefix}-max`}
           aria-label="Maximum years of experience"
           type="range"
           min={0}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import AllFiltersDrawer from "../AllFiltersDrawer";
 import type { JobFilterValues } from "../JobFilterBar";
 
@@ -23,10 +23,56 @@ describe("All Filters drawer (desktop, four sections)", () => {
     // Owner, 12 Dec: the Compensation & Sponsorship section is gone from the drawer, not hidden behind a flag.
     expect(within(nav).queryByText(/Compensation/)).toBeNull();
     expect(screen.queryByText(/Compensation & Sponsorship/)).toBeNull();
-    expect(screen.queryByLabelText("Minimum annual salary")).toBeNull();
+    // 14 Dec: the salary floor is back, in Basic Job Criteria, as the same control the filter bar uses (owner asked
+    // for the floor in All Filters). The Compensation & Sponsorship section stays gone: sponsorship and clearance
+    // questions are still absent from this drawer.
+    expect(screen.getByLabelText("Minimum annual salary")).toBeTruthy();
     expect(screen.queryByText(/H1B sponsorship/)).toBeNull();
     expect(screen.queryByText(/security clearance/)).toBeNull();
     expect(screen.queryByText(/US-citizen-only/)).toBeNull();
+  });
+
+  it("salary floor: the shared control sets salaryMin, Open to all clears it, and unknown-salary wording is stated", () => {
+    // Same control as the filter bar (MinimumSalaryControl), so the two cannot disagree.
+    const a = open({ salaryMin: "80000" });
+    expect((screen.getByLabelText("Minimum annual salary") as HTMLInputElement).value).toBe("80000");
+    expect(screen.getByTestId("minimum-salary-value").textContent).toBe("$80k+/year");
+    fireEvent.change(screen.getByLabelText("Minimum annual salary"), { target: { value: "120000" } });
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(applied(a.onApply)).toMatchObject({ salaryMin: "120000" });
+    cleanup();
+
+    // Open to all = no floor at all (empty, never 0, which would read as a real floor of zero).
+    const b = open({ salaryMin: "80000" });
+    fireEvent.click(screen.getByRole("switch", { name: "Open to all salaries" }));
+    expect((screen.getByLabelText("Minimum annual salary") as HTMLInputElement).value).toBe("0");
+    fireEvent.click(screen.getByText("Confirm"));
+    expect(applied(b.onApply).salaryMin).toBe("");
+    cleanup();
+
+    // The drawer states what the floor does with rows it cannot compare.
+    open();
+    expect(screen.getByText(/Jobs with no stated salary stay in/)).toBeTruthy();
+    expect(screen.getByText(/period was only guessed is left out/)).toBeTruthy();
+  });
+
+  it("include skills: saved with the other preferences and applied in the same Confirm; the unknown-skill rule is stated", async () => {
+    const onSavePreferences = vi.fn(async () => {});
+    const { onApply } = open({}, vi.fn(), vi.fn(), {
+      capabilities: { includedSkillsFilter: true },
+      accountPlan: "pro",
+      preferences: { includedSkills: [] } as any,
+      onSavePreferences,
+    });
+    fireEvent.change(screen.getByLabelText("Add Include skills"), { target: { value: "Go" } });
+    fireEvent.submit(screen.getByLabelText("Add Include skills").closest("form") as HTMLFormElement);
+    expect(screen.getByText(/cannot match, so it is left out/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Confirm"));
+    // The save resolves first, then the apply runs: both are awaited so the assertion is not a race.
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(onSavePreferences).toHaveBeenCalledTimes(1);
+    expect((onSavePreferences.mock.calls[0] as any)[0].includedSkills).toEqual(["Go"]);
+    expect(onApply).toHaveBeenCalled();
   });
 
   it("Confirm applies exactly what was picked; closing without Confirm applies nothing", () => {
@@ -213,23 +259,27 @@ describe("All Filters drawer (desktop, four sections)", () => {
       cleanup();
       const { onApply } = open({ requiredYears: { mode: "range", min: 1, max: 3 } }, vi.fn(), vi.fn(), { yearsControl: yc as any });
       expect(screen.getByText(text)).toBeTruthy();
-      expect(screen.queryByLabelText("Min years")).toBeNull();
-      expect(screen.queryByRole("radiogroup", { name: "Required years mode" })).toBeNull();
+      expect(screen.queryByLabelText("Minimum years of experience")).toBeNull();
+      expect(screen.queryByRole("switch", { name: "Open to all years of experience" })).toBeNull();
       fireEvent.click(screen.getByText("Confirm"));
       expect(applied(onApply).requiredYears).toBeUndefined();
     }
   });
 
-  it("years control (ready): Saved range / Any / range are distinct, Any is explicit, saved range is shown honestly", () => {
+  it("years control (ready): the dual-handle slider starts at the saved range, the switch is the only way to say no limit", () => {
     const a = vi.fn();
     open({ requiredYears: { mode: "inherit" } }, a, vi.fn(), { yearsControl: { ...ready, saved: { min: 2, max: 6 } } });
     expect(screen.getByText("Using your saved range: 2-6 yrs")).toBeTruthy();
-    expect((screen.getByLabelText("Saved range") as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(screen.getByLabelText("Any"));
+    expect((screen.getByLabelText("Minimum years of experience") as HTMLInputElement).value).toBe("2");
+    expect((screen.getByLabelText("Maximum years of experience") as HTMLInputElement).value).toBe("6");
+    fireEvent.click(screen.getByRole("switch", { name: "Open to all years of experience" }));
+    expect(screen.getByText("No years limit")).toBeTruthy();
     expect(screen.getByText("Any years required")).toBeTruthy();
     fireEvent.click(screen.getByText("Confirm"));
     expect(applied(a).requiredYears).toEqual({ mode: "any" });
     cleanup();
+
+    // No saved range: nothing is limited until a handle moves, and Confirm keeps the page's choice.
     const b = vi.fn();
     open({}, b, vi.fn(), { yearsControl: ready });
     expect(screen.getByText(/You have no saved range, so no years limit applies/)).toBeTruthy();
@@ -237,36 +287,38 @@ describe("All Filters drawer (desktop, four sections)", () => {
     expect(applied(b).requiredYears).toEqual({ mode: "inherit" });
   });
 
-  it("years range: Confirm sends the normalized range; min<=max kept; empty range is inherit; 0 with no max is Any; Reset goes to Saved range", () => {
+  it("years range: moving a handle sends that range; handles cannot cross; a range covering everything is Any; saved range can be restored", () => {
     const a = vi.fn();
-    open({}, a, vi.fn(), { yearsControl: ready });
-    fireEvent.click(screen.getByLabelText("Set a range"));
-    const min = screen.getByLabelText("Min years") as HTMLInputElement;
-    const max = screen.getByLabelText("Max years") as HTMLInputElement;
-    fireEvent.change(min, { target: { value: "2" } });
-    fireEvent.change(max, { target: { value: "5" } });
-    expect(screen.getByText("2-5 yrs required")).toBeTruthy();
-    fireEvent.change(min, { target: { value: "9" } });
-    expect(max.value).toBe("9");
-    fireEvent.change(max, { target: { value: "4" } });
-    expect(min.value).toBe("4");
-    fireEvent.change(min, { target: { value: "2" } });
+    open({}, a, vi.fn(), { yearsControl: { ...ready, saved: { min: 2, max: 6 } } });
+    fireEvent.change(screen.getByLabelText("Minimum years of experience"), { target: { value: "3" } });
+    expect(screen.getByText("3 to 6 years")).toBeTruthy();
+    expect(screen.getByText("This range replaces your saved range for this search.")).toBeTruthy();
     fireEvent.click(screen.getByText("Confirm"));
-    expect(applied(a).requiredYears).toEqual({ mode: "range", min: 2, max: 4 });
+    expect(applied(a).requiredYears).toEqual({ mode: "range", min: 3, max: 6 });
     cleanup();
-    const e = vi.fn();
-    open({}, e, vi.fn(), { yearsControl: ready });
-    fireEvent.click(screen.getByLabelText("Set a range"));
-    fireEvent.click(screen.getByText("Confirm"));
-    expect(applied(e).requiredYears).toEqual({ mode: "inherit" });
+
+    // The dragged minimum cannot pass the untouched maximum.
+    open({}, vi.fn(), vi.fn(), { yearsControl: { ...ready, saved: { min: 2, max: 5 } } });
+    fireEvent.change(screen.getByLabelText("Minimum years of experience"), { target: { value: "9" } });
+    expect((screen.getByLabelText("Minimum years of experience") as HTMLInputElement).value).toBe("5");
+    expect((screen.getByLabelText("Maximum years of experience") as HTMLInputElement).value).toBe("5");
     cleanup();
+
+    // Handles at 0..top mean no limit at all: the same request as the switch.
     const z = vi.fn();
     open({}, z, vi.fn(), { yearsControl: ready });
-    fireEvent.click(screen.getByLabelText("Set a range"));
-    fireEvent.change(screen.getByLabelText("Min years"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("Minimum years of experience"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("Minimum years of experience"), { target: { value: "0" } });
     fireEvent.click(screen.getByText("Confirm"));
     expect(applied(z).requiredYears).toEqual({ mode: "any" });
     cleanup();
+
+    // "Use my saved range" puts the explicit range back on the saved one.
+    open({ requiredYears: { mode: "range", min: 9, max: 12 } }, vi.fn(), vi.fn(), { yearsControl: { ...ready, saved: { min: 2, max: 6 } } });
+    fireEvent.click(screen.getByText("Use my saved range"));
+    expect(screen.getByText("Using your saved range: 2-6 yrs")).toBeTruthy();
+    cleanup();
+
     const r = vi.fn();
     open({ requiredYears: { mode: "range", min: 1, max: 3 } }, r, vi.fn(), { yearsControl: ready });
     fireEvent.click(screen.getByText("Reset All"));
@@ -300,13 +352,14 @@ describe("All Filters drawer (desktop, four sections)", () => {
     expect(applied(r).requiredYears).toBeUndefined();
   });
 
-  it("range inputs have visible Min years / Max years labels", () => {
+  it("the years control is one labelled dual-handle slider, not two number boxes", () => {
     open({}, vi.fn(), vi.fn(), { yearsControl: { ready: true, tabSupported: true } });
-    fireEvent.click(screen.getByLabelText("Set a range"));
-    expect(screen.getByText("Min years")).toBeTruthy();
-    expect(screen.getByText("Max years")).toBeTruthy();
-    expect(screen.getByLabelText("Min years")).toBeTruthy();
-    expect(screen.getByLabelText("Max years")).toBeTruthy();
+    expect(screen.getByText(/Required Experience 0-\d+ Years/)).toBeTruthy();
+    expect(screen.getByLabelText("Minimum years of experience").getAttribute("type")).toBe("range");
+    expect(screen.getByLabelText("Maximum years of experience").getAttribute("type")).toBe("range");
+    expect(screen.queryByLabelText("Min years")).toBeNull();
+    expect(screen.queryByLabelText("Max years")).toBeNull();
+    expect(screen.getByTestId("years-summary").textContent).toBe("Any");
   });
 
   describe("apply result contract", () => {

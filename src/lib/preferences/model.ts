@@ -51,6 +51,8 @@ export interface PreferencesDraft {
   requiredYearsMax: number | null;
   preferredSkills: string[];
   excludedSkills: string[];
+  /** Skills a job must list at least one of. A job with no skill data cannot match (stated in the control). */
+  includedSkills: string[];
   /** The four-bucket employer type (companies.category). Labelled "Company type" in the UI. */
   preferredCompanyTypes: string[];
   excludedCompanyTypes: string[];
@@ -86,6 +88,7 @@ export function draftFromPreferences(p: UserPreferences): PreferencesDraft {
     requiredYearsMax: normalizeRequiredYearsRange({ min: p.requiredYearsMin, max: p.requiredYearsMax }).max,
     preferredSkills: [...(p.preferredSkills || [])],
     excludedSkills: [...(p.excludedSkills || [])],
+    includedSkills: [...(p.includedSkills || [])],
     preferredCompanyTypes: normalizeCompanyTypes(p.preferredCompanyTypes),
     excludedCompanyTypes: normalizeCompanyTypes(p.excludedCompanyTypes),
     preferredIndustries: normalizeIndustryIds(p.preferredIndustries),
@@ -140,6 +143,7 @@ export function preferencesFromDraft(committed: UserPreferences, d: PreferencesD
           requiredYearsMax: years.max,
           preferredSkills: normalizeSkillList(d.preferredSkills),
           excludedSkills: normalizeSkillList(d.excludedSkills),
+          includedSkills: normalizeSkillList(d.includedSkills),
           preferredCompanyTypes: normalizeCompanyTypes(d.preferredCompanyTypes),
           excludedCompanyTypes: normalizeCompanyTypes(d.excludedCompanyTypes),
           preferredIndustries: normalizeIndustryIds(d.preferredIndustries),
@@ -219,7 +223,7 @@ export function groupCounts(d: PreferencesDraft, constraintsApplied: boolean, ad
       place + (isExperienceLevelFilterActive(d.experienceLevel) ? parseExperienceLevels(d.experienceLevel).length : 0) + (c ? one(d.datePosted) : 0) +
       (c && advancedAvailable && isRequiredYearsRangeActive({ min: d.requiredYearsMin, max: d.requiredYearsMax }) ? 1 : 0),
     compensation: one(d.minSalary && d.salaryCurrency),
-    interests: advancedAvailable ? d.preferredSkills.length + (c ? d.excludedSkills.length : 0) + d.preferredIndustries.length + (c ? d.excludedIndustries.length : 0) + d.preferredCompanyTypes.length + (c ? d.excludedCompanyTypes.length : 0) : 0, // other Interests controls are pending a job-side data source
+    interests: advancedAvailable ? d.preferredSkills.length + d.includedSkills.length + (c ? d.excludedSkills.length : 0) + d.preferredIndustries.length + (c ? d.excludedIndustries.length : 0) + d.preferredCompanyTypes.length + (c ? d.excludedCompanyTypes.length : 0) : 0, // other Interests controls are pending a job-side data source
     company: c ? d.includedCompanies.length + d.excludedCompanies.length : 0,
   };
 }

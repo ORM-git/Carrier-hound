@@ -197,3 +197,45 @@ export function matchesFeedConstraints(
   }
   return true;
 }
+
+// --- Exclude companies by id ---------------------------------------------------------------------------------
+// A name is what a reader types, but a name is not stable: "Acme, Inc." becomes "Acme Technologies" and the saved
+// exclusion silently stops matching. The API therefore also accepts ids, which is what a saved list should carry.
+// Names and ids are AND-ed like every other constraint; unknown is kept - a job with no company_id never matches an
+// exclusion, so it stays visible (a NOT IN against NULL would otherwise drop every row without a company).
+export const EXCLUDED_COMPANY_IDS_PARAM = "excludeCompanyIds";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type ExcludedCompanyIdsParse = { ok: true; ids: string[] } | { ok: false };
+
+/** ABSENT = no filter. PRESENT must be a strict JSON array of 0..50 UUIDs; anything else is a 400, never a widening. */
+export function parseExcludedCompanyIds(params: URLSearchParams): ExcludedCompanyIdsParse {
+  const raw = params.get(EXCLUDED_COMPANY_IDS_PARAM);
+  if (raw === null) return { ok: true, ids: [] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false };
+  }
+  if (!Array.isArray(parsed) || parsed.length > MAX_LIST_ITEMS) return { ok: false };
+  const ids: string[] = [];
+  for (const v of parsed) {
+    if (typeof v !== "string" || !UUID.test(v)) return { ok: false };
+    const id = v.toLowerCase();
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return { ok: true, ids };
+}
+
+/** The PostgREST or-expression: rows with no company, or a company that is not in the list. Exported for tests. */
+export function excludedCompanyIdsExpression(ids: readonly string[]): string | null {
+  const clean = ids.filter((id) => UUID.test(id)).map((id) => id.toLowerCase());
+  if (!clean.length) return null;
+  return `company_id.is.null,company_id.not.in.(${clean.join(",")})`;
+}
+
+export function applyExcludedCompanyIds<Q extends { or(expression: string): Q }>(query: Q, ids: readonly string[]): Q {
+  const expr = excludedCompanyIdsExpression(ids);
+  return expr ? query.or(expr) : query;
+}

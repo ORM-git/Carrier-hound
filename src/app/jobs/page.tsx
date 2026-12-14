@@ -113,7 +113,14 @@ const PaywallModal = dynamic(() => import("@/components/PaywallModal"), { ssr: f
 
 // Handed to the All Filters drawer while the capability answer is not known (in flight or failed): every control that
 // depends on it is then offered as unavailable, so the drawer never reads a stale yes.
-const NO_CAPABILITIES = { industryFilter: false, companyTypeFilter: false, titleExclusions: false, excludedSkillsFilter: false, preferredSkillsRanking: false } as const;
+const NO_CAPABILITIES = {
+  industryFilter: false,
+  companyTypeFilter: false,
+  titleExclusions: false,
+  excludedSkillsFilter: false,
+  includedSkillsFilter: false,
+  preferredSkillsRanking: false,
+} as const;
 
 const GUEST_HIDDEN_JOBS_KEY = "cm_hidden_jobs_guest";
 
@@ -1266,6 +1273,7 @@ function JobsPageInner() {
           includedCompanies: preferences?.includedCompanies ?? null,
           excludedCompanies: preferences?.excludedCompanies ?? null,
           excludedSkills: preferences?.excludedSkills ?? null,
+          includedSkills: preferences?.includedSkills ?? null,
           industriesInclude: preferences?.preferredIndustries ?? null,
           industriesExclude: preferences?.excludedIndustries ?? null,
           exclusions: preferences?.preferenceExclusions ?? null,

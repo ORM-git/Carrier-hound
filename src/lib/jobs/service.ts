@@ -7,7 +7,7 @@ import { experienceBucketsFor, normalizeLeanWireRow, deriveLegacyLeanEvidence } 
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { createClient } from "../supabase/client";
 import { wireJobType } from "@/lib/jobs/formatJobType";
-import { appendExcludedSkillParams, appendIndustryParams, appendCompanyTypeParams, normalizeCompanyTypes, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
+import { appendIncludedSkillParams, appendExcludedSkillParams, appendIndustryParams, appendCompanyTypeParams, normalizeCompanyTypes, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
 import { normalizeIndustryIds } from "@/lib/companies/industryTaxonomy";
 import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
 import { normalizeSkillList } from "./skillKey";
@@ -768,6 +768,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   const excludedSkills = savedInputsApply
     ? normalizeSkillList(preferences?.excludedSkills)
     : [];
+  // Saved included skills: same gate and scope. A job must list one of them; a job with no skill data cannot match.
+  const includedSkills = savedInputsApply
+    ? normalizeSkillList(preferences?.includedSkills)
+    : [];
   // Saved industries (real companies.industry sector ids) and saved company types (real companies.category ids):
   // same gate and scope as excluded skills. Two axes, one predicate: the RPC takes both.
   const industryGate = savedInputsApply;
@@ -781,7 +785,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   const effectiveDatePosted = stricterDatePosted(datePosted, feedConstraints.datePosted) ?? undefined;
 
   const baseUrl = options.baseUrl ?? (typeof window !== "undefined" ? "" : (process.env.TEST_BASE_URL || ""));
-  const hasServerFilter = Boolean(hasFeedConstraints(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || industriesActive || preferenceExclusionsActive(prefExclusions ?? {}) || (search && search.trim()) || (company && company.trim()) || salaryMin || (sourceType && sourceType !== "all") || cursor);
+  const hasServerFilter = Boolean(hasFeedConstraints(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || includedSkills.length > 0 || industriesActive || preferenceExclusionsActive(prefExclusions ?? {}) || (search && search.trim()) || (company && company.trim()) || salaryMin || (sourceType && sourceType !== "all") || cursor);
   // A reader whose filters come from their saved profile (country, job type, work model, level, location, remote-only,
   // category, date window) used to stay on the browser pool path: none of those is in hasServerFilter, so the client
   // fetched up to 1000 jobs_public rows and ranked them in the browser - measured at 5.2 s for one pool query on
@@ -857,6 +861,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         appendFeedConstraintParams(recParams, feedConstraints);
         appendRequiredYearsParams(recParams, requiredYears);
         appendExcludedSkillParams(recParams, excludedSkills);
+        appendIncludedSkillParams(recParams, includedSkills);
         appendIndustryParams(recParams, industriesInclude, industriesExclude);
         appendCompanyTypeParams(recParams, companyTypesInclude, companyTypesExclude);
         appendPreferenceExclusionParams(recParams, prefExclusions);
@@ -1029,6 +1034,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       appendFeedConstraintParams(params, feedConstraints);
       appendRequiredYearsParams(params, requiredYears);
       appendExcludedSkillParams(params, excludedSkills);
+      appendIncludedSkillParams(params, includedSkills);
       appendIndustryParams(params, industriesInclude, industriesExclude);
       appendCompanyTypeParams(params, companyTypesInclude, companyTypesExclude);
       appendPreferenceExclusionParams(params, prefExclusions);
@@ -1188,7 +1194,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
   // The direct jobs_public query cannot express saved title/company constraints or a required-years range
   // (the view may lack the columns): a retryable error, never a silently broadened personalized feed.
-  if (feedConstraints.excludedTitles.length || companyConstraintsActive(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || industriesActive) {
+  if (feedConstraints.excludedTitles.length || companyConstraintsActive(feedConstraints) || isRequiredYearsRangeActive(requiredYears) || excludedSkills.length > 0 || includedSkills.length > 0 || industriesActive) {
     return DEGRADED_JOBS_RESULT;
   }
 

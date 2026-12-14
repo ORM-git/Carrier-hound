@@ -289,6 +289,7 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
           ...mapAdvancedColumns(data),
           ...mapIndustryColumns(data),
           ...mapPreferenceExclusionColumns(data),
+          ...mapIncludedSkillsColumns(data),
         };
         writePrefsCache(prefs, userId);
         return prefs;
@@ -347,6 +348,7 @@ export async function getUserPreferences(userId?: string, clientOverride?: any):
         Object.assign(prefs, await readAdvancedColumns(supabase, userId));
         Object.assign(prefs, await readIndustryColumns(supabase, userId));
         Object.assign(prefs, await readPreferenceExclusionColumns(supabase, userId));
+        Object.assign(prefs, await readIncludedSkillsColumns(supabase, userId));
         writePrefsCache(prefs, userId);
         return prefs;
       }
@@ -559,10 +561,43 @@ async function readPreferenceExclusionColumns(supabase: any, userId: string): Pr
 }
 
 /**
+ * Included skills: their own column and their own read/write, for the same reason the industry lists have one.
+ * Putting this column in ADVANCED_COLUMNS would have made a schema without it report the whole advanced slice as
+ * missing, disabling required years and both skill lists until the owner runs the migration.
+ */
+export const INCLUDED_SKILLS_MIGRATION = "20261214c_user_preferences_included_skills.sql";
+const INCLUDED_SKILLS_COLUMNS = "included_skills";
+function mapIncludedSkillsColumns(row: any): Partial<UserPreferences> {
+  return { includedSkills: normalizeSkillList(row?.included_skills) };
+}
+async function readIncludedSkillsColumns(supabase: any, userId: string): Promise<Partial<UserPreferences>> {
+  try {
+    const { data: row, error } = await supabase.from("user_preferences").select(INCLUDED_SKILLS_COLUMNS).eq("user_id", userId).maybeSingle();
+    if (error) return {}; // unmigrated schema: no list saved, everything else unaffected
+    return mapIncludedSkillsColumns(row);
+  } catch {
+    return {};
+  }
+}
+
+/**
  * The one read: the base row plus every slice's columns. A column added to a slice above belongs here too,
  * and a test pins that this list is exactly the union of the constants it is built from.
  */
-const PREFERENCE_ONE_READ_COLUMNS = `${PREFERENCE_BASE_COLUMNS}, ${FEED_CONSTRAINT_COLUMNS}, ${ADVANCED_COLUMNS}, ${INDUSTRY_COLUMNS}, ${PREFERENCE_EXCLUSION_COLUMNS}`;
+const PREFERENCE_ONE_READ_COLUMNS = `${PREFERENCE_BASE_COLUMNS}, ${FEED_CONSTRAINT_COLUMNS}, ${ADVANCED_COLUMNS}, ${INDUSTRY_COLUMNS}, ${PREFERENCE_EXCLUSION_COLUMNS}, ${INCLUDED_SKILLS_COLUMNS}`;
+
+async function writeIncludedSkillsColumn(supabase: any, userId: string, p: UserPreferences): Promise<void> {
+  if (p.includedSkills === undefined) return;
+  try {
+    const { error } = await supabase
+      .from("user_preferences")
+      .update({ included_skills: normalizeSkillList(p.includedSkills) })
+      .eq("user_id", userId);
+    if (error) log.warn("user_preferences included_skills not saved", { migration: INCLUDED_SKILLS_MIGRATION, code: error.code });
+  } catch {
+    log.warn("user_preferences included_skills not saved", { migration: INCLUDED_SKILLS_MIGRATION });
+  }
+}
 
 async function writePreferenceExclusionColumns(supabase: any, userId: string, p: UserPreferences): Promise<void> {
   if (p.advancedPreferencesAvailable === false) return;
@@ -708,6 +743,7 @@ export async function saveUserPreferences(prefs: UserPreferences, userId?: strin
 
     await writeIndustryColumns(supabase, userId, updatedPrefs);
     await writePreferenceExclusionColumns(supabase, userId, updatedPrefs);
+    await writeIncludedSkillsColumn(supabase, userId, updatedPrefs);
 
   }
 

@@ -70,6 +70,7 @@ const FULL_ROW = {
   required_years_max: 6,
   preferred_skills: ["React"],
   excluded_skills: ["PHP"],
+  included_skills: ["TypeScript"],
   preferred_industries: ["MNC_BIGTECH"],
   excluded_industries: [],
   preference_exclusions: { excludeClearance: true, excludeCitizenOnly: false, roleTrack: "ic", excludeStaffingAgencies: true },
@@ -83,6 +84,7 @@ const MAPPER_NAMES = [
   "mapAdvancedColumns",
   "mapIndustryColumns",
   "mapPreferenceExclusionColumns",
+  "mapIncludedSkillsColumns",
 ];
 
 /** One top-level function's source: from its `function` line to the next top-level function. */
@@ -115,6 +117,7 @@ describe("one load, one user_preferences read", () => {
     expect(prefs.preferredIndustries).toEqual(["MNC_BIGTECH"]);
     expect(prefs.preferenceExclusions?.excludeClearance).toBe(true);
     expect(prefs.preferenceExclusionsAvailable).toBe(true);
+    expect(prefs.includedSkills).toEqual(["TypeScript"]);
   });
 
   // QA, 11 Dec: the pin above guards one direction only - a mapper that reads a column the select lacks fails

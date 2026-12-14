@@ -26,6 +26,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
+import MinimumSalaryControl from "@/components/jobs/MinimumSalaryControl";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import { EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
 import {
@@ -1036,44 +1037,12 @@ export default function JobFilterBar({
                   </button>
                 </div>
 
-                <div className="space-y-2 px-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[13px] text-[#0F172A]">
-                      {draftFilters.salaryMin ? salaryFloorLabel(draftFilters.salaryMin, null) : "Any salary"}
-                    </span>
-                    <div className="inline-flex items-center gap-2 text-[13px] text-[#0F172A]">
-                      Open to all
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={!draftFilters.salaryMin}
-                        aria-label="Open to all salaries"
-                        onClick={() => setDraftFilters((prev) => ({ ...prev, salaryMin: prev.salaryMin ? "" : "50000" }))}
-                        className={`w-10 h-[22px] rounded-full transition-colors relative cursor-pointer ${!draftFilters.salaryMin ? "bg-[#2563EB]" : "bg-[#CBD5E1]"}`}
-                      >
-                        <span className={`block w-[18px] h-[18px] rounded-full bg-white shadow-xs transition-transform ${!draftFilters.salaryMin ? "translate-x-[20px]" : "translate-x-[2px]"}`} />
-                      </button>
-                    </div>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={250000}
-                    step={10000}
-                    value={Number(draftFilters.salaryMin) || 0}
-                    aria-label="Minimum annual salary"
-                    aria-valuetext={draftFilters.salaryMin ? `$${Number(draftFilters.salaryMin) / 1000}k or more per year` : "Any salary"}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      setDraftFilters((prev) => ({ ...prev, salaryMin: v > 0 ? String(v) : "" }));
-                    }}
-                    className="w-full accent-[#2563EB] cursor-pointer"
-                  />
-                  <div className="flex justify-between text-[11px] text-[#64748B]" aria-hidden="true">
-                    <span>Any</span>
-                    <span>$250k+</span>
-                  </div>
-                </div>
+                {/* One control, shared with All Filters: same slider, same "Open to all" switch, same note. */}
+                <MinimumSalaryControl
+                  value={draftFilters.salaryMin}
+                  onChange={(v) => setDraftFilters((prev) => ({ ...prev, salaryMin: v }))}
+                  hideHeading
+                />
 
                 <div className="flex items-center justify-between pt-2 border-t border-[#E2E8F0]">
                   <button

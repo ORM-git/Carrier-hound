@@ -47,6 +47,25 @@ export function applyRequiredYears<Q extends OrQuery<Q>>(query: Q, range: Requir
 // paging, never by filtering a fetched page. Free and Pro both get the filter; the skills payload itself
 // stays masked as before. Off until the owner applies the migration and sets the readiness flag.
 export const EXCLUDED_SKILLS_PARAM = "excludedSkills";
+// Include: the mirror of Exclude, same key, same 0..50 limit, same "decided before the row is served" rule. A job that
+// lists no skills cannot match an include (there is nothing to match), so the control states that instead of letting a
+// reader believe a silent fallback. Owner flag CM_INCLUDED_SKILLS=1, off by default, same gate as the other saved
+// constraints; with it off the param is ignored rather than 400, because a saved preference must not break a feed.
+export const INCLUDED_SKILLS_PARAM = "includedSkills";
+export const INCLUDED_SKILLS_FLAG = "CM_INCLUDED_SKILLS";
+
+export function appendIncludedSkillParams(params: URLSearchParams, skills: readonly string[] | null | undefined): void {
+  const list = normalizeSkillList(skills ?? []);
+  if (list.length) params.set(INCLUDED_SKILLS_PARAM, JSON.stringify(list));
+}
+
+export function parseIncludedSkillParams(params: URLSearchParams): ExcludedSkillsParse {
+  return parseSkillListParam(params, INCLUDED_SKILLS_PARAM);
+}
+
+export function includedSkillsFilterReady(value: string | undefined | null): boolean {
+  return value === "1";
+}
 export const EXCLUDED_SKILLS_RPC = "jobs_without_excluded_skills";
 
 export function appendExcludedSkillParams(params: URLSearchParams, skills: readonly string[] | null | undefined): void {
@@ -63,7 +82,11 @@ export type ExcludedSkillsParse = { ok: true; keys: string[] } | { ok: false };
  * A valid empty array is a no-op. Valid terms are keyed (skillKey) and deduplicated.
  */
 export function parseExcludedSkillParams(params: URLSearchParams): ExcludedSkillsParse {
-  const raw = params.get(EXCLUDED_SKILLS_PARAM);
+  return parseSkillListParam(params, EXCLUDED_SKILLS_PARAM);
+}
+
+function parseSkillListParam(params: URLSearchParams, name: string): ExcludedSkillsParse {
+  const raw = params.get(name);
   if (raw === null) return { ok: true, keys: [] };
   let parsed: unknown;
   try {
@@ -97,6 +120,8 @@ export interface AdvancedCapabilities {
   savedConstraintsApplied: boolean;
   /** Excluded skills are applied: RPC applied + readiness flag + service key. Same for Free and Pro. */
   excludedSkillsFilter: boolean;
+  /** Included skills are applied: owner flag CM_INCLUDED_SKILLS=1 + service key. Same for Free and Pro. */
+  includedSkillsFilter: boolean;
   /**
    * Industry include/exclude is applied: RPC applied + readiness flag + service key. Real companies.industry
    * values (the 24 sectors) only; jobs without a known company industry never match an include and are always
@@ -154,6 +179,7 @@ export function computeAdvancedCapabilities(input: {
   enforced: boolean;
   hasServiceKey: boolean;
   excludedSkillsRpcFlag: string | undefined | null;
+  includedSkillsFlag?: string | undefined | null;
   preferredSkillsRankingFlag: string | undefined | null;
   industryFilterRpcFlag?: string | undefined | null;
   companyTypeFilterRpcFlag?: string | undefined | null;
@@ -171,6 +197,7 @@ export function computeAdvancedCapabilities(input: {
   return {
     savedConstraintsApplied: input.enforced,
     excludedSkillsFilter: input.enforced && input.hasServiceKey && excludedSkillsRpcReady(input.excludedSkillsRpcFlag),
+    includedSkillsFilter: input.enforced && input.hasServiceKey && includedSkillsFilterReady(input.includedSkillsFlag),
     industryFilter: input.enforced && input.hasServiceKey && industryFilterRpcReady(input.industryFilterRpcFlag),
     companyTypeFilter: input.enforced && input.hasServiceKey && companyTypeFilterRpcReady(input.companyTypeFilterRpcFlag),
     preferredSkillsRanking: input.enforced && input.hasServiceKey && input.preferredSkillsRankingFlag === "1",

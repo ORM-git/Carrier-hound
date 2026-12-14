@@ -6,13 +6,14 @@ import { RECOMMENDED_DEADLINE_ENV, resolveResponseDeadlineMs, withResponseDeadli
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
-import { jobHasAnySkill } from "@/lib/jobs/skillKey";
-import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { jobPassesSkillFilters } from "@/lib/jobs/skillKey";
+import { applyRequiredYears, parseExcludedSkillParams, parseIncludedSkillParams, includedSkillsFilterReady, INCLUDED_SKILLS_FLAG, excludedSkillsRpcReady, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
+import { COMPANY_FILTERS_FLAG, COMPANY_FILTERS_RPC, companyFiltersArgs, companyFiltersRpcReady } from "@/lib/jobs/companyFilters";
 import { applyLocationPoolFilter } from "@/lib/jobs/locationFilter";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
-import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
+import { applyExcludedCompanyIds, applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams, parseExcludedCompanyIds } from "@/lib/preferences/feedConstraints";
 import { loadDisplayScoreAnswers, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
@@ -436,11 +437,18 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
     const excludedSkillKeys =
       hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
+    // Include skills: the mirror of Exclude, same gate shape (flag off = param ignored, never a 400).
+    const includedParse = parseIncludedSkillParams(searchParams);
+    if (!includedParse.ok) {
+      return respond({ error: "Invalid included skills", jobs: [], totalCount: 0 }, { status: 400 });
+    }
+    const includedSkillKeys =
+      hasServiceKey && includedSkillsFilterReady(getRuntimeEnv(INCLUDED_SKILLS_FLAG, cfEnv)) ? includedParse.keys : [];
     // An active exclusion filters the pool in memory (see the post-filter below), so the pool has to carry the skill
     // list it is filtered on. Measured free: a 300-row select costs the same with skills as without. (The readiness
     // flag still gates it: with the flag off the saved exclusions stay IGNORED, never a 503 - owner, 9 Dec.)
-    const needsSkillsForExclusion = excludedSkillKeys.length > 0;
-    const selectCols = needsSkillsForExclusion && !selectColsBase.includes("skills") ? `${selectColsBase}, skills` : selectColsBase;
+    const needsSkills = excludedSkillKeys.length > 0 || includedSkillKeys.length > 0;
+    const selectCols = needsSkills && !selectColsBase.includes("skills") ? `${selectColsBase}, skills` : selectColsBase;
     // Industry include/exclude: real companies.category ids, decided in the database by jobs_matching_industry_filter
     // BEFORE paging. This route used to ignore the params the client already sends for the For-you tab, so the saved
     // industry filter was silently decorative on the tab most readers land on (owner report, 12 Dec). Same contract as
@@ -459,13 +467,27 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     }
     // Owner 9 Dec preference exclusions: same contract as search (SQL filters before paging, unknown/unclear rows stay
     // visible, flag OFF ignores the params, service key required since jobs_public lacks the columns).
+    // Exclude companies by id (stable across a rename), AND-ed with the name lists above.
+    const excludedCompanyIdsParse = parseExcludedCompanyIds(searchParams);
+    if (!excludedCompanyIdsParse.ok) {
+      return respond({ error: "Invalid excluded company ids", jobs: [], totalCount: 0 }, { status: 400 });
+    }
+    const excludedCompanyIds = hasServiceKey ? excludedCompanyIdsParse.ids : [];
     const prefExclusionsRaw =
       getRuntimeEnv(PREFERENCE_EXCLUSIONS_FLAG, cfEnv) === "true" && hasServiceKey
         ? parsePreferenceExclusionParams(searchParams)
         : {};
     // Clearance/citizen read jobs.work_authorization_requirements (20261204e, owner-applied). While the column is
     // missing those two exclusions degrade to no-ops - never an error (QA2 r397). Title/staffing are unaffected.
-    const prefExclusions = await resolvePreferenceExclusionsForQuery(supabaseAdmin, prefExclusionsRaw);
+    const prefExclusionsResolved = await resolvePreferenceExclusionsForQuery(supabaseAdmin, prefExclusionsRaw);
+    // Staffing agencies: same contract as /api/jobs/search - with the company-filters RPC applied the exclusion rides
+    // the industry relation as a boolean on companies; with it off, today's curated name list, unchanged.
+    const companyFiltersReady = hasServiceKey && companyFiltersRpcReady(getRuntimeEnv(COMPANY_FILTERS_FLAG, cfEnv));
+    const excludeStaffingByFlag = prefExclusionsResolved.excludeStaffingAgencies === true;
+    const useCompanyFiltersRpc = companyFiltersReady && (industryActive || excludeStaffingByFlag);
+    const prefExclusions = useCompanyFiltersRpc
+      ? { ...prefExclusionsResolved, excludeStaffingAgencies: false }
+      : prefExclusionsResolved;
     // RECOMMENDED_FILTERED_DB_PAGING (default off): with explicit filters the feed is filtered, ordered and paged IN THE
     // DATABASE (newest first among the filters, real total, no relevance gate, no 1000-row pool). The scorer only labels
     // the returned page. Off, or with no explicit filter, the historical ranked pool is untouched.
@@ -573,8 +595,14 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
     // RPC, i.e. one query at ten times the cost, and it sometimes runs to its budget ceiling instead of finishing.
-    const relationRpc = industryActive;
-    let query = (industryActive
+    const relationRpc = useCompanyFiltersRpc || industryActive;
+    let query = (useCompanyFiltersRpc
+      ? (supabaseAdmin as any).rpc(
+          COMPANY_FILTERS_RPC,
+          companyFiltersArgs(industryInclude, industryExclude, [], [], excludeStaffingByFlag),
+          dbPaging && !feedNoCount ? { count: "estimated" } : undefined
+        )
+      : industryActive
       ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
       : supabaseAdmin.from(targetTable))
       .select(selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
@@ -740,6 +768,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // 9b. Saved feed constraints (Preferences sheet), AND-ed with everything else, before the pool range.
     // Availability was checked above, before the query was built.
     query = applyFeedConstraints(query, feedConstraints);
+    if (excludedCompanyIds.length) query = applyExcludedCompanyIds(query, excludedCompanyIds);
     query = applyRequiredYears(query, requiredYears);
 
     // 10. Company hard filter (server-side, jobs table only). Paid-only (owner, 6 Dec): COMPANY_FILTER_REQUIRES_PRO
@@ -1150,7 +1179,7 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // reader's rows because the pool is pre-personalisation by construction.
     // Bypassed when anything personal shapes the query itself (industry RPC, preference exclusions, excluded skills
     // change the select), and on the DB-paged and shared-ranking-cache paths, which carry their own semantics.
-    const poolCacheEligible = !dbPaging && !cachedIds && !industryActive && !preferenceExclusionsActive(prefExclusions) && excludedSkillKeys.length === 0;
+    const poolCacheEligible = !dbPaging && !cachedIds && !industryActive && !useCompanyFiltersRpc && !preferenceExclusionsActive(prefExclusions) && excludedSkillKeys.length === 0;
     const poolCacheName = (() => {
       if (!poolCacheEligible) return null;
       const paramsSignature = Array.from(searchParams.entries())
@@ -1304,8 +1333,8 @@ async function getHandler(req: Request, timing: ReturnType<typeof recommendation
     // with no skill data is kept (it has nothing that matches). Same rule the RPC enforced, moved off the query
     // because running it there cost the pool ten times the time.
     const applySkillExclusion = (rows: any[] | null | undefined): any[] =>
-      needsSkillsForExclusion
-        ? (rows || []).filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
+      needsSkills
+        ? (rows || []).filter((row: any) => jobPassesSkillFilters(row?.skills, excludedSkillKeys, includedSkillKeys))
         : (rows || []);
     // Belt and braces on the pool: the query narrowed to eligible rows, and this is the authority that decides. A
     // remote row whose location names a foreign country, and an "India" that means Indiana, both pass the SQL

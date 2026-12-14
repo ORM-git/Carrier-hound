@@ -52,6 +52,9 @@ describe("getUserPreferences column list (DB sheet rank 72)", () => {
         constValue("ADVANCED_COLUMNS"),
         constValue("INDUSTRY_COLUMNS"),
         constValue("PREFERENCE_EXCLUSION_COLUMNS"),
+        // Included skills is its own slice on purpose: its own reader, its own writer, and a schema without the
+        // column degrades only this list instead of reporting the whole advanced slice as missing.
+        constValue("INCLUDED_SKILLS_COLUMNS"),
       ].join(",")
     );
     expect(one).toEqual(expected);
