@@ -2913,7 +2913,10 @@ function JobsPageInner() {
           // A null user before the session read settles is "not known yet", not a guest: the bar must not paint
           // "Log in / Get started" over a live session and swap it a second later (audit, 13 Dec).
           authResolved={sessionResolved}
-          isPro={isPro}
+          // Undefined while the plan is unread: the bar's own tri-state then suppresses the "Upgrade to Pro" promo
+          // and the plan pill, so a reader we cannot place is not told they are on Free. Live check 14 Dec showed
+          // the promo rendering on /jobs while the entitlement read was stalled.
+          isPro={isProDefinitive ? isPro : undefined}
           hidePlanPill
           // Mobile feed shows the same tabs (the old External carve-out went away with the tab itself).
           mobileTabs={isListView ? jobTabs : undefined}
