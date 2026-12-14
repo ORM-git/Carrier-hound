@@ -64,6 +64,23 @@ export interface CategorySplit<T> {
 }
 
 /**
+ * Whether one row belongs to the category the reader picked.
+ *
+ * A row that carries `categoryMatch` was judged by the route with the same spec its query used, so that answer wins:
+ * a bridged chip (cyber-security, mobile-dev) is answered entirely by title terms, and its rows are stored devops or
+ * engineering, so no string comparison can tell they belong. A row without the field falls back to the value the pick
+ * resolves to, which is what every other surface still has.
+ */
+export function isExactCategoryRow(
+  row: { category?: string | null; categoryMatch?: boolean | null },
+  selectedCategory: string | null | undefined,
+): boolean {
+  if (typeof row?.categoryMatch === "boolean") return row.categoryMatch;
+  const wanted = new Set(resolvedCategoryKeys(selectedCategory));
+  return wanted.size === 0 ? true : wanted.has(categoryKey(row?.category));
+}
+
+/**
  * Splits rows into the picked category and everything else, preserving arrival order inside each group.
  * With no category picked, every row is exact and nothing moves.
  */
@@ -76,7 +93,7 @@ export function splitByExactCategory<T extends { category?: string | null }>(
   const exact: T[] = [];
   const relaxed: T[] = [];
   for (const row of rows) {
-    if (wanted.has(categoryKey(row?.category))) exact.push(row);
+    if (isExactCategoryRow(row, selectedCategory)) exact.push(row);
     else relaxed.push(row);
   }
   return { exact, relaxed, firstRelaxedIndex: relaxed.length > 0 ? exact.length : -1 };

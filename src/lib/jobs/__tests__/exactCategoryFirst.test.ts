@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { categoryKey, orderByExactCategory, resolvedCategoryKey, resolvedCategoryKeys, splitByExactCategory } from "@/lib/jobs/exactCategory";
+import { categoryKey, isExactCategoryRow, orderByExactCategory, resolvedCategoryKey, resolvedCategoryKeys, splitByExactCategory } from "@/lib/jobs/exactCategory";
 
 /**
  * Owner, 13 Dec: "agar me design ka kar rha hnu first design ka hi ana chyiye ye kya engineering productivity agaya
@@ -171,5 +171,46 @@ describe("the boundary is computed from the category the route filtered on", () 
   it("labels the boundary with the same category the split used", () => {
     const page = fs.readFileSync(path.join(__dirname, "..", "..", "..", "app", "jobs", "page.tsx"), "utf8");
     expect(page).toContain("jobFunctionLabel(resolvedCategoryKey(selectedCategory))");
+  });
+});
+
+/**
+ * Owner, 14 Dec: the boundary is a claim about the list, and for a bridged chip the fact is per row, not per request.
+ * cyber-security and mobile-dev have no stored rows - ingestion never writes those slugs - so the route answers them
+ * from title terms, and every row it serves is stored devops, engineering or other. A value set cannot say they
+ * belong; the route stamps each row with the answer its own predicate gave.
+ */
+describe("the route's per-row category stamp decides the boundary", () => {
+  const BRIDGED = [
+    { id: "sec-eng", category: "devops", title: "Security Engineer", categoryMatch: true },
+    { id: "soc", category: "other", title: "SOC Analyst", categoryMatch: true },
+    { id: "relaxed", category: "marketing", title: "Growth Marketer", categoryMatch: false },
+  ];
+
+  it("puts a row the category predicate admitted above the line whatever its stored category says", () => {
+    const split = splitByExactCategory(BRIDGED, "cyber-security");
+    expect(split.exact.map((r) => r.id)).toEqual(["sec-eng", "soc"]);
+    expect(split.firstRelaxedIndex).toBe(2);
+    expect(orderByExactCategory(BRIDGED, "cyber-security").map((r) => r.id)).toEqual(["sec-eng", "soc", "relaxed"]);
+  });
+
+  it("keeps a row the predicate would reject below the line even when its category matches", () => {
+    // The ladder relaxed a marketing row into a marketing list for another reason; the stamp says it is not the
+    // category's row, and the stamp is the authority.
+    expect(isExactCategoryRow({ category: "marketing", categoryMatch: false }, "marketing")).toBe(false);
+    expect(isExactCategoryRow({ category: "marketing" }, "marketing")).toBe(true);
+  });
+
+  it("falls back to the resolved value for a row without the stamp, on every other surface", () => {
+    expect(isExactCategoryRow({ category: "marketing" }, "marketing-and-growth")).toBe(true);
+    expect(isExactCategoryRow({ category: "engineering" }, "cyber-security")).toBe(false);
+    // No category picked: nothing is outside it.
+    expect(isExactCategoryRow({ category: "engineering" }, "")).toBe(true);
+  });
+
+  it("stamps rows from the same spec the query filtered with", () => {
+    const route = fs.readFileSync(path.join(__dirname, "..", "..", "..", "app", "api", "jobs", "recommended", "route.ts"), "utf8");
+    expect(route).toContain("matchesCategorySpec({ category: row?.category, title: row?.title }, appliedCategorySpec)");
+    expect(route).toContain('categoryFilterSpec(categoryResolution.key)');
   });
 });
