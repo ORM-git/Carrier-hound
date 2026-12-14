@@ -176,7 +176,7 @@ describe("Deterministic Recommendation Scoring Engine", () => {
       expect(ranked[0].matchScore).toBeGreaterThan(ranked[1].matchScore!);
     });
 
-    it("hard filters: entry-level Open-to-Remote seeker never gets Senior/Staff jobs; remote is additive, not remote-only", () => {
+    it("entry-level Open-to-Remote seeker gets Senior/Staff jobs only at a damped score; remote is additive, not remote-only", () => {
       const entryRemoteAnswers: OnboardingAnswers = {
         roles: ["Software Engineer"],
         experienceLevel: "entry",
@@ -226,25 +226,26 @@ describe("Deterministic Recommendation Scoring Engine", () => {
       const entryOnsiteScore = scoreJobRecommendation(jobs[2], entryRemoteAnswers);
       const leadRemoteScore = scoreJobRecommendation(jobs[3], entryRemoteAnswers);
 
-      // Hard filters: Senior/Staff roles score 0. A saved "remote" preference is additive, so an
-      // eligible on-site entry role still qualifies, just below the remote one.
-      expect(seniorOnsiteScore.score).toBe(0);
-      expect(leadRemoteScore.score).toBe(0);
+      // Owner, 14 Dec: a stretch title is a low score, not a vanished row. Senior/Staff and Lead titles are damped
+      // above the base instead of zeroed, so they appear - below every on-level role, which is what "not your level"
+      // has to look like on a list that cannot hide rows any more.
+      expect(seniorOnsiteScore.score).toBeGreaterThan(0);
+      expect(leadRemoteScore.score).toBeGreaterThan(0);
+      expect(seniorOnsiteScore.score).toBeLessThan(entryOnsiteScore.score);
+      expect(leadRemoteScore.score).toBeLessThan(entryRemoteScore.score);
       expect(entryOnsiteScore.score).toBeGreaterThan(0);
       expect(entryOnsiteScore.score).toBeLessThan(entryRemoteScore.score);
 
       // Qualifying entry remote role scores high
       expect(entryRemoteScore.score).toBeGreaterThanOrEqual(80);
 
-      // In ranking, only qualifying role is returned as #1 top match; disqualified roles are strictly excluded
+      // In ranking, the qualifying role is still #1 and every stretch title sorts below it.
       const ranked = rankJobsByRecommendation(jobs, entryRemoteAnswers);
       expect(ranked[0].id).toBe("entry-remote");
       // The two calls take their own Date.now(), so the recency term differs in the last decimals. The ranker and
       // the direct scorer agree to any tolerance that matters; exact float equality here only ever tested the clock.
       expect(ranked[0].matchScore).toBeCloseTo(entryRemoteScore.score, 5);
-      const seniorOnsiteRanked = ranked.find((j) => j.id === "senior-onsite");
-      expect(seniorOnsiteRanked).toBeUndefined();
-      expect(ranked.map((j) => j.id)).toEqual(["entry-remote", "entry-onsite"]);
+      expect(ranked.map((j) => j.id)).toEqual(["entry-remote", "entry-onsite", "senior-onsite", "lead-remote"]);
     });
 
     it("respects salary and country preferences as hard filters / strong ranking signals", () => {

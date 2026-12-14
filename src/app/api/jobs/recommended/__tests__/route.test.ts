@@ -1942,6 +1942,9 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     // On-role title: the relevance gate (correctly) drops off-role jobs such as a Data Analyst for a Software Engineer
     unrestrictedRemote: mk("remote-junior", "Junior Software Developer", { location: "Remote", remote: true, remote_scope: "remote" }, 3),
     inInternal: mk("in-internal", "Internal Tools Engineer", { location: "Pune, India", country_code: "IN" }, 4),
+    // Owner, 14 Dec: an intern reader now gets a stretch title at a damped score instead of losing the row. It is
+    // eligible and masked like every other row; what it is not is a high score, which the scoring tests assert.
+    inSenior: mk("in-senior", "Senior Software Engineer", { location: "Bengaluru, India", country_code: "IN" }),
   };
   // Must never appear: restricted elsewhere, Indiana (not India), or senior
   const EXCLUDED = {
@@ -1954,7 +1957,6 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
       job_type: "internship",
     }),
     indiana: mk("indiana-intern", "Software Engineer Intern", { location: "Indianapolis, Indiana", country_code: "US", job_type: "internship" }),
-    inSenior: mk("in-senior", "Senior Software Engineer", { location: "Bengaluru, India", country_code: "IN" }),
   };
   const usOnsite = Array.from({ length: 30 }, (_, i) =>
     mk(`us-ae-${i}`, `Account Executive ${i}`, { location: "Austin, TX", country_code: "US", category: "sales" }, 0.5)
@@ -2209,7 +2211,8 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
 
   it("explicit filters still restrict: country_code=IN drops worldwide remote; workModel=remote drops on-site India", async () => {
     const inOnly = await getLiveJobs(pageCall({ countryCode: "IN" }) as any);
-    expect(Array.from(ids(inOnly.jobs)).sort()).toEqual([ELIGIBLE.inIntern.id, ELIGIBLE.inInternal.id].sort());
+    // in-senior is India on-site too, and an intern reader now keeps it at a damped score (owner, 14 Dec).
+    expect(Array.from(ids(inOnly.jobs)).sort()).toEqual([ELIGIBLE.inIntern.id, ELIGIBLE.inInternal.id, ELIGIBLE.inSenior.id].sort());
 
     const remoteOnly = await getLiveJobs(pageCall({ workModel: "remote" }) as any);
     expect(Array.from(ids(remoteOnly.jobs)).sort()).toEqual([ELIGIBLE.unrestrictedRemote.id, ELIGIBLE.wwGrad.id].sort());

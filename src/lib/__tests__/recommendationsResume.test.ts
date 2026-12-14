@@ -112,13 +112,18 @@ describe("resume boost (soft ranking only)", () => {
     expect(ranked.map((j) => j.id)).toEqual(["b", "d"]);
   });
 
-  it("never overrides the user's hard preferences (seniority, not open to remote)", () => {
+  it("never overrides the user's hard preferences (seniority is damped, not open to remote is still a filter)", () => {
+    // Owner, 14 Dec: a senior title for an entry reader is a damped score now, not a dropped row - so the claim here
+    // is that the resume boost cannot lift it back to a match, and that a row failing the remote preference is still
+    // filtered out entirely.
     const senior = rankJobsByRecommendation([job("senior", "Senior Data Analyst")], {
       remotePreference: "remote",
       experienceLevel: "entry",
       resumeProfile: resume,
     });
-    expect(senior).toEqual([]);
+    expect(senior.map((j) => j.id)).toEqual(["senior"]);
+    expect(senior[0].matchScore!).toBeGreaterThan(0);
+    expect(senior[0].matchScore!).toBeLessThan(60);
     const onsiteOnly = rankJobsByRecommendation([job("remote", "Data Analyst")], {
       remotePreference: "onsite",
       resumeProfile: resume,

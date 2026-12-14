@@ -731,7 +731,12 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
 }
 
 /** Bump when the shared recommendation scorer or computeFitDiagnostics changes, so cached display scores are dropped. */
-export const MATCH_SCORE_VERSION = 4;
+/**
+ * 5 (owner, 14 Dec): the role term no longer pays for a generic title noun or a field-collision word, and an entry or
+ * intern reader keeps a stretch title at a damped score instead of losing the row. Both change the number a row gets,
+ * so the version says so and the golden corpus and the row-75 baseline were regenerated in the same commit.
+ */
+export const MATCH_SCORE_VERSION = 5;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {

@@ -41,10 +41,16 @@ describe("saved multi-level experience: the scorer reads levels through the shar
     }
   });
 
-  it("entry,senior: both an entry job and a senior job fit; the single-level seekers each zero out the other", () => {
+  it("entry,senior: both an entry job and a senior job fit; a single-level seeker damps the other", () => {
+    // Owner, 14 Dec: a stretch title is damped, not zeroed, so the claim is no longer "0" but "far below the row at
+    // the reader's own level" - a senior title still must not score like a match for an entry seeker.
     const entry = job("e", "Junior Frontend Engineer");
     const senior = job("s", "Senior Frontend Engineer");
-    expect(score(senior, "entry")).toBe(0);
+    expect(score(senior, "entry")).toBeGreaterThan(0);
+    expect(score(senior, "entry")).toBeLessThan(score(senior, "entry,senior"));
+    // The asymmetry is deliberate: only the entry-level hard zero was turned into a damping (owner, 14 Dec). A senior
+    // seeker still loses a junior title outright, so this direction is unchanged and this assertion is the guard that
+    // the change stayed on the side it was asked for.
     expect(score(entry, "senior")).toBe(0);
     expect(score(entry, "entry,senior")).toBeGreaterThan(0);
     expect(score(senior, "entry,senior")).toBeGreaterThan(0);
@@ -85,7 +91,10 @@ describe("director / executive seeker", () => {
     expect(score(job("j", "Junior Frontend Engineer"), "director")).toBe(0);
   });
 
-  it("an entry seeker still never matches a director-titled job", () => {
-    expect(score(job("d", "Head of Frontend"), "entry")).toBe(0);
+  it("a director-titled job is a damped stretch row for an entry seeker, not a match", () => {
+    // Owner, 14 Dec: the row appears now, so the rule is measured by what it scores rather than by exclusion.
+    const director = score(job("d", "Head of Frontend"), "entry");
+    expect(director).toBeGreaterThan(0);
+    expect(director).toBeLessThan(60);
   });
 });

@@ -1,5 +1,5 @@
 {
-  "scoreVersion": 4,
+  "scoreVersion": 5,
   "now": "2026-11-25T00:00:00Z",
   "jobs": [
     {
@@ -393,7 +393,7 @@
     {
       "job": "g01",
       "profile": "entry-any",
-      "score": 0,
+      "score": 34.3237670677556,
       "label": "low",
       "fitScore": 5,
       "fitLabel": "low"
@@ -425,7 +425,7 @@
     {
       "job": "g02",
       "profile": "entry-any",
-      "score": 0,
+      "score": 33.02663694742892,
       "label": "low",
       "fitScore": 5,
       "fitLabel": "low"
@@ -521,7 +521,7 @@
     {
       "job": "g05",
       "profile": "entry-any",
-      "score": 0,
+      "score": 33.81078212415697,
       "label": "low",
       "fitScore": 29,
       "fitLabel": "low"
@@ -617,7 +617,7 @@
     {
       "job": "g08",
       "profile": "entry-any",
-      "score": 0,
+      "score": 33.02663694742892,
       "label": "low",
       "fitScore": 5,
       "fitLabel": "low"
