@@ -83,14 +83,18 @@ describe("mobile card score weight (item 19)", () => {
     expect(screen.queryByText("$120k")).toBeNull();
   });
 
-  it("renders the real matchScore in a 56px light ring with an accessible label", () => {
-    // Owner, 14 Dec: the guard around this block is now scoreIsComputed rather than two inline literals, which moved
-    // the lines the slice has to cover. The slice is widened rather than the assertion loosened: what is pinned is
-    // still that this block holds its own cardScore and draws the ring from it.
-    const block = card.slice(card.indexOf('data-testid="mobile-card-score"') - 1600, card.indexOf('data-testid="mobile-card-score"') + 900);
+  it("renders the real matchScore in the reference's outlined pill with an accessible label", () => {
+    const at = card.indexOf('data-testid="mobile-card-score"');
+    expect(at).toBeGreaterThan(0);
+    // 14 Dec: the guard that decides whether a number is drawn sits further up than it used to, so the slice has to
+    // reach it. Widened rather than the assertion loosened.
+    const block = card.slice(at - 1600, at + 900);
+    // 14 Dec: this line is the guard contract from #2230 - the block has to hold its own cardScore, whatever shape
+    // the pill around it takes. It is asserted here so the two changes cannot drift apart again.
     expect(block).toContain("const cardScore = matchScore;");
     expect(block).toContain("aria-label={scoreDescription || `Fit Match: ${cardScore}%`}");
-    expect(block).toContain("<CircularMatchRing score={cardScore} size={56} strokeWidth={2.4} light />");
+    expect(block).toContain("{cardScore}%");
+    expect(block).not.toContain("<CircularMatchRing");
     expect(card).not.toContain("w-[54px] h-[30px]");
   });
 
@@ -118,7 +122,7 @@ describe("mobile card score weight (item 19)", () => {
     expect(card.split(glow).length - 1).toBe(2);
   });
 
-  it("desktop (laptop-only) match panel: full circle with a real-score lime arc; mobile capsule untouched", () => {
+  it("desktop (laptop-only) match panel: full circle with a real-score lime arc; mobile is the outlined pill", () => {
     const panel = card.slice(card.indexOf("Desktop Match Panel"), card.indexOf("PREVIEW SCORE"));
     expect(panel).toContain("<CircularMatchRing");
     expect(panel).toContain('shape="circle"');
@@ -126,6 +130,9 @@ describe("mobile card score weight (item 19)", () => {
     expect(panel).toContain("score={cardScore}");
     expect(panel).not.toContain("emerald");
     expect(panel).not.toContain("hidden md:block");
-    expect(card).toContain("<CircularMatchRing score={cardScore} size={56} strokeWidth={2.4} light />");
+    // Owner, 14 Dec: the phone card carries the reference's outlined pill with the number, not a ring.
+    expect(card).toContain('data-testid="mobile-card-score"');
+    expect(card).toContain("border-[#CBD5E1]");
+    expect(card).not.toContain("size={56} strokeWidth={2.4}");
   });
 });

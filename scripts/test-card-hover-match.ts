@@ -56,11 +56,16 @@ function run() {
     console.log("  [PASS] Check 2a: data-testid='card-hover-match-panel' successfully removed from /jobs");
   }
 
-  const hasWhyMatchTitle = (code.includes("Why this job is a match") || cardCode.includes("Why this job is a match"));
-  if (hasWhyMatchTitle) {
-    failures.push("HOVER LEAK: Found 'Why this job is a match' text in src/app/jobs/page.tsx. Hover popover must be completely removed.");
+  // The contract is "no hover popover on the list card", not "this sentence may never exist". Owner, 14 Dec: the card
+  // now carries a collapsed disclosure with exactly this label, so the copy is allowed inside an explicit
+  // aria-expanded control (2a and 2c still forbid the hover mechanics) and still forbidden on the page itself.
+  const whyMatchInPage = code.includes("Why this job is a match");
+  const whyMatchInCard = cardCode.includes("Why this job is a match");
+  const whyMatchIsDisclosure = /aria-expanded=\{whyOpen\}/.test(cardCode);
+  if (whyMatchInPage || (whyMatchInCard && !whyMatchIsDisclosure)) {
+    failures.push("HOVER LEAK: 'Why this job is a match' appears outside an explicit disclosure. The hover popover must stay removed.");
   } else {
-    console.log("  [PASS] Check 2b: Zero 'Why this job is a match' text in src/app/jobs/page.tsx");
+    console.log("  [PASS] Check 2b: 'Why this job is a match' appears only behind the card's aria-expanded disclosure");
   }
 
   const hasHoverFadeOut = (code.includes("sm:group-hover:opacity-0") || cardCode.includes("sm:group-hover:opacity-0"));
@@ -92,18 +97,20 @@ function run() {
   // CHECK 4: Base Card Elements Intact & Always Visible
   // Logo, badges, title, company, 2x3 metadata grid, Apply, Save
   // ============================================================================
+  // The score panel is the ring and the verdict only (owner, 14 Dec); the work model lives in the fact grid and the
+  // "Remote Eligible" duplicate is gone, so the grid's presence is what this checks now, not that old line.
   const hasBaseCardElements =
     cardCode.includes("<CompanyLogo") &&
     cardCode.includes("Early applicant") &&
-    cardCode.includes("Remote Eligible") &&
+    cardCode.includes("card-facts-desktop") &&
     cardCode.includes("grid grid-cols-3 grid-rows-2") &&
     cardCode.includes('aria-label={isSaved ? "Unlike job" : "Save job"}') &&
     cardCode.includes("<span>Apply</span>");
 
   if (!hasBaseCardElements) {
-    failures.push("LAYOUT REGRESSION: One or more base card elements (CompanyLogo, badges, 2x3 grid, Save, Apply) missing from page.tsx.");
+    failures.push("LAYOUT REGRESSION: One or more base card elements (CompanyLogo, badges, fact grid, Save, Apply) missing from page.tsx.");
   } else {
-    console.log("  [PASS] Check 4: Original card (logo, badges, 2x3 grid, Save, Apply) verified intact and always shown");
+    console.log("  [PASS] Check 4: Card (logo, badges, fact grids, Save, Apply) verified intact and always shown");
   }
 
   // ============================================================================

@@ -533,6 +533,14 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     expectedHeaderSnippets: ["public, max-age=300, s-maxage=600"],
     needsRemediation: false,
   },
+  "src/app/api/jobs/countries/route.ts": {
+    filePath: "src/app/api/jobs/countries/route.ts",
+    authRequirement: "Public",
+    classification: "public cacheable",
+    hasCacheControl: true,
+    expectedHeaderSnippets: ["public, max-age=300"],
+    needsRemediation: false,
+  },
   "src/app/api/jobs/pro/route.ts": {
     filePath: "src/app/api/jobs/pro/route.ts",
     authRequirement: "Pro User (Bearer)",

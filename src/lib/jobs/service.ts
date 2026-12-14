@@ -98,6 +98,9 @@ export interface LiveJob {
   trackerNotes?: string;
   proUnlockError?: ProUnlockError;
   applicantCount?: number;
+  /** The posting states visa sponsorship is available (work_authorization_requirements.sponsorship.status ===
+   *  "stated_yes"). Pro rows only, and only when the posting says so: 378 of 689k active rows on 14 Dec. */
+  sponsorLikely?: boolean;
   company_id?: string | null;
   companyId?: string | null;
   companyGroupId?: string | null;

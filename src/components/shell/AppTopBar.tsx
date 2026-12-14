@@ -186,6 +186,21 @@ export default function AppTopBar({
           </Link>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {/* Search on the phone. The desktop box lives in the sticky bar, which on /jobs becomes the compact tabs
+              row below md and hides that cluster, so the phone had no way to search (owner, 14 Dec: a title and
+              company search box on the feed). It opens the same input the bar uses. */}
+          {onSearchChange && (
+            <button
+              type="button"
+              onClick={() => setMobileSearchOpen((v) => !v)}
+              aria-label="Search by title or company"
+              aria-expanded={mobileSearchOpen}
+              data-testid="app-mobile-search-button"
+              className="md:hidden inline-flex items-center justify-center w-10 h-10 min-h-[44px] min-w-[44px] rounded-full text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+          )}
           {/* Guests: the Log in / Get started pair lives here, not only in the sticky bar. On /jobs the bar
               becomes the compact tabs row, which hides that cluster below sm and left guests with no way in. */}
           {!user && authResolved && (

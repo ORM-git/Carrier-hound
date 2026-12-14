@@ -284,7 +284,7 @@ describe("masking", () => {
     });
     const section = screen.getByTestId("mobile-pref-score");
     expect(screen.queryByTestId("mobile-match-score")).toBeNull();
-    expect(tileTexts(section)).toEqual(["62% Good match", "100% Job type", "80% Role", "67% Location"]);
+    expect(tileTexts(section)).toEqual(["62% Fair match", "100% Job type", "80% Role", "67% Location"]);
     expect(screen.getByTestId("mobile-match-resume-nudge")).toBeTruthy();
   });
 
@@ -294,7 +294,7 @@ describe("masking", () => {
       job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { role: 80, location: 67, level: 50, jobType: 100, recency: 40 } },
     });
     const section = screen.getByTestId("mobile-match-score");
-    expect(tileTexts(section)).toEqual(["62% Good match", "••% Experience Level", "••% Skill", "••% Role Match"]);
+    expect(tileTexts(section)).toEqual(["62% Fair match", "••% Experience Level", "••% Skill", "••% Role Match"]);
     expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
     expect(screen.queryByTestId("mobile-match-resume-nudge")).toBeNull();
   });
@@ -302,7 +302,7 @@ describe("masking", () => {
   it("Free without a resume and no preference breakdown (no saved answers): the masked four-tile row and the nudge, nothing invented", () => {
     show({ isPro: false, candidate: null, job: { ...job, matchScore: 62, scoreRevision: "v.f.abc" } });
     const section = screen.getByTestId("mobile-match-score");
-    expect(tileTexts(section)).toEqual(["62% Good match", "••% Experience Level", "••% Skill", "••% Role Match"]);
+    expect(tileTexts(section)).toEqual(["62% Fair match", "••% Experience Level", "••% Skill", "••% Role Match"]);
     expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
     expect(screen.getByTestId("mobile-match-resume-nudge")).toBeTruthy();
   });
@@ -318,7 +318,7 @@ describe("masking", () => {
     expect(screen.queryByTestId("desktop-match-resume-nudge")).toBeNull();
     // The browser breakdown still needs the rich confirmed fields, which this door does not produce.
     const section = screen.getByTestId("mobile-pref-score");
-    expect(tileTexts(section)).toEqual(["62% Good match", "100% Job type", "80% Role", "67% Location"]);
+    expect(tileTexts(section)).toEqual(["62% Fair match", "100% Job type", "80% Role", "67% Location"]);
   });
 
   it("a resume on record that could not be used keeps the nudge, worded as confirm rather than add", () => {
@@ -342,7 +342,7 @@ describe("masking", () => {
     });
     const desktop = screen.getByTestId("desktop-match-score");
     expect(desktop.textContent).toContain("62%");
-    expect(desktop.textContent).toContain("Good match");
+    expect(desktop.textContent).toContain("Fair match");
     // Owner, 13 Dec: the three parts that contributed most - job type, role, location - not all five.
     for (const label of ["Job type", "Role", "Location"]) {
       expect(desktop.textContent).toContain(label);
