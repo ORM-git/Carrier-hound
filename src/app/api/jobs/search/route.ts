@@ -7,7 +7,7 @@ import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
-import { applyRequiredYears, parseExcludedSkillParams, excludedSkillsRpcReady, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
+import { applyRequiredYears, parseExcludedSkillParams, parseIndustryParams, parseCompanyTypeParams, industryFilterRpcReady, companyTypeFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
@@ -493,8 +493,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     }
     // Owner 9 Dec: until the service key + owner readiness flag are in place the saved excluded skills are IGNORED
     // (never a 503): a saved preference must not degrade anyone's feed. Same rule as industries below.
-    const excludedSkillKeys =
-      hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
+    // Owner 14 Dec: the readiness flag gates the RPC, not the filter. Exclusions are applied to rows this route has
+    // already fetched, so the keys apply whenever the param is present - gating them on the flag made the filter
+    // silently inert the moment it was switched off (measured: excluding ["Python"] returned the same 25 ids as no
+    // exclusion, three of them carrying Python). The service key stays in the condition: the skills column is only
+    // selected on the table it can read.
+    const excludedSkillKeys = hasServiceKey ? excludedParse.keys : [];
     // Excluded skills are applied to the rows this route already fetched, never by swapping the base relation for
     // the jobs_without_excluded_skills RPC. Owner report 13 Dec, measured live on an onboarded Free account: the
     // RPC read answered 3.6-4.4 s for 25 rows against ~0.3 s for the same read on the table, because PostgREST wraps

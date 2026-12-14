@@ -426,13 +426,20 @@ describe.each([
     const fifty = await call(`pageSize=50&${ex(...Array.from({ length: 50 }, (_, i) => `s${i}`))}`);
     expect(fifty.status).toBe(200);
   });
-  it("RPC not applied (readiness flag off) or no service key: saved exclusions are IGNORED, the feed is never refused (owner 9 Dec)", async () => {
+  it("the flag gates the RPC, not the filter: with it off and a service key the exclusions still apply (owner 14 Dec)", async () => {
+    // This used to assert that with the readiness flag off the exclusions were IGNORED and the whole feed came back.
+    // That was the 9 Dec rule, written while the only way to apply an exclusion was the RPC. Once exclusions were
+    // applied to the rows the route had already fetched, gating them on the flag made the filter silently inert: a
+    // reader who saved an exclusion got every row and no error, which is worse than the error it replaced. The flag
+    // now decides only whether the RPC may run in front of the read.
     delete process.env.CM_EXCLUDED_SKILLS_RPC;
-    expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(200);
-    expect(titles((await call(`pageSize=50&${ex("react")}`)).body)).toEqual(ALL);
-    process.env.CM_EXCLUDED_SKILLS_RPC = "1";
+    const off = await call(`pageSize=50&${ex("react")}`);
+    expect(off.status).toBe(200);
+    expect(titles(off.body)).toEqual(ALL.filter((t) => t !== "Frontend Engineer"));
+    // Without a service key the skills column cannot be read, so the param is ignored and the feed is never refused.
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     expect((await call(`pageSize=50&${ex("react")}`)).status).toBe(200);
+    expect(titles((await call(`pageSize=50&${ex("react")}`)).body)).toEqual(ALL);
     expect(db.rpcCalls).toEqual([]);
   });
 });
