@@ -63,6 +63,9 @@ describe("mobile card score weight (item 19)", () => {
     expect(page).toContain('import JobCardContent from "@/components/jobs/JobCardContent"');
     const adoption = page.match(/<JobCardContent\b[\s\S]*?\/>/)?.[0];
     expect(adoption).toBeDefined();
+    // Narrowed for tsc: without this the guard below compiles only under a loose optional-chain type, and a missing
+    // adoption would make every check in this block pass on nothing rather than fail.
+    if (!adoption) throw new Error("the Jobs page no longer adopts <JobCardContent>, so the prop guard has nothing to check");
     // Data props only. Entitlement is asserted by mounting the card below: a source grep for the prop name
     // broke the moment the page started passing a derived value, and it never tested the behaviour anyway.
     for (const prop of ["job", "matchScore"]) expect(adoption).toContain(`${prop}={${prop}}`);
