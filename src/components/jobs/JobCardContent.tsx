@@ -8,6 +8,7 @@ import { JobCardMenu } from "@/components/jobs/JobCardMenu";
 import type { LiveJob } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
 import { locationSummary } from "@/lib/jobs/locationParts";
+import { applicantLabel } from "@/lib/jobs/applicantLabel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
 
@@ -111,6 +112,9 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
   const arrivalAt = cmArrivalAt(job);
   // Card chips outside the score panel. Each one is a fact the row carries; nothing is inferred.
   const location = locationSummary(facts.location);
+  // Bottom-left of the card, the reference's slot and wording. Null when the row carries no count, and the slot
+  // then stays empty: the number is never estimated (src/lib/jobs/applicantLabel.ts).
+  const applicants = applicantLabel(job.applicantCount);
   const chips: string[] = [];
   if (job.sponsorLikely === true) chips.push("H1B Sponsor Likely");
   return <>
@@ -287,7 +291,11 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                 <div className="border-b border-[#E2E8F0]" />
 
                                 {/* Footer with action buttons (Hide/Save/Apply; Unhide in the Hidden Jobs view) */}
-                                {footerActions || <div className="flex items-center justify-end gap-2">
+                                {footerActions || <div className="flex items-center justify-between gap-2 w-full">
+                                  <span data-testid="card-applicants" className="text-[11px] text-[#64748B] truncate">
+                                    {applicants || ""}
+                                  </span>
+                                  <div className="flex items-center gap-2 shrink-0">
                                   {isHidden && handleUnhideJob ? (
                                     <button
                                       type="button"
@@ -367,6 +375,7 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                       <span>Apply</span>
                                     </button>
                                   )}
+                                  </div>
                                 </div>}
                               </div>
 
@@ -558,6 +567,9 @@ export default function JobCardContent({ job, index, isPro, locationVisible, sal
                                 {/* CM arrival age (first_seen_at) only: nothing when unknown, never the employer posting time */}
                                 <span data-testid="cm-arrival-age" className="text-xs text-[#475569] truncate">
                                   {footerText || (arrivalAt ? formatRelativeTime(arrivalAt) : null)}
+                                  {applicants && (
+                                    <span data-testid="mobile-card-applicants"> · {applicants}</span>
+                                  )}
                                 </span>
 
                                 {/* Hide lives in the card menu (Remove From List, which unhides in the Hidden Jobs view); no standalone ban icon on mobile */}

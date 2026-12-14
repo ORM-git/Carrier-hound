@@ -384,6 +384,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // The card's experience chip: one derivation, from the full text the server just read.
         experience: experienceFact(jobRow),
         sponsorLikely: jobRow.work_authorization_requirements?.sponsorship?.status === "stated_yes",
+        applicantCount: typeof jobRow.applicant_count === "number" ? jobRow.applicant_count : undefined,
         scoreRevision: scoreInputRevision(jobRow, isPro, scoredAt, displayAnswers),
         // Numeric score is paid-only (owner, 24 Nov): never sent to guest/Free.
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
@@ -1560,6 +1561,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           postedAt: row.posted_at || row.created_at,
           firstSeenAt: row.first_seen_at ?? null,
           sponsorLikely: row.work_authorization_requirements?.sponsorship?.status === "stated_yes",
+          applicantCount: typeof row.applicant_count === "number" ? row.applicant_count : undefined,
           companyDomain: row.companies?.domain || null,
           companyLogoUrl: row.companies?.logo_url || null,
           logoUrl: resolvedLogo,
@@ -1596,6 +1598,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         // The same experience derivation the Pro branch and the detail use, from the full text this query read
         // server-side. The card renders it; the description itself still never leaves the server.
         experience: experienceFact(row),
+        applicantCount: typeof row.applicant_count === "number" ? row.applicant_count : undefined,
         skills: [],
         scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswers),
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
