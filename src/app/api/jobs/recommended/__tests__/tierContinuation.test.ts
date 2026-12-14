@@ -473,3 +473,30 @@ describe("owner 14 Dec: the terminal state is read by the cursor too, so the lis
     expect(body.nextCursor).not.toBe(decodeURIComponent(lastStrict));
   });
 });
+
+// Owner, 14 Dec: a fallback that carries rows used to render as if it were the normal list - isDegraded was only set
+// when the fallback came back empty, so the client could not see it, and the page showed a banner about it. The
+// decision: no banner, and the rows themselves carry the marking the card already renders for a widened row.
+describe("owner 14 Dec: a degraded answer marks what it served, and says so without a banner", () => {
+  beforeEach(() => {
+    process.env.TIER_CONTINUATION_ENABLED = "false";
+    // Budget 2000 -> reserve 666 -> strict pool budget 1334ms. A 1600ms pool times out and the plain pool answers.
+    // Budget 4000 -> the strict pool stops waiting at STRICT_SLOW_MS (2000ms). A pool that never settles is the
+    // timeout path, and the plain pool that answers it carries rows - the shape that used to render as a normal list.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "4000";
+    state.hangJobsQueryNo = 1;
+  });
+  afterEach(() => { delete process.env.RECOMMENDED_QUERY_BUDGET_MS; });
+
+  it("every row a fallback served carries the slow-search marking, and the response names it", async () => {
+    const { status, body } = await call();
+    expect(status).toBe(200);
+    expect(body.degraded).toBeTruthy();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    for (const j of body.jobs) {
+      expect(j.tierProvenance).toBeTruthy();
+      expect(j.tierProvenance.relaxations).toContain("slow_search");
+    }
+    expect(body.relaxed?.rungs).toContain("slow_search");
+  });
+});

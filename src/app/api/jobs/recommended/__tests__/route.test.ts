@@ -603,6 +603,13 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(typeof body.nextCursor).toBe("string");
         expect(body.nextCursor.length).toBeGreaterThan(0);
         expect(elapsed).toBeLessThan(10000); // well under the client abort
+        // Owner, 14 Dec: the pool fallback that widened this list raises no banner; every row it served says so
+        // itself, with the pill the card already renders, and the page is told the same in the header and the body.
+        expect(res.headers.get("x-cm-relaxed")).toContain("slow_search");
+        expect((body as any).relaxed?.rungs).toContain("slow_search");
+        for (const job of body.jobs) {
+          expect(job.tierProvenance?.relaxations ?? []).toContain("slow_search");
+        }
       } finally {
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
         delete (globalThis as any).__mockSupabaseClient;
@@ -1143,6 +1150,31 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
           expect(job.applyUrl).toBe("");
           expect(job.salary).toBe("");
           expect(job.matchScore).toBeNull();
+        }
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 25000);
+
+    it("a Pro request that hits the deadline is never served the masked shape", async () => {
+      // Owner, 14 Dec: measured live, a Pro reader whose request hit this deadline was served "Verified Employer"
+      // cards with no apply link, and the page then dropped the rows it could not prove matched. The deadline answer
+      // knows what this request already resolved about the reader, so a resolved Pro reader gets the Pro columns.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        const body = await res.json();
+        expect(body.isPro).toBe(true);
+        expect(body.entitlementUnknown).toBeUndefined();
+        expect(body.jobs.length).toBeGreaterThan(0);
+        for (const job of body.jobs) {
+          expect(job.company).not.toBe("Verified Employer");
         }
       } finally {
         restore();

@@ -33,17 +33,59 @@ afterEach(() => {
 });
 
 describe("a degraded feed answer that carries rows", () => {
-  it("renders the rows and says the set is wider than the filters", async () => {
-    h.transport = async () => ({ ...page([fixtureJob(1), fixtureJob(2)], false, 2), widerSet: true });
+  // Owner, 14 Dec: only the deadline fallback raises this notice now. A pool fallback that widened the list carries
+  // ranked, scored rows, and those rows say so themselves with their own "Broader match" pill, so the page shows no
+  // banner for them (pinned in the next test). This one is the shape the service still produces: reason
+  // deadline-fallback, which never ranked anything and so cannot mark its rows.
+  it("says why a deadline fallback could not be ranked, and still renders its rows", async () => {
+    h.transport = async () => ({
+      ...page([fixtureJob(1), fixtureJob(2)], false, 2),
+      widerSet: true,
+      degradedReason: "deadline-fallback",
+    });
     render(<JobsPage />);
     await flush();
 
     const marker = await screen.findByTestId("feed-degraded-wider");
-    expect(marker.textContent).toMatch(/wider than your filters/i);
+    expect(marker.textContent).toMatch(/could not be ranked in time/i);
+    expect(marker.textContent).toMatch(/Scores and salary are missing/i);
     // The rows are on screen, and the failure block is not.
     await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
     expect(screen.queryByTestId("search-degraded-state")).toBeNull();
     expect(document.body.textContent).not.toContain("Couldn't load jobs");
+  });
+
+  // The other half, and the one that used to be wrong: a pool fallback that widened the list raises no notice at all.
+  // Its rows are the answer and they carry the marking; nothing above them speaks.
+  it("shows no notice for a pool fallback that widened the list, and keeps its rows", async () => {
+    h.transport = async () => ({ ...page([fixtureJob(1), fixtureJob(2)], false, 2), isDegraded: true });
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
+    expect(screen.queryByTestId("feed-degraded-wider")).toBeNull();
+    expect(screen.queryByTestId("feed-degraded-deadline")).toBeNull();
+    expect(screen.queryByTestId("search-degraded-state")).toBeNull();
+    expect(document.body.textContent).not.toContain("wider than your filters");
+  });
+
+  // Owner, 14 Dec: a row the server served in a fallback answer is never re-filtered on the client. A deadline-fallback
+  // row carries no provenance at all, so the page's own filter could not prove it matched the reader's country and
+  // dropped it - rows the reader was sent disappeared with nothing on screen. This one is in the US, the reader's
+  // country is IN, and it must still render.
+  it("renders a fallback row that does not match the reader's own filter literally", async () => {
+    window.history.replaceState(null, "", "/jobs?country=IN");
+    h.transport = async () => ({
+      ...page([fixtureJob(1, { country: "US", location: "Boston, MA" })], false, 1),
+      isDegraded: true,
+      degradedReason: "deadline-fallback",
+      entitlementUnknown: true,
+    });
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBe(1));
+    expect(document.querySelector('[data-job-id="fx-1"]')).toBeTruthy();
   });
 
   it("still shows the failure block when the degraded answer carried no rows", async () => {
