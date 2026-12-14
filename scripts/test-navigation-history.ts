@@ -81,12 +81,15 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     expectedCount: 1,
     requiredSnippets: ["router.replace(target)"],
   },
-  // State-only filter/reset URL sync (2 sites) on `/jobs`
+  // State-only filter/reset URL sync (2 sites) on `/jobs`, plus the guest demo's own redirect: a reader who already
+  // has a session and lands on /demo is moved to their own feed, and replace (not push) means Back does not drop them
+  // back into a guest tour of a product they already own (owner, 14 Dec).
   {
     file: "src/app/jobs/page.tsx",
-    expectedCount: 2,
+    expectedCount: 3,
     requiredSnippets: [
       "router.replace(newUrl, { scroll: false })",
+      'router.replace("/jobs")',
     ],
   },
   // Already-authenticated auto-redirect and successful password sign-in on `/login` replace the login screen so Back does not revisit it

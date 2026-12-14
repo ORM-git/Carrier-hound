@@ -5,6 +5,7 @@ import { isVerifiedAdminUser } from "@/lib/admin/allowList.server";
 import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted } from "@/lib/auth/onboarding";
+import { isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { createLogger } from "@/lib/observability/logger";
 
@@ -687,7 +688,12 @@ async function middlewareImpl(request: NextRequest) {
             completedDestination = completed;
           }
         }
-        if (!completedDestination) destination = `/onboarding?next=${encodeURIComponent(destination)}`;
+        // Owner, 14 Dec (demo funnel): a sign-up that came from the demo reaches the pricing tab first and onboards
+        // after payment, so the demo's own pricing visit is exempt from this redirect. Keyed to the explicit marker
+        // the funnel writes into the destination, never to a referrer.
+        if (!completedDestination && !isDemoOriginTarget(destination)) {
+          destination = `/onboarding?next=${encodeURIComponent(destination)}`;
+        }
         const redirect = NextResponse.redirect(new URL(destination, request.url));
         for (const cookie of authResponse.cookies.getAll()) redirect.cookies.set(cookie);
         return redirect;

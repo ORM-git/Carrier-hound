@@ -22,6 +22,7 @@ import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing
 import PricingOffer from "@/components/billing/PricingOffer";
 import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan, type OwnedPlanState } from "@/lib/billing/ownedPlan";
 import { safeInternalPath } from "@/lib/billing/returnTo";
+import { demoOnboardingHref, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { toast } from "react-toastify";
 
 // Every plan unlocks the same product: full access to job listings.
@@ -153,6 +154,10 @@ export default function PricingPage() {
     if (typeof window === "undefined") return;
     setReturnTo(safeInternalPath(new URLSearchParams(window.location.search).get("next")));
   }, []);
+  // Owner, 14 Dec (demo funnel): a payment that came from the demo sends the reader to onboarding with the resume it
+  // needs, then the app - the demo's own pricing visit is what the marker on this URL means. Every other arrival keeps
+  // the return path it already had.
+  const paidDestination = isDemoOriginTarget(returnTo) ? demoOnboardingHref("/jobs") : returnTo || "/pricing";
   // Typed promo code: a checked code shows as an offer (same display) and is sent as promoCode instead of offerId.
   // A promo code and the spin offer are alternatives; applying one replaces the other.
   const [promoCode, setPromoCode] = useState<string | null>(null);
@@ -409,7 +414,7 @@ export default function PricingPage() {
           // Fires once the server has created the subscription, so failed order creation is not counted as a started payment.
           onOrderCreated: () => phCapture("payment_started", { plan: "monthly", mode: "subscription" }),
           onFailure: (code: string) => reportCheckoutFailure(code, "monthly", "subscription"),
-          redirectTarget: returnTo || "/pricing",
+          redirectTarget: paidDestination,
           onError: (errMsg) => {
             resetLock();
             toast.error(errMsg || "Subscription processing failed. Please try again.");
@@ -461,7 +466,7 @@ export default function PricingPage() {
           setPendingPayment(payment);
           if (pendingKey) try {sessionStorage.setItem(pendingKey, JSON.stringify({orderId:payment.orderId,paymentId:payment.paymentId}))} catch {}
         },
-        redirectTarget: returnTo || "/pricing",
+        redirectTarget: paidDestination,
         onError: (errMsg) => {
           if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
           resetLock();

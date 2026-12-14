@@ -23,6 +23,7 @@ import { setFirstJobsMarker } from "@/components/onboarding/onboardingMarkers";
 import { isOnboardingActive } from "@/config/onboarding";
 import { normalizeUserCountries } from "@/lib/countries";
 import { parseWorkAuth, serializeWorkAuth } from "@/lib/onboarding/workAuth";
+import { DEMO_REQUIRE_RESUME_PARAM, requiresResumeOnboarding } from "@/lib/demo/demoFunnel";
 
 function OnboardingPageInner() {
   const router = useRouter();
@@ -40,6 +41,10 @@ function OnboardingPageInner() {
 
   const mode = searchParams.get("mode") || searchParams.get("edit");
   const isEditMode = mode === "edit" || mode === "true";
+  // Owner, 14 Dec (demo funnel): a reader who paid on the way out of the demo onboards with the resume required, so
+  // the match score and the feed have something to score against. Only an arrival carrying the flag is held to it -
+  // the skip path everywhere else is unchanged.
+  const resumeRequired = !isEditMode && requiresResumeOnboarding(searchParams.get(DEMO_REQUIRE_RESUME_PARAM));
 
   const [currentStep, setCurrentStep] = useState<1 | 2>(1);
   const [userId, setUserId] = useState<string | undefined>(undefined);
@@ -185,6 +190,11 @@ function OnboardingPageInner() {
   // Finish and save answers to user profile
   const handleFinishOnboarding = async () => {
     if (!userId || isSaving) return;
+    // The funnel's paid path cannot finish without a resume: a feed with no resume has no scores to show.
+    if (resumeRequired && !savedResumeName && !savedResumeFile && !savedResumeParse) {
+      setProcessingError("Add your resume to finish - your match scores and job feed are built from it.");
+      return;
+    }
     setIsSaving(true);
     setProcessingError(null);
 

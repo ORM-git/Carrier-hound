@@ -13,6 +13,8 @@ import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import { getSiteUrl } from "@/lib/siteUrl";
 import { validateEmail, friendlyAuthError } from "@/lib/auth/passwordAuth";
 import PasswordInput from "@/components/auth/PasswordInput";
+import SignupInterstitial from "@/components/auth/SignupInterstitial";
+import { DEMO_ROUTE } from "@/lib/demo/demoFunnel";
 import "@/styles/sora-local.css";
 import "@/styles/auth-sheet.css";
 import { X, Loader2, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
@@ -56,6 +58,8 @@ export default function LoginPage() {
   // A signed-in hand-off keeps the load screen up instead of flashing the form again while /auth/callback takes
   // over (owner, 14 Dec, verbatim: "After signin - load screen").
   const [enteringApp, setEnteringApp] = useState(false);
+  // Owner, 14 Dec: a visitor who tries to sign up from here gets one more step first - see the demo, or sign up.
+  const [signupStepOpen, setSignupStepOpen] = useState(false);
 
   // Read search params via window.location (safe for static export)
   useEffect(() => {
@@ -80,13 +84,15 @@ export default function LoginPage() {
   // Keyboard Escape navigation back to home
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // The sign-up step owns Escape while it is open: closing it must not also navigate away from the form.
+      if (signupStepOpen) return;
       if (e.key === "Escape") {
         router.push("/");
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [router]);
+  }, [router, signupStepOpen]);
 
   // Auto-redirect if already logged in: one navigation, same onboarding rule as /auth/callback.
   // Reads the destination itself so it never navigates with the initial "/jobs" before params load.
@@ -429,14 +435,24 @@ export default function LoginPage() {
           */}
           <p className="au-sw">
             <span>Not a member?</span>{" "}
-            <Link
-              href={next ? `/signup?next=${encodeURIComponent(next)}` : "/signup"}
+            <button
+              type="button"
+              onClick={() => setSignupStepOpen(true)}
+              className="font-semibold text-[#1C41BA] underline"
+              data-testid="login-signup-link"
             >
               Sign up now
-            </Link>
+            </button>
           </p>
         </div>
       </main>
+
+      <SignupInterstitial
+        open={signupStepOpen}
+        onClose={() => setSignupStepOpen(false)}
+        onViewDemo={() => router.push(DEMO_ROUTE)}
+        onSignup={() => router.push(next ? `/signup?next=${encodeURIComponent(next)}` : "/signup")}
+      />
     </div>
   );
 }
