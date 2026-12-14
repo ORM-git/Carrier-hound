@@ -67,6 +67,7 @@ import { relatedTitlePatterns, titleOrClause, titleTokenPatterns } from "@/lib/j
 import { categoryFilterOrClause, categoryFilterSpec } from "@/lib/jobs/categoryTitleFallback";
 import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
+import { orderByExactCategory } from "@/lib/jobs/exactCategory";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
@@ -1760,6 +1761,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       countMode: initialCountMode,
       pageSize,
     });
+    // Owner, 14 Dec: the category the reader picked decides what the list is; the score decides the order inside it.
+    // The search route pages by slice, so this orders the page it serves - a row from another category never sits
+    // above one from the category the reader asked for, on any page.
+    if (categoryResolution.kind === "resolved") {
+      const ordered = orderByExactCategory(formattedJobs as any[], categoryResolution.key);
+      formattedJobs.length = 0;
+      formattedJobs.push(...ordered);
+    }
+
     // Owner, 13 Dec: the rungs that actually put rows on this page, named the same way as on /api/jobs/recommended.
     const servedRelaxations = Array.from(new Set(
       formattedJobs

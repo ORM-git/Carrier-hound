@@ -37,6 +37,7 @@ import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields 
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
+import { orderByExactCategory } from "@/lib/jobs/exactCategory";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
@@ -1949,6 +1950,13 @@ async function getHandler(
     }
 
     timing.rows("rankedRows", cappedJobs.length);
+    // Owner, 14 Dec: the category the reader picked decides what the list is; the score decides the order inside it.
+    // A row from another category never outranks a row from the one they asked for, however well it scores. This is the
+    // server half of the same rule the jobs page applies, so the order cannot differ between the page and the wire.
+    if (categoryResolution.kind === "resolved") {
+      paginatedJobs = orderByExactCategory(paginatedJobs, categoryResolution.key);
+    }
+
     timing.rows("returnedRows", paginatedJobs.length);
     timing.begin("format");
 
