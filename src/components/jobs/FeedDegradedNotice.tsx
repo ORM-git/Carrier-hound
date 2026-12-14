@@ -37,6 +37,27 @@ export default function FeedDegradedNotice({
       </div>
     );
   }
+  if (reason === "preview-fallback") {
+    // The search itself could not be answered, so this is the general list. It says that, in the same shape and the
+    // same register as the deadline fallback above: what the reader is looking at, and why it is not their list.
+    return (
+      <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
+        <span data-testid="feed-degraded-preview">
+          This list could not be loaded from your search, so it shows recent jobs instead.
+        </span>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            data-testid="feed-degraded-retry"
+            className="px-2.5 py-1 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] font-bold"
+          >
+            Try again
+          </button>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="text-xs text-[#64748B] px-1 py-0.5" data-testid="feed-degraded-wider">
       Search is slow right now, so this list is wider than your filters.
