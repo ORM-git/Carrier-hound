@@ -242,6 +242,7 @@ async function writeDescriptions(
 async function main() {
   const supabase = client();
   const emptyRuns: string[] = [];
+  const blockedSources: string[] = [];
   const summary: Record<
     string,
     {
@@ -406,7 +407,12 @@ async function main() {
       // Same rule as the body: a pass that found rows needing a date and filled none is a failure, not a clean run.
       emptyRuns.push(`${type} (${stats.posted_at_fillable} rows needed a posting date, 0 filled)`);
     }
-    if (blocked) break;
+    if (blocked) {
+      // A refusal is a property of the host, not of the run. Record which source it stopped, reset, and let the
+      // next source have its pass: six sources behind one blocked domain is how a nightly drain does nothing.
+      blockedSources.push(`${type}: ${blocked}`);
+      blocked = null;
+    }
   }
 
   if (pendingSources.length > 0) {
@@ -426,8 +432,13 @@ async function main() {
     process.exit(4);
   }
 
-  if (blocked) {
-    console.error(`\nSTOPPED on ${blocked}. Nothing else was attempted; re-run to continue where this left off.`);
+  if (blockedSources.length > 0) {
+    // Loud, but after the run has done everything it can. An unreachable or refusing robots.txt is read as
+    // "do not fetch this domain", never as permission: the domain is skipped, not worked around.
+    console.error(
+      `\nBLOCKED on ${blockedSources.length} source(s): ${blockedSources.join('; ')}. ` +
+        `Those domains were not fetched further; everything else ran. Re-run to retry them.`
+    );
     process.exit(3);
   }
   console.log('\nDone.', JSON.stringify(summary));
