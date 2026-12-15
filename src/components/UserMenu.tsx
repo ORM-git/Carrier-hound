@@ -4,7 +4,6 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { getProAccessStatus } from "@/lib/billing/subscription";
 import { signOutUser } from "@/lib/auth/session";
 import type { User } from "@supabase/supabase-js";
 import { LogOut, ChevronDown, LogIn } from "lucide-react";
@@ -14,6 +13,13 @@ interface UserMenuProps {
   variant?: "dark" | "light";
   className?: string;
   signInHref?: string;
+  /**
+   * The plan, from the page's entitlement read. This menu used to call getProAccessStatus() itself, which
+   * made it a second source that could disagree with the page it sits in (owner report, 15 Dec: a Pro chip
+   * on a Free account). It no longer reads a plan: undefined means the answer is not known, and then the
+   * menu states no plan at all rather than guessing Free or Pro.
+   */
+  isPro?: boolean;
 }
 
 /**
@@ -26,12 +32,10 @@ export default function UserMenu({
   variant = "dark",
   className = "",
   signInHref = "/login",
+  isPro,
 }: UserMenuProps) {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
-  // null means the plan answer is not known: no read has landed, it failed, or it came back
-  // non-definitive. Only a definitive answer may label the account Pro or Free.
-  const [isPro, setIsPro] = useState<boolean | null>(null);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -42,12 +46,8 @@ export default function UserMenu({
       supabase.auth.getUser().then(({ data, error }: any) => {
         if (data?.user && !error) {
           setUser(data.user);
-          getProAccessStatus()
-            .then((res) => setIsPro(res.isDefinitive === false ? null : res.isPro))
-            .catch(() => setIsPro(null));
         } else {
           setUser(null);
-          setIsPro(false);
         }
         setLoading(false);
       });
@@ -178,7 +178,7 @@ export default function UserMenu({
                 <p className="text-[11px] font-semibold text-gray-400 uppercase tracking-wide">
                   Signed in as
                 </p>
-                {isPro === null ? null : isPro ? (
+                {isPro === undefined ? null : isPro ? (
                   <span className="text-[10px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">
                     PRO ACTIVE
                   </span>

@@ -165,7 +165,9 @@ export default function RadarPage() {
             }}
           />
         ) : (
-          <JobRadarGlobe />
+          // Same answer the shell and the ported globe get: this page's single entitlement read. The globe
+          // does not read the plan itself, so the two cannot disagree (owner report, 15 Dec).
+          <JobRadarGlobe isPro={access === "pro"} user={user} />
         )}
       </RadarErrorBoundary>
     </LoggedInAppShell>

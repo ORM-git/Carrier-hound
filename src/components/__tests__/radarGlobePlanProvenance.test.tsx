@@ -1,18 +1,14 @@
 // @vitest-environment jsdom
 import React from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   rendererSizes: [] as Array<[number, number]>, resizeCallbacks: [] as Array<() => void>,
   resizeDisconnect: vi.fn(), observedContainer: null as HTMLElement | null,
   publicResult: null as null | (() => Promise<any>),
-  resolve: null as null | ((value: { isPro: boolean }) => void),
   query: vi.fn(), unlock: vi.fn(), params: new URLSearchParams(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => h.params }));
-vi.mock("@/lib/billing/subscription", () => ({
-  getProAccessStatus: () => new Promise(resolve => { h.resolve = resolve; }),
-}));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({
   auth: { getUser: async () => ({ data: { user: { id: "fixture" } } }),
     getSession: async () => ({ data: { session: { access_token: "fixture-only" } } }) },
@@ -47,7 +43,7 @@ const city = { id: "bangalore", name: "Bangalore", countryCode: "IN", region: "a
 beforeEach(() => {
   h.rendererSizes = []; h.resizeCallbacks = []; h.observedContainer = null; h.resizeDisconnect.mockReset();
   vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { h.resizeCallbacks.push(cb); } observe(el: HTMLElement) { h.observedContainer = el; } disconnect() { h.resizeDisconnect(); } });
-  h.publicResult = null; h.resolve = null; h.params = new URLSearchParams(); h.query.mockReset(); h.unlock.mockReset();
+  h.publicResult = null; h.params = new URLSearchParams(); h.query.mockReset(); h.unlock.mockReset();
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
@@ -67,28 +63,34 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-async function selectCity() {
-  render(<Radar />);
-  fireEvent.click(screen.getByRole("button", { name: /List$/ }));
-  fireEvent.click(await screen.findByRole("button", { name: /Bangalore.*IN/ }));
-  await waitFor(() => expect(h.query).toHaveBeenCalledTimes(1));
-}
-describe("the Radar globe states no plan it does not know", () => {
-  it("a non-definitive answer does not render the Free View lock", async () => {
-    await selectCity();
-    await act(async () => h.resolve!({ isPro: false, isDefinitive: false } as any));
-    expect(screen.queryByText("Free View")).toBeNull();
-  });
+// The Radar globe takes the plan from the page (src/app/radar/page.tsx: getProAccessStatus -> access ===
+// "pro"). It used to read the plan itself and treat a non-definitive answer as Pro, which is not a wrong
+// label but a paid product given away by a network error: match score, posted date, salary, location and the
+// apply link all unmasked for a Free reader (owner decision, 15 Dec). Unknown is not Pro; only a definite Pro
+// answer renders the Pro shape. The page shows its retry screen instead of the globe while the answer is
+// unknown, so this globe receives a definite answer in the app.
+describe("the Radar globe renders the Pro shape only for a definite Pro answer", () => {
+  async function selectCity() {
+    fireEvent.click(screen.getByRole("button", { name: /List$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Bangalore.*IN/ }));
+    await waitFor(() => expect(h.query).toHaveBeenCalledTimes(1));
+  }
 
-  it("a definitive Free answer still renders the Free View lock", async () => {
+  it("an unknown answer stays locked instead of rendering the Pro shape", async () => {
+    render(<Radar />);
     await selectCity();
-    await act(async () => h.resolve!({ isPro: false, isDefinitive: true } as any));
     expect(await screen.findByText("Free View")).toBeTruthy();
   });
 
-  it("a definitive Pro answer renders no lock", async () => {
+  it("a Free answer renders the Free View lock", async () => {
+    render(<Radar isPro={false} />);
     await selectCity();
-    await act(async () => h.resolve!({ isPro: true, isDefinitive: true } as any));
-    expect(screen.queryByText("Free View")).toBeNull();
+    expect(await screen.findByText("Free View")).toBeTruthy();
+  });
+
+  it("a Pro answer renders no lock", async () => {
+    render(<Radar isPro={true} />);
+    await selectCity();
+    await waitFor(() => expect(screen.queryByText("Free View")).toBeNull());
   });
 });
