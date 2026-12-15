@@ -404,6 +404,23 @@ def partition_set_diff(
             job.pop("posted_at", None)
         if not job.get("posted_at") and existing.get("posted_at"):
             job["posted_at"] = existing["posted_at"]
+        # Owner, 15 Dec: a row's posting date never moves FORWARD. Measured live that day on page 1 of the feed:
+        # 22 of 50 rows carried a posted_at later than their own first_seen_at, by 119-165 hours - a job first seen
+        # seven days ago claiming it had been posted three hours ago, because a later ingest wrote its own date over
+        # the stored one. That date feeds the recency factor of the match score (100 * 0.5^(hours/72)), so a
+        # re-stamped row scores as if it were brand new, which is how half a feed reached the top of the curve.
+        # A source that corrects itself BACKWARDS (a genuinely older date) is still honoured: it moves the row down
+        # the feed, which is the safe direction. A row with no stored date takes the incoming one, as before.
+        existing_posted = parse_timestamp(existing.get("posted_at"))
+        first_seen = parse_timestamp(existing.get("first_seen_at"))
+        incoming_posted = parse_timestamp(job.get("posted_at"))
+        if existing_posted is not None and incoming_posted is not None and incoming_posted > existing_posted:
+            job["posted_at"] = existing["posted_at"]
+        # first_seen_at is a floor on the row's age: nothing we learn later can make it fresher than the moment we
+        # first saw it. This also covers a row whose stored posted_at is missing but whose first_seen_at is not.
+        kept_posted = parse_timestamp(job.get("posted_at"))
+        if kept_posted is not None and first_seen is not None and kept_posted > first_seen:
+            job["posted_at"] = existing.get("posted_at") or existing.get("first_seen_at")
         if years_columns_enabled():
             keep_existing_years(job, existing)
         ex_priority = int(existing.get("source_priority") or 2)

@@ -630,9 +630,20 @@ class HighVolumeIngestionEngineTests(unittest.TestCase):
         self.assertEqual(updates[0][0], "row-original-date")
         self.assertEqual(updates[0][1]["posted_at"], existing["posted_at"])
 
-    def test_real_writer_preserves_unknown_date_and_persists_date_only_correction(self) -> None:
+    def test_real_writer_preserves_an_unknown_date_and_holds_both_date_directions(self) -> None:
+        """Three rows, because a posting date has three outcomes and only two of them are writes.
+
+        - unknown: the payload states no date, the row keeps its stored one, and the row still writes because its
+          description changed;
+        - backwards: the source corrects itself to an OLDER date, which is information and moves the row down the
+          feed, so it writes;
+        - forward: the payload states a NEWER date for a row we already have. That is the defect that produced 22 of
+          50 rows on a live page with a posted_at later than their own first_seen_at, so it writes nothing - the row
+          has nothing to change once the date is held.
+        """
         preserved_date = "2026-10-01T00:00:00+00:00"
-        corrected_date = "2026-11-02T00:00:00+00:00"
+        backwards_date = "2026-09-01T00:00:00+00:00"
+        forward_date = "2026-11-02T00:00:00+00:00"
         base = {
             "source_type": "greenhouse", "source_id": "greenhouse:stripe", "source_priority": 1,
             "company": "Stripe", "company_slug": "stripe", "title": "Engineer", "location": "Remote US",
@@ -645,10 +656,12 @@ class HighVolumeIngestionEngineTests(unittest.TestCase):
             "logo_url": None, "canonical_domain": "stripe.com", "top_keywords": [], "skills": [],
         }
         incoming_unknown = {**base, "source_job_id": "stripe-preserve", "description": "Updated description", "posted_at": None}
-        incoming_correction = {**base, "source_job_id": "stripe-correct", "posted_at": corrected_date}
+        incoming_backwards = {**base, "source_job_id": "stripe-backwards", "posted_at": backwards_date}
+        incoming_forward = {**base, "source_job_id": "stripe-forward", "posted_at": forward_date}
         existing_rows = [
             {**incoming_unknown, "id": "row-preserve", "description": "Original description", "posted_at": preserved_date},
-            {**incoming_correction, "id": "row-correct", "posted_at": preserved_date},
+            {**incoming_backwards, "id": "row-backwards", "posted_at": preserved_date},
+            {**incoming_forward, "id": "row-forward", "posted_at": preserved_date},
         ]
         patches: dict[str, dict[str, Any]] = {}
 
@@ -665,13 +678,33 @@ class HighVolumeIngestionEngineTests(unittest.TestCase):
         async def run():
             writer = SupabaseSetDiffWriter("https://unit-test-project.supabase.co", "fake-key")
             async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-                return await writer.sync_jobs_set_diff(client, [incoming_unknown, incoming_correction], {})
+                return await writer.sync_jobs_set_diff(
+                    client, [incoming_unknown, incoming_backwards, incoming_forward], {})
 
         result = asyncio.run(run())
+        # Two writes: the row whose description changed, and the row whose date the source corrected backwards.
         self.assertEqual(result["updated"], 2)
         self.assertFalse(result["persistence_failed"])
         self.assertEqual(patches["row-preserve"]["posted_at"], preserved_date)
-        self.assertEqual(patches["row-correct"]["posted_at"], corrected_date)
+        self.assertEqual(patches["row-backwards"]["posted_at"], backwards_date)
+        self.assertNotIn(
+            "row-forward", patches,
+            "a forward date-only re-ingest is not a change: holding the stored date is the fix, not a lost update",
+        )
+
+    def test_a_forward_date_only_reingest_is_counted_but_writes_nothing(self) -> None:
+        """The same rule on its own, with nothing else in the payload to mask it: the row is seen, the run reports it
+        unchanged, and no PATCH carries a newer date. Counting it as an update would claim something was written."""
+        stored_date = "2026-10-01T00:00:00+00:00"
+        incoming = {**self._diff_base(), "source_job_id": "stripe-forward-only", "posted_at": "2026-11-02T00:00:00+00:00"}
+        existing = {**incoming, "id": "row-forward-only", "posted_at": stored_date}
+        bodies: list[dict[str, Any]] = []
+        result = self._run_diff_sync([incoming], [existing], bodies)
+        self.assertEqual([b for b in bodies if "posted_at" in b], [],
+                         "no write may carry a date newer than the stored one")
+        self.assertEqual(result["updated"], 0)
+        self.assertEqual(result["skipped_unchanged"], 1)
+        self.assertFalse(result["persistence_failed"])
 
     def _diff_base(self) -> dict[str, Any]:
         return {
