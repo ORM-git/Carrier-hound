@@ -1514,6 +1514,12 @@ function JobsPageInner() {
   const refillTargetRef = useRef(1);
   const pendingRefillRef = useRef(false);
   const chainGenRef = useRef(0);
+  // The parameters of the request the current list was built from, refreshed every time the query changes. A
+  // continuation reads them instead of its own closure: the scroll/sentinel effect below keeps the closure it was
+  // created with, and its dependency list carries the loading flags and liveJobs.length but none of the filters, so a
+  // chain it starts after a filter change used to send the PREVIOUS filter set - measured live on c3ebf21b63fa, a
+  // page=3 request with no location= merged into a Mumbai-filtered list (Hyderabad, Pune and Bangalore rows).
+  const requestFieldsRef = useRef<any>(null);
   // Every first-page attempt gets a number, and only the newest may write feed state. A superseded attempt's
   // late failure used to paint the degraded block over rows a newer attempt had already rendered, which reads
   // to the user as "the site is broken" after a successful response.
@@ -1668,6 +1674,31 @@ function JobsPageInner() {
       requestCountry: requestIdentity.country,
       requestJobTypes: requestIdentity.jobTypes,
       requestWorkModel: requestIdentity.workModel,
+    };
+    // Published for the continuation chain (see requestFieldsRef): only the fields getLiveJobs turns into the
+    // request, never queryFields wholesale. retryNonce, tab, savedFeedScope, the two updatedAt markers and the
+    // resolved request* fields are page bookkeeping, not filters, and a spread of the whole object would have put
+    // them on the wire for the first time.
+    requestFieldsRef.current = {
+      category: queryFields.category,
+      search: queryFields.search,
+      remoteOnly: queryFields.remoteOnly,
+      location: queryFields.location,
+      level: queryFields.level,
+      jobType: queryFields.jobType,
+      countryCode: queryFields.countryCode,
+      workModel: queryFields.workModel,
+      datePosted: queryFields.datePosted,
+      experience: queryFields.experience,
+      salaryMin: queryFields.salaryMin,
+      belowFloor: queryFields.belowFloor,
+      salaryCurrency: queryFields.salaryCurrency,
+      sourceType: queryFields.sourceType,
+      company: queryFields.company,
+      excludedTitles: queryFields.excludedTitles,
+      includedCompanies: queryFields.includedCompanies,
+      excludedCompanies: queryFields.excludedCompanies,
+      requiredYears: queryFields.requiredYears,
     };
     const queryKey = JSON.stringify(queryFields);
 
@@ -2022,26 +2053,32 @@ function JobsPageInner() {
             pageSize: FEED_PAGE_SIZE,
             cursor: sentCursor ?? undefined,
             tailCursor: tailCursorRef.current ?? undefined,
-            category: selectedCategory,
-            search: debouncedSearch,
-            remoteOnly,
-            location: selectedLocation,
-            level: selectedLevel,
-            jobType: queryJobType || continuationIdentity.jobTypes,
-            countryCode: queryCountryCode || continuationIdentity.country,
-            workModel: queryWorkModel,
-            datePosted: selectedDatePosted,
-            experience: selectedExperience,
-            salaryMin: selectedSalaryMin,
-      belowFloor,
-            // The number carries the currency it was entered in, so the server does not read an INR target as USD.
-            salaryCurrency: preferences?.salaryCurrency ?? null,
-            sourceType: selectedSourceType,
-            company: selectedCompany,
-            excludedTitles: selectedExcludedTitles,
-            includedCompanies: selectedIncludedCompanies,
-            excludedCompanies: selectedExcludedCompanies,
-            requiredYears: effectiveYears,
+            // Every filter comes from the request the first page was built with, never from this render's closure.
+            // A page whose request did not carry the active filters is not a page of this list, and the only place
+            // that can be guaranteed is where the parameters are chosen. The fallback keeps the very first chain
+            // working before the page-1 effect has published anything.
+            ...(requestFieldsRef.current ?? {
+              category: selectedCategory,
+              search: debouncedSearch,
+              remoteOnly,
+              location: selectedLocation,
+              level: selectedLevel,
+              jobType: queryJobType || continuationIdentity.jobTypes,
+              countryCode: queryCountryCode || continuationIdentity.country,
+              workModel: queryWorkModel,
+              datePosted: selectedDatePosted,
+              experience: selectedExperience,
+              salaryMin: selectedSalaryMin,
+              belowFloor,
+              // The number carries the currency it was entered in, so the server does not read an INR target as USD.
+              salaryCurrency: preferences?.salaryCurrency ?? null,
+              sourceType: selectedSourceType,
+              company: selectedCompany,
+              excludedTitles: selectedExcludedTitles,
+              includedCompanies: selectedIncludedCompanies,
+              excludedCompanies: selectedExcludedCompanies,
+              requiredYears: effectiveYears,
+            }),
             isPro,
             sortBy: effectiveSortBy,
             candidate: effectiveCandidate,
