@@ -44,6 +44,8 @@ vi.mock("@/config/onboarding", () => ({ isOnboardingActive: () => true, isOnboar
 vi.mock("react-toastify", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import OnboardingPage from "@/app/onboarding/page";
+import { markAccountOnboardingCompleted } from "@/lib/auth/onboarding";
+import { saveUserPreferences } from "@/lib/auth/session";
 
 const saveOk = () =>
   new Response(JSON.stringify({ preferences: { roles: ["Backend Engineer"], onboardingCompleted: true } }), { status: 200 });
@@ -62,6 +64,8 @@ beforeEach(() => {
   router.push.mockReset();
   router.replace.mockReset();
   track.mockReset();
+  vi.mocked(markAccountOnboardingCompleted).mockClear();
+  vi.mocked(saveUserPreferences).mockClear();
 });
 afterEach(() => {
   cleanup();
@@ -109,6 +113,23 @@ describe("Onboarding page finish", () => {
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(hasFirstJobsMarker(USER_ID)).toBe(true);
+  });
+
+  it("early save with no network: the answers are saved, the account is NOT marked onboarded until Finish", async () => {
+    // The early save falls back to a client write when the request never reaches the server. That fallback used to
+    // write the completion marker too, so a reader who abandoned step 2 while offline was marked onboarded without
+    // ever pressing Finish. Completion is the reader's act: the fallback saves the answers and nothing else.
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    const finish = await reachFinish();
+    // The background save ran and fell back.
+    await waitFor(() => expect(vi.mocked(saveUserPreferences)).toHaveBeenCalled());
+    expect(vi.mocked(markAccountOnboardingCompleted)).not.toHaveBeenCalled();
+
+    // Finish is what marks the account onboarded, and it still does it with no network at all.
+    vi.stubGlobal("fetch", vi.fn(async () => saveOk()));
+    fireEvent.click(finish);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"));
+    expect(vi.mocked(markAccountOnboardingCompleted)).toHaveBeenCalledTimes(1);
   });
 
   it("edit mode: accepted save never publishes the first-run marker or completion event", async () => {

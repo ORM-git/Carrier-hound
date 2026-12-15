@@ -270,13 +270,16 @@ function OnboardingPageInner() {
           salaryCurrency: existingPrefs?.salaryCurrency || undefined,
           // Keep the stored digest choice; never opt anyone in (digest UI and sending stay off).
           dailyDigestOptIn: existingPrefs?.dailyDigestOptIn ?? false,
-          onboardingCompleted: true,
+          // Never opt the account in from a save, and never from this fallback in particular: it runs on the early
+          // save as well as on Finish, and completion is the reader's act. Finish writes the marker itself.
+          onboardingCompleted: existingPrefs?.onboardingCompleted ?? false,
           updatedAt: new Date().toISOString(),
         };
 
         await saveUserPreferences(userPrefs, userId as string);
-        const supabase = createClient();
-        await markAccountOnboardingCompleted(supabase, userId as string).catch(() => {});
+        // No completion marker here. This branch is taken by the early save whenever the network fails or there is
+        // no token yet, so writing it here marked a reader onboarded who abandoned step 2 without pressing Finish -
+        // the exact defect the early save was reworked to remove. Finish's own marker call covers the offline case.
       }
     })();
 
