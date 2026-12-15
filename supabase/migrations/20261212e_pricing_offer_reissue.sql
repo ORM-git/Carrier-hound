@@ -1,6 +1,9 @@
 -- ============================================================================
--- Migration: 20261212a_pricing_offer_reissue.sql
+-- Migration: 20261212e_pricing_offer_reissue.sql
 -- Purpose:   Let the spin wheel reissue a lapsed, unused offer instead of handing back a dead row.
+--
+-- Version:   Renumbered from 20261212a on 15 Dec 2026 - 20261212a_jobs_category_counts.sql holds that
+--            prefix and is applied, while this file has never been applied. No production row names it.
 --
 --            Defect this closes (live, 12 Dec): pricing_offers allows one row per user, and
 --            issue_pricing_offer was "on conflict do nothing". An offer lives 10 minutes, so a user who
@@ -13,7 +16,7 @@
 --            rewritten when it has lapsed AND the user has no paid order, so a used offer can never come
 --            back. An active row is left exactly as it is.
 -- Status:    NOT APPLIED - owner applies in the Supabase SQL editor, then runs
---            node scripts/record-migration.cjs 20261212a_pricing_offer_reissue
+--            node scripts/record-migration.cjs 20261212e_pricing_offer_reissue
 -- Rollback:  re-run the issue_pricing_offer definition from 20261204a_pricing_offers.sql and
 --            revoke update on public.pricing_offers from service_role;
 -- ============================================================================
