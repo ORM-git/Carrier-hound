@@ -17,6 +17,8 @@ import {
   resetHeartbeatRetryBudget,
   rowsInSourceForBudget,
   writeErrorBudget,
+  shouldFailShard,
+  isFullRunForExpiry,
 } from './ingest';
 import { comparableJobColumns, diffJobFields, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
 import { findExistingJobs } from './utils/canonicalJobWrite';
@@ -221,7 +223,7 @@ async function main() {
 
   // ---- 4. planExistingWrites: unchanged vs update vs insert -----------------------------------
   const rows = [storedRow()];
-  const { client, log } = fakeClient(rows);
+  const { client } = fakeClient(rows);
   const existing = await findExistingJobs(client, [payloadRow() as any], { canonical: true, compareColumns });
   check('the identity lookup carries the compared columns', Boolean(existing[0]?.row?.title), existing[0]);
 
@@ -418,7 +420,6 @@ async function main() {
     ingestSrc.includes('planExistingWrites(jobsPayload, batchChunk, existing, compareColumns)'));
   check('the old unconditional update path is gone',
     !/if \(hit\) \{\s*\/\/ Keep the existing row's source[\s\S]{0,200}toUpdate\.push/.test(ingestSrc));
-
   // ---- 9. The update guard: a write that loses the race is skipped visibly, not silently ---------
   // Two overlapping runs can both read the same row as changed. The write is conditional on this run's fetch
   // stamp being newer than the row's stored last_seen_at, so the second writer cannot overwrite a row the first
@@ -438,6 +439,63 @@ async function main() {
   await updateExistingJobs(wonRace.client, [{ id: 'job-1', item: payloadRow({ title: 'Engineer II' }) as any, original: payloadRow() as any }], wonStats, true, 0, 5);
   check('a row this run is newer than is written normally',
     wonRace.log.rowUpdates.length === 1 && wonStats.updated === 1 && !wonStats.raceSkipped, { log: wonRace.log.rowUpdates, wonStats });
+  // ---- 10. The budget pair: one dead heartbeat chunk is tolerated at the boundary, and a failure that
+  // keeps happening still fails the shard ---------------------------------------------------------
+  // The production rule is three calls in this order (scripts/ingest.ts, per source):
+  // rowsInSourceForBudget -> writeErrorBudget -> failed > budget -> summary.writeErrorBudgetExceeded ->
+  // shouldFailShard. The tolerance exists so one transient timeout cannot cost a shard its whole ingest.
+  // It must not extend to a failure that keeps happening, and it must not survive the row count losing
+  // the unchanged rows: this section asserts both sides, so a regression in either direction is red.
+  const budgetVerdict = (s: { inserted: number; updated: number; skipped: number; failed: number; unchanged?: number }) => {
+    const rows = rowsInSourceForBudget(s);
+    const budget = writeErrorBudget(rows);
+    return { rows, budget, failed: s.failed, exceeded: s.failed > budget };
+  };
+
+  resetHeartbeatRetryBudget();
+  const boundaryIds = Array.from({ length: 4950 }, (_, i) => `job-${i}`);
+  const boundary = fakeClient(rows, { touchFails: 3, failCode: '57014' });
+  const boundaryStats = { ...stats(), unchanged: 4950 };
+  const boundaryErr = await touchUnchangedLastSeen(boundary.client, boundaryIds, boundaryStats, 0, undefined, 'boundary');
+  const boundaryVerdict = budgetVerdict(boundaryStats);
+  check('one dead 50-id chunk at 4,950 unchanged rows is 5,000 rows of budget, and is tolerated',
+    boundaryStats.failed === 50 && boundaryStats.unchangedTouched === 4900
+      && boundaryVerdict.rows === 5000 && boundaryVerdict.budget === 50 && boundaryVerdict.exceeded === false
+      && shouldFailShard({ totalFailed: boundaryStats.failed, writeErrorBudgetExceeded: boundaryVerdict.exceeded }) === false,
+    { boundaryErr, boundaryStats, boundaryVerdict });
+
+  const short = fakeClient(rows, { touchFails: 3, failCode: '57014' });
+  const shortStats = { ...stats(), unchanged: 4949 };
+  await touchUnchangedLastSeen(short.client, boundaryIds.slice(0, 4949), shortStats, 0, undefined, 'short');
+  const shortVerdict = budgetVerdict(shortStats);
+  check('the same dead chunk one row below the boundary crosses the budget and fails the shard',
+    shortStats.failed === 50
+      && shortVerdict.rows === 4999 && shortVerdict.budget === 49 && shortVerdict.exceeded === true
+      && shouldFailShard({ totalFailed: shortStats.failed, writeErrorBudgetExceeded: shortVerdict.exceeded }) === true,
+    { shortStats, shortVerdict });
+
+  // Falsification, asserted rather than described: judged on content writes alone the tolerated chunk
+  // above is a source of 50 rows with a budget of 1, so it is fatal. Removing the unchanged rows from
+  // rowsInSourceForBudget turns the two checks above red, which is the point of pinning the numbers.
+  const contentOnlyRows = 0 + 0 + 0 + 50;
+  check('falsification: judged without the unchanged rows, the same tolerated chunk would be fatal',
+    writeErrorBudget(contentOnlyRows) === 1 && (50 > writeErrorBudget(contentOnlyRows)) === true
+      && (boundaryVerdict.exceeded === false),
+    { contentOnlyRows, contentOnlyBudget: writeErrorBudget(contentOnlyRows) });
+
+  resetHeartbeatRetryBudget();
+  const persistent = fakeClient(rows, { touchFails: true, failCode: '57014' });
+  const persistentStats = { ...stats(), unchanged: 5000 };
+  await touchUnchangedLastSeen(persistent.client, Array.from({ length: 5000 }, (_, i) => `job-${i}`), persistentStats, 0, undefined, 'persistent');
+  const persistentVerdict = budgetVerdict(persistentStats);
+  check('a heartbeat failure that keeps happening still fails the shard and still vetoes expiry',
+    persistentStats.failed === 5000 && persistentVerdict.exceeded === true
+      && shouldFailShard({ totalFailed: persistentStats.failed, writeErrorBudgetExceeded: true }) === true
+      && isFullRunForExpiry({
+        isSeedRun: false, isShardedRun: false, sourceFilter: null, maxSourcesLimit: null, offset: 0, maxPerSource: null,
+        summary: { writeErrorBudgetExceeded: true },
+      }) === false,
+    { persistentStats, persistentVerdict });
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
