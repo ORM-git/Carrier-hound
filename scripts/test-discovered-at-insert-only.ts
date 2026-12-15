@@ -103,7 +103,7 @@ const OLD_SEEN = '2026-01-02T00:00:00.000Z';
 const KNOWN_POSTED = '2025-12-01T00:00:00.000Z';
 const SOURCE_ID = 'lever:fixture';
 const sjid = (i: number) => `fixture-j${String(i).padStart(2, '0')}`;
-const KINDS = ['probe', 'lookup', 'insert', 'upsert', 'update', 'retry', 'other'] as const;
+const KINDS = ['probe', 'lookup', 'owned', 'insert', 'upsert', 'update', 'retry', 'other'] as const;
 type Kind = (typeof KINDS)[number];
 
 async function child() {
@@ -139,6 +139,10 @@ async function child() {
     const patchId = method === 'PATCH' && table === 'jobs' ? url.searchParams.get('id')!.slice(3) : '';
     let kind: Kind = 'other';
     if (isProbe) kind = 'probe';
+    // The ingest asks which of a batch's apply_urls another identity already owns, one query per 200 urls
+    // (scripts/utils/ownedApplyUrls.ts). It is a GET on jobs, but it is not the identity lookup the counts
+    // below are about, so it gets its own kind and its own answer.
+    else if (table === 'jobs' && method === 'GET' && url.searchParams.has('apply_url')) kind = 'owned';
     else if (table === 'jobs' && method === 'GET') kind = 'lookup';
     else if (table === 'jobs' && method === 'POST') kind = url.searchParams.has('on_conflict') ? 'upsert' : 'insert';
     else if (patchId) {
@@ -155,6 +159,11 @@ async function child() {
     if (table === 'rpc/analyze_after_ingest' || table === 'company_boards') return reply(null);
     if (table !== 'jobs') return reply({ code: '42P01', message: 'fixture table absent' }, 404);
     if (method === 'GET') {
+      if (url.searchParams.has('apply_url')) {
+        const raw = url.searchParams.get('apply_url') || '';
+        const urls = raw.replace(/^in\.\(/, '').replace(/\)$/, '').split(',').map((u) => u.replace(/^"|"$/g, ''));
+        return reply(rows.filter((r) => r.apply_url && urls.includes(r.apply_url)).map((r) => ({ apply_url: r.apply_url })));
+      }
       if (sc.lookupFail) return reply({ code: 'XX000', message: 'fixture lookup refused' }, 500);
       const [col, eq] = [...url.searchParams.entries()].find(([k]) => k === 'source' || k === 'source_id')!;
       const ids = url.searchParams.get('source_job_id')!.slice(4, -1).split(',').map((id) => id.replace(/^"|"$/g, ''));
