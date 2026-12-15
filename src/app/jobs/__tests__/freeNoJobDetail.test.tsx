@@ -121,6 +121,26 @@ describe("a reader without Pro never gets the job detail page", () => {
   });
 });
 
+describe("a signed-in reader is never asked to sign up", () => {
+  it("on /demo, a session is sent to /jobs and never to the sign-up sheet", async () => {
+    // Owner, 15 Dec: the demo routes answer 401 signed_in for a session, and that landed in the "demo is off" branch
+    // which pushed /signup - the "Join Career Monke free" sheet the verifier saw over a blank feed before onboarding
+    // took them. This test lives here rather than in the guest file because it needs a session resolved before the
+    // demo's 401 arrives, which is what a real returning reader has.
+    h.user = { id: "u-1", email: "u@example.invalid" };
+    window.history.replaceState(null, "", "/demo");
+    globalThis.fetch = (async (input: any) => {
+      const url = typeof input === "string" ? input : String(input?.url ?? input);
+      if (url.startsWith("/api/jobs/demo/session")) return { ok: false, status: 401, json: async () => ({ error: "signed_in" }) } as unknown as Response;
+      return { ok: false, status: 404, json: async () => ({}) } as unknown as Response;
+    }) as typeof fetch;
+
+    render(<JobsPage />);
+    await waitFor(() => expect(h.router.replace).toHaveBeenCalledWith("/jobs"));
+    expect(h.router.push).not.toHaveBeenCalledWith(expect.stringContaining("/signup"));
+  });
+});
+
 describe("the demo runs once per browser", () => {
   it("a second visit with the marker set opens the one-open state, not the tour", async () => {
     window.history.replaceState(null, "", "/demo");

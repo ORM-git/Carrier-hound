@@ -4,7 +4,7 @@
 // routes 404.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { fixtureJob, installBrowserStandIns, page, resetHarness, h } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
@@ -100,6 +100,21 @@ describe("the demo's entry", () => {
     expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
     expect(screen.queryByTestId("demo-category-step")).toBeNull();
   });
+});
+
+describe("the controls around the tour", () => {
+  it("Exit closes the tour and leaves the reader where they were", async () => {
+    // Owner, 15 Dec: a control labelled Exit that navigates is not an exit. The post-pricing state belongs to the
+    // funnel's own path (Done, or a tap on a card), not to this button.
+    render(<JobsPage />);
+    const exit = await screen.findByRole("button", { name: /^Exit$/i }, { timeout: 4000 });
+    fireEvent.click(exit);
+    await waitFor(() => expect(screen.queryByText(/QUICK TOUR/i)).toBeNull());
+    expect(window.location.pathname).toBe("/demo");
+    expect(window.location.search).not.toContain("post_pricing");
+  });
+
+
 });
 
 describe("the state the pricing return leaves", () => {
