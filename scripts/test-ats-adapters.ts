@@ -44,6 +44,7 @@ import { ZohoRecruitAdapter, clampFutureDate } from './adapters/zohorecruit';
 import { JazzHRAdapter } from './adapters/jazzhr';
 import { BambooHRAdapter } from './adapters/bamboohr';
 import { RipplingAdapter } from './adapters/rippling';
+import { LeverAdapter } from './adapters/lever';
 import { EightfoldAdapter } from './adapters/eightfold';
 import { OracleCloudAdapter } from './adapters/oracle';
 import { PaylocityAdapter, parsePaylocityDetail } from './adapters/paylocity';
@@ -1089,6 +1090,118 @@ async function runTests() {
     assert(ppFail, 'pinpoint: missing data array throws instead of returning an empty board');
   } finally {
     globalThis.fetch = prevFetch17;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 14e. Per-board page ceiling. A flat 50-page cap (5,000 rows at 100 per page) handed back boards over
+  //      5,000 postings silently short: measured live 15 Dec 2026, smartrecruiters AccorHotel reports 5,554
+  //      and Bosch Group 5,097, and both came back as exactly 5,000 with no error recorded anywhere. Pages
+  //      now derive from the provider's own total where one exists, the absolute ceiling is a safety net,
+  //      and reaching it is recorded as an ERROR page so a truncated board never looks complete.
+  // ---------------------------------------------------------------------------
+  console.log('\n14e. Testing the per-board page ceiling (offline)...');
+  {
+    const { evaluateBoardCompleteness } = await import('../src/lib/ingestion/fetchEvidence');
+    const prevFetch14e = globalThis.fetch;
+
+    // (a) smartrecruiters: totalFound above the ceiling. Pages derive from totalFound, the ceiling stops the
+    //     run, and the truncation is recorded with the provider's own total.
+    let srCalls = 0;
+    globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+      if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+      if (u.startsWith('https://api.smartrecruiters.com/v1/companies/bigboard/postings')) {
+        srCalls++;
+        const offset = Number(new URL(u).searchParams.get('offset') || '0');
+        const content = Array.from({ length: 100 }, (_, i) => ({ id: `sr-${offset + i}`, name: `Job ${offset + i}` }));
+        return new Response(JSON.stringify({ offset, limit: 100, totalFound: 1000, content }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('not mocked', { status: 404 });
+    };
+    try {
+      const srBig = new SmartRecruitersAdapter();
+      srBig.pageCeiling = 3;
+      srBig.maxDetailFetchesPerBoard = 0;
+      const ctx: any = { timeoutMs: 600_000 };
+      const jobs = await srBig.fetchJobs({ id: 'bigboard', name: 'Big (SmartRecruiters)', type: 'smartrecruiters' as any, target: 'bigboard', enabled: false }, ctx);
+      assert(jobs.length === 300 && srCalls === 3, 'smartrecruiters: the ceiling bounds the run at 3 pages, not 11', [jobs.length, srCalls]);
+      assert(!!ctx.report, 'smartrecruiters: a truncated board still publishes a fetch report', ctx.report);
+      const last = ctx.report.pages[ctx.report.pages.length - 1];
+      assert(last.status === 'error' && last.index === 3, 'smartrecruiters: the ceiling is recorded as an error page', last);
+      assert(ctx.report.reportedTotal === 1000, 'smartrecruiters: the provider total rides with the truncation', ctx.report.reportedTotal);
+      const truncated = evaluateBoardCompleteness({ pages: ctx.report.pages, reportedTotal: ctx.report.reportedTotal, mappedJobs: jobs.length });
+      assert(truncated.complete === false && truncated.reason === 'page_error', 'smartrecruiters: a truncated board is never complete', truncated);
+
+      // (b) The same adapter under the ceiling still certifies completeness: the fix must not cost the boards
+      //     that were already fine their evidence.
+      let srCalls2 = 0;
+      globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+        const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+        if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+        if (u.startsWith('https://api.smartrecruiters.com/v1/companies/smallboard/postings')) {
+          srCalls2++;
+          const offset = Number(new URL(u).searchParams.get('offset') || '0');
+          const n = offset === 200 ? 50 : 100;
+          const content = Array.from({ length: n }, (_, i) => ({ id: `sm-${offset + i}`, name: `Job ${offset + i}` }));
+          return new Response(JSON.stringify({ offset, limit: 100, totalFound: 250, content }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response('not mocked', { status: 404 });
+      };
+      const srSmall = new SmartRecruitersAdapter();
+      srSmall.pageCeiling = 3;
+      srSmall.maxDetailFetchesPerBoard = 0;
+      const ctx2: any = { timeoutMs: 600_000 };
+      const smallJobs = await srSmall.fetchJobs({ id: 'smallboard', name: 'Small (SmartRecruiters)', type: 'smartrecruiters' as any, target: 'smallboard', enabled: false }, ctx2);
+      assert(smallJobs.length === 250 && srCalls2 === 3, 'smartrecruiters: a 250-posting board is walked in full under the ceiling', [smallJobs.length, srCalls2]);
+      assert(ctx2.report && !ctx2.report.pages.some((p: any) => p.status !== 'ok'), 'smartrecruiters: no error page when the board fits', ctx2.report);
+      const whole = evaluateBoardCompleteness({ pages: ctx2.report.pages, reportedTotal: ctx2.report.reportedTotal, mappedJobs: smallJobs.length });
+      assert(whole.complete === true, 'smartrecruiters: a complete board still certifies complete', whole);
+
+      // (c) lever: no provider total exists, so a full page at the ceiling is the truncation signal.
+      let leverCalls = 0;
+      globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+        const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+        if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+        if (u.startsWith('https://api.lever.co/v0/postings/')) {
+          leverCalls++;
+          const skip = Number(new URL(u).searchParams.get('skip') || '0');
+          const page = Array.from({ length: 100 }, (_, i) => ({ id: `lev-${skip + i}`, text: `Job ${skip + i}`, hostedUrl: `https://jobs.lever.co/acme/lev-${skip + i}` }));
+          return new Response(JSON.stringify(page), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response('not mocked', { status: 404 });
+      };
+      const lev = new LeverAdapter();
+      lev.pageCeiling = 3;
+      const levCtx: any = {};
+      const levJobs = await lev.fetchJobs({ id: 'acme', name: 'Acme (Lever)', type: 'lever' as any, target: 'acme', enabled: false }, levCtx);
+      assert(levJobs.length === 300 && leverCalls >= 3, 'lever: the ceiling bounds the walk at 3 full pages', [levJobs.length, leverCalls]);
+      assert(!!levCtx.report && levCtx.report.pages[levCtx.report.pages.length - 1].status === 'error', 'lever: a board stopped at the ceiling is recorded as an error page', levCtx.report);
+      const levVerdict = evaluateBoardCompleteness({ pages: levCtx.report.pages, reportedTotal: levCtx.report.reportedTotal, mappedJobs: levJobs.length });
+      assert(levVerdict.complete === false && levVerdict.reason === 'page_error', 'lever: a truncated board is never complete', levVerdict);
+
+      // (d) rippling: totalPages names a board bigger than the ceiling, and the run stops as soon as it knows.
+      let rpCalls = 0;
+      globalThis.fetch = async (input: RequestInfo | URL): Promise<Response> => {
+        const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : (input as any).url;
+        if (u.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n', { status: 200 });
+        if (u.startsWith('https://ats.rippling.com/api/v2/board/')) {
+          rpCalls++;
+          const items = Array.from({ length: 100 }, (_, i) => ({ id: `rp-${i}`, name: `Job ${i}`, locations: [{ name: 'Remote', countryCode: 'US', workplaceType: 'REMOTE' }] }));
+          return new Response(JSON.stringify({ items, page: 0, pageSize: 100, totalItems: 1000, totalPages: 10 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return new Response('not mocked', { status: 404 });
+      };
+      const rip = new RipplingAdapter();
+      rip.pageCeiling = 3;
+      rip.maxDetailFetchesPerBoard = 0;
+      const ripCtx: any = {};
+      await rip.fetchJobs({ id: 'rip', name: 'Rip (Rippling)', type: 'rippling' as any, target: 'rip', enabled: false }, ripCtx);
+      assert(rpCalls === 1, 'rippling: stops on the page it learns the board is too big, instead of walking to the ceiling', rpCalls);
+      assert(!!ripCtx.report && ripCtx.report.pages.some((p: any) => p.status === 'error'), 'rippling: an over-ceiling board is recorded as an error page', ripCtx.report);
+      assert(ripCtx.report.reportedTotal === 1000, 'rippling: the provider totalItems rides with the truncation', ripCtx.report.reportedTotal);
+    } finally {
+      globalThis.fetch = prevFetch14e;
+    }
   }
 
   // Restore fetch before running subprocess

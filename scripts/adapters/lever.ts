@@ -1,5 +1,5 @@
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { SourceAdapter } from './types';
+import { FetchContext, SourceAdapter } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
@@ -48,14 +48,26 @@ export interface LeverJob {
 export class LeverAdapter implements SourceAdapter {
   readonly type = 'lever';
 
-  async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
+  /**
+   * Absolute page ceiling for one board: a safety net, not a paging budget. The lever list endpoint reports no
+   * total, so this is the only bound; reaching it with a full page in hand is reported as an error page.
+   * A test injects a small value to drive the truncation path.
+   */
+  pageCeiling = 500;
+
+  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     // Lever company slugs are case-sensitive (e.g. CesiumAstro 200, cesiumastro 404): keep the configured case.
     const slug = source.target.trim();
     const limit = 100;
     let skip = 0;
     const allJobs: LeverJob[] = [];
-    const MAX_PAGES = 50; // Safety cap: max 5,000 jobs per board
+    // The lever list endpoint reports no total, so pages cannot be derived the way smartrecruiters' can: the
+    // ceiling is the only bound, and it is a safety net rather than a budget. It is reported as an error page
+    // when it is what stopped the walk, so a truncated board never looks complete.
+    const ceiling = this.pageCeiling;
     let pageCount = 0;
+    let lastPageWasFull = false;
+    const pageLog: { index: number; status: 'ok'; httpStatus: null; jobsReturned: number }[] = [];
 
     // Check global host first; fallback to EU host (api.eu.lever.co) if global returns non-array/404
     let activeHost = 'https://api.lever.co';
@@ -85,8 +97,10 @@ export class LeverAdapter implements SourceAdapter {
     }
 
     // Paginate through postings: do not assume boards are capped at 100
-    while (Array.isArray(pageData) && pageData.length > 0 && pageCount < MAX_PAGES) {
+    while (Array.isArray(pageData) && pageData.length > 0 && pageCount < ceiling) {
       pageCount++;
+      lastPageWasFull = pageData.length >= limit;
+      pageLog.push({ index: pageCount - 1, status: 'ok', httpStatus: null, jobsReturned: pageData.length });
       allJobs.push(...pageData);
 
       if (pageData.length < limit) {
@@ -96,6 +110,17 @@ export class LeverAdapter implements SourceAdapter {
       skip += pageData.length;
       const nextUrl = `${activeHost}/v0/postings/${slug}?mode=json&limit=${limit}&skip=${skip}`;
       pageData = await politeFetchJson<LeverJob[]>(nextUrl);
+    }
+
+    if (lastPageWasFull && pageCount >= ceiling) {
+      // Production hands the adapter a context with no report, so it is created here: the ceiling stopped the
+      // walk with a full page in hand, and that truncation must reach the run record instead of vanishing.
+      if (ctx) {
+        ctx.report = {
+          pages: [...pageLog, { index: pageCount, status: 'error', httpStatus: null, jobsReturned: 0 }],
+          reportedTotal: null,
+        };
+      }
     }
 
     if (allJobs.length === 0) {
