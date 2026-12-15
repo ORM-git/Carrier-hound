@@ -4,6 +4,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
 import { matchesPostgrestOr, evalPostgrestNode } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -1121,5 +1122,58 @@ describe("owner 16 Dec: a rung is a list of rows the reader's own filters never 
     // The reader's own anchor did not move: the rung's position is its own, and a relaxed batch can be newer than the
     // last strict row (owner, 16 Dec).
     expect(parseFeedTailCursor(third.nextCursor)?.at ?? first.nextCursor.split("|")[1]).toBe(first.nextCursor.split("|")[1]);
+  });
+});
+
+// Owner, 16 Dec, via main: a page whose SQL read was FULL but whose rows were filtered afterwards (an excluded skill,
+// the eligibility authority) was read as "the strict filters are finished". The short page then handed the ladder on,
+// the cursor minted a rung, and every eligible row of the reader's own filters below that anchor was gone for good - a
+// silent truncation of the reader's filter set, which is worse than the stall this strand started with.
+//
+// The shape of the defect, exactly: the read below the anchor is full, two of its rows are dropped after the read, and
+// an eligible strict row sits below them. That row must be served on the next batch, not skipped.
+describe("owner 16 Dec: a full read with rows filtered out is not the end of the strict walk", () => {
+  const rowAt = (i: number) => new Date(base - i * 60_000).toISOString();
+  const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+  const qs = "&category=engineering&jobType=full-time&country_code=IN";
+  const inIndia = { location: "Bengaluru, India", country_code: "IN", country: "IN" };
+  const cursorFor = (i: number) => signFeedTailCursor({ at: rowAt(i), id: uuid(i) }, "service-role-fake");
+
+  beforeEach(() => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const rows = [
+      job(uuid(0), { title: "Frontend Developer", job_type: "full-time", posted_at: rowAt(0), created_at: rowAt(0), ...inIndia }),
+      job(uuid(1), { title: "Frontend Developer", job_type: "full-time", posted_at: rowAt(1), created_at: rowAt(1), ...inIndia }),
+      // Dropped after the read: the reader excluded this skill. Both sit above the eligible row below them.
+      job(uuid(2), { title: "Frontend Developer", job_type: "full-time", posted_at: rowAt(2), created_at: rowAt(2), skills: ["python"], ...inIndia }),
+      job(uuid(3), { title: "Frontend Developer", job_type: "full-time", posted_at: rowAt(3), created_at: rowAt(3), skills: ["python"], ...inIndia }),
+      // Eligible, and BELOW the dropped rows: this is the row that used to disappear with the whole strict walk.
+      job(uuid(4), { title: "Frontend Developer", job_type: "full-time", posted_at: rowAt(4), created_at: rowAt(4), ...inIndia }),
+      job(uuid(5), { title: "Frontend Developer", job_type: "full-time", posted_at: rowAt(5), created_at: rowAt(5), ...inIndia }),
+    ];
+    state.tables.jobs = rows;
+    state.tables.jobs_public = rows;
+  });
+
+  it("keeps the walk strict when the read was full, so the eligible row below the dropped ones is served", async () => {
+    // A deep-page cursor anchored on row 1: the window below it is rows 2,3,4,5 - full for a page of two, with two of
+    // its rows dropped after the read.
+    const cursor = await cursorFor(1);
+    const excluded = encodeURIComponent(JSON.stringify(["python"]));
+    const get = async (c: string) => {
+      const url = `http://localhost/api/jobs/recommended?pageSize=2&page=1${qs}&excludedSkills=${excluded}&cursor=${encodeURIComponent(c)}`;
+      const res = await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }));
+      return await res.json();
+    };
+    const first = await get(cursor);
+    // The page is short because two of its rows were dropped, and it serves the one eligible row it found.
+    expect(first.jobs.map((j: any) => j.id)).toEqual([uuid(4)]);
+    expect(first.hasNextPage).toBe(true);
+    // It does not hand the ladder on: the reader's own filters still have rows below this anchor.
+    expect(parseFeedTailCursor(first.nextCursor)?.rung ?? null).toBeNull();
+    // And the next batch serves the row that the handover used to skip.
+    const second = await get(first.nextCursor);
+    expect(second.jobs.map((j: any) => j.id)).toEqual([uuid(5)]);
+    expect(second.jobs[0].tierProvenance?.relaxations ?? []).toEqual([]);
   });
 });

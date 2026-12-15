@@ -696,6 +696,9 @@ async function getHandler(
     // A rung read that did not answer: the page is degraded, and the walk stays on that rung rather than stepping past
     // rows nobody has seen.
     let rungReadFailed = false;
+    // Set when this page came up short but the strict read was FULL, so the shortfall is rows filtered out after the
+    // read rather than the end of the reader's filters. The walk then stays strict (owner, 16 Dec, via main).
+    let strictWalkContinues = false;
     const tailPageByCursor = Boolean(tailCursor);
     // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
     // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
@@ -1925,7 +1928,11 @@ async function getHandler(
           // The probe row is counted before any filtering: a probe that is a row this page already shows is still
           // proof the strict filters had more rows, and reading the end early is the failure this whole change is
           // about. Excluded rows are dropped after, and the short read that follows is honest.
-          strictContinuationHasNext = rawStrict.length > window.take;
+          // A read that returned the whole window it asked for has more below it. It cannot return more than the window:
+          // the range is from..from+take-1, so `> window.take` was never true and this probe never once said "there is
+          // more", which made a full continuation read indistinguishable from an exhausted set.
+          const windowFull = rawStrict.length >= window.take;
+          strictContinuationHasNext = windowFull;
           const admitted = admitRows(rawStrict);
           // A read that fills the page is rows the reader asked for, and no rung runs. A read that comes up short is
           // the proof those filters are finished, and the page is composed exactly as it was before this change: the
@@ -1950,7 +1957,14 @@ async function getHandler(
             // It does not borrow the next rung to fill itself; the rung it hands on rides in the cursor this page
             // returns, and the next request walks that rung from the last row served here.
             strictContinuationHasNext = true;
-            skipTierContinuation = tierBudgetLeftMs <= 0;
+            // Owner, 16 Dec, via main: a SHORT page only means the reader's filters are finished when the read itself
+            // came back short. A full read whose rows were filtered afterwards (an excluded skill, the eligibility
+            // authority) is a short page for a different reason, and treating it as the end minted a rung and abandoned
+            // every eligible row below this anchor - a silent truncation of the reader's own filter set. When the read
+            // was full the walk stays strict: the short page is served, and the cursor stays on the last row served.
+            // The ladder keeps the case it was meant for, a genuinely exhausted strict set.
+            strictWalkContinues = windowFull;
+            skipTierContinuation = strictWalkContinues || tierBudgetLeftMs <= 0;
           } else if (feedCursor) {
             // Nothing strict is left below this anchor. The batch walks the ladder from its first rung, and serves that
             // one rung only: an empty page cannot promise another, and the page must never show two rungs at once.
@@ -2881,7 +2895,9 @@ async function getHandler(
               const fullPage = formattedJobs.length >= pageSize;
               // A rung walk that reached the end of the last rung says so with null, and null means no cursor at all:
               // a full page there is the end, not a page with a rung-less cursor that would restart the strict walk.
-              let mintedRung: Relaxation | null = rungWalkNext !== undefined
+              let mintedRung: Relaxation | null = strictWalkContinues
+                ? null
+                : rungWalkNext !== undefined
                 ? rungWalkNext
                 : fullPage
                   ? (cursorRung as Relaxation | null)
@@ -2910,7 +2926,8 @@ async function getHandler(
                 }
                 if (!mintedRung) { mintedEnd = true; return {}; }
               }
-              if (mintedRung === null && !(fullPage && rungWalkNext === undefined)) return {};
+              // A strict walk that continues is not a rung-less cursor: it is the reader's own filters, one page on.
+              if (mintedRung === null && !strictWalkContinues && !(fullPage && rungWalkNext === undefined)) return {};
               if (mintedRung) cursorCarriesRung = true;
               // A rung page keeps the reader's own anchor: the strict walk is exactly where it was, and the rung's
               // position rides in the rung segment instead. Every cursor this route mints is signed over all four fields,
