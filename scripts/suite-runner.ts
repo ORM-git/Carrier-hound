@@ -40,6 +40,9 @@ export { executeSuiteList };
 
 export const SUITES: SuiteSpec[] = [
   // Pure offline unit & regression suites (always safe to run locally and in CI)
+  // The payments pack has its own vitest project (tests/payments/vitest.config.ts); the root config collects only
+  // src/** and workers/**, so until this entry the pack ran nowhere in CI and three tests sat red on main.
+  { name: "tests/payments (its own vitest project)", command: "npx vitest run --config tests/payments/vitest.config.ts", classification: "offline" },
   { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
   { name: "scripts/test-ingest-ai-enrichment-wiring.ts", command: "npx tsx scripts/test-ingest-ai-enrichment-wiring.ts", classification: "offline" },
   { name: "scripts/test-normalize-date-naive-utc.ts", command: "npx tsx scripts/test-normalize-date-naive-utc.ts", classification: "offline" },
