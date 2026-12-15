@@ -287,6 +287,20 @@ describe("GET /api/jobs/demo", () => {
     expect(payload.jobs[0].location).toBe("Toronto, ON");
   });
 
+  it("opens the top seven of the ten and leaves the rest masked, which is the demo window", async () => {
+    // Owner, 15 Dec: while the tour runs the feed proves itself with a screenful - the top six or seven open - and the
+    // rest of the ten stay masked. It has to be decided here: the card trusts comp_masked, so a client-side count would
+    // have been decorative while this route marked all ten open.
+    const { body } = await mintSession();
+    db.jobRows = IDS.map(jobRow);
+    const { GET } = await import("../demo/route");
+    const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`));
+    const payload = await res.json();
+    expect(payload.jobs.map((j: any) => j.comp_masked)).toEqual([
+      false, false, false, false, false, false, false, true, true, true,
+    ]);
+  });
+
   it("serves one row when the id is in the token, and nothing when it is not", async () => {
     const { body } = await mintSession();
     db.jobRows = [jobRow(IDS[0])];

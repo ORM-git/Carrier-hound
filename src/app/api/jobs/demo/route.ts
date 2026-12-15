@@ -3,6 +3,7 @@ import { getRequestContext } from "@cloudflare/next-on-pages";
 import { checkRateLimit, getClientIpFromRequest, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { verifyDemoSession } from "@/lib/demo/demoSession";
+import { demoOpenCardCount } from "@/lib/demo/demoWindow";
 import { demoFunnelEnabled, demoSigningSecret } from "@/lib/demo/demoFlag";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { displayCountry } from "@/lib/countries";
@@ -179,8 +180,16 @@ export async function GET(request: Request) {
       return null;
     }
   };
-  const jobs = wanted.filter((id) => byId.has(id)).map((id) => ({
+  // Owner, 15 Dec: while the tour runs the feed proves itself with a screenful - the top six or seven cards fully open -
+  // and the rest of the ten stay masked. The window is decided here, in the payload, because the card trusts
+  // comp_masked: a client-side count would have been decorative while this route marked all ten open (measured on the
+  // harness, 15 Dec: ten rows, every one comp_masked false, every card open). One definition of the count
+  // (src/lib/demo/demoWindow.ts) is shared by the route and by anything else that needs to ask.
+  const named = wanted.filter((id) => byId.has(id));
+  const openCards = demoOpenCardCount("tour", named.length);
+  const jobs = named.map((id, index) => ({
     ...toDemoCard(byId.get(id)),
+    comp_masked: index >= openCards,
     score: scoreOf(byId.get(id)),
   }));
   if (jobs.length === 0) {

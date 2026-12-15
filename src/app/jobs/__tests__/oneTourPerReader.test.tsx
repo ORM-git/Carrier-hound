@@ -35,7 +35,7 @@ const PAST_THE_CEILING_MS = 3500;
 const AFTER_CUTOFF = "2026-12-14T20:12:14.302Z";
 const BEFORE_CUTOFF = "2026-12-14T18:16:00.000Z";
 
-const SCORED = Array.from({ length: 6 }, (_, i) =>
+const SCORED = Array.from({ length: 10 }, (_, i) =>
   fixtureJob(i + 1, { id: `one-tour-${i + 1}`, matchScore: 99 } as unknown as Record<string, never>)
 );
 
@@ -134,6 +134,26 @@ describe("one reader, one first tour", () => {
     const logos = Array.from(document.querySelectorAll('img[alt$="logo"]')) as HTMLImageElement[];
     expect(logos.length).toBeGreaterThan(0);
     expect(logos.some((img) => img.getAttribute("src")?.includes("cdn.example.test/demo-"))).toBe(true);
+  }, 20000);
+
+  it("opens the demo's top seven cards and leaves the rest of the ten masked", async () => {
+    // Owner, 15 Dec: while the demo runs the feed proves itself with a screenful - the top six or seven cards fully
+    // open - and drops back to one open card once the reader is back from pricing. The count lives in one place
+    // (src/lib/demo/demoWindow.ts); this asserts the cards, which is what a reader sees.
+    signedInReader(AFTER_CUTOFF);
+    render(<JobsPage />);
+
+    await waitFor(() => expect(tour()).toBeTruthy(), { timeout: 5000 });
+    await waitFor(
+      () => expect(document.querySelectorAll("[data-job-card], article").length).toBeGreaterThanOrEqual(10),
+      { timeout: 5000 }
+    );
+    const cards = Array.from(document.querySelectorAll("[data-job-card], article"));
+    const masked = cards.filter((c) => (c.textContent ?? "").includes("\u2022\u2022\u2022\u2022"));
+    console.log("CARDS", cards.length, "MASKED", masked.length, "SAMPLE", JSON.stringify((cards[8]?.textContent ?? "").slice(0, 160)));
+    expect(cards.length).toBe(10);
+    expect(masked.length).toBe(3);
+    expect(cards[0].textContent ?? "").not.toContain("\u2022\u2022\u2022\u2022");
   }, 20000);
 
   it("gives a reader who is not eligible the welcome, and the demo never starts", async () => {
