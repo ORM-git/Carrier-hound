@@ -36,9 +36,24 @@ const CANDIDATE_PROFILE_KEY = "careermonke_candidate_profile";
  */
 export async function getAuthUser(): Promise<User | null> {
   const supabase = createClient();
+  /** Set only when the auth server answered that this session is not valid. A timeout or a network
+   *  failure is not that answer, and must not be treated as one. */
+  let sessionRejected = false;
   try {
     // Check local session first for instantaneous response
-    const { data: { session } } = await supabase.auth.getSession();
+    let { data: { session } } = await supabase.auth.getSession();
+    if (!session) {
+      // A cold hard navigation can reach here before the cookie session has been restored, and a token
+      // refresh in flight reads the same way: no session, no error. One refresh attempt is what separates
+      // "this reader is not signed in" from "this client has not finished reading the session yet".
+      // Without it the page renders a signed-in reader as a guest and never recovers (see /jobs).
+      try {
+        const refreshed = await supabase.auth.refreshSession();
+        session = refreshed?.data?.session ?? null;
+      } catch {
+        session = null;
+      }
+    }
     if (session?.user) {
       const now = new Date();
       const isBanned = Boolean(session.user.banned_until && new Date(session.user.banned_until) > now);
@@ -57,36 +72,45 @@ export async function getAuthUser(): Promise<User | null> {
       return session.user;
     }
 
-    // Network validation with timeout
-    const userPromise = supabase.auth.getUser();
-    const timeoutPromise = new Promise<{ data: { user: null }; error: Error }>((resolve) =>
-      setTimeout(() => resolve({ data: { user: null }, error: new Error("Auth timeout") }), 5000)
-    );
+    // Network validation with timeout, retried once: on a cold phone load the first getUser is the
+    // slowest read on the page and a 5s miss used to end as "guest" with a valid session on disk.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const userPromise = supabase.auth.getUser();
+      const timeoutPromise = new Promise<{ data: { user: null }; error: Error }>((resolve) =>
+        setTimeout(() => resolve({ data: { user: null }, error: new Error("Auth timeout") }), 5000)
+      );
 
-    const { data: { user }, error } = await Promise.race([userPromise, timeoutPromise]);
-    if (user && !error) {
-      const now = new Date();
-      const isBanned = Boolean(user.banned_until && new Date(user.banned_until) > now);
-      const isBlocked = user.user_metadata?.is_blocked === true;
-      if (isBanned || isBlocked) {
-        if (typeof window !== "undefined") {
-          localStorage.setItem("careermonke_blocked_notice", "true");
+      const { data: { user }, error } = await Promise.race([userPromise, timeoutPromise]);
+      if (user && !error) {
+        const now = new Date();
+        const isBanned = Boolean(user.banned_until && new Date(user.banned_until) > now);
+        const isBlocked = user.user_metadata?.is_blocked === true;
+        if (isBanned || isBlocked) {
+          if (typeof window !== "undefined") {
+            localStorage.setItem("careermonke_blocked_notice", "true");
+          }
+          await signOutUser();
+          return null;
         }
-        await signOutUser();
-        return null;
-      }
 
-      if (typeof window !== "undefined" && user.email) {
-        localStorage.setItem(USER_EMAIL_KEY, user.email);
+        if (typeof window !== "undefined" && user.email) {
+          localStorage.setItem(USER_EMAIL_KEY, user.email);
+        }
+        return user;
       }
-      return user;
+      // "No such user" is the auth server's final answer; a timeout or a transport failure is not.
+      sessionRejected = Boolean(error) && !/timeout|fetch|network|abort|ECONN|socket/i.test(String((error as Error)?.message ?? ""));
+      if (sessionRejected || attempt === 1) break;
+      await new Promise((resolve) => setTimeout(resolve, 600));
     }
   } catch (err) {
     log.warn("Supabase auth check failed:", { error: err });
   }
 
-  // Clear stale local storage if Supabase says no authenticated session
-  if (typeof window !== "undefined") {
+  // Clear the cached identity only when the auth server said the session is not valid. A transient
+  // failure keeps it: the reader is still signed in, this client just could not prove it this second,
+  // and the page it renders must not look like a signed-out one.
+  if (typeof window !== "undefined" && sessionRejected) {
     localStorage.removeItem(USER_EMAIL_KEY);
   }
 
