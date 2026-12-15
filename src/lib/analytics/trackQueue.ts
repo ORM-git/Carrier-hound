@@ -1,12 +1,14 @@
 /**
- * Owner, 11 Dec: one /api/track request per page load.
+ * Owner, 11 Dec: one /api/track request at page load, and nothing early.
  *
  * A Pro /jobs load used to issue six: the page view, then one beacon per Core Web Vital (LCP, INP, CLS, TTFB, FCP).
  * Each took 8.0-8.7s, and a browser gives one origin about six connections, so the feed request sat behind analytics
- * and did not fire until 24.2s. Batching is the fix: everything the page wants to report leaves together, once.
+ * and did not fire until 24.2s. What the queue guarantees is that nothing is sent before the page has its own
+ * connections: the page view and every metric that lands inside a short coalescing window leave in ONE body.
  *
- * A short coalescing window lets the page view and the metrics that arrive a second later travel in one body. A page
- * the user leaves before the window closes still reports: `pagehide` and a hidden `visibilitychange` flush immediately.
+ * It is not one request per page load. INP and CLS arrive after the window on a real page; each late metric opens a
+ * new window and therefore a new request, and `pagehide` or a hidden `visibilitychange` flushes whatever is left. A
+ * real load can still send two or three requests - the difference is that none of them goes out ahead of the feed.
  * The listeners and the timer are released as soon as the queue drains, so a singleton queue on every page holds
  * nothing while it is idle (owner, 11 Dec: the lifecycle audit is right to require the pair).
  */
