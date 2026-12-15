@@ -1084,7 +1084,17 @@ async function getHandler(
     // Strict pool stops waiting at 4s (QA: a plain call is ~3.6s) so the plain-pool fallback still has
     // budget left; a strict pool at/over this also skips tier widening entirely.
     const DESCRIPTION_SEARCH_BUDGET_MS = 3500;
-    const STRICT_SLOW_MS = Math.min(4000, Math.floor(TIER_BUDGET_MS / 2));
+    // Owner, 15 Dec: 2750ms was most of a page's budget spent on a query we then abandon, and a timed-out pool is
+    // never cached, so a reader whose pool reaches the budget pays it again on every load. Measured on the live build
+    // (73a49102), same reader, Server-Timing: the strict arm's SUCCESSFUL loads were 758-859ms on fifteen anonymous
+    // loads, 737-1262ms on the app's own feed requests, and its failed ones were cut at 2755 in every personalized load
+    // measured. So the success range ends a little above 1.3s and the failures never land between it and 2750: the cut
+    // belongs above the last successful arm, not in the low hundreds of ms - a low cut would abandon queries that were
+    // about to answer. 1800ms keeps every successful arm measured, and takes 950ms off every load that would time out.
+    const STRICT_SLOW_MS = Math.min(1800, Math.floor(TIER_BUDGET_MS / 3));
+    // How long a plain (degraded) pool may be reused. Short enough that a reader is never more than a minute behind a
+    // healthy pool, long enough to cover the next few loads while the database is under pressure.
+    const DEGRADED_POOL_CACHE_TTL_SECONDS = 60;
     // The last resort before an empty page gets its own small budget: the pool budget is already spent by the time
     // it runs, so it cannot borrow from a deadline that has passed.
     const CHEAP_FALLBACK_BUDGET_MS = Math.min(2500, Math.max(800, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)));
@@ -1259,12 +1269,29 @@ async function getHandler(
         + `:${needsSkillsForExclusion ? "skills" : "plain"}`;
     })();
     let poolCacheState: "hit" | "miss" | "off" = "off";
+    // A degraded pool gets its own short-lived entry (owner, 15 Dec). A timed-out pool is never stored, so a reader
+    // whose pool keeps reaching the budget paid the whole budget on EVERY load and the cache stayed permanently cold
+    // for exactly the readers who needed it warm. Measured on a personalized reader, 15 Dec: pool 2755ms (cut),
+    // plainPool 754-2740ms, total 3.8-5.7s, x-cm-degraded on every load. A one-minute-old plain pool is worse than a
+    // fresh one and far better than 2.75s on every request, and the answer still reports itself degraded.
+    const poolDegradedCacheName = poolCacheName ? `${poolCacheName}:degraded` : null;
     let poolOutcome: { kind: "ok"; result: any } | { kind: "timeout" };
     const poolCacheStart = Date.now();
     const cachedPoolRows = poolCacheName ? await readEdgePayload<any[]>(edgeCacheKey(req.url, poolCacheName)) : null;
+    const cachedDegradedRows = !(cachedPoolRows && Array.isArray(cachedPoolRows) && cachedPoolRows.length > 0) && poolDegradedCacheName
+      ? await readEdgePayload<any[]>(edgeCacheKey(req.url, poolDegradedCacheName))
+      : null;
     if (cachedPoolRows && Array.isArray(cachedPoolRows) && cachedPoolRows.length > 0) {
       poolCacheState = "hit";
       poolOutcome = { kind: "ok", result: { data: cachedPoolRows, error: null } };
+    } else if (cachedDegradedRows && Array.isArray(cachedDegradedRows) && cachedDegradedRows.length > 0) {
+      // The degraded entry is served as what it is: a degraded pool. It keeps the flag and the reason, so the reader,
+      // the timings and the row marks all still say this page came from the plain pool.
+      poolCacheState = "hit";
+      poolDegraded = true;
+      degradedReason = "pool-timeout";
+      serverTiming.push(`pooldegradedcache;dur=${Date.now() - poolCacheStart}`);
+      poolOutcome = { kind: "ok", result: { data: cachedDegradedRows, error: null } };
     } else {
       if (poolCacheName) poolCacheState = "miss";
       poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), dbPaging ? undefined : STRICT_SLOW_MS);
@@ -1296,6 +1323,12 @@ async function getHandler(
         buildPoolQuery({} as OnboardingAnswers, false, false, undefined, strictFilters, false, undefined, undefined, poolIntent)
       );
       serverTiming.push(`plainPool;dur=${Date.now() - plainStart}`);
+      // Keep the plain pool briefly, so the next load does not pay the same budget for the same answer. Written only
+      // when the answer is healthy enough to serve: a non-empty row set with no error.
+      if (!abandoned.value && poolDegradedCacheName && poolOutcome.kind === "ok" && !poolOutcome.result?.error
+        && Array.isArray(poolOutcome.result?.data) && poolOutcome.result.data.length > 0) {
+        await writeEdgePayload(edgeCacheKey(req.url, poolDegradedCacheName), poolOutcome.result.data, DEGRADED_POOL_CACHE_TTL_SECONDS);
+      }
     }
     // Pro free-text search: the description-inclusive query runs only when title+company left the page short, inside
     // the remaining budget. If it times out, the title+company rows already fetched are served (never an error).
