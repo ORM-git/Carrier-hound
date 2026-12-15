@@ -427,9 +427,22 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
 
                                 {whyBlock}
 
+                                {/* Owner, 15 Dec: "Isko wo jo upload your resume wala line ko box me likho" - the line now
+                                    sits in the card's own chip container instead of bare text: the phone fact chip's
+                                    surface (#F1F5F9), radius (6px), height (24px) and type scale (12px semibold). The same
+                                    box at both widths so the card keeps one container language; on the laptop the only
+                                    other contained elements are the 11px blue tag pills, which read as metadata, not as a
+                                    sentence. Only the side padding differs from a fact chip: its 4px exists because a 1fr
+                                    grid column clipped a longer label, and this line has no column to fit. Copy, the link
+                                    target and the score logic are untouched. */}
                                 {showResumePrompt && (
-                                  <p data-testid="card-resume-prompt" className="mt-2 text-[12px] leading-5 text-[#475569]">
-                                    <Link href="/resume">Upload your resume to get the score.</Link>
+                                  <p data-testid="card-resume-prompt" className="mt-2">
+                                    <Link
+                                      href="/resume"
+                                      className="inline-flex items-center h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]"
+                                    >
+                                      Upload your resume to get the score.
+                                    </Link>
                                   </p>
                                 )}
 
@@ -770,9 +783,15 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                               {openingsList("openings-list-mobile")}
                               {whyBlock}
 
+                              {/* Same box as the laptop line, and the same one the fact chips above it use. */}
                               {showResumePrompt && (
-                                <p data-testid="card-resume-prompt-mobile" className="mt-2 text-[12px] leading-5 text-[#475569]">
-                                  <Link href="/resume">Upload your resume to get the score.</Link>
+                                <p data-testid="card-resume-prompt-mobile" className="mt-2">
+                                  <Link
+                                    href="/resume"
+                                    className="inline-flex items-center h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]"
+                                  >
+                                    Upload your resume to get the score.
+                                  </Link>
                                 </p>
                               )}
 
