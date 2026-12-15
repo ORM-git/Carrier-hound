@@ -554,9 +554,13 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     authRequirement: "Dual-Mode: Public (masked) / User Auth (Bearer: Pro & prefs)",
     classification: "public cacheable",
     authenticatedClassification: "private/no-store",
-    hasCacheControl: false,
-    directiveProvidesNoStore: false,
-    needsRemediation: true,
+    // 15 Dec (keeper, on main's order): the route now sends `Cache-Control: private, no-store` from both of its
+    // response builders. The answer is per-reader - their scores, their hidden jobs, and with ?scoreDebug=1 a
+    // breakdown of their profile - and it was being sent with no cache directive at all, which left a shared cache
+    // free to keep it. So this route is no longer a remediation candidate: it carries the directive it needed.
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    needsRemediation: false,
   },
   "src/app/api/jobs/search/route.ts": {
     filePath: "src/app/api/jobs/search/route.ts",
@@ -1028,12 +1032,16 @@ check(
 // Verify dual-mode /api/jobs/search and /api/jobs/recommended split (Next and Netlify read Bearer + Pro + prefs)
 for (const searchPath of ["src/app/api/jobs/search/route.ts", "src/app/api/jobs/recommended/route.ts", "netlify/functions/jobs-search.ts"]) {
   const entry = BASELINE_CACHE_CATALOG[searchPath];
+  // The split is what this asserts. A route that already sends the no-store directive it needed is not a
+  // remediation candidate any more, so the old "still needs remediation" clause would now demand that a fixed
+  // route stay broken. Either state is acceptable here, and which one it is must match what the route does.
   check(
     `${searchPath} splits anonymous-safe (public cacheable) vs authenticated (private/no-store)`,
     entry.classification === "public cacheable" &&
       entry.authenticatedClassification === "private/no-store" &&
-      entry.needsRemediation === true &&
-      entry.directiveProvidesNoStore === false
+      (entry.needsRemediation === true
+        ? entry.directiveProvidesNoStore === false
+        : entry.directiveProvidesNoStore === true && entry.hasCacheControl === true)
   );
 }
 
