@@ -39,6 +39,15 @@
 .cmlock .lock-c .btn{width:100%;height:52px;font-size:16px}
 .cmlock .pay{margin-top:10px;font-size:12.5px;color:var(--muted)}
 .cmlock .lock-c .back{margin-top:14px}
+
+/* The Pro upgrade screen is the whole window (owner, 15 Dec: "windows me usko centre me karo"). The card sits in the
+   centre of the viewport on both axes, and a card taller than the window scrolls inside itself instead of running
+   past the bottom edge. Scoped by this surface's test id so the radar and tracker lock screens keep their layout. */
+.cmlock.lock[data-testid="pro-upgrade-screen"]{position:fixed;inset:0;z-index:40;height:100svh;min-height:0;padding:24px 16px;overflow:auto;display:grid;place-items:center}
+.cmlock[data-testid="pro-upgrade-screen"] .lock-c{max-height:calc(100svh - 48px);overflow-y:auto;overscroll-behavior:contain}
+/* "Back to jobs" and the Sign Out button passed in as `extra` are siblings with nothing between them, so as
+   inline-flex they shared one line and collided. Each is now its own centred row. */
+.cmlock[data-testid="pro-upgrade-screen"] .lock-c>.back{display:flex;align-items:center;justify-content:center;gap:6px;width:fit-content;margin:14px auto 0}
 .cmlock.lock.is-radar{display:flex;flex-direction:column;align-items:center;background:radial-gradient(70% 45% at 50% 28%,var(--tint-3),var(--soft) 70%)}
 .cmlock .r-globe{width:min(440px,92vw)}
 .cmlock .r-globe[hidden],.cmlock .lock-bg[hidden]{display:none}
