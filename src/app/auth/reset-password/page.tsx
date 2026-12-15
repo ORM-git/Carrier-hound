@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { validateNewPassword, friendlyAuthError } from "@/lib/auth/passwordAuth";
+import { validateNewPassword, friendlyAuthError, MIN_PASSWORD_LENGTH } from "@/lib/auth/passwordAuth";
 import PasswordInput from "@/components/auth/PasswordInput";
 import { Loader2, AlertCircle } from "lucide-react";
 
@@ -88,7 +88,8 @@ export default function ResetPasswordPage() {
                 if (error) setError("");
               }}
               autoComplete="new-password"
-              placeholder="New password (8+ characters)"
+              placeholder={`New password (${MIN_PASSWORD_LENGTH}+ characters)`}
+              minLength={MIN_PASSWORD_LENGTH}
               invalid={Boolean(error)}
               describedBy={error ? "reset-error-msg" : undefined}
             />
