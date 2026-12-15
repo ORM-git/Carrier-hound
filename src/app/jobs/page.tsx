@@ -3667,12 +3667,16 @@ function JobsPageInner() {
                   activeCount={phoneSavedFilters ? savedPreferenceCount : activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   hiddenCount={hiddenJobIds.length}
                   onOpenAllFilters={() => { yearsEpoch.current++; setAllFiltersDrawerOpen(true); }}
-                  // Which sheet a tap opens follows the account, not the read: a signed-in reader always gets their saved
-                  // preferences (as the sheet's own loading state until the row lands), never the guest browse sheet. The
-                  // tap is never deferred. phoneSavedFilters still decides the badge and the trigger ref, so the count on
-                  // the Filters button does not change while the read is in flight.
-                  onOpenMobileFilters={() => (user ? setPreferencesOpen(true) : setMobileFiltersOpen(true))}
-                  isMobileFiltersOpen={user ? preferencesOpen : mobileFiltersOpen}
+                  // Owner, 15 Dec: the phone's Filters tap opens the filter sheet for everyone, signed in or not.
+                  //
+                  // It used to send a signed-in reader to the preferences editor instead, and that editor has no locks:
+                  // measured on live (15 Dec, Free account at 390), a reader could tick Job type = Contract, press
+                  // UPDATE, watch the filter badge go 2 to 3 and get the filtered feed, with no paywall anywhere - while
+                  // the same eight fields (Job type, Work model, Country, Level, Date posted, Min Salary, Source,
+                  // Company) are Pro on desktop. The filter sheet already draws those locks and already opens the
+                  // paywall, so the phone now uses it. Preferences keeps its own entry: the saved-summary row's Edit.
+                  onOpenMobileFilters={() => setMobileFiltersOpen(true)}
+                  isMobileFiltersOpen={mobileFiltersOpen}
                   mobileFiltersTriggerRef={filtersTriggerRef}
                   allFiltersTriggerRef={allFiltersTriggerRef}
                   hasConfirmedResume={hasConfirmedResume}
