@@ -260,17 +260,51 @@ describe("three-page warm-up and bounded look-ahead", () => {
   });
 
   it.each([
-    ["repeats a consumed cursor", "c1"],
-    ["drops the cursor while reporting more", null],
-  ])("pauses safely when the server %s instead of looping", async (_name, badCursor) => {
+    ["repeats a consumed cursor", "c1", "Load More Verified Positions"],
+    ["drops the cursor while reporting more", null, "Retry"],
+  ])("pauses safely when the server %s instead of looping", async (_name, badCursor, label) => {
     h.transport = async ({ page: p }) => (p === 1 ? cursorPage(range(1, 25), "c1") : cursorPage(range(26, 30), badCursor));
     await mount();
     expect(pagesRequested()).toEqual([1, 2]);
     expect(uniqueTitles()).toEqual(names(range(1, 30)));
-    expect(loadMoreButton()?.textContent).toBe("Load More Verified Positions");
+    expect(loadMoreButton()?.textContent).toBe(label);
     await reach(2);
     await tail(true);
     expect(pagesRequested()).toEqual([1, 2]);
+  });
+
+  // Owner, 15 Dec, via main: the server answered a cursor request with "there is more" and no continuation. The held
+  // cursor is KEPT and the reader gets Retry at that same continuation - never an endless spinner, and never a request
+  // with no cursor, which the route answers as the strict first page (a silent reset of the list they were reading).
+  it("a missing continuation keeps the cursor it sent, offers Retry, and retries that same continuation", async () => {
+    let dropNext = true;
+    h.transport = async ({ page: p }) => {
+      if (p === 1) return cursorPage(range(1, 25), "c1");
+      if (p === 2 && dropNext) {
+        dropNext = false;
+        return cursorPage(range(26, 50), null);
+      }
+      return p === 2 ? cursorPage(range(26, 50), "c2") : cursorPage(range(51, 75), "c3");
+    };
+    await mount();
+    expect(screen.getByRole("alert").textContent).toContain("Couldn't load more jobs.");
+    const retry = screen.getByRole("button", { name: "Retry" });
+    expect(screen.queryByText("Loading Positions...")).toBeNull();
+    // Nothing retries on its own: the tail and an observer entry stay quiet behind the Retry control.
+    await tail(true);
+    await act(async () => io.enter());
+    await flush(20);
+    expect(pagesRequested()).toEqual([1, 2]);
+    fireEvent.click(retry);
+    await idle();
+    // The same continuation it held, not page one and not a cursorless request.
+    expect(h.calls.map((c) => [c.page, c.cursor ?? null])).toEqual([
+      [1, null],
+      [2, "c1"],
+      [2, "c1"],
+      [3, "c2"],
+    ]);
+    expect(uniqueTitles()).toEqual(names(range(1, 75)));
   });
 
   it("a whole chain of duplicate-only pages pauses; Load More is one bounded refill", async () => {

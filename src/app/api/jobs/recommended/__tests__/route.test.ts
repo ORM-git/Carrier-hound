@@ -6,7 +6,8 @@ import { getLiveJobs } from "@/lib/jobs/service";
 import { extractSkillsFromJob, compareByRecommendedRanking } from "@/lib/matcher/scoring";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
-import { encodeFeedTailCursor, signFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { encodeFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -1402,7 +1403,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect((retry.jobs || []).map((j: any) => j.id)).toEqual(healthyIds);
     }, 25000);
 
-    
+
     it("a page that serves nothing and whose tail read fails ends the list instead of asking again", async () => {
       // Owner, 15 Dec: a short honest page beats an infinite one. With no rows in hand there is no position to advance
       // to, so the answer is the end of the list - no cursor, hasNextPage false - not the incoming cursor again.
@@ -1411,6 +1412,31 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       process.env.TIER_CONTINUATION_ENABLED = "true";
       try {
         const cursor = encodeFeedTailCursor({ at: "2020-01-01T00:00:00.000Z", id: "00000000-0000-4000-8000-000000000999" });
+        tailRead.fail = true;
+        const body = await (await recommendedRoute(
+          req(`http://localhost/api/jobs/recommended?page=1&pageSize=10&sortBy=match&cursor=${encodeURIComponent(cursor)}`, "tok-user-no-answers")
+        )).json();
+        expect(body.jobs.length).toBe(0);
+        expect(body.nextCursor).toBeUndefined();
+        expect(Boolean(body.hasNextPage)).toBe(false);
+      } finally {
+        process.env.TIER_CONTINUATION_ENABLED = "false";
+        tailRead.fail = false;
+      }
+    }, 25000);
+
+    it("a verified cursor does not make a rows-free failing continuation promise another page either", async () => {
+      // The other side of the same rule: a cursor that verified is still only a position, not evidence that rows exist.
+      // With nothing in hand and a failing tail read the answer is the end of the list, exactly as it is for a cursor
+      // nobody signed.
+      state.tables.jobs = [];
+      state.tables.jobs_public = [];
+      process.env.TIER_CONTINUATION_ENABLED = "true";
+      try {
+        const cursor = await signFeedTailCursor(
+          { at: "2020-01-01T00:00:00.000Z", id: "00000000-0000-4000-8000-000000000999" },
+          process.env.SUPABASE_SERVICE_ROLE_KEY || null,
+        );
         tailRead.fail = true;
         const body = await (await recommendedRoute(
           req(`http://localhost/api/jobs/recommended?page=1&pageSize=10&sortBy=match&cursor=${encodeURIComponent(cursor)}`, "tok-user-no-answers")
@@ -1467,6 +1493,43 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body3.nextCursor).not.toBe(unsigned);
       } finally {
         restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 25000);
+
+    it("a rows-free degraded answer gives the same answer to no cursor, an unsigned one, a forged one and a verified one", async () => {
+      // Owner, 15 Dec: a cursor the route cannot verify is no cursor everywhere, and that includes the promise of
+      // another page. This is the rows-free degraded answer: the cheap read has nothing, so it answers 503
+      // deadline-empty. No cursor, a cursor nobody signed, a forged rung and a properly signed cursor must all land on
+      // that same answer - a token cannot buy a promise the read did not earn.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      state.tables.jobs = [];
+      state.tables.jobs_public = [];
+      const secret = process.env.SUPABASE_SERVICE_ROLE_KEY || null;
+      const position = { at: "2026-12-01T00:00:00.000Z", id: "00000000-0000-4000-8000-000000000abc" };
+      const unsigned = encodeFeedTailCursor(position);
+      const signed = await signFeedTailCursor(position, secret);
+      const ask = async (cursor: string | null) => {
+        const restore = await hangFirstJobsQueries(1);
+        try {
+          const url = `http://localhost/api/jobs/recommended?page=1&pageSize=5${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+          const res = await recommendedRoute(req(url, "tok-user-no-answers"));
+          return { status: res.status, degraded: res.headers.get("x-cm-degraded"), body: await res.json() };
+        } finally {
+          restore();
+        }
+      };
+      try {
+        for (const cursor of [null, unsigned, `${unsigned}|role`, signed]) {
+          const got = await ask(cursor);
+          expect(got.status).toBe(503);
+          expect(got.degraded).toBe("deadline-empty");
+          expect(got.body.jobs).toEqual([]);
+          // Nothing is echoed back and nothing promises more: the answer is the end of the list, whatever token arrived.
+          expect(got.body.nextCursor).toBeUndefined();
+          expect(Boolean(got.body.hasNextPage)).toBe(false);
+        }
+      } finally {
         delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
       }
     }, 25000);

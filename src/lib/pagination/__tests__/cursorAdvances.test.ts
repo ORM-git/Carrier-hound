@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { cursorAdvances, encodeFeedTailCursor, parseFeedTailCursor, signFeedTailCursor, readFeedTailCursor } from "../feedTailCursor";
+import { cursorAdvances, encodeFeedTailCursor, parseFeedTailCursor } from "../feedTailCursor";
+import { signFeedTailCursor, readFeedTailCursor } from "../feedTailCursorSigning";
 
 // Owner, 15 Dec: a page never hands back a cursor that does not move. Measured live on an exhausted filter set: pages
 // two to four served 0 new rows while hasNextPage stayed true and the cursors alternated. The walk is a keyset walk, so
@@ -42,9 +43,21 @@ describe("the cursor carries the rung the batch is walking", () => {
     expect((await readFeedTailCursor(signed, secret))?.rung).toBe("job_type");
     // Edited rung, unsigned, wrong secret and a truncated signature are all "no cursor".
     expect(await readFeedTailCursor(signed.replace("|job_type|", "|role|"), secret)).toBeNull();
-    expect(await readFeedTailCursor(encodeFeedTailCursor({ ...base }), secret)).toBeNull();
+    expect(await readFeedTailCursor(encodeFeedTailCursor({ ...base, rung: "job_type" }), secret)).toBeNull();
     expect(await readFeedTailCursor(signed, "other-secret")).toBeNull();
     expect(await readFeedTailCursor(signed.slice(0, -1), secret)).toBeNull();
+    // A strict cursor is signed too (owner, 15 Dec): every cursor this route issues carries a signature, so an unsigned
+    // one is a legacy or foreign cursor and reads as no cursor - the strict first page, never an error.
+    expect(await readFeedTailCursor(encodeFeedTailCursor({ ...base }), secret)).toBeNull();
+    expect(await readFeedTailCursor(`t1|${base.at}|${base.id}`, secret)).toBeNull();
+  });
+  it("signs a strict batch with an empty rung segment and reads it back as strict", async () => {
+    const secret = "test-secret";
+    const signed = await signFeedTailCursor({ ...base }, secret);
+    expect(signed.split("|")).toHaveLength(5);
+    expect(signed.split("|")[3]).toBe("");
+    expect(await readFeedTailCursor(signed, secret)).toEqual(base);
+    expect(await readFeedTailCursor(signed.replace(/^t1\|/, "t2|"), secret)).toBeNull();
   });
   it("still advances on the same keyset, rung or no rung", () => {
     const from = { at: base.at, id: base.id, rung: "job_type" };

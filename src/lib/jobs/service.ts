@@ -722,7 +722,7 @@ export interface FeedTailCursor {
 
 // The cursor lives in src/lib/pagination/feedTailCursor.ts so the route that serves the tail server-side uses the
 // same encoding rather than a second one. Re-exported here for the browser path that still reads it.
-import { encodeFeedTailCursor, parseFeedTailCursor, signFeedTailCursor, readFeedTailCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursor";
+import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { otherCategoryClause } from "@/lib/jobs/otherCategory";
 export { encodeFeedTailCursor, parseFeedTailCursor };
 
@@ -1621,11 +1621,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // what it was before the tail existed: a longer corpus extends the feed, it does not shorten the pool.
         const tailServed = Math.max(0, from - composedPool.length);
         const tailRemaining = Math.max(0, TAIL_SESSION_CARD_BOUND - tailServed);
-        // The cursor is signed (owner, 15 Dec, via main): a tailCursor this service minted is signed below with the same
-        // secret the routes verify with, and anything unsigned, edited or forged reads as "no cursor" rather than being
-        // trusted. A cursor that does not verify here is not an error - the tail simply starts from its own anchor.
-        const cursorSecret = feedCursorSecret();
-        const prevTail = await readFeedTailCursor(tailCursor, cursorSecret);
+        const prevTail = parseFeedTailCursor(tailCursor);
         let tailRows: any[] = [];
         let tailExhausted = false;
         let lastBatchRows = 0;
@@ -1693,7 +1689,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             // Rows came back and none of them passed the gate, so this page has nothing to show. Continue below
             // the last row read rather than from the previous anchor: the next request must not scan the same
             // rows again. A row the gate declines is declined on every page, so skipping it costs nothing.
-            nextTailCursor = await signFeedTailCursor({ at: anchor.at ?? null, id: anchor.id }, cursorSecret);
+            nextTailCursor = encodeFeedTailCursor({ at: anchor.at ?? null, id: anchor.id });
           }
           if (read.length > 0) {
             // Take the newest rows the page can show, in corpus order, and anchor on the oldest of those. Any
@@ -1702,7 +1698,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             tailUnserved = read.length - served.length;
             const boundary = served[served.length - 1];
             tailRows = capJobsPerCompany(rankContinuation(served, answers, scoredAt), 3, 30);
-            nextTailCursor = await signFeedTailCursor({ at: boundary.posted_at ?? null, id: String(boundary.id) }, cursorSecret);
+            nextTailCursor = encodeFeedTailCursor({ at: boundary.posted_at ?? null, id: String(boundary.id) });
           }
         }
         data = [...matchedSlice, ...tailRows];

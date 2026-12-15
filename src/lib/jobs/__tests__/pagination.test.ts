@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { appendPage, createNextPageLoader, isStalledCursor, PREFETCH_PAGES, refillTarget } from "../pagination";
+import { appendPage, createNextPageLoader, isStalledCursor, nextContinuation, PREFETCH_PAGES, refillTarget } from "../pagination";
 
 // CM mobile item 21: behavior of next-page loading (dedupe, single flight, abort, stale responses, errors).
 const j = (id: string) => ({ id });
@@ -125,5 +125,19 @@ describe("isStalledCursor", () => {
   });
   it("a cursor stream that drops its cursor while reporting more stalls", () => {
     expect(isStalledCursor("c2", { hasNextPage: true, nextCursor: null }, seen)).toBe(true);
+  });
+});
+
+describe("nextContinuation", () => {
+  it("keeps the cursor it sent when the server says more but hands none, and reports the load as missing (Retry, not a reset)", () => {
+    expect(nextContinuation("c2", { hasNextPage: true, nextCursor: null })).toEqual({ cursor: "c2", missing: true });
+    expect(nextContinuation("c2", { hasNextPage: true })).toEqual({ cursor: "c2", missing: true });
+  });
+  it("takes the server's new cursor when it hands one, untouched", () => {
+    expect(nextContinuation("c2", { hasNextPage: true, nextCursor: "t1|a|b|job_type|sig" })).toEqual({ cursor: "t1|a|b|job_type|sig", missing: false });
+  });
+  it("a true end and a first page with nothing to continue are not missing", () => {
+    expect(nextContinuation("c2", { hasNextPage: false, nextCursor: null })).toEqual({ cursor: null, missing: false });
+    expect(nextContinuation(null, { hasNextPage: true, nextCursor: null })).toEqual({ cursor: null, missing: false });
   });
 });

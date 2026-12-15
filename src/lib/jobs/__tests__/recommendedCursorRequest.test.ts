@@ -43,4 +43,53 @@ describe("the recommended request carries the cursor it was given", () => {
     const firstRecommended = firstPage.filter((u) => u.includes("/api/jobs/recommended"));
     expect(firstRecommended.every((u) => !u.includes("cursor="))).toBe(true);
   });
+
+  // Owner, 15 Dec, via main: the server issues the cursor and the browser treats it as opaque - it passes the exact token
+  // back and never mints, edits or verifies one on this path. A rung cursor is `t1|at|id|rung|signature`, so the token has
+  // characters (`|`, `_`, `-`) that a careless URL build could mangle; the signature only verifies if every byte survives.
+  const SERVER_TOKEN = "t1|2026-12-13T00:00:00.000Z|aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee|job_type|Y30hCRXX7eXKAWAQ2AxKUg";
+
+  it("returns the server's token untouched and sends the exact same bytes on the next request", async () => {
+    const urls: string[] = [];
+    global.fetch = vi.fn(async (input: any) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify({ jobs: [], totalCount: null, hasNextPage: true, nextCursor: SERVER_TOKEN }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const first: any = await getLiveJobs({ page: 1, pageSize: 25, sortBy: "match" } as any);
+    expect(first.nextCursor).toBe(SERVER_TOKEN);
+    await getLiveJobs({ page: 2, pageSize: 25, sortBy: "match", cursor: first.nextCursor } as any);
+    const sent = urls.filter((u) => u.includes("/api/jobs/recommended")).pop()!;
+    expect(new URL(sent, "http://localhost").searchParams.get("cursor")).toBe(SERVER_TOKEN);
+  });
+
+  // Owner, 15 Dec, via main: the local resume cursor (tailCursor) is the browser-side walk of its own tail query, and it
+  // never reaches /api/jobs/recommended. The route's verification signs every cursor it accepts, so a local cursor that
+  // leaked onto this request would be answered as the strict first page - a silent reset of the reader's feed. This pins
+  // that the request carries the server's token and nothing else.
+  it("never sends the local tail cursor to the recommended route", async () => {
+    const LOCAL_TAIL = "t1|2026-12-12T00:00:00.000Z|bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
+    const urls: string[] = [];
+    global.fetch = vi.fn(async (input: any) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify({ jobs: [], totalCount: null, hasNextPage: true, nextCursor: SERVER_TOKEN }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    await getLiveJobs({ page: 2, pageSize: 25, sortBy: "match", cursor: SERVER_TOKEN, tailCursor: LOCAL_TAIL } as any);
+    const recommended = urls.filter((u) => u.includes("/api/jobs/recommended"));
+    expect(recommended.length).toBeGreaterThan(0);
+    for (const u of recommended) {
+      const params = new URL(u, "http://localhost").searchParams;
+      expect(params.has("tailCursor")).toBe(false);
+      expect(params.get("cursor")).toBe(SERVER_TOKEN);
+      expect(u).not.toContain(encodeURIComponent(LOCAL_TAIL));
+      expect(u).not.toContain(LOCAL_TAIL);
+    }
+  });
+
+  it("never invents a cursor: when the server hands none back, the result has none and the page decides (retry or end)", async () => {
+    global.fetch = vi.fn(async () => new Response(JSON.stringify({ jobs: [], totalCount: null, hasNextPage: true }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+    const res: any = await getLiveJobs({ page: 1, pageSize: 25, sortBy: "match" } as any);
+    expect(res.nextCursor).toBeNull();
+    // Nothing was synthesized from rows or from the page number on this path.
+    expect(res.tailCursor).toBeUndefined();
+  });
 });

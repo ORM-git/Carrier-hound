@@ -124,3 +124,20 @@ export function isStalledCursor(
   if (res.nextCursor) return res.nextCursor === sent || seen.has(res.nextCursor);
   return sent !== null;
 }
+
+/**
+ * What a continuation response does to the cursor the page holds (owner, 15 Dec, via main).
+ *
+ * The server issues the cursor and the page passes it back unchanged. When a page that already sent a cursor comes back
+ * saying there is more but handing none, the position is unknown - and clearing the held cursor to null is how the next
+ * request goes out with no cursor, which the server answers as the first rung (a reset). So the held cursor is KEPT and
+ * the load is reported as `missing`: the page shows Retry at this same continuation, never an endless spinner and never a
+ * restart. A first page (nothing sent) with no cursor is just a list with nothing to continue, and is not `missing`.
+ */
+export function nextContinuation(
+  sent: string | null,
+  res: { hasNextPage?: boolean; nextCursor?: string | null }
+): { cursor: string | null; missing: boolean } {
+  const missing = Boolean(res.hasNextPage) && !res.nextCursor && sent !== null;
+  return { cursor: missing ? sent : (res.nextCursor ?? null), missing };
+}
