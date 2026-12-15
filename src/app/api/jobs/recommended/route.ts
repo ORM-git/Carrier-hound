@@ -161,7 +161,7 @@ async function getHandler(
   deadlineMs: number,
   // Owner, 14 Dec: the deadline answer has to know what this request already resolved about the reader. Filled in as
   // soon as the entitlement read returns, so a deadline that fires later cannot report a paying reader as Free.
-  resolved: { isPro: boolean | null; userId?: string | null; answers?: any } = { isPro: null },
+  resolved: { isPro: boolean | null; userId?: string | null; answers?: any; timingReader?: boolean } = { isPro: null },
   // Owner, 14 Dec: set the moment this request's answer has already gone out (the deadline produced a fallback page).
   // A handler that lost that race keeps running - the deadline cannot cancel it - and it must not then write the
   // caches a healthy reader will be served from, or keep doing the work that follows.
@@ -291,6 +291,10 @@ async function getHandler(
     // Handler entry, before the pre-pool group. Those four reads run before `strictStart` and were therefore
     // invisible in Server-Timing: the header reported ~1.7s while the client waited ~3.4s. Measured, not inferred.
     const handlerStart = Date.now();
+    // The per-phase Server-Timing marks (strict, windowed, cheapprobe, poolcache) name how this route is built, which
+    // is internal. A resolved reader keeps the full split - the perf lane measures through it, walking as the QA
+    // account - and anyone else gets one coarse total. Owner, 16 Dec.
+    let timingReader = false;
     // The saved eligibility preference, read with the other prefs. Undefined means "never chose", which is on.
     let eligibilityFilterPref: boolean | undefined;
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
@@ -298,6 +302,12 @@ async function getHandler(
       const token = authHeader.replace("Bearer ", "").trim();
       try {
         const { data: { user } } = await supabaseAdmin.auth.getUser(token);
+        if (user) {
+          timingReader = true;
+          // GET owns the post-handler marks and the deadline fallback is a different function, so the verdict travels
+          // on the object all three already share.
+          resolved.timingReader = true;
+        }
         if (user) {
           isSignedIn = true;
           signedInUserId = user.id;
@@ -1172,6 +1182,9 @@ async function getHandler(
     // Tiers stop here; the remainder belongs to the windowed last resort, then to the cheap read.
     const tierDeadline = cappedBy(Date.now() + TIER_BUDGET_MS);
     const serverTiming: string[] = [];
+    /** The header value: the full split for a resolved reader, one coarse total for anyone else. */
+    const timingHeaderValue = (totalMs: number) =>
+      timingReader ? [...serverTiming, `total;dur=${Math.round(totalMs)}`].join(", ") : `total;dur=${Math.round(totalMs)}`;
     let poolDegraded = false;
     // Owner, 11 Dec: which path served the rows, or null for a healthy answer. This is the value the response
     // repeats in `degraded` and in x-cm-degraded, so how often each fallback runs is measurable from logs.
@@ -1477,10 +1490,10 @@ async function getHandler(
           // the route - the page already retries once.
           log.error("Recommended pool, windowed pool and cheap recent read all failed; answering 503", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized });
           degradedReason = "pool-timeout-empty";
-          serverTiming.push(`total;dur=${Date.now() - strictStart}`);
+
           return respond(
             { error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: degradedReason },
-            { status: 503, headers: { "x-cm-degraded": degradedReason, "Retry-After": "2", "Server-Timing": serverTiming.join(", ") } }
+            { status: 503, headers: { "x-cm-degraded": degradedReason, "Retry-After": "2", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }
           );
         }
       }
@@ -2565,7 +2578,7 @@ async function getHandler(
       serverTiming.push(`total;dur=${Date.now() - strictStart}`);
       return respond(
         { error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "pool-timeout-empty" },
-        { status: 503, headers: { "x-cm-degraded": "pool-timeout-empty", "Retry-After": "2", "Server-Timing": serverTiming.join(", ") } }
+        { status: 503, headers: { "x-cm-degraded": "pool-timeout-empty", "Retry-After": "2", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }
       );
     }
     return respond({
@@ -2766,7 +2779,7 @@ async function getHandler(
       "x-cm-relaxed": servedRelaxations.length > 0 ? servedRelaxations.join(",") : "none",
       ...(degradedReason ? { "x-cm-degraded": degradedReason } : {}),
       ...(fallbackWindowDays ? { "x-cm-windowed": String(fallbackWindowDays) } : {}),
-      "Server-Timing": [...serverTiming, `total;dur=${Date.now() - strictStart}`].join(", "),
+      "Server-Timing": timingHeaderValue(Date.now() - strictStart),
     } });
   } catch (err: any) {
     baseLog.error("Unhandled error in /api/jobs/recommended", routeErrorContext("GET /api/jobs/recommended", err));
@@ -2794,7 +2807,7 @@ async function cheapDegradedResponse(
   elapsedMs: number,
   budgetMs: number,
   cfEnv?: Record<string, any>,
-  resolved: { isPro: boolean | null; userId?: string | null; answers?: any } = { isPro: null },
+  resolved: { isPro: boolean | null; userId?: string | null; answers?: any; timingReader?: boolean } = { isPro: null },
 ): Promise<Response> {
   // Owner, 14 Dec: this answer is composed before the entitlement read has completed, so the one thing it can know is
   // whether the request carried a session. A signed-in reader gets no Free verdict from it. Measured live: a signed-in
@@ -2815,7 +2828,8 @@ async function cheapDegradedResponse(
         // this header to decide whether rungs gave way.
         "x-cm-relaxed": relaxedHeader,
         ...(status >= 500 ? { "Retry-After": "2" } : {}),
-        "Server-Timing": `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"`,
+        // The deadline mark names an internal budget; an unresolved reader gets the coarse total like every other path.
+        "Server-Timing": resolved.timingReader ? `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"` : `total;dur=${Math.round(elapsedMs)}`,
       },
     });
     response.headers.set("X-CM-Request-ID", timing.requestId);
@@ -3041,6 +3055,8 @@ export async function GET(req: Request) {
   const flagMs = stopFlagRead();
   if (paused) return appendServerTiming(platformPausedResponse("PLATFORM_JOBS_API_PAUSED"), "flags", flagMs);
   const stopSerialized = startTiming();
+  // GET owns the post-handler marks, but the reader's verdict is decided inside the handler, so it is carried out here.
+  let timingReader = false;
   const response = await withRouteSpan("/api/jobs/recommended", req, () => {
     let cfEnv: Record<string, any> | undefined;
     try {
@@ -3055,7 +3071,7 @@ export async function GET(req: Request) {
         const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(RECOMMENDED_DEADLINE_ENV, cfEnv));
         // The race resolves with which side won; the fallback is async, so it runs after the race rather than
         // inside onExpire (which must return the same type the handler does).
-        const resolved: { isPro: boolean | null; userId?: string | null; answers?: any } = { isPro: null };
+        const resolved: { isPro: boolean | null; userId?: string | null; answers?: any; timingReader?: boolean } = { isPro: null };
         const abandoned: { value: boolean } = { value: false };
         return withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired"; elapsedMs: number }>(
           async () => ({ kind: "handler", res: await getHandler(req, timing, deadlineMs, resolved, abandoned) }),
@@ -3065,13 +3081,24 @@ export async function GET(req: Request) {
             abandoned.value = true;
             return { kind: "expired", elapsedMs };
           },
-        ).then((outcome) => outcome.kind === "handler"
-          ? outcome.res
-          : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv, resolved));
+        ).then((outcome) => {
+          timingReader = Boolean(resolved.timingReader);
+          return outcome.kind === "handler"
+            ? outcome.res
+            : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv, resolved);
+        });
     });
   });
   // `serialized` is the point the handler returned a response whose body already exists, so route work can be told
   // apart from what happens to the response afterwards (15 Dec).
+  // The post-handler marks are phases too (app, flags, middleware, serialized), so they follow the same rule: only a
+  // reader whose session resolved gets them.
+  if (!timingReader) {
+    if (!response.headers.get("Server-Timing")) {
+      response.headers.set("Server-Timing", `total;dur=${Math.round(stopApp())}`);
+    }
+    return response;
+  }
   appendServerTiming(response, "serialized", stopSerialized());
   const middlewareMs = middlewareTimingFrom(req.headers);
   if (middlewareMs !== null) appendServerTiming(response, "middleware", middlewareMs, "pre-handler");

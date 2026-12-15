@@ -15,13 +15,15 @@ vi.mock("@/lib/flags/flagOverrides", async (importOriginal) => {
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: {} }) }));
 // The handler behind the gate is not what this test is about, and it needs a live database: stand it in.
 const handlerRan = vi.fn();
+// What the stubbed handler returns in Server-Timing. Empty by default: the real handler narrows its own marks to one
+// coarse total for an anonymous reader, so a stub that speaks for it must not hand out per-phase names either.
+let handlerTiming = "";
 vi.mock("@/lib/monitoring/tracing", () => ({
   withRouteSpan: async (_route: string, _req: Request, _fn: () => Promise<Response>) => {
     handlerRan();
-    return new Response(JSON.stringify({ ok: true }), {
-      status: 200,
-      headers: { "content-type": "application/json", "server-timing": "pool;dur=7" },
-    });
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (handlerTiming) headers["server-timing"] = handlerTiming;
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
   },
 }));
 
@@ -33,6 +35,7 @@ const req = (url: string) => new Request(`http://localhost${url}`);
 beforeEach(() => {
   runtimeFlagOn.mockReset();
   handlerRan.mockReset();
+  handlerTiming = "";
 });
 
 describe("PLATFORM_JOBS_API_PAUSED on a cold isolate", () => {
@@ -56,30 +59,39 @@ describe("PLATFORM_JOBS_API_PAUSED on a cold isolate", () => {
     expect(handlerRan).not.toHaveBeenCalled();
   });
 
-  it("an unpaused platform serves, and the flag read is timed on the real answer", async () => {
+  it("an unpaused platform serves, and an anonymous reader gets one coarse total", async () => {
+    // Owner, 16 Dec: the phase names describe how the route is built, so only a reader whose session resolved sees
+    // them. This harness stubs the handler, so every request here is anonymous; the resolved reader's marks (app,
+    // flags, middleware, serialized) are pinned in recommended/__tests__/route.test.ts against the real handler.
     runtimeFlagOn.mockResolvedValue(false);
     const res = await recommendedGET(req("/api/jobs/recommended?page=1&pageSize=25"));
     expect(res.status).toBe(200);
     expect(handlerRan).toHaveBeenCalledTimes(1);
     const timing = res.headers.get("server-timing") || "";
-    expect(timing).toMatch(/^pool;dur=7/); // the handler's own marks are kept
-    expect(timing).toMatch(/flags;dur=\d+/); // and the pre-handler read is now visible
+    // The wrapper's fallback: a handler that reported nothing still gives an anonymous reader one coarse total.
+    expect(timing).toMatch(/^total;dur=\d+$/);
   });
 
-  it("publishes the middleware's own time and the serialisation point", async () => {
+  it("leaves an anonymous reader's own coarse total alone instead of stacking a second one", async () => {
+    runtimeFlagOn.mockResolvedValue(false);
+    handlerTiming = "total;dur=42";
+    const res = await recommendedGET(req("/api/jobs/recommended?page=1&pageSize=25"));
+    expect(res.headers.get("server-timing")).toBe("total;dur=42");
+  });
+
+  it("keeps the middleware and serialisation marks away from an anonymous reader", async () => {
+    // The same rule covers the post-handler marks: middleware names the layer, serialized and app name where route
+    // work ends. A resolved reader keeps them (route.test.ts); an anonymous one gets the coarse total alone.
     runtimeFlagOn.mockResolvedValue(false);
     const withMiddleware = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
       headers: { "x-cm-mw-ms": "17" },
     });
     const res = await recommendedGET(withMiddleware);
     const timing = res.headers.get("server-timing") || "";
-    // Pre-handler work, named so it cannot be read as route work.
-    expect(timing).toMatch(/middleware;dur=17;desc="pre-handler"/);
-    // The point the handler returned a response whose body already exists.
-    expect(timing).toMatch(/serialized;dur=\d+/);
-    expect(timing).toMatch(/app;dur=\d+/);
-    // Order matters for reading: the route's own marks come first, then what surrounds them.
-    expect(timing.indexOf("serialized")).toBeLessThan(timing.indexOf("app"));
+    expect(timing).toMatch(/^total;dur=\d+$/);
+    expect(timing).not.toContain("middleware;dur");
+    expect(timing).not.toContain("serialized;dur");
+    expect(timing).not.toContain("app;dur");
   });
 
   it("says nothing about middleware when the header is absent", async () => {
