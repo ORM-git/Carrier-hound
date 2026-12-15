@@ -537,14 +537,14 @@ export default function PricingPage() {
   ];
 
   const pricingContent = (
-    <div data-cm-align="pricing-column" className="w-full max-w-5xl mx-auto px-4 pt-12 min-[0px]:pt-[49px] pb-8 flex flex-col gap-12 cm-pricing-font">
+    <div data-cm-align="pricing-column" className="w-full max-w-5xl mx-auto px-4 pt-2 md:pt-[49px] pb-8 flex flex-col gap-4 md:gap-12 cm-pricing-font">
       {/* Header */}
       <header className="text-center max-w-2xl mx-auto">
         {/* A way back to the feed without paying (main, 15 Dec). A reader who has just seen the demo and the plans has
             no other exit that does not involve buying: the page carries ?next but nothing followed it, so the one step
             the funnel depends on - coming back to the feed - had no control. Honours ?next when the arrival carried
             one, otherwise the jobs feed. */}
-        <div className="mb-4 text-left">
+        <div className="mb-2 md:mb-4 text-left">
           <Link
             href={returnTo || "/jobs"}
             data-testid="pricing-back-to-jobs"
@@ -557,7 +557,7 @@ export default function PricingPage() {
         <h1 className="text-3xl font-semibold text-[#090E34] dark:text-white tracking-tight leading-tight">
           Plans and pricing
         </h1>
-        <p className="mt-4 text-base text-slate-600 dark:text-slate-400 leading-relaxed">
+        <p className="mt-2 md:mt-4 text-base text-slate-600 dark:text-slate-400 leading-relaxed">
           <span className="">Full access to verified jobs you won't find on regular job boards.</span>{" "}
           <span className="hidden whitespace-normal break-words ">
             {isAutoRenewEnabled ? `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.` : "One-time payment, no auto-renewal."}
@@ -583,7 +583,7 @@ export default function PricingPage() {
       {returnTo && (
         <p
           data-testid="pricing-return-to-job"
-          className="-mt-6 text-center text-sm text-slate-600 dark:text-slate-400"
+          className="md:-mt-6 text-center text-sm text-slate-600 dark:text-slate-400"
         >
           You came here from a job. Once the payment is confirmed you go straight back to it, unlocked.
         </p>
@@ -592,21 +592,21 @@ export default function PricingPage() {
       {pendingPayment && <PaymentProcessingNotice payment={pendingPayment} />}
 
       {isBillingEnabled && promoCode && (
-        <p className="-mt-6 text-center text-sm text-slate-600 dark:text-slate-400">
+        <p className="md:-mt-6 text-center text-sm text-slate-600 dark:text-slate-400">
           Code {promoCode} applied.{" "}
           <button type="button" onClick={removePromo} className="underline font-medium text-[#2563EB]">Remove code</button>
         </p>
       )}
       {isBillingEnabled && !promoCode && (
-        <form className="-mt-6 mx-auto flex w-full max-w-[520px] flex-wrap items-center justify-center gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); void applyPromo(); }}>
-          <label htmlFor="promo-code" className="text-slate-600 dark:text-slate-400">Have a promo code?</label>
-          <input id="promo-code" value={promoInput} onChange={(e) => setPromoInput(e.target.value)} maxLength={24} autoComplete="off" className="w-40 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-slate-900 dark:bg-transparent dark:text-white" />
-          <button type="submit" disabled={promoBusy || !promoInput.trim()} className="rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-800 disabled:opacity-50 dark:text-white">Apply</button>
+        <form className="md:-mt-6 mx-auto flex w-full max-w-[520px] flex-nowrap md:flex-wrap items-center justify-center gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); void applyPromo(); }}>
+          <label htmlFor="promo-code" className="sr-only md:not-sr-only text-slate-600 dark:text-slate-400">Have a promo code?</label>
+          <input id="promo-code" value={promoInput} onChange={(e) => setPromoInput(e.target.value)} maxLength={24} autoComplete="off" placeholder="Promo code" className="w-full min-w-0 flex-1 md:w-40 md:flex-none rounded-md border border-slate-300 bg-white px-3 py-1.5 text-slate-900 dark:bg-transparent dark:text-white" />
+          <button type="submit" disabled={promoBusy || !promoInput.trim()} className="shrink-0 rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-800 disabled:opacity-50 dark:text-white">Apply</button>
           {promoMsg && <p role="status" className="w-full text-center text-xs text-red-600">{promoMsg}</p>}
         </form>
       )}
       {isBillingEnabled && !promoCode && offerEligible && (
-        <p className="-mt-3 text-center text-sm text-slate-600 dark:text-slate-400">
+        <p className="md:-mt-3 text-center text-sm text-slate-600 dark:text-slate-400">
           No code?{" "}
           <button
             type="button"
@@ -621,7 +621,7 @@ export default function PricingPage() {
 
       {/* Mobile (<md): one radio group picks the plan; only the selected card (and its Buy button) shows.
           md+: the three cards side by side, unchanged. */}
-      <fieldset data-testid="mobile-plan-picker" className=" -mb-6 max-w-[520px] mx-auto w-full">
+      <fieldset data-testid="mobile-plan-picker" className=" md:-mb-6 max-w-[520px] mx-auto w-full">
         <legend className="sr-only">Choose a plan</legend>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Choose a plan">
           {paidPlansToDisplay.map((plan) => {
@@ -697,7 +697,7 @@ export default function PricingPage() {
                   ❤️ Recommended for you
                 </div>
               )}
-              <div className="flex items-center justify-between gap-2 min-h-[28px] min-[0px]:min-h-0">
+              <div className="hidden items-center justify-between gap-2 min-h-[28px] min-[0px]:min-h-0">
                 <h2 className="text-xl min-[0px]:leading-[normal] font-semibold text-[#090E34] dark:text-white">{plan.name}</h2>
                 {isPopular && (
                   <span className="hidden inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#2563EB] text-white">
@@ -711,7 +711,7 @@ export default function PricingPage() {
                 const discounted = !!offer;
                 const shownPrice = discounted ? offerPriceINR(plan.price, offer.offer) : plan.price;
                 return (
-                  <div className=" mt-4">
+                  <div className={cnTokens(" mt-4", !discounted && "hidden")}>
                     <div className="text-[17px] leading-[normal] text-[#090E34] dark:text-white pb-[14px] border-b border-[#E2E8F0] dark:border-slate-800">
                       {discounted && <s className="text-[#64748B] mr-1">{formatPriceINR(plan.price)}</s>}
                       <b className="font-semibold">{formatPriceINR(shownPrice)}</b>{" "}
