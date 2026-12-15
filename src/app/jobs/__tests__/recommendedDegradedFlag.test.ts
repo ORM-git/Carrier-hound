@@ -46,8 +46,13 @@ describe("recommended path: degraded 200", () => {
   it("a pool fallback that widened the list raises no notice; a deadline fallback does", async () => {
     const jobs = Array.from({ length: 25 }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" }));
     const pool = await run({ jobs, totalCount: 400, degraded: "pool-timeout" });
+    // Main, 15 Dec: the reason is NAMED here now, not absent. A named reason is strictly more information, and the
+    // notice is gated separately by widerSet, which stays deadline-fallback only and is asserted on the line above.
+    // The absence was not neutral: a degraded answer with rows and no reason is what produced "degraded answer
+    // carried 25 rows: unnamed" on a real reader's page (Sentry CAREERMONKE-9, 20:37, build 8e69cf9f), because the
+    // page reports that answer through reportNonDeadlineDegradedAnswer, whose fallback name is "unnamed".
     expect(pool.widerSet).toBeUndefined();
-    expect(pool.degradedReason).toBeUndefined();
+    expect(pool.degradedReason).toBe("pool-timeout");
     expect(pool.isDegraded).toBe(true);
     const deadline = await run({ jobs, totalCount: 400, degraded: "deadline-fallback" });
     expect(deadline.widerSet).toBe(true);

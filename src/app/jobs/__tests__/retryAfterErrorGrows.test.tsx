@@ -5,7 +5,7 @@
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { fixtureJob, flush, installBrowserStandIns, page, range, resetHarness, h } from "./jobsHarness";
+import { deferred, fixtureJob, flush, installBrowserStandIns, page, range, resetHarness, h } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
 vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
@@ -101,5 +101,39 @@ describe("a retry after a 503 must be able to succeed", () => {
     await flush(20);
     await idle();
     expect(cards()).toBeGreaterThan(before);
+  });
+
+  it("shows a loading state while the retry is in flight, so the press is not silent", async () => {
+    // Main, 15 Dec: a control that asks again with no feedback is its own small failure. The tail must say it is
+    // working for as long as the request is out.
+    h.desktop = true;
+    let degradedOnce = false;
+    const held = deferred<any>();
+    h.transport = async ({ cursor }: any) => {
+      if (!cursor) return { ...page(jobs(range(1, 25)), true), nextCursor: "c1" };
+      if (!degradedOnce) {
+        degradedOnce = true;
+        return { jobs: [], totalCount: null, nextCursor: null, hasNextPage: false, isDegraded: true, degradedReason: "pool-timeout" } as any;
+      }
+      return held.promise;
+    };
+    window.history.replaceState(null, "", "/jobs");
+    render(<JobsPage />);
+    await flush();
+    await idle();
+    await act(async () => { window.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 })); });
+    await flush(20);
+    await idle();
+
+    const control = screen.queryByRole("button", { name: /Retry|Load More Verified Positions/ });
+    expect(control).not.toBeNull();
+    fireEvent.click(control!);
+    await flush(5);
+    // While the request is out, the tail says so (and the button is not offered as a live button).
+    expect(screen.queryByText("Loading Positions...")).not.toBeNull();
+    await act(async () => { held.resolve({ ...page(jobs(range(26, 50)), true), nextCursor: "c2" }); });
+    await flush(20);
+    await idle();
+    expect(cards()).toBeGreaterThan(25);
   });
 });

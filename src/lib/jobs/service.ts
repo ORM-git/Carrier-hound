@@ -2327,64 +2327,95 @@ export async function getAllActiveJobs(): Promise<LiveJob[]> {
   return singleFlight("jobs:getAllActiveJobs", loadAllActiveJobs);
 }
 
+/** One jobs_public row as the cached corpus shape. Shared by the complete read and the partial one. */
+function mapActiveJobRow(row: any): LiveJob {
+  return {
+    id: row.id,
+    title: row.title || "Untitled Position",
+    company: "Verified Employer",
+    location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+    date: formatPostedDate(row.posted_at || row.created_at),
+    salary: "",
+    category: row.category || "other",
+    remote: Boolean(row.remote),
+    remoteScope: row.remote_scope || undefined,
+    remoteEligibility: row.remote_eligibility || undefined,
+    country: displayCountry(row.country_code, row.country),
+    type: wireJobType(row.job_type),
+    directSource: Boolean(row.verified),
+    applyUrl: "",
+    applyDestination: classifyApplyDestination(""),
+    description: "",
+    skills: [],
+    postedAt: row.posted_at || row.created_at,
+    firstSeenAt: row.first_seen_at ?? null,
+  };
+}
+
 async function loadAllActiveJobs(): Promise<LiveJob[]> {
   const now = Date.now();
   try {
     const supabase = createClient();
-    const { count } = await supabase
+    const { count, error: countError } = await supabase
       .from("jobs_public")
       .select("id", { count: "exact", head: true }).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
-    const total = count || 1000;
+    // A count that did not answer is not a count of 1,000: defaulting to it reads ONE chunk and then treats it as the
+    // whole corpus, which is the same defect as a failed chunk by a quieter route. The count only decides how many
+    // chunks to ask for; whether the result is complete is decided below, from the rows.
+    const countKnown = !countError && typeof count === "number";
+    const total = countKnown ? (count as number) : 1000;
     const CHUNK_SIZE = 1000;
-    const numChunks = Math.min(Math.ceil(total / CHUNK_SIZE), 3); // Load up to 3000 rows max for active pool
+    const numChunks = Math.max(1, Math.min(Math.ceil(total / CHUNK_SIZE), 3)); // Load up to 3000 rows max for active pool
 
-    const chunkPromises = [];
-    for (let i = 0; i < numChunks; i++) {
+    const readChunk = (i: number) => {
       const from = i * CHUNK_SIZE;
       const to = from + CHUNK_SIZE - 1;
-      chunkPromises.push(
-        supabase
-          .from("jobs_public")
-          .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
-          .eq("is_active", true)
-          .eq("status", "active")
-          .range(from, to)
-      );
-    }
+      return supabase
+        .from("jobs_public")
+        .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
+        .eq("is_active", true)
+        .eq("status", "active")
+        .range(from, to);
+    };
+    // A failed chunk IS distinguishable on this path: PostgREST answers { data: null, error }, and an empty range
+    // answers { data: [], error: null }. The old read dropped any chunk without data and then cached whatever was
+    // left, so one failed chunk of three cached two thirds of the active set for the full TTL as if it were all of
+    // it. Missing rows here are not a smaller answer, they are a wrong one: this loader is the corpus.
+    const isFailed = (res: any) => Boolean(res?.error) || !Array.isArray(res?.data);
+    const results: any[] = await Promise.all(Array.from({ length: numChunks }, (_, i) => readChunk(i)));
 
-    const results = await Promise.all(chunkPromises);
+    // One retry of exactly the chunks that failed. A single retry, because the caller is a page render and the point
+    // is to recover a transient read, not to turn a broken dependency into a slow one.
+    const failedIdx = results.map((res, i) => (isFailed(res) ? i : -1)).filter((i) => i >= 0);
+    if (failedIdx.length > 0) {
+      const retried = await Promise.all(failedIdx.map((i) => readChunk(i)));
+      failedIdx.forEach((chunkIndex, k) => { results[chunkIndex] = retried[k]; });
+    }
+    // With no count to bound the read, a full last chunk cannot be told apart from a corpus that continues past the
+    // three-chunk cap, so it is not a complete set either.
+    const lastChunkFull = (results[numChunks - 1]?.data?.length ?? 0) >= CHUNK_SIZE;
+    const incomplete = results.some(isFailed) || (!countKnown && lastChunkFull);
     const allRows: any[] = [];
     for (const res of results) {
-      if (res.data) {
+      if (Array.isArray(res?.data)) {
         allRows.push(...res.data);
       }
     }
 
+    if (incomplete) {
+      // Serve the rows that did arrive, but never cache them: a partial corpus cached for five minutes is the failure
+      // this guard exists to prevent, and the next call has to be free to read the missing chunk again.
+      log.warn("getAllActiveJobs: the active corpus was not read in full; serving partial rows without caching", {
+        chunks: numChunks, failedChunks: failedIdx.length, countKnown, lastChunkFull,
+      });
+      return allRows.map(mapActiveJobRow);
+    }
+
     if (allRows.length > 0) {
-      const mapped: LiveJob[] = allRows.map((row: any) => ({
-        id: row.id,
-        title: row.title || "Untitled Position",
-        company: "Verified Employer",
-        location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-        date: formatPostedDate(row.posted_at || row.created_at),
-        salary: "",
-        category: row.category || "other",
-        remote: Boolean(row.remote),
-        remoteScope: row.remote_scope || undefined,
-        remoteEligibility: row.remote_eligibility || undefined,
-        country: displayCountry(row.country_code, row.country),
-        type: wireJobType(row.job_type),
-        directSource: Boolean(row.verified),
-        applyUrl: "",
-        applyDestination: classifyApplyDestination(""),
-        description: "",
-        skills: [],
-        postedAt: row.posted_at || row.created_at,
-        firstSeenAt: row.first_seen_at ?? null,
-      }));
+      const mapped: LiveJob[] = allRows.map(mapActiveJobRow);
 
       cachedAllActiveJobs = mapped;
       cacheTimestamp = now;
