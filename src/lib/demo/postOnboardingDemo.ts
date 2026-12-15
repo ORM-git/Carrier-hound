@@ -39,15 +39,10 @@ export interface PostOnboardingDemoInput {
   onboardingCompletedAt: string | null | undefined;
   /** Whether this account has already been shown (or dismissed) the post-onboarding demo in this browser. */
   dismissed: boolean;
-  /**
-   * Whether the feed can score this reader's rows - the demo's real precondition.
-   *
-   * It used to be "the account has a confirmed candidate profile", which was wrong: onboarding's step-2 upload writes
-   * the resume profile the FEED scores with and does not write candidate_profiles.confirmed_at, so checking the
-   * candidate profile excluded exactly the readers this funnel creates (measured on live, 15 Dec:
-   * xbsuryakant+cmdemo1220 finished onboarding with a parsed resume, the feed scored 99%, and the demo never ran).
-   */
-  scoresAvailable: boolean;
+  /* No "are there scores" field here: the demo scores its own ten rows, so asking the FEED whether it has a
+     score asks a different question about a different set of rows. Measured on live 15 Dec (careermonke demo 1245,
+     build 71203997): the demo read returned ten scored rows while the feed showed "Not scored yet" on every card, so
+     this gate said no and the reader got the four-step welcome instead of the demo. */
   /** Whether the demo is switched on at all. */
   enabled: boolean;
 }
@@ -59,7 +54,7 @@ export interface PostOnboardingDemoInput {
  * reader this must not surprise.
  */
 export function shouldRunPostOnboardingDemo(input: PostOnboardingDemoInput, since: string = POST_ONBOARDING_DEMO_SINCE): boolean {
-  if (!input.enabled || input.dismissed || !input.scoresAvailable) return false;
+  if (!input.enabled || input.dismissed) return false;
   const completed = input.onboardingCompletedAt ? Date.parse(input.onboardingCompletedAt) : NaN;
   const cutoff = Date.parse(since);
   if (!Number.isFinite(completed) || !Number.isFinite(cutoff)) return false;
@@ -93,11 +88,12 @@ export function markPostOnboardingDemoSeen(userId: string | null | undefined): v
  * because the legacy welcome is gated on the decision being "none", that reader got neither the demo nor the welcome.
  * Worse than either, and a regression for readers who get the welcome today (main, 15 Dec).
  */
-export type PostDemoGate = "wait" | "scored" | "none";
+export type PostDemoGate = "wait" | "ready" | "none";
 
-export function resolvePostDemoGate(input: { loading: boolean; firstScore: number | null | undefined }): PostDemoGate {
+export function resolvePostDemoGate(input: { loading: boolean; rows: number | null | undefined }): PostDemoGate {
   if (input.loading) return "wait";
-  return typeof input.firstScore === "number" ? "scored" : "none";
+  // "ready" is the feed answering with rows, which is all the demo needs: it brings its own scored rows.
+  return typeof input.rows === "number" && input.rows > 0 ? "ready" : "none";
 }
 
 /**

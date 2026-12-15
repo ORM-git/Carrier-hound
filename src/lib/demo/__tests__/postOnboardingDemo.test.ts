@@ -11,7 +11,7 @@ import {
   shouldRunPostOnboardingDemo,
 } from "../postOnboardingDemo";
 
-const base = { dismissed: false, scoresAvailable: true, enabled: true };
+const base = { dismissed: false, enabled: true };
 const justAfter = "2026-12-14T19:31:00.000Z";
 const justBefore = "2026-12-14T19:29:00.000Z";
 const longBefore = "2026-12-01T09:00:00.000Z";
@@ -38,11 +38,17 @@ describe("who gets the post-onboarding demo", () => {
     }
   });
 
-  it("does not run twice, without scores to show, or when the demo is switched off", () => {
+  it("does not run twice, or when the demo is switched off", () => {
     const at = justAfter;
     expect(shouldRunPostOnboardingDemo({ ...base, dismissed: true, onboardingCompletedAt: at })).toBe(false);
-    expect(shouldRunPostOnboardingDemo({ ...base, scoresAvailable: false, onboardingCompletedAt: at })).toBe(false);
     expect(shouldRunPostOnboardingDemo({ ...base, enabled: false, onboardingCompletedAt: at })).toBe(false);
+  });
+
+  it("runs for a reader whose feed carries no scores at all, because the demo scores its own rows", () => {
+    // Measured on live 15 Dec (careermonke demo 1245, build 71203997): the feed showed "Not scored yet" on every card
+    // while the demo's own read returned ten scored rows. The old rule asked the feed, said no, and the reader got the
+    // four-step welcome instead. The demo's precondition is the onboarding timestamp and its own rows, nothing else.
+    expect(shouldRunPostOnboardingDemo({ ...base, onboardingCompletedAt: justAfter })).toBe(true);
   });
 
   it("is per account, and its key is not the old first-run one", () => {
@@ -64,19 +70,22 @@ describe("who gets the post-onboarding demo", () => {
 
 describe("what the page does while it waits for the feed", () => {
   it("waits only while the feed is loading", () => {
-    expect(resolvePostDemoGate({ loading: true, firstScore: undefined })).toBe("wait");
-    expect(resolvePostDemoGate({ loading: true, firstScore: 91 })).toBe("wait");
+    expect(resolvePostDemoGate({ loading: true, rows: undefined })).toBe("wait");
+    expect(resolvePostDemoGate({ loading: true, rows: 25 })).toBe("wait");
   });
 
-  it("decides as soon as the feed has settled - a settled feed with no score is a NO, not a wait", () => {
-    expect(resolvePostDemoGate({ loading: false, firstScore: 91 })).toBe("scored");
-    expect(resolvePostDemoGate({ loading: false, firstScore: null })).toBe("none");
-    expect(resolvePostDemoGate({ loading: false, firstScore: undefined })).toBe("none");
+  it("decides as soon as the feed has settled with rows, scored or not", () => {
+    // The demo carries its own scores, so a settled feed with rows is the answer either way; the number is the feed's
+    // business, not the demo's.
+    expect(resolvePostDemoGate({ loading: false, rows: 25 })).toBe("ready");
+    expect(resolvePostDemoGate({ loading: false, rows: 3 })).toBe("ready");
+    expect(resolvePostDemoGate({ loading: false, rows: 0 })).toBe("none");
+    expect(resolvePostDemoGate({ loading: false, rows: null })).toBe("none");
   });
 
   it("a settled feed with no rows is a NO, so the legacy welcome is not left waiting on a demo that will not come", () => {
     // This is the case that was broken: the reader got neither the demo nor the welcome.
-    expect(resolvePostDemoGate({ loading: false, firstScore: undefined })).toBe("none");
+    expect(resolvePostDemoGate({ loading: false, rows: 0 })).toBe("none");
     // "none" is exactly what the welcome effect requires before it opens (page.tsx: postDemoDecision !== "none").
   });
 });
