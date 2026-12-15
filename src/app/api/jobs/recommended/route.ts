@@ -2606,7 +2606,9 @@ async function cheapDegradedResponse(
     const scoreAnswers = resolved?.answers ?? (resolved?.userId
       ? await readEdgePayload<any>(edgeCacheKey(req.url, `feedanswers:v1:${resolved.userId}`))
       : null);
-    const scoreNow = Date.now();
+    // The one reference instant for this answer, the same rule the handler follows: every score and revision below is
+    // computed at it, never at a fresh Date.now() per row.
+    const scoredAt = Date.now();
     const rowLimit = scoreAnswers ? Math.min(pageSize, DEGRADED_SCORED_ROWS) : pageSize;
     const excludedParse = parseExcludedSkillParams(params);
     const excludedSkillKeys = hasServiceKey && excludedParse.ok ? excludedParse.keys : [];
@@ -2704,7 +2706,7 @@ async function cheapDegradedResponse(
       firstSeenAt: row.first_seen_at ?? null,
       logoUrl: row.logo_url ?? null,
       logo_url: row.logo_url ?? null,
-      matchScore: scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoreNow) : null,
+      matchScore: scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null,
     } : {
       id: row.id,
       title: row.title || "Untitled Position",
@@ -2730,7 +2732,7 @@ async function cheapDegradedResponse(
       firstSeenAt: row.first_seen_at ?? null,
       logoUrl: null,
       logo_url: null,
-      matchScore: scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoreNow) : null,
+      matchScore: scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null,
     });
     // A page that carries rows must not look like the end of the list. This answer has no total (unknown, never a
     // false zero) and used to carry neither a cursor nor hasNextPage, so the reader's page had nothing to continue
