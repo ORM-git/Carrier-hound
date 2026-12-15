@@ -429,9 +429,8 @@ export default function PhoneVideoFilters({
                 className="cm-vf-update"
                 type="button"
                 onClick={apply}
-                // Owner, 14 Dec: for a locked reader the only editable control is the job category, so Update stays
-                // disabled until one is picked instead of inviting a tap that cannot change anything.
-                disabled={locked && !draft.category}
+                // For a locked reader only the category is editable. An empty draft still changes an applied category.
+                disabled={locked && draft.category === filters.category}
               >
                 Update
               </button>

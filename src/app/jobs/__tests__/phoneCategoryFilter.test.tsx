@@ -156,6 +156,39 @@ describe("a phone category pick applies the page's category filter", () => {
     expect(trigger.queryByText(/^\d+$/)).toBeNull();
   });
 
+  it("lets a Free phone reader apply and clear the final category without changing saved preferences", async () => {
+    h.user = { id: "fx-free", email: "free@example.invalid" };
+    h.isPro = false;
+    const savedCategories = ["engineering"];
+    h.prefs = { ...basePrefs, categories: savedCategories };
+    const originalPrefs = structuredClone(h.prefs);
+    const categoryParam = () => new URLSearchParams(window.location.search).get("category");
+
+    render(<JobsPage />);
+    await flush();
+    await openFilterSheet();
+    const drawer = () => within(screen.getByRole("dialog", { name: "Filter positions" }));
+    expect(drawer().getByRole("button", { name: "Job type: Pro feature" })).toBeTruthy();
+    expect((drawer().getByRole("button", { name: "Update" }) as HTMLButtonElement).disabled).toBe(true);
+    await pickCategory("Retail");
+    await applySheet();
+    await waitFor(() => expect(categoryParam()).toBe("retail"));
+    await waitFor(() => expect(h.calls.at(-1)?.category).toBe("retail"));
+
+    await openFilterSheet();
+    fireEvent.click(drawer().getByRole("button", { name: "Remove filter Retail" }));
+    expect(screen.getByLabelText("0 selected filters")).toBeTruthy();
+    expect(categoryParam()).toBe("retail");
+    const requestsBeforeClear = h.calls.length;
+    await applySheet();
+
+    await waitFor(() => expect(categoryParam()).toBeNull());
+    await waitFor(() => expect(h.calls.length).toBeGreaterThan(requestsBeforeClear));
+    expect(h.calls[requestsBeforeClear]?.category ?? "").toBe("");
+    expect(saved).toHaveLength(0);
+    expect(h.prefs).toEqual(originalPrefs);
+  });
+
   it("reopens the sheet with the applied row checked, and clearing the row removes the filter", async () => {
     window.history.replaceState(null, "", "/jobs?category=retail");
     render(<JobsPage />);
