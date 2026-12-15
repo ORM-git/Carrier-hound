@@ -85,6 +85,86 @@ async function pointerReferences(supabaseAdmin: any, userId: string, path: strin
  * profile for ranking (src/lib/onboarding/resumeParse.ts). Parsing happens only after the
  * upload is committed and can never turn a saved upload into an error.
  */
+/**
+ * Deletes the reader's resume outright: the stored document, the pointer row and the parsed facts.
+ *
+ * The reader pressed "Delete resume". A parse record kept afterwards is not an audit trail, it is a copy of their
+ * personal data that the scorer still reads - so all three go. Preferences are NOT touched: those are the reader's
+ * filters and they live in their own rows.
+ *
+ * Every failure is returned, never swallowed: a delete that half-happened and answered 200 is what left a reader
+ * being scored from a resume the product said it had deleted.
+ */
+export async function DELETE(req: Request) {
+  let cfEnv: Record<string, any> | undefined;
+  try {
+    const ctx = getRequestContext();
+    if (ctx?.env) cfEnv = ctx.env as Record<string, any>;
+  } catch {}
+
+  const authHeader = req.headers.get("authorization") || "";
+  if (!authHeader.startsWith("Bearer ")) {
+    return json({ error: "Unauthorized: Missing authentication token" }, 401);
+  }
+
+  let supabaseAdmin: any;
+  try {
+    supabaseAdmin = getSupabaseAdminClient(cfEnv);
+  } catch (err: any) {
+    log.error("Service role client unavailable", { error: err?.message });
+    return json({ error: "Service unavailable" }, 503);
+  }
+
+  const { data: authData, error: authError } = await supabaseAdmin.auth.getUser(authHeader.slice(7).trim());
+  const user = authData?.user;
+  if (authError || !user) {
+    return json({ error: "Unauthorized: Invalid session" }, 401);
+  }
+  const userId = user.id;
+
+  // 1. The pointer row names the document. Read it first so the blob is removed by path, not by guess.
+  const { data: pointer, error: readError } = await supabaseAdmin
+    .from("onboarding_resume_uploads")
+    .select("storage_path")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (readError) {
+    log.error("Resume pointer read failed on delete", { userId, error: readError.message });
+    return json({ error: "Could not read your resume", code: "RESUME_READ_FAILED" }, 500);
+  }
+
+  const storagePath: string | null = pointer?.storage_path ?? null;
+  if (storagePath) {
+    const { error: removeError } = await supabaseAdmin.storage.from(RESUME_BUCKET).remove([storagePath]);
+    if (removeError) {
+      log.error("Resume document delete failed", { userId, error: removeError.message });
+      return json({ error: "Could not delete the resume file", code: "RESUME_DOCUMENT_DELETE_FAILED" }, 500);
+    }
+  }
+
+  // 2. The pointer row, then the parsed facts. Both are the reader's resume; neither survives a delete.
+  const { error: uploadRowError } = await supabaseAdmin
+    .from("onboarding_resume_uploads")
+    .delete()
+    .eq("user_id", userId);
+  if (uploadRowError) {
+    log.error("Resume pointer row delete failed", { userId, error: uploadRowError.message });
+    return json({ error: "Could not delete the resume record", code: "RESUME_UPLOAD_ROW_DELETE_FAILED" }, 500);
+  }
+
+  const { error: parseRowError } = await supabaseAdmin
+    .from("onboarding_resume_profiles")
+    .delete()
+    .eq("user_id", userId);
+  if (parseRowError) {
+    log.error("Parsed resume delete failed", { userId, error: parseRowError.message });
+    return json({ error: "Could not delete the parsed resume", code: "RESUME_PARSE_DELETE_FAILED" }, 500);
+  }
+
+  log.info("Resume deleted", { userId, document: Boolean(storagePath) });
+  return json({ deleted: true, document: Boolean(storagePath) });
+}
+
 export async function POST(req: Request) {
   let cfEnv: Record<string, any> | undefined;
   let waitUntil: ((p: Promise<unknown>) => void) | undefined;

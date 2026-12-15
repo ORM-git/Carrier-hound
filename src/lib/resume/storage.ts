@@ -411,14 +411,38 @@ export async function deleteCandidateProfile(): Promise<void> {
     }
   }
 
-  try {
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      await supabase.from("candidate_profiles").delete().eq("user_id", user.id);
-    }
-  } catch (err) {
-    log.warn("Could not delete candidate profile from Supabase", { error: err });
+  // The delete has to be able to fail loudly. It used to skip when the session read came back empty, swallow a
+  // thrown error, and ignore the response - so a delete that removed nothing still ended in a success toast
+  // (measured 15 Dec on the QA Pro account). Every one of those paths now throws, and the caller reports it.
+  const supabase = createClient();
+  const { data: { user }, error: userError } = await supabase.auth.getUser();
+  if (userError || !user) {
+    throw new Error("Your session expired before your resume could be deleted. Sign in again and try once more.");
+  }
+
+  const { error: profileError } = await supabase.from("candidate_profiles").delete().eq("user_id", user.id);
+  if (profileError) {
+    throw new Error(`Your resume facts were not deleted: ${profileError.message}`);
+  }
+
+  // The resume lives in two stores. candidate_profiles holds the facts the profile page and the scorer read;
+  // onboarding_resume_uploads and onboarding_resume_profiles hold the document and the parse, and only the
+  // service-role route can remove those. A delete that covers one store is what left a reader being scored from a
+  // resume the product said it had deleted.
+  const { data: { session } } = await supabase.auth.getSession();
+  const token = session?.access_token;
+  if (!token) {
+    throw new Error("Your session expired before your resume could be deleted. Sign in again and try once more.");
+  }
+  const res = await fetch("/api/onboarding/resume", {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(
+      `Your resume facts were deleted, but the stored resume could not be removed${body?.code ? ` (${body.code})` : ""}. Try again, or contact support if it keeps failing.`
+    );
   }
 }
 
