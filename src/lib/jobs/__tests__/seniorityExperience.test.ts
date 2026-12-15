@@ -53,6 +53,41 @@ describe("seniorityExperience (checklist #16)", () => {
     expect(r.conflicts).toEqual([{ field: "years", reason: "min_exceeds_max", min: 8, max: 2 }]);
   });
 
+  it("reads a years requirement written in words, keeping the source's own words", () => {
+    // The live Five9 posting (Senior CPQ Developer) that produced "Not stated by this job" on the detail
+    // page: four spelled-out statements, no digits anywhere.
+    const r = seniorityExperience({
+      description:
+        "The ideal candidate is a senior business systems professional with seven or more years of experience, " +
+        "including at least five years of hands-on Salesforce development, at least three years of hands-on CPQ " +
+        "implementation or development, and at least two years of Experience Cloud development.",
+    });
+    // Every statement is read; the contract takes the LOWEST stated minimum, so the four statements
+    // (7, 5, 3, 2) give 2. Which of several stated requirements is "the" requirement is a separate,
+    // open question - see the note in the patch report - and this test pins today's contract, not the
+    // number the tile should eventually print.
+    expect(r.years.min).toBe(2);
+    expect(r.years.evidence.map((e) => e.sourceText).sort()).toEqual([
+      "at least five years",
+      "at least three years",
+      "at least two years",
+      "seven or more years",
+    ]);
+  });
+
+  it("reads a word range, and a word minimum", () => {
+    expect(seniorityExperience({ description: "One to two years of SDR or sales experience, ideally at a startup." }).years)
+      .toMatchObject({ min: 1, max: 2 });
+    expect(seniorityExperience({ description: "Minimum five years of experience working in a Helpdesk environment." }).years)
+      .toMatchObject({ min: 5, max: null });
+  });
+
+  it("ignores a word-number years sentence that is about the company", () => {
+    const r = seniorityExperience({ description: "We have been operating for over twenty years, serving clients worldwide." });
+    expect(r.years.min).toBeNull();
+    expect(r.years.max).toBeNull();
+  });
+
   it("rejects implausible bounds", () => {
     const r = seniorityExperience({ description: "75 years of experience needed." });
     expect(r.years.min).toBeNull();

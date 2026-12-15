@@ -82,6 +82,32 @@ const WORK_CONTEXT = new RegExp(String.raw`${YEAR_WORD}\s+of\s+[a-z][a-z\s/-]{0,
 
 interface YearsHit { min: number | null; max: number | null; sourceText: string; start: number; end: number }
 
+/**
+ * Spelled-out numbers, for the postings that write their requirement in words.
+ *
+ * Owner, 15 Dec 2026: a live Five9 posting (Senior CPQ Developer) reads "seven or more years of experience,
+ * including at least five years of hands-on Salesforce development, at least three years of hands-on CPQ
+ * implementation or development, and at least two years of Experience Cloud development" - and every bound
+ * was stored null, so the detail page told the reader "Not stated by this job" about a requirement the
+ * posting states four times. Every pattern below used to require a digit, and the words are not rare:
+ * measured over 600 rows of the search route (593 carrying a description), 10 more rows state a bound in
+ * words than in digits - 233 before, 243 after - and all 10 read as genuine candidate requirements, none
+ * a company-age sentence.
+ *
+ * Only the number is spelled out here; the guards are the ones the digit patterns already use, so a word
+ * number needs the same experience word in its sentence and is skipped in the same company-history
+ * sentences. The matched fragment is kept in the source's own words, never re-rendered as digits.
+ */
+const WORD_NUMBERS: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, fifteen: 15, twenty: 20,
+};
+const WORD_NUMBER = `(${Object.keys(WORD_NUMBERS).join("|")})`;
+const wordNumber = (token: string | undefined): number | null => {
+  const n = WORD_NUMBERS[(token || "").toLowerCase()];
+  return typeof n === "number" ? n : null;
+};
+
 function yearsHits(description: string): YearsHit[] {
   const hits: YearsHit[] = [];
   // Ranges and open bounds with an explicit years word. Each match is then required to sit inside
@@ -98,6 +124,16 @@ function yearsHits(description: string): YearsHit[] {
     // A plain "5 years of experience": the experience word is the context, so it counts on its own.
     { re: new RegExp(String.raw`(\d{1,2})\s*${YEAR_WORD}\s+of\s+experience`, "gi"),
       read: (m) => ({ min: Number(m[1]), max: Number(m[1]) }) },
+    // The same four shapes with the number spelled out: "at least five years", "seven or more years",
+    // "one to two years", "three years of experience".
+    { re: new RegExp(String.raw`(?:at least|minimum of|minimum|min\.?)\s+${WORD_NUMBER}\s*(?:\+\s*|or more\s*)?${YEAR_WORD}`, "gi"),
+      read: (m) => ({ min: wordNumber(m[1]), max: null }) },
+    { re: new RegExp(String.raw`\b${WORD_NUMBER}\s*(?:\+\s*|or more\s*)${YEAR_WORD}`, "gi"),
+      read: (m) => ({ min: wordNumber(m[1]), max: null }) },
+    { re: new RegExp(String.raw`\b${WORD_NUMBER}\s*(?:-|–|to)\s*${WORD_NUMBER}\s*${YEAR_WORD}`, "gi"),
+      read: (m) => ({ min: wordNumber(m[1]), max: wordNumber(m[2]) }) },
+    { re: new RegExp(String.raw`\b${WORD_NUMBER}\s+${YEAR_WORD}\s+of\s+experience`, "gi"),
+      read: (m) => ({ min: wordNumber(m[1]), max: wordNumber(m[1]) }) },
   ];
   for (const { re, read } of patterns) {
     let m: RegExpExecArray | null;
