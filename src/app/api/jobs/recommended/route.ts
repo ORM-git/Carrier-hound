@@ -17,6 +17,7 @@ import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sh
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
+import { scoreDebugEnabled } from "@/lib/jobs/scoreDebugGate";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION, compareByRecommendedRanking } from "@/lib/matcher/scoring";
@@ -175,6 +176,9 @@ async function getHandler(
     responseStatus = init?.status ?? 200;
     const response = NextResponse.json(body, init);
     response.headers.set("X-CM-Request-ID", timing.requestId);
+    // This answer is per-reader: it carries their scores, their hidden jobs and, with the debug flag on, a
+    // breakdown of their profile. It had no Cache-Control at all, so a shared cache was free to keep it.
+    response.headers.set("Cache-Control", "private, no-store");
     return response;
   };
   const log = baseLog.child({ requestId: timing.requestId });
@@ -2384,7 +2388,9 @@ async function getHandler(
     // Instrumentation only (owner-approved, 15 Dec): `?scoreDebug=1` attaches the parts each printed number was
     // made of, so a flat feed can be read instead of argued about. A request without the param computes nothing
     // extra and gains no field; the flag travels in the URL, so the edge cache never serves one answer for the other.
-    const scoreDebug = new URL(req.url).searchParams.get("scoreDebug") === "1";
+    // Diagnostic output for the scoring lane only: the param alone is not enough, this deployment has to turn it on
+    // with CM_SCORE_DEBUG=1 (main, 15 Dec, after the field turned out to be reachable in production).
+    const scoreDebug = scoreDebugEnabled(req);
     const scoreDebugFor = (row: any) => {
       const answers = displayAnswersFor(row);
       return {
@@ -2787,6 +2793,7 @@ async function cheapDegradedResponse(
       },
     });
     response.headers.set("X-CM-Request-ID", timing.requestId);
+    response.headers.set("Cache-Control", "private, no-store");
     return response;
   };
   try {
