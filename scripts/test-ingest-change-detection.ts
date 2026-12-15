@@ -241,6 +241,62 @@ async function main() {
     inactivePlan.unchanged.length === 0 && inactivePlan.toUpdate[0]?.changedColumns?.join() === 'not-live',
     inactivePlan.toUpdate[0]);
 
+  // ---- 4b. A row's posting date never moves FORWARD (owner, 15 Dec) ---------------------------
+  // The Python lane (scripts/scraper/engine.py) has carried this rule since d581d6c18; the TS lane
+  // wrote whatever date the source sent over the stored one. Same three outcomes here.
+  const lookupColumns = Array.from(new Set([...compareColumns, 'posted_at', 'first_seen_at']));
+  const storedDated = storedRow({ posted_at: '2026-12-08T02:32:24+00:00', first_seen_at: '2026-12-08T02:32:24+00:00' });
+  const datedExisting = await findExistingJobs(fakeClient([storedDated]).client, [payloadRow() as any], { canonical: true, compareColumns: lookupColumns });
+  check('the identity lookup carries the stored date and first_seen_at for the clamp',
+    datedExisting[0]?.row?.posted_at === '2026-12-08T02:32:24+00:00' && datedExisting[0]?.row?.first_seen_at === '2026-12-08T02:32:24+00:00', datedExisting[0]?.row);
+
+  const forwardPayload = payloadRow({ posted_at: '2026-12-15T00:31:33.000Z' });
+  const forwardPlan = planExistingWrites([forwardPayload], [forwardPayload as any], datedExisting, compareColumns);
+  check('a later source date on a re-ingest is not a change at all: the row plans as unchanged',
+    forwardPlan.toUpdate.length === 0 && forwardPlan.unchanged.length === 1, forwardPlan.toUpdate);
+
+  const forwardPlusTitle = payloadRow({ posted_at: '2026-12-15T00:31:33.000Z', title: 'Engineer II' });
+  const forwardPlusPlan = planExistingWrites([forwardPlusTitle], [forwardPlusTitle as any], datedExisting, compareColumns);
+  check('a row updated for another reason does not also take the later date',
+    forwardPlusPlan.toUpdate.length === 1 && forwardPlusPlan.toUpdate[0].changedColumns?.join() === 'title', forwardPlusPlan.toUpdate[0]);
+  const forwardWrite = fakeClient([storedDated]);
+  await updateExistingJobs(forwardWrite.client, forwardPlusPlan.toUpdate, stats(), false, 0);
+  check('the write keeps the stored posting date, and writes the real change',
+    Date.parse(String(forwardWrite.log.rowUpdates[0]?.payload.posted_at)) === Date.parse('2026-12-08T02:32:24+00:00') && forwardWrite.log.rowUpdates[0]?.payload.title === 'Engineer II',
+    forwardWrite.log.rowUpdates[0]?.payload);
+
+  const backwardPayload = payloadRow({ posted_at: '2026-11-30T00:00:00.000Z' });
+  const backwardPlan = planExistingWrites([backwardPayload], [backwardPayload as any], datedExisting, compareColumns);
+  check('a backwards correction still plans an update naming posted_at',
+    backwardPlan.toUpdate.length === 1 && backwardPlan.toUpdate[0].changedColumns?.join() === 'posted_at', backwardPlan.toUpdate[0]);
+  const backwardWrite = fakeClient([storedDated]);
+  await updateExistingJobs(backwardWrite.client, backwardPlan.toUpdate, stats(), false, 0);
+  check('the backwards correction is what the write carries',
+    Date.parse(String(backwardWrite.log.rowUpdates[0]?.payload.posted_at)) === Date.parse('2026-11-30T00:00:00Z'), backwardWrite.log.rowUpdates[0]?.payload);
+
+  const undatedStored = storedRow({ posted_at: null, first_seen_at: '2026-12-01T00:00:00+00:00' });
+  const undatedExisting = await findExistingJobs(fakeClient([undatedStored]).client, [payloadRow() as any], { canonical: true, compareColumns: lookupColumns });
+  const olderThanFirstSeen = payloadRow({ posted_at: '2026-11-20T00:00:00.000Z' });
+  const olderPlan = planExistingWrites([olderThanFirstSeen], [olderThanFirstSeen as any], undatedExisting, compareColumns);
+  const olderWrite = fakeClient([undatedStored]);
+  await updateExistingJobs(olderWrite.client, olderPlan.toUpdate, stats(), false, 0);
+  check('an undated row takes the source date when that date precedes first_seen_at',
+    Date.parse(String(olderWrite.log.rowUpdates[0]?.payload.posted_at)) === Date.parse('2026-11-20T00:00:00Z'), olderWrite.log.rowUpdates[0]?.payload);
+
+  const newerThanFirstSeen = payloadRow({ posted_at: '2026-12-15T00:31:33.000Z' });
+  const newerPlan = planExistingWrites([newerThanFirstSeen], [newerThanFirstSeen as any], undatedExisting, compareColumns);
+  const newerWrite = fakeClient([undatedStored]);
+  await updateExistingJobs(newerWrite.client, newerPlan.toUpdate, stats(), false, 0);
+  check('an undated row does not take a date later than its own first_seen_at',
+    Date.parse(String(newerWrite.log.rowUpdates[0]?.payload.posted_at)) === Date.parse('2026-12-01T00:00:00+00:00'), newerWrite.log.rowUpdates[0]?.payload);
+
+  const unknownPayload = payloadRow({ posted_at: null });
+  const unknownPlan = planExistingWrites([unknownPayload], [unknownPayload as any], datedExisting, compareColumns);
+  const unknownWrite = fakeClient([storedDated]);
+  await updateExistingJobs(unknownWrite.client, unknownPlan.toUpdate, stats(), false, 0);
+  check('an unknown source date writes no posting date over the stored one',
+    unknownPlan.toUpdate.length === 0 && unknownWrite.log.rowUpdates.length === 0, { plan: unknownPlan.toUpdate, log: unknownWrite.log.rowUpdates });
+
   // ---- 5. What the write path actually issues -------------------------------------------------
   // The behaviour on main before this change: every existing hit became a full-row update, so an
   // unchanged row cost one UPDATE plus one job_descriptions upsert per run.
