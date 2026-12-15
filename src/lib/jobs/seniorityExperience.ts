@@ -71,16 +71,53 @@ const COMPANY_HISTORY_WORD = new RegExp(
     String.raw`|\b(?:founded|established|in\s+business|of\s+operation|operating\s+(?:for|since))\b` +
     String.raw`|\bserving\s+(?:clients|customers)\b` +
     String.raw`|\b(?:our|the)\s+(?:company|team|firm|agency|group)\b` +
+    // Owner, 15 Dec: the employer's age is often written with its own name as the subject - "MWDN is a global IT
+    // outstaffing company with 24+ years of experience that connects..." - which the words above miss because the
+    // article never appears. Measured: this one sentence put 24+ years on about twenty rows.
+    String.raw`|\b(?:is|are|was|were)\s+an?\b[^.!?\n]{0,80}\b(?:company|firm|agency|studio|group|employer)\b` +
     String.raw`|\bwe(?:'ve|\s+(?:have|had|are|were|boast|boasts|bring|brings|gained|accumulated))\b`,
   "i"
 );
 const YEAR_WORD = String.raw`(?:years?|yrs?)`;
+/**
+ * Owner, 15 Dec: a number above this is junk rather than a requirement. A posting that says "24+ years of
+ * experience" about its own history, or a stray figure next to the word years, must not become the bar.
+ */
+const JUNK_YEARS = 25;
+/** A sentence that accepts something in place of the years does not state the years as a requirement. */
+const ALTERNATIVE_OFFER = /\b(or\s+(?:an?\s+)?(?:equivalent|comparable|related|relevant)\b|or\s+a\s+(?:related\s+)?degree\b|or\s+equivalent\b|or\s+comparable\s+experience\b|equivalent\s+experience)/i;
 // "5-8 years of product design work" is a requirement about the candidate even though it never says the
 // word "experience": the years are attached to a body of work. The employer's age never reads this way
 // ("Operating for over 20 years, we specialize in..."), so this widens the candidate side only.
 const WORK_CONTEXT = new RegExp(String.raw`${YEAR_WORD}\s+of\s+[a-z][a-z\s/-]{0,40}?\bwork\b`, "i");
 
-interface YearsHit { min: number | null; max: number | null; sourceText: string; start: number; end: number }
+interface YearsHit { min: number | null; max: number | null; sourceText: string; start: number; end: number; alternative?: boolean }
+
+/**
+ * Spelled-out numbers, for the postings that write their requirement in words.
+ *
+ * Owner, 15 Dec 2026: a live Five9 posting (Senior CPQ Developer) reads "seven or more years of experience,
+ * including at least five years of hands-on Salesforce development, at least three years of hands-on CPQ
+ * implementation or development, and at least two years of Experience Cloud development" - and every bound
+ * was stored null, so the detail page told the reader "Not stated by this job" about a requirement the
+ * posting states four times. Every pattern below used to require a digit, and the words are not rare:
+ * measured over 600 rows of the search route (593 carrying a description), 10 more rows state a bound in
+ * words than in digits - 233 before, 243 after - and all 10 read as genuine candidate requirements, none
+ * a company-age sentence.
+ *
+ * Only the number is spelled out here; the guards are the ones the digit patterns already use, so a word
+ * number needs the same experience word in its sentence and is skipped in the same company-history
+ * sentences. The matched fragment is kept in the source's own words, never re-rendered as digits.
+ */
+const WORD_NUMBERS: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, fifteen: 15, twenty: 20,
+};
+const WORD_NUMBER = `(${Object.keys(WORD_NUMBERS).join("|")})`;
+const wordNumber = (token: string | undefined): number | null => {
+  const n = WORD_NUMBERS[(token || "").toLowerCase()];
+  return typeof n === "number" ? n : null;
+};
 
 function yearsHits(description: string): YearsHit[] {
   const hits: YearsHit[] = [];
@@ -98,6 +135,16 @@ function yearsHits(description: string): YearsHit[] {
     // A plain "5 years of experience": the experience word is the context, so it counts on its own.
     { re: new RegExp(String.raw`(\d{1,2})\s*${YEAR_WORD}\s+of\s+experience`, "gi"),
       read: (m) => ({ min: Number(m[1]), max: Number(m[1]) }) },
+    // The same four shapes with the number spelled out: "at least five years", "seven or more years",
+    // "one to two years", "three years of experience".
+    { re: new RegExp(String.raw`(?:at least|minimum of|minimum|min\.?)\s+${WORD_NUMBER}\s*(?:\+\s*|or more\s*)?${YEAR_WORD}`, "gi"),
+      read: (m) => ({ min: wordNumber(m[1]), max: null }) },
+    { re: new RegExp(String.raw`\b${WORD_NUMBER}\s*(?:\+\s*|or more\s*)${YEAR_WORD}`, "gi"),
+      read: (m) => ({ min: wordNumber(m[1]), max: null }) },
+    { re: new RegExp(String.raw`\b${WORD_NUMBER}\s*(?:-|–|to)\s*${WORD_NUMBER}\s*${YEAR_WORD}`, "gi"),
+      read: (m) => ({ min: wordNumber(m[1]), max: wordNumber(m[2]) }) },
+    { re: new RegExp(String.raw`\b${WORD_NUMBER}\s+${YEAR_WORD}\s+of\s+experience`, "gi"),
+      read: (m) => ({ min: wordNumber(m[1]), max: wordNumber(m[1]) }) },
   ];
   for (const { re, read } of patterns) {
     let m: RegExpExecArray | null;
@@ -112,17 +159,23 @@ function yearsHits(description: string): YearsHit[] {
       if (COMPANY_HISTORY_WORD.test(sentence)) continue;
       const { min, max } = read(match);
       if (min === null && max === null) continue;
-      if ((min !== null && (min < 0 || min > 60)) || (max !== null && (max < 0 || max > 60))) continue;
+      if ((min !== null && (min < 0 || min > JUNK_YEARS)) || (max !== null && (max < 0 || max > JUNK_YEARS))) continue;
+      // A statement that offers something instead of the years does not set the requirement: "or equivalent",
+      // "or a related degree", "or comparable experience" all mean the number is one way in, not the bar. Marked
+      // rather than dropped: a posting whose ONLY statement offers an alternative still states years, and losing
+      // them there was measured on two rows (3 -> none, 2 -> none).
+      const alternative = ALTERNATIVE_OFFER.test(sentence);
       // A hit already covered by a wider match on the same span is skipped, by span overlap: "3-5 years"
       // and "Up to 4 years" are read by their own pattern, so the plain "N years of experience" pattern
       // must not read their number a second time (it would turn "up to 4" into a 4+ floor).
       const end = at + match[0].length;
       if (hits.some((h) => at < h.end && h.start < end)) continue;
-      hits.push({ min, max, sourceText: match[0], start: at, end });
+      hits.push({ min, max, sourceText: match[0], start: at, end, alternative });
       if (match[0] === "") re.lastIndex++; // guard against zero-width loops
     }
   }
-  return hits;
+  const stated = hits.filter((h) => !h.alternative);
+  return stated.length > 0 ? stated : hits;
 }
 
 export function seniorityExperience(job: {
@@ -144,17 +197,22 @@ export function seniorityExperience(job: {
   const description = job.description || "";
   if (description.trim()) {
     for (const h of yearsHits(description)) {
+      // A single statement that contradicts itself ("8-2 years") is a conflict, and neither of its bounds is used.
+      // Checked per statement rather than on the totals: with the highest-minimum rule two separate statements can
+      // legitimately read "7+ years" and "3-5 years" without either of them being wrong.
+      if (h.min !== null && h.max !== null && h.min > h.max) {
+        conflicts.push({ field: "years", reason: "min_exceeds_max", min: h.min, max: h.max });
+        continue;
+      }
       evidence.push({ provenance: "description_text", sourceText: h.sourceText });
-      if (h.min !== null) min = min === null ? h.min : Math.min(min, h.min);
+      // The HIGHEST stated minimum is the requirement (owner, 15 Dec): a posting that demands seven years and
+      // then lists five, three and two for sub-skills is asking for seven, and reporting the lowest would tell a
+      // reader with three years that they qualify. This was Math.min before.
+      if (h.min !== null) min = min === null ? h.min : Math.max(min, h.min);
       if (h.max !== null) max = max === null ? h.max : Math.max(max, h.max);
     }
   }
   if (min === null && max === null) unknown.push({ field: "years", reason: "not_stated" });
-  if (min !== null && max !== null && min > max) {
-    conflicts.push({ field: "years", reason: "min_exceeds_max", min, max });
-    min = null;
-    max = null;
-  }
 
   return {
     contractVersion: extractorVersion,
