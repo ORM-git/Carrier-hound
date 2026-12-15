@@ -1363,6 +1363,27 @@ export function classifyCategory(
 export function detectCategory(title: string = '', tags: string[] = []): string {
   const combined = `${title} ${tags.join(' ')}`.toLowerCase();
   const titleOnly = (title || '').toLowerCase();
+  // Owner report, 12 Dec: "Enterprise Security Sales Specialist" and "Platform Partnerships Manager" were coming
+  // back under the devops chip, because the devops branch below matches a bare 'platform' or 'security' anywhere in
+  // the title. A title that names a sales, partnerships or channel role IS that role, whatever domain word it also
+  // contains, so this decides before any domain keyword. Whole words only: "Salesforce" is not "sales".
+  //
+  // Narrow on purpose: the sales word has to be the role, not a field the role works in. An internship or trainee
+  // place names the role itself, so "Marketing & Sales Intern/Trainee" stays marketing (the marketing branch below)
+  // and "Founder's Office Intern - Partnerships" stays other. Owner decision, 15 Dec: a rule that puts 'sales' ahead
+  // of everything turns a marketing internship into a sales job, and both of those rows are pinned in the 15 Dec
+  // sample.
+  const namesSalesRole =
+    /\b(partnerships?|business development|account executive|account manager|channel (?:manager|sales|partner|account)|pre-?sales|sales)\b/i.test(titleOnly);
+  const namesInternship = /\b(intern|interns|internship|internships|trainee|trainees|apprentice|apprenticeship|co-?op)\b/i.test(titleOnly);
+  // The same rule for marketing: main's marketing branch claims "Affiliate Partnerships Manager" on the affiliate
+  // vocabulary (15 Dec, pinned in categoryRules15Dec), and that is partner marketing, not a sales role. The words
+  // here are the marketing branch's own medium and strong vocabulary, so the two cannot drift apart.
+  const namesMarketingRole =
+    /\b(marketing|brand|communications|media|campaign|programmatic|affiliate|kol|sem|press|content|social|growth)\b/i.test(titleOnly);
+  if (namesSalesRole && !namesInternship && !namesMarketingRole) {
+    return 'sales';
+  }
   // Short guard per QA2: technician/technical/scientist are NOT technical words here, so
   // HVAC/Maintenance/Lab/Pharmacy/Veterinary Technician classify by domain.
   const hasTechnicalWord = /engineer|developer|programmer|software|architect|devops|reliability/i.test(titleOnly);
