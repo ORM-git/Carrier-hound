@@ -392,7 +392,7 @@
     {
       "job": "g01",
       "profile": "fe-senior-remote",
-      "score": 99,
+      "score": 86.62500000000001,
       "label": "high",
       "fitScore": 100,
       "fitLabel": "high"
@@ -408,7 +408,7 @@
     {
       "job": "g01",
       "profile": "entry-any",
-      "score": 9,
+      "score": 6.780252100840337,
       "label": "low",
       "fitScore": 5,
       "fitLabel": "low"
@@ -424,7 +424,7 @@
     {
       "job": "g02",
       "profile": "fe-senior-remote",
-      "score": 87.68571428571428,
+      "score": 75.28500000000001,
       "label": "high",
       "fitScore": 100,
       "fitLabel": "high"
@@ -440,7 +440,7 @@
     {
       "job": "g02",
       "profile": "entry-any",
-      "score": 0,
+      "score": 5.011490683229814,
       "label": "low",
       "fitScore": 5,
       "fitLabel": "low"
@@ -496,7 +496,7 @@
     {
       "job": "g04",
       "profile": "data-mid-berlin",
-      "score": 99,
+      "score": 77.71500000000002,
       "label": "high",
       "fitScore": 82,
       "fitLabel": "high"
@@ -504,8 +504,8 @@
     {
       "job": "g04",
       "profile": "entry-any",
-      "score": 73.54285714285714,
-      "label": "good",
+      "score": 35.88750000000001,
+      "label": "moderate",
       "fitScore": 43,
       "fitLabel": "moderate"
     },
@@ -520,7 +520,7 @@
     {
       "job": "g05",
       "profile": "fe-senior-remote",
-      "score": 28.285714285714285,
+      "score": 20.790000000000003,
       "label": "low",
       "fitScore": 25,
       "fitLabel": "low"
@@ -528,7 +528,7 @@
     {
       "job": "g05",
       "profile": "data-mid-berlin",
-      "score": 99,
+      "score": 77.71500000000002,
       "label": "high",
       "fitScore": 80.75,
       "fitLabel": "high"
@@ -536,7 +536,7 @@
     {
       "job": "g05",
       "profile": "entry-any",
-      "score": 71.99999999999999,
+      "score": 64.4123949579832,
       "label": "good",
       "fitScore": 29,
       "fitLabel": "low"
@@ -560,15 +560,15 @@
     {
       "job": "g06",
       "profile": "data-mid-berlin",
-      "score": 51.480000000000004,
-      "label": "moderate",
+      "score": 30.67697368421053,
+      "label": "low",
       "fitScore": 57,
       "fitLabel": "good"
     },
     {
       "job": "g06",
       "profile": "entry-any",
-      "score": 99,
+      "score": 80.685,
       "label": "high",
       "fitScore": 80.5,
       "fitLabel": "high"
@@ -600,8 +600,8 @@
     {
       "job": "g07",
       "profile": "entry-any",
-      "score": 82.8,
-      "label": "high",
+      "score": 51.86892857142859,
+      "label": "moderate",
       "fitScore": 70.5,
       "fitLabel": "good"
     },
@@ -616,7 +616,7 @@
     {
       "job": "g08",
       "profile": "fe-senior-remote",
-      "score": 42.42857142857143,
+      "score": 37.09588235294119,
       "label": "moderate",
       "fitScore": 45,
       "fitLabel": "moderate"
@@ -632,7 +632,7 @@
     {
       "job": "g08",
       "profile": "entry-any",
-      "score": 0,
+      "score": 10.070689655172416,
       "label": "low",
       "fitScore": 5,
       "fitLabel": "low"
@@ -712,7 +712,7 @@
     {
       "job": "g11",
       "profile": "fe-senior-remote",
-      "score": 29.7,
+      "score": 16.36105263157895,
       "label": "low",
       "fitScore": 53.75,
       "fitLabel": "moderate"
@@ -728,8 +728,8 @@
     {
       "job": "g11",
       "profile": "entry-any",
-      "score": 99,
-      "label": "high",
+      "score": 71.77500000000002,
+      "label": "good",
       "fitScore": 70.5,
       "fitLabel": "good"
     },
@@ -776,7 +776,7 @@
     {
       "job": "g13",
       "profile": "fe-senior-remote",
-      "score": 99,
+      "score": 90.09,
       "label": "high",
       "fitScore": 100,
       "fitLabel": "high"
@@ -784,15 +784,15 @@
     {
       "job": "g13",
       "profile": "data-mid-berlin",
-      "score": 37.125,
-      "label": "moderate",
+      "score": 27.466463414634156,
+      "label": "low",
       "fitScore": 25,
       "fitLabel": "low"
     },
     {
       "job": "g13",
       "profile": "entry-any",
-      "score": 31.984615384615385,
+      "score": 20.536607142857147,
       "label": "low",
       "fitScore": 30.5,
       "fitLabel": "low"
