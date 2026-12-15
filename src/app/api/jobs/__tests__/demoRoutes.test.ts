@@ -204,9 +204,10 @@ describe("POST /api/jobs/demo/session", () => {
     expect((await res.json()).error).toBe("already_demoed");
   });
 
-  it("puts a real logo ahead of everything else when it picks the ten", async () => {
-    // Owner, 15 Dec: a letter tile on a recognisable employer is what makes the demo look fake. The order is logo
-    // first, then company + location + salary, then the order the rows arrived in.
+  it("puts a real logo ahead of everything else, then fills the ten", async () => {
+    // Owner, 15 Dec: a letter tile on a recognisable employer is what makes the demo look fake, so a hosted logo
+    // outranks everything. Owner, same day: the tour shows ten cards, so a row without a logo comes after every real
+    // one rather than taking a slot away from one - it is the last resort, not padding in the middle.
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
     db.signedInUser = { id: "user-1", user_metadata: {} };
     const withLogo = (n: number) => ({ ...jobRow(`22222222-2222-2222-2222-00000000000${n}`), logo_url: "https://cdn.example.test/logo.png" });
@@ -217,15 +218,32 @@ describe("POST /api/jobs/demo/session", () => {
       new Request("https://careermonke.test/api/jobs/demo/session", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ids: [withoutLogo(1).id, withoutLogo(2).id, withLogo(3).id, withLogo(4).id] }),
+        body: JSON.stringify({}),
       })
     );
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.ids).toEqual([withLogo(3).id, withLogo(4).id]);
-    // A row without a hosted logo is not one of the ten: he asked for no padding, so two real rows beat four where
-    // half would render as a letter tile.
-    expect(body.ids).toHaveLength(2);
+    expect(body.ids).toEqual([withLogo(3).id, withLogo(4).id, withoutLogo(1).id, withoutLogo(2).id]);
+  });
+
+  it("ignores the ids the page sends, so a three-row page cannot produce a three-row demo", async () => {
+    // Measured live on 15 Dec: the page minted a token naming the three rows its filtered feed held, and the tour ran
+    // over three unscored cards. The ten are the route's own choice; a client list is a hint nobody reads any more.
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    db.signedInUser = { id: "user-1", user_metadata: {} };
+    db.jobRows = IDS.map((id) => ({ ...jobRow(id), logo_url: "https://cdn.example.test/logo.png" }));
+    const { POST } = await import("../demo/session/route");
+    const res = await POST(
+      new Request("https://careermonke.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ids: ["99999999-9999-9999-9999-999999999999"] }),
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ids).toEqual(IDS);
+    expect(body.ids).not.toContain("99999999-9999-9999-9999-999999999999");
   });
 
   it("refuses a category it will not query with", async () => {
