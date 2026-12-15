@@ -30,6 +30,7 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | `src/app/admin/layout.tsx` | 45 | Admin auth check error SSR fallback redirect to `/` | `router.replace("/")` | `replace` | Compliant |
 | `src/app/auth/accept-terms/page.tsx` | 6 | Google-signup Terms gate: leaving the gate (accepted, already accepted, or sent to `/login`) | `router.replace(await resolvePostAuthDestination(...))`, `router.replace(onboardingRedirectFor(dest))`, `router.replace("/login")`, `router.replace(`/login?next=...`)` | `replace` | Compliant |
 | `src/app/auth/callback/page.tsx` | 39 | Transient OAuth/PKCE callback finishing into `destination` | `router.replace(destination)` | `replace` | Compliant |
+| `src/app/demo/page.tsx` | 19 | Retired guest demo entry redirects to `/jobs` (owner, 15 Dec); a guest's `/jobs` becomes `/login?returnTo=/jobs` in middleware | `router.replace("/jobs")` | `replace` | Compliant |
 | `src/app/dashboard/page.tsx` | 218 | Unauthenticated mount guard on `/dashboard` | `router.replace("/login?returnTo=/dashboard")` | `replace` | Compliant |
 | `src/app/job-detail/page.tsx` | 12 | Legacy route redirect shim (`/job-detail` -> `/jobs`) | ``router.replace(`/jobs${search}`)`` | `replace` | Compliant |
 | `src/app/job-search/all/page.tsx` | 13 | Legacy route redirect shim (`/job-search/all` -> `/jobs`) | `router.replace(target)` | `replace` | Compliant |
