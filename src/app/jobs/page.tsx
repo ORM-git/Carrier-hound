@@ -577,6 +577,10 @@ function JobsPageInner() {
   // Query keys whose page already came back with rows but no computed score: one automatic retry each, so a
   // route that cannot score this reader never turns into a request loop.
   const scoresRetriedKeysRef = useRef<Set<string>>(new Set());
+  // Whether this reader has a resume row of any kind - parsed, confirmed, or an onboarding upload. It decides
+  // whether a page of "not computed" rows is a recoverable miss or simply the truth, so it is kept apart from
+  // `resumeState`, which reports what the UI should draw and can read "none" for a parsed-but-unconfirmed profile.
+  const hasResumeRowRef = useRef(false);
   // The answer carried rows, but they came from the server's degraded fallback pool: a real list, wider than the
   // filters the reader set. Said in one line above the cards rather than passed off as their own feed.
   const [feedWiderSet, setFeedWiderSet] = useState<boolean>(false);
@@ -1311,6 +1315,7 @@ function JobsPageInner() {
         setUser(u);
         setAccessContextReady(true);
         setCandidate(cp && cp.confirmedAt ? cp : null);
+        hasResumeRowRef.current = Boolean(cp);
         setResumeState(cp?.confirmedAt ? "confirmed" : cp ? "unconfirmed" : "none");
         if (tierSettled.done) applyTier(tierSettled.answer);
         else
@@ -1326,6 +1331,7 @@ function JobsPageInner() {
           // rest of the context, never in front of the feed gate: the state above is already drawn.
           fetchOnboardingResumePresence(u.id)
             .then((presence) => {
+              if (presence?.hasUpload) hasResumeRowRef.current = true;
               if (!cancelled) setResumeState(resumeStateFrom(Boolean(cp?.confirmedAt), presence));
             })
             .catch(() => {});
@@ -1926,7 +1932,14 @@ function JobsPageInner() {
             Boolean(user) &&
             res.jobs.length > 0 &&
             res.jobs.every((job) => job.scoreBasis === "not-computed");
-          if (scoresUnavailablePage && !scoresRetriedKeysRef.current.has(visibleKey)) {
+          // A page of not-computed rows is only a recoverable miss when the reader has something to score. With no
+          // resume the route cannot score any row, so the retry asks the same question again and gets the same
+          // answer. Measured live 15 Dec (QA account, no resume): that second ask was a full page-1 request on every
+          // load, and the same is true of every reader before they upload a resume - not only that account. So the
+          // retry is kept for a reader who can be scored, and dropped only when we positively know there is nothing
+          // to score; the notice below still tells that reader what is missing.
+          const readerHasSomethingToScore = Boolean(candidate) || hasResumeRowRef.current || resumeState !== "none";
+          if (scoresUnavailablePage && readerHasSomethingToScore && !scoresRetriedKeysRef.current.has(visibleKey)) {
             scoresRetriedKeysRef.current.add(visibleKey);
             setRetryNonce((n) => n + 1);
           }
