@@ -59,17 +59,21 @@ function readCategory(value: unknown): string | null {
 }
 
 /**
- * A signed-in reader gets no demo: the demo exists to show a guest what the product does before signing up, and a
- * signed-in reader already has the real feed under their own plan. The funnel treats this as "no demo here".
+ * The reader behind this request, or null.
+ *
+ * Owner, 15 Dec: the demo now runs AFTER sign-up, onboarding and the resume upload, so a session is the normal case
+ * and this is the reader the demo belongs to - not a reason to refuse it. It is still returned rather than asserted,
+ * because the guest path is only retired once its entrance is (patch A), and a mint with no reader has to keep
+ * working until then.
  */
-async function signedInReader(request: Request, supabaseAdmin: any): Promise<boolean> {
+async function signedInUser(request: Request, supabaseAdmin: any): Promise<{ id: string; metadata: any } | null> {
   const header = request.headers.get("authorization") || request.headers.get("Authorization");
   if (header && header.startsWith("Bearer ")) {
     const token = header.slice("Bearer ".length).trim();
     if (token) {
       try {
         const { data } = await supabaseAdmin.auth.getUser(token);
-        if (data?.user) return true;
+        if (data?.user) return { id: data.user.id, metadata: data.user.user_metadata ?? {} };
       } catch {}
     }
   }
@@ -77,9 +81,119 @@ async function signedInReader(request: Request, supabaseAdmin: any): Promise<boo
     const { createClient } = await import("@/lib/supabase/server");
     const client = await createClient();
     const { data } = await client.auth.getUser();
-    if (data?.user) return true;
+    if (data?.user) return { id: data.user.id, metadata: data.user.user_metadata ?? {} };
   } catch {}
-  return false;
+  return null;
+}
+
+/**
+ * How wide the signed-in mint looks for rows before it gives up on logos.
+ *
+ * Owner, 15 Dec: "har card pe real company logo hona chahiye, warna scammy lagta he". Four of the newest ten carried
+ * one, so the newest ten is not a pool - it is a sample. This is the window the logo preference is allowed to search
+ * inside one category, and it is a read of ids and logo columns only.
+ */
+const SIGNED_IN_POOL = 600;
+
+/**
+ * Company names that are a mask, not a company.
+ *
+ * Owner, 15 Dec: "demo me real companies, real logo, real data dikhao taki scammy na lage". A card that says
+ * "Verified Employer" is the guest feed's mask, and a demo built out of masks is the thing he is objecting to.
+ */
+const PLACEHOLDER_COMPANIES = new Set([
+  "verified employer",
+  "company hidden",
+  "confidential",
+  "confidential company",
+  "undisclosed",
+  "n/a",
+  "unknown",
+]);
+
+/**
+ * The owner's bar for one of the ten: a real, identifiable company with a real hosted logo and real values.
+ *
+ * Hard requirements, because he asked for no padding: a hosted logo, a company name that is not a mask, a place, and
+ * a category. Salary is preferred rather than required - "salary where the board published one" - so a row that
+ * published none is still real, and the ranking below puts the rows that did publish one first.
+ */
+function isRealRow(row: any): boolean {
+  const company = typeof row?.company === "string" ? row.company.trim() : "";
+  const location = typeof row?.location === "string" ? row.location.trim() : "";
+  const logo = typeof row?.logo_url === "string" ? row.logo_url.trim() : "";
+  const category = typeof row?.category === "string" ? row.category.trim() : "";
+  if (logo.length < 8) return false;
+  if (company.length < 2 || PLACEHOLDER_COMPANIES.has(company.toLowerCase())) return false;
+  if (location.length < 2 || PLACEHOLDER_COMPANIES.has(location.toLowerCase())) return false;
+  return category.length > 0;
+}
+
+/**
+ * The ten a signed-in reader's demo shows: their own rows where possible, and a real logo ahead of everything else.
+ *
+ * Preference, in the owner's order (15 Dec): a hosted logo first, then company + location + salary, then the order the
+ * rows arrived in - which for the requested ids is the reader's own score order, so their best matches lead the tour.
+ * The pool is their requested ids plus, when those cannot fill ten, the newest rows of the default category.
+ */
+async function pickSignedInTen(
+  supabaseAdmin: any,
+  requestedIds: unknown
+): Promise<{ ids: string[]; withLogo: number; scanned: number; qualified: number }> {
+  const columns = "id, logo_url, company, location, salary_min, salary_max, salary_text, category";
+  const requested = Array.isArray(requestedIds)
+    ? (requestedIds as unknown[]).filter((id): id is string => typeof id === "string" && id.length > 0).slice(0, 40)
+    : [];
+  const rows: any[] = [];
+  const seen = new Set<string>();
+  const add = (row: any) => {
+    if (!row?.id || seen.has(row.id)) return;
+    seen.add(row.id);
+    rows.push(row);
+  };
+
+  if (requested.length) {
+    const { data, error } = await supabaseAdmin
+      .from("jobs")
+      .select(columns)
+      .in("id", requested)
+      .or(VISIBLE_SOURCE_FILTER)
+      .eq("status", "active")
+      .eq("is_active", true);
+    if (error) log.warn("demo session: requested-id read failed", { error: String((error as any)?.message || error) });
+    for (const row of (data || []) as any[]) add(row);
+  }
+
+  if (rows.length < DEMO_SESSION_MAX_IDS) {
+    const { data, error } = await supabaseAdmin
+      .from("jobs")
+      .select(columns)
+      .or(VISIBLE_SOURCE_FILTER)
+      .eq("status", "active")
+      .eq("is_active", true)
+      .eq("category", DEMO_DEFAULT_CATEGORY)
+      .order("posted_at", { ascending: false, nullsFirst: false })
+      .limit(SIGNED_IN_POOL);
+    if (error) {
+      log.error("demo session: pool query failed", { error: String((error as any)?.message || error) });
+      const kept = rows.filter(isRealRow).slice(0, DEMO_SESSION_MAX_IDS);
+      return { ids: kept.map((row) => row.id), withLogo: kept.length, scanned: rows.length, qualified: kept.length };
+    }
+    for (const row of (data || []) as any[]) add(row);
+  }
+
+  // Only rows that can fill every field honestly are candidates; the rest are not padded in. Among the candidates,
+  // a row that published a salary outranks one that did not, and inside each group the order the rows arrived in wins
+  // (the reader's own score order for their ids, newest first for the widened pool).
+  const qualified = rows
+    .map((row, index) => ({ row, index }))
+    .filter((entry) => isRealRow(entry.row));
+  const hasSalary = (row: any) => Boolean(row.salary_min ?? row.salary_max ?? row.salary_text);
+  const chosen = qualified
+    .sort((a, b) => Number(hasSalary(b.row)) - Number(hasSalary(a.row)) || a.index - b.index)
+    .slice(0, DEMO_SESSION_MAX_IDS)
+    .map((entry) => entry.row);
+  return { ids: chosen.map((row) => row.id), withLogo: chosen.length, scanned: rows.length, qualified: qualified.length };
 }
 
 /**
@@ -148,8 +262,29 @@ export async function POST(request: Request) {
   }
 
   const supabaseAdmin = getSupabaseAdminClient(cfEnv);
-  if (await signedInReader(request, supabaseAdmin)) {
-    return json({ error: "signed_in" }, 401);
+
+  // Owner, 15 Dec: "View jobs ke baad sign up ke baad onboarding and resume upload then demo then pricing page". The
+  // demo is the signed-in reader's, and it is theirs once: the account records it when the tour finishes
+  // (/api/demo/post-onboarding), and a recorded account gets no second window. The fifteen-minute token is the whole
+  // window, so the paywall resumes on its own.
+  const reader = await signedInUser(request, supabaseAdmin);
+  if (reader) {
+    if (typeof reader.metadata?.post_onboarding_demo_at === "string" && reader.metadata.post_onboarding_demo_at) {
+      return json({ error: "already_demoed" }, 403);
+    }
+    const picked = await pickSignedInTen(supabaseAdmin, body?.ids);
+    if (!picked.ids.length) {
+      return json({ error: "no_demo_jobs" }, 404);
+    }
+    const token = await mintDemoSession({ ids: picked.ids, category: "", secret });
+    log.info("demo session: signed-in mint", {
+      requested: Array.isArray(body?.ids) ? (body.ids as unknown[]).length : 0,
+      scanned: picked.scanned,
+      qualified: picked.qualified,
+      chosen: picked.ids.length,
+      withLogo: picked.withLogo,
+    });
+    return json({ token, ids: picked.ids });
   }
 
   // The ten the tour shows: the newest active rows, in the category when the caller named one and across the whole

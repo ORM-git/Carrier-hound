@@ -111,15 +111,22 @@ export function useDemoFeed(input: {
   category: string;
   phase: DemoPhase | null;
   enabled: boolean;
+  /**
+   * The reader's own rows, best first, when the demo is theirs (owner, 15 Dec: the demo runs after sign-up and
+   * onboarding, over their top ten). The route prefers rows with a real logo out of these plus its own wider window;
+   * it never trusts the list itself, so a forged id still has to be an active, visible job.
+   */
+  ids?: string[];
 }): DemoFeed {
   const { category, phase, enabled } = input;
+  const idsKey = (input.ids ?? []).join(",");
   const [rows, setRows] = useState<LiveJob[]>([]);
   const [topRow, setTopRow] = useState<LiveJob | null>(null);
   const [status, setStatus] = useState<DemoFeedStatus>("idle");
   const [retryAfterSeconds, setRetryAfterSeconds] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
   // The token outlives the phase change: the post-pricing read has to name the same ten the tour showed.
-  const sessionRef = useRef<{ category: string; token: string; ids: string[] } | null>(null);
+  const sessionRef = useRef<{ key: string; token: string; ids: string[] } | null>(null);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
@@ -142,8 +149,9 @@ export function useDemoFeed(input: {
     const fail = () => setStatusSafe("unavailable");
 
     (async () => {
+      const sessionKey = `${category}|${idsKey}`;
       let session = sessionRef.current;
-      if (!session || session.category !== category) {
+      if (!session || session.key !== sessionKey) {
         // The value minted is the value the session route queries: the catalog id, exactly as the feed's own filter
         // takes it. Normalising it here ("engineering" -> "software") is what broke the first click on 14 Dec - the
         // route queried a category no row carries and answered 404. The score side resolves the same id to its sample
@@ -153,7 +161,7 @@ export function useDemoFeed(input: {
           headers: { "content-type": "application/json", accept: "application/json" },
           // Owner, 15 Dec: there is no category to send any more. The route picks the ten itself and signs them into
           // the token, so an empty body is the normal request; a category is still sent when an older link names one.
-          body: JSON.stringify(category ? { category } : {}),
+          body: JSON.stringify(idsKey ? { ids: idsKey.split(",") } : category ? { category } : {}),
         });
         if (!res.ok) {
           const payload = await res.json().catch(() => null);
@@ -176,7 +184,7 @@ export function useDemoFeed(input: {
         }
         const parsed = readDemoSession(await res.json().catch(() => null));
         if (!parsed) return fail();
-        session = { category, ...parsed };
+        session = { key: sessionKey, ...parsed };
         sessionRef.current = session;
       }
       if (cancelled) return;
@@ -228,7 +236,7 @@ export function useDemoFeed(input: {
     return () => {
       cancelled = true;
     };
-  }, [enabled, category, phase, attempt]);
+  }, [enabled, category, phase, attempt, idsKey]);
 
   return { rows, topRow, status, retry, retryAfterSeconds };
 }

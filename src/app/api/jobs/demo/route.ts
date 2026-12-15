@@ -188,6 +188,11 @@ export async function GET(request: Request) {
   }
 
   // Counted here, on the read that actually returns rows, so a mint the guest abandons costs nothing.
+  // The guest budget is a guest guard. A signed-in reader's window is bounded by the token and by the account's own
+  // one-demo record, not by an IP, and a shared office IP must not spend another reader's demo.
+  if (!session.category) {
+    return json({ jobs });
+  }
   const clientIp = getClientIpFromRequest(request);
   // One bucket for the whole demo when the session names no category: the guest budget is per IP, and the per-category
   // dedupe only ever existed to make re-touring a category free.

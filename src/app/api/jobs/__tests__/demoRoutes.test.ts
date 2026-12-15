@@ -168,12 +168,64 @@ describe("POST /api/jobs/demo/session", () => {
     expect(typeof body.token).toBe("string");
   });
 
-  it("refuses a signed-in reader", async () => {
+  it("mints for a signed-in reader, because the demo is theirs now", async () => {
+    // Owner, 15 Dec: "View jobs ke baad sign up ke baad onboarding and resume upload then demo then pricing page".
+    // The demo runs after sign-up, so a session is the normal caller, not a refusal.
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
-    db.signedInUser = { id: "user-1" };
-    const { res, body } = await mintSession();
-    expect(res.status).toBe(401);
-    expect(body.error).toBe("signed_in");
+    db.signedInUser = { id: "user-1", user_metadata: {} };
+    // The ten have to be real rows now: company, place, category and a hosted logo.
+    db.jobRows = IDS.slice(0, 3).map((id) => jobRow(id));
+    const { POST } = await import("../demo/session/route");
+    const res = await POST(
+      new Request("https://careermonke.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ids.length).toBe(3);
+    expect(typeof body.token).toBe("string");
+  });
+
+  it("gives a reader who has already had the demo no second window", async () => {
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    db.signedInUser = { id: "user-1", user_metadata: { post_onboarding_demo_at: "2026-12-15T02:00:00.000Z" } };
+    const { POST } = await import("../demo/session/route");
+    const res = await POST(
+      new Request("https://careermonkey.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toBe("already_demoed");
+  });
+
+  it("puts a real logo ahead of everything else when it picks the ten", async () => {
+    // Owner, 15 Dec: a letter tile on a recognisable employer is what makes the demo look fake. The order is logo
+    // first, then company + location + salary, then the order the rows arrived in.
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    db.signedInUser = { id: "user-1", user_metadata: {} };
+    const withLogo = (n: number) => ({ ...jobRow(`22222222-2222-2222-2222-00000000000${n}`), logo_url: "https://cdn.example.test/logo.png" });
+    const withoutLogo = (n: number) => ({ ...jobRow(`33333333-3333-3333-3333-00000000000${n}`), logo_url: null });
+    db.jobRows = [withoutLogo(1), withoutLogo(2), withLogo(3), withLogo(4)];
+    const { POST } = await import("../demo/session/route");
+    const res = await POST(
+      new Request("https://careermonke.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ids: [withoutLogo(1).id, withoutLogo(2).id, withLogo(3).id, withLogo(4).id] }),
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ids).toEqual([withLogo(3).id, withLogo(4).id]);
+    // A row without a hosted logo is not one of the ten: he asked for no padding, so two real rows beat four where
+    // half would render as a letter tile.
+    expect(body.ids).toHaveLength(2);
   });
 
   it("refuses a category it will not query with", async () => {

@@ -686,6 +686,40 @@ function JobsPageInner() {
   // "tour" while it is showing, null otherwise. The return state after pricing is not a client state at all: the
   // server records that the demo finished and the feed opens row 0 from that record.
   const [postDemo, setPostDemo] = useState<"tour" | null>(null);
+  /**
+   * The post-onboarding demo's ten, read through the demo route with this reader's own best rows.
+   *
+   * Owner, 15 Dec: the demo runs after sign-up, onboarding and the resume upload, and its ten cards are fully open -
+   * company, location, salary, and a real logo on every card, because a letter tile on a recognisable employer is
+   * what he called scammy. The route picks the ten (logo first, then details, then this order) and serves them
+   * unmasked for the fifteen-minute token; the paywall resumes when it expires.
+   */
+  const postDemoIds = useMemo(
+    () =>
+      postDemo === "tour"
+        ? [...liveJobs]
+            .sort((a, b) => ((b as any).matchScore ?? -1) - ((a as any).matchScore ?? -1))
+            .slice(0, 40)
+            .map((job) => job.id)
+        : [],
+    [postDemo, liveJobs]
+  );
+  const postDemoFeed = useDemoFeed({
+    category: "",
+    phase: postDemo === "tour" ? "tour" : null,
+    enabled: postDemo === "tour" && postDemoIds.length > 0,
+    ids: postDemoIds,
+  });
+
+  // If the demo's own read cannot answer - the account already had it, the flag is off, the token expired - the reader
+  // gets their feed back rather than a tour that never starts. "none" also lets the legacy welcome through, which is
+  // the only other first-visit surface there is.
+  useEffect(() => {
+    if (postDemo !== "tour") return;
+    if (postDemoFeed.status !== "unavailable" && postDemoFeed.status !== "error") return;
+    setPostDemo(null);
+    resolvePostDemoDecision("none");
+  }, [postDemo, postDemoFeed.status, resolvePostDemoDecision]);
   const postDemoCheckedRef = useRef(false);
 
 
@@ -2267,6 +2301,9 @@ function JobsPageInner() {
     // unmasked on another" (keeper, 14 Dec). Same rule during the tour: the demo's rows or skeletons, never the feed's.
     if (demo && !demoResolved) return [];
     if (demo && demoPhase === "tour") return demoFeed.rows;
+    // The post-onboarding demo: its own unmasked ten while the tour runs, and the masked feed again if the read
+    // cannot answer (already demoed, flag off, expired token) - the reader is never left on an empty page.
+    if (postDemo === "tour" && postDemoFeed.rows.length) return postDemoFeed.rows;
     if (demo && demoPhase === "post_pricing" && demoFeed.topRow) {
       const openJob = demoFeed.topRow;
       return [openJob, ...liveJobs.filter((job) => job.id !== openJob.id)];
@@ -2378,6 +2415,8 @@ function JobsPageInner() {
     activeTab,
     savedApps,
     appliedApps,
+    postDemo,
+    postDemoFeed.rows,
     resolvedJobsMap,
     hiddenJobIds,
     viewHiddenJobs,
@@ -4252,9 +4291,9 @@ function JobsPageInner() {
             demo
               ? demoPhase === "tour" && demoFeed.status === "ready" && !demoTourClosed
               : postDemo === "tour"
-                // Same rule as the guest demo: the tour only starts once its rows are on screen, so it can never
-                // activate against an empty feed and complete into the pricing hand-off.
-                ? !loadingJobs && liveJobs.length > 0
+                // Same rule as the guest demo: the tour only starts once its own ten rows are on screen, so it can
+                // never activate against an empty feed and complete into the pricing hand-off.
+                ? postDemoFeed.status === "ready"
                 : tourActive && !welcomeOpen
           }
           onComplete={demo ? exitDemoToPricing : postDemo === "tour" ? finishPostDemoToPricing : endTour}
