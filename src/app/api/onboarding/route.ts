@@ -370,8 +370,14 @@ export async function POST(req: Request) {
       return jsonResponse({ error: "Failed to save preferences to database" }, 500);
     }
 
-    // Persist account onboarding completion timestamp
-    await markAccountOnboardingCompleted(supabaseAdmin, user.id);
+    // Completion is the reader's act, not a side effect of saving their answers. The client can save before they
+    // press Finish (that save is what /jobs waits for, so it starts as soon as the step has everything it needs),
+    // and a body carrying complete: false persists the answers while leaving the account un-onboarded. The demo
+    // gate reads onboarding_completed_at, so an abandoned step 2 must not have written it.
+    const completeOnSave = body.complete !== false;
+    if (completeOnSave) {
+      await markAccountOnboardingCompleted(supabaseAdmin, user.id);
+    }
 
     return jsonResponse({
       success: true,
