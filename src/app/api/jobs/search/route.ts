@@ -279,7 +279,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       const singleColumns = (isPro && hasServiceKey)
         ? "*, companies(name, logo_url, category, industry, canonical_domain, domain)"
         : hasServiceKey
-        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote, description"
+        ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote, description, skills"
         : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote";
 
       const { data: rawJobRow, error: singleError } = await (supabaseAdmin
@@ -301,7 +301,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // and the payload read the text the pro route reads. Pro only: a non-Pro payload masks description to "" by
       // design, so reading 60KB of text for that reader buys nothing and costs a round trip on the majority of search
       // traffic (owner, 14 Dec: gate the read on the same entitlement that decides the masking).
-      if (rawJobRow && isPro) {
+      // Owner, 15 Dec: the score is computed over the posting's skills and text for every signed-in reader, so the
+      // detail read has to fetch the same columns the feed fetched, or the card and the detail disagree about one job.
+      // A reader with a parsed resume gets the description read too (the feed already selects it for them); the payload
+      // still masks both, so nothing paid is displayed.
+      const readsScoreInputs = isPro || Boolean(displayAnswers?.resumeProfile);
+      if (rawJobRow && readsScoreInputs) {
         const descMap = await loadJobDescriptionsMap(supabaseAdmin, [(rawJobRow as any).id]);
         (rawJobRow as any).description = resolveDescription((rawJobRow as any).description, descMap.get((rawJobRow as any).id));
       }

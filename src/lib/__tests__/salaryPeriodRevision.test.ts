@@ -78,11 +78,13 @@ describe("salary_period is a paid score input", () => {
     );
   });
 
-  it("Free stays isolated: free score and free revision ignore the period", () => {
+  it("the Free lane moves with the period too (owner, 15 Dec: the paywall is the list, not the arithmetic)", () => {
+    // The Free number reads salary_min/max/currency/salary_period now, so both its revision and its score have to follow a
+    // period-only change. The old assertion pinned the opposite and would have kept a stale Free score alive.
     const free = PERIODS.map((p) => scoreInputRevision(withPeriod(p), false, NOW));
-    expect(new Set(free).size).toBe(1);
+    expect(new Set(free).size).toBeGreaterThan(1);
     const freeScores = PERIODS.map((p) => sharedDisplayScore(withPeriod(p), answers, false));
-    expect(new Set(freeScores).size).toBe(1);
+    expect(new Set(freeScores).size).toBeGreaterThan(1);
   });
 
   it("a cached localStorage or feed score from the old period is rejected after a period-only update", () => {

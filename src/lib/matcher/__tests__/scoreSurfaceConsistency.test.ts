@@ -96,8 +96,10 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
     expect(scoreInputRevision({ ...row, skills: ["rust"] }, true, t)).not.toBe(scoreInputRevision(row, true, t));
   });
 
-  it("Free revision ignores paid inputs and is tagged .f.; Pro is tagged .p.", () => {
-    expect(scoreInputRevision({ ...row, skills: ["rust"] }, false, t)).toBe(scoreInputRevision(row, false, t));
+  it("the Free revision covers paid inputs and is tagged .f.; Pro is tagged .p.", () => {
+    // Owner, 15 Dec: same inputs, same digest on both lanes. The tag stays because it says who wrote the row, not what
+    // went into the hash.
+    expect(scoreInputRevision({ ...row, skills: ["rust"] }, false, t)).not.toBe(scoreInputRevision(row, false, t));
     expect(scoreInputRevision(row, false, t)).toContain(".f.");
     expect(scoreInputRevision(row, true, t)).toContain(".p.");
   });

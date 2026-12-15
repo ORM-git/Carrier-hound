@@ -572,7 +572,7 @@ describe("S14 service.getTopRankedJobsForCandidate", () => {
 });
 
 // ---- S15 score inputs --------------------------------------------------------------------------------------
-describe("S15 paid score inputs never enter an unpaid scoreRevision / matchScore", () => {
+describe("S15 the revision hashes what the score reads, on both lanes (owner, 15 Dec)", () => {
   const variantB = {
     description: "DESC-SENTINEL Completely different Kubernetes Terraform Go role.",
     skills: [S.skill, "Go", "Kubernetes"],
@@ -593,12 +593,16 @@ describe("S15 paid score inputs never enter an unpaid scoreRevision / matchScore
     ["search list", "/api/jobs/search?limit=10", "search"],
     ["search detail", `/api/jobs/search?id=${ID}`, "search"],
     ["recommended", "/api/jobs/recommended?pageSize=10", "recommended"],
-  ] as const)("%s: guest and Free values identical across paid-input variants", async (_l, path, route) => {
+  ] as const)("%s: guest and Free revisions move when paid inputs change", async (_l, path, route) => {
+    // Owner, 15 Dec: a Free reader's number is computed over the posting's skills, description and salary columns, so the
+    // revision has to hash them too. It used to skip them on the unpaid lane, which meant a salary-only or skills-only
+    // change kept the same Free revision and a cached Free score was served under a revision that no longer described its
+    // inputs. Guests get no number, but their revision is stamped by the same function and moves the same way.
     for (const tier of ["guest", "free"] as Tier[]) {
       const { a, b } = await both(path, TOKENS[tier], route);
       expect(a.length).toBeGreaterThan(0);
       expect(a.every((x: any) => typeof x.scoreRevision === "string" && x.scoreRevision.length > 0)).toBe(true);
-      expect(b, `${route} ${tier}`).toEqual(a);
+      expect(b.map((x: any) => x.scoreRevision), `${route} ${tier}`).not.toEqual(a.map((x: any) => x.scoreRevision));
     }
   });
 
@@ -608,7 +612,7 @@ describe("S15 paid score inputs never enter an unpaid scoreRevision / matchScore
     expect(b.map((x: any) => x.scoreRevision)).not.toEqual(a.map((x: any) => x.scoreRevision));
   });
 
-  it("scoreInputRevision unit contract: includePaidInputs=false ignores every PAID_SCORE_INPUT_COLUMNS value", async () => {
+  it("scoreInputRevision unit contract: the digest covers every PAID_SCORE_INPUT_COLUMNS value on both lanes", async () => {
     const { scoreInputRevision } = await import("@/lib/matcher/scoring");
     // Mirrors the module-private PAID_SCORE_INPUT_COLUMNS in src/lib/matcher/scoring.ts (not exported; test-only PR).
     const PAID_SCORE_INPUT_COLUMNS = ["description", "skills", "salary_text", "salary_min", "salary_max", "currency", "salary_period"];
@@ -616,7 +620,7 @@ describe("S15 paid score inputs never enter an unpaid scoreRevision / matchScore
     const at = NOW;
     for (const col of PAID_SCORE_INPUT_COLUMNS) {
       const changed = { ...base, [col]: col === "skills" ? ["Other"] : col.startsWith("salary_m") ? 1 : `changed-${col}` };
-      expect(scoreInputRevision(changed, false, at), col).toBe(scoreInputRevision(base, false, at));
+      expect(scoreInputRevision(changed, false, at), col).not.toBe(scoreInputRevision(base, false, at));
       expect(scoreInputRevision(changed, true, at), `${col} (Pro control)`).not.toBe(scoreInputRevision(base, true, at));
     }
   });

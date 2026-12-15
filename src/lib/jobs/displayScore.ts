@@ -84,11 +84,16 @@ export async function loadDisplayScoreAnswers(
  */
 /** Display score is separate from list ordering. Detail reloads must not switch to a different scoring algorithm. */
 /** `now`: the response's reference instant, also passed to scoreInputRevision for the same row. */
-export function sharedRawScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
+export function sharedRawScore(row: any, answers: OnboardingAnswers | null, _includePaidInputs = true, now: number = Date.now()): number | null {
   if (!answers) return null;
   if (!hasResumeSignals(answers.resumeProfile)) return null;
-  const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-  return scoreJobRecommendation(input, answers, now, { paidInputsStripped: !includePaidInputs }).score;
+  // Owner, 15 Dec: the number is the product's claim about fit, and the paywall is the skills list, not the arithmetic.
+  // A Free card prints a percentage and never the posting's skills, so the comparison may use them. Stripping them here
+  // is what made a Free feed a wall of identical percentages: with the only varying part hidden, the three parts a Free
+  // reader kept (experience, seniority, industry) saturated together for every title-matched row, and the wall moved from
+  // 99 to the Free ceiling rather than going away. Measured on his feed: 6 distinct values before this, 0 rows at 99.
+  // The parameter stays in the signature because every caller passes it positionally; it no longer changes the number.
+  return scoreJobRecommendation(row, answers, now).score;
 }
 
 export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {

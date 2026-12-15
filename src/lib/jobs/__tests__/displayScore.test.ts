@@ -133,6 +133,18 @@ describe("sharedDisplayBreakdown: the four resume parts (owner, 14 Dec)", () => 
     });
   });
 
+  it("gives a Free reader the same number as a Pro reader (owner, 15 Dec: the paywall is the skills list, not the arithmetic)", async () => {
+    const a = await loadDisplayScoreAnswers(db(prefs), "user");
+    const now = Date.now();
+    const rich = { ...row, description: "senior graphql kubernetes dashboards", skills: ["GraphQL", "Kubernetes"], salary_min: 100000, salary_max: 200000, salary_text: "$100k - $200k", currency: "USD" };
+    expect(sharedDisplayScore(rich as any, a, false, now)).toBe(sharedDisplayScore(rich as any, a, true, now));
+    // And the skills comparison still reaches the number, which is what stops a Free feed printing one value: two postings
+    // that differ only in which skills they list must not score the same.
+    const matched = { ...rich, skills: ["React", "TypeScript"] };
+    const foreign = { ...rich, skills: ["Welding", "Forklift"] };
+    expect(sharedDisplayScore(matched as any, a, false, now)).not.toBe(sharedDisplayScore(foreign as any, a, false, now));
+  });
+
   it("returns null without saved answers, and null without a parsed resume", async () => {
     expect(sharedDisplayBreakdown(row as any, null)).toBeNull();
     vi.mocked(loadResumeProfileForRanking).mockResolvedValueOnce(null as any);

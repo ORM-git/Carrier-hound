@@ -765,7 +765,13 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
  * measurable parts scored instead of being renormalised away. The number a row gets changes, so a cached row scored
  * under 10 cannot be reused under 11.
  */
-export const MATCH_SCORE_VERSION = 11;
+/**
+ * 12 (owner, 15 Dec, third pass): a Free reader's number is computed over the same inputs as a Pro reader's. The paywall
+ * is the skills list, not the arithmetic, so the Free lane no longer strips the posting's skills and description before
+ * scoring. Only the number changes: the breakdown a Free read returns keeps its hidden tiles, and no skills list is
+ * shown. The number a row gets changes for a Free viewer, so a cached row scored under 11 cannot be reused under 12.
+ */
+export const MATCH_SCORE_VERSION = 12;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {
@@ -815,15 +821,25 @@ export function scoreAnswersRevision(answers: unknown): string {
   return fnv1aHex(JSON.stringify(canonical(answers)));
 }
 
-export function scoreInputRevision(row: Record<string, unknown>, includePaidInputs: boolean, now: number, answers?: unknown): string {
-  const cols: readonly string[] = includePaidInputs ? [...SCORE_INPUT_COLUMNS, ...PAID_SCORE_INPUT_COLUMNS] : SCORE_INPUT_COLUMNS;
+export function scoreInputRevision(row: Record<string, unknown>, _includePaidInputs: boolean, now: number, answers?: unknown): string {
+  // Owner, 15 Dec: the revision hashes exactly the inputs the score reads, on both lanes. Since the Free score now reads
+  // the posting's skills, description and salary columns (the paywall is the skills list, not the arithmetic), a revision
+  // that skipped them kept the same value across a salary-only or skills-only change, and a cached Free score was served
+  // under a revision that no longer described its inputs. This is a cache-contract change: Free revisions now hash the
+  // paid columns too, so every Free cache entry written before it is invalid and will be recomputed. That is the point.
+  // The parameter stays because every caller passes it positionally; it no longer changes the digest.
+  const cols: readonly string[] = [...SCORE_INPUT_COLUMNS, ...PAID_SCORE_INPUT_COLUMNS];
   // Recency is a continuous decay now, so hash its integer contribution: the revision stays stable between
   // refetches (the score cache keeps working) and moves when the job ages into another recency point.
-  const inputs = [...cols.map((c) => row[c] ?? null), Math.round(recencyPoints(row as Parameters<typeof recencyPoints>[0], now))];
+  // A column that throws on read is treated as absent: the revision is a cache key, not a place to 500 a feed.
+  const readCol = (c: string) => { try { return row[c] ?? null; } catch { return null; } };
+  const inputs = [...cols.map(readCol), Math.round(recencyPoints(row as Parameters<typeof recencyPoints>[0], now))];
   // The answers segment: the same row scored against different answers is a different score, so it is a different
   // revision. Cost of the stricter revision: within one reader it only moves when their saved answers change (a
   // preference save, a resume confirmation), which is one cache miss and one recompute per row - not per request.
-  return `${MATCH_SCORE_VERSION}.${includePaidInputs ? "p" : "f"}.${fnv1aHex(JSON.stringify(inputs))}.a-${scoreAnswersRevision(answers)}`;
+  // The .p./.f. segment stays the audience marker it always was (it tells a reader which lane wrote the row); it is not
+  // part of what the digest covers, so a Free row and a Pro row over the same inputs now share the same hash.
+  return `${MATCH_SCORE_VERSION}.${_includePaidInputs ? "p" : "f"}.${fnv1aHex(JSON.stringify(inputs))}.a-${scoreAnswersRevision(answers)}`;
 }
 
 /**

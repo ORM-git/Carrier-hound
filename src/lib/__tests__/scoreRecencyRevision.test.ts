@@ -132,9 +132,10 @@ describe("score-input revision follows the scorer's recency state", () => {
     expect(sharedDisplayScore(row, answers, true, at(-48))).toBe(SCORE);
   });
 
-  it("keeps Free paid-field isolation and the salary_period invalidation", () => {
+  it("invalidates on salary_period on both lanes, and hashes the paid columns on the Free lane too", () => {
     const now = at(3);
-    expect(scoreInputRevision({ ...row, description: "x", skills: [], salary_min: 1, salary_period: "hourly" }, false, now)).toBe(
+    // Owner, 15 Dec: the Free number reads these columns now, so a Free revision that ignored them was stale-cache bait.
+    expect(scoreInputRevision({ ...row, description: "x", skills: [], salary_min: 1, salary_period: "hourly" }, false, now)).not.toBe(
       scoreInputRevision(row, false, now)
     );
     expect(scoreInputRevision({ ...row, salary_period: "monthly" }, true, now)).not.toBe(scoreInputRevision(row, true, now));

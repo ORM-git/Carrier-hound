@@ -79,10 +79,11 @@ describe("scoreInputRevision covers every scoring input", () => {
     expect(scoreInputRevision({ ...row, ...change }, true, NOW)).not.toBe(scoreInputRevision(row, true, NOW));
   });
 
-  it("is stable for the same inputs, carries the scoring version, and free rows hash only what free scoring reads", () => {
+  it("is stable for the same inputs, carries the scoring version, and hashes the same columns on both lanes", () => {
     expect(scoreInputRevision({ ...row }, true, NOW)).toBe(scoreInputRevision(row, true, NOW));
     expect(scoreInputRevision(row, true, NOW).startsWith(`${MATCH_SCORE_VERSION}.p.`)).toBe(true);
-    expect(scoreInputRevision({ ...row, description: "", skills: [] }, false, NOW)).toBe(scoreInputRevision(row, false, NOW));
+    // Owner, 15 Dec: the Free lane scores the posting's skills and text now, so its revision hashes them too.
+    expect(scoreInputRevision({ ...row, description: "", skills: [] }, false, NOW)).not.toBe(scoreInputRevision(row, false, NOW));
     expect(scoreInputRevision({ ...row, title: "Staff Frontend Engineer" }, false, NOW)).not.toBe(scoreInputRevision(row, false, NOW));
   });
 });
