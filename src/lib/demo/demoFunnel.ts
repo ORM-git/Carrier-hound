@@ -64,16 +64,22 @@ export const DEMO_FLAGS_OFF: DemoFlags = {
   demoFiltersHidden: false,
 };
 
-/** The phase the URL asks for. No category chosen yet is the category step, whatever else the URL carries. */
+/**
+ * The phase the URL asks for.
+ *
+ * Owner, 15 Dec, verbatim: "View jobs ke baad catagory mat dikhaoo" - there is no category step any more. The demo
+ * opens on the tour: the guest goes from the landing CTA straight to the ten open cards. Only the pricing return is a
+ * phase the URL can name, because it is the one state a reader comes back to by URL after the sign-up round trip.
+ *
+ * `category` is still read from the URL: it is what the post-pricing return carries so the page knows a demo visit is
+ * in progress, and an older link that names one keeps working. Nothing renders a chooser for it, and an empty value
+ * is the normal case - the session route picks the ten itself.
+ */
 export function parseDemoQuery(search: string): { category: string; phase: DemoPhase } {
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const category = (params.get(DEMO_CATEGORY_PARAM) || "").trim();
   const rawPhase = params.get(DEMO_PHASE_PARAM);
-  const phase: DemoPhase = !category
-    ? "category"
-    : rawPhase === DEMO_POST_PRICING_PHASE
-      ? "post_pricing"
-      : "tour";
+  const phase: DemoPhase = rawPhase === DEMO_POST_PRICING_PHASE ? "post_pricing" : "tour";
   return { category, phase };
 }
 

@@ -4,7 +4,7 @@
 // fail if any of that hiding comes back - on the feed list or on the detail's Similar rail.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { flush, fixtureJob, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
@@ -47,14 +47,6 @@ async function openFirst() {
   expect(captured?.job?.id).toBe("fx-1");
 }
 
-// Owner, 4 Dec: a known-Free tap goes to the starting page, so the Free case reaches the detail through the deep link instead.
-async function openFirstByLink() {
-  window.history.replaceState(null, "", "/jobs?jobId=fx-1");
-  render(<JobsPage />);
-  await flush();
-  await waitFor(() => expect(captured?.job?.id).toBe("fx-1"));
-}
-
 const simIds = () => Array.from(document.querySelectorAll('[data-testid="sim-item"]')).map((el) => el.getAttribute("data-job-id"));
 const cardIds = () => Array.from(document.querySelectorAll('[data-testid="job-card"]')).map((el) => el.getAttribute("data-job-id"));
 
@@ -77,13 +69,19 @@ describe("no employer logo never removes a job (owner call, 12 Dec)", () => {
     expect(simIds()).toEqual(["fx-2", "fx-3", "fx-4"]);
   });
 
-  it("Free (masked): similar rows carry no logo and all stay listed", async () => {
+  it("Free (masked): a job with no employer logo stays on the feed", async () => {
+    // Re-pointed 15 Dec. The similar-jobs rail lives inside the detail, and a Free reader is no longer shown one, so
+    // the 12 Dec owner call this guarded - "no employer logo never removes a job" - is asserted on the surface they
+    // do see. Three rows without a logo, all three still on the feed, none of them carrying an employer image.
     h.isPro = false;
     const masked = (i: number) => fixtureJob(i, { company: "Verified Employer", logoUrl: null, companyLogoUrl: null, companyDomain: null, applyUrl: "" });
     h.transport = async () => page([masked(1), masked(2), masked(3)], false, 3);
-    h.byId = async (id: string) => (id === "fx-1" ? masked(1) : null);
-    await openFirstByLink();
-    expect(simIds()).toEqual(["fx-2", "fx-3"]);
+    render(<JobsPage />);
+    await flush();
+    const cards = await screen.findAllByTestId("job-card", undefined, { timeout: 10000 });
+    expect(cards).toHaveLength(3);
+    // Both trees render (phone and desktop), so a card may hold more than one masked logo.
+    cards.forEach((card) => expect(within(card).getAllByTestId("company-logo-locked").length).toBeGreaterThan(0));
   });
 
   it("Pro unlock failure (locked detail): masked similar rows stay listed", async () => {

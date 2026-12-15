@@ -43,9 +43,11 @@ export const TOUR_STEPS: TourStepDefinition[] = [
   },
   {
     id: "card",
+    // Owner, 15 Dec: "koi b job me tap kare to paywall aana chahiye". The step still points at the card, but what a
+    // tap opens is now the paywall, so the copy says that instead of promising a listing the reader cannot open.
     anchorSelector: '[data-tour="tour-job-details"]',
-    title: "Open the full job details",
-    description: "Click anywhere on a card to open the full listing, with its requirements and the application.",
+    title: "Pro opens the full listing",
+    description: "Tap any card to see what Pro unlocks - the complete listing, its requirements and the official apply link.",
   },
 ];
 

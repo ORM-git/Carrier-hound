@@ -107,7 +107,6 @@ import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type S
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
 import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
-import DemoCategoryStep from "@/components/demo/DemoCategoryStep";
 import {
   POST_DEMO_DECISION_CEILING_MS,
   isPostOnboardingDemoDismissed,
@@ -122,11 +121,9 @@ import { rateLimitedNotice, useDemoFeed } from "@/components/demo/useDemoFeed";
 import {
   DEMO_FLAGS_OFF,
   DEMO_ROUTE,
-  demoCategoryHref,
   demoExitHref,
   demoFlagsFor,
   demoReturnHref,
-  isDemoLastStep,
   parseDemoQuery,
   type DemoFlags,
   type DemoPhase,
@@ -457,6 +454,14 @@ function JobsPageInner() {
   // stay empty until a real answer arrives.
   const planUnknown = !isProDefinitive || entitlementUnknown;
   const proFieldsVisible = isPro && !planUnknown;
+  // Owner, 15 Dec: "koi b job me tap kare to paywall aana chahiye" and "ye wala page kisi bhi keemat me aur dikhna
+  // nahi chahiye free walon ko, strictly". The job detail page is Pro's, at every entry point - a card tap, a search
+  // result, the similar-jobs rail, a saved row, the post-pricing return card, and a deep link carrying ?id=. One
+  // predicate decides it, so no path can quietly keep the old behaviour: the detail renders only for a Pro reader
+  // whose plan is known. While the plan is still unknown nothing is decided either way and the page waits.
+  const canOpenJobDetail = isPro && !planUnknown;
+  /** Marks a guest's demo as taken, so it runs once per browser and a return visit lands in the one-open state. */
+  const GUEST_DEMO_DONE_KEY = "cm.demo.tourDone.v1";
 
   // Owner's paid feature, 13 Dec: the Hidden Jobs view is Pro-only. Hiding is browser-local (cm_hidden_jobs_<userId>),
   // so there is no server list to refuse - what has to hold is that a non-Pro reader never sees the hidden view, whether
@@ -655,7 +660,6 @@ function JobsPageInner() {
   const [demoPhase, setDemoPhase] = useState<DemoPhase | null>(null);
   const [demoCategory, setDemoCategory] = useState("");
   const [demoResolved, setDemoResolved] = useState(false);
-  const [demoStepIndex, setDemoStepIndex] = useState(0);
   const [demoNotice, setDemoNotice] = useState("");
 
   useEffect(() => {
@@ -663,7 +667,13 @@ function JobsPageInner() {
     const { category, phase } = demoEntryRef.current;
     setDemoCategory(category);
     if (category) setSelectedCategory(category);
-    setDemoPhase(phase);
+    // Owner, 15 Dec: "wo ek hi baar hoga". A guest has no account to record it against, so the marker is this
+    // browser's own: once the tour has been taken, a return to /demo opens the one-open state instead of touring
+    // again. An explicit phase in the URL still wins, because that is the pricing return and it must not be
+    // second-guessed.
+    const takenOnce =
+      phase === "tour" && typeof window !== "undefined" && window.localStorage.getItem(GUEST_DEMO_DONE_KEY) === "1";
+    setDemoPhase(takenOnce ? "post_pricing" : phase);
     setDemoResolved(true);
   }, [demo]);
 
@@ -680,26 +690,31 @@ function JobsPageInner() {
 
 
 
-  // Step 1: the category is the only thing the demo asks for, and the feed it opens is that category's.
-  const pickDemoCategory = useCallback((category: string) => {
-    setDemoCategory(category);
-    setSelectedCategory(category);
-    setDemoStepIndex(0);
-    setDemoPhase("tour");
-    if (typeof window !== "undefined") window.history.replaceState({}, "", demoCategoryHref(category));
-  }, []);
+  // Owner, 15 Dec: "View jobs ke baad catagory mat dikhaoo". There is no step 1 any more - the demo opens on the tour
+  // over the ten rows the session mints - so nothing here picks a category. The phase arrives as "tour" from the URL.
 
   // Dismissing the tour ends the demo: the guest lands in the one-open state rather than keeping a full free feed.
   const endDemoTour = useCallback(() => {
-    if (!demoCategory) return;
     setDemoPhase("post_pricing");
-    if (typeof window !== "undefined") window.history.replaceState({}, "", demoReturnHref(demoCategory));
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(GUEST_DEMO_DONE_KEY, "1");
+      } catch {}
+      window.history.replaceState({}, "", demoReturnHref(demoCategory));
+    }
   }, [demoCategory]);
 
   // Step five: an account first if they have none, then the pricing tab. A reader who already signed up goes straight
   // to pricing - the demo is the only thing that needed the account step.
   const exitDemoToPricing = useCallback(() => {
-    if (!demoCategory) return;
+    // The demo has run: mark it before the reader leaves for pricing, so coming back opens the one-open state even
+    // if the pricing page never returns them here.
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(GUEST_DEMO_DONE_KEY, "1");
+      } catch {}
+    }
+    // No category any more, so nothing to guard on: the funnel's exit is the same URL with or without one.
     router.push(demoExitHref({ category: demoCategory, signedIn: Boolean(user) }));
   }, [demoCategory, router, user]);
 
@@ -715,24 +730,25 @@ function JobsPageInner() {
   // sign-up path the landing CTA used before the demo existed, rather than dead-ending on an empty feed.
   useEffect(() => {
     if (!demo || !demoResolved) return;
-    // Only the funnel being dark sends a guest to the sign-up path. Every other failure goes back to step 1 with a
-    // line, so a mismatch between what the demo asked for and what the server has can never quietly become "sign up".
+    // Only the funnel being dark sends a guest to the sign-up path. Every other failure stays on the demo with a line,
+    // so a mismatch between what the demo asked for and what the server has can never quietly become "sign up".
     if (demoFeed.status === "unavailable") {
       router.push(`/signup?next=${encodeURIComponent("/jobs")}`);
       return;
     }
+    if (demoFeed.status === "ready") {
+      setDemoNotice("");
+      return;
+    }
     if (demoFeed.status === "empty" || demoFeed.status === "error" || demoFeed.status === "rate_limited") {
+      // There is no category step to go back to, so the line sits over the demo and offers the retry itself.
       setDemoNotice(
         demoFeed.status === "empty"
-          ? "No demo jobs in that category just now. Pick another one."
+          ? "No demo jobs to show just now. Try again in a moment."
           : demoFeed.status === "rate_limited"
-            ? rateLimitedNotice(demoFeed.retryAfterSeconds)
-            : "The demo could not load that category. Pick another one."
+            ? rateLimitedNotice(demoFeed.retryAfterSeconds, ".")
+            : "The demo could not load just now. Try again in a moment."
       );
-      setDemoPhase("category");
-      setDemoCategory("");
-      setSelectedCategory("");
-      if (typeof window !== "undefined") window.history.replaceState({}, "", DEMO_ROUTE);
     }
   }, [demo, demoResolved, demoFeed.status, demoFeed.retryAfterSeconds, router]);
   const [apiSimilarJobs, setApiSimilarJobs] = useState<LiveJob[]>([]);
@@ -2754,34 +2770,63 @@ function JobsPageInner() {
     }
   };
 
-  const handleSelectJob = async (job: LiveJob) => {
-    // Demo (owner, 14 Dec): while the five steps run a card opens its full detail. On the last step the card click is
-    // the funnel's exit - sign up if they have no account, then the pricing tab. After the pricing return every tap
-    // is the paywall again, which the guest gate below already answers.
-    if (demo && demoPhase === "tour" && isDemoLastStep(demoStepIndex)) {
-      exitDemoToPricing();
-      return;
+  /**
+   * The paywall a reader without Pro meets instead of the detail, wherever they met it from.
+   *
+   * Owner, 5 Dec, tightened 15 Dec: guests and Free see the same full-page upgrade screen the Radar/Tracker nav taps
+   * show; the detail is Pro's alone. The job stays in the URL so the card is shareable, the CTA can come back to it
+   * after upgrading, and "Back to all jobs" returns to the same scroll position.
+   */
+  const openTapUpgrade = useCallback((job: LiveJob) => {
+    if (typeof window !== "undefined") {
+      scrollPositionRef.current = window.scrollY;
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+      const params = new URLSearchParams(window.location.search);
+      params.set("id", job.id);
+      window.history.pushState(
+        { jobId: job.id, scrollPos: scrollPositionRef.current },
+        "",
+        `${window.location.pathname}?${params.toString()}`
+      );
     }
-    // Owner, 5 Dec: guests and known-Free who tap a job see the same full-page upgrade screen that
-    // the Radar/Tracker nav taps show (ProUpgradeScreen); Pro opens the detail. While the plan is
-    // still unknown (initial load, or signed in with no definitive answer) fall through to the detail path.
-    if (!(demo && demoPhase === "tour") && shouldShowUpgradeOnTap({ contextReady: accessContextReady, isPro, isProDefinitive, signedIn: Boolean(user) })) {
-      // Capture the list offset so "Back to all jobs" returns to the same scroll position,
-      // and open the upgrade screen from the top like the detail view does.
-      if (typeof window !== "undefined") {
-        scrollPositionRef.current = window.scrollY;
-        window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
-        // The upgrade screen keeps the job in the URL, so the card is shareable and reloadable.
-        const params = new URLSearchParams(window.location.search);
-        params.set("id", job.id);
-        window.history.pushState(
-          { jobId: job.id, scrollPos: scrollPositionRef.current },
-          "",
-          `${window.location.pathname}?${params.toString()}`
-        );
+    setJobTapUpgradeOpen(true);
+    setUpgradeJobId(job.id);
+  }, []);
+
+  // The same rule enforced at the state, not only at the click: every path that can put a job on screen (the initial
+  // ?id= restore, Back/Forward, a stale refresh, the similar-jobs rail) passes through selectedJob, so one effect
+  // closes them all rather than five guards that could drift apart. While the plan is still unknown it decides
+  // nothing and the page keeps its skeleton.
+  useEffect(() => {
+    if (!selectedJob || canOpenJobDetail || planUnknown) return;
+    const blockedId = selectedJob.id;
+    setSelectedJob(null);
+    setDetailLoading(false);
+    setDetailStatus(null);
+    setJobTapUpgradeOpen(true);
+    setUpgradeJobId(blockedId);
+  }, [selectedJob, canOpenJobDetail, planUnknown]);
+
+  // A tap that arrives while the billing read is still in the air is never answered with a guess: it waits for the
+  // plan, shows the detail skeleton meanwhile, and then takes the branch the answer earns. Owner, 15 Dec: the detail
+  // is Pro's alone, so "unknown" may not fall through to the listing (that was the leak), and it may not fall through
+  // to the paywall either (that would charge a Pro for a moment of silence).
+  const [awaitingPlanTap, setAwaitingPlanTap] = useState(false);
+  const pendingTapJobRef = useRef<LiveJob | null>(null);
+
+  const handleSelectJob = async (job: LiveJob) => {
+    // Owner, 15 Dec: "koi b job me tap kare to paywall aana chahiye" - including inside the demo, where the cards are
+    // open but the listing is not free. A tap that the demo has not finished ends the demo first, so the guest is not
+    // left with a tour over a paywall.
+    if (!canOpenJobDetail) {
+      if (planUnknown) {
+        // The plan is still being read: hold the tap and show the skeleton, then answer it when the plan lands.
+        pendingTapJobRef.current = job;
+        setAwaitingPlanTap(true);
+        return;
       }
-      setJobTapUpgradeOpen(true);
-      setUpgradeJobId(job.id);
+      if (demo && demoPhase === "tour") endDemoTour();
+      openTapUpgrade(job);
       return;
     }
     const selectionToken = jobSelectionGateRef.current!.begin();
@@ -2821,6 +2866,18 @@ function JobsPageInner() {
       } catch {}
     }
   };
+
+  // Answers a tap that was held while the plan was unknown. A ref carries the handler so this effect does not re-run
+  // on every render of a component whose handler is a plain const.
+  const handleSelectJobRef = useRef(handleSelectJob);
+  handleSelectJobRef.current = handleSelectJob;
+  useEffect(() => {
+    if (!awaitingPlanTap || planUnknown) return;
+    const held = pendingTapJobRef.current;
+    pendingTapJobRef.current = null;
+    setAwaitingPlanTap(false);
+    if (held) void handleSelectJobRef.current(held);
+  }, [awaitingPlanTap, planUnknown]);
 
   const handleBackToList = () => {
     jobSelectionGateRef.current!.cancel();
@@ -3338,8 +3395,26 @@ function JobsPageInner() {
   return (
     <DemoFunnelProvider flags={demoFlags}>
     <div className={`cm-jobs-reference ${isListView ? "cm-mobile-list" : "cm-mobile-detail"} min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans`}>
-      {demo && demoResolved && demoPhase === "category" && (
-        <DemoCategoryStep onPick={pickDemoCategory} notice={demoNotice} />
+      {demo && demoResolved && demoPhase !== "post_pricing" && demoNotice && (
+        // Owner, 15 Dec: with no category step there is nowhere else for the demo's own failure line to live, so it
+        // sits over the tour with the retry on it. Same copy and same colours the step used.
+        <div
+          data-testid="demo-feed-notice"
+          role="status"
+          className="fixed left-1/2 top-4 z-[70] flex w-[min(92vw,560px)] -translate-x-1/2 items-start gap-3 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-[13px] leading-5 text-[#7C2D12] shadow-sm"
+        >
+          <span className="min-w-0 flex-1">{demoNotice}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setDemoNotice("");
+              demoFeed.retry();
+            }}
+            className="shrink-0 rounded-full bg-[#1C41BA] px-3 py-1.5 text-[12px] font-semibold text-white"
+          >
+            Try again
+          </button>
+        </div>
       )}
       {/* <GuideHeader /> replaced by unified AppIconRail / AppTopBar shell before and after login (!user) */}
 
@@ -3372,7 +3447,7 @@ function JobsPageInner() {
           data-testid="jobs-main-content"
           className={`flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-4 space-y-3 pb-4 md:pb-32 lg:pb-12 ${isListView ? "lg:grid lg:grid-cols-[minmax(0,1fr)_316px] lg:grid-rows-[auto_1fr] lg:gap-x-8 lg:items-start lg:max-w-none" : ""}`}
         >
-          {detailLoading ? (
+          {detailLoading || awaitingPlanTap || Boolean(selectedJob && planUnknown) ? (
             <div data-testid="job-detail-skeleton" className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto space-y-4 animate-pulse">
               <div className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-6 space-y-4">
                 <div className="flex items-center gap-3">
@@ -3454,8 +3529,9 @@ function JobsPageInner() {
                 nextPath={upgradeJobId ? `/jobs?id=${encodeURIComponent(upgradeJobId)}` : undefined}
               />
             </div>
-          ) : selectedJob ? (
-            /* In-place job detail swap inside the same shell */
+          ) : selectedJob && canOpenJobDetail ? (
+            /* In-place job detail swap inside the same shell. Pro only: a guest or a Free reader never reaches this
+               branch, and the effect above closes any path that tried to set selectedJob for them. */
             <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto">
               <JobDetailView
                 job={detailJob ?? selectedJob}
@@ -3889,7 +3965,7 @@ function JobsPageInner() {
                               }))}
                               locationVisible={proFieldsVisible}
                               salaryVisible={proFieldsVisible}
-                              planUnknown={planUnknown}
+                              planUnknown={demo && demoPhase === "tour" ? false : planUnknown}
                               isSaved={isSaved}
                               matchScore={matchScore}
                               scoreDescription={demoScore !== null ? "Example score: what your match will look like once your resume is in." : undefined}

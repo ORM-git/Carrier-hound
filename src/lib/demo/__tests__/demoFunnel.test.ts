@@ -20,9 +20,12 @@ import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { safeInternalPath } from "@/lib/billing/returnTo";
 
 describe("the demo phase the URL asks for", () => {
-  it("starts on the category step until a category is chosen", () => {
-    expect(parseDemoQuery("")).toEqual({ category: "", phase: "category" });
-    expect(parseDemoQuery("?phase=post_pricing")).toEqual({ category: "", phase: "category" });
+  it("opens on the tour, with no category chosen", () => {
+    // Owner, 15 Dec: "View jobs ke baad catagory mat dikhaoo". The demo has no category step, so an entry with no
+    // params is the tour.
+    expect(parseDemoQuery("")).toEqual({ category: "", phase: "tour" });
+    expect(parseDemoQuery("?phase=post_pricing")).toEqual({ category: "", phase: "post_pricing" });
+    expect(parseDemoQuery("?phase=banana")).toEqual({ category: "", phase: "tour" });
   });
 
   it("runs the tour once a category is chosen", () => {

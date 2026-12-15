@@ -75,10 +75,9 @@ describe("the five-step tour, as a guest sees it", () => {
   it("has no serious or critical structural violation", async () => {
     window.history.replaceState({}, "", "/demo");
     render(<JobsPage />);
-    const option = (await screen.findAllByTestId("demo-category-option"))[0];
-    option.click();
 
-    // The tour mounts once the twelve rows are on screen.
+    // The tour mounts once the twelve rows are on screen. There is no category step to click through any more
+    // (owner, 15 Dec), so the tour is the first thing a guest meets.
     const tour = await waitFor(() => {
       const el = document.querySelector('[role="dialog"]');
       if (!el) throw new Error("the tour has not rendered yet");

@@ -54,8 +54,7 @@ export interface DemoFeed {
  * a moment", never "the demo is off" - so the line has to say how long, and the server already knows. "A few minutes"
  * against a ten-minute wait is the kind of copy that makes a reader think the thing is broken.
  */
-export function rateLimitedNotice(retryAfterSeconds: number | null): string {
-  const tail = ", or pick another category.";
+export function rateLimitedNotice(retryAfterSeconds: number | null, tail: string = ", or pick another category."): string {
   if (!retryAfterSeconds || !Number.isFinite(retryAfterSeconds)) {
     return `That is a lot of demo starts in a row. Try again in a few minutes${tail}`;
   }
@@ -125,7 +124,7 @@ export function useDemoFeed(input: {
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
   useEffect(() => {
-    if (!enabled || !category || phase === "category") {
+    if (!enabled || phase === "category") {
       setStatus("idle");
       return;
     }
@@ -152,7 +151,9 @@ export function useDemoFeed(input: {
         const res = await fetch("/api/jobs/demo/session", {
           method: "POST",
           headers: { "content-type": "application/json", accept: "application/json" },
-          body: JSON.stringify({ category }),
+          // Owner, 15 Dec: there is no category to send any more. The route picks the ten itself and signs them into
+          // the token, so an empty body is the normal request; a category is still sent when an older link names one.
+          body: JSON.stringify(category ? { category } : {}),
         });
         if (!res.ok) {
           const payload = await res.json().catch(() => null);

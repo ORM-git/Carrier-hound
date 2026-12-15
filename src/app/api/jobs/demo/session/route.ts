@@ -40,6 +40,15 @@ function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 }
 
+/**
+ * The category the demo tours when the caller names none.
+ *
+ * Owner, 15 Dec: "the newest ten inside ONE category - Engineering & Software, the biggest bucket - not the whole
+ * catalog", because ten unrelated fields scored against one sample profile is what put a frontend resume at 99% on a
+ * Firmware Engineer. The chooser stays hidden; this is the bucket it would have opened first.
+ */
+const DEMO_DEFAULT_CATEGORY = "engineering";
+
 /** The category the tour picked, as the catalog hands it back. Nothing else is accepted, and nothing is guessed. */
 function readCategory(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -107,7 +116,12 @@ export async function POST(request: Request) {
   } catch {
     body = null;
   }
-  const category = readCategory(body?.category);
+  // Owner, 15 Dec: "View jobs ke baad catagory mat dikhaoo". There is no chooser to answer any more, so no category is
+  // the normal request and the route opens the biggest bucket itself. A category that is present but unusable is still
+  // refused: that is a caller sending something this route will not query with, not a guest with no preference.
+  const rawCategory = body?.category;
+  const categoryGiven = rawCategory !== undefined && rawCategory !== null && rawCategory !== "";
+  const category = categoryGiven ? readCategory(rawCategory) : DEMO_DEFAULT_CATEGORY;
   if (!category) {
     return json({ error: "bad_category" }, 400);
   }
@@ -138,26 +152,61 @@ export async function POST(request: Request) {
     return json({ error: "signed_in" }, 401);
   }
 
-  const { data, error } = await supabaseAdmin
-    .from("jobs")
-    .select("id")
-    .or(VISIBLE_SOURCE_FILTER)
-    .eq("status", "active")
-    .eq("is_active", true)
-    .eq("category", category)
-    .order("posted_at", { ascending: false, nullsFirst: false })
-    .limit(DEMO_SESSION_MAX_IDS);
+  // The ten the tour shows: the newest active rows, in the category when the caller named one and across the whole
+  // catalog when it did not. Ordering by posted_at is what makes a re-mint inside the fifteen-minute funnel choose
+  // the same rows the tour showed, which is what the post-pricing return depends on.
+  //
+  // Owner, 15 Dec, verbatim: "wo 10 cards me sabka details clear.ana.chyiye" - every one of the ten has to carry its
+  // details. So the read asks first for rows that have a company, a place and a salary, and only when that cannot
+  // fill ten does it fall back to the plain newest ten. The card prints "Unlisted" for an empty column, which is
+  // honest and is not what he asked the demo to show. The preference is allowed to fail softly: if the database
+  // dislikes the extra predicate, the plain query still answers rather than turning the demo into a 500.
+  const run = async (requireDetails: boolean) => {
+    let query = supabaseAdmin
+      .from("jobs")
+      .select("id")
+      .or(VISIBLE_SOURCE_FILTER)
+      .eq("status", "active")
+      .eq("is_active", true);
+    if (category) query = query.eq("category", category);
+    if (requireDetails) {
+      query = query
+        .not("company", "is", null)
+        .neq("company", "")
+        .not("location", "is", null)
+        .neq("location", "")
+        .or("salary_min.not.is.null,salary_max.not.is.null,salary_text.not.is.null");
+    }
+    return query.order("posted_at", { ascending: false, nullsFirst: false }).limit(DEMO_SESSION_MAX_IDS);
+  };
+  const idsOf = (rows: any): string[] => ((rows || []) as Array<{ id: string }>).map((row) => row.id).filter(Boolean);
 
-  if (error) {
-    log.error("demo session: id query failed", { category, error: String((error as any)?.message || error) });
-    return json({ error: "query_failed" }, 500);
+  let ids: string[] = [];
+  const detailed = await run(true);
+  if (detailed.error) {
+    log.warn("demo session: detail-preferring query failed, using the plain newest ten", {
+      error: String((detailed.error as any)?.message || detailed.error),
+    });
+  } else {
+    ids = idsOf(detailed.data);
   }
-
-  const ids = ((data || []) as Array<{ id: string }>).map((row) => row.id).filter(Boolean);
+  if (ids.length < DEMO_SESSION_MAX_IDS) {
+    // Fewer than ten carry every detail: take the plain newest ten instead, so the tour still shows ten cards.
+    const plain = await run(false);
+    if (plain.error) {
+      log.error("demo session: id query failed", {
+        category: category ?? null,
+        error: String((plain.error as any)?.message || plain.error),
+      });
+      return json({ error: "query_failed" }, 500);
+    }
+    const plainIds = idsOf(plain.data);
+    if (plainIds.length > ids.length) ids = plainIds;
+  }
   if (ids.length === 0) {
     return json({ error: "no_demo_jobs" }, 404);
   }
 
-  const token = await mintDemoSession({ ids, category, secret });
+  const token = await mintDemoSession({ ids, category: category ?? "", secret });
   return json({ token, ids });
 }

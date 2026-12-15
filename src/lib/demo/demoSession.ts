@@ -33,7 +33,7 @@ const KEY_LABEL = "cm-demo-session-v1";
 type DemoPayload = {
   /** Version, so a later shape can be told apart rather than guessed at. */
   v: 1;
-  /** The category the ten were chosen for. */
+  /** The category the ten were chosen for, or "" when the session picked them across the catalog. */
   c: string;
   /** The ten job ids, in the order the tour shows them. */
   i: string[];
@@ -91,13 +91,16 @@ export interface MintDemoSessionInput {
 }
 
 /**
- * Signs the ids into a token. Throws on an empty set, an empty category or more than ten ids: every one of those
- * is a caller bug, and a token that means nothing should not be minted quietly.
+ * Signs the ids into a token. Throws on an empty set or more than ten ids: both are caller bugs, and a token that
+ * means nothing should not be minted quietly.
+ *
+ * The category is allowed to be empty since 15 Dec: the demo no longer asks the guest to pick one, so the session the
+ * route mints carries whatever the route resolved - nothing at all in the normal case - and the token stays the same
+ * shape either way.
  */
 export async function mintDemoSession(input: MintDemoSessionInput): Promise<string> {
   const { ids, category, secret, now = Date.now() } = input;
   if (!secret) throw new Error("demo session needs a signing secret");
-  if (!category) throw new Error("demo session needs a category");
   if (ids.length === 0) throw new Error("demo session needs at least one id");
   if (ids.length > DEMO_SESSION_MAX_IDS) throw new Error(`demo session holds at most ${DEMO_SESSION_MAX_IDS} ids`);
   if (ids.some((id) => typeof id !== "string" || !id)) throw new Error("demo session ids must be non-empty strings");
@@ -145,7 +148,7 @@ export async function verifyDemoSession(
   const category = record.c;
   const ids = record.i;
   const expiresAt = record.e;
-  if (typeof category !== "string" || !category) return null;
+  if (typeof category !== "string") return null;
   if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) return null;
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > DEMO_SESSION_MAX_IDS) return null;
   if (ids.some((id) => typeof id !== "string" || !id)) return null;
