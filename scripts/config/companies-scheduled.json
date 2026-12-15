@@ -36229,7 +36229,7 @@
     "name": "Stealth Startup",
     "type": "ashby",
     "target": "stealth",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "ashby-statista",
@@ -69164,7 +69164,7 @@
     "name": "Test",
     "type": "bamboohr",
     "target": "testinc",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "bamboohr-turnerfleischer",
@@ -95988,7 +95988,7 @@
     "name": "DO NOT USE",
     "type": "paylocity",
     "target": "2980c162-da93-40a4-bbd7-0d90d34e7a13",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "paylocity-alex-glebe-rd-limited",
@@ -104661,7 +104661,7 @@
     "name": "DO NOT USE Default",
     "type": "paylocity",
     "target": "8bb3b2ef-e60e-4e66-b649-b8b245463aa7",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "paylocity-jensen-metal-products",
@@ -135818,7 +135818,7 @@
     "name": "SuCitta Stealth",
     "type": "bamboohr",
     "target": "sucittastealth",
-    "enabled": true
+    "enabled": false
   },
   {
     "id": "bamboohr-sugarhollowsolar",
