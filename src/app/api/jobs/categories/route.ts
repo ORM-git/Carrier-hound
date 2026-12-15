@@ -4,6 +4,7 @@ import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { buildCategoryCatalog } from "@/lib/jobs/categoryCatalog";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { createLogger } from "@/lib/observability/logger";
+import { serverTimingHeaders, startTiming } from "@/lib/observability/serverTiming";
 
 // Edge routes are never prerendered, so no `dynamic` export (it is rejected by the static-export CI build).
 export const runtime = "edge";
@@ -50,6 +51,10 @@ function isMissingFunction(err: any): boolean {
  * `?countryCode=IN&jobType=full-time` narrows the counts the same way the feed narrows its rows.
  */
 export async function GET(request: Request) {
+  // `app` is the whole handler and `db` the count read (or the scan fallback) inside it (15 Dec).
+  const total = startTiming();
+  const dbTimer = startTiming();
+  let dbMs = 0;
   let cfEnv: Record<string, any> | undefined;
   try {
     const ctx = getRequestContext();
@@ -98,10 +103,13 @@ export async function GET(request: Request) {
     }
   }
 
+  dbMs = dbTimer();
   const body = degraded
     ? { categories: [], degraded, approximate, source }
     : { categories: buildCategoryCatalog(counts), degraded, approximate, source };
-  return NextResponse.json(body, { headers: { "cache-control": "public, max-age=300, s-maxage=600" } });
+  return NextResponse.json(body, {
+    headers: serverTimingHeaders({ app: total(), db: dbMs }, { "cache-control": "public, max-age=300, s-maxage=600" }),
+  });
 }
 
 /**

@@ -6,12 +6,17 @@ import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { probeRequiredYearsColumns, probeWorkAuthRequirementsColumn } from "@/lib/jobs/yearsReadiness";
 import { computeAdvancedCapabilities } from "@/lib/preferences/advancedFilters";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly } from "@/lib/countries";
+import { serverTimingHeaders, startTiming } from "@/lib/observability/serverTiming";
 
 // Edge routes are never prerendered, so no `dynamic` export (it is rejected by the static-export CI build).
 export const runtime = "edge";
 
 // What the server can apply to the feed right now. Booleans only: no env values, no account data.
 export async function GET() {
+  // `app` is the whole handler and `db` the two live column probes inside it (15 Dec).
+  const total = startTiming();
+  const dbTimer = startTiming();
+  let dbMs = 0;
   let cfEnv: Record<string, any> | undefined;
   try {
     const ctx = getRequestContext();
@@ -33,6 +38,7 @@ export async function GET() {
       requiredYearsQueryable = false;
       workAuthRequirementsQueryable = false;
     }
+    dbMs = dbTimer();
   }
   const caps = computeAdvancedCapabilities({
     enforced,
@@ -48,5 +54,7 @@ export async function GET() {
     // The same reader the route's own country clause uses, from the same env: one answer, published.
     countryEquality: countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) }),
   });
-  return NextResponse.json(caps, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json(caps, {
+    headers: serverTimingHeaders({ app: total(), db: dbMs }, { "Cache-Control": "no-store" }),
+  });
 }
