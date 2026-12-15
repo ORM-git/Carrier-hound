@@ -11,6 +11,7 @@
  *
  * Run: npx tsx scripts/test-cleanup-scope-gate.ts
  */
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { shouldRunCleanupPhase } from './ingest';
@@ -39,6 +40,30 @@ check('the cleanup call site is guarded by the gate', /if \(runCleanupPhase && s
 // appears, someone added a path to runJobCleanup without deciding whether a scoped run may reach it.
 const callSites = (src.match(/runJobCleanup\(/g) || []).length;
 check('runJobCleanup has exactly the two call sites this gate accounts for', callSites === 2, { callSites });
+
+// The pair is a contradiction, and the cleanup path behind `if (isCleanupOnly)` runs with skipUnseenCheck true, so
+// --cleanup-only with --source is 13 Dec through a second door. It must refuse at argument parsing.
+// The Supabase env is blanked so a regression that gets as far as creating a client fails loudly here, rather than
+// failing for an unrelated reason and looking like a pass.
+function runIngest(argv: string[]) {
+  const res = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/ingest.ts', ...argv], {
+    cwd: process.cwd(),
+    env: { ...process.env, SUPABASE_URL: '', NEXT_PUBLIC_SUPABASE_URL: '', SUPABASE_SERVICE_ROLE_KEY: '', SUPABASE_SERVICE_KEY: '' },
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+  return { status: res.status, stderr: res.stderr || '' };
+}
+
+const conflict = runIngest(['--cleanup-only', '--source', 'jazzhr-belaytechnologies']);
+check('--cleanup-only with --source exits 2', conflict.status === 2, { status: conflict.status });
+check('the refusal names the conflict', conflict.stderr.includes('cannot be used together'));
+
+// A guard that also refuses the legitimate uses is worse than no guard.
+const cleanupOnly = runIngest(['--cleanup-only', '--dry-run']);
+check('--cleanup-only alone gets past the parse', !cleanupOnly.stderr.includes('cannot be used together'), { status: cleanupOnly.status });
+const sourceOnly = runIngest(['--source', 'jazzhr-belaytechnologies', '--dry-run']);
+check('--source alone gets past the parse', !sourceOnly.stderr.includes('cannot be used together'), { status: sourceOnly.status });
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

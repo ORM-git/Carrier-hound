@@ -412,6 +412,17 @@ const OFFSET = offsetIdx !== -1 && args[offsetIdx + 1] ? parseInt(args[offsetIdx
 const sourceFilterIdx = args.findIndex((a) => a === '--source');
 const sourceFilter = sourceFilterIdx !== -1 ? args[sourceFilterIdx + 1] : null;
 
+// --cleanup-only means "clean the whole corpus"; --source means "this source only". A run that means both is a
+// contradiction, and the cleanup path behind `if (isCleanupOnly)` runs with skipUnseenCheck true - so the pair would
+// let the max-age and expires_at rules run corpus-wide from a run that looked at one source. That is 13 Dec through a
+// second door, so the pair is refused rather than resolved silently in either direction.
+if (isCleanupOnly && sourceFilter) {
+  console.error(
+    '❌ --cleanup-only and --source cannot be used together: --cleanup-only cleans the whole corpus, --source scopes a run to one source. Use one or the other.',
+  );
+  process.exit(2);
+}
+
 const concArgIdx = args.findIndex((a) => a === '--concurrency' || a === '-p');
 const CONCURRENCY = concArgIdx !== -1 && args[concArgIdx + 1] ? parseInt(args[concArgIdx + 1], 10) : 4;
 
