@@ -2695,7 +2695,7 @@ async function getHandler(
         // An empty page is the end ONLY when every read answered. When a read that could have filled it did not answer
         // (tail, terminal or rung), empty means "we could not read", not "there is nothing", and saying false here ends
         // the reader's list on a timeout (owner, 15 Dec, measured: 0 rows + degraded tail-unavailable + hasNextPage false).
-        ? !(tailFailed || cursorTerminalFailed || rungReadFailed)
+        ? Boolean(searchParams.get("cursor")) && (tailFailed || cursorTerminalFailed || rungReadFailed)
         : dbPaging
           ? dbHasNext
           : tailActive
@@ -2712,7 +2712,7 @@ async function getHandler(
       // promise of another page for a page that served the window it was already given.
       // A stuck cursor ends the list, except when the read that would have advanced it failed: a failed tail is not
       // evidence of the end, and the client's own press is what asks again (owner, 15 Dec).
-      ...(cursorStuck && !(tailFailed || cursorTerminalFailed || rungReadFailed) ? { nextCursor: undefined, hasNextPage: false } : {}),
+      ...(cursorStuck && !(searchParams.get("cursor") && (tailFailed || cursorTerminalFailed || rungReadFailed)) ? { nextCursor: undefined, hasNextPage: false } : {}),
       // The rung walk reached the end of its last rung: that is the end of the list, whatever a full page would otherwise
       // have promised. The cursor and the promise are the same decision and are made once (owner, 15 Dec).
       ...(rungWalkNext === null ? { hasNextPage: false } : {}),
@@ -2726,7 +2726,7 @@ async function getHandler(
       // Last word on the flag, and it belongs to the reads that did not answer: a tail, terminal or rung read that
       // failed is not evidence that the list ended, so nothing below may dress it as one (owner, 15 Dec). The answer is
       // still marked degraded; the client keeps its cursor and asks again.
-      ...(tailFailed || cursorTerminalFailed || rungReadFailed ? { hasNextPage: true } : {}),
+      ...(searchParams.get("cursor") && (tailFailed || cursorTerminalFailed || rungReadFailed) ? { hasNextPage: true } : {}),
       // Which filters gave way to fill this page. Absent when every row is a strict match, so a filtered feed that
       // needed no widening answers exactly as it did before.
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),

@@ -78,9 +78,10 @@ vi.mock("@supabase/supabase-js", () => {
 // Owner, 14 Dec: the read that decides whether the list goes on has to be makeable-not-answer in a test, at the read
 // boundary rather than by counting queries. ladderTailRead is that seam for the page-number tail; the cursor page's
 // terminal read now goes through it too, so both can be made to fail the same way.
-const ladderTail = vi.hoisted(() => ({ fail: false }));
+const ladderTail = vi.hoisted(() => ({ fail: false, calls: 0 }));
 vi.mock("@/lib/jobs/ladderTailRead", () => ({
   readLadderTail: async (run: () => Promise<any>) => {
+    ladderTail.calls += 1;
     if (ladderTail.fail) throw new Error("injected: the terminal read did not answer");
     return await run();
   },
@@ -919,5 +920,36 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(body.jobs).toHaveLength(0);
     expect(body.hasNextPage).toBe(false);
     expect(body.degraded).toBeUndefined();
+  });
+
+  it("a cursor page whose tail read was reached and failed keeps hasNextPage true, marked, with no cursor echoed", async () => {
+    // Keeper, 15 Dec: the earlier fixture emptied the corpus, so the strict continuation short-circuited and the tail
+    // read was never consulted - the case passed without exercising what it named. Here the corpus has rows, the
+    // request carries a cursor, and the seam proves the tail read was actually reached before it failed.
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const at = (i: number) => new Date(base - i * 60_000).toISOString();
+    const strict = [UID(1), UID(2)].map((id, i) => job(id, { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(i), created_at: at(i) }));
+    const design = [UID(3), UID(4)].map((id, i) => job(id, { title: "Designer", category: "design", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(10 + i), created_at: at(10 + i) }));
+    state.tables.jobs = [...strict, ...design];
+    state.tables.jobs_public = state.tables.jobs;
+    const url = "http://localhost/api/jobs/recommended?pageSize=50&page=1&category=engineering";
+    const first = await (await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    expect(first.jobs.map((j: any) => j.id)).toEqual([UID(1), UID(2)]);
+    const cursor = first.nextCursor as string;
+
+    ladderTail.calls = 0;
+    ladderTail.fail = true;
+    let failed: any;
+    try {
+      failed = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(cursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    } finally {
+      ladderTail.fail = false;
+    }
+    // The read this case is about was reached, or the assertions below prove nothing.
+    expect(ladderTail.calls).toBeGreaterThan(0);
+    expect(failed.jobs).toHaveLength(0);
+    expect(failed.degraded).toBe("tail-unavailable");
+    expect(failed.hasNextPage).toBe(true);
+    expect(failed.nextCursor).toBeUndefined();
   });
 });
