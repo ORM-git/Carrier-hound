@@ -299,6 +299,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-analyze-after-ingest-policy.ts", command: "npx tsx scripts/test-analyze-after-ingest-policy.ts", classification: "offline" },
   { name: "scripts/test-analyze-after-ingest-gate.ts", command: "npx tsx scripts/test-analyze-after-ingest-gate.ts", classification: "offline" },
   { name: "scripts/test-analyze-after-ingest-fallback.ts", command: "npx tsx scripts/test-analyze-after-ingest-fallback.ts", classification: "offline" },
+  { name: "scripts/test-dead-target-guard.ts", command: "npx tsx scripts/test-dead-target-guard.ts", classification: "offline" },
   { name: "scripts/test-migration-rollback-policy.ts", command: "npx tsx scripts/test-migration-rollback-policy.ts", classification: "offline" },
   { name: "scripts/test-migration-raise-placeholders.ts", command: "npx tsx scripts/test-migration-raise-placeholders.ts", classification: "offline" },
   { name: "scripts/test-pending-apply-markers-policy.ts", command: "npx tsx scripts/test-pending-apply-markers-policy.ts", classification: "offline" },

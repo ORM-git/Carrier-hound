@@ -17,6 +17,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -33,6 +34,8 @@ interface Row {
 let server: Server;
 let baseUrl = "";
 let rows: Row[] = [];
+/** job_fetch_evidence rows this run serves. Empty by default, so the existing cases see no dead-target evidence. */
+let evidenceRows: Array<{ source: string; board: string; completeness_reason: string; created_at: string }> = [];
 /** header.dataAsOf of the radar payload this run serves. The test owns it; nothing here reads the live site. */
 let radarDataAsOf: string | null = null;
 let requestedPaths: string[] = [];
@@ -57,9 +60,14 @@ const wholeCycle = (id: string, h: number): Row[] =>
     per_source_counts: { coverage: { cycle_id: id, shard_id, expected_shards: 2 } },
   }));
 
-function runCli(): Promise<{ code: number | null; stdout: string; stderr: string }> {
+/**
+ * Runs the CLI as the cron does. `probeStatus` installs the vendor fetch stub (fixtures/deadTargetProbeStub.cjs), so
+ * the dead-target probe answers that status instead of calling the board's API.
+ */
+function runCli(probeStatus?: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const preload = probeStatus ? ["-r", path.join(repoRoot, "src", "lib", "__tests__", "fixtures", "deadTargetProbeStub.cjs")] : [];
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, ["-r", "tsx", CLI], {
+    const child = spawn(process.execPath, [...preload, "-r", "tsx", CLI], {
       cwd: repoRoot,
       env: {
         ...process.env,
@@ -73,6 +81,7 @@ function runCli(): Promise<{ code: number | null; stdout: string; stderr: string
         // Freshness deliberately unconfigured, as the cron workflow runs it: it passes neither source list nor
         // mail settings, so an alert here is an attempt that ends in a notice, never a delivery.
         SOURCE_HEALTH_EXPECTED_SOURCES: "",
+        DEAD_TARGET_PROBE_STUB_STATUS: probeStatus ? String(probeStatus) : "",
         SOURCE_HEALTH_STALE_HOURS: "24",
         APPS_SCRIPT_MAIL_URL: "",
         APPS_SCRIPT_MAIL_SECRET: "",
@@ -98,6 +107,17 @@ beforeAll(async () => {
     res.writeHead(200, { "content-type": "application/json" });
     if (url.pathname === "/api/radar") {
       res.end(JSON.stringify({ header: { dataAsOf: radarDataAsOf } }));
+      return;
+    }
+    if (url.pathname === "/rest/v1/job_fetch_evidence") {
+      // The gate reads this table twice: the failure window (page_error rows) and the liveness check (anything else).
+      // A fake that ignored the filter would make every failing board look alive, which is exactly the case the
+      // dead-target tests below depend on not happening.
+      const reason = url.searchParams.get("completeness_reason") ?? "";
+      const pageErrors = evidenceRows.filter((r) => r.completeness_reason === "page_error");
+      const alive = evidenceRows.filter((r) => r.completeness_reason !== "page_error");
+      const body = reason.startsWith("eq.page_error") ? pageErrors : reason.startsWith("neq.page_error") ? alive : evidenceRows;
+      res.end(JSON.stringify(body));
       return;
     }
     res.end(JSON.stringify(rows));
@@ -244,6 +264,67 @@ describe("scripts/check-source-health.ts exit codes", () => {
       expect(r.stderr).toContain("in flight");
       expect(r.stderr).toContain("freshness has not been judged");
       expect(r.stdout).not.toContain("Source health is healthy");
+    },
+    120_000
+  );
+  it(
+    "a newly dead enabled target fails the gate, with its alert",
+    async () => {
+      // The wiring, not the pieces: the branch's own suite proves findDeadEnabledTargets and deadFromProbe agree, and
+      // that a suite can be green on a gate that never runs (#1556). This drives the script: an enabled board fails
+      // every fetch in the window, its liveness check comes back empty, the probe answers 404, and the run must exit 1
+      // with the alert naming it.
+      const scheduled = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "companies-scheduled.json"), "utf8")
+      ) as Array<{ id: string; type: string; target: string; enabled?: boolean }>;
+      const baseline = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "dead-targets-baseline.json"), "utf8")
+      ) as { known_dead?: string[] };
+      const known = new Set((baseline.known_dead ?? []).map((id) => String(id).trim()));
+      const target = scheduled.find((t) => t.type === "greenhouse" && t.enabled !== false && !known.has(t.id));
+      expect(target, "an enabled greenhouse target outside the baseline").toBeTruthy();
+
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = hoursAgo(1);
+      evidenceRows = [0, 1].map((i) => ({
+        source: target!.type,
+        board: target!.target,
+        completeness_reason: "page_error",
+        created_at: hoursAgo(2 + i),
+      }));
+      const r = await runCli(404);
+      expect(r.stderr).toContain("[DEAD-TARGET-ALERT]");
+      expect(r.stderr).toContain(target!.id);
+      expect(r.code).toBe(1);
+      // The probe really ran: the stub answered 404 for this board, so the gate judged a dead board, not an empty read.
+      expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
+    },
+    120_000
+  );
+
+  it(
+    "a board that recovers, and a baseline that is only advice, leave the run green with a notice",
+    async () => {
+      // Same failing window, but the liveness read finds the board alive, so there is nothing to fail. The baseline
+      // entries that did not fail are reported as a notice to prune - a gate that went red on those would red every
+      // clean run while the file still holds entries.
+      const scheduled = JSON.parse(
+        readFileSync(path.join(repoRoot, "scripts", "config", "companies-scheduled.json"), "utf8")
+      ) as Array<{ id: string; type: string; target: string; enabled?: boolean }>;
+      const target = scheduled.find((t) => t.type === "greenhouse" && t.enabled !== false);
+      expect(target).toBeTruthy();
+
+      rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+      radarDataAsOf = hoursAgo(1);
+      evidenceRows = [
+        { source: target!.type, board: target!.target, completeness_reason: "page_error", created_at: hoursAgo(3) },
+        { source: target!.type, board: target!.target, completeness_reason: "complete", created_at: hoursAgo(2) },
+      ];
+      const r = await runCli(404);
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain("Source health is healthy.");
+      expect(r.stdout).toContain("::notice::[DEAD-TARGET-BASELINE]");
+      expect(r.stderr).not.toContain("[DEAD-TARGET-ALERT]");
     },
     120_000
   );
