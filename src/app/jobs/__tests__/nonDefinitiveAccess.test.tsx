@@ -8,7 +8,7 @@
 //      for it. Hiding Apply is a worse outcome than the flash the silent state prevents.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { fixtureJob, flush, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
 vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
@@ -70,24 +70,25 @@ describe("a non-definitive billing read is not Free on /jobs", () => {
     }
   });
 
-  it("the detail Apply does not open the upgrade paywall", async () => {
+  it("a tap on an unread plan shows neither the listing nor the paywall", async () => {
+    // Moved 15 Dec, subject unchanged. This used to stand on the detail page and assert that its Apply did not open
+    // the paywall while billing had not answered. The detail is Pro's alone now, so the same rule is asserted where a
+    // reader actually meets it: a tap with an unread plan is answered with the skeleton, and nothing else - the
+    // listing is not handed to a reader who may be Free, and the paywall is not handed to a reader who may be Pro.
     h.isPro = false;
     h.proDefinitive = false;
-    window.history.replaceState(null, "", "/jobs?jobId=fx-1");
+    window.history.replaceState(null, "", "/jobs");
     render(<JobsPage />);
     await flush();
 
-    await waitFor(() => expect(screen.getByRole("heading", { name: "Fixture Analyst 1" })).toBeTruthy());
-    // The unlocked shape: a real link to the employer's apply URL, not a locked button.
-    const applyLink = screen
-      .getAllByRole("link", { name: /^Apply$/i })
-      .find((a) => a.getAttribute("href") === "https://careers.fixture-1.invalid/apply");
-    expect(applyLink).toBeTruthy();
-    fireEvent.click(applyLink!);
+    const cards = await screen.findAllByTestId("job-card", undefined, { timeout: 10000 });
+    fireEvent.click(cards[0]);
     await flush();
 
-    expect(screen.queryByText("Upgrade to Career Monke Pro")).toBeNull();
+    expect(screen.getByTestId("job-detail-skeleton")).toBeTruthy();
     expect(screen.queryByTestId("job-tap-upgrade-screen")).toBeNull();
+    expect(screen.queryByText("Upgrade to Career Monke Pro")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Fixture Analyst 1", level: 1 })).toBeNull();
   });
 
   it("a definitive Free answer still locks the feed", async () => {

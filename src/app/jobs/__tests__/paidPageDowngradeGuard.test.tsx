@@ -19,17 +19,31 @@ beforeAll(installBrowserStandIns);
 beforeEach(() => { resetHarness(); localStorage.clear(); sessionStorage.clear(); });
 afterEach(cleanup);
 describe("independent page memo entitlement", () => {
-  it.each([false,true])("selected stale score is stripped for Free but retained for Pro: %s", async pro => {
-    h.isPro = pro; h.user = { id: "review-user", email: "review@example.invalid" };
+  it("a selected stale score is retained for Pro", async () => {
+    // Split 15 Dec from the old it.each: the Pro half is unchanged, the Free half can no longer stand on the detail
+    // because a Free reader is not shown one. The subject is still "whose score survives a selection".
+    h.isPro = true; h.user = { id: "review-user", email: "review@example.invalid" };
     h.transport = async () => page([fixtureJob(1, { matchScore: 87 })], false);
-    // owner 4 Dec: a known-Free tap goes to the starting page, so the Free case opens the detail through the deep link
-    h.byId = async () => fixtureJob(1, { matchScore: 87 });
-    window.history.replaceState(null, "", pro ? "/jobs" : "/jobs?jobId=fx-1"); render(<JobsPage />); await flush();
-    if (pro) { fireEvent.click(screen.getAllByRole("heading", { name: "Fixture Analyst 1" })[0]); await flush(); }
+    window.history.replaceState(null, "", "/jobs"); render(<JobsPage />); await flush();
+    fireEvent.click(screen.getAllByRole("heading", { name: "Fixture Analyst 1" })[0]); await flush();
     await waitFor(() => expect(screen.getByTestId("review-detail")).toBeTruthy());
-    expect(screen.getByTestId("review-detail").getAttribute("data-score")).toBe(pro ? "87" : "null");
+    expect(screen.getByTestId("review-detail").getAttribute("data-score")).toBe("87");
   });
-  it("same selected detail loses stale cached score after subscription downgrade", async () => {
+
+  it("a Free reader is never shown the detail, so no cached score reaches them", async () => {
+    // The Free half, re-pointed at the surface the new path actually renders: the paywall. The row still carries 87 in
+    // its payload, and the assertion is that no detail renders to print it.
+    h.isPro = false; h.user = { id: "review-user", email: "review@example.invalid" };
+    h.transport = async () => page([fixtureJob(1, { matchScore: 87 })], false);
+    h.byId = async () => fixtureJob(1, { matchScore: 87 });
+    window.history.replaceState(null, "", "/jobs?jobId=fx-1"); render(<JobsPage />); await flush();
+    await waitFor(() => expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy());
+    expect(screen.queryByTestId("review-detail")).toBeNull();
+  });
+
+  it("same selected detail is closed when the subscription downgrades", async () => {
+    // Owner, 15 Dec: the detail is Pro's alone, so a downgrade does not merely strip its score - it closes the page.
+    // The stale cached 87 is the thing being guarded, and it is now unreachable rather than blanked.
     h.isPro = true; h.user = { id: "review-user", email: "review@example.invalid" };
     h.transport = async () => page([fixtureJob(1, { matchScore: 87 })], false);
     window.history.replaceState(null, "", "/jobs"); render(<JobsPage />); await flush();
@@ -37,8 +51,9 @@ describe("independent page memo entitlement", () => {
     expect(screen.getByTestId("review-detail").getAttribute("data-score")).toBe("87");
     h.isPro = false;
     await act(async () => { window.dispatchEvent(new Event("careermonke_pro_updated")); }); await flush();
-    expect(screen.getByTestId("review-detail").getAttribute("data-pro")).toBe("false");
-    expect(screen.getByTestId("review-detail").getAttribute("data-score")).toBe("null");
+    // Whatever the downgrade resolves to - the paywall once the plan is definitive, the masked feed while it is not -
+    // the detail and the cached 87 that lived on it are gone.
+    expect(screen.queryByTestId("review-detail")).toBeNull();
   });
 
 });

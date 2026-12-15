@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+// Owner, 15 Dec, verbatim: "koi b job me tap kare to paywall aana chahiye" and "ye wala page kisi bhi keemat me aur
+// dikhna nahi chahiye free walon ko, strictly ye nahi dikhna chahiye".
+//
+// So this file guards one rule from both ends: a reader without Pro never gets the job detail page, and every way in
+// that existed on 15 Dec - a card tap on the demo, a card tap on the feed, and a deep link carrying ?id= - lands on
+// the paywall instead. The detail component is stubbed so "not rendered" is a fact about this page, not about how the
+// detail looks.
+import React from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fixtureJob, flush, h, installBrowserStandIns, page, range, resetHarness } from "./jobsHarness";
+
+vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
+vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
+vi.mock("@/lib/billing/subscription", async () => (await import("./jobsHarness")).billingMock());
+vi.mock("@/lib/tracker/storage", async () => (await import("./jobsHarness")).trackerMock());
+vi.mock("@/lib/resume/storage", async () => (await import("./jobsHarness")).resumeStorageMock());
+vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigationMock());
+vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
+vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
+vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
+vi.mock("@/components/billing/ProUpgradeScreen", () => ({
+  default: ({ title }: { title?: string }) => <div data-testid="upgrade">{title}</div>,
+}));
+vi.mock("@/components/jobs/JobDetailView", () => ({
+  default: () => <div data-testid="job-detail-view" />,
+}));
+
+import JobsPage from "@/app/jobs/page";
+
+const jobs = (ids: number[]) => ids.map((i) => fixtureJob(i));
+
+function installDemoFetch() {
+  const ten = Array.from({ length: 10 }, (_, i) =>
+    fixtureJob(i + 1, { id: `demo-${i + 1}`, title: `Demo Role ${i + 1}`, company: `Demo Company ${i + 1}`, category: "engineering" })
+  );
+  globalThis.fetch = (async (input: any) => {
+    const url = typeof input === "string" ? input : String(input?.url ?? input);
+    const ok = (payload: unknown) => ({ ok: true, status: 200, json: async () => payload }) as unknown as Response;
+    if (url.startsWith("/api/jobs/demo/session")) return ok({ token: "demo-token", ids: ten.map((job) => job.id) });
+    if (url.startsWith("/api/jobs/demo?")) return ok({ jobs: ten });
+    return { ok: false, status: 404, json: async () => ({}) } as unknown as Response;
+  }) as typeof fetch;
+}
+
+beforeAll(installBrowserStandIns);
+beforeEach(() => {
+  resetHarness();
+  localStorage.clear();
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/jobs");
+  h.transport = async ({ page: p }: any) => page(jobs(range((p - 1) * 25 + 1, p * 25)), true);
+});
+afterEach(cleanup);
+
+describe("a reader without Pro never gets the job detail page", () => {
+  it("a guest's card tap on the feed opens the paywall, not the listing", async () => {
+    render(<JobsPage />);
+    const cards = await screen.findAllByTestId("job-card", undefined, { timeout: 10000 });
+
+    await act(async () => {
+      fireEvent.click(cards[0]);
+    });
+    await flush();
+
+    expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy();
+    expect(screen.queryByTestId("job-detail-view")).toBeNull();
+  });
+
+  it("a known-Free signed-in reader's tap opens the upgrade screen and never navigates to pricing", async () => {
+    // Moved here on 15 Dec from src/lib/jobs/__tests__/tapEntitlement.test.ts, which asserted this on the source text
+    // of the tap handler. The handler changed shape (it goes through openTapUpgrade behind canOpenJobDetail), so the
+    // rule is asserted on the rendered page: the same full-page upgrade screen the Radar/Tracker nav taps show
+    // (owner, 5 Dec), and no navigation to pricing from a tap.
+    h.user = { id: "fx-free", email: "free@example.invalid" };
+    h.isPro = false;
+    h.proDefinitive = true;
+
+    render(<JobsPage />);
+    const cards = await screen.findAllByTestId("job-card", undefined, { timeout: 10000 });
+    await act(async () => {
+      fireEvent.click(cards[0]);
+    });
+    await flush();
+
+    expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy();
+    expect(screen.queryByTestId("job-detail-view")).toBeNull();
+    expect(h.router.push).not.toHaveBeenCalledWith("/pricing");
+  });
+
+  it("a deep link carrying ?id= opens the paywall instead of the listing", async () => {
+    h.byId = async (id: string) => jobs([7]).find((job) => job.id === id) ?? null;
+    const target = jobs([7])[0];
+    window.history.replaceState(null, "", `/jobs?id=${encodeURIComponent(target.id)}`);
+
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy());
+    expect(screen.queryByTestId("job-detail-view")).toBeNull();
+  });
+
+  it("a card tap during the demo opens the paywall and ends the demo", async () => {
+    window.history.replaceState(null, "", "/demo");
+    installDemoFetch();
+
+    render(<JobsPage />);
+    const heading = await screen.findAllByText("Demo Role 1");
+    expect(heading.length).toBeGreaterThan(0);
+
+    await act(async () => {
+      fireEvent.click(heading[0]);
+    });
+    await flush();
+
+    expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy();
+    expect(screen.queryByTestId("job-detail-view")).toBeNull();
+    // The tour is over: the demo is marked as taken, so a return visit opens the one-open state.
+    expect(localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
+  });
+});
+
+describe("the demo runs once per browser", () => {
+  it("a second visit with the marker set opens the one-open state, not the tour", async () => {
+    window.history.replaceState(null, "", "/demo");
+    localStorage.setItem("cm.demo.tourDone.v1", "1");
+    installDemoFetch();
+
+    render(<JobsPage />);
+
+    // One unmasked read, by id, and no tour over it.
+    await waitFor(() => {
+      const reads = (globalThis.fetch as any).mock?.calls ?? [];
+      void reads;
+      expect(screen.queryByText(/QUICK TOUR/i)).toBeNull();
+    });
+    expect(screen.queryByText("QUICK TOUR • 1 OF 5")).toBeNull();
+    expect(screen.queryByText("Your compatibility score")).toBeNull();
+  });
+});

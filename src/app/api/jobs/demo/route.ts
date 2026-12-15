@@ -168,10 +168,12 @@ export async function GET(request: Request) {
   // demoSampleResume.ts), through the same scorer the signed-in feed uses, so a guest sees the score the product
   // sells. Only the number leaves this route: the answers are built here, used here and dropped.
   const scoredAt = Date.now();
-  const answers = demoSampleAnswers(session.category);
+  // Owner, 15 Dec: the ten are no longer all from one category, so each row is scored against the sample profile for
+  // its own field. A single profile over a mixed set is the thing the fixture file forbids - it would show an honest
+  // but discouraging number to every row outside that one field.
   const scoreOf = (row: any): number | null => {
     try {
-      const score = sharedDisplayScore(row, answers, true, scoredAt);
+      const score = sharedDisplayScore(row, demoSampleAnswers(row?.category ?? session.category), true, scoredAt);
       return typeof score === "number" && Number.isFinite(score) ? score : null;
     } catch {
       return null;
@@ -187,15 +189,18 @@ export async function GET(request: Request) {
 
   // Counted here, on the read that actually returns rows, so a mint the guest abandons costs nothing.
   const clientIp = getClientIpFromRequest(request);
+  // One bucket for the whole demo when the session names no category: the guest budget is per IP, and the per-category
+  // dedupe only ever existed to make re-touring a category free.
+  const budgetCategory = session.category || "all";
   const firstUseOfCategory = await checkSharedRateLimit(
-    `demo-used:ip:${clientIp}:cat:${session.category}`,
+    `demo-used:ip:${clientIp}:cat:${budgetCategory}`,
     1,
     DEMO_USED_SESSION_WINDOW_SECONDS,
     // Same key string as the shared counter, prefixed: the bare client IP is what the mint route's memory fallback
     // already uses, and sharing it would count mints as used sessions.
     () =>
       checkRateLimit(
-        `demo-used:${clientIp}:cat:${session.category}`,
+        `demo-used:${clientIp}:cat:${budgetCategory}`,
         searchRateLimitStore,
         1,
         DEMO_USED_SESSION_WINDOW_SECONDS * 1000

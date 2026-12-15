@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-// Owner, 14 Dec: the guest demo funnel around the five follow-up steps - the category step, the twelve unlocked rows
-// during the tour, the one-open state after the pricing return, and the ship-dark fallback when the demo routes 404.
+// Owner, 14 Dec, revised 15 Dec: the guest demo funnel around the five follow-up steps - no category step, the ten
+// unlocked rows during the tour, the one-open state after the pricing return, and the ship-dark fallback when the demo
+// routes 404.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { fixtureJob, installBrowserStandIns, page, resetHarness, h } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
@@ -82,28 +83,17 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-describe("the demo's category step", () => {
-  it("asks for a category and nothing else before the tour starts", async () => {
+describe("the demo's entry", () => {
+  it("opens on the tour with no category step, and mints the ten itself", async () => {
     render(<JobsPage />);
 
-    expect(await screen.findByTestId("demo-category-step")).toBeTruthy();
-    const rows = await screen.findAllByTestId("demo-category-option");
-    expect(rows.map((row) => row.getAttribute("data-category"))).toEqual(["engineering", "marketing"]);
-    // Nothing has been minted yet: the demo session starts when a category is chosen.
-    expect(demoCalls()).toHaveLength(0);
-  });
-
-  it("opens the tour on the chosen category, with the ten rows the session minted", async () => {
-    render(<JobsPage />);
-    const rows = await screen.findAllByTestId("demo-category-option");
-    fireEvent.click(rows[0]);
-
+    // Owner, 15 Dec, verbatim: "View jobs ke baad catagory mat dikhaoo". No chooser is rendered at all.
+    expect(screen.queryByTestId("demo-category-step")).toBeNull();
     await waitFor(() => expect(demoCalls().some((call) => call.url.startsWith("/api/jobs/demo/session"))).toBe(true));
     const session = demoCalls().find((call) => call.url.startsWith("/api/jobs/demo/session"))!;
     expect(session.init?.method).toBe("POST");
-    // The value minted is the value the session route queries: the catalog id as the feed's own filter takes it.
-    // Normalising it here is what made the first click on the top category dead-end at sign-up (owner, 14 Dec).
-    expect(JSON.parse(String(session.init?.body))).toEqual({ category: "engineering" });
+    // The route picks the ten itself now, so the request carries no category at all.
+    expect(JSON.parse(String(session.init?.body))).toEqual({});
 
     // The tour's rows are the demo's own, not the guest feed's. A card prints its title twice at phone width, so the
     // count is not the assertion - its presence is.
@@ -139,35 +129,28 @@ describe("ship dark", () => {
     demoRoutesLive = false;
     render(<JobsPage />);
 
-    const rows = await screen.findAllByTestId("demo-category-option");
-    fireEvent.click(rows[0]);
-
     await waitFor(() => {
       expect(h.router.push).toHaveBeenCalledWith("/signup?next=%2Fjobs");
     });
   });
 });
 
-describe("when the demo cannot show that category", () => {
-  it("returns to step 1 with a line instead of bouncing to sign-up", async () => {
-    // The session route answers 404 no_demo_jobs for a category with nothing active behind it. That is not the flag
-    // being off, so it must not look like it: no sign-up push, and the guest can pick again.
+describe("when the demo has no rows", () => {
+  it("stays on the demo with a line instead of bouncing to sign-up", async () => {
+    // The session route answers 404 no_demo_jobs when nothing active is behind the demo. That is not the flag being
+    // off, so it must not look like it: no sign-up push, and the guest can try again from the line.
     globalThis.fetch = (async (input: any) => {
       const url = typeof input === "string" ? input : String(input?.url ?? input);
-      if (url.startsWith("/api/jobs/categories")) {
-        return jsonResponse({ categories: [{ id: "engineering", label: "Engineering", count: 10 }] });
-      }
       if (url.startsWith("/api/jobs/demo/session")) return jsonResponse({ error: "no_demo_jobs" }, false, 404);
       return jsonResponse({}, false, 404);
     }) as typeof fetch;
 
     render(<JobsPage />);
-    const rows = await screen.findAllByTestId("demo-category-option");
-    fireEvent.click(rows[0]);
 
-    expect(await screen.findByTestId("demo-category-notice")).toBeTruthy();
+    const notice = await screen.findByTestId("demo-feed-notice");
+    expect(notice.textContent).toContain("No demo jobs to show just now");
     expect(h.router.push).not.toHaveBeenCalledWith("/signup?next=%2Fjobs");
-    expect(screen.getByTestId("demo-category-step")).toBeTruthy();
+    expect(screen.queryByTestId("demo-category-step")).toBeNull();
   });
 });
 
@@ -187,13 +170,11 @@ describe("when the demo's budget refuses the pick", () => {
     }) as typeof fetch;
 
     render(<JobsPage />);
-    const rows = await screen.findAllByTestId("demo-category-option");
-    fireEvent.click(rows[0]);
 
-    const notice = await screen.findByTestId("demo-category-notice");
+    const notice = await screen.findByTestId("demo-feed-notice");
     expect(notice.textContent).toContain("about 10 minutes");
     expect(h.router.push).not.toHaveBeenCalledWith("/signup?next=%2Fjobs");
-    expect(screen.getByTestId("demo-category-step")).toBeTruthy();
+    expect(screen.queryByTestId("demo-category-step")).toBeNull();
   });
 
   it("a 429 on the read is the same state, not an unavailable demo", async () => {
@@ -214,13 +195,11 @@ describe("when the demo's budget refuses the pick", () => {
     }) as typeof fetch;
 
     render(<JobsPage />);
-    const rows = await screen.findAllByTestId("demo-category-option");
-    fireEvent.click(rows[0]);
 
-    const notice = await screen.findByTestId("demo-category-notice");
+    const notice = await screen.findByTestId("demo-feed-notice");
     expect(notice.textContent).toContain("about 2 minutes");
     expect(h.router.push).not.toHaveBeenCalledWith("/signup?next=%2Fjobs");
-    expect(screen.getByTestId("demo-category-step")).toBeTruthy();
+    expect(screen.queryByTestId("demo-category-step")).toBeNull();
   });
 });
 

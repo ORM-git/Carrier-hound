@@ -228,7 +228,7 @@ describe("JobsProductTour Component", () => {
     expect(screen.getByText(/3 of 5/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Next/i })); // facts
     fireEvent.click(screen.getByRole("button", { name: /Next/i })); // card
-    expect(screen.getByText("Open the full job details")).toBeInTheDocument();
+    expect(screen.getByText("Pro opens the full listing")).toBeInTheDocument();
     expect(screen.getByText(/5 of 5/i)).toBeInTheDocument();
 
     // Click Done button -> onComplete

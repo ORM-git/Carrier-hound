@@ -5,7 +5,7 @@
 // FIXTURE identities only (.invalid domains); nothing is guessed from names.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { fixtureJob, flush, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
 import type { LiveJob } from "@/lib/jobs/service";
 
@@ -117,16 +117,25 @@ describe("Pro: listing card and Overview show the same logo", () => {
 });
 
 describe("locked viewers", () => {
-  it("Free: Overview shows the neutral silhouette, no image, no domain", async () => {
+  it("Free: the paywall replaces the detail, and the card that is still theirs carries no employer image", async () => {
+    // Re-pointed 15 Dec. The subject is unchanged - a locked viewer never sees the employer's identity - but the
+    // detail page is no longer theirs to stand on (owner, 15 Dec: it must not render for a Free reader at all), so
+    // the assertion moves to the two surfaces that do exist: the paywall in the detail's place, and the feed card.
     h.user = { id: "fx-free", email: "free@example.invalid" };
     h.isPro = false;
     const a = fixtureJob(1, { title: "Fixture Locked Parity", logoUrl: null, companyDomain: null });
     h.transport = async () => page([a], false, 1);
     h.byId = async () => bareDetail(a);
-    // owner 4 Dec: a known-Free tap goes to the starting page, so the Free detail is reached through the deep link
     await mount("/jobs?jobId=fx-1");
     await flush();
-    expect(within(overviewRow()).getByTestId("company-logo-locked")).toBeTruthy();
-    expect(within(overviewRow()).queryByRole("img")).toBeNull();
+    expect(screen.queryByTestId("overview-logo-row")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy());
+
+    // Back to the list they came from: the card that is still theirs carries the neutral silhouette too.
+    fireEvent.click(screen.getByRole("button", { name: "Back to all jobs" }));
+    await flush();
+    const card = (await screen.findAllByTestId("job-card", undefined, { timeout: 10000 }))[0];
+    expect(within(card).getAllByTestId("company-logo-locked").length).toBeGreaterThan(0);
+    expect(within(card).queryByRole("img")).toBeNull();
   });
 });

@@ -15,6 +15,8 @@ function builder(result: () => { data: any; error: any }) {
     select: () => b,
     or: () => b,
     eq: () => b,
+    neq: () => b,
+    not: () => b,
     order: () => b,
     limit: () => b,
     in: () => b,
@@ -146,6 +148,24 @@ describe("POST /api/jobs/demo/session", () => {
     expect(body.ids).toEqual(IDS);
     expect(typeof body.token).toBe("string");
     expect(body.token.split(".")).toHaveLength(2);
+  });
+
+  it("mints the ten with no category at all", async () => {
+    // Owner, 15 Dec: "View jobs ke baad catagory mat dikhaoo". The guest answers nothing, so the route picks the ten
+    // itself - an empty body is the normal request now, not a bad_category.
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    const { POST } = await import("../demo/session/route");
+    const res = await POST(
+      new Request("https://careermonke.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ids).toEqual(IDS);
+    expect(typeof body.token).toBe("string");
   });
 
   it("refuses a signed-in reader", async () => {

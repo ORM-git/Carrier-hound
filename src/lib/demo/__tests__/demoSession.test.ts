@@ -55,7 +55,8 @@ describe("the demo session token", () => {
 
   it("refuses to mint a token that means nothing", async () => {
     await expect(mintDemoSession({ ids: [], category: "engineering", secret: SECRET })).rejects.toThrow();
-    await expect(mintDemoSession({ ids: IDS, category: "", secret: SECRET })).rejects.toThrow();
+    // An empty category is no longer a refusal: the demo asks for none since 15 Dec, so the normal token carries "".
+    await expect(mintDemoSession({ ids: IDS, category: "", secret: SECRET })).resolves.toBeTypeOf("string");
     await expect(mintDemoSession({ ids: IDS, category: "engineering", secret: "" })).rejects.toThrow();
     await expect(
       mintDemoSession({ ids: [...IDS, "job-13"], category: "engineering", secret: SECRET })
