@@ -4583,12 +4583,31 @@ function JobsPageFallback() {
  * the list and is a budget overrun we expect; any other reason is a real signal about the read, so it goes to the
  * error reporter once per answer rather than being left to a reader noticing (owner, 15 Dec).
  */
-function reportNonDeadlineDegradedAnswer(res: { isDegraded?: boolean; jobs?: unknown[]; degradedReason?: string | null }) {
+function reportNonDeadlineDegradedAnswer(res: {
+  isDegraded?: boolean;
+  jobs?: unknown[];
+  degradedReason?: string | null;
+  serverTiming?: string | null;
+}) {
   const rows = res.jobs?.length ?? 0;
   if (!res.isDegraded || rows === 0) return;
   const reason = res.degradedReason ?? "unnamed";
   if (reason === "deadline-fallback") return;
-  reportClientError(new Error(`degraded answer carried ${rows} rows: ${reason}`));
+  // Owner, 16 Dec: an event that says only "something was slow" cannot be acted on. The route already publishes the
+  // phase durations, so the report carries the ones that answer the question - how much of the budget the pool read
+  // took and how much the route spent - and says "?" for a mark the answer did not carry, so a missing mark is
+  // visible rather than silently zero.
+  const mark = (name: string) => {
+    const m = new RegExp(`(?:^|,\\s*)${name};dur=(\\d+)`).exec(res.serverTiming ?? "");
+    return `${name}=${m ? `${m[1]}ms` : "?"}`;
+  };
+  // plainPool is the fallback leg: in both reproductions of the cold-first-read shape, that is where the time after the
+  // cap actually went, so an event that omits it names the phase but not the wait.
+  reportClientError(
+    new Error(
+      `degraded answer carried ${rows} rows: ${reason} ${mark("pool")} ${mark("strict")} ${mark("plainPool")} ${mark("cheap")} ${mark("total")}`
+    )
+  );
 }
 
 export default function JobsPage() {

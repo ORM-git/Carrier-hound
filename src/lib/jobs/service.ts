@@ -251,6 +251,12 @@ export interface GetJobsResult {
   widerSet?: boolean;
   /** Why the server degraded this answer (`x-cm-degraded`), so the notice can say which fallback it is. */
   degradedReason?: string | null;
+  /**
+   * The route's own Server-Timing for a degraded answer (owner, 16 Dec). Carried so the client's report can name the
+   * phase that spent the budget - pool, strict, total - instead of only the fallback's name. Durations only, exactly as
+   * the header itself is; absent on healthy answers.
+   */
+  serverTiming?: string | null;
   error?: string | null;
   /**
    * Why the request failed, when the route named the read that failed: the company constraints and the
@@ -903,6 +909,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           const json = await recRes.json();
           const rows = (json.jobs || []).map(normalizeLeanWireRow);
           const degraded = Boolean(json.degraded);
+          // The reason the server publishes on its own header, used when the body did not carry a name. A degraded
+          // answer whose reason arrives as anything but a string is what produced "degraded answer carried 25 rows:
+          // unnamed" on real readers' pages (Sentry CAREERMONKE-9), and an unnamed event cannot be acted on.
+          const degradedHeader = recRes.headers.get("x-cm-degraded");
           // Owner 10 Dec: a degraded answer carries no total, and the rows we happen to hold are not a
           // total either. Keep it unknown (null) instead of substituting rows.length: an unknown count
           // shows nothing, a wrong one stops the feed early. Healthy answers keep the server's number.
@@ -929,7 +939,13 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
             // Owner, 14 Dec: the flag is set whenever the server answered degraded, rows or not.
             isDegraded: degraded,
-            ...(degraded && typeof json.degraded === "string" ? { degradedReason: json.degraded } : {}),
+            ...(degraded
+              ? {
+                  degradedReason: typeof json.degraded === "string" ? json.degraded : degradedHeader || null,
+                  // The marks ride along with the state they explain, and only with it.
+                  serverTiming: recRes.headers.get("server-timing"),
+                }
+              : {}),
             // Two fallbacks, two different signals (owner, 14 Dec). The deadline fallback never ranked anything, so it
             // raises the notice; a pool fallback that widened the list carries its marking on the rows themselves.
             ...(degraded && rows.length > 0 && json.degraded === "deadline-fallback" ? { widerSet: true } : {}),
