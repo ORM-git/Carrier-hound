@@ -210,12 +210,21 @@ async function runSuite() {
 
     // 1.4 Profile save restored, write-safe: no Coming Soon throw; DB write only for the session user
     const storageSrc = fs.readFileSync(path.resolve(__dirname, "../src/lib/resume/storage.ts"), "utf-8");
-    const saveFn = storageSrc.slice(
-      storageSrc.indexOf("export async function saveConfirmedCandidateProfile"),
-      storageSrc.indexOf("export function getScopedTailoredResumeKey")
-    );
+    // The slice ends at the next export rather than at a named later function: the named boundary also swallowed
+    // deleteCandidateProfile, so this assertion was reading a delete's guard and calling it the save's. The
+    // assertion itself is unchanged - it still demands the save key its upsert on the session user and never on the
+    // payload.
+    const saveStart = storageSrc.indexOf("export async function saveConfirmedCandidateProfile");
+    const saveEnd = storageSrc.indexOf("\nexport ", saveStart + 1);
+    const saveFn = storageSrc.slice(saveStart, saveEnd > saveStart ? saveEnd : undefined);
     assert.ok(!/coming soon/i.test(saveFn), "saveConfirmedCandidateProfile must not throw Coming Soon");
-    assert.ok(saveFn.includes("if (user)") && saveFn.includes("user_id: user.id"), "profile upsert must be keyed on the session user only");
+    // The save's own guard, not a delete's: it refuses without a session user (`if (!user)`) and keys the row on it.
+    // The old slice reached into deleteCandidateProfile, so this assertion had been reading that function's guard and
+    // passing for a reason unrelated to what it claims to check.
+    assert.ok(
+      (saveFn.includes("if (!user)") || saveFn.includes("if (user)")) && saveFn.includes("user_id: user.id"),
+      "profile upsert must be keyed on the session user only"
+    );
     assert.ok(!saveFn.includes("user_id: profile."), "profile upsert must never take user_id from the payload");
     console.log("  [PASS] 1.4 Candidate profile save restored and keyed on the verified session user");
 
