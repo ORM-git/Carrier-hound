@@ -34,6 +34,25 @@ This catalog inventories every API route and serverless function in CareerMonke,
 
 ---
 
+## 2b. Two Different Facts: The Header A Route Sends, And The Answer It Stores
+
+`Cache-Control` says what a route asks the edge to do. It does not say whether the route keeps its own copy. On this deployment the difference is not academic: `/api/jobs/countries` sent `public, max-age=300` and still answered in 277-916ms on every call, `cf-cache-status: DYNAMIC` each time, because the CDN stored nothing and every request recomputed the country list. It was fixed by giving the route its own Workers Cache API entry, not by changing the header.
+
+The catalog therefore records Cache API usage in its own field, `usesWorkerCacheApi`, and `scripts/test-cache-posture.ts` checks that field against each route's source in both directions: a route that starts using the Cache API cannot go unrecorded, and a recorded route cannot quietly stop using it.
+
+| Route | How it stores its own answer |
+| :--- | :--- |
+| `src/app/api/jobs/countries/route.ts` | `caches.default` directly in the handler; stores the whole response for the same five minutes the header declares; the cold-cache static fallback is deliberately not stored. |
+| `src/app/api/jobs/categories/route.ts` | `caches.default` directly in the handler. |
+| `src/app/api/jobs/recommended/route.ts` | `edgePayloadCache` (`readEdgePayload` / `writeEdgePayload`) for the ranked pool, the degraded pool and per-user display answers. |
+| `src/app/api/radar/route.ts` | `edgePayloadCache` (`readEdgePayload` / `writeEdgePayload`). |
+| `src/app/api/stats/route.ts` | `publicEdgeCache` (`readPublicPayload` / `writePublicPayload`), including the last-known-good entry. |
+| `src/app/api/ticker/route.ts` | `publicEdgeCache` (`readPublicPayload` / `writePublicPayload`). |
+
+A Cache API entry and a header can disagree in the other direction too, which is why this is a separate field rather than folded into `hasCacheControl`: a stored entry is only as good as the key it is stored under, and a route that stores a personalised answer under a key built from the URL alone would hand it to the next caller.
+
+---
+
 ## 3. Complete Catalog Table
 
 > For dual-mode routes (`/api/jobs/search`, `/api/stats`, `netlify/functions/jobs-search.ts`, `netlify/functions/stats.ts`), caller posture is split explicitly into **Anonymous** vs **Authenticated (`Bearer`)**.
