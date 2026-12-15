@@ -4,6 +4,12 @@
  * part is validated on the way back in before it reaches a PostgREST filter.
  */
 
+/** Where a rung's own walk stands: the last row THAT RUNG served. */
+export interface RungAnchor {
+  at: string | null;
+  id: string;
+}
+
 export interface FeedTailCursor {
   at: string | null;
   id: string;
@@ -14,17 +20,42 @@ export interface FeedTailCursor {
    * behaviour this replaces. Absent in cursors written before this change, which parse as null (strict).
    */
   rung?: string | null;
+  /**
+   * The rung's own position (owner, 16 Dec, via main). The strict walk's anchor is the reader's place in the reader's
+   * own filters; a rung is a different list - its rows are the ones that match the relaxed filter and do NOT match the
+   * strict one - so it needs a position of its own. Reading a rung below the reader's anchor made every rung read dry
+   * once the walk was deep (the anchor sits at the oldest edge of the corpus), which is how a feed with 1,935 matched
+   * rows ended at 1,590 with three rungs that had never fired.
+   *
+   * Absent means "this rung starts at its top". It rides inside the rung segment, after a "~", so the field count and
+   * the signature body are unchanged and every cursor already in flight still parses and verifies.
+   */
+  rungAnchor?: RungAnchor | null;
 }
 
 const FEED_TAIL_TAG = "t1";
 const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:?\d{2}|Z)?$/;
 const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const FEED_TAIL_RUNG = /^[a-z_]{3,24}$/;
+/** The rung segment's own separator: `category~<ts>~<uuid>`. It cannot collide with "|", so the field count holds. */
+const RUNG_ANCHOR_SEP = "~";
+
+/**
+ * The fourth segment: the rung's name, and the rung's own anchor when it has one.
+ *
+ * A rung with no anchor writes just its name, which is what every cursor written before this change carries - so an
+ * old cursor resumes as "start this rung at its top", the only reading that cannot repeat a row.
+ */
+export function rungSegment(c: FeedTailCursor): string {
+  if (!c.rung) return "";
+  const a = c.rungAnchor;
+  return a ? [c.rung, a.at ?? "", a.id].join(RUNG_ANCHOR_SEP) : c.rung;
+}
 
 export function encodeFeedTailCursor(c: FeedTailCursor): string {
   const base = [FEED_TAIL_TAG, c.at ?? "", c.id];
   // A strict batch keeps the three-part shape it has always had, so nothing that reads a cursor today has to change.
-  return c.rung ? [...base, c.rung].join("|") : base.join("|");
+  return c.rung ? [...base, rungSegment(c)].join("|") : base.join("|");
 }
 
 export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null {
@@ -41,9 +72,22 @@ export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null 
   if (!FEED_TAIL_ID.test(parts[2])) return null;
   // A rung name is a rung name or nothing: anything else is a cursor we did not write.
   // A signed cursor always carries the rung segment, empty when the batch is strict, so 5 parts is unambiguous.
-  const rung = parts.length >= 4 && parts[3] ? parts[3] : null;
-  if (rung !== null && !FEED_TAIL_RUNG.test(rung)) return null;
-  return rung ? { at, id: parts[2], rung } : { at, id: parts[2] };
+  const segment = parts.length >= 4 ? parts[3] : "";
+  if (!segment) return { at, id: parts[2] };
+  const pieces = segment.split(RUNG_ANCHOR_SEP);
+  // One piece is a rung and nothing else; three is a rung with its own anchor. Two is a half-written anchor, and a
+  // cursor we did not write is not a position we guess at: it reads as no cursor, which is the strict first page.
+  if (pieces.length !== 1 && pieces.length !== 3) return null;
+  // Same repair the reader's own timestamp gets: a query parser turns "+05:30" into " 05:30", and reading that as a
+  // forged cursor would send a deep walk back to page one.
+  const [rung, rawAnchorAt, anchorId] = pieces;
+  const anchorAt = rawAnchorAt ? rawAnchorAt.replace(/ (\d{2}:?\d{2})$/, "+$1") : rawAnchorAt;
+  if (!FEED_TAIL_RUNG.test(rung)) return null;
+  if (pieces.length === 1) return { at, id: parts[2], rung };
+  // An anchor with no rung is not a thing this route mints, and an anchor id that is not a row id is a forgery.
+  if (anchorAt && !FEED_TAIL_TS.test(anchorAt)) return null;
+  if (!FEED_TAIL_ID.test(anchorId)) return null;
+  return { at, id: parts[2], rung, rungAnchor: { at: anchorAt ? anchorAt : null, id: anchorId } };
 }
 
 /**
@@ -55,6 +99,24 @@ export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null 
  * while hasNextPage stayed true and the cursors alternated). A null `at` is the null-posted segment, which walks by id.
  */
 export function cursorAdvances(from: FeedTailCursor, to: FeedTailCursor): boolean {
+  if (to.at === null) return from.at !== null || String(to.id) < String(from.id);
+  if (from.at === null) return false;
+  if (to.at < from.at) return true;
+  if (to.at > from.at) return false;
+  return String(to.id) < String(from.id);
+}
+
+/**
+ * Does a rung's own walk move forward?
+ *
+ * The same rule as cursorAdvances, applied to the rung's anchor instead of the reader's: a rung is read newest-first
+ * within its own rows, so the next anchor has to be strictly below the one the request arrived with. `from` null is
+ * the top of the rung, and any row served from there is an advance. `to` null is a rung that finished - not an advance
+ * within itself, and the caller only asks when the same rung continues.
+ */
+export function rungAnchorAdvances(from: RungAnchor | null | undefined, to: RungAnchor | null | undefined): boolean {
+  if (!to) return false;
+  if (!from) return true;
   if (to.at === null) return from.at !== null || String(to.id) < String(from.id);
   if (from.at === null) return false;
   if (to.at < from.at) return true;

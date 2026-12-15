@@ -1,4 +1,5 @@
 import { isFlagEnabled } from "@/lib/flags/flags";
+import { negateClause, splitClause } from "@/lib/jobs/clauseNegation";
 
 /**
  * src/lib/countries.ts
@@ -348,6 +349,39 @@ export function savedCountriesSplitArms(codes: string[], equalityOnly: boolean):
     countryCodes: [...codes, COUNTRY_REMOTE_ANYWHERE_CODE],
     remoteClause: SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES.join(","),
   };
+}
+
+/**
+ * The exact complement of an explicit country pick (owner, 16 Dec, via main).
+ *
+ * The other-countries rung of the feed serves the rows the reader's own country filter never served, which means the
+ * rows that do NOT match the clause above - so the negation has to be the exact complement of whatever shape
+ * explicitCountryConstraint chose, and it has to be written HERE, beside it. This module is the only place allowed to
+ * spell a country clause (countryClauseScan.test.ts enforces that); a negation written anywhere else is a second
+ * spelling that can disagree with the first, and a country clause that is subtly wrong is a filter that looks right and
+ * matches the wrong rows.
+ *
+ * Null when the clause is a shape with no complement this can express, which the caller reads as "leave the rung as it
+ * was" rather than as "exclude nothing in particular".
+ */
+export function explicitCountryExclusion(codes: string[], raw: string, equalityOnly: boolean): string | null {
+  const picked = explicitCountryConstraint(codes, raw, equalityOnly);
+  if (picked.kind === "eq") return `country_code.not.eq.${picked.code}`;
+  return negateClause(picked.expr);
+}
+
+/**
+ * The complement of the COUNTRY ARM of the saved-countries clause, which is what "the feed leaves the country" means.
+ *
+ * Deliberately not the complement of the whole clause: that clause also admits worldwide-remote rows through
+ * `remote.eq.true`, and a caller that negated all of it while requiring remote would answer nothing at all. Only the
+ * equality form gives the country half an in-list to negate; with the country rule off that half is a set of location
+ * spellings, so this returns null and the caller keeps the behaviour it had.
+ */
+export function savedCountriesCountryExclusion(codes: string[], equalityOnly: boolean): string | null {
+  const clause = savedCountriesOrClause(codes, equalityOnly);
+  const inList = clause ? splitClause(clause).find((item) => item.startsWith("country_code.in.")) : undefined;
+  return inList ? inList.replace(/^country_code\.in\./, "country_code.not.in.") : null;
 }
 
 export type ExplicitCountryConstraint =

@@ -2,7 +2,7 @@
 // false turns it off). Owner, 13 Dec: the rung order is src/lib/jobs/relaxationLadder.ts, category second to last.
 // Mocked Supabase only (same evaluation approach as route.test.ts); never a real database.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
-import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+import { matchesPostgrestOr, evalPostgrestNode } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
@@ -55,6 +55,18 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
+        // Owner, 16 Dec: a relaxed rung's read carries the complement of its strict dimension (`.or(<negated tree>)` and,
+        // for a single leaf, `.not(col, op, value)`). Without these the fake would silently ignore the exclusion and a
+        // rung that repeats a strict row would still look green. SQL three-valued logic: NOT NULL is NULL, so a leaf
+        // that evaluates to null excludes the row exactly as a true one does.
+        if (prop === "not") return (c: string, op: string, v: unknown) => (preds.push((r) => evalPostgrestNode(`${c}.${op}.${v}`, r) === false), b);
+        // The date window is a comparison, not a clause: without these the fake ignores `posted_at >= cutoff` and a
+        // rung that is supposed to exclude the window it just served cannot be told apart from one that repeats it.
+        if (prop === "gte") return (c: string, v: any) => (preds.push((r) => r[c] != null && r[c] >= v), b);
+        if (prop === "gt") return (c: string, v: any) => (preds.push((r) => r[c] != null && r[c] > v), b);
+        if (prop === "lt") return (c: string, v: any) => (preds.push((r) => r[c] != null && r[c] < v), b);
+        if (prop === "lte") return (c: string, v: any) => (preds.push((r) => r[c] != null && r[c] <= v), b);
+        if (prop === "is") return (c: string, v: any) => (preds.push((r) => (v === "null" ? r[c] == null : String(r[c]) === String(v))), b);
         if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
         if (prop === "range") return (f: number, t: number) => ((range = [f, t]), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
@@ -980,5 +992,134 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
       expect(served[firstRelaxed].relaxations).toContain("category");
     }
     expect(new Set(served.map((r) => r.id)).size).toBe(served.length);
+  });
+});
+
+// Owner, 16 Dec, via main: a rung's rows are the rows that match the RELAXED filter and do NOT match the STRICT one.
+// Before this every rung was read below the reader's cursor, so a deep walk's remaining rungs all read dry and the feed
+// ended with rows still in the corpus (live: 1,590 rows, hasNextPage false, place/category/country never relaxed).
+//
+// The fixtures below are one row per rung, each row failing exactly one strict dimension and passing the rest. The walk
+// therefore proves, rung by rung, that the rung serves rows failing its own dimension, never a row that passes it, and
+// that the strict row is served once and only once.
+describe("owner 16 Dec: a rung is a list of rows the reader's own filters never served", () => {
+  const rowAt = (i: number) => new Date(base - i * 60_000).toISOString();
+  const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+  const qs = "&category=engineering&jobType=full-time&level=mid&datePosted=7d&country_code=IN";
+  const inIndia = { location: "Bengaluru, India", country_code: "IN", country: "IN" };
+
+  const walk = async (cursor?: string | null) => {
+    const url = `http://localhost/api/jobs/recommended?pageSize=50&page=1${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const res = await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }));
+    return { res, body: await res.json() };
+  };
+
+  beforeEach(() => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const rows = [
+      // Strict: passes every dimension, so it belongs to the strict pool and to no rung. Also worldwide-open remote on
+      // purpose: the country rung's own scope admits it, so if that rung did not exclude the reader's own country it
+      // would re-serve this row and the assertion below would catch it.
+      job(uuid(1), { title: "Frontend Developer", job_type: "full-time", posted_at: rowAt(1), created_at: rowAt(1), remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide", ...inIndia }),
+      // Job type only: engineering, mid, recent, IN - but part-time.
+      job(uuid(2), { title: "Frontend Developer", job_type: "part-time", posted_at: rowAt(2), created_at: rowAt(2), ...inIndia }),
+      // Category only: full-time, mid, recent, IN - but sales.
+      job(uuid(3), { title: "Account Executive", category: "sales", job_type: "full-time", posted_at: rowAt(3), created_at: rowAt(3), ...inIndia }),
+      // Seniority only: engineering, full-time, recent, IN - but a director title, which the mid level excludes.
+      job(uuid(4), { title: "Director of Engineering", job_type: "full-time", posted_at: rowAt(4), created_at: rowAt(4), ...inIndia }),
+      // Date only: engineering, full-time, mid, IN - but posted 40 days ago, outside the 7d window.
+      job(uuid(5), { title: "Frontend Developer", job_type: "full-time", posted_at: new Date(Date.now() - 40 * DAY).toISOString(), created_at: new Date(Date.now() - 40 * DAY).toISOString(), ...inIndia }),
+      // Country only: engineering, full-time, mid, recent - but not in India, and worldwide-open remote so the
+      // other-countries rung's own scope admits it.
+      job(uuid(6), { title: "Frontend Developer", job_type: "full-time", posted_at: rowAt(6), created_at: rowAt(6), location: "Remote", remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide", country_code: "US", country: "US" }),
+    ];
+    state.tables.jobs = rows;
+    state.tables.jobs_public = rows;
+  });
+
+  it("walks the ladder in order and each rung serves only rows that fail its own strict dimension", async () => {
+    const cutoff = new Date(Date.now() - 7 * DAY).toISOString();
+    const batches: Array<{ rung: string | null; rows: any[]; rungAnchor: any }> = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const { body } = await walk(cursor);
+      const parsed = body.nextCursor ? parseFeedTailCursor(body.nextCursor) : null;
+      batches.push({ rung: parsed?.rung ?? null, rows: body.jobs, rungAnchor: parsed?.rungAnchor ?? null });
+      if (!body.nextCursor) break;
+      cursor = body.nextCursor;
+    }
+
+    // The strict batch is strict, and hands the first rung on.
+    expect(batches[0].rows.map((j: any) => j.id)).toEqual([uuid(1)]);
+    expect(batches[0].rung).toBe("date");
+
+    const byRung = (rung: string) => batches.filter((b) => b.rows.some((j: any) => j.tierProvenance?.relaxations?.[0] === rung));
+
+    // DATE: older than the cutoff (or undated), and never the row the 7d window already served.
+    const dateBatch = byRung("date");
+    expect(dateBatch.flatMap((b) => b.rows.map((j: any) => j.id))).toEqual([uuid(5)]);
+    for (const row of dateBatch.flatMap((b) => b.rows)) {
+      expect(row.posted_at < cutoff || row.posted_at == null).toBe(true);
+    }
+
+    // JOB TYPE: not full-time, and never the full-time row the strict pool served.
+    const typeBatch = byRung("job_type");
+    expect(typeBatch.flatMap((b) => b.rows.map((j: any) => j.id))).toEqual([uuid(2)]);
+    for (const row of typeBatch.flatMap((b) => b.rows)) expect(String(row.job_type)).not.toBe("full-time");
+
+    // SENIORITY: a title the mid level excludes (director/lead/entry/intern), and nothing the level admits.
+    const seniorityBatch = byRung("seniority");
+    expect(seniorityBatch.flatMap((b) => b.rows.map((j: any) => j.id))).toEqual([uuid(4)]);
+    for (const row of seniorityBatch.flatMap((b) => b.rows)) expect(String(row.title)).toMatch(/director|lead|principal|staff|junior|entry|intern/i);
+
+    // CATEGORY: off the reader's own category, and never an engineering row.
+    const categoryBatch = byRung("category");
+    expect(categoryBatch.flatMap((b) => b.rows.map((j: any) => j.id))).toEqual([uuid(3)]);
+    for (const row of categoryBatch.flatMap((b) => b.rows)) expect(String(row.category)).not.toBe("engineering");
+
+    // COUNTRY: outside the reader's country, still worldwide-open remote.
+    const countryBatch = byRung("other_countries");
+    expect(countryBatch.flatMap((b) => b.rows.map((j: any) => j.id))).toEqual([uuid(6)]);
+    for (const row of countryBatch.flatMap((b) => b.rows)) {
+      expect(String(row.country_code)).not.toBe("IN");
+      expect(row.remote).toBe(true);
+    }
+
+    // Every rung fired, in the settled order, and the strict row was served exactly once across the whole walk.
+    expect(batches.map((b) => b.rows[0]?.tierProvenance?.relaxations?.[0] ?? null).filter(Boolean))
+      .toEqual(["date", "job_type", "seniority", "category", "other_countries"]);
+    const allIds = batches.flatMap((b) => b.rows.map((j: any) => j.id));
+    expect(allIds.filter((id) => id === uuid(1))).toHaveLength(1);
+    expect(new Set(allIds).size).toBe(allIds.length);
+    // The walk ends only after the last rung has been walked, and it says so without promising another page.
+    expect(batches[batches.length - 1].rung).toBeNull();
+  });
+
+  it("a rung's own anchor is carried in the cursor, so a deep rung continues instead of restarting", async () => {
+    // Two rows on the job-type rung, a page of one: the second batch must read BELOW the first row, not from the top.
+    const rows = [
+      job(uuid(1), { title: "Frontend Developer", job_type: "full-time", posted_at: rowAt(1), created_at: rowAt(1), ...inIndia }),
+      job(uuid(2), { title: "Frontend Developer", job_type: "part-time", posted_at: rowAt(2), created_at: rowAt(2), ...inIndia }),
+      job(uuid(3), { title: "Backend Developer", job_type: "contract", posted_at: rowAt(3), created_at: rowAt(3), ...inIndia }),
+    ];
+    state.tables.jobs = rows;
+    state.tables.jobs_public = rows;
+    const one = async (cursor?: string | null) => {
+      const url = `http://localhost/api/jobs/recommended?pageSize=1&page=1&category=engineering&jobType=full-time&country_code=IN${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+      const res = await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }));
+      return await res.json();
+    };
+    // strict (row 1) -> job type rung: row 2, then row 3, each anchored on the row before it.
+    const first = await one(null);
+    const second = await one(first.nextCursor);
+    expect(second.jobs.map((j: any) => j.id)).toEqual([uuid(2)]);
+    const secondCursor = parseFeedTailCursor(second.nextCursor);
+    expect(secondCursor?.rung).toBe("job_type");
+    expect(secondCursor?.rungAnchor).toEqual({ at: rowAt(2), id: uuid(2) });
+    const third = await one(second.nextCursor);
+    expect(third.jobs.map((j: any) => j.id)).toEqual([uuid(3)]);
+    // The reader's own anchor did not move: the rung's position is its own, and a relaxed batch can be newer than the
+    // last strict row (owner, 16 Dec).
+    expect(parseFeedTailCursor(third.nextCursor)?.at ?? first.nextCursor.split("|")[1]).toBe(first.nextCursor.split("|")[1]);
   });
 });
