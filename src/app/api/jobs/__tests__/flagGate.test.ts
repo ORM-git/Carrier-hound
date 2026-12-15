@@ -70,6 +70,10 @@ describe("PLATFORM_JOBS_API_PAUSED on a cold isolate", () => {
     runtimeFlagOn.mockResolvedValue(false);
     const res = await searchGET(req("/api/jobs/search?q=engineer"));
     expect(res.status).toBe(200);
-    expect(res.headers.get("server-timing")).toMatch(/flags;dur=\d+/);
+    const timing = res.headers.get("server-timing") || "";
+    expect(timing).toMatch(/flags;dur=\d+/);
+    // The same app/db split the cheap endpoints carry, so a slow search reads as one side or the other.
+    expect(timing).toMatch(/db;dur=\d+/);
+    expect(timing).toMatch(/app;dur=\d+/);
   });
 });
