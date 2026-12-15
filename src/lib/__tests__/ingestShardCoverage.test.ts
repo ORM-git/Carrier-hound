@@ -17,6 +17,8 @@ import {
   WORKFLOW_DEFAULT_RUN_CAP,
   JOBS_PER_SOURCE_MEASURED,
   SLOW_DAY_HEADROOM,
+  JOBS_PER_SOURCE_BY_FAMILY,
+  sliceJobEstimate,
 } from "../../../scripts/ingest";
 
 /**
@@ -55,6 +57,76 @@ describe("effectiveRunJobCap", () => {
     expect(effectiveRunJobCap(15000, null)).toBe(15000);
     expect(effectiveRunJobCap(15000, 0)).toBe(15000);
     expect(effectiveRunJobCap(15000, undefined)).toBe(15000);
+  });
+});
+
+/**
+ * Per-family slice estimate (13 Dec 2026).
+ *
+ * The corpus average is one number for a corpus that is not one thing: a bamboohr board carries 2.5 postings and a
+ * SmartRecruiters board carries 464. A cap derived from the average is too low for a slice full of the second kind,
+ * and a cap that falls short truncates the tail, which is never fetched again.
+ */
+describe("sliceJobEstimate", () => {
+  it("sums each source's own family mean", () => {
+    const sources = [
+      { type: "smartrecruiters" },
+      { type: "smartrecruiters" },
+      { type: "bamboohr" },
+      { type: "paylocity" },
+    ];
+    expect(sliceJobEstimate(sources)).toBe(
+      2 * JOBS_PER_SOURCE_BY_FAMILY.smartrecruiters +
+        JOBS_PER_SOURCE_BY_FAMILY.bamboohr +
+        JOBS_PER_SOURCE_BY_FAMILY.paylocity
+    );
+  });
+
+  it("falls back to the corpus average for a family too rare to have a measured mean", () => {
+    // successfactors is deliberately absent from the map: two boards is not a mean. If it is ever added
+    // with a real sample, this test is the one that says so.
+    expect(JOBS_PER_SOURCE_BY_FAMILY.successfactors).toBeUndefined();
+    expect(sliceJobEstimate([{ type: "successfactors" }])).toBe(JOBS_PER_SOURCE_MEASURED);
+    expect(sliceJobEstimate([{ type: "smartrecruiters" }, { type: "successfactors" }])).toBe(
+      JOBS_PER_SOURCE_BY_FAMILY.smartrecruiters + JOBS_PER_SOURCE_MEASURED
+    );
+  });
+
+  it("is case- and whitespace-insensitive, and zero for no slice", () => {
+    expect(sliceJobEstimate([{ type: " SmartRecruiters " }])).toBe(JOBS_PER_SOURCE_BY_FAMILY.smartrecruiters);
+    expect(sliceJobEstimate([])).toBe(0);
+    expect(sliceJobEstimate(null)).toBe(0);
+    expect(sliceJobEstimate(undefined)).toBe(0);
+  });
+});
+
+describe("effectiveRunJobCap with the slice's own families", () => {
+  it("raises the cap above the corpus formula when a dense family fills the slice", () => {
+    const sources = [
+      ...Array.from({ length: 300 }, () => ({ type: "smartrecruiters" })),
+      ...Array.from({ length: 100 }, () => ({ type: "paylocity" })),
+    ];
+    const cap = effectiveRunJobCap(WORKFLOW_DEFAULT_RUN_CAP, sources.length, { sliceFamilies: sources });
+    // 300 x 229 + 100 x 16 = 70,300, x 1.2 = 84,360, well clear of the workflow default of 15,000. Compared within
+    // one job because the two orderings of the same multiplication round differently in floating point, and a cap
+    // that is one job high is not a defect.
+    const expected = (300 * JOBS_PER_SOURCE_BY_FAMILY.smartrecruiters + 100 * JOBS_PER_SOURCE_BY_FAMILY.paylocity) * SLOW_DAY_HEADROOM;
+    expect(Math.abs(cap - expected)).toBeLessThanOrEqual(1);
+    // And strictly above the corpus formula, which is the bug: 400 x 33.1 x 1.2 = 15,888.
+    expect(cap).toBeGreaterThan(Math.ceil(sources.length * JOBS_PER_SOURCE_MEASURED * SLOW_DAY_HEADROOM));
+  });
+
+  it("never lowers a cap below what the corpus formula already allowed", () => {
+    const sources = Array.from({ length: 1000 }, () => ({ type: "bamboohr" }));
+    const withFamilies = effectiveRunJobCap(WORKFLOW_DEFAULT_RUN_CAP, sources.length, { sliceFamilies: sources });
+    const withoutFamilies = effectiveRunJobCap(WORKFLOW_DEFAULT_RUN_CAP, sources.length);
+    expect(withFamilies).toBe(withoutFamilies);
+    expect(withFamilies).toBe(Math.ceil(1000 * JOBS_PER_SOURCE_MEASURED * SLOW_DAY_HEADROOM));
+  });
+
+  it("still leaves an operator's explicit cap exactly as given", () => {
+    const sources = Array.from({ length: 300 }, () => ({ type: "smartrecruiters" }));
+    expect(effectiveRunJobCap(300, sources.length, { capArgPresent: true, sliceFamilies: sources })).toBe(300);
   });
 });
 

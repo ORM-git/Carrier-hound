@@ -197,6 +197,61 @@ export const JOBS_PER_SOURCE_MEASURED = 33.1;
 export const SLOW_DAY_HEADROOM = 1.2;
 
 /**
+ * Mean postings per wired board, by family, measured 13 Dec 2026 from the run logs themselves.
+ *
+ * Source: the `[Source Summary] <name> (<family>): fetched=N` line every source prints, across run
+ * 49070907694 job 150947049373 (shard 11 of 12, 823 sources) and run 49060785985 job 150912209551
+ * (shard 10 of 12, 1,158 sources) - 1,981 boards in total, overall mean 35.48, which is what
+ * JOBS_PER_SOURCE_MEASURED (33.1) already said for the corpus as a whole. What the corpus average
+ * cannot say is the spread inside it: workable averages 224 postings a board and bamboohr 11, so the
+ * cost of a slice depends on which families landed in it, not on the corpus average.
+ *
+ * The first version of this map held the discovery-pool probe means (greenhouse 8.0, bamboohr 2.5),
+ * which are what an arbitrary token yields, not what a board that survived wiring yields. Every one sat
+ * below the corpus average, so the family estimate could never beat sliceSize x 33.1 and the mechanism
+ * was inert. These are the wired-board means instead, and every one above the corpus average now
+ * raises the cap.
+ *
+ * A family with fewer than 20 observed boards is absent and falls back to the corpus average: a mean
+ * from a handful of boards is noise, and the fallback is the safe direction (an unlisted family can
+ * leave headroom unused, it cannot truncate a slice). Excluded on that rule: wpjobs (n=17), recruitee
+ * (12), jsonld (7), zoho_recruit (6), successfactors (2), jazzhr (1), manatal (1), remoteok (1).
+ *
+ * The means sit far above their medians (greenhouse 49.6 against 19, workable 224 against 140) because
+ * a few very large boards carry the tail. Mean is the right statistic for a total, which is what this
+ * estimate is; SLOW_DAY_HEADROOM is the margin on top.
+ */
+export const JOBS_PER_SOURCE_BY_FAMILY: Readonly<Record<string, number>> = {
+  smartrecruiters: 229, // n=24
+  workable: 224, // n=51
+  greenhouse: 50, // n=496
+  lever: 35, // n=201
+  breezy: 34, // n=108
+  comeet: 29, // n=34
+  pinpoint: 23, // n=31
+  ashby: 21, // n=265
+  teamtailor: 19, // n=27
+  personio: 18, // n=26
+  paylocity: 16, // n=220
+  rippling: 13, // n=65
+  keka: 12, // n=55
+  gem: 11, // n=39
+  htmllist: 11, // n=26
+  bamboohr: 11, // n=266
+};
+
+/** Jobs a slice is expected to fetch: the sum of each source's family mean, or the corpus average if unknown. */
+export function sliceJobEstimate(sources: readonly { type?: string }[] | null | undefined): number {
+  if (!sources || sources.length === 0) return 0;
+  let total = 0;
+  for (const source of sources) {
+    const family = String(source?.type ?? '').trim().toLowerCase();
+    total += JOBS_PER_SOURCE_BY_FAMILY[family] ?? JOBS_PER_SOURCE_MEASURED;
+  }
+  return total;
+}
+
+/**
  * The cap ingest.yml passes when nobody asked for a specific one. A cap equal to this is the workflow's own bound, not
  * an operator's, so it is the one the derived floor is allowed to raise. Change it here if the workflow changes it: the
  * failure mode of a stale value is a cap that is no longer raised, which is the safe direction and is logged.
@@ -207,6 +262,11 @@ export interface RunJobCapOptions {
   /** True when the command line carried --cap at all. */
   capArgPresent?: boolean;
   workflowDefaultCap?: number;
+  /**
+   * The sources actually in this slice, so the estimate can be summed per family instead of multiplied out
+   * from a corpus average. Omitted, the corpus average is used exactly as before.
+   */
+  sliceFamilies?: readonly { type?: string }[];
 }
 
 /**
@@ -226,7 +286,13 @@ export function effectiveRunJobCap(
   const workflowDefault = options.workflowDefaultCap ?? WORKFLOW_DEFAULT_RUN_CAP;
   const operatorChoseThis = options.capArgPresent === true && configured !== workflowDefault;
   if (operatorChoseThis) return configured;
-  return Math.max(configured, Math.ceil(sliceSize * JOBS_PER_SOURCE_MEASURED * SLOW_DAY_HEADROOM));
+  // Two estimates of the same slice: the corpus average, and the sum of the per-family means for the sources
+  // actually in it. The higher wins, so a dense family can raise the cap and nothing can lower it below what
+  // the corpus average already allowed.
+  const corpusEstimate = sliceSize * JOBS_PER_SOURCE_MEASURED;
+  const familyEstimate = sliceJobEstimate(options.sliceFamilies);
+  const estimate = Math.max(corpusEstimate, familyEstimate);
+  return Math.max(configured, Math.ceil(estimate * SLOW_DAY_HEADROOM));
 }
 
 /**
@@ -2232,9 +2298,15 @@ async function main() {
   const sliceWorkSize = sources.length;
   const workIds = sources.map((s) => s.id);
   const capArgPresent = capArgIdx !== -1;
-  const runJobCap = effectiveRunJobCap(MAX_RUN_JOBS, sliceWorkSize, { capArgPresent });
+  const runJobCap = effectiveRunJobCap(MAX_RUN_JOBS, sliceWorkSize, { capArgPresent, sliceFamilies: sources });
   if (runJobCap > MAX_RUN_JOBS) {
-    console.log(`[Run Cap] --cap ${MAX_RUN_JOBS} cannot cover this shard: ${sliceWorkSize} sources at the measured ${JOBS_PER_SOURCE_MEASURED} jobs per source needs ${Math.ceil(sliceWorkSize * JOBS_PER_SOURCE_MEASURED)}. Using ${runJobCap} so the shard can finish instead of dropping its tail.`);
+    const corpusEstimate = Math.ceil(sliceWorkSize * JOBS_PER_SOURCE_MEASURED);
+    const familyEstimate = Math.ceil(sliceJobEstimate(sources));
+    const basis =
+      familyEstimate > corpusEstimate
+        ? `the families in it need ${familyEstimate} (corpus average would say ${corpusEstimate})`
+        : `${sliceWorkSize} sources at the measured ${JOBS_PER_SOURCE_MEASURED} jobs per source needs ${corpusEstimate}`;
+    console.log(`[Run Cap] --cap ${MAX_RUN_JOBS} cannot cover this shard: ${basis}. Using ${runJobCap} so the shard can finish instead of dropping its tail.`);
   } else if (capArgPresent && MAX_RUN_JOBS !== WORKFLOW_DEFAULT_RUN_CAP && sliceWorkSize > 0) {
     console.warn(`[Run Cap] --cap ${MAX_RUN_JOBS} was asked for explicitly and is kept exactly: this run will stop at ${MAX_RUN_JOBS} jobs and leave the rest of its ${sliceWorkSize}-source slice for the next visit, which resumes from where this one stops.`);
   }
@@ -2905,7 +2977,7 @@ async function main() {
               returned: new Set(validJobs.map((j) => j.source_job_id).filter(Boolean) as string[]),
               skipReason: validJobs.length === 0
                 ? 'empty'
-                : (MAX_PER_SOURCE || totalAccumulatedJobs >= MAX_RUN_JOBS || stats.failed > 0)
+                : (MAX_PER_SOURCE || totalAccumulatedJobs >= runJobCap || stats.failed > 0)
                   ? 'incomplete'
                   : null,
             });
