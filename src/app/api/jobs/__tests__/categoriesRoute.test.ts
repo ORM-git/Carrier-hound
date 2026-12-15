@@ -55,7 +55,15 @@ const counts = (entries: Array<[string, number]>): CountRow[] => {
   return entries.map(([category, n]) => ({ category, job_count: n, total_jobs: total }));
 };
 
-afterEach(() => { state.rows = []; state.error = null; state.rpcRows = []; state.rpcError = null; state.calls = []; });
+afterEach(() => {
+  state.rows = [];
+  state.error = null;
+  state.rpcRows = [];
+  state.rpcError = null;
+  state.calls = [];
+  // The cache stub must not leak into the next case: a hit would answer every later request from it.
+  delete (globalThis as any).caches;
+});
 
 describe("GET /api/jobs/categories", () => {
   it("counts in the database, one call, and returns the data's categories with the taxonomy's labels", async () => {
@@ -128,5 +136,32 @@ describe("GET /api/jobs/categories", () => {
     expect(state.calls.some((c) => c.startsWith("range:"))).toBe(true);
     expect(state.calls).toContain('order:id:{"ascending":true}');
     expect(state.calls).not.toContain("limit:60000");
+  });
+});
+
+describe("the catalog is cached by the route itself", () => {
+  it("answers a warm call from the edge cache without counting again", async () => {
+    // Live 12 Dec: the response carried s-maxage and still came back cf-cache-status: DYNAMIC, so the route stores it.
+    const stored = JSON.stringify({ categories: [{ id: "data", label: "Data", count: 9 }], degraded: false, approximate: false, source: "function" });
+    (globalThis as any).caches = {
+      default: {
+        match: async () => new Response(stored, { headers: { "content-type": "application/json" } }),
+        put: async () => { throw new Error("a warm hit must not write"); },
+      },
+    };
+    const res = await GET(new Request("http://t/api/jobs/categories?countryCode=IN"));
+    const body = await res.json();
+    expect(body.categories).toEqual([{ id: "data", label: "Data", count: 9 }]);
+    expect(state.calls).toEqual([]);
+  });
+
+  it("never stores a failed read, so a blip cannot be served for the rest of the TTL", async () => {
+    const put: string[] = [];
+    (globalThis as any).caches = { default: { match: async () => undefined, put: async () => { put.push("put"); } } };
+    state.rpcError = { message: "boom" };
+    const res = await GET(new Request("http://t/api/jobs/categories"));
+    const body = await res.json();
+    expect(body.degraded).toBe(true);
+    expect(put).toEqual([]);
   });
 });
