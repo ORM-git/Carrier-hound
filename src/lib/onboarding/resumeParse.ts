@@ -231,14 +231,25 @@ async function loadCandidateProfileForRanking(
 /**
  * Reads the user's resume signals for ranking, whichever door the resume came through. Onboarding wins when
  * both exist: it is the store parsed for this purpose, and the one the Step 2 summary describes.
+ *
+ * Both doors are read TOGETHER (owner, 16 Dec, measured): walked one after the other, a reader whose resume came
+ * through the Resume page paid two sequential round trips for this read - the onboarding pair, then the candidate
+ * row - and it was the slowest read in the feed's pre-pool group every time (81-135ms against 41-66ms for the
+ * entitlement read on the same samples). Read together, the read costs a maximum instead of a sum. The answer is
+ * identical by construction: `??` picks the onboarding profile whenever there is one, so which query resolves first
+ * cannot change the result, and the cost is one primary-key lookup that the minority of readers with an onboarding
+ * profile no longer needed to wait for.
  */
 export async function loadResumeProfileForRanking(
   supabaseAdmin: any,
   userId: string
 ): Promise<OnboardingResumeProfile | null> {
-  const fromOnboarding = await loadOnboardingProfileForRanking(supabaseAdmin, userId);
-  if (fromOnboarding) return fromOnboarding;
-  return loadCandidateProfileForRanking(supabaseAdmin, userId);
+  const [fromOnboarding, fromCandidate] = await Promise.all([
+    loadOnboardingProfileForRanking(supabaseAdmin, userId),
+    loadCandidateProfileForRanking(supabaseAdmin, userId),
+  ]);
+  // Order is the rule, not timing: the onboarding store wins whenever it has an answer.
+  return fromOnboarding ?? fromCandidate;
 }
 
 /**
