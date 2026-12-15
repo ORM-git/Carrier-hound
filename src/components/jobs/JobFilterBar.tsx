@@ -1548,7 +1548,11 @@ export default function JobFilterBar({
             </span>
           )}
 
-          {filters.company && (
+          {/* The applied chip is the claim that the list below is filtered by it, and the server ignores the company
+              filter for a non-Pro reader (companyFilterAllowed). So a guest must not be shown this chip: the company
+              control beside it already renders locked, and a locked control with an applied chip over an unfiltered
+              list is the lie the owner reported on 13 Dec (a "Company: Stripe" chip over 75 unrelated cards). */}
+          {isPro && filters.company && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>Company: {filters.company}</span>
               <button

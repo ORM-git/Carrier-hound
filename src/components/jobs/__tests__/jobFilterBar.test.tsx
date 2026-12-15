@@ -277,3 +277,41 @@ describe("JobFilterBar - saved (onboarding) display", () => {
     expect(onChange.mock.calls[0][0]).toMatchObject({ countryCode: "", location: "Boston" });
   });
 });
+
+// Owner report 13 Dec: as a guest, ?company=Stripe rendered a "Company: Stripe" chip over 75 unrelated cards. The
+// server ignores the company filter for a non-Pro reader (companyFilterAllowed), so the chip was the lie: it claimed
+// a filter that never ran. The invariant is that the chip and the cards cannot disagree.
+describe("the applied company chip never claims a filter the server did not apply", () => {
+  const filters: JobFilterValues = {
+    location: "", category: "", level: "", jobType: "", workModel: "",
+    datePosted: "all", hidden: false, sort: "match", company: "Stripe",
+  };
+  const renderBar = (isPro: boolean) =>
+    render(
+      <JobFilterBar
+        filters={filters}
+        onChange={vi.fn()}
+        onClearAll={vi.fn()}
+        activeCount={1}
+        hiddenCount={0}
+        onOpenAllFilters={vi.fn()}
+        onOpenMobileFilters={vi.fn()}
+        isMobileFiltersOpen={false}
+        mobileFiltersTriggerRef={{ current: null }}
+        hasConfirmedResume={false}
+        isPro={isPro}
+      />
+    );
+  it("a guest with a company set sees no applied company chip", () => {
+    renderBar(false);
+    expect(screen.queryByText(/Company: Stripe/)).toBeNull();
+    // the control itself is locked, which is the treatment Company/Include/Exclude already get
+    expect(screen.getByLabelText("Company filter: Pro feature")).toBeTruthy();
+  });
+
+  it("a Pro reader with the same company set does see the applied chip", () => {
+    renderBar(true);
+    // the trigger chip and the applied chip both name it; the point is that at least one is present
+    expect(screen.getAllByText(/Company: Stripe/).length).toBeGreaterThan(0);
+  });
+});
