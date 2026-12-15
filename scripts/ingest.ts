@@ -10,7 +10,7 @@ import {
   selfHealEnabled,
   type BoardRecord,
 } from '../src/lib/ingest/boardSelfHeal';
-import { buildRunCoverage, readPreviousRunCoverage } from '../src/lib/observability/sourceHealth';
+import { buildRunCoverage, cycleShardCount, readPreviousRunCoverage } from '../src/lib/observability/sourceHealth';
 import { findOwnedApplyUrls } from './utils/ownedApplyUrls';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
@@ -1823,7 +1823,11 @@ export async function insertRunStart(
         isScheduledRun: opts.isScheduledRun,
         coveredShards: COVERED_SHARDS,
         shardStartedAt: opts.startedAt,
-        previousCoverage: await readPreviousRunCoverage(supabase, opts.startedAt),
+        previousCoverage: await readPreviousRunCoverage(
+          supabase,
+          opts.startedAt,
+          cycleShardCount(TOTAL_SHARDS, opts.isScheduledRun)
+        ),
       }),
       in_flight: true,
     };
@@ -1875,7 +1879,11 @@ export async function recordIngestRun(
       coveredShards: COVERED_SHARDS,
       // The fire's own start, so the cycle's completion estimate is anchored to a time the record can show.
       shardStartedAt: summary.startedAt,
-      previousCoverage: await readPreviousRunCoverage(supabase, summary.startedAt),
+      previousCoverage: await readPreviousRunCoverage(
+        supabase,
+        summary.startedAt,
+        cycleShardCount(TOTAL_SHARDS, opts.isScheduledRun)
+      ),
     });
     const coverageWithProgress = opts.shardProgress ? { ...coverageData, shard_progress: opts.shardProgress } : coverageData;
     const runRecord: Record<string, any> = {
