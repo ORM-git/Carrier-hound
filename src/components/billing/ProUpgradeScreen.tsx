@@ -18,12 +18,18 @@ interface ProUpgradeScreenProps {
    * job lands back on that job). Absent everywhere else, and the CTA is the plain /pricing link it has always been.
    */
   nextPath?: string;
+  /**
+   * Close the screen this surface drew, when it drew it in place. The jobs feed renders this on /jobs itself, where
+   * backHref is the current URL; without this the back control is a link that changes nothing (main, 15 Dec).
+   */
+  onBack?: () => void;
 }
 
 export default function ProUpgradeScreen({
   title = "Unlock Career Monke Pro",
   subtitle = "Complete your membership to access full job details, and match scores.",
   nextPath,
+  onBack,
 }: ProUpgradeScreenProps) {
   // Sign Out only belongs on a screen a signed-in reader is looking at: a guest who taps a locked card gets this same
   // screen, and the button used to sit there with nothing to sign out of.
@@ -57,6 +63,7 @@ export default function ProUpgradeScreen({
       title={title}
       subtitle={subtitle}
       nextPath={nextPath ? `/pricing?next=${encodeURIComponent(nextPath)}` : "/pricing"}
+      onBack={onBack}
       testId="pro-upgrade-screen"
       idPrefix="cmUpgrade"
       extra={

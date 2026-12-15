@@ -55,6 +55,7 @@ export default function PaywallScreen({
   nextPath = "/pricing",
   backHref = "/jobs",
   backLabel = "Back to jobs",
+  onBack,
   testId = "paywall-screen",
   idPrefix = "cmPaywall",
   extra,
@@ -66,6 +67,13 @@ export default function PaywallScreen({
   nextPath?: string;
   backHref?: string;
   backLabel?: string;
+  /**
+   * The surface's own way out, for a surface that draws this screen in place on a route it is already on (main,
+   * 15 Dec). The jobs feed draws it over /jobs itself, so a link to /jobs there is a navigation to the current URL
+   * and closes nothing; that surface passes the handler that puts the feed back instead. Absent - radar, tracker -
+   * keeps the link.
+   */
+  onBack?: () => void;
   testId?: string;
   idPrefix?: string;
   /** A control a surface already had and must keep (the jobs screen's Sign Out). Presentation stays B's. */
@@ -182,10 +190,17 @@ export default function PaywallScreen({
           View Pro plans
         </Link>
         <p className="pay">UPI, RuPay, NetBanking and cards · no auto-renewal</p>
-        <Link className="back" href={backHref}>
-          <Icon size={16} sw={2.2} d={<path d="m6 9 6 6 6-6" />} />
-          {backLabel}
-        </Link>
+        {onBack ? (
+          <button type="button" className="back" onClick={onBack} data-testid={`${testId}-back`}>
+            <Icon size={16} sw={2.2} d={<path d="m6 9 6 6 6-6" />} />
+            {backLabel}
+          </button>
+        ) : (
+          <Link className="back" href={backHref}>
+            <Icon size={16} sw={2.2} d={<path d="m6 9 6 6 6-6" />} />
+            {backLabel}
+          </Link>
+        )}
         {extra}
       </div>
     </section>

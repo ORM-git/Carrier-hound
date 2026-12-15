@@ -3666,7 +3666,10 @@ function JobsPageInner() {
             </div>
           ) : lockedFilterLabel ? (
             /* Owner, 14 Dec: a locked filter tap lands on the page's own paywall (the same ProUpgradeScreen a locked
-               job tap opens), never on a control that ignores the tap. Back returns to the feed and its filters. */
+               job tap opens), never on a control that ignores the tap. Back returns to the feed and its filters.
+               Main, 15 Dec: the card is fixed over the window, so it covers the Back to all jobs button above it;
+               the card's own Back to jobs is the control a reader can reach, and it now closes the paywall instead
+               of linking to /jobs, the URL it is already drawn on. */
             <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto" data-testid="locked-filter-paywall">
               <div className="mb-3">
                 <button
@@ -3681,10 +3684,12 @@ function JobsPageInner() {
               <ProUpgradeScreen
                 title="Unlock all filters"
                 subtitle={`Category is free. ${lockedFilterLabel} and every other filter are part of Career Monke Pro, along with full job details, match scores and official apply links.`}
+                onBack={() => setLockedFilterLabel(null)}
               />
             </div>
           ) : jobTapUpgradeOpen ? (
-            /* Same full-page upgrade screen as the Radar/Tracker nav tap (owner, 5 Dec) */
+            /* Same full-page upgrade screen as the Radar/Tracker nav tap (owner, 5 Dec). Its Back to jobs closes the
+               screen the same way the button above it does: the reader is already on /jobs. */
             <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto" data-testid="job-tap-upgrade-screen">
               <div className="mb-3">
                 <button
@@ -3700,6 +3705,7 @@ function JobsPageInner() {
                 title="Unlock Full Job Details"
                 subtitle="Upgrade to Career Monke Pro to see verified employer names, locations, salary ranges, match scores and official apply links."
                 nextPath={upgradeJobId ? `/jobs?id=${encodeURIComponent(upgradeJobId)}` : undefined}
+                onBack={handleUpgradeBackToList}
               />
             </div>
           ) : selectedJob && canOpenJobDetail ? (
