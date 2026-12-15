@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Search, Menu, X, ChevronDown } from "lucide-react";
 import BrandIcon from "@/components/BrandIcon";
-import { prefetchFor } from "./AppIconRail";
+import { NavPrefetchLink, prefetchFor, type NavPrefetchMode } from "./AppIconRail";
 import AppNavDrawer from "./AppNavDrawer";
 import AccountMenu from "./AccountMenu";
 import { signOutUser } from "@/lib/auth/session";
@@ -44,6 +44,9 @@ interface AppTopBarProps {
   /** The page below already renders its own <h1>. The bar's page label then stops being a heading,
    *  so the document keeps one h1 per page (it was serving two on /pricing, /settings and /resume). */
   hasOwnPageHeading?: boolean;
+  /** Nav prefetch policy for the in-app links in this bar. Default "eager"; /jobs passes "intent" so the bar
+   * does not prefetch a nav route inside the page's first window (see NavPrefetchLink). */
+  prefetchMode?: NavPrefetchMode;
 }
 
 export default function AppTopBar({
@@ -58,6 +61,7 @@ export default function AppTopBar({
   authResolved = true,
   mobileTabs,
   hasOwnPageHeading = false,
+  prefetchMode = "eager",
 }: AppTopBarProps) {
   // Elements replaced by the compact mobile tab row are hidden below sm.
   const mobileHide = mobileTabs ? "hidden sm:flex" : "flex";
@@ -161,7 +165,8 @@ export default function AppTopBar({
             </>
           )}
           {/* /profile sends a signed-out visitor to login with a return to the profile, so the same link serves guests. */}
-          <Link
+          <NavPrefetchLink
+            mode={prefetchMode}
             href="/profile"
             prefetch={prefetchFor("/profile", pathname)}
             aria-label="Open my profile"
@@ -183,7 +188,7 @@ export default function AppTopBar({
                 </svg>
               </span>
             )}
-          </Link>
+          </NavPrefetchLink>
           {user && !hidePlanPill && isPro !== undefined && (
             <span data-testid="app-mobile-plan-pill" className="px-2 py-0.5 rounded-full text-[11px] font-semibold border border-[#CBD5E1] text-[#475569] bg-white shadow-none shrink-0">
               {isPro ? "Pro" : "Free"}

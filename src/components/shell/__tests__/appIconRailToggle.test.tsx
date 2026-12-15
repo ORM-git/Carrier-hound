@@ -60,7 +60,10 @@ describe("Jobs left sidebar: collapsible like Tracker", () => {
   it("Jobs page uses the same rail and content offset as the Tracker shell", () => {
     const jobs = fs.readFileSync(path.resolve("src/app/jobs/page.tsx"), "utf8");
     const shell = fs.readFileSync(path.resolve("src/components/shell/LoggedInAppShell.tsx"), "utf8");
-    expect(jobs).toContain("<AppIconRail />");
+    // The rail is still the jobs page's rail; /jobs passes a prefetch policy now (15 Dec), so match the tag
+    // rather than the exact attribute-free spelling.
+    expect(jobs).toMatch(/<AppIconRail[^>]*\/>/);
+    expect(jobs).toContain('prefetchMode="intent"');
     expect(jobs).toContain('isExpanded ? "md:pl-[240px]" : "md:pl-[72px]"');
     expect(shell).toContain('isExpanded ? "md:pl-[240px]" : "md:pl-[72px]"');
   });

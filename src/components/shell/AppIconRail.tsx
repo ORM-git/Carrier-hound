@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import BrandIcon from "@/components/BrandIcon";
 import { useSidebarMode } from "@/lib/sidebar";
 import {
@@ -44,6 +44,115 @@ export function prefetchFor(href: string, pathname: string): false | undefined {
   const here = (pathname || "/").split("?")[0].replace(/\/$/, "") || "/";
   if (path === here) return false;
   return NO_PREFETCH_HREFS.has(href) ? false : undefined;
+}
+
+/** How the rail prefetches the routes it links to. See NavPrefetchLink. */
+export type NavPrefetchMode = "eager" | "intent";
+
+/**
+ * A rail link, with the prefetch policy the page asked for.
+ *
+ * "eager" (the default) is plain next/link: every visible nav route is prefetched the moment the rail renders.
+ * "intent" renders the links cold and warms a route only when the reader shows intent (hover, focus, touch).
+ *
+ * /jobs asks for "intent" (15 Dec). One guest load there fired six nav prefetches - /, /resume, /tracker,
+ * /profile, /radar, /settings - plus the chunks behind them, all inside the window between the route commit and
+ * the first tour step, and none of them was a route the reader had asked for. Those routes are warmed on idle
+ * instead (NavPrefetchOnIdle), so a tap that opens one is still instant once the page has settled.
+ */
+export function NavPrefetchLink({
+  mode,
+  href,
+  prefetch,
+  onMouseEnter,
+  onFocus,
+  onTouchStart,
+  ...rest
+}: React.ComponentProps<typeof Link> & { mode: NavPrefetchMode; href: string }) {
+  const router = useRouter();
+  const deferred = mode === "intent";
+  const warm = React.useCallback(() => {
+    if (prefetch === false) return;
+    router.prefetch(String(href));
+  }, [href, prefetch, router]);
+  return (
+    <Link
+      {...rest}
+      href={href}
+      prefetch={deferred ? false : prefetch}
+      onMouseEnter={
+        deferred
+          ? (event) => {
+              warm();
+              onMouseEnter?.(event);
+            }
+          : onMouseEnter
+      }
+      onFocus={
+        deferred
+          ? (event) => {
+              warm();
+              onFocus?.(event);
+            }
+          : onFocus
+      }
+      onTouchStart={
+        deferred
+          ? (event) => {
+              warm();
+              onTouchStart?.(event);
+            }
+          : onTouchStart
+      }
+    />
+  );
+}
+
+/**
+ * Warms the nav routes once the browser is idle, for pages that render their nav in "intent" mode.
+ *
+ * It waits for the load event and gives the idle callback a long timeout, so the prefetches land after the page's
+ * own work rather than inside it: on /jobs that window ends when the tour opens. A save-data reader gets nothing.
+ */
+export function NavPrefetchOnIdle({ hrefs }: { hrefs: string[] }) {
+  const router = useRouter();
+  const key = hrefs.join("|");
+  React.useEffect(() => {
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+    if (connection?.saveData) return;
+    let cancelled = false;
+    let idleHandle: number | undefined;
+    let timeoutHandle: number | undefined;
+    const warm = () => {
+      if (cancelled || document.visibilityState !== "visible") return;
+      for (const href of key.split("|")) if (href) router.prefetch(href);
+    };
+    const idle = (
+      window as Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }
+    ).requestIdleCallback;
+    const cancelIdle = (window as Window & { cancelIdleCallback?: (handle: number) => void }).cancelIdleCallback;
+    const schedule = () => {
+      if (typeof idle === "function") idleHandle = idle(warm, { timeout: 20000 });
+      else timeoutHandle = window.setTimeout(warm, 20000);
+    };
+    if (document.readyState === "complete") {
+      schedule();
+      // The scheduled warm is cancelled on unmount, not just ignored: a 20s timer that outlives the nav is a leak.
+      return () => {
+        cancelled = true;
+        if (idleHandle !== undefined) cancelIdle?.(idleHandle);
+        if (timeoutHandle !== undefined) window.clearTimeout(timeoutHandle);
+      };
+    }
+    window.addEventListener("load", schedule, { once: true });
+    return () => {
+      cancelled = true;
+      window.removeEventListener("load", schedule);
+      if (idleHandle !== undefined) cancelIdle?.(idleHandle);
+      if (timeoutHandle !== undefined) window.clearTimeout(timeoutHandle);
+    };
+  }, [key, router]);
+  return null;
 }
 
 export const NAV_ITEMS: NavItem[] = [
@@ -93,9 +202,12 @@ export const NAV_ITEMS: NavItem[] = [
 
 interface AppIconRailProps {
   currentRoute?: string;
+  /** "eager" (default) prefetches every visible nav route on mount. "intent" warms a route on hover, focus or
+   * touch and leaves the idle pass to NavPrefetchOnIdle. /jobs passes "intent". */
+  prefetchMode?: NavPrefetchMode;
 }
 
-export default function AppIconRail({ currentRoute }: AppIconRailProps) {
+export default function AppIconRail({ currentRoute, prefetchMode = "eager" }: AppIconRailProps) {
   const pathname = usePathname() || currentRoute || "/jobs";
   const { isExpanded, toggle } = useSidebarMode();
 
@@ -120,13 +232,13 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
           {isExpanded ? (
             /* Expanded Mode Header: Brand Mark + Career Monke Text + Collapse Button */
             <div className="flex items-center justify-between w-full pb-3 border-b border-[#E2E8F0] px-1">
-              <Link
+              <NavPrefetchLink mode={prefetchMode}
                 href="/"
                 aria-label="Career Monke home"
                 className="flex items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               >
                 <BrandIcon variant="full" height={32} className="h-8 w-auto" />
-              </Link>
+              </NavPrefetchLink>
 
               <button
                 type="button"
@@ -141,7 +253,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
           ) : (
             /* Narrow Mode Header: Logo Mark + Expand Button */
             <div className="flex flex-col items-center gap-2 w-full">
-              <Link
+              <NavPrefetchLink mode={prefetchMode}
                 href="/"
                 aria-label="Career Monke home"
                 className="w-[48px] h-[48px] flex items-center justify-center rounded-xl hover:bg-[#F8FAFC] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
@@ -149,7 +261,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
                 <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center p-0.5 border border-[#E2E8F0] shadow-xs shrink-0">
                   <BrandIcon className="w-6 h-6" />
                 </div>
-              </Link>
+              </NavPrefetchLink>
 
               <button
                 type="button"
@@ -181,7 +293,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
               if (isExpanded) {
                 /* Expanded Mode: Full-width row, 20px icon + 14px label, hover highlight */
                 return (
-                  <Link
+                  <NavPrefetchLink mode={prefetchMode}
                     key={item.id}
                     href={item.href}
                     prefetch={prefetchFor(item.href, pathname)}
@@ -199,13 +311,13 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
                     <span className="text-[14px] leading-none tracking-tight">
                       {item.label}
                     </span>
-                  </Link>
+                  </NavPrefetchLink>
                 );
               }
 
               /* Narrow Mode: 56x56px icon-over-label, 8px side inset (px-2), 64px pitch (gap-2) */
               return (
-                <Link
+                <NavPrefetchLink mode={prefetchMode}
                   key={item.id}
                   href={item.href}
                   prefetch={prefetchFor(item.href, pathname)}
@@ -225,7 +337,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
                   }`}>
                     {item.label}
                   </span>
-                </Link>
+                </NavPrefetchLink>
               );
             })}
           </nav>
@@ -242,7 +354,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
           }
         >
           {isExpanded ? (
-            <Link
+            <NavPrefetchLink mode={prefetchMode}
               href="/settings"
               prefetch={prefetchFor("/settings", pathname)}
               aria-label="Settings"
@@ -257,9 +369,9 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
                 pathname === "/settings" ? "text-[#2563EB]" : "text-[#090E34] group-hover:text-[#2563EB]"
               }`} />
               <span className="text-[14px] leading-none tracking-tight">Settings</span>
-            </Link>
+            </NavPrefetchLink>
           ) : (
-            <Link
+            <NavPrefetchLink mode={prefetchMode}
               href="/settings"
               prefetch={prefetchFor("/settings", pathname)}
               aria-label="Settings"
@@ -271,7 +383,7 @@ export default function AppIconRail({ currentRoute }: AppIconRailProps) {
               }`}
             >
               <Settings className="w-5 h-5 stroke-[1.75] text-[#090E34] group-hover:text-[#2563EB] transition-colors" />
-            </Link>
+            </NavPrefetchLink>
           )}
         </div>
       </aside>
