@@ -315,8 +315,13 @@ function OnboardingPageInner() {
 
       // The click is what marks the account onboarded: the early save deliberately left that alone, because the
       // demo and the "already onboarded" redirect both hang off onboarding_completed_at. A failure here is not
-      // worth stranding the reader on a dead button - the answers are already saved, so it navigates either way.
-      await markAccountOnboardingCompleted(createClient(), userId).catch(() => {});
+      // worth stranding the reader on a dead button - the answers are already saved, so it navigates either way -
+      // but it is the worst outcome quietly: no demo, and a product that does not think they finished. Leave a
+      // trace the next person can grep for.
+      await markAccountOnboardingCompleted(createClient(), userId).catch((err) => {
+        console.error("[onboarding] completion marker failed after Finish", err);
+        phCapture("onboarding_completion_marker_failed");
+      });
 
       // First-run only: publish account-scoped first-Jobs marker on successful accepted save!
       if (!isEditMode) {
