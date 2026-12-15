@@ -306,7 +306,7 @@ export default function OnboardingStep2({
         {/* Step instruction (neutral copy; the former assistant persona header was removed by owner decision) */}
         <p className="mb-3 md:mb-8 text-sm md:text-lg font-semibold text-zinc-900 dark:text-zinc-100 leading-snug">
           {isFeatureEnabled
-            ? "Optional: add your LinkedIn profile and resume. You can skip either one and add them later."
+            ? "Add your resume to continue. Your LinkedIn profile is optional and you can add it later."
             : "Profile extras are coming soon. Skip ahead to your recommendations."}
         </p>
 
@@ -568,7 +568,7 @@ export default function OnboardingStep2({
 
             <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
               {isFeatureEnabled
-                ? "Upload your resume or LinkedIn PDF to extract verified skills and experience for highly targeted job matches. You can skip either one."
+                ? "Upload your resume or LinkedIn PDF to extract verified skills and experience for highly targeted job matches. A resume is required; the LinkedIn URL is optional."
                 : "Profile extras are coming soon. Continue to view your personalized recommendations."}
             </p>
           </div>
