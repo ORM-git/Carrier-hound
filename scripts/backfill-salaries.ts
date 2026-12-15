@@ -603,14 +603,30 @@ export async function restoreFromCsv(
 /**
  * Cleans an ATS target/slug in case the config contained a full URL.
  */
-function extractSlug(target: string): string {
-  let cleaned = target.trim();
-  if (cleaned.includes('job-board/')) {
-    cleaned = cleaned.split('job-board/')[1];
-  } else if (cleaned.includes('postings/')) {
-    cleaned = cleaned.split('postings/')[1];
-  } else if (cleaned.includes('boards.greenhouse.io/')) {
-    cleaned = cleaned.split('boards.greenhouse.io/')[1];
+export function extractSlug(target: string): string {
+  let cleaned = (target || '').trim();
+  // Board URLs put the slug after a known path segment. The API host form
+  // (boards-api.greenhouse.io/v1/boards/<slug>/jobs) has to be matched before the
+  // plain host form, otherwise the whole URL survives and every board using it
+  // collapses to the single slug "https:".
+  const markers = [
+    'job-board/',
+    'postings/',
+    'boards-api.greenhouse.io/v1/boards/',
+    'boards.greenhouse.io/',
+    'jobs.lever.co/',
+    'jobs.ashbyhq.com/',
+  ];
+  for (const marker of markers) {
+    if (cleaned.includes(marker)) {
+      cleaned = cleaned.split(marker)[1];
+      break;
+    }
+  }
+  if (/^https?:\/\//i.test(cleaned)) {
+    // An unrecognised URL shape: take its last path segment rather than the scheme.
+    const parts = cleaned.split('?')[0].replace(/\/+$/, '').split('/').filter(Boolean);
+    cleaned = parts[parts.length - 1] || '';
   }
   return cleaned.split('?')[0].split('/')[0].trim().toLowerCase();
 }
