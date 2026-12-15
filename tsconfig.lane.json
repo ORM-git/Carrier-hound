@@ -1,0 +1,21 @@
+// Lane typecheck: the files a patch touches, plus everything they import.
+//
+// `tsc -p tsconfig.json` is not runnable on a small machine - it is killed even with a 6 GB heap here - and vitest does
+// not typecheck. That gap is how a TS2554 in route.ts (a declaration with two parameters, an implementation with one)
+// passed 400 green tests on 16 Dec and was caught only by CI.
+//
+//   npx tsc -p tsconfig.lane.json --noEmit
+//
+// This is not a substitute for CI's project-wide check. It checks the route and its whole dependency graph, which is
+// where the behaviour under review lives, in about eight seconds. Add a file to `include` when a lane touches it.
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "src/app/api/jobs/recommended/route.ts",
+    "src/app/api/jobs/recommended/__tests__/tierContinuation.test.ts",
+    "src/lib/pagination/feedTailCursor.ts",
+    "src/lib/pagination/feedTailCursorSigning.ts",
+    "src/lib/pagination/__tests__/cursorAdvances.test.ts"
+  ],
+  "exclude": ["node_modules", ".next"]
+}
