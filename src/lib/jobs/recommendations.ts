@@ -341,9 +341,16 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
     return notStated("No skills were found in your resume, so skills cannot be compared", "resume");
   }
   const max = SCORE_PART_MAX.skills;
-  const jobSkills = Array.isArray(job.skills)
-    ? job.skills.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0)
-    : [];
+  // A row shape that throws on read must not turn a feed into an error card (owner rule, and the search route already
+  // guards its exclusion filter the same way). The score reads skills on every lane now, so the read is guarded here.
+  let jobSkills: string[] = [];
+  try {
+    jobSkills = Array.isArray(job.skills)
+      ? job.skills.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0)
+      : [];
+  } catch {
+    jobSkills = [];
+  }
   if (jobSkills.length > 0) {
     const listed = new Set(jobSkills.map((x) => skillKey(x)).filter(Boolean));
     const resumeKeys = new Set(resume.skills.map((s) => skillKey(s.skill)).filter(Boolean));
