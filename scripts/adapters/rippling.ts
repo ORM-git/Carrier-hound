@@ -41,7 +41,6 @@ import {
 // honest target for rippling's ~6,105 stored rows without one is roughly 3,500-4,000, not 6,105. A posting whose
 // detail comes back empty is left without a body on purpose: there is nothing to write.
 const PAGE_SIZE = 100;
-const MAX_PAGES = 50; // 5,000 rows ceiling per board; hitting it is reported as an error page
 
 export interface RipplingLocation {
   name?: string;
@@ -92,6 +91,13 @@ export class RipplingAdapter implements SourceAdapter {
   /** Bounded per board; rippling.com is paced at 1s, and boards are small (1-100 jobs seen). */
   maxDetailFetchesPerBoard = 50;
 
+  /**
+   * Absolute page ceiling for one board: a safety net, not a paging budget (pages come from the board's own
+   * totalPages). Hitting it is reported as an error page, so a truncated board never looks complete.
+   * A test injects a small value to drive the truncation path.
+   */
+  pageCeiling = 500;
+
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const startedAt = (ctx?.now ?? Date.now)();
     const slug = source.target.trim().toLowerCase();
@@ -99,19 +105,36 @@ export class RipplingAdapter implements SourceAdapter {
     const rows: RipplingItem[] = [];
     let totalPages = 1;
     let reportedTotal: number | null = null;
+    // Production hands the adapter a context with no report; the page log is kept here so a board that runs
+    // into the ceiling can publish "truncated" instead of leaving the run with no page evidence at all.
+    const pageLog: { index: number; status: 'ok'; httpStatus: number; jobsReturned: number }[] = [];
+    const publishTruncation = (index: number) => {
+      if (!ctx) return;
+      ctx.report = {
+        pages: [...pageLog, { index, status: 'error', httpStatus: null, jobsReturned: 0 }],
+        reportedTotal,
+      };
+    };
 
     for (let page = 0; page < totalPages; page++) {
-      if (page >= MAX_PAGES) {
-        ctx?.report?.pages.push({ index: page, status: 'error', httpStatus: null, jobsReturned: 0 });
+      if (page >= this.pageCeiling) {
+        publishTruncation(page);
         break;
       }
       const url = `https://ats.rippling.com/api/v2/board/${encodeURIComponent(slug)}/jobs?page=${page}&pageSize=${PAGE_SIZE}`;
       const data = await politeFetchJson<RipplingPage>(url);
       const items = Array.isArray(data?.items) ? data.items : [];
+      pageLog.push({ index: page, status: 'ok', httpStatus: 200, jobsReturned: items.length });
       ctx?.report?.pages.push({ index: page, status: 'ok', httpStatus: 200, jobsReturned: items.length });
       rows.push(...items);
       if (typeof data?.totalPages === 'number') totalPages = data.totalPages;
       if (typeof data?.totalItems === 'number') reportedTotal = data.totalItems;
+      // A board bigger than the ceiling says so as soon as its own totalPages shows it, instead of walking
+      // 500 pages to discover it at the boundary.
+      if (totalPages > this.pageCeiling) {
+        publishTruncation(this.pageCeiling);
+        break;
+      }
       if (items.length === 0) break;
     }
     if (ctx?.report) ctx.report.reportedTotal = reportedTotal; // rows (one per location), not distinct jobs

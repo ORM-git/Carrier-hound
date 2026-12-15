@@ -125,6 +125,12 @@ export class SmartRecruitersAdapter implements SourceAdapter {
    */
   maxDetailFetchesPerBoard: number = 50;
 
+  /**
+   * Absolute page ceiling for one board. Reaching it is reported as an error page, never as a complete board.
+   * A test injects a small value to drive the truncation path without 500 mocked requests.
+   */
+  pageCeiling: number = 500;
+
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
     // Detail fetching is one request per posting, paced at one per second per domain and shared with
@@ -140,14 +146,19 @@ export class SmartRecruitersAdapter implements SourceAdapter {
     let offset = 0;
     let totalFound: number | null = null;
     const allListJobs: SmartRecruitersJob[] = [];
-    const MAX_PAGES = 50; // Safety cap: max 5,000 jobs per company board
+    // Pages are derived from the provider's own totalFound, plus one page to confirm the end. The ceiling is a
+    // safety net, not a paging budget: at a flat 50 pages every board over 5,000 postings came back silently
+    // short (measured 15 Dec 2026: AccorHotel reports 5,554, Bosch Group 5,097). A board that reaches the
+    // ceiling is reported as an error page, so health sees the truncation instead of completeness quietly
+    // declining to certify.
+    let maxPages = this.pageCeiling;
     let pageCount = 0;
     const pageLog: { index: number; status: 'ok'; httpStatus: null; jobsReturned: number }[] = [];
     let reachedTotal = false;
     let pagingConsistent = true; // false if any page echoed a different offset than requested
 
     // Paginate through listings using offset and totalFound
-    while (pageCount < MAX_PAGES && now() < hardDeadline) {
+    while (pageCount < maxPages && now() < hardDeadline) {
       pageCount++;
       const listUrl = `https://api.smartrecruiters.com/v1/companies/${slug}/postings?limit=${limit}&offset=${offset}`;
       const data = await politeFetchJson<SmartRecruitersResponse>(listUrl);
@@ -162,6 +173,8 @@ export class SmartRecruitersAdapter implements SourceAdapter {
 
       if (typeof data.totalFound === 'number') {
         totalFound = data.totalFound;
+        // One page past the count confirms the end without trusting a short page alone.
+        maxPages = Math.min(this.pageCeiling, Math.max(1, Math.ceil(totalFound / limit) + 1));
       }
 
       offset += data.content.length;
@@ -173,6 +186,19 @@ export class SmartRecruitersAdapter implements SourceAdapter {
       }
       if (data.content.length < limit) {
         break;
+      }
+    }
+
+    // Stopped at the ceiling with rows still unread: an error page, so the run says "truncated" rather than
+    // coming back short and looking complete.
+    if (totalFound != null && allListJobs.length < totalFound && pageCount >= maxPages) {
+      // Production hands the adapter a context with no report, so it is created here. Without this the run
+      // would fall back to one aggregate OK page and the truncation would never be recorded.
+      if (ctx) {
+        ctx.report = {
+          pages: [...pageLog, { index: pageCount, status: 'error', httpStatus: null, jobsReturned: 0 }],
+          reportedTotal: totalFound,
+        };
       }
     }
 
