@@ -9,6 +9,14 @@ import { verifyWebhookSignatureBytes } from "@/lib/billing/webhookSignature";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { capturePaymentEvent, paymentPersonProperties } from "@/lib/analytics/posthogServer";
+import {
+  PAYMENT_FAILED_EVENT,
+  PAYMENT_INCIDENT_EVENTS,
+  PAYMENT_INCIDENT_SOURCE,
+  describePaymentIncident,
+  paymentIncidentKey,
+  summarizePaymentIncident,
+} from "@/lib/billing/paymentIncident";
 
 const baseLog = createLogger({ context: { route: "/api/billing/razorpay/webhook" } });
 
@@ -1131,7 +1139,103 @@ export async function POST(req: Request) {
     }
 
     // -------------------------------------------------------------------------
-    // Handle Non-Fulfillment Events (payment.failed, refund.created, etc.)
+    // Provider incident flags (refund.*, payment.dispute.*, payment.failed): record-only owner review.
+    // The same rule as netlify/functions/billing-razorpay-webhook.ts, so both handlers answer one event the same
+    // way. Reads payment_orders only to match; never changes orders, access, subscriptions, credits, refunds or
+    // provider state. The dedupe receipt is written only AFTER the incident is recorded, so a recording failure
+    // returns 500 and Razorpay retries.
+    // -------------------------------------------------------------------------
+    if (PAYMENT_INCIDENT_EVENTS.has(eventType)) {
+      const fail = (status: number, code: string, error: string) =>
+        NextResponse.json({ error, code }, { status });
+      const summary = summarizePaymentIncident(eventType, payload, headerEventId || eventId);
+      if (!summary) return fail(400, "MALFORMED_PAYLOAD", "Malformed payload for payment incident event");
+
+      try {
+        let paymentOrderId: string | null = null;
+        let incidentUserId: string | null = null;
+        if (summary.provider_order_id) {
+          const { data: row, error: rowErr } = await supabaseAdmin
+            .from("payment_orders")
+            .select("id, provider, mode, provider_order_id, user_id")
+            .eq("provider_order_id", summary.provider_order_id)
+            .maybeSingle();
+          if (rowErr) return fail(500, "INCIDENT_LOOKUP_FAILED", "Payment incident could not be recorded");
+          if (row) {
+            if (row.provider && row.provider !== "razorpay") {
+              return fail(400, "INVALID_PROVIDER", "Invalid payment provider");
+            }
+            const rowMode = row.mode || (row.provider_order_id?.startsWith("order_test_") ? "test" : "live");
+            if (rowMode !== serverMode) {
+              log.error(`[Razorpay Webhook] Mode mismatch on ${eventType}: order mode ${rowMode} vs server mode ${serverMode}`);
+              return fail(400, "MODE_MISMATCH", "Webhook mode does not match the order mode");
+            }
+            paymentOrderId = row.id ?? null;
+            incidentUserId = row.user_id ?? null;
+          }
+        }
+
+        const { data: seen, error: seenErr } = await supabaseAdmin
+          .from("webhook_events")
+          .select("event_id")
+          .eq("event_id", eventId)
+          .maybeSingle();
+        if (seenErr) return fail(500, "INCIDENT_DEDUPE_FAILED", "Payment incident could not be recorded");
+        if (seen) {
+          return NextResponse.json({ received: true, alreadyProcessed: true, eventId }, { status: 200 });
+        }
+
+        const incident = { ...summary, mode: serverMode, payment_order_id: paymentOrderId };
+        const recorded = await recordFailedEvent({
+          source: PAYMENT_INCIDENT_SOURCE,
+          eventId: paymentIncidentKey(summary),
+          payload: incident,
+          error: describePaymentIncident(incident),
+          supabaseClient: supabaseAdmin,
+        });
+        if (!recorded?.ok) {
+          log.error(`[Razorpay Webhook] Payment incident not recorded for ${eventType}; no dedupe receipt written`);
+          return fail(500, "INCIDENT_RECORD_FAILED", "Payment incident could not be recorded");
+        }
+
+        // Billing fact, server-side: the provider says this attempt failed. Only payment.failed becomes an
+        // analytics event - refunds and disputes are not payment attempts and stay record-only. The person is
+        // known only when the failed attempt matches an order row we created.
+        if (summary.event === PAYMENT_FAILED_EVENT && incidentUserId) {
+          await capturePaymentEvent({
+            distinctId: incidentUserId,
+            event: "payment_failed",
+            plan: null,
+            mode: serverMode,
+            amountPaise: summary.amount,
+            currency: summary.currency,
+            transactionKey: summary.provider_payment_id || summary.provider_order_id,
+            reason: summary.reason_code || summary.status || "payment_failed",
+            env: await getCloudflareEnv(),
+          });
+        }
+
+        const { error: receiptErr } = await supabaseAdmin
+          .from("webhook_events")
+          .upsert(
+            { event_id: eventId, provider: "razorpay", event_type: eventType },
+            { onConflict: "event_id" }
+          );
+        if (receiptErr) return fail(500, "INCIDENT_RECEIPT_FAILED", "Payment incident dedupe receipt failed");
+
+        log.info(`[Razorpay Webhook] Recorded payment incident ${eventType}`, { eventType, eventId });
+        return NextResponse.json(
+          { received: true, recorded: true, recordOnly: true, event: eventType, eventId },
+          { status: 200 }
+        );
+      } catch {
+        log.error(`[Razorpay Webhook] Payment incident handling failed for ${eventType}`);
+        return fail(500, "INCIDENT_RECORD_FAILED", "Payment incident could not be recorded");
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Other non-fulfillment events: acknowledged and ignored.
     // -------------------------------------------------------------------------
     const { error: nonFulfilDedupeErr } = await supabaseAdmin
       .from("webhook_events")
