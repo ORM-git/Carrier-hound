@@ -1669,6 +1669,106 @@ export async function touchUnchangedLastSeen(
 }
 
 /**
+ * Writes this chunk's new rows: one batch insert, retried once on a statement timeout, then a row-by-row fallback.
+ *
+ * Extracted from the ingest loop so a test can drive it, because the retry is the whole point: a timeout on a batch
+ * of N rows otherwise falls straight into the fallback, where every row that also times out is counted, so one
+ * transient statement can spend N rows of a budget sized at 1 percent (50 for a 5,000-row source) and fail the
+ * shard that budget exists to protect. If the retry times out too, the fallback does what it is for: isolate the
+ * rows that really are bad, each judged against the source's budget.
+ */
+export async function insertNewJobs(
+  supabase: any,
+  toInsert: any[],
+  stats: SourceStats,
+  opts: { hasJobDescriptionsTable: boolean; batchChunk: NormalizedJob[]; retryDelayMs?: number; sourceName?: string }
+): Promise<void> {
+  if (toInsert.length === 0) return;
+  const hasJobDescriptionsTable = opts.hasJobDescriptionsTable;
+  const batchChunk = opts.batchChunk;
+  const retryDelayMs = opts.retryDelayMs ?? UPDATE_RETRY_DELAY_MS;
+  // Drop the rows another identity already owns before the insert, in one lookup. Without this a single
+  // jobs_apply_url_unique conflict sends the whole batch to the row-by-row fallback below, which costs a round trip
+  // per row to discover what one query answers for the batch. (main, kept when the insert moved into this function.)
+  const ownedApplyUrls = await findOwnedApplyUrls(supabase, toInsert.map((r: any) => r.apply_url));
+  if (ownedApplyUrls.size > 0) {
+    const kept = toInsert.filter((r: any) => !r.apply_url || !ownedApplyUrls.has(r.apply_url));
+    const dropped = toInsert.length - kept.length;
+    if (dropped > 0) {
+      stats.duplicateSkipped = (stats.duplicateSkipped || 0) + dropped;
+      console.log(`   \u21b7 [Duplicate Skipped] ${opts.sourceName ?? 'source'}: ${dropped} of ${toInsert.length} row(s) already owned by another job (one lookup)`);
+      toInsert.splice(0, toInsert.length, ...kept);
+    }
+  }
+  if (toInsert.length === 0) return;
+          const doInsert = () =>
+            supabase
+              .from('jobs')
+              .insert(toInsert)
+              .select('id, source_job_id');
+          let { data: insertedRows, error: insErr } = await doInsert();
+          // One retry before the row-by-row fallback, for the same reason the update path retries: a statement
+          // timeout on a batch of N rows otherwise falls straight into the fallback, where every row that also
+          // times out is counted, so one transient statement can spend N rows of a budget sized at 1 percent
+          // (50 for a 5,000-row source) and fail the shard the budget exists to protect. If the retry times
+          // out too, the fallback is doing exactly what it is for: isolating the rows that really are bad.
+          if (insErr && isStatementTimeout(insErr)) {
+            await new Promise((r) => setTimeout(r, retryDelayMs));
+            ({ data: insertedRows, error: insErr } = await doInsert());
+          }
+
+          if (!insErr && insertedRows) {
+            stats.inserted += insertedRows.length;
+            for (const r of insertedRows as any[]) if (r.source_job_id) stats.writtenSourceJobIds?.add(r.source_job_id);
+            if (hasJobDescriptionsTable) {
+              const descBatch = insertedRows
+                .map((r: any) => {
+                  const original = batchChunk.find((b) => b.source_job_id === r.source_job_id);
+                  if (!original?.description) return null;
+                  return {
+                    job_id: r.id,
+                    description_text: original.description,
+                    updated_at: new Date().toISOString(),
+                    ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
+                  };
+                })
+                .filter((x: any): x is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => x !== null);
+
+              if (descBatch.length > 0) {
+                await supabase.from('job_descriptions').upsert(descBatch, { onConflict: 'job_id' });
+              }
+            }
+          } else {
+            // Fallback: process row-by-row if a batch item conflicts
+            for (const singleItem of toInsert) {
+              const { data: singleRow, error: singleErr } = await supabase
+                .from('jobs')
+                .insert([singleItem])
+                .select('id, source_job_id')
+                .maybeSingle();
+
+              if (!singleErr && singleRow) {
+                stats.inserted++;
+                if (hasJobDescriptionsTable) {
+                  const original = batchChunk.find((b) => b.source_job_id === singleRow.source_job_id);
+                  if (original?.description) {
+                    await supabase.from('job_descriptions').upsert({
+                      job_id: singleRow.id,
+                      description_text: original.description,
+                      updated_at: new Date().toISOString(),
+                      ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
+                    });
+                  }
+                }
+              } else {
+                // Never fall back to an apply_url match: that row may belong to another identity.
+                recordInsertFailure(stats, singleItem, singleErr);
+              }
+            }
+          }
+}
+
+/**
  * Updates existing jobs row by row. A failed update is retried once (transient statement timeouts),
  * and only a second failure counts as a failed job. The first error message is returned so it can be logged.
  */
@@ -2835,77 +2935,9 @@ async function main() {
                   }
                 }
 
-              // 1. Batch Insert ALL new items at once
+              // 1. Batch Insert ALL new items at once (retried once on a statement timeout, then row by row)
               if (toInsert.length > 0) {
-                // Drop the rows another identity already owns before the insert, in one lookup. Without this a
-                // single jobs_apply_url_unique conflict sends the whole batch to the row-by-row fallback below,
-                // which costs a round trip per row to discover what one query answers for the batch.
-                const ownedApplyUrls = await findOwnedApplyUrls(supabase, toInsert.map((r: any) => r.apply_url));
-                if (ownedApplyUrls.size > 0) {
-                  const kept = toInsert.filter((r: any) => !r.apply_url || !ownedApplyUrls.has(r.apply_url));
-                  const dropped = toInsert.length - kept.length;
-                  if (dropped > 0) {
-                    stats.duplicateSkipped = (stats.duplicateSkipped || 0) + dropped;
-                    console.log(`   \u21b7 [Duplicate Skipped] ${source.name}: ${dropped} of ${toInsert.length} row(s) already owned by another job (one lookup)`);
-                    toInsert.splice(0, toInsert.length, ...kept);
-                  }
-                }
-              }
-              if (toInsert.length > 0) {
-                const { data: insertedRows, error: insErr } = await supabase
-                  .from('jobs')
-                  .insert(toInsert)
-                  .select('id, source_job_id');
-
-                if (!insErr && insertedRows) {
-                  stats.inserted += insertedRows.length;
-                  for (const r of insertedRows) if (r.source_job_id) stats.writtenSourceJobIds?.add(r.source_job_id);
-                  if (hasJobDescriptionsTable) {
-                    const descBatch = insertedRows
-                      .map((r) => {
-                        const original = batchChunk.find((b) => b.source_job_id === r.source_job_id);
-                        if (!original?.description) return null;
-                        return {
-                          job_id: r.id,
-                          description_text: original.description,
-                          updated_at: new Date().toISOString(),
-                          ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
-                        };
-                      })
-                      .filter((x): x is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => x !== null);
-
-                    if (descBatch.length > 0) {
-                      await supabase.from('job_descriptions').upsert(descBatch, { onConflict: 'job_id' });
-                    }
-                  }
-                } else {
-                  // Fallback: process row-by-row if a batch item conflicts
-                  for (const singleItem of toInsert) {
-                    const { data: singleRow, error: singleErr } = await supabase
-                      .from('jobs')
-                      .insert([singleItem])
-                      .select('id, source_job_id')
-                      .maybeSingle();
-
-                    if (!singleErr && singleRow) {
-                      stats.inserted++;
-                      if (hasJobDescriptionsTable) {
-                        const original = batchChunk.find((b) => b.source_job_id === singleRow.source_job_id);
-                        if (original?.description) {
-                          await supabase.from('job_descriptions').upsert({
-                            job_id: singleRow.id,
-                            description_text: original.description,
-                            updated_at: new Date().toISOString(),
-                            ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
-                          });
-                        }
-                      }
-                    } else {
-                      // Never fall back to an apply_url match: that row may belong to another identity.
-                      recordInsertFailure(stats, singleItem, singleErr);
-                    }
-                  }
-                }
+                await insertNewJobs(supabase, toInsert, stats, { hasJobDescriptionsTable, batchChunk, sourceName: source.name });
               }
 
               // 2. Parallel Update for existing items (retried once; real failures are counted and logged)
