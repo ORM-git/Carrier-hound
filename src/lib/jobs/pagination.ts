@@ -20,7 +20,20 @@ export type PageLoadOutcome = "applied" | "busy" | "stale" | "error";
  * One request at a time. reset() (list query changed) aborts the in-flight request and makes any late
  * response stale, so it is never applied.
  */
-export function createNextPageLoader<R>() {
+/**
+ * How long a continuation may stay in flight before the loader gives up on it (owner, 15 Dec, via main).
+ *
+ * `busy` is the page's only guard against a second chain, and it was cleared solely by the request settling. A request
+ * that never settles - a stalled connection, a hung edge read - therefore left the feed frozen for good: every later
+ * gesture saw a busy loader, parked a pending refill and returned, so the reader sat at the bottom of the list with the
+ * sentinel on screen and no request ever made again. Measured live on a signed-in walk that stopped at 205 cards with
+ * zero further requests over several minutes. The route's own budget is about eight seconds, so this only fires on a
+ * request that is not coming back.
+ */
+const CONTINUATION_STALL_MS = 20_000;
+
+export function createNextPageLoader<R>(options: { stallMs?: number } = {}) {
+  const stallMs = options.stallMs ?? CONTINUATION_STALL_MS;
   let inFlight: AbortController | null = null;
   let generation = 0;
   return {
@@ -44,16 +57,34 @@ export function createNextPageLoader<R>() {
       const controller = new AbortController();
       const gen = generation;
       inFlight = controller;
+      // A request that never settles is a failure the reader can retry, not a stale answer to swallow: aborting it here
+      // and reporting it as an error is what turns a frozen feed into a Retry control.
+      let stalled = false;
+      // Raced, not just aborted: a request that never settles is not a promise the signal can cancel, so the timer has to
+      // be able to end the wait on its own.
+      let stallTimer: ReturnType<typeof setTimeout> | undefined;
+      const stall = new Promise<never>((_, reject) => {
+        stallTimer = setTimeout(() => { stalled = true; controller.abort(); reject(new Error("continuation stalled")); }, stallMs);
+      });
       try {
-        const result = await run(controller.signal);
+        const result = await Promise.race([run(controller.signal), stall]);
+        if (stalled) {
+          onError?.(new Error("continuation stalled"));
+          return "error";
+        }
         if (controller.signal.aborted || gen !== generation) return "stale";
         apply(result);
         return "applied";
       } catch (error) {
+        if (stalled) {
+          onError?.(error);
+          return "error";
+        }
         if (controller.signal.aborted || gen !== generation) return "stale";
         onError?.(error);
         return "error";
       } finally {
+        if (stallTimer !== undefined) clearTimeout(stallTimer);
         if (inFlight === controller) inFlight = null;
       }
     },

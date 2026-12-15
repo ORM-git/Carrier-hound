@@ -141,3 +141,25 @@ describe("nextContinuation", () => {
     expect(nextContinuation(null, { hasNextPage: true, nextCursor: null })).toEqual({ cursor: null, missing: false });
   });
 });
+
+describe("a continuation that never settles cannot freeze the feed", () => {
+  it("times out, reports an error, and clears busy so the next attempt can run", async () => {
+    // Owner, 15 Dec, measured live: a walk stopped at 205 cards with the sentinel on screen and no further requests.
+    // `busy` is the only guard against a second chain, so a request that never settled left every later gesture parking
+    // a refill and returning. This is that state, made deterministic: the request never resolves, the loader gives up,
+    // and the feed is askable again.
+    const loader = createNextPageLoader<string>({ stallMs: 20 });
+    const errors: unknown[] = [];
+    const outcome = await loader.load(
+      () => new Promise<string>(() => {}),
+      () => { throw new Error("must not apply"); },
+      (error) => errors.push(error),
+    );
+    expect(outcome).toBe("error");
+    expect(errors).toHaveLength(1);
+    expect(loader.busy).toBe(false);
+    // And the next attempt is a real attempt, not another "busy".
+    const next = await loader.load(async () => "rows", () => {}, () => {});
+    expect(next).toBe("applied");
+  });
+});
