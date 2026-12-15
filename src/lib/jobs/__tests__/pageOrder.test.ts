@@ -75,3 +75,26 @@ describe("ordering a feed page", () => {
     expect(ordered).toHaveLength(60); // and every row is still served
   });
 });
+
+describe("a page with no profile to score with", () => {
+  // Owner, 13 Dec: the tier split is a rule about the page, not about the number on the card. A reader with no
+  // onboarding answers and no resume has no score, and the exact matches must still come before the broader ones.
+  const broader = row("broader", { posted_at: "2026-12-13T00:00:00Z" }); // newer, so a recency tie-break lifts it
+  const exactOld = row("exact-old", { posted_at: "2026-12-10T00:00:00Z" });
+  const exactNew = row("exact-new", { posted_at: "2026-12-11T00:00:00Z" });
+
+  it("puts every exact match before every broader one, and keeps the pool's order inside each tier", () => {
+    const ordered = orderPageRows([broader, exactOld, exactNew], {
+      rawScoreOf: () => null,
+      tierOf: (r) => (r.id === "broader" ? 1 : 0),
+      pageTo: 24,
+      pageSize: 25,
+    });
+    // Tier first: the broader row is last even though it is the newest row on the page.
+    expect(ordered.map((e) => e.row.id)).toEqual(["exact-old", "exact-new", "broader"]);
+    // Inside the tier the pool's order survives: nothing is invented in place of a number nobody printed. This is
+    // the half that fails before the index tie-break existed.
+    expect(ordered.map((e) => e.raw)).toEqual([null, null, null]);
+    expect(ordered.map((e) => e.displayed)).toEqual([null, null, null]);
+  });
+});

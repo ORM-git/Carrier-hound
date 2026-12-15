@@ -992,7 +992,7 @@ async function getHandler(
     };
 
     const displayOrdered = (rows: any[]): any[] => {
-      if (!baseDisplayAnswers || rows.length === 0) return rows;
+      if (rows.length === 0) return rows;
       if (relaxedFallbackPool) {
         // The degraded pool is the newest rows corpus-wide, never selected with the reader's filters, so the order it
         // arrived in is the read's order, not a relevance order. Score the page rows the same way the wire formatter
@@ -1011,8 +1011,11 @@ async function getHandler(
       // One ordering rule, extracted to src/lib/jobs/pageOrder.ts so it can be tested on its own: tier first, then the
       // number the row prints, then recency. No row is dropped here for its score (owner, 13 Dec) - a row that scores
       // exactly 0 stays on the page, prints 0, and sorts last inside its tier.
+      // No profile to score with is not a reason to stop applying the page's rule: exact matches still come before
+      // broader ones (owner, 13 Dec, "first design ka hi ana chyiye"), and inside a tier the rows keep the order the
+      // pool gave them because there is no number to sort by. Only the score needs a profile.
       return orderPageRows(rows, {
-        rawScoreOf: (row) => sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt),
+        rawScoreOf: (row) => (baseDisplayAnswers ? sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt) : null),
         // Provenance when the ladder ran; otherwise a row outside the strict pool was admitted deliberately (a
         // continuation refill, a tail page) and is the broader tier.
         tierOf: (row) => tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1),

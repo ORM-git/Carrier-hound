@@ -12,6 +12,8 @@ import { clampMatchScore, remapMatchScore } from "@/lib/matcher/scoring";
  */
 export interface PageOrderEntry<T> {
   row: T;
+  /** The row's position in the pool this page was taken from: the tie-break when there is no score to sort by. */
+  index: number;
   tier: number;
   /** The score the row was ordered by, or null when it was not scored. */
   raw: number | null;
@@ -32,10 +34,14 @@ export function orderPageRows<T extends { id?: unknown; posted_at?: string | nul
   const scored = Math.max(0, opts.pageTo + 1 + opts.pageSize);
   const entries: PageOrderEntry<T>[] = rows.map((row, index) => {
     const raw = index < scored ? opts.rawScoreOf(row) : null;
-    return { row, tier: opts.tierOf(row), raw, displayed: raw === null ? null : clampMatchScore(remapMatchScore(raw)) };
+    return { row, index, tier: opts.tierOf(row), raw, displayed: raw === null ? null : clampMatchScore(remapMatchScore(raw)) };
   });
   entries.sort((a, b) => {
     if (a.tier !== b.tier) return a.tier - b.tier;
+    // A page with no profile to score with has no number to sort by, so the rows keep the order the pool gave them.
+    // Without this, an unscored page would be re-ordered by a tie-break standing in for a number nobody printed, and
+    // the tier split (a rule about the page, not about the number) would come with an invented order inside a tier.
+    if (a.raw === null && b.raw === null) return a.index - b.index;
     const sa = a.raw ?? -1;
     const sb = b.raw ?? -1;
     if (sa !== sb) return sb - sa;
