@@ -1037,66 +1037,45 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // A degraded answer with no rows cannot fill a page: retry it. A degraded answer that does
           // carry rows is a real list and renders (owner: never blank rows we already have), marked
           // degraded so the notice shows.
-          // A degraded answer with no rows is the pool running out of budget: a STATE, not a failure of the request and
-          // not the end of the list (keeper, 15 Dec: 398 cards, then 200 + degraded + zero rows, then a 503, and the
-          // page was handed one anonymous "couldn't load more" for what was a slow pool). It travels with the retryable
-          // answer so the caller can hand the page that state instead of spending a second request on a pool that will
-          // not get cheaper.
-          if (degraded && rows.length === 0) {
-            return {
-              retryable: true,
-              degradedEmpty: {
-                jobs: [],
-                totalCount: count,
-                nextCursor: typeof json.nextCursor === "string" && json.nextCursor ? json.nextCursor : null,
-                hasNextPage: false,
-                isDegraded: true,
-                ...(typeof json.degraded === "string" ? { degradedReason: json.degraded } : {}),
-                ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
-              } as GetJobsResult,
-            };
-          }
+          // A degraded answer with no rows is the pool running out of budget: a state, not a failure of the request and
+          // not the end of the list. It is carried to the caller so the page can be given that state (keeper, 15 Dec:
+          // 398 cards, then 200 + degraded + zero rows, then a 503, and the page was handed one anonymous "couldn't
+          // load more" for what was a slow pool).
+          const result = {
+            jobs: rows,
+            totalCount: count,
+            // The server's anchor, passed through rather than dropped: this hard-coded null is why a degraded page
+            // could not be continued even when the route had handed back a cursor.
+            nextCursor: typeof json.nextCursor === "string" && json.nextCursor ? json.nextCursor : null,
+            // With no total, a full page is the only honest evidence that more may follow.
+            hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
+            // Owner, 14 Dec: the flag is set whenever the server answered degraded, rows or not.
+            isDegraded: degraded,
+            ...(degraded && typeof json.degraded === "string" ? { degradedReason: json.degraded } : {}),
+            // Two fallbacks, two different signals (owner, 14 Dec). The deadline fallback never ranked anything, so it
+            // raises the notice; a pool fallback that widened the list carries its marking on the rows themselves.
+            ...(degraded && rows.length > 0 && json.degraded === "deadline-fallback" ? { widerSet: true } : {}),
+            // The server's entitlement answer for this request, so the page never has to gate the feed on
+            // the client's own billing read.
+            ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
+            ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
+          } as GetJobsResult;
+          if (degraded && rows.length === 0) return { retryable: true, degradedEmpty: result };
           // A degraded answer that cannot fill a page is the retryable state (the notice + Retry);
           // a degraded full page is a plain-pool fallback and renders as a normal list.
           // Owner-visible rule (QA live, 11 Dec): a response that carries rows renders its rows, degraded or not.
           // The recommended route answers 200 with x-cm-degraded and a full page when the pool query runs long,
           // and the page was painting the failure block over 25 real rows. The block is for zero rows only; a
           // degraded answer with no rows is still retried below, and the retryable state stays where it was.
-          const degradedShort = degraded && rows.length === 0;
           trackFeedImpression({ source: "recommended", params: recParams, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: count });
-          return {
-            retryable: false,
-            result: {
-              jobs: rows,
-              totalCount: count,
-              // The server's anchor, passed through rather than dropped: this hard-coded null is why a degraded page
-              // could not be continued even when the route had handed back a cursor.
-              nextCursor: typeof json.nextCursor === "string" && json.nextCursor ? json.nextCursor : null,
-              // With no total, a full page is the only honest evidence that more may follow.
-              hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
-              // Owner, 14 Dec: the flag is set whenever the server answered degraded, rows or not. It used to be set
-              // only for a degraded answer with no rows, so a fallback carrying 25 rows was indistinguishable from the
-              // normal list on the client. What the reader sees is unchanged by this: the rows carry the marking.
-              isDegraded: degraded,
-              ...(degradedShort ? { error: "degraded" } : {}),
-              // Two fallbacks, two different signals (owner, 14 Dec). The deadline fallback never ranked anything: it
-              // serves recent, masked rows with no scores and no salary, so the page has to say that and offer the
-              // retry, and this flag is what raises that notice. A pool fallback that widened the list is the other
-              // case: those rows are ranked and scored and they carry their own marking, so it raises no banner.
-              ...(degraded && rows.length > 0 && json.degraded === "deadline-fallback"
-                ? { widerSet: true, degradedReason: typeof json.degraded === "string" ? json.degraded : null }
-                : {}),
-              // The server's entitlement answer for this request, so the page never has to gate the feed on
-              // the client's own billing read.
-              ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
-              ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
-            },
-          };
+          return { retryable: false, result };
         };
 
         const firstRecommended = await attemptRecommended(true);
         if (!firstRecommended.retryable) return firstRecommended.result;
-        // A slow pool is a state the page can show, not something to spend the reader's press on twice.
+        // A degraded answer with no rows is a state the page knows how to show (the notice, the rows it has, the cursor
+        // it keeps). It is not worth a second request: a pool that ran out of budget does not get cheaper because the
+        // reader pressed Retry, and spending the press on it is what turned a slow pool into "couldn't load more".
         if (firstRecommended.degradedEmpty) return firstRecommended.degradedEmpty;
         // A parent abort is the caller changing its mind: no retry, and no second request.
         if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
@@ -1118,6 +1097,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (!secondRecommended.retryable) return secondRecommended.result;
         // A second 429 is still the reader's own burst, not a broken feed: keep it named, with its wait.
         if (secondRecommended.rateLimited) return rateLimitedResult(secondRecommended.retryAfterMs ?? null);
+        // A degraded-empty second attempt is still the pool's state, not an outage.
         if (secondRecommended.degradedEmpty) return secondRecommended.degradedEmpty;
         // Both attempts failed: the answer keeps the name the route gave, so the page can say which read it was.
         const failureReason = secondRecommended.failureReason ?? firstRecommended.failureReason ?? null;
