@@ -212,6 +212,16 @@ export function seniorityExperience(job: {
       if (h.max !== null) max = max === null ? h.max : Math.max(max, h.max);
     }
   }
+  // Two separate statements can still contradict each other in the totals: "7+ years" sets min 7 while "up to 4
+  // years" for a sub-skill sets max 4, and neither statement is wrong on its own - which is why the per-statement
+  // check above cannot catch it. An inverted pair violates jobs_experience_years_ordered, and on the 04:17Z fire
+  // (15 Dec 2026) that failed 28 job writes across a dozen boards with "new row for relation jobs violates check
+  // constraint". The upper bound is the one to drop: keeping min is what stops a reader with three years being told
+  // they qualify for a seven-year role, and no upper bound is a true statement where a wrong one is not.
+  if (min !== null && max !== null && min > max) {
+    conflicts.push({ field: "years", reason: "min_exceeds_max_totals", min, max });
+    max = null;
+  }
   if (min === null && max === null) unknown.push({ field: "years", reason: "not_stated" });
 
   return {
