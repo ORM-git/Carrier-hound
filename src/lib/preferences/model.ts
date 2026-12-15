@@ -66,7 +66,22 @@ export interface PreferencesDraft {
 
 export type PreferenceGroup = "basic" | "compensation" | "interests" | "company";
 
+/**
+ * The currency an amount is in when the reader never picked one (owner, 15 Dec: a field they did not touch must not
+ * block a save). The country on their preferences decides; USD when we do not know it, because the feed's salary floor
+ * is compared in USD whatever the reader's currency.
+ */
+const COUNTRY_SALARY_CURRENCY: Record<string, string> = {
+  US: "USD", IN: "INR", GB: "GBP",
+  IE: "EUR", DE: "EUR", FR: "EUR", ES: "EUR", IT: "EUR", NL: "EUR", PT: "EUR", BE: "EUR", AT: "EUR", FI: "EUR", GR: "EUR",
+};
+
+export function defaultSalaryCurrency(countryCode?: string | null): string {
+  return COUNTRY_SALARY_CURRENCY[(countryCode || "").toUpperCase()] || "USD";
+}
+
 export function draftFromPreferences(p: UserPreferences): PreferencesDraft {
+  const minSalary = typeof p.minSalary === "number" && p.minSalary > 0 ? p.minSalary : null;
   return {
     roles: [...(p.roles || [])],
     directCategories: (p.categories || []).filter(isTitlelessCategoryValue),
@@ -77,8 +92,9 @@ export function draftFromPreferences(p: UserPreferences): PreferencesDraft {
     locations: [...(p.locations || [])],
     experienceLevel: p.experienceLevel || "",
     datePosted: parseDatePosted(p.datePosted),
-    minSalary: typeof p.minSalary === "number" && p.minSalary > 0 ? p.minSalary : null,
-    salaryCurrency: p.salaryCurrency || "",
+    minSalary,
+    // A saved amount with no currency opens in the country's currency, so it cannot block the next save either.
+    salaryCurrency: p.salaryCurrency || (minSalary ? defaultSalaryCurrency(p.countryCode) : ""),
     workAuth: p.workAuth || "",
     includedCompanies: [...(p.includedCompanies || [])],
     excludedCompanies: [...(p.excludedCompanies || [])],

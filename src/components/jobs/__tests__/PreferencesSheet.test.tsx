@@ -413,7 +413,7 @@ describe("PreferencesSheet", () => {
     expect(saved.onboardingCompleted).toBe(true);
   });
 
-  it("salary slider and number stay in sync; a minimum without a currency blocks Update", async () => {
+  it("salary slider and number stay in sync, and an amount takes the country's currency", async () => {
     const { onSave } = setup();
     openGroup("Compensation");
     const amount = screen.getByLabelText("Minimum annual salary amount") as HTMLInputElement;
@@ -422,11 +422,8 @@ describe("PreferencesSheet", () => {
     expect(slider.value).toBe("120000");
     fireEvent.change(slider, { target: { value: "150000" } });
     expect(amount.value).toBe("150000");
-    expect(slider.getAttribute("aria-valuetext")).toBe("150000 per year");
-    update();
-    expect(onSave).not.toHaveBeenCalled();
-    expect(screen.getByText("Choose the currency for your minimum salary.")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "INR" } });
+    // Owner, 15 Dec: the currency select was the one field the reader never touched, and it blocked the whole update.
+    expect((screen.getByLabelText("Currency") as HTMLSelectElement).value).toBe("INR");
     expect(slider.getAttribute("aria-valuetext")).toMatch(/₹.*per year/);
     await act(async () => update());
     expect(lastSaved(onSave)).toMatchObject({ minSalary: 150000, salaryCurrency: "INR" });
@@ -782,6 +779,51 @@ describe("the empty-field hints no longer claim a requirement the save ignores",
     update();
     await act(async () => { await Promise.resolve(); });
     expect(onSave).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Owner, 15 Dec: "The preferences sheet will not save a salary change unless Job function and Excluded Title are
+// filled. It answers 'Fix the highlighted fields before updating' and drops the whole update." Neither of those two
+// ever blocked anything (the checks are model.ts validateDraft); the blank currency select did, and the banner never
+// said which field it was. A field the reader did not touch must not block what they did.
+describe("a field the reader did not touch cannot block a salary change", () => {
+  it("saves a salary with the country's currency with Job function, Excluded Title and currency all untouched", async () => {
+    const onSave = vi.fn(async () => {});
+    setup({ roles: [], directCategories: [], excludedTitles: [], minSalary: null, salaryCurrency: "", countryCode: "IN" } as any, onSave);
+    openGroup("Compensation");
+    fireEvent.change(screen.getByLabelText("Minimum annual salary amount"), { target: { value: "2000000" } });
+    await act(async () => update());
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(lastSaved(onSave)).toMatchObject({ minSalary: 2000000, salaryCurrency: "INR", roles: [], excludedTitles: [] });
+  });
+
+  it("a US account gets USD, and a currency the reader picked is never overwritten", async () => {
+    const onSave = vi.fn(async () => {});
+    setup({ roles: [], countryCode: "US", country: "United States", minSalary: null, salaryCurrency: "" } as any, onSave);
+    openGroup("Compensation");
+    fireEvent.change(screen.getByLabelText("Minimum annual salary amount"), { target: { value: "150000" } });
+    expect((screen.getByLabelText("Currency") as HTMLSelectElement).value).toBe("USD");
+    fireEvent.change(screen.getByLabelText("Currency"), { target: { value: "EUR" } });
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "160000" } });
+    expect((screen.getByLabelText("Currency") as HTMLSelectElement).value).toBe("EUR");
+    await act(async () => update());
+    expect(lastSaved(onSave)).toMatchObject({ minSalary: 160000, salaryCurrency: "EUR" });
+  });
+
+  it("a saved amount with no currency opens in the country's currency, so it cannot block the next save either", async () => {
+    const onSave = vi.fn(async () => {});
+    setup({ roles: [], minSalary: 900000, salaryCurrency: "", countryCode: "IN" } as any, onSave);
+    await act(async () => update());
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(lastSaved(onSave)).toMatchObject({ minSalary: 900000, salaryCurrency: "INR" });
+  });
+
+  it("a blocked save names the field instead of 'Fix the highlighted fields'", () => {
+    setup({ advancedPreferencesAvailable: true, preferredSkills: ["Go"], excludedSkills: ["go"] } as any);
+    update();
+    const alerts = screen.getAllByRole("alert").map((a) => a.textContent || "");
+    expect(alerts.some((t) => /can't be both preferred and excluded/.test(t))).toBe(true);
+    expect(alerts.some((t) => /Fix the highlighted fields/.test(t))).toBe(false);
   });
 });
 
