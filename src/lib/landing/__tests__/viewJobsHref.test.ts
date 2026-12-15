@@ -10,33 +10,22 @@ afterEach(() => {
 });
 
 describe("View Jobs CTA", () => {
-  // Owner, 14 Dec: the demo ships on, so with nothing set the CTA opens it.
-  it("opens the demo when the funnel resolves enabled, which is the default", () => {
-    expect(demoFunnelEnabledFrom(undefined)).toBe(true);
-    expect(VIEW_JOBS_AUTH_HREF).toBe("/demo");
-    expect(viewJobsHrefFor(true)).toBe("/demo");
-    expect(new URL(viewJobsHrefFor(true), "https://example.test").pathname).toBe("/demo");
-  });
-
-  it("goes back to the sign-up path when the funnel resolves disabled", () => {
-    expect(demoFunnelEnabledFrom("0")).toBe(false);
-    expect(demoFunnelEnabledFrom("false")).toBe(false);
+  // Owner, 15 Dec, verbatim: "View jobs ke baad sign up ke baad onboarding and resume upload then demo then pricing
+  // page". The CTA is a sign-up again, whatever the retired funnel flag says.
+  it("always sends the reader to sign up, with or without the funnel flag", () => {
+    expect(viewJobsHrefFor(true)).toBe(VIEW_JOBS_SIGNUP_HREF);
     expect(viewJobsHrefFor(false)).toBe(VIEW_JOBS_SIGNUP_HREF);
+    expect(VIEW_JOBS_AUTH_HREF).toBe(VIEW_JOBS_SIGNUP_HREF);
     expect(VIEW_JOBS_SIGNUP_HREF).toBe("/signup?next=%2Fjobs");
+    expect(viewJobsHrefFor(true)).not.toBe("/demo");
   });
 
-  // The kill switch, exercised through the build-time read the landing actually uses: the variable is set before the
-  // module graph is re-imported, so a computed key or a different spelling would fail here rather than on the landing.
-  it("honours the override at build time, in both directions", async () => {
-    vi.resetModules();
-    vi.stubEnv("NEXT_PUBLIC_GUEST_DEMO_ENABLED", "0");
-    const off = await import("../viewJobsHref");
-    expect(off.VIEW_JOBS_AUTH_HREF).toBe(VIEW_JOBS_SIGNUP_HREF);
-
+  it("stays on the sign-up path even when the flag resolves on, which is its default", async () => {
     vi.resetModules();
     vi.stubEnv("NEXT_PUBLIC_GUEST_DEMO_ENABLED", "1");
     const on = await import("../viewJobsHref");
-    expect(on.VIEW_JOBS_AUTH_HREF).toBe("/demo");
+    expect(on.VIEW_JOBS_AUTH_HREF).toBe(on.VIEW_JOBS_SIGNUP_HREF);
+    expect(demoFunnelEnabledFrom(undefined)).toBe(true);
   });
 
   it("is used by the landing View Jobs CTAs and no bare /jobs View Jobs link remains", () => {

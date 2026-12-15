@@ -13,8 +13,6 @@ import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import { getSiteUrl } from "@/lib/siteUrl";
 import { validateEmail, friendlyAuthError } from "@/lib/auth/passwordAuth";
 import PasswordInput from "@/components/auth/PasswordInput";
-import SignupInterstitial from "@/components/auth/SignupInterstitial";
-import { DEMO_ROUTE } from "@/lib/demo/demoFunnel";
 import "@/styles/sora-local.css";
 import "@/styles/auth-sheet.css";
 import { X, Loader2, CheckCircle2, AlertCircle, RefreshCw } from "lucide-react";
@@ -59,7 +57,6 @@ export default function LoginPage() {
   // over (owner, 14 Dec, verbatim: "After signin - load screen").
   const [enteringApp, setEnteringApp] = useState(false);
   // Owner, 14 Dec: a visitor who tries to sign up from here gets one more step first - see the demo, or sign up.
-  const [signupStepOpen, setSignupStepOpen] = useState(false);
 
   // Read search params via window.location (safe for static export)
   useEffect(() => {
@@ -84,15 +81,13 @@ export default function LoginPage() {
   // Keyboard Escape navigation back to home
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // The sign-up step owns Escape while it is open: closing it must not also navigate away from the form.
-      if (signupStepOpen) return;
       if (e.key === "Escape") {
         router.push("/");
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [router, signupStepOpen]);
+  }, [router]);
 
   // Auto-redirect if already logged in: one navigation, same onboarding rule as /auth/callback.
   // Reads the destination itself so it never navigates with the initial "/jobs" before params load.
@@ -242,10 +237,9 @@ export default function LoginPage() {
         id="main-content"
         className="flex-1 flex items-end sm:items-center justify-center p-0 sm:p-4 text-[#0F172A] font-sans relative"
       >
-        {/* Owner, 14 Dec: one step at a time. While the sign-up step is open it is the only dialog on
-            screen - the login card and its backdrop are unmounted, not just stacked underneath it. */}
-        {!signupStepOpen && (
-          <>
+        {/* Owner, 15 Dec: the sign-up interstitial is gone with the guest demo, so the card is the only dialog and
+            "Sign up now" navigates straight to the form. */}
+        <>
             {/* Dimmed backdrop over existing auth-route page */}
             <div
               data-testid="auth-backdrop"
@@ -441,7 +435,7 @@ export default function LoginPage() {
                 <span>Not a member?</span>{" "}
                 <button
                   type="button"
-                  onClick={() => setSignupStepOpen(true)}
+                  onClick={() => router.push(next ? `/signup?next=${encodeURIComponent(next)}` : "/signup")}
                   className="font-semibold text-[#1C41BA] underline"
                   data-testid="login-signup-link"
                 >
@@ -449,16 +443,9 @@ export default function LoginPage() {
                 </button>
               </p>
             </div>
-          </>
-        )}
+        </>
       </main>
 
-      <SignupInterstitial
-        open={signupStepOpen}
-        onClose={() => setSignupStepOpen(false)}
-        onViewDemo={() => router.push(DEMO_ROUTE)}
-        onSignup={() => router.push(next ? `/signup?next=${encodeURIComponent(next)}` : "/signup")}
-      />
     </div>
   );
 }
