@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useReportWebVitals } from "next/web-vitals";
 import { COOKIE_CONSENT_EVENT } from "@/components/CookieNotice";
 import { readCookieConsent } from "@/lib/analytics/cookieConsent";
+import { enqueueTrackEvent, type TrackEvent } from "@/lib/analytics/trackQueue";
 
 /**
  * Supported Core Web Vitals and key page performance metrics.
@@ -80,24 +81,10 @@ export function hasCookieConsent(): boolean {
  */
 export function sendWebVitalsPayload(payload: WebVitalsPayload): boolean {
   try {
-    const bodyString = JSON.stringify(payload);
-
-    if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
-      const blob = typeof Blob !== "undefined" ? new Blob([bodyString], { type: "application/json" }) : bodyString;
-      if (navigator.sendBeacon("/api/track", blob as any)) {
-        return true;
-      }
-    }
-
-    if (typeof fetch !== "undefined") {
-      fetch("/api/track", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: bodyString,
-        keepalive: true,
-      }).catch(() => {});
-      return true;
-    }
+    // Owner, 11 Dec: five metrics used to be five /api/track requests, each holding a browser connection for seconds
+    // and starving the feed request behind them. They now queue with the page view and leave in one body.
+    enqueueTrackEvent(payload as unknown as TrackEvent);
+    return true;
   } catch {
     // Fail silently
   }

@@ -14,6 +14,12 @@ const baseLog = createLogger({ context: { route: "/api/track" } });
 export const runtime = "edge";
 
 const MAX_TRACK_PAYLOAD_BYTES = 16384; // 16 KB size cap
+/**
+ * Owner, 11 Dec: a /jobs load used to POST once per web-vitals metric plus once for the page view - six requests, each
+ * holding a browser connection for seconds, which starved the feed request behind them. The client now sends one
+ * request per page load carrying every event; this caps how many it will process from one body.
+ */
+const MAX_TRACK_BATCH_EVENTS = 25;
 
 const ALLOWED_METRIC_NAMES = new Set(["LCP", "INP", "CLS", "TTFB", "FCP"]);
 
@@ -81,7 +87,16 @@ async function deferWrite(req: Request, task: () => Promise<unknown>): Promise<v
   else await run;
 }
 
+/**
+ * One body may carry several events: `{ events: [ ... ] }`. Each event goes through exactly the validation it had as a
+ * lone body - the batch path re-enters this handler with a synthetic single-event request, so there is one
+ * implementation of the rules, not two. The outer call has already paid the rate-limit check, so inner calls skip it.
+ */
 export async function POST(req: Request) {
+  return handlePost(req, false);
+}
+
+async function handlePost(req: Request, inner: boolean) {
   return withRouteSpan("/api/track", req, async () => {
     const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
     try {
@@ -101,7 +116,7 @@ export async function POST(req: Request) {
     const clientIp = getClientIpFromRequest(req);
 
     // 2. Shared rate limiting
-    if (!isLegacy) {
+    if (!isLegacy && !inner) {
       const ipLimit = await checkSharedRateLimit(
         `track:ip:${clientIp}`,
         TRACK_RATE_LIMIT.maxRequests,
@@ -152,6 +167,31 @@ export async function POST(req: Request) {
 
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return new NextResponse(null, { status: 204 });
+    }
+
+    // One rate-limit unit buys one body, not a tree of bodies. A nested envelope would re-enter this batch path and
+    // give each level its own MAX_TRACK_BATCH_EVENTS, so { events: [ { events: [ ... ] } ] } could write a batch per
+    // level for a single rate-limit unit. Only a flat envelope is a batch; a nested one falls through as a lone body
+    // and fails validation on the missing path.
+    const nestedEnvelope =
+      Array.isArray(body.events) &&
+      body.events.some((e: any) => e && typeof e === "object" && Array.isArray(e.events));
+
+    // Batched page load: process each event with the same rules as a lone body, and answer once.
+    if (!nestedEnvelope && Array.isArray(body.events)) {
+      const events = body.events.slice(0, MAX_TRACK_BATCH_EVENTS);
+      // content-length belongs to the batch, not to the single-event body rebuilt below.
+      const headers = new Headers(req.headers);
+      headers.delete("content-length");
+      for (const event of events) {
+        if (!event || typeof event !== "object" || Array.isArray(event)) continue;
+        try {
+          await handlePost(new Request(req.url, { method: "POST", headers, body: JSON.stringify(event) }), true);
+        } catch {
+          // One bad event must not drop the rest of the batch.
+        }
+      }
+      return NextResponse.json({ ok: true, processed: events.length }, { status: 200 });
     }
 
     const { eventType } = body;

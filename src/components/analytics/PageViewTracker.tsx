@@ -6,6 +6,7 @@ import { COOKIE_CONSENT_EVENT } from "@/components/CookieNotice";
 import { readCookieConsent } from "@/lib/analytics/cookieConsent";
 import { captureAttribution } from "@/lib/analytics/utm";
 import { readClientSession } from "@/lib/analytics/trackAuth";
+import { enqueueTrackEvent } from "@/lib/analytics/trackQueue";
 
 /**
  * Lightweight, non-blocking, fire-and-forget page view tracker.
@@ -52,22 +53,9 @@ export default function PageViewTracker() {
           userId,
         };
 
-        const bodyString = JSON.stringify(payload);
-
-        // Logged-in views send the session token (the server derives user_id from it); anonymous views keep the beacon.
-        if (!session?.accessToken && typeof navigator !== "undefined" && navigator.sendBeacon) {
-          const blob = new Blob([bodyString], { type: "application/json" });
-          if (navigator.sendBeacon("/api/track", blob)) return;
-        }
-
-        fetch("/api/track", {
-          method: "POST",
-          headers: session?.accessToken
-            ? { "Content-Type": "application/json", Authorization: `Bearer ${session.accessToken}` }
-            : { "Content-Type": "application/json" },
-          body: bodyString,
-          keepalive: true,
-        }).catch(() => {});
+        // Owner, 11 Dec: the page view shares one /api/track request with the web-vitals metrics, so a page load
+        // sends one body instead of six. The queue attaches the session token at flush time.
+        enqueueTrackEvent(payload);
       } catch (_) {
         // Fail silently
       }
