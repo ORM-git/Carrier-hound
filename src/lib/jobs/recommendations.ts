@@ -258,7 +258,7 @@ const SHORTFALL_RAMP_YEARS = 6;
  * resume against this posting's own text rather than a label both sides happen to share. Experience, seniority and
  * industry still move the number, but no row reaches the ceiling on them alone.
  */
-export const SCORE_PART_WEIGHTS = { skills: 0.45, experience: 0.25, seniority: 0.18, industry: 0.12 } as const;
+export const SCORE_PART_WEIGHTS = { skills: 0.562, experience: 0.144, seniority: 0.144, industry: 0.15 } as const;
 
 /**
  * What a part nobody could measure is worth: the job stayed silent, the resume did not say, or the reader's plan hid the
@@ -266,6 +266,31 @@ export const SCORE_PART_WEIGHTS = { skills: 0.45, experience: 0.25, seniority: 0
  * the denominator. This is what stops a row from printing 99 because the parts that were measurable all passed.
  */
 export const STRIPPED_PART_CREDIT = 0.5;
+
+/**
+ * The low base band the two level-shaped parts live in (owner, 15 Dec).
+ *
+ * Seniority and an unstated years requirement each read a percentage between 10 and 20 of their own maximum, and never
+ * more: "Seniority aur Experience bhi 10 se 20 percent ke beech, level jitna upar utna neeche" (his example: a
+ * Senior-titled posting on a fresher's feed lands around 15). Skills and industry are untouched - they are the parts
+ * that measure something about THIS posting, so they keep the top of the number.
+ *
+ * One table, one function: the floor, the ceiling and the fall per level are here and nowhere else.
+ */
+export const LEVEL_BAND = { floor: 0.10, ceiling: 0.20, perLevelAbove: 0.025 } as const;
+
+/**
+ * Where a posting sits inside the band, as a fraction of the part's own maximum.
+ *
+ * `gap` is how many levels the posting sits above the reader (positive = a stretch, zero or negative = at or below
+ * their level). Same level is the ceiling, each level above costs `perLevelAbove`, and the floor holds from four levels
+ * up. A posting at or below the reader's level is never above the ceiling.
+ */
+export function levelBandFraction(gap: number): number {
+  const above = Math.max(0, gap);
+  const fraction = LEVEL_BAND.ceiling - LEVEL_BAND.perLevelAbove * above;
+  return Math.min(LEVEL_BAND.ceiling, Math.max(LEVEL_BAND.floor, fraction));
+}
 
 /** Which side of the comparison did not say enough for a part to be measured. "plan" = the entitlement hid the input. */
 export type UnstatedSide = "job" | "resume" | "plan";
@@ -412,7 +437,14 @@ function resumeExperiencePart(job: JobScoringCandidate, resume: PreparedResume |
   }
   const required = statedMinExperienceYears(job);
   if (required === null) {
-    return notStated("This job does not state how many years of experience it wants", "job");
+    // Owner, 15 Dec: the dash becomes a number. A posting that lists no years still says something about the level it
+    // is hiring at, and the tile says where the number came from ("posting lists no years"); it sits at the floor of
+    // the same low band, because nothing stated is the weakest evidence there is.
+    return {
+      points: SCORE_PART_MAX.experience * LEVEL_BAND.floor,
+      stated: true,
+      reason: "This posting lists no years of experience",
+    };
   }
   const shortfall = required - resume.years;
   const points = shortfall <= 0
@@ -440,7 +472,8 @@ function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | 
   // Continuous decay, not the hand-picked buckets (20/12/5/8/3/0) this used to return: five levels crossed with five gave
   // nine possible values, so every reader with the same title got the same one. A stretch costs more than being above the
   // level, which is why the two sides decay at different rates.
-  const points = SCORE_PART_MAX.seniority * (gap === 0 ? 1 : gap > 0 ? 1 / (1 + 1.2 * gap) : 1 / (1 + 0.8 * -gap));
+  // The band, not full credit (owner, 15 Dec): a level match is worth the top of a low band, not the whole part.
+  const points = SCORE_PART_MAX.seniority * levelBandFraction(gap);
   const reason = gap === 0
     ? `Your titles are ${LEVEL_WORD[mine]}, the same level as this job`
     : gap > 0
@@ -1170,6 +1203,23 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     if (part.reason) reasons.push(part.reason);
   }
 
+  // The floor a silent years requirement earns must not lift a row nothing else matched (owner, 15 Dec: the zero floor
+  // is a promise the feed makes). A posting that lists no years hands every row 10% of that part, so without this a
+  // warehouse job the resume shares nothing with would stop printing the floor and start printing a match.
+  const silentYearsFloor = SCORE_PART_MAX.experience * LEVEL_BAND.floor;
+  // "Above its own floor", not "above zero" (main, 15 Dec): a part that sits at its floor has told us nothing, so the
+  // boundary is each part's own floor - zero for skills and industry, the bottom of the band for seniority, which is
+  // banded too. A row whose only other signal is a seniority tile resting on the floor therefore gets nothing for
+  // silence either.
+  const aboveOwnFloor = [
+    { part: skillsPart, floor: 0 },
+    { part: seniorityPart, floor: SCORE_PART_MAX.seniority * LEVEL_BAND.floor },
+    { part: industryPart, floor: 0 },
+  ].some(({ part, floor }) => part.stated && part.points > floor + 1e-9);
+  if (!aboveOwnFloor && experiencePart.stated && experiencePart.points > 0 && experiencePart.points <= silentYearsFloor + 1e-9) {
+    experiencePart.points = 0;
+  }
+
   const parts = [
     { key: "skills" as const, weight: SCORE_PART_WEIGHTS.skills, max: SCORE_PART_MAX.skills, part: skillsPart },
     { key: "experience" as const, weight: SCORE_PART_WEIGHTS.experience, max: SCORE_PART_MAX.experience, part: experiencePart },
@@ -1206,7 +1256,15 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // posting that shares nothing with the resume still scores 0 and prints the floor instead of being lifted by silence.
   const measuredMix = statedWeight === 0 ? 0 : statedPoints / statedWeight;
   const totalWeight = parts.reduce((n, x) => n + x.weight, 0);
-  const mix = statedWeight === 0 ? 0 : (statedPoints + unmeasuredWeight * STRIPPED_PART_CREDIT * measuredMix) / totalWeight;
+  // A banded part nobody could measure is credited at the top of its band, not at the general half (owner, 15 Dec).
+  // Half credit is more than a banded part can earn by being measured and matched (its ceiling is 20%), so silence on a
+  // level would outrank a level match - the fixture in levelBandShapes.test.ts caught exactly that inversion.
+  const unmeasuredCredit = parts.reduce((n, x) => {
+    if (x.part.stated) return n;
+    const banded = x.key === "seniority" || x.key === "experience";
+    return n + x.weight * (banded ? Math.min(STRIPPED_PART_CREDIT, LEVEL_BAND.ceiling) : STRIPPED_PART_CREDIT);
+  }, 0);
+  const mix = statedWeight === 0 ? 0 : (statedPoints + unmeasuredCredit * measuredMix) / totalWeight;
 
   // Recency is NOT part of the number any more (owner, 14 Dec): it orders rows that score the same. It is still returned in
   // the breakdown because the page-order tie-break reads it.

@@ -55,7 +55,10 @@ describe("an unstated part says which side was silent", () => {
     const b = sharedDisplayBreakdown(noLevel, answers)!;
     expect(b.seniority).toBeNull();
     expect(b.unstated?.seniority).toBe("job");
-    expect(b.unstated?.experience).toBe("job");
+    // Owner, 15 Dec: a posting that lists no years is no longer a dash, so there is no silence to attribute - the tile
+    // reads the floor of the band and the caption says the posting listed no years.
+    expect(b.unstated?.experience).toBeUndefined();
+    expect(b.experience).toBe(10);
   });
 
   it("a resume that states no years blames the resume", () => {
