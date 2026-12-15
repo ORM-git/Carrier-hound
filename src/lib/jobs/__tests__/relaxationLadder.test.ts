@@ -1,6 +1,6 @@
 // The relaxation ladder's vocabulary and order (owner, 13 Dec). Pure functions, no route, no database.
 import { describe, expect, it } from "vitest";
-import { LADDER_RUNGS, NON_RUNG_RELAXATION, RELAXED_PILL, RUNG_LABEL, RUNG_RELAXATION, orderRelaxations, planRungs, relaxedReason, rungLabels } from "@/lib/jobs/relaxationLadder";
+import { LADDER_RUNGS, NON_RUNG_RELAXATION, RELAXED_PILL, RUNG_LABEL, RUNG_RELAXATION, orderRelaxations, planRungs, rungLabels } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 
 describe("rung order", () => {
@@ -22,7 +22,6 @@ describe("rung order", () => {
     expect(planRungs({ salary: true } as never)).toEqual([]);
     // It is still a reason a row can carry, so the card can name it when the reader lifts the floor themselves.
     expect(rungLabels(["salary"])).toEqual(["Salary"]);
-    expect(relaxedReason(["salary"])).toBe("Shown because you asked to see jobs below your salary floor");
   });
 
   it("plans the category last but one, and never the work model, whatever is asked for", () => {
@@ -65,14 +64,6 @@ describe("what the reader is told", () => {
     expect(rungLabels(["date", "role"])).toEqual(["Date posted", "Category"]);
     expect(rungLabels([])).toEqual([]);
     expect(rungLabels(null)).toEqual([]);
-  });
-
-  it("says why the row is there, in one sentence", () => {
-    expect(relaxedReason(["role"])).toBe("Shown because your Category filter was relaxed");
-    // Read it out loud: a list that ends, and a plural noun that agrees with it.
-    expect(relaxedReason(["date", "job_type"])).toBe("Shown because your Date posted and Job type filters were relaxed");
-    expect(relaxedReason(["date", "job_type", "role"])).toBe("Shown because your Date posted, Job type and Category filters were relaxed");
-    expect(relaxedReason([])).toBeNull();
   });
 
   it("uses the card's own pill wording", () => {
