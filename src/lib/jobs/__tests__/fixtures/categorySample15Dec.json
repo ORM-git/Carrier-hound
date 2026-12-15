@@ -1,0 +1,1634 @@
+{
+ "sampled_at": "2026-12-15T09:52:00+05:30",
+ "population": "public.jobs where is_active (699,909 rows)",
+ "method": "random within each category by md5(id); titles hand-checked against the stored category",
+ "wrong_by_category_after_15dec_rules": {
+  "design": {
+   "sampled": 30,
+   "wrong": 8
+  },
+  "devops": {
+   "sampled": 50,
+   "wrong": 6
+  },
+  "engineering": {
+   "sampled": 25,
+   "wrong": 1
+  },
+  "marketing": {
+   "sampled": 40,
+   "wrong": 8
+  },
+  "other": {
+   "sampled": 30,
+   "wrong": 16
+  },
+  "sales": {
+   "sampled": 25,
+   "wrong": 0
+  }
+ },
+ "note": "verdict_15dec is a hand judgement about the title, not about the rules. category_after_15dec_rules is what detectCategory(title) returned once the 15 Dec rules landed; for a row whose verdict is ok, that is the category the rules must keep producing.",
+ "rows": [
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 1,
+   "title": "DevOps Engineer",
+   "source": "manatal",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 2,
+   "title": "Cyber Security Consultant - Strategy, Engagement & Risk",
+   "source": "breezy",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 3,
+   "title": "Senior Mechanical Infrastructure Engineer",
+   "source": "greenhouse",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 4,
+   "title": "Senior DevOps Engineer",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 5,
+   "title": "Product Security Architect- 9-month temp position",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 6,
+   "title": "Platform Engineer (GitLab practice)",
+   "source": "lever",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 7,
+   "title": "Site Reliability Engineer II",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 8,
+   "title": "Cloud Engineer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 9,
+   "title": "Senior/Staff Platform Engineer",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 10,
+   "title": "DevOps Enablement Engineer",
+   "source": "oracle",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 11,
+   "title": "Cybersecurity Engineer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 12,
+   "title": "Senior Regional Threat Intelligence Analyst",
+   "source": "workable",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 13,
+   "title": "Senior Platform Engineer",
+   "source": "teamtailor",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 14,
+   "title": "DevOps Engineer | Mid-Senior | Saily",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 15,
+   "title": "HSO International - D365 CE & Power Platform Solution Architect",
+   "source": "greenhouse",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 16,
+   "title": "Senior Solutions Manager \u2013 Datacenter, Cloud & Infrastructure",
+   "source": "oracle",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 17,
+   "title": "Senior Engineer (Platform)",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 18,
+   "title": "Software Engineer, Test Infrastructure (C/C++)",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 19,
+   "title": "Cloud DevOps Engineer",
+   "source": "keka",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 20,
+   "title": "ES SAP Cloud Architect",
+   "source": "oracle",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 21,
+   "title": "Systems Administrator",
+   "source": "bamboohr",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 22,
+   "title": "Senior DevOps Engineer",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 23,
+   "title": "Embedded Security Engineer (Starlink)",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 24,
+   "title": "Stage : Consultant/e Cybers\u00e9curit\u00e9 GRC - D\u00e9fense & S\u00e9curit\u00e9 - Le Plessis Robinson",
+   "source": "smartrecruiters",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 25,
+   "title": "Cloud Sales Specialist (Portworx)",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 26,
+   "title": "IT Security Engineer",
+   "source": "workable",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 27,
+   "title": "Senior DevOps Engineer (F/H) \u2013 Cr\u00e9ation d\u2019agence Niort",
+   "source": "arbeitnow",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 28,
+   "title": "Maximo Infrastructure Architect/Engineer",
+   "source": "workable",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 29,
+   "title": "Staff Software Engineer, Shopper Data Platform",
+   "source": "greenhouse",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 30,
+   "title": "Executive Principal Cyber Security Consultant",
+   "source": "pinpoint",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 31,
+   "title": "Senior DevOps Engineer (all genders)",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 32,
+   "title": "Senior Configuration Manager",
+   "source": "bamboohr",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 33,
+   "title": "Information Security Analyst",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 34,
+   "title": "Senior DevOps Engineer",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 35,
+   "title": "Senior Software Engineer, Mobile (Platform - Identity)",
+   "source": "greenhouse",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 36,
+   "title": "Security Supervisor (Access control Systems)",
+   "source": "bamboohr",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 37,
+   "title": "Ing\u00e9nieur(e) S\u00e9curit\u00e9 WAF/ WEB - Cybers\u00e9curit\u00e9 - \u00cele-de-France",
+   "source": "smartrecruiters",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 38,
+   "title": "App Security Engineer",
+   "source": "htmllist",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 39,
+   "title": "Site Reliability Engineer (SRE/ DevOps) - Engineering Productivity",
+   "source": "smartrecruiters",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 40,
+   "title": "Certified Registered Nurse Anesthetist (CRNA) \u2013 $75,000 Sign-on bonus \u2013 St. Cloud, MN",
+   "source": "oracle",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "healthcare"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 41,
+   "title": "Application Security & Penetration Testing Engineer",
+   "source": "bamboohr",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 42,
+   "title": "NETWORK ENGINEER LEVEL 3",
+   "source": "paylocity",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 43,
+   "title": "SOC II Analyst - AWS/Azure Cloud Security",
+   "source": "lever",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 44,
+   "title": "AGM - Transport Optical Operation",
+   "source": "successfactors",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "operations"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 45,
+   "title": "Network Engineer Juniper PH",
+   "source": "smartrecruiters",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 46,
+   "title": "Senior Infrastructure Engineer",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 47,
+   "title": "DevOps Engineer Akamai",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 48,
+   "title": "Staff Site Reliability Engineer - Release Engineering",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 49,
+   "title": "Fire Alarm & Security Apprentice",
+   "source": "oracle",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "devops",
+   "sampled_index": 50,
+   "title": "Head of Infrastructure Engineering",
+   "source": "lever",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 1,
+   "title": "Sr. Demand Generation Manager",
+   "source": "jazzhr",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 2,
+   "title": "Event Staff",
+   "source": "smartrecruiters",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 3,
+   "title": "Senior Product Marketing Manager",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 4,
+   "title": "Marketing Manager",
+   "source": "keka",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 5,
+   "title": "Sr. Sales Development Representative",
+   "source": "lever",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 6,
+   "title": "Brand Rep - Audits, Merchandising and Quality Control",
+   "source": "breezy",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 7,
+   "title": "Senior Lifecycle Marketing Manager",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 8,
+   "title": "Marketing Manager, New Markets",
+   "source": "bamboohr",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 9,
+   "title": "Public Relations Associate",
+   "source": "smartrecruiters",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 10,
+   "title": "Digital Marketing Manager",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 11,
+   "title": "Junior Campaign Engineer",
+   "source": "bamboohr",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 12,
+   "title": "Senior Business Developer \u2013 IT Services Sales",
+   "source": "keka",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 13,
+   "title": "Performance Marketing Manager",
+   "source": "workable",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 14,
+   "title": "Direct Response Marketing Strategist",
+   "source": "workable",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 15,
+   "title": "Zamboni Driver",
+   "source": "bamboohr",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "logistics"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 16,
+   "title": "Director, Above Brand Analytics, Neuroscience",
+   "source": "smartrecruiters",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 17,
+   "title": "Sr. Director, Product Marketing - Auth0",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 18,
+   "title": "SEO Strategist (Consultant)",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 19,
+   "title": "COMMUNITY SERVICES OFFICER (PART TIME)",
+   "source": "manatal",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 20,
+   "title": "People & Culture Coordinator",
+   "source": "lever",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "hr"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 21,
+   "title": "Content Analyst",
+   "source": "oracle",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 22,
+   "title": "Office & Facilities Manager",
+   "source": "arbeitnow",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "operations"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 23,
+   "title": "Asset Management Growth Leader \u2013 Water Utilities",
+   "source": "smartrecruiters",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 24,
+   "title": "Marketing Director (Remote)",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 25,
+   "title": "Growth Manager",
+   "source": "smartrecruiters",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 26,
+   "title": "Senior Consultant \u2013 Pricing, Revenue Growth and Commercial Excellence\u200b",
+   "source": "greenhouse",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 27,
+   "title": "Visual Designer, Brand Innovation Lab",
+   "source": "amazon_jobs",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 28,
+   "title": "Japan Marketing Specialist",
+   "source": "lever",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 29,
+   "title": "SEO Associate Manager",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 30,
+   "title": "Product Marketing Manager, GrabFood",
+   "source": "smartrecruiters",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 31,
+   "title": "Community Life Coordinator - Recovery (Overnight)",
+   "source": "paylocity",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "operations"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 32,
+   "title": "Principal Scientist - Adobe Brand Intelligence",
+   "source": "workday",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 33,
+   "title": "Associate Director, Paid Social",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 34,
+   "title": "Product Marketing Manager",
+   "source": "rippling",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 35,
+   "title": "Brand Rep - Audits, Merchandising and Quality Control",
+   "source": "breezy",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 36,
+   "title": "Influencer Marketing Talent Associate",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 37,
+   "title": "Field Marketing Manager, Healthcare / SLED",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 38,
+   "title": "SEO Strategist (Consultant)",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 39,
+   "title": "Marketing & Sales Intern/Trainee",
+   "source": "manatal",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "marketing",
+   "sampled_index": 40,
+   "title": "Product Marketing Manager",
+   "source": "rippling",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "marketing"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 1,
+   "title": "Senior Electrical Engineer - Building Design",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 2,
+   "title": "Motion Graphics Designer (Freelancer) - MX",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 3,
+   "title": "Part-Time Design Sales Consultant- Edison NJ",
+   "source": "careerplug",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 4,
+   "title": "Senior Multimedia Designer",
+   "source": "manatal",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 5,
+   "title": "UI Engineer",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 6,
+   "title": "Senior Web Designer",
+   "source": "manatal",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 7,
+   "title": "Civil Engineering Internship- Site Design",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 8,
+   "title": "In Home Sales Associate Flooring and Design",
+   "source": "careerplug",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 9,
+   "title": "Manager, Design",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 10,
+   "title": "Visual Designer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 11,
+   "title": "UI Developer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 12,
+   "title": "Projektant | Odd\u011blen\u00ed pozemn\u00edch staveb (Places)",
+   "source": "smartrecruiters",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 13,
+   "title": "Freelance Real Estate Photographer, Culpeper VA",
+   "source": "bamboohr",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 14,
+   "title": "Junior Projektant | Odd\u011blen\u00ed silnic",
+   "source": "smartrecruiters",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 15,
+   "title": "Assistant Designer - Cotton On Womenswear Global Support Centre",
+   "source": "oracle",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 16,
+   "title": "Registered Communications Distribution Designer (RCDD)",
+   "source": "paylocity",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 17,
+   "title": "Senior Product Designer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 18,
+   "title": "Lead Fire Protection Engineer - Fire Alarm Design",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 19,
+   "title": "Analog Design Engineering Intern m/f/d",
+   "source": "oracle",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 20,
+   "title": "Digital Designer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 21,
+   "title": "UI/UX Designer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 22,
+   "title": "RQ11035 - Solutions Designer - Senior",
+   "source": "manatal",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 23,
+   "title": "Midweight Designer - Corporate / Enterprise Clients",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 24,
+   "title": "Senior UX Designer \u2014 Kamiwaza",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 25,
+   "title": "Electrical Engineer - Building Design",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 26,
+   "title": "HW Design Engineer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 27,
+   "title": "Senior Instructional Designer (Sr. ID) (ATPL-senior-instructional-designer-sr-id/2025/09/002)",
+   "source": "wpjobs",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 28,
+   "title": "Designer - Thinkingbox",
+   "source": "lever",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 29,
+   "title": "Software Engineer (All Levels)",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "design",
+   "sampled_index": 30,
+   "title": "Design Sales Consultant",
+   "source": "careerplug",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "design"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 1,
+   "title": "National Sales Manager",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 2,
+   "title": "Salesforce Lead Consultant",
+   "source": "wpjobs",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 3,
+   "title": "Home Improvement Sales Representative",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 4,
+   "title": "Major Territory Manager - West",
+   "source": "lever",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 5,
+   "title": "Fiber Internet Sales Representative",
+   "source": "lever",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 6,
+   "title": "Internship - Account Executive",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 7,
+   "title": "Sr. Associate - Enterprise Sales",
+   "source": "keka",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 8,
+   "title": "Sales Development Representative - New Grad",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 9,
+   "title": "Sales Supervisor - CLARENDON",
+   "source": "oracle",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 10,
+   "title": "Solutions Architect (Pre-sales) - Utilities/ Energy",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 11,
+   "title": "Sales Advisor - Santa Monica",
+   "source": "oracle",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 12,
+   "title": "Sales Manager - Heartbeat (m/w/d)",
+   "source": "personio",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 13,
+   "title": "Regionalmanager (m|w|d) Sales im Bereich Business Information - Berlin/Karlsruhe/Hannover",
+   "source": "smartrecruiters",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 14,
+   "title": "Business Development Representative",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 15,
+   "title": "Spa Sales Specialist",
+   "source": "careerplug",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 16,
+   "title": "Pre-sales (Teleco)",
+   "source": "manatal",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 17,
+   "title": "Account Executive",
+   "source": "workable",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 18,
+   "title": "Manager Sales",
+   "source": "oracle",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 19,
+   "title": "New Business Account Executive, Mid Market",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 20,
+   "title": "Enterprise Account Executive, DACH",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 21,
+   "title": "Account Executive",
+   "source": "workable",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 22,
+   "title": "Sales Mentor GEO",
+   "source": "recruitee",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 23,
+   "title": "Global Defense Ports Director",
+   "source": "smartrecruiters",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 24,
+   "title": "Account Executive (Hybrid or Remote)",
+   "source": "bamboohr",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "sales",
+   "sampled_index": 25,
+   "title": "Sales Advisor - Greenville",
+   "source": "oracle",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "sales"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 1,
+   "title": "Software Engineer, Implementation & Support",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 2,
+   "title": "Senior Software Engineer",
+   "source": "jazzhr",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 3,
+   "title": "Career Accelerator Program - Facilities Engineer",
+   "source": "oracle",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 4,
+   "title": "SoC Engineer",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "devops"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 5,
+   "title": "Principal Materials Engineer, High-Temp Composites",
+   "source": "bamboohr",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 6,
+   "title": "(Senior) Frontend Engineer - Webstack (all genders)",
+   "source": "smartrecruiters",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 7,
+   "title": "Software Engineer, New Grad",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 8,
+   "title": "(Perm) Backend Developer",
+   "source": "manatal",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 9,
+   "title": "Electrical Test & Validation Engineer, Robotics",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 10,
+   "title": "Systems Engineering Intern - MEMS",
+   "source": "oracle",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 11,
+   "title": "Senior Engineer, Global Product Support",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 12,
+   "title": "Staff Backend Engineer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 13,
+   "title": "Developer",
+   "source": "lever",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 14,
+   "title": "QPU Software Engineer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 15,
+   "title": "Senior Full Stack Web Developer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 16,
+   "title": "Investigation Specialist [DN], KYC",
+   "source": "amazon_jobs",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 17,
+   "title": "Full Stack Developer",
+   "source": "htmllist",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 18,
+   "title": "MFG Test Development Software Engineer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 19,
+   "title": "Senior Parts and Reliability Engineer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 20,
+   "title": "Senior Engineering Manager, RF Hardware",
+   "source": "lever",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 21,
+   "title": "Founding Engineer",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 22,
+   "title": "OpenStack Engineer",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 23,
+   "title": "Senior Software Engineer, Backend (Bucharest)",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 24,
+   "title": "Application Engineer Mobile Electronics (Dutch Speaking)",
+   "source": "smartrecruiters",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "engineering",
+   "sampled_index": 25,
+   "title": "Senior Software Engineer (Fluent in English)",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "engineering"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 1,
+   "title": "Director of Quality",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "qa-testing"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 2,
+   "title": "Service manager Raus",
+   "source": "manatal",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 3,
+   "title": "Students Welcome: Part Time Behavior Technician in Katy, TX",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "healthcare"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 4,
+   "title": "Future Career Opportunities",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 5,
+   "title": "Werk in het Buitenland \u2013 Lissabon, Portugal (12 maanden)",
+   "source": "manatal",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 6,
+   "title": "Composites - Inspector (Level II - Contract)",
+   "source": "lever",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 7,
+   "title": "Expressed Interest Application",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 8,
+   "title": "Assistant General Manager - Cotton On Irvine Spectrum Centre",
+   "source": "oracle",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 9,
+   "title": "Housing Authority Inspector",
+   "source": "bamboohr",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 10,
+   "title": "Medical Admin VA (009-0598)",
+   "source": "workable",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 11,
+   "title": "Grades 7 & 8 Boys Basketball Coach",
+   "source": "bamboohr",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "education"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 12,
+   "title": "Certified Personal Trainer",
+   "source": "careerplug",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 13,
+   "title": "Italy Residents - Survey Participants - Padua, Italy",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 14,
+   "title": "Cookie Crew",
+   "source": "lever",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 15,
+   "title": "Founder's Office Intern - Partnerships",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 16,
+   "title": "Tech Lead, Android Core Product - El Paso, TX, USA",
+   "source": "greenhouse",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 17,
+   "title": "2027 Internship - E-Commerce",
+   "source": "workable",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 18,
+   "title": "Avionics Test Specialist (Avionics Test Lab)",
+   "source": "greenhouse",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 19,
+   "title": "CEO Office Intern (Mensch)",
+   "source": "ashby",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 20,
+   "title": "Salon Assistant",
+   "source": "paylocity",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 21,
+   "title": "Gerente de Neg\u00f3cios Ve\u00edculos | S\u00e3o Lu\u00eds - Maranh\u00e3o",
+   "source": "greenhouse",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 22,
+   "title": "SAP HCM Consultant - Immediate Hiring",
+   "source": "workable",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 23,
+   "title": "Security Officer - SCR Operator",
+   "source": "greenhouse",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 24,
+   "title": "Mid-Level Creative \u2013 Luxury Fashion & Editorial",
+   "source": "greenhouse",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 25,
+   "title": "Commis I - Pastry",
+   "source": "workable",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "hospitality"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 26,
+   "title": "Production Operator - Days",
+   "source": "oracle",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 27,
+   "title": "Elektrik teknikeri (Irak- kablo firmas\u0131)",
+   "source": "manatal",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 28,
+   "title": "LPN",
+   "source": "paylocity",
+   "verdict_15dec": "ok",
+   "category_after_15dec_rules": "healthcare"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 29,
+   "title": "Change Management Specialist",
+   "source": "greenhouse",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  },
+  {
+   "category_at_sample": "other",
+   "sampled_index": 30,
+   "title": "Relocation Consultant (1099) - Albany, NY",
+   "source": "greenhouse",
+   "verdict_15dec": "wrong",
+   "category_after_15dec_rules": "other"
+  }
+ ]
+}
