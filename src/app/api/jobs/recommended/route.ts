@@ -581,7 +581,9 @@ async function getHandler(
     // the cursor: no cursor means the strict batch, and there is no rung a client can send back (a rung the
     // client could send would serve rows outside the reader's filters to anyone who can edit a query string). A short
     // page is normal on this feed, so page length is never what steps the ladder - the rung in the cursor is.
-    const cursorRung = feedCursor?.rung ?? null;
+    // A cursor written before 16 Dec names the category rung "role"; the relaxation is now called "category". Mapping
+    // it on read keeps a live walk resumable instead of sending it back to the top of the ladder.
+    const cursorRung = feedCursor?.rung === "role" ? "category" : (feedCursor?.rung ?? null);
     // Set when this batch walks a rung rather than the strict pool, and the rung it starts from (null = the first rung).
     let rungWalk = false;
     let rungWalkStart: Relaxation | null = null;
@@ -1806,7 +1808,7 @@ async function getHandler(
         place: { filters: { location: "" }, answers: (a) => ({ ...a, locations: [] }) }, // same country, any place
         // The reader's own category, second to last: it gives way only after every softer filter has, and only before
         // the feed leaves the country (settled 14 Dec).
-        role: { filters: { category: "" } },
+        category: { filters: { category: "" } },
         date: { filters: { date: "" } },
         job_type: { filters: { jobType: "" } },
         // T7 (owner 9 Dec): other countries, Free and paid alike (the Free mask applies as usual); the

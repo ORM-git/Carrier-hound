@@ -150,6 +150,6 @@ describe("the Job Function v2 gate, asserted on the clause the route sends", () 
     expect(tailQueries.length, "only the tail drops the category").toBe(1);
     expect(jobsGroups[jobsGroups.length - 1], "the tail is the last query of the request").toBe(tailQueries[0]);
     // Nothing claimed the category as a relaxation: it is not a rung, and the response's own summary must not say so.
-    expect(body.relaxed?.rungs ?? []).not.toContain("role");
+    expect(body.relaxed?.rungs ?? []).not.toContain("category");
   });
 });

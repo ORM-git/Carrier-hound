@@ -51,7 +51,7 @@ describe("rung order", () => {
   it("maps the category rung to the tier contract's key", () => {
     // The rung is the filter the reader picked; the tier contract calls that relaxation `role`. The mapping lives in
     // the rung map, so a rung can never be planned under one name and stepped under another.
-    expect(RUNG_RELAXATION.category).toBe("role");
+    expect(RUNG_RELAXATION.category).toBe("category");
     expect(NON_RUNG_RELAXATION.category).toBeUndefined();
     expect(RUNG_RELAXATION.other_countries).toBe("other_countries");
     for (const rung of LADDER_RUNGS) expect(RUNG_RELAXATION[rung]).toBeTruthy();
@@ -60,8 +60,8 @@ describe("rung order", () => {
 
 describe("what the reader is told", () => {
   it("names the relaxed filter in the reader's words", () => {
-    expect(rungLabels(["role"])).toEqual(["Category"]);
-    expect(rungLabels(["date", "role"])).toEqual(["Date posted", "Category"]);
+    expect(rungLabels(["category"])).toEqual(["Category"]);
+    expect(rungLabels(["date", "category"])).toEqual(["Date posted", "Category"]);
     expect(rungLabels([])).toEqual([]);
     expect(rungLabels(null)).toEqual([]);
   });
@@ -72,7 +72,7 @@ describe("what the reader is told", () => {
     // change, or a tail row whose own category differs from the chip, can still carry `role` or `work_model`, and the
     // reader should read "Category", not the contract's internal key.
     for (const rung of LADDER_RUNGS) expect(RUNG_LABEL[rung]).toBeTruthy();
-    expect(rungLabels(["role"])).toEqual(["Category"]);
+    expect(rungLabels(["category"])).toEqual(["Category"]);
     expect(rungLabels(["work_model"])).toEqual(["Work model"]);
   });
 });
@@ -94,9 +94,9 @@ describe("the switch ships on", () => {
 describe("a summary is put back into ladder order", () => {
   it("never lets the order rows arrive in claim the country opened before the category", () => {
     // The page is served in score order, so a summary built from the rows has to be sorted by the ladder first. The
-    // live shape of this: "other_countries" arriving before "role" because the country row happened to score higher.
-    expect(orderRelaxations(["other_countries", "role"])).toEqual(["role", "other_countries"]);
-    expect(orderRelaxations(["role", "job_type", "place"])).toEqual(["job_type", "place", "role"]);
+    // live shape of this: "other_countries" arriving before "category" because the country row happened to score higher.
+    expect(orderRelaxations(["other_countries", "category"])).toEqual(["category", "other_countries"]);
+    expect(orderRelaxations(["category", "job_type", "place"])).toEqual(["job_type", "place", "category"]);
     // Reasons that are not rungs keep a fixed place after the rungs.
     expect(orderRelaxations(["work_model", "other_countries", "salary"])).toEqual(["other_countries", "salary", "work_model"]);
     expect(orderRelaxations([])).toEqual([]);

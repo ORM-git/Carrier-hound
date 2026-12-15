@@ -172,7 +172,7 @@ describe("the list does not end at the last rung", () => {
     expect(tailRow, "the off-category row must be served by the tail").toBeTruthy();
     expect(typeof tailRow.matchScore).toBe("number");
     expect(tailRow.tierProvenance.tier).toBeGreaterThan(0);
-    expect(tailRow.tierProvenance.relaxations).toContain("role");
+    expect(tailRow.tierProvenance.relaxations).toContain("category");
   });
 
   it("eligibility is not something the tail relaxes", async () => {

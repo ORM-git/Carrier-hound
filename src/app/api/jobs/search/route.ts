@@ -1538,7 +1538,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // are exactly the reads whose tail would otherwise arrive with an empty list and a score.
       const tailRelaxations: Relaxation[] = Array.from(new Set<Relaxation>([
         ...plannedRungs.map((r) => RUNG_RELAXATION[r]),
-        ...(category && category !== "all" ? (["role"] as Relaxation[]) : []),
+        ...(category && category !== "all" ? (["category"] as Relaxation[]) : []),
         ...(workModelActive ? (["work_model"] as Relaxation[]) : []),
       ]));
       const tailTier = tailRelaxations.length > 0 ? plannedRungs.length + 1 : 0;
