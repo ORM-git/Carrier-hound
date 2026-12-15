@@ -50,7 +50,7 @@ describe("server-side Sentry capture", () => {
     await pending;
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toContain("/api/4242/envelope/");
     expect(url).toContain("sentry_key=abc123def456");
     expect(init.method).toBe("POST");
@@ -80,7 +80,7 @@ describe("server-side Sentry capture", () => {
     mod.captureWithSentry(err);
     await mod.takeServerSend();
 
-    const body = String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body);
+    const body = String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body);
     const frames = JSON.parse(body.split("\n")[2]).exception.values[0].stacktrace.frames;
     expect(frames).toHaveLength(2);
     expect(frames[frames.length - 1]).toMatchObject({ function: "inner", filename: "/app/route.ts", lineno: 12, colno: 7 });
