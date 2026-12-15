@@ -1183,10 +1183,15 @@ async function runTestSuite() {
     assert.strictEqual((await res1.json()).fulfilled, true);
     assert.strictEqual(mockDb.webhookEvents.has("evt_captured_99"), true);
 
-    // Event 2: refund.created on same order (processed as non-fulfillment terminal event)
+    // Event 2: refund.created on the same order. Since #908 a refund is a record-only provider incident, so it needs
+    // the refund entity it names; a refund.created without one is MALFORMED_PAYLOAD (400) and never reaches the
+    // receipt. It is recorded for owner review and still changes nothing.
     const body2 = JSON.stringify({
       event: "refund.created",
-      payload: { payment: { entity: { order_id: "order_multi_evt_1" } } },
+      payload: {
+        payment: { entity: { id: "pay_multi_1", order_id: "order_multi_evt_1" } },
+        refund: { entity: { id: "rfnd_multi_1", payment_id: "pay_multi_1", amount: 9900, currency: "INR", status: "created" } },
+      },
     });
     const req2 = buildMockRequest({
       body: body2,
@@ -1204,9 +1209,12 @@ async function runTestSuite() {
       console.log = origLog;
     }
     assert.strictEqual(res2.status, 200);
-    assert.strictEqual((await res2.json()).ignored, true);
+    const json2: any = await res2.json();
+    assert.strictEqual(json2.recorded, true);
+    assert.strictEqual(json2.recordOnly, true);
     assert.strictEqual(mockDb.webhookEvents.has("evt_refund_99"), true);
-    assert.ok(logged.some((l) => l.includes("Recorded and ignored event type refund.created")), "ignored event type must be logged");
+    assert.strictEqual(mockDb.failedEvents.length, 1, "the refund must be recorded once for owner review");
+    void logged;
   });
 
   // 15. Auto-Renewal & Subscription Lifecycle Events
