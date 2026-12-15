@@ -136,64 +136,75 @@ function isRealRow(row: any): boolean {
  * rows arrived in - which for the requested ids is the reader's own score order, so their best matches lead the tour.
  * The pool is their requested ids plus, when those cannot fill ten, the newest rows of the default category.
  */
-async function pickSignedInTen(
+async function pickTen(
   supabaseAdmin: any,
-  requestedIds: unknown
-): Promise<{ ids: string[]; withLogo: number; scanned: number; qualified: number }> {
+  category: string | null
+): Promise<{ ids: string[]; scanned: number; qualified: number; error?: string }> {
   const columns = "id, logo_url, company, location, salary_min, salary_max, salary_text, category";
-  const requested = Array.isArray(requestedIds)
-    ? (requestedIds as unknown[]).filter((id): id is string => typeof id === "string" && id.length > 0).slice(0, 40)
-    : [];
-  const rows: any[] = [];
-  const seen = new Set<string>();
-  const add = (row: any) => {
-    if (!row?.id || seen.has(row.id)) return;
-    seen.add(row.id);
-    rows.push(row);
-  };
-
-  if (requested.length) {
-    const { data, error } = await supabaseAdmin
+  const read = async (requireDetails: boolean) => {
+    let query = supabaseAdmin
       .from("jobs")
       .select(columns)
-      .in("id", requested)
       .or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active")
       .eq("is_active", true);
-    if (error) log.warn("demo session: requested-id read failed", { error: String((error as any)?.message || error) });
-    for (const row of (data || []) as any[]) add(row);
-  }
-
-  if (rows.length < DEMO_SESSION_MAX_IDS) {
-    const { data, error } = await supabaseAdmin
-      .from("jobs")
-      .select(columns)
-      .or(VISIBLE_SOURCE_FILTER)
-      .eq("status", "active")
-      .eq("is_active", true)
-      .eq("category", DEMO_DEFAULT_CATEGORY)
-      .order("posted_at", { ascending: false, nullsFirst: false })
-      .limit(SIGNED_IN_POOL);
-    if (error) {
-      log.error("demo session: pool query failed", { error: String((error as any)?.message || error) });
-      const kept = rows.filter(isRealRow).slice(0, DEMO_SESSION_MAX_IDS);
-      return { ids: kept.map((row) => row.id), withLogo: kept.length, scanned: rows.length, qualified: kept.length };
+    if (category) query = query.eq("category", category);
+    if (requireDetails) {
+      query = query
+        .not("company", "is", null)
+        .neq("company", "")
+        .not("location", "is", null)
+        .neq("location", "")
+        .or("salary_min.not.is.null,salary_max.not.is.null,salary_text.not.is.null");
     }
-    for (const row of (data || []) as any[]) add(row);
+    return query.order("posted_at", { ascending: false, nullsFirst: false }).limit(SIGNED_IN_POOL);
+  };
+
+  const detailed = await read(true);
+  if (detailed.error) {
+    log.warn("demo session: detail-preferring query failed, using the plain newest", {
+      error: String((detailed.error as any)?.message || detailed.error),
+    });
+  }
+  let rows: any[] = detailed.error ? [] : ((detailed.data || []) as any[]);
+  if (rows.length < DEMO_SESSION_MAX_IDS) {
+    const plain = await read(false);
+    if (plain.error) {
+      if (!rows.length) {
+        log.error("demo session: id query failed", {
+          category: category ?? null,
+          error: String((plain.error as any)?.message || plain.error),
+        });
+        return { ids: [], scanned: 0, qualified: 0, error: "query_failed" };
+      }
+      log.warn("demo session: plain query failed, keeping the detailed rows", {
+        error: String((plain.error as any)?.message || plain.error),
+      });
+    } else {
+      const seen = new Set(rows.map((row) => row?.id));
+      for (const row of ((plain.data || []) as any[])) {
+        if (row?.id && !seen.has(row.id)) {
+          seen.add(row.id);
+          rows.push(row);
+        }
+      }
+    }
   }
 
-  // Only rows that can fill every field honestly are candidates; the rest are not padded in. Among the candidates,
-  // a row that published a salary outranks one that did not, and inside each group the order the rows arrived in wins
-  // (the reader's own score order for their ids, newest first for the widened pool).
-  const qualified = rows
-    .map((row, index) => ({ row, index }))
-    .filter((entry) => isRealRow(entry.row));
+  // Owner, 15 Dec: a real hosted logo ahead of everything else, then the rows that published a salary, then the order
+  // the rows arrived in (newest first). The rest still fill the ten - the owner's ask is ten cards, and a row without a
+  // logo is worth less than an empty slot, so it comes after every real one rather than instead of one.
   const hasSalary = (row: any) => Boolean(row.salary_min ?? row.salary_max ?? row.salary_text);
-  const chosen = qualified
-    .sort((a, b) => Number(hasSalary(b.row)) - Number(hasSalary(a.row)) || a.index - b.index)
+  const ordered = rows
+    .map((row, index) => ({ row, index, real: isRealRow(row) }))
+    .sort((a, b) => Number(b.real) - Number(a.real) || Number(hasSalary(b.row)) - Number(hasSalary(a.row)) || a.index - b.index)
     .slice(0, DEMO_SESSION_MAX_IDS)
     .map((entry) => entry.row);
-  return { ids: chosen.map((row) => row.id), withLogo: chosen.length, scanned: rows.length, qualified: qualified.length };
+  return {
+    ids: ordered.map((row) => row.id).filter(Boolean),
+    scanned: rows.length,
+    qualified: rows.filter(isRealRow).length,
+  };
 }
 
 /**
@@ -272,72 +283,32 @@ export async function POST(request: Request) {
     if (typeof reader.metadata?.post_onboarding_demo_at === "string" && reader.metadata.post_onboarding_demo_at) {
       return json({ error: "already_demoed" }, 403);
     }
-    const picked = await pickSignedInTen(supabaseAdmin, body?.ids);
+    // Owner, 15 Dec: the ten are the route's, never the page's. A client list was honoured here for one afternoon and
+    // it is what made a three-row page produce a three-row demo; the server picks from its own pool instead, so the
+    // same request answers ten whether the page sent three ids, none, or a list from an older build.
+    const picked = await pickTen(supabaseAdmin, DEMO_DEFAULT_CATEGORY);
     if (!picked.ids.length) {
       return json({ error: "no_demo_jobs" }, 404);
     }
     const token = await mintDemoSession({ ids: picked.ids, category: "", secret });
     log.info("demo session: signed-in mint", {
       requested: Array.isArray(body?.ids) ? (body.ids as unknown[]).length : 0,
+      ignoredClientIds: Array.isArray(body?.ids) && body.ids.length > 0,
       scanned: picked.scanned,
       qualified: picked.qualified,
       chosen: picked.ids.length,
-      withLogo: picked.withLogo,
     });
     return json({ token, ids: picked.ids });
   }
 
-  // The ten the tour shows: the newest active rows, in the category when the caller named one and across the whole
-  // catalog when it did not. Ordering by posted_at is what makes a re-mint inside the fifteen-minute funnel choose
-  // the same rows the tour showed, which is what the post-pricing return depends on.
-  //
-  // Owner, 15 Dec, verbatim: "wo 10 cards me sabka details clear.ana.chyiye" - every one of the ten has to carry its
-  // details. So the read asks first for rows that have a company, a place and a salary, and only when that cannot
-  // fill ten does it fall back to the plain newest ten. The card prints "Unlisted" for an empty column, which is
-  // honest and is not what he asked the demo to show. The preference is allowed to fail softly: if the database
-  // dislikes the extra predicate, the plain query still answers rather than turning the demo into a 500.
-  const run = async (requireDetails: boolean) => {
-    let query = supabaseAdmin
-      .from("jobs")
-      .select("id")
-      .or(VISIBLE_SOURCE_FILTER)
-      .eq("status", "active")
-      .eq("is_active", true);
-    if (category) query = query.eq("category", category);
-    if (requireDetails) {
-      query = query
-        .not("company", "is", null)
-        .neq("company", "")
-        .not("location", "is", null)
-        .neq("location", "")
-        .or("salary_min.not.is.null,salary_max.not.is.null,salary_text.not.is.null");
-    }
-    return query.order("posted_at", { ascending: false, nullsFirst: false }).limit(DEMO_SESSION_MAX_IDS);
-  };
-  const idsOf = (rows: any): string[] => ((rows || []) as Array<{ id: string }>).map((row) => row.id).filter(Boolean);
-
-  let ids: string[] = [];
-  const detailed = await run(true);
-  if (detailed.error) {
-    log.warn("demo session: detail-preferring query failed, using the plain newest ten", {
-      error: String((detailed.error as any)?.message || detailed.error),
-    });
-  } else {
-    ids = idsOf(detailed.data);
+  // The ten the tour shows: the newest active rows of the category the caller named, or of the default category when it
+  // named none. Ordering by posted_at is what makes a re-mint inside the fifteen-minute funnel choose the same rows the
+  // tour showed, which is what the post-pricing return depends on.
+  const picked = await pickTen(supabaseAdmin, category);
+  if (picked.error) {
+    return json({ error: "query_failed" }, 500);
   }
-  if (ids.length < DEMO_SESSION_MAX_IDS) {
-    // Fewer than ten carry every detail: take the plain newest ten instead, so the tour still shows ten cards.
-    const plain = await run(false);
-    if (plain.error) {
-      log.error("demo session: id query failed", {
-        category: category ?? null,
-        error: String((plain.error as any)?.message || plain.error),
-      });
-      return json({ error: "query_failed" }, 500);
-    }
-    const plainIds = idsOf(plain.data);
-    if (plainIds.length > ids.length) ids = plainIds;
-  }
+  const ids = picked.ids;
   if (ids.length === 0) {
     return json({ error: "no_demo_jobs" }, 404);
   }
