@@ -334,7 +334,7 @@ jobs:
       - name: Merge the shards and apply the coverage thresholds
         # One report for the whole suite, compared against the same thresholds
         # the unsharded run used: the gate keeps its meaning, not a third of it.
-        run: npx tsx scripts/merge-coverage.ts
+        run: npx tsx scripts/merge-coverage.ts --expect 2
 
   ci-gate:
     name: Build, Lint & Test Suite

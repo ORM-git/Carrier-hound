@@ -52,7 +52,7 @@ const expectedShards = Number(flag("expect", "2"));
 
 const files = findCoverageFiles(inputDir);
 if (files.length !== expectedShards) {
-  // Fail rather than merge what is there: two of three shards would report a
+  // Fail rather than merge what is there: one of two shards would report a
   // lower total as if it were the whole suite, and the gate would still pass.
   console.error(
     `[coverage] expected ${expectedShards} shard reports under ${inputDir}/, found ${files.length}` +

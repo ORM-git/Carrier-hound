@@ -1,7 +1,7 @@
 /**
  * Guards the shard split used by the CI matrix in .github/workflows/ci.yml.
  *
- * CI runs the script suite as six shards in parallel. If the split ever stopped
+ * CI runs the script suite as three shards in parallel. If the split ever stopped
  * covering the registered list exactly once, a shard would report green for
  * suites nobody ran, and the gate would still pass. This checks the split
  * itself: no gap, no duplicate, no empty shard, and no silent fallback to the
