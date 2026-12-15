@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { cursorAdvances } from "../feedTailCursor";
+import { cursorAdvances, encodeFeedTailCursor, parseFeedTailCursor } from "../feedTailCursor";
+import { signFeedTailCursor, readFeedTailCursor } from "../feedTailCursorSigning";
 
 // Owner, 15 Dec: a page never hands back a cursor that does not move. Measured live on an exhausted filter set: pages
 // two to four served 0 new rows while hasNextPage stayed true and the cursors alternated. The walk is a keyset walk, so
@@ -19,5 +20,49 @@ describe("cursorAdvances", () => {
     expect(cursorAdvances({ at: null, id: id(5) }, { at: null, id: id(5) })).toBe(false);
     expect(cursorAdvances({ at: null, id: id(5) }, { at, id: id(1) })).toBe(false);
     expect(cursorAdvances({ at, id: id(5) }, { at: null, id: id(1) })).toBe(true);
+  });
+});
+
+describe("the cursor carries the rung the batch is walking", () => {
+  const base = { at: "2026-12-15T00:00:00+00:00", id: "0039ac68-81a5-433a-84f3-7ea8911f11e3" };
+  it("round-trips a rung, and a strict batch keeps the three-part shape it always had", () => {
+    expect(encodeFeedTailCursor(base)).toBe(`t1|${base.at}|${base.id}`);
+    expect(parseFeedTailCursor(encodeFeedTailCursor(base))).toEqual(base);
+    const withRung = { ...base, rung: "job_type" };
+    expect(parseFeedTailCursor(encodeFeedTailCursor(withRung))).toEqual(withRung);
+  });
+  it("reads a cursor written before rungs existed as strict, not as invalid", () => {
+    expect(parseFeedTailCursor(`t1|${base.at}|${base.id}`)).toEqual(base);
+  });
+  it("refuses a rung it did not write, and refuses a cursor nobody signed", async () => {
+    expect(parseFeedTailCursor(`t1|${base.at}|${base.id}|Not A Rung`)).toBeNull();
+    // A fifth segment is a signature now. Parsing still reads the position - a caller may inspect a cursor it holds - but
+    // trusting it needs the secret, and every failure is the same answer: null, which the route treats as "no cursor".
+    const secret = "test-secret";
+    const signed = await signFeedTailCursor({ ...base, rung: "job_type" }, secret);
+    expect((await readFeedTailCursor(signed, secret))?.rung).toBe("job_type");
+    // Edited rung, unsigned, wrong secret and a truncated signature are all "no cursor".
+    expect(await readFeedTailCursor(signed.replace("|job_type|", "|role|"), secret)).toBeNull();
+    expect(await readFeedTailCursor(encodeFeedTailCursor({ ...base, rung: "job_type" }), secret)).toBeNull();
+    expect(await readFeedTailCursor(signed, "other-secret")).toBeNull();
+    expect(await readFeedTailCursor(signed.slice(0, -1), secret)).toBeNull();
+    // A strict cursor is signed too (owner, 15 Dec): every cursor this route issues carries a signature, so an unsigned
+    // one is a legacy or foreign cursor and reads as no cursor - the strict first page, never an error.
+    expect(await readFeedTailCursor(encodeFeedTailCursor({ ...base }), secret)).toBeNull();
+    expect(await readFeedTailCursor(`t1|${base.at}|${base.id}`, secret)).toBeNull();
+  });
+  it("signs a strict batch with an empty rung segment and reads it back as strict", async () => {
+    const secret = "test-secret";
+    const signed = await signFeedTailCursor({ ...base }, secret);
+    expect(signed.split("|")).toHaveLength(5);
+    expect(signed.split("|")[3]).toBe("");
+    expect(await readFeedTailCursor(signed, secret)).toEqual(base);
+    expect(await readFeedTailCursor(signed.replace(/^t1\|/, "t2|"), secret)).toBeNull();
+  });
+  it("still advances on the same keyset, rung or no rung", () => {
+    const from = { at: base.at, id: base.id, rung: "job_type" };
+    const older = { at: "2026-12-14T00:00:00+00:00", id: base.id, rung: "job_type" };
+    expect(cursorAdvances(from, older)).toBe(true);
+    expect(cursorAdvances(older, from)).toBe(false);
   });
 });

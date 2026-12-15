@@ -86,7 +86,7 @@ import {
 } from "@/lib/jobs/filterValueLabels";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
-import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
+import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextContinuation, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
 import { passesFilter } from "@/lib/jobs/relaxedRow";
 /** Pages a single reader gesture may pull beyond the lookahead while the feed keeps yielding rows. */
 const PAGE_GESTURE_CEILING = 6;
@@ -1995,9 +1995,11 @@ function JobsPageInner() {
     let requested = 0;
     let grew = false;
     let stalled = false;
+    // The server said there is more and handed no continuation: the held cursor is kept and the reader gets Retry.
+    let missingContinuation = false;
 
     try {
-    while (!stalled && gen === chainGenRef.current && hasNextPageRef.current && loadedPageRef.current < refillTargetRef.current) {
+    while (!stalled && !missingContinuation && gen === chainGenRef.current && hasNextPageRef.current && loadedPageRef.current < refillTargetRef.current) {
       const nextPage = loadedPageRef.current + 1;
       const sentCursor = cursorRef.current;
       requested++;
@@ -2078,14 +2080,20 @@ function JobsPageInner() {
             // Re-ranking may place new cards above the reader; remember their card to hold it in place.
             scrollAnchorRef.current ??= readScrollAnchor();
           }
-          stalled = isStalledCursor(sentCursor, res, seenCursorsRef.current);
+          const continuation = nextContinuation(sentCursor, res);
+          missingContinuation = continuation.missing;
+          stalled = !continuation.missing && isStalledCursor(sentCursor, res, seenCursorsRef.current);
           if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
           liveJobsRef.current = nextRows;
           setLiveJobs(nextRows);
           setHasNextPage(Boolean(res.hasNextPage));
-          setPage(nextPage);
-          loadedPageRef.current = nextPage;
-          cursorRef.current = res.nextCursor ?? null;
+          // A page whose continuation went missing does not advance the counter: Retry re-asks this same request, so the
+          // page number and the cursor it holds stay in step.
+          if (!continuation.missing) {
+            setPage(nextPage);
+            loadedPageRef.current = nextPage;
+          }
+          cursorRef.current = continuation.cursor;
           tailCursorRef.current = res.tailCursor ?? null;
           hasNextPageRef.current = Boolean(res.hasNextPage);
           if (res.totalCount) setTotalCount(res.totalCount);
@@ -2114,6 +2122,12 @@ function JobsPageInner() {
     if (outcome === "stale") return;
     if (outcome === "error") {
       // Recovery is the Retry button at this same continuation, never a queued refill.
+      pendingRefillRef.current = false;
+      setLoadMoreError(true);
+      return;
+    }
+    if (missingContinuation) {
+      // Retry at this same continuation (the sent cursor is still held), never a queued refill and never a restart.
       pendingRefillRef.current = false;
       setLoadMoreError(true);
       return;

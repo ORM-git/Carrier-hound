@@ -62,7 +62,10 @@ import { markDegradedRows } from "@/lib/jobs/degradedRowMarking";
 import { readLadderTail } from "@/lib/jobs/ladderTailRead";
 import { strictContinuationCovers, strictContinuationWindow } from "@/lib/jobs/strictContinuation";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
-import { encodeFeedTailCursor, parseFeedTailCursor, cursorAdvances } from "@/lib/pagination/feedTailCursor";
+import { cursorAdvances } from "@/lib/pagination/feedTailCursor";
+// Signing and verification are server-only: the key never enters the client graph (service.ts, which the feed page
+// imports, reads and mints the browser's own local tail cursor with the plain encode/parse helpers only).
+import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursorSigning";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { categoryFilterOrClause, categoryFilterSpec, matchesCategorySpec } from "@/lib/jobs/categoryTitleFallback";
@@ -538,7 +541,11 @@ async function getHandler(
     // Owner, 11 Dec: a deep page must not walk everything above it. With a cursor the db-paged feed reads the rows
     // after that anchor instead of OFFSETting into the list: same (posted_at DESC, id DESC) order, same rows, but the
     // cost stops growing with depth. The page param stays for a first request and for any caller without a cursor.
-    const dbCursor = dbPaging ? parseFeedTailCursor(searchParams.get("cursor")) : null;
+    // The cursor is signed (owner, 15 Dec, via main): an edited rung, an edited anchor, a truncated signature and a cursor
+    // minted before this change all read as "no cursor", which is the strict batch. Nothing in the response says which of
+    // them it was. The secret is read once, here, before any of the three cursors is read.
+    const cursorSecret = feedCursorSecret(cfEnv);
+    const dbCursor = dbPaging ? await readFeedTailCursor(searchParams.get("cursor"), cursorSecret) : null;
     // Unfiltered For You with the same flag: the ranked pool (top ~RECOMMENDED_POOL_SIZE newest relevant rows) stays,
     // then the list continues with DB-paged newest-first rows older than the pool, so it ends with inventory, not the pool.
     // Owner, 11 Dec: a signed-in reader keeps a tail past the ranked pool, filtered or not, because that is what the
@@ -554,13 +561,34 @@ async function getHandler(
     // itself from the pool's last row) and cursor (the client sends the anchor the previous page handed back, so the
     // cost stops growing with depth - measured on jobs_public: 40th page 1,274 ms by OFFSET, 45 ms by cursor,
     // against 24 ms for the first page either way). A cursor request has no meaningful page, so from/to must not slice.
-    const tailCursor = tailOn ? parseFeedTailCursor(searchParams.get("cursor")) : null;
+    const tailCursor = tailOn ? await readFeedTailCursor(searchParams.get("cursor"), cursorSecret) : null;
     // A cursor from the feed page's own load-more, on the paths that are not db-paged or tail-paged. The client has
     // always sent it (src/app/jobs/page.tsx stores nextCursor and hands it back); this route ignored it on the ranked
     // path and answered by page number instead, which is how pages 3..7 of a personalized feed came back as the same
     // window: the composed list is rebuilt per request, and a page number is not an anchor in it. Measured live on
     // 2ed60974 with his saved roles: page 3, 4, 5, 6 and 7 were one window, hasNextPage true throughout.
-    const feedCursor = !dbPaging && !tailOn ? parseFeedTailCursor(searchParams.get("cursor")) : null;
+    const feedCursor = !dbPaging && !tailOn ? await readFeedTailCursor(searchParams.get("cursor"), cursorSecret) : null;
+    // Owner, 15 Dec, via main, the rule that replaces the cascade: one relaxed rung per batch, in order, never skipping,
+    // and a page that underfills ends short rather than borrowing the next rung. The rung lives server-side and ONLY in
+    // the cursor: no cursor means the strict batch, and there is no rung a client can send back (a rung the
+    // client could send would serve rows outside the reader's filters to anyone who can edit a query string). A short
+    // page is normal on this feed, so page length is never what steps the ladder - the rung in the cursor is.
+    const cursorRung = feedCursor?.rung ?? null;
+    // Set when this batch walks a rung rather than the strict pool, and the rung it starts from (null = the first rung).
+    let rungWalk = false;
+    let rungWalkStart: Relaxation | null = null;
+    // The rung the next request must walk, when this batch decided it (undefined = the page's own length decides).
+    let rungWalkNext: Relaxation | null | undefined = undefined;
+    // "Does this rung have a row below this anchor?" - assigned where the ladder plan lives, asked where the cursor is
+    // minted. A short page hands on the next rung only if that rung actually has something: otherwise the reader gets an
+    // empty page in the middle of the feed, which reads as a broken list rather than an end.
+    let rungProbe: ((rung: Relaxation, anchor: { at: string | null; id: string }) => Promise<boolean>) | null = null;
+    let mintedEnd = false;
+    // A cursor was handed on that carries the next rung: the promise and the cursor are one decision (owner, 15 Dec).
+    let cursorCarriesRung = false;
+    // A rung read that did not answer: the page is degraded, and the walk stays on that rung rather than stepping past
+    // rows nobody has seen.
+    let rungReadFailed = false;
     const tailPageByCursor = Boolean(tailCursor);
     // 9b checks (Preferences sheet) run before the pool query is built; the query itself applies them in step 9b.
     // Company constraints need the jobs.company column: without it, fail rather than silently broaden.
@@ -619,38 +647,11 @@ async function getHandler(
     };
 
     // Which relaxation names to put on a terminal row: the filters this request actually set, in ladder vocabulary.
-    const relaxedRungsFor = (filters: typeof strictFilters): Relaxation[] => [
-      // Read from the same plan the ladder steps, in the same order (Main, 14 Dec: one order in the code, not two).
-      // This used to be its own hand-written list, which could name a terminal row in an order the stepping never
-      // took - and did: it put the category before the country while the plan had them the other way round.
-      ...planRungs({
-        date: Boolean(filters.date),
-        job_type: Boolean(filters.jobType && filters.jobType.trim() && filters.jobType.trim().toLowerCase() !== "all"),
-        seniority: Boolean(
-          (filters.level && filters.level.trim() && filters.level.trim().toLowerCase() !== "all")
-          || (filters.experience && !["all", "all experience"].includes(filters.experience.trim().toLowerCase())),
-        ),
-        place: Boolean(filters.location && filters.location.trim() && filters.location.trim().toLowerCase() !== "all"),
-        category: Boolean(filters.category && filters.category.trim() && filters.category.trim().toLowerCase() !== "all"),
-        other_countries: Boolean(filters.countryCode && filters.countryCode.trim() && filters.countryCode.trim().toLowerCase() !== "all"),
-      }).map((rung) => RUNG_RELAXATION[rung]),
-      // The one filter the terminal state clears that is not a rung: a relaxed work model answers a "Remote" chip with
-      // on-site rows, so it never steps, but the tail does clear it and the row has to say so.
-      ...(filters.workModel || filters.remoteOnly ? (["work_model"] as Relaxation[]) : []),
-    ];
     // The terminal read drops the reader's SAVED country and places as well as every request filter (the cursor
     // terminal reads clear `locations`/`country`/`countryCode` before they read). Those are filters too, so rows that
     // came back because they gave way have to say so. Without this the app's own request shape - which carries no
     // filter params at all, only a cursor - served terminal rows from outside the reader's country with
     // `x-cm-relaxed: none`, i.e. silently widened, which is the one thing the marking exists to prevent.
-    const terminalRungsFor = (filters: typeof strictFilters, savedAnswers: any): Relaxation[] => {
-      const rungs = relaxedRungsFor(filters);
-      const savedCountry = Boolean(
-        savedAnswers?.country || savedAnswers?.countryCode || (savedAnswers?.locations?.length ?? 0) > 0,
-      );
-      if (savedCountry && !rungs.includes("other_countries")) rungs.push("other_countries");
-      return rungs;
-    };
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
@@ -1681,7 +1682,14 @@ async function getHandler(
         if (at === accAt && String(j.id) < String(acc.id)) return j;
         return acc;
       }, null);
-      if (window && anchorRow) {
+      // A rung batch reads only its own rung (below, where the ladder plan lives); the strict pool was already walked,
+      // and a strict row served here would put two rungs on one page - the exact mixing this change removes.
+      if (feedCursor && cursorRung) {
+        rungWalk = true;
+        rungWalkStart = cursorRung as Relaxation;
+        skipTierContinuation = tierBudgetLeftMs <= 0;
+      }
+      if (!rungWalk && window && anchorRow) {
         const strictOutcome = await withQueryBudget(
           buildPoolQuery(
             answers, false, false,
@@ -1715,77 +1723,18 @@ async function getHandler(
             // window to fill it is the defect this exists to remove.
             strictContinuationRows = admitted;
             strictContinuationCovered = true;
-            skipTierContinuation = true;
             cursorPageServed = true;
-            // Owner 14 Dec ("Wo niche nhi jaa rha he"): a short cursor page used to end the feed. Measured signed in on
-            // marketing + IN + full-time: page 1 served 25, page 2 served 22 and answered hasNextPage false with no
-            // cursor, while the same position on the offset path served a full 25 and kept going. The strict filters
-            // were genuinely finished below the anchor - what was missing is the step the rest of the route already
-            // takes: carry on in the terminal state from the last row actually served, one rung at a time, marked.
-            const lastStrict = admitted[admitted.length - 1];
-            const need = Math.max(0, pageSize - admitted.length);
-            if (need > 0 && lastStrict) {
-              const terminalOutcome = await readTerminalRead(() => withQueryBudget(
-                // The reader's saved answers carry their own country and places, and those are filters too: passing
-                // `answers` unchanged here kept the terminal read inside India, which is why the first version of this
-                // change answered nothing for a reader with a saved country and the feed still ended (measured live on
-                // e4947140: 25 + 23 rows, hasNextPage false). Cleared the same way the other-countries rung clears them.
-                buildPoolQuery({ ...answers, locations: [], country: null, countryCode: null }, true, false, { cursor: { postedAt: (lastStrict as any).posted_at ?? null, id: String(lastStrict.id) }, from: 0, to: need, keyset: true }, TERMINAL_FILTERS),
-                Math.min(1200, TIER_QUERY_CAP_MS),
-              ));
-              const terminalRan = terminalOutcome.kind === "ok" && !terminalOutcome.result?.error;
-              const terminalRows = terminalRan ? admitRows(terminalOutcome.result?.data || []) : [];
-              const fill = terminalRows.slice(0, need);
-              if (fill.length > 0) {
-                const givenWay = terminalRungsFor(strictFilters, answers);
-                if (!tierProvenance) tierProvenance = new Map();
-                for (const row of fill) tierProvenance.set(String(row.id), { tier: 1, relaxations: givenWay });
-                strictContinuationRows = [...admitted, ...fill];
-              }
-              if (terminalRan) {
-                // Evidence, not arithmetic: a probe row past what this page took is what says there is more.
-                strictContinuationHasNext = terminalRows.length > need;
-              } else {
-                // The read did not answer, so this page has no evidence about what is below it. Keep the rows in hand
-                // and keep the chain open: the next request re-asks the same position from the last row served.
-                cursorTerminalFailed = true;
-                log.warn("Cursor terminal read did not answer; the page keeps its rows and the chain stays open", {
-                  pageSize, served: admitted.length, need,
-                });
-              }
-            }
+            // Owner, 15 Dec: the strict filters are finished below this anchor, and a page that underfills ends short.
+            // It does not borrow the next rung to fill itself; the rung it hands on rides in the cursor this page
+            // returns, and the next request walks that rung from the last row served here.
+            strictContinuationHasNext = true;
+            skipTierContinuation = tierBudgetLeftMs <= 0;
           } else if (feedCursor) {
-            // The strict filters are finished below this anchor. The reader's filters have genuinely run out, so the
-            // feed continues in its terminal state - every filter dropped except the salary floor - read by the SAME
-            // keyset anchor, so it cannot repeat a window and it cannot end while the corpus has rows. Every row it
-            // adds says which filters gave way, and the relaxation names are the ones this request actually set.
-            const terminalOutcome = await readTerminalRead(() => withQueryBudget(
-              // The saved country and places are filters too, and this read is the one that drops every filter: passing
-              // `answers` unchanged kept the terminal state inside the reader's own country, which is the same defect
-              // the fill branch above was fixed for. TERMINAL_FILTERS clears the request's countryCode, not the saved
-              // answers', so both have to be cleared here.
-              buildPoolQuery({ ...answers, locations: [], country: null, countryCode: null }, true, false, { cursor: { postedAt: feedCursor.at, id: feedCursor.id }, from: 0, to: pageSize, keyset: true }, TERMINAL_FILTERS),
-              Math.min(1200, TIER_QUERY_CAP_MS),
-            ));
-            const terminalRan = terminalOutcome.kind === "ok" && !terminalOutcome.result?.error;
-            const terminalRows = terminalRan ? admitRows(terminalOutcome.result?.data || []).slice(0, pageSize) : [];
-            if (terminalRows.length > 0) {
-              strictContinuationRows = terminalRows;
-              strictContinuationCovered = true;
-              skipTierContinuation = true;
-              cursorPageServed = true;
-              const givenWay = terminalRungsFor(strictFilters, answers);
-              if (!tierProvenance) tierProvenance = new Map();
-              for (const row of terminalRows) tierProvenance.set(String(row.id), { tier: 1, relaxations: givenWay });
-            } else if (!terminalRan) {
-              // Below the anchor the strict filters are finished and the terminal read did not answer. There is nothing
-              // to serve on this page, but that is not the end of the list either: keep the position the request came
-              // in with, so the next request asks the same place again instead of the feed closing here.
-              cursorTerminalFailed = true;
-              log.warn("Cursor terminal read did not answer at the end of the strict rows; the chain stays open", {
-                pageSize,
-              });
-            }
+            // Nothing strict is left below this anchor. The batch walks the ladder from its first rung, and serves that
+            // one rung only: an empty page cannot promise another, and the page must never show two rungs at once.
+            rungWalk = true;
+            rungWalkStart = null;
+            skipTierContinuation = tierBudgetLeftMs <= 0;
           }
         } else {
           log.warn("Strict continuation query failed; the ladder decides as before");
@@ -1856,12 +1805,93 @@ async function getHandler(
         const spec = relaxTier[relaxation as Relaxation];
         return spec?.answers ? spec.answers(answers) : answers;
       };
+      // A limit-1 read that decides whether a rung can be promised at all - NOT an optimisation: delete it and a short
+      // page hands the reader an empty page in the middle of the feed, which reads as a broken product (owner, 15 Dec,
+      // via main: the probe stays, one indexed read on the rung's own filters is cheap next to that). A probe that cannot
+      // answer returns true, so a failing probe hands the rung on and never fails the page it was protecting.
+      rungProbe = async (rung: Relaxation, anchor: { at: string | null; id: string }) => {
+        const probeSpec = relaxTier[rung]!;
+        const probeOutcome = await readTerminalRead(() => withQueryBudget(
+          buildPoolQuery(tierAnswersFor(rung), false, false,
+            { cursor: { postedAt: anchor.at, id: anchor.id }, from: 0, to: 0, keyset: true },
+            { ...strictFilters, ...probeSpec.filters }, Boolean(probeSpec.worldwideOnly)),
+          Math.max(400, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())),
+        ));
+        // A probe that could not run is not proof of an empty rung: keep the chain open rather than end a feed on a read
+        // that did not answer.
+        if (probeOutcome.kind !== "ok" || probeOutcome.result?.error) return true;
+        const probeRows = admitRows(probeOutcome.result?.data || []).filter((j: any) => !probeSpec.worldwideOnly || (j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")));
+        return probeRows.length > 0;
+      };
+      // The rung batch: ONE rung, read from the same keyset anchor, in ladder order, never skipping. A rung that is dry
+      // below the anchor is passed over only because it served nothing (so the page still shows a single rung), and the
+      // next request starts at the rung this one stopped on.
+      if (rungWalk) {
+        let idx = rungWalkStart ? declaredOrder.indexOf(rungWalkStart) : 0;
+        let served: any[] = [];
+        let more = false;
+        let servedRung: Relaxation | null = null;
+        while (idx >= 0 && idx < declaredOrder.length && served.length === 0) {
+          const rung = declaredOrder[idx];
+          const spec = relaxTier[rung]!;
+          // Behind the same seam as every other read that decides whether the list goes on, so a test can make exactly
+          // this read not answer (owner, 14 Dec: the chain must not shorten because a read was slow).
+          const rungOutcome = await readTerminalRead(() => withQueryBudget(
+            buildPoolQuery(tierAnswersFor(rung), false, false,
+              { cursor: { postedAt: feedCursor ? feedCursor.at : null, id: String(feedCursor ? feedCursor.id : "") }, from: 0, to: pageSize, keyset: true },
+              { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly)),
+            Math.max(400, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())),
+          ));
+          if (rungOutcome.kind !== "ok" || rungOutcome.result?.error) {
+            rungReadFailed = true;
+            // A rung that could not be read is not a rung that is empty: keep the walk where it is and let the page end
+            // short, so the next request asks the same rung again rather than stepping past rows nobody has seen.
+            log.warn("Rung read did not answer; the walk stays on this rung", { rung, error: (rungOutcome as any)?.error?.message || (rungOutcome as any)?.result?.error?.message });
+            servedRung = rung;
+            rungWalkNext = rung;
+            idx = -1;
+            break;
+          }
+          const rawRung: any[] = rungOutcome.result?.data || [];
+          // The T7 hard guarantee, same as the fan-out's: never a restricted-region or on-site row from the other-countries rung.
+          const admittedRung = admitRows(rawRung).filter((j: any) => !spec.worldwideOnly || (j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")));
+          if (admittedRung.length > 0) {
+            more = admittedRung.length > pageSize;
+            served = admittedRung.slice(0, pageSize);
+            servedRung = rung;
+            for (const row of served) rowsById.set(String(row.id), row);
+          } else {
+            // Dry below this anchor. Nothing was served, so stepping on does not mix two rungs on the page.
+            idx += 1;
+          }
+        }
+        if (served.length > 0 && servedRung) {
+          if (!tierProvenance) tierProvenance = new Map();
+          for (const row of served) {
+            // Every row on a rung page names the one rung that let it in. Nothing else is marked on the card (owner,
+            // 15 Dec): the provenance is data, and the chip keeps reading the reader's own category.
+            tierProvenance.set(String(row.id), { tier: (servedRung ? declaredOrder.indexOf(servedRung) : 0) + 1, relaxations: [servedRung] });
+          }
+          strictContinuationRows = served;
+          cursorPageServed = true;
+          const nextRung = more ? servedRung : (declaredOrder[declaredOrder.indexOf(servedRung) + 1] ?? null);
+          strictContinuationHasNext = more || Boolean(nextRung);
+          rungWalkNext = nextRung;
+        } else if (rungWalkNext === undefined) {
+          // Every rung is dry below this anchor: the list genuinely ends here.
+          rungWalkNext = null;
+        }
+        // A rung batch is never served from the strict pool's page window: what this batch found is the page, even when
+        // that is nothing (the strict rows above the anchor were already served, and re-slicing the pool here is how a
+        // cursor page came back with rows it had already shown).
+        cursorPageServed = true;
+      }
       // Owner, 10 Dec: the cascade runs at most TIER_QUERY_CONCURRENCY queries at a time instead of one after
       // another. Each tier is an independent query composed afterwards in declared order, so the composed list is
       // identical (tierFanout.ts keeps the sequential contract, and tierFanout.test.ts pins it); the request just
       // stops paying eight round trips end to end.
       const tierFanout = await runTierFanout<any>({
-        order: declaredOrder,
+        order: [],
         concurrency: TIER_QUERY_CONCURRENCY,
         // A page is covered either by rows or by the clock: once the budget is spent, stop starting rungs.
         covered: () => Date.now() >= tierDeadline || pools.reduce((n, p) => n + p.jobs.length, 0) > to + 1,
@@ -1937,7 +1967,12 @@ async function getHandler(
     // No rung count guard and no degraded guard (owner, 13 Dec: "list rukna nhi chyiye"): with no rung the terminal state
     // is the unfiltered feed itself, and a degraded pool that came back short needs the continuation most. A feed that
     // ends is the defect this exists to fix.
-    if (tierContinuationOn && !dbPaging && !cachedIds && !strictContinuationCovered && !cursorPageServed && to + 1 > composedLength) {
+    // Owner, 15 Dec, via main: the terminal fill - every filter dropped at once to keep the list going - is retired. It
+    // was the cascade, and the rung walk in the cursor replaces it: one rung per batch, in order, and a page that
+    // underfills ends short instead of borrowing the next rung. The code is kept below, unreachable, so the next person
+    // can see what it did and why it stopped rather than finding a hole where a fill used to be.
+    const TERMINAL_FILL_ENABLED = false;
+    if (TERMINAL_FILL_ENABLED && tierContinuationOn && !dbPaging && !cachedIds && !strictContinuationCovered && !cursorPageServed && to + 1 > composedLength) {
       // Every filter gives way here EXCEPT the salary floor: a terminal page is still the reader's feed, and a stated
       // floor is not something the feed gets to overrule. Only `belowFloor=1` (which has already cleared it above) can.
       const terminalFilters = TERMINAL_FILTERS;
@@ -2419,7 +2454,7 @@ async function getHandler(
       jobs: formattedJobs,
       // A page whose tail or terminal read did not answer is still a page, but it is a degraded one, and the reader (and
       // anything watching) is told so in the data rather than being left to infer it from a cursor that never moves.
-      ...(tailFailed || cursorTerminalFailed ? { degraded: "tail-unavailable" } : {}),
+      ...(tailFailed || cursorTerminalFailed || rungReadFailed ? { degraded: "tail-unavailable" } : {}),
       // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
       totalCount: feedNoCount ? null : totalCount,
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
@@ -2427,7 +2462,7 @@ async function getHandler(
       // it hands back a null anchor, so the next request reads the null-posted segment once instead of re-walking it.
       // A null-anchored page advances within that segment by id, so a full page of nulls cannot loop either.
       ...(dbPaging
-        ? (() => {
+        ? await (async () => {
             const pageRows = dbPageRows.slice(0, pageSize);
             const lastRow = pageRows[pageRows.length - 1];
             // No probe row past this page means nothing follows it, so there is no cursor to hand back. Without this
@@ -2435,17 +2470,17 @@ async function getHandler(
             // still returned a cursor, and the next request walked into an empty page to find that out.
             if (!dbHasNext) return {};
             if (dbCursor && dbCursor.at === null) {
-              return lastRow ? { nextCursor: encodeFeedTailCursor({ at: null, id: String(lastRow.id) }) } : {};
+              return lastRow ? { nextCursor: await signFeedTailCursor({ at: null, id: String(lastRow.id) }, cursorSecret) } : {};
             }
             if (lastRow?.posted_at) {
               return pageRows.length < pageSize
-                ? { nextCursor: encodeFeedTailCursor({ at: null, id: NULL_SEGMENT_HEAD }) }
-                : { nextCursor: encodeFeedTailCursor({ at: lastRow.posted_at, id: String(lastRow.id) }) };
+                ? { nextCursor: await signFeedTailCursor({ at: null, id: NULL_SEGMENT_HEAD }, cursorSecret) }
+                : { nextCursor: await signFeedTailCursor({ at: lastRow.posted_at, id: String(lastRow.id) }, cursorSecret) };
             }
             return {};
           })()
         : tailActive
-          ? (() => {
+          ? await (async () => {
               if (!tailHasNext) return {};
               // The anchor is the OLDEST row served, taken from the rows in the list's own order. tailPageRows is
               // rankContinuation output - its last element is the lowest-scored, not the oldest - so anchoring on it
@@ -2454,10 +2489,10 @@ async function getHandler(
               const oldest = tailRows.length ? tailRows[tailRows.length - 1] : paginatedJobs[paginatedJobs.length - 1];
               if (!oldest) return {};
               return oldest.posted_at
-                ? { nextCursor: encodeFeedTailCursor({ at: oldest.posted_at, id: String(oldest.id) }) }
-                : { nextCursor: encodeFeedTailCursor({ at: null, id: String(oldest.id) }) };
+                ? { nextCursor: await signFeedTailCursor({ at: oldest.posted_at, id: String(oldest.id) }, cursorSecret) }
+                : { nextCursor: await signFeedTailCursor({ at: null, id: String(oldest.id) }, cursorSecret) };
             })()
-          : (() => {
+          : await (async () => {
               // Any answer that carries a full page can be continued, degraded or not: the rows in hand anchor the
               // next request and the client needs nothing else. Emitting the anchor only on the happy path is why
               // every degraded reason reintroduced the same false end-of-list - first deadline-fallback, then
@@ -2470,7 +2505,7 @@ async function getHandler(
                 // of budget. With no rows in hand there is no position to advance to, so the incoming cursor is kept.
                 const lastServed = paginatedJobs[paginatedJobs.length - 1];
                 if (lastServed) {
-                  return { nextCursor: encodeFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }) };
+                  return { nextCursor: await signFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }, cursorSecret) };
                 }
                 // Owner, 15 Dec: a page that served nothing and whose terminal read did not answer ends the list. Echoing
                 // the cursor it was called with turned one failed read into a permanent re-serve - the client cannot tell
@@ -2490,7 +2525,7 @@ async function getHandler(
                 // body instead of being hidden behind a cursor that does not move.
                 const lastServedRow = paginatedJobs[paginatedJobs.length - 1];
                 return lastServedRow
-                  ? { nextCursor: encodeFeedTailCursor(lastServedRow.posted_at ? { at: lastServedRow.posted_at, id: String(lastServedRow.id) } : { at: null, id: String(lastServedRow.id) }) }
+                  ? { nextCursor: await signFeedTailCursor(lastServedRow.posted_at ? { at: lastServedRow.posted_at, id: String(lastServedRow.id) } : { at: null, id: String(lastServedRow.id) }, cursorSecret) }
                   : {};
               }
               // Owner, 15 Dec: a continued page must advance. If the last row it served is not strictly below the anchor
@@ -2507,9 +2542,34 @@ async function getHandler(
                 }
               }
               const last = paginatedJobs[paginatedJobs.length - 1];
-              return last && formattedJobs.length >= pageSize
-                ? { nextCursor: encodeFeedTailCursor(last.posted_at ? { at: last.posted_at, id: String(last.id) } : { at: null, id: String(last.id) }) }
-                : {};
+              // Owner, 15 Dec: the rung rides in the cursor. A full page stays on the rung it is walking; a page that
+              // came up short has finished that rung, so the next request starts one rung further down - and when there
+              // is no rung left, there is no cursor, because the last rung either fills or ends.
+              const fullPage = formattedJobs.length >= pageSize;
+              // A rung walk that reached the end of the last rung says so with null, and null means no cursor at all:
+              // a full page there is the end, not a page with a rung-less cursor that would restart the strict walk.
+              let mintedRung: Relaxation | null = rungWalkNext !== undefined
+                ? rungWalkNext
+                : fullPage
+                  ? (cursorRung as Relaxation | null)
+                  : (cursorRung
+                      ? ((ladderRungs[ladderRungs.indexOf(cursorRung as Relaxation) + 1] ?? null) as Relaxation | null)
+                      : ((ladderRungs[0] ?? null) as Relaxation | null));
+              if (!last) return {};
+              if (!fullPage && mintedRung && rungProbe) {
+                // The page came up short, so the rung it would hand on has to prove it has a row below this anchor. A
+                // rung that does not is passed over (nothing was served from it, so no page shows two rungs), and when
+                // none of them has anything the list ends here rather than on an empty page.
+                const anchor = { at: (last as any).posted_at ?? null, id: String(last.id) };
+                while (mintedRung && !(await rungProbe(mintedRung, anchor))) {
+                  const idx = ladderRungs.indexOf(mintedRung);
+                  mintedRung = idx >= 0 ? ((ladderRungs[idx + 1] ?? null) as Relaxation | null) : null;
+                }
+                if (!mintedRung) { mintedEnd = true; return {}; }
+              }
+              if (mintedRung === null && !(fullPage && rungWalkNext === undefined)) return {};
+              if (mintedRung) cursorCarriesRung = true;
+              return { nextCursor: await signFeedTailCursor({ at: last.posted_at ?? null, id: String(last.id), rung: mintedRung }, cursorSecret) };
             })()),
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       // Always present, always a boolean, on every path (QA live, 11 Dec). It used to be omitted unless one of three
@@ -2534,10 +2594,18 @@ async function getHandler(
               // Evidence, not arithmetic: a cursor page that came up short carries the terminal rows it continued with,
               // and strictContinuationHasNext is the probe row past them. Nothing here consults a cached list, because
               // a cached request never reaches the cursor path (the cache is only read when the ladder is off).
-              : tailFailed || cursorTerminalFailed || ladderTailHasNext || strictContinuationHasNext || formattedJobs.length >= pageSize,
+              // A page that ended short because a rung is still ahead of it is not the end of the list: the cursor it
+              // carries says which rung the next request walks (owner, 15 Dec).
+              : tailFailed || cursorTerminalFailed || ladderTailHasNext || strictContinuationHasNext || formattedJobs.length >= pageSize || Boolean(rungWalkNext) || cursorCarriesRung,
       // A stuck walk is the end of the list, whatever the branches above believed (owner, 15 Dec): no cursor, and no
       // promise of another page for a page that served the window it was already given.
       ...(cursorStuck ? { nextCursor: undefined, hasNextPage: false } : {}),
+      // The rung walk reached the end of its last rung: that is the end of the list, whatever a full page would otherwise
+      // have promised. The cursor and the promise are the same decision and are made once (owner, 15 Dec).
+      ...(rungWalkNext === null ? { hasNextPage: false } : {}),
+      // The probe above decided there is nothing left to widen to: the page that says so also says the list is over,
+      // instead of promising a page that would come back empty.
+      ...(mintedEnd ? { hasNextPage: false } : {}),
       // Which filters gave way to fill this page. Absent when every row is a strict match, so a filtered feed that
       // needed no widening answers exactly as it did before.
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
@@ -2788,11 +2856,18 @@ async function cheapDegradedResponse(
     // Anchoring at the cheap read's last row resumed after rows the walk had not reached, or past a band it had, which
     // is how a reload lost cards. The answer hands back the cursor it was called with and says there is more.
     const incomingCursor = params.get("cursor");
+    // This answer mints a cursor too, so it signs with the same secret the rest of the route uses. A cursor this path
+    // handed back unsigned would read as "no cursor" on the next request and restart the feed at page one.
+    const cursorSecret = feedCursorSecret(cfEnv);
     const lastServed = jobs.length ? rows[Math.min(rows.length, jobs.length) - 1] : null;
+    // An unverifiable cursor is treated as no cursor everywhere else in the route, so it is treated as no cursor here
+    // too - including for the promise of another page. Echoing a cursor we cannot verify, or promising more because
+    // one arrived, is a promise made without evidence (owner, 15 Dec).
+    const incomingCursorVerified = incomingCursor ? Boolean(await readFeedTailCursor(incomingCursor, cursorSecret)) : false;
     const anchor = incomingCursor
-      ? { nextCursor: incomingCursor }
+      ? { nextCursor: incomingCursorVerified ? incomingCursor : undefined }
       : lastServed
-        ? { nextCursor: encodeFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }) }
+        ? { nextCursor: await signFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }, cursorSecret) }
         : {};
     // A guest is genuinely Free (no session, no answers); a signed-in reader's entitlement is unknown here, so the body
     // omits isPro rather than asserting false and flags the unknown instead. The client keeps its own answer when the
@@ -2802,7 +2877,9 @@ async function cheapDegradedResponse(
       totalCount: null,
       degraded: reason,
       ...relaxedBody,
-      hasNextPage: incomingCursor ? true : Boolean(jobs.length),
+      // True only when the cursor verified, or when there is no cursor and this page carries rows. A request that
+      // arrived with an unverifiable cursor is a request with no cursor.
+      hasNextPage: incomingCursorVerified ? true : Boolean(jobs.length),
       // A resolved Pro reader is told Pro, and the rows above are theirs to read. Only a request whose entitlement is
       // still unknown says so, instead of claiming Free.
       ...(proShape ? { isPro: true } : signedIn ? { entitlementUnknown: true } : { isPro: false }),
