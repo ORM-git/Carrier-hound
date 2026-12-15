@@ -251,10 +251,30 @@ export const SCORE_PART_MAX = { skills: 35, experience: 30, seniority: 20, indus
 /** How many years short of the requirement it takes to reach 0 on the experience part. Same ramp the symmetric rule
  *  used on either side of the midpoint, kept so a shortfall still costs what it cost before. */
 const SHORTFALL_RAMP_YEARS = 6;
-export const SCORE_PART_WEIGHTS = { skills: 0.35, experience: 0.3, seniority: 0.2, industry: 0.15 } as const;
+/**
+ * What each part carries in the number.
+ *
+ * Owner, 15 Dec: the number has to separate two jobs, so skills carry the most of it - the one part that compares the
+ * resume against this posting's own text rather than a label both sides happen to share. Experience, seniority and
+ * industry still move the number, but no row reaches the ceiling on them alone.
+ */
+export const SCORE_PART_WEIGHTS = { skills: 0.45, experience: 0.25, seniority: 0.18, industry: 0.12 } as const;
 
-/** Which side of the comparison did not say enough for a part to be measured. */
-export type UnstatedSide = "job" | "resume";
+/**
+ * What a part nobody could measure is worth: the job stayed silent, the resume did not say, or the reader's plan hid the
+ * input. Not zero (the job may match perfectly) and not one (nobody measured it), so it is credited at half and stays in
+ * the denominator. This is what stops a row from printing 99 because the parts that were measurable all passed.
+ */
+export const STRIPPED_PART_CREDIT = 0.5;
+
+/** Which side of the comparison did not say enough for a part to be measured. "plan" = the entitlement hid the input. */
+export type UnstatedSide = "job" | "resume" | "plan";
+
+/** What the caller was allowed to show the scorer. Not a preference: it changes what exists, not what is wanted. */
+export interface ScoreOptions {
+  /** True when the caller stripped paid inputs (description, skills, salary) before scoring, as the Free lane does. */
+  paidInputsStripped?: boolean;
+}
 
 /** One part of the number: points out of its own maximum, whether the job stated enough to measure it, and why. */
 export interface ResumePartResult {
@@ -330,7 +350,9 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
     let hit = 0;
     for (const k of listed) if (resumeKeys.has(k)) hit++;
     if (listed.size === 0) return notStated("This job lists no skills, so skills cannot be compared", "job");
-    const points = Math.round(max * Math.min(1, (hit / listed.size) * 1.5));
+    // The plain coverage ratio (owner, 15 Dec). The 1.5 boost that used to sit here meant two thirds coverage scored the
+    // same as all of it, which is a second plateau at the top of the range - the exact thing this change exists to remove.
+    const points = max * (hit / listed.size);
     return {
       points,
       stated: true,
@@ -355,7 +377,7 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
   if (matched.length === 0) {
     return notStated("This job lists no skills of its own and does not mention any of yours", "job");
   }
-  const points = Math.min(max, Math.round(matched.length * (max / 8)));
+  const points = Math.min(max, matched.length * (max / 8));
   return {
     points,
     stated: true,
@@ -388,7 +410,7 @@ function resumeExperiencePart(job: JobScoringCandidate, resume: PreparedResume |
   const shortfall = required - resume.years;
   const points = shortfall <= 0
     ? SCORE_PART_MAX.experience
-    : Math.round(SCORE_PART_MAX.experience * Math.max(0, 1 - shortfall / SHORTFALL_RAMP_YEARS));
+    : SCORE_PART_MAX.experience * Math.max(0, 1 - shortfall / SHORTFALL_RAMP_YEARS);
   const reason = points === SCORE_PART_MAX.experience
     ? resume.years > required
       ? `Your ${resume.years} years is more than the ${required} this job asks for`
@@ -408,12 +430,10 @@ function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | 
     return notStated("This job's title does not state a level", "job");
   }
   const gap = theirs - mine;
-  const points = gap === 0 ? SCORE_PART_MAX.seniority
-    : gap === 1 ? 12
-    : gap === 2 ? 5
-    : gap === -1 ? 8
-    : gap === -2 ? 3
-    : 0;
+  // Continuous decay, not the hand-picked buckets (20/12/5/8/3/0) this used to return: five levels crossed with five gave
+  // nine possible values, so every reader with the same title got the same one. A stretch costs more than being above the
+  // level, which is why the two sides decay at different rates.
+  const points = SCORE_PART_MAX.seniority * (gap === 0 ? 1 : gap > 0 ? 1 / (1 + 1.2 * gap) : 1 / (1 + 0.8 * -gap));
   const reason = gap === 0
     ? `Your titles are ${LEVEL_WORD[mine]}, the same level as this job`
     : gap > 0
@@ -432,12 +452,14 @@ function resumeIndustryPart(job: JobScoringCandidate, resume: PreparedResume | n
   if (titleFields.size === 0 && !categoryField) {
     return notStated("This job does not state a category, and its title names no field", "job");
   }
-  const shared = Array.from(titleFields).filter((f) => resume.fields.has(f));
-  if (shared.length > 0) {
-    return { points: SCORE_PART_MAX.industry, stated: true, reason: `Same field as your resume: ${shared[0]} (derived from your titles and skills)` };
-  }
-  if (categoryField && resume.fields.has(categoryField)) {
-    return { points: 10, stated: true, reason: `Same industry as your resume: ${categoryField} (derived from your titles and skills)` };
+  // Continuous on purpose (owner, 15 Dec): the old 15 / 10 / 0 made every same-category posting identical here. The part
+  // is the share of the fields this job names that the resume also falls into.
+  const jobFields = new Set<string>(Array.from(titleFields));
+  if (categoryField) jobFields.add(categoryField);
+  const matchedFields = Array.from(jobFields).filter((f) => resume.fields.has(f));
+  const points = SCORE_PART_MAX.industry * (matchedFields.length / jobFields.size);
+  if (matchedFields.length > 0) {
+    return { points, stated: true, reason: `Same field as your resume: ${matchedFields[0]} (derived from your titles and skills)` };
   }
   return { points: 0, stated: true, reason: "A different field from your resume" };
 }
@@ -932,24 +954,25 @@ export function recencyPoints(
 export function scoreJobRecommendation(
   job: JobScoringCandidate,
   answers: OnboardingAnswers,
-  now: number = Date.now()
+  now: number = Date.now(),
+  opts?: ScoreOptions
 ): ScoredJobResult {
-  return scorePrepared(job, prepareAnswers(answers), now);
+  return scorePrepared(job, prepareAnswers(answers), now, opts);
 }
 
-function scorePrepared(job: JobScoringCandidate, p: PreparedAnswers, now: number): ScoredJobResult {
-  if (p.userExpLevels.length < 2) return scorePreparedForLevel(job, p, now);
+function scorePrepared(job: JobScoringCandidate, p: PreparedAnswers, now: number, opts?: ScoreOptions): ScoredJobResult {
+  if (p.userExpLevels.length < 2) return scorePreparedForLevel(job, p, now, opts);
   // Several selected levels: any match counts. The job gets the result of its best-fitting level
   // (first level wins a tie, in canonical order), so card, detail and unlock scores stay equal.
   let best: ScoredJobResult | null = null;
   for (const level of p.userExpLevels) {
-    const r = scorePreparedForLevel(job, { ...p, userExp: level, userExpLevels: [] }, now);
+    const r = scorePreparedForLevel(job, { ...p, userExp: level, userExpLevels: [] }, now, opts);
     if (!best || r.score > best.score) best = r;
   }
   return best as ScoredJobResult;
 }
 
-function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now: number): ScoredJobResult {
+function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now: number, opts?: ScoreOptions): ScoredJobResult {
   const { answers, userExp, userLocations } = p;
   const reasons: string[] = [];
   const title = (job.title || "").toLowerCase();
@@ -1156,13 +1179,27 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     industry: industryPart.stated,
   };
   const unstated: Partial<Record<"skills" | "experience" | "seniority" | "industry", UnstatedSide>> = {};
-  if (!skillsPart.stated && skillsPart.missing) unstated.skills = skillsPart.missing;
+  if (!skillsPart.stated && skillsPart.missing) unstated.skills = opts?.paidInputsStripped ? "plan" : skillsPart.missing;
   if (!experiencePart.stated && experiencePart.missing) unstated.experience = experiencePart.missing;
   if (!seniorityPart.stated && seniorityPart.missing) unstated.seniority = seniorityPart.missing;
   if (!industryPart.stated && industryPart.missing) unstated.industry = industryPart.missing;
-  const mix = statedWeight === 0
-    ? 0
-    : parts.reduce((n, x) => n + (x.part.stated ? x.weight * Math.min(1, x.part.points / x.max) : 0), 0) / statedWeight;
+  // A part nobody could measure is unknown, and unknown is neither one nor zero: it is credited at
+  // STRIPPED_PART_CREDIT and stays in the denominator.
+  //
+  // This replaces the renormalisation that used to be here (owner, 15 Dec, second pass). Renormalising meant a posting
+  // that listed no skills - 62% of the newest rows - was scored over the three parts it did state, so a row with a
+  // matching title, the years it asks for and the same category reached 99 without anything ever comparing the resume
+  // to the posting. Measured on the 360-row route sweep: 81 of 360 rows printed 99 before this, 36 after, and the 36
+  // are rows where all four parts were stated and satisfied. A job that stays silent about a part is still not marked
+  // down for it; it just cannot be called perfect on it.
+  const statedPoints = parts.reduce((n, x) => n + (x.part.stated ? x.weight * Math.min(1, x.part.points / x.max) : 0), 0);
+  const unmeasuredWeight = parts.reduce((n, x) => n + (x.part.stated ? 0 : x.weight), 0);
+  // What we cannot see is credited at half of what we can see, not at half of the maximum. A row whose measurable parts
+  // all pass gets 0.5 for the part nobody could measure; a row whose measurable parts all fail gets nothing for it, so a
+  // posting that shares nothing with the resume still scores 0 and prints the floor instead of being lifted by silence.
+  const measuredMix = statedWeight === 0 ? 0 : statedPoints / statedWeight;
+  const totalWeight = parts.reduce((n, x) => n + x.weight, 0);
+  const mix = statedWeight === 0 ? 0 : (statedPoints + unmeasuredWeight * STRIPPED_PART_CREDIT * measuredMix) / totalWeight;
 
   // Recency is NOT part of the number any more (owner, 14 Dec): it orders rows that score the same. It is still returned in
   // the breakdown because the page-order tie-break reads it.

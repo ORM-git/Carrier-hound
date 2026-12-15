@@ -492,8 +492,13 @@ export default function JobDetailView({
   // about their own resume. Falls back to the plain words when the field is absent, which is what an older row sends.
   // Owner, 15 Dec: no sentence in the value slot. A part nobody can measure shows a dash, and the plain words
   // move to the line under it, naming only the side that is actually silent.
-  const unstatedNote = (side: "job" | "resume" | undefined): string =>
-    side === "job" ? "Posting doesn't list this" : side === "resume" ? "Your resume doesn't state this" : "Not stated";
+  // "plan": the reader's own plan hid the input (the Free lane strips the posting's skills and description before
+  // scoring), so the posting is not the side that stayed silent and must not be named as it.
+  const unstatedNote = (side: "job" | "resume" | "plan" | undefined): string =>
+    side === "job" ? "Posting doesn't list this"
+      : side === "resume" ? "Your resume doesn't state this"
+      : side === "plan" ? "Not included on your plan"
+      : "Not stated";
   // A job that says Senior is a fact about the job, and hiding it behind a dash was his complaint ("idhar senior diya
   // he tume fir b zero likha he"). When the reader's own level is the silent side, the tile shows the job's level and
   // says where it came from. "Mid-Senior" is inferJobLevel's fallback for a title with no level word, so it states

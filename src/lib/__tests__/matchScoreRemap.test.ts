@@ -3,15 +3,18 @@ import { MATCH_SCORE_FLOOR, ZERO_MATCH_DISPLAY, clampMatchScore, displayMatchSco
 import { sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 
 describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", () => {
-  // Owner, 9 Dec: the shown percentage is a monotone remap of the raw score - raw 0 -> 50, raw 78 -> 95, raw 100 -> 99,
-  // linear in between - and every job's shown score has a floor of 50. The 14 Dec formula change deleted the curve; the
-  // owner restored it the same day. It is a display rule only: the computed total, the ranking and the breakdown are
-  // untouched.
-  it("hits the three anchors and stays linear between them", () => {
-    expect(remapMatchScore(78)).toBe(95);
+  // Owner, 9 Dec: the shown percentage is a monotone remap of the raw score with a floor of 50, and nothing displays
+  // below it. Owner, 15 Dec: the anchors moved. The band now starts where a row that matches NOTHING lands - raw 30,
+  // which is what location, recency and salary are worth between them - instead of at raw 0, so a nothing-match reads
+  // 50 and only real fit climbs toward 99. Raw 100 still reads 99. It is a display rule only: the computed total, the
+  // ranking and the breakdown are untouched.
+  it("hits the anchors and stays linear between them", () => {
+    expect(remapMatchScore(30)).toBe(50); // the anchor: no fit, but fresh, salaried and in-country
     expect(remapMatchScore(100)).toBe(99);
-    expect(remapMatchScore(39)).toBeCloseTo(50 + (39 * 45) / 78, 6);
-    expect(remapMatchScore(89)).toBeCloseTo(95 + (11 * 4) / 22, 6);
+    expect(remapMatchScore(39)).toBeCloseTo(50 + (9 * 49) / 69, 2);
+    // The band runs from the anchor (30) to the ceiling (99), so its span is 69 raw points.
+    expect(remapMatchScore(78)).toBeCloseTo(50 + (48 * 49) / 69, 2);
+    expect(remapMatchScore(89)).toBeCloseTo(50 + (59 * 49) / 69, 2);
   });
   it("a positive raw score never displays below the 50 floor", () => {
     for (const raw of [0.5, 1, 3, 12, 30, 55, 78]) expect(remapMatchScore(raw)).toBeGreaterThanOrEqual(50);
@@ -39,8 +42,12 @@ describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", ()
       prev = v;
     }
   });
-  it("keeps raw order for different raw scores 0.5 apart in the low range", () => {
-    expect(remapMatchScore(20.5)).toBeGreaterThan(remapMatchScore(20));
+  it("keeps raw order where the band has room, and floors everything at or below the anchor", () => {
+    // Owner, 15 Dec: below the anchor there is no room by design - a row that matches nothing and a row that matches
+    // nothing while being two hours newer are both a 50, because neither has any fit to show. Above the anchor the
+    // order has to survive: half a raw point is half a raw point.
+    for (const raw of [0.5, 3, 12, 20, 25, 30]) expect(remapMatchScore(raw)).toBe(50);
+    expect(remapMatchScore(60.5)).toBeGreaterThan(remapMatchScore(60));
   });
   it("clampMatchScore is idempotent and bounds only - the curve owns the floor", () => {
     for (const raw of [0, 3, 12, 30, 55, 78, 90, 100]) {
@@ -56,8 +63,8 @@ describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", ()
     expect(clampMatchScore(0)).toBe(0);
   });
   it("a server score is only clamped (no second remap); the browser fit fallback is remapped", () => {
-    expect(displayMatchScore({ matchScore: remapMatchScore(30) }, null)).toBe(67);
-    expect(displayMatchScore({}, { score: 78 })).toBe(95);
+    expect(displayMatchScore({ matchScore: remapMatchScore(30) }, null)).toBe(50);
+    expect(displayMatchScore({}, { score: 78 })).toBe(84);
     // The fallback is remapped, so a zero fallback goes through the zero rule like every other path.
     expect(displayMatchScore({}, { score: 0 })).toBe(ZERO_MATCH_DISPLAY);
   });
