@@ -43,7 +43,12 @@ function jsonResponse(payload: unknown, ok = true, status = 200) {
   return { ok, status, json: async () => payload } as unknown as Response;
 }
 
-function installFetch(onboardingCompletedAt: string | null) {
+/**
+ * `maskedFrom` is the demo window's edge: rows at or past it arrive the way the route sends the three beyond the
+ * window - `comp_masked: true`, no place, no pay. The card must then show the same masking every other surface does,
+ * rather than a company and title with the pay missing.
+ */
+function installFetch(onboardingCompletedAt: string | null, maskedFrom = Number.POSITIVE_INFINITY) {
   globalThis.fetch = (async (input: any, init?: any) => {
     const url = typeof input === "string" ? input : String(input?.url ?? input);
     if (url.startsWith("/api/account/status")) {
@@ -65,7 +70,11 @@ function installFetch(onboardingCompletedAt: string | null) {
     if (url.startsWith("/api/jobs/demo")) {
       // The demo route's own field names: score, and logo (the card reads matchScore and logoUrl on every other row).
       return jsonResponse({
-        jobs: SCORED.map((job, i) => ({ ...job, score: 99, logo: `https://cdn.example.test/demo-${i + 1}.png`, comp_masked: false })),
+        jobs: SCORED.map((job, i) =>
+          i >= maskedFrom
+            ? { ...job, score: 99, logo: null, location: "", salary: "", comp_masked: true }
+            : { ...job, score: 99, logo: `https://cdn.example.test/demo-${i + 1}.png`, comp_masked: false }
+        ),
       });
     }
     return jsonResponse({}, false, 404);
@@ -73,7 +82,7 @@ function installFetch(onboardingCompletedAt: string | null) {
 }
 
 /** A signed-in reader at desktop width who is eligible for BOTH tours: the legacy welcome's marker is set as well. */
-function signedInReader(onboardingCompletedAt: string | null) {
+function signedInReader(onboardingCompletedAt: string | null, maskedFrom = Number.POSITIVE_INFINITY) {
   h.user = { id: USER, email: "one-tour@fixture.test" };
   h.desktop = true;
   h.isPro = false;
@@ -81,7 +90,7 @@ function signedInReader(onboardingCompletedAt: string | null) {
   h.session = { access_token: "fixture-token" };
   h.transport = async () => page(SCORED, false, SCORED.length);
   setFirstJobsMarker(USER);
-  installFetch(onboardingCompletedAt);
+  installFetch(onboardingCompletedAt, maskedFrom);
 }
 
 const welcome = () => document.querySelector("[data-first-jobs-welcome]");
@@ -134,6 +143,24 @@ describe("one reader, one first tour", () => {
     const logos = Array.from(document.querySelectorAll('img[alt$="logo"]')) as HTMLImageElement[];
     expect(logos.length).toBeGreaterThan(0);
     expect(logos.some((img) => img.getAttribute("src")?.includes("cdn.example.test/demo-"))).toBe(true);
+  }, 20000);
+
+  it("keeps today's masking on the cards the demo window leaves masked", async () => {
+    // Owner, 15 Dec: the top seven cards are fully open and the three beyond the window keep the masking every other
+    // surface applies. Without the payload condition the tour's blanket unlock showed those three with company and
+    // title and the pay hidden - the half-state he called out as not what he described.
+    signedInReader(AFTER_CUTOFF, 4);
+    render(<JobsPage />);
+
+    await waitFor(() => expect(tour()).toBeTruthy(), { timeout: 5000 });
+    const card = (id: string) => document.querySelector(`[data-job-id="${id}"]`) as HTMLElement | null;
+    // Open rows: the company and the pay are on the card.
+    await waitFor(() => expect(card("one-tour-1")?.textContent).toContain("Fixturecorp 1"), { timeout: 5000 });
+    expect(card("one-tour-4")?.textContent).toContain("Fixturecorp 4");
+    // Masked rows: the mask, and no pay.
+    expect(card("one-tour-5")?.textContent).toContain("Verified Employer");
+    expect(card("one-tour-5")?.textContent).not.toContain("Fixturecorp 5");
+    expect(card("one-tour-6")?.textContent).toContain("Verified Employer");
   }, 20000);
 
   it("gives a reader who is not eligible the welcome, and the demo never starts", async () => {

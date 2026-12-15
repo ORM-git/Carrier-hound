@@ -112,6 +112,59 @@ const PLACEHOLDER_COMPANIES = new Set([
 ]);
 
 /**
+ * The hosted logo path, and the same-origin mirror directory.
+ *
+ * Owner, 15 Dec: the demo is the one place a reader is meant to see the product working, so a letter tile there undoes
+ * the point. Only a logo we host counts as a logo. The resolver's Google favicon fallback
+ * (https://www.google.com/s2/favicons?...) is a real URL and a blocked image: the CSP's img-src allows self, data,
+ * blob, unavatar.io, t3.gstatic.com, *.googleusercontent.com and *.supabase.co, not google.com. Measured live on
+ * 15 Dec, careermonke demo 1247: every demo card rendered a letter tile from rows whose only logo was that favicon.
+ *
+ * Kept in step with CompanyLogo's own rule (HOSTED_LOGO_PATH / MIRROR_LOGO_PATH); this is the server-side copy, so the
+ * mint stops calling a favicon a logo in the first place.
+ */
+const HOSTED_LOGO_PATH = "/storage/v1/object/public/company-logos/";
+const MIRROR_LOGO_PATH = "/company-logos-static/";
+
+export function isHostedLogoUrl(url: unknown): boolean {
+  if (typeof url !== "string") return false;
+  const value = url.trim();
+  if (value.length < 8) return false;
+  if (value.startsWith(MIRROR_LOGO_PATH)) return true;
+  try {
+    return new URL(value).pathname.startsWith(HOSTED_LOGO_PATH);
+  } catch {
+    return false;
+  }
+}
+
+/** Hosts the CSP's img-src already allows, so a mark served from one of them really renders. */
+const CSP_ALLOWED_IMAGE_HOSTS = ["unavatar.io", "t3.gstatic.com"];
+
+/**
+ * How good a row's logo is for the demo, in the order the card experiences it.
+ *
+ * 2 - a logo we host: it renders.
+ * 1 - no logo at all, or one the CSP allows: the card may still find a mirrored same-origin file, and an empty slot
+ *     never promises a mark it cannot show.
+ * 0 - a URL the CSP blocks, which is the resolver's Google favicon fallback: the card tries, the browser refuses, and
+ *     a letter tile is the only thing that can appear. Measured live on 15 Dec: every demo card did exactly that.
+ */
+export function demoLogoRank(url: unknown): 0 | 1 | 2 {
+  if (isHostedLogoUrl(url)) return 2;
+  if (typeof url !== "string" || !url.trim()) return 1;
+  try {
+    const host = new URL(url.trim()).hostname.toLowerCase();
+    if (CSP_ALLOWED_IMAGE_HOSTS.includes(host) || host.endsWith(".googleusercontent.com") || host.endsWith(".supabase.co")) {
+      return 1;
+    }
+  } catch {
+    return 1;
+  }
+  return 0;
+}
+
+/**
  * The owner's bar for one of the ten: a real, identifiable company with a real hosted logo and real values.
  *
  * Hard requirements, because he asked for no padding: a hosted logo, a company name that is not a mask, a place, and
@@ -123,7 +176,7 @@ function isRealRow(row: any): boolean {
   const location = typeof row?.location === "string" ? row.location.trim() : "";
   const logo = typeof row?.logo_url === "string" ? row.logo_url.trim() : "";
   const category = typeof row?.category === "string" ? row.category.trim() : "";
-  if (logo.length < 8) return false;
+  if (demoLogoRank(logo) !== 2) return false;
   if (company.length < 2 || PLACEHOLDER_COMPANIES.has(company.toLowerCase())) return false;
   if (location.length < 2 || PLACEHOLDER_COMPANIES.has(location.toLowerCase())) return false;
   return category.length > 0;
@@ -196,8 +249,8 @@ async function pickTen(
   // logo is worth less than an empty slot, so it comes after every real one rather than instead of one.
   const hasSalary = (row: any) => Boolean(row.salary_min ?? row.salary_max ?? row.salary_text);
   const ordered = rows
-    .map((row, index) => ({ row, index, real: isRealRow(row) }))
-    .sort((a, b) => Number(b.real) - Number(a.real) || Number(hasSalary(b.row)) - Number(hasSalary(a.row)) || a.index - b.index)
+    .map((row, index) => ({ row, index, rank: demoLogoRank(row?.logo_url) }))
+    .sort((a, b) => b.rank - a.rank || Number(hasSalary(b.row)) - Number(hasSalary(a.row)) || a.index - b.index)
     .slice(0, DEMO_SESSION_MAX_IDS)
     .map((entry) => entry.row);
   return {

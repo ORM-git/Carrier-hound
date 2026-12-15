@@ -4000,15 +4000,19 @@ function JobsPageInner() {
                               index={index}
                               isPro={proFieldsVisible}
                               demoUnlocked={
-                                Boolean(demo && demoPhase && (demoPhase === "tour" || job.id === demoOpenJobId)) ||
-                                // The post-onboarding demo opens every card while the tour runs, and exactly the top
-                                // card once the reader is back from pricing. Nothing else changes for anyone: with
-                                // postDemo null this is the same expression it was before.
-                                postDemo === "tour" ||
-                                // The return state: the server opens exactly one row for an account that finished the
-                                // demo, and that row arrives unmasked (comp_masked false) to a free reader. Nothing here
-                                // decides it; the payload does.
-                                (!isPro && job.comp_masked === false)
+                                // Owner, 15 Dec: the payload decides which rows may be open, and a masked row keeps
+                                // today's masking even while the tour runs - "Verified Employer", no place, no pay.
+                                // The clauses below say when a row is shown open; the `comp_masked` test says whether
+                                // it may be. Without the last condition the three beyond the demo's window showed
+                                // company and title with the pay hidden, which is the half-state he called out.
+                                (Boolean(demo && demoPhase && (demoPhase === "tour" || job.id === demoOpenJobId)) ||
+                                  // The post-onboarding demo opens the rows the payload left open, and exactly the
+                                  // top card once the reader is back from pricing.
+                                  postDemo === "tour" ||
+                                  // The return state: the server opens exactly one row for an account that finished
+                                  // the demo, and that row arrives unmasked (comp_masked false) to a free reader.
+                                  (!isPro && job.comp_masked === false)) &&
+                                job.comp_masked !== true
                               }
                               openings={openings.get(job.id)}
                               openingsRows={(openings.get(job.id)?.rows ?? []).map((req) => ({
