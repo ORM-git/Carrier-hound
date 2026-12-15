@@ -54,7 +54,8 @@ describe("computeRankingInputCoverage", () => {
     expect(withResume.factors.fitScore.status).toBe("used-real-data");
     expect(noResume.factors.fitScore).toEqual({ value: 50, status: "used-neutral-fallback" });
     expect(unconfirmed.factors.fitScore).toEqual({ value: 50, status: "used-neutral-fallback" });
-    expect(withResume.coverageRatio - noResume.coverageRatio).toBeCloseTo(W.fitScore, 10);
+    // Coverage counts inputs, it is not weighted by them (owner, 15 Dec): one of the four inputs present is a quarter.
+    expect(withResume.coverageRatio - noResume.coverageRatio).toBeCloseTo(0.25, 10);
   });
 
   it("(b) missing postedAt -> recency falls back, coverage drops, score moves only via recency", () => {
@@ -65,14 +66,14 @@ describe("computeRankingInputCoverage", () => {
 
     expect(a.factors.recency).toEqual({ value: 100, status: "used-real-data" });
     expect(b.factors.recency).toEqual({ value: 50, status: "used-neutral-fallback" });
-    expect(a.coverageRatio - b.coverageRatio).toBeCloseTo(W.recency, 10);
+    expect(a.coverageRatio - b.coverageRatio).toBeCloseTo(0.25, 10);
     expect(b.factors.fitScore).toEqual(a.factors.fitScore);
     expect(b.factors.locationRemoteFit).toEqual(a.factors.locationRemoteFit);
     expect(b.factors.salaryListed).toEqual(a.factors.salaryListed);
 
-    // fit 50, location 50, salary 100 -> 22.5 + 10 + 15 = 47.5, plus recency * 0.2.
-    expect(computeRecommendedRankingScore(dated, null, null, NOW)).toBe(Math.round(47.5 + 100 * W.recency));
-    expect(computeRecommendedRankingScore(undated, null, null, NOW)).toBe(Math.round(47.5 + 50 * W.recency));
+    // fit 50, location 50, salary 100 -> 35 + 6 + 8 = 49, plus recency * 0.10.
+    expect(computeRecommendedRankingScore(dated, null, null, NOW)).toBe(Math.round(49 + 100 * W.recency));
+    expect(computeRecommendedRankingScore(undated, null, null, NOW)).toBe(Math.round(49 + 50 * W.recency));
   });
 
   it("(c) all-neutral input -> lowest band; all-real input -> highest band", () => {
@@ -90,16 +91,18 @@ describe("computeRankingInputCoverage", () => {
   it("(c) salary absence is reported as binary-absent, never as a neutral fallback", () => {
     const r = computeRankingInputCoverage(job({ salary: "   " }), candidate, prefs, NOW);
     expect(r.factors.salaryListed.status).toBe("binary-absent");
-    expect(r.coverageRatio).toBeCloseTo(1 - W.salaryListed, 10);
+    // Three of the four inputs still carry evidence, so coverage is three quarters whatever salary weighs.
+    expect(r.coverageRatio).toBeCloseTo(0.75, 10);
+    expect(r.inputConfidence).toBe("high");
   });
 
-  describe("(d) band boundaries, fixtures built exactly on each threshold", () => {
-    // Factor sets -> coverage: fit=0.45, loc=0.2, recency=0.2, salary=0.15.
+  describe("(d) band boundaries, on the COUNT of inputs that carry evidence", () => {
+    // Four inputs: fit, location, recency, salary. One present is a quarter, two a half, three or four high.
     const cases: Array<[string, RecommendedRankingJobInput, CandidateProfile | null, RecommendedRankingPreferences | null, number, string]> = [
-      ["just below medium: location + recency", job({ salary: null }), null, prefs, 0.4, "low"],
-      ["exactly medium: fit only", job({ salary: null, postedAt: null }), candidate, null, RANKING_INPUT_CONFIDENCE_BANDS.medium, "medium"],
-      ["inside medium: fit + location", job({ salary: null, postedAt: null }), candidate, prefs, 0.65, "medium"],
-      ["exactly high: fit + location + salary", job({ postedAt: null }), candidate, prefs, RANKING_INPUT_CONFIDENCE_BANDS.high, "high"],
+      ["one input only: location + no resume, no date, no salary", job({ postedAt: null, salary: null }), null, prefs, 0.25, "low"],
+      ["two inputs: fit and location", job({ postedAt: null, salary: null }), candidate, prefs, 0.5, "medium"],
+      ["three inputs: fit, location, recency", job({ salary: null }), candidate, prefs, RANKING_INPUT_CONFIDENCE_BANDS.high, "high"],
+      ["four inputs: everything present", job(), candidate, prefs, 1, "high"],
     ];
     for (const [label, j, c, p, ratio, band] of cases) {
       it(label, () => {
@@ -109,14 +112,22 @@ describe("computeRankingInputCoverage", () => {
       });
     }
 
-    it("removing an input can lower coverage without crossing a band", () => {
-      const full = computeRankingInputCoverage(job({ postedAt: null }), candidate, prefs, NOW); // 0.8
-      const lessSalary = computeRankingInputCoverage(job({ postedAt: null, salary: null }), candidate, prefs, NOW); // 0.65
-      const lessLocation = computeRankingInputCoverage(job({ postedAt: null, salary: null }), candidate, null, NOW); // 0.45
-      expect(lessSalary.coverageRatio).toBeLessThan(full.coverageRatio);
-      expect(lessLocation.coverageRatio).toBeLessThan(lessSalary.coverageRatio);
-      expect(lessSalary.inputConfidence).toBe("medium");
-      expect(lessLocation.inputConfidence).toBe("medium");
+    it("one missing salary does not drop a fully-evidenced row out of high", () => {
+      // The owner's rule: three of four is still high. The old weight-derived bands dropped it, because salary
+      // weighed 0.15 and the high threshold sat at 0.80.
+      const full = computeRankingInputCoverage(job(), candidate, prefs, NOW);
+      const noSalary = computeRankingInputCoverage(job({ salary: null }), candidate, prefs, NOW);
+      expect(full.inputConfidence).toBe("high");
+      expect(noSalary.inputConfidence).toBe("high");
+      expect(noSalary.coverageRatio).toBeLessThan(full.coverageRatio);
+    });
+
+    it("a row with only a title and a category reads low", () => {
+      // No confirmed resume, no date, no salary: only the location input can carry evidence, and only if a
+      // preference or a worldwide-remote scope states it.
+      const r = computeRankingInputCoverage(job({ postedAt: null, salary: null }), null, null, NOW);
+      expect(r.coverageRatio).toBeLessThanOrEqual(0.25);
+      expect(r.inputConfidence).toBe("low");
     });
   });
 
@@ -196,10 +207,10 @@ describe("location evidence vs location value (repair)", () => {
 
   describe("coverage-band boundaries with unusable location", () => {
     const cases: Array<[string, RecommendedRankingJobInput, number, string]> = [
-      ["valid mismatch keeps exactly high", job({ postedAt: null, country: "US" }), RANKING_INPUT_CONFIDENCE_BANDS.high, "high"],
-      ["missing job country drops to medium", job({ postedAt: null, country: null }), 0.6, "medium"],
-      ["invalid job country drops to medium", job({ postedAt: null, country: "India" }), 0.6, "medium"],
-      ["missing country and no salary is exactly medium", job({ postedAt: null, country: undefined, salary: null }), RANKING_INPUT_CONFIDENCE_BANDS.medium, "medium"],
+      ["valid mismatch keeps high: fit, location, salary", job({ postedAt: null, country: "US" }), 0.75, "high"],
+      ["missing job country drops to medium: fit and salary only", job({ postedAt: null, country: null }), 0.5, "medium"],
+      ["invalid job country drops to medium: fit and salary only", job({ postedAt: null, country: "India" }), 0.5, "medium"],
+      ["missing country and no salary is one input: low", job({ postedAt: null, country: undefined, salary: null }), 0.25, "low"],
     ];
     for (const [label, j, ratio, band] of cases) {
       it(label, () => {
@@ -208,17 +219,17 @@ describe("location evidence vs location value (repair)", () => {
         expect(r.inputConfidence).toBe(band);
       });
     }
-    it("unusable location without a resume is just below medium", () => {
-      const r = computeRankingInputCoverage(job({ country: null, salary: null }), null, prefs, NOW); // recency 0.2 only
-      expect([r.coverageRatio, r.inputConfidence]).toEqual([0.2, "low"]);
+    it("unusable location without a resume leaves one input, which is low", () => {
+      const r = computeRankingInputCoverage(job({ country: null, salary: null }), null, prefs, NOW); // recency only
+      expect([r.coverageRatio, r.inputConfidence]).toEqual([0.25, "low"]);
     });
   });
 
   it("the numeric score is unchanged: the 30 still counts in the score, only the report status changes", () => {
     const j = bare();
     const r = computeRankingInputCoverage(j, null, { preferredCountryCode: "IN" }, NOW);
-    // fit 50*0.45 + location 30*0.2 + recency 50*0.2 + salary 0 = 22.5 + 6 + 10 = 38.5 -> 39
-    expect(computeRecommendedRankingScore(j, null, { preferredCountryCode: "IN" }, NOW)).toBe(39);
+    // fit 50*0.70 + location 30*0.12 + recency 50*0.10 + salary 0 = 35 + 3.6 + 5 = 43.6 -> 44
+    expect(computeRecommendedRankingScore(j, null, { preferredCountryCode: "IN" }, NOW)).toBe(44);
     expect(r.factors.locationRemoteFit.value).toBe(30);
   });
 });

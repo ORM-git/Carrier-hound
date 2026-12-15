@@ -8,7 +8,7 @@ import {
   rankJobsByRecommendation,
   scoreJobRecommendation,
 } from "@/lib/jobs/recommendations";
-import { compareByRecommendedRanking, computeRecommendedRankingScore, withSharedScore, computeFitDiagnostics } from "@/lib/matcher/scoring";
+import { compareByRecommendedRanking, computeRecommendedRankingScore, withSharedScore, computeFitDiagnostics, remapMatchScore } from "@/lib/matcher/scoring";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
 const recent = new Date(Date.now() - 2 * 864e5).toISOString();
@@ -241,7 +241,10 @@ describe("one scoring path across surfaces", () => {
     };
     const answers = answersFromCandidate(candidate, null);
     expect(answers.roles).toEqual(["Backend Engineer"]);
-    expect(scoreJobRecommendation(remoteJob("c", "Commercial Counsel", "engineering"), answers).score).toBeGreaterThanOrEqual(30);
+    // The invariant is what the card prints, not the raw number (owner, 15 Dec): a row that shares nothing with the resume
+    // still lands on the display floor rather than reading as a real match. The raw score moved below 30 when unmeasured
+    // parts stopped being renormalised away, so the anchor is the displayed value, which is the thing he ruled on.
+    expect(remapMatchScore(scoreJobRecommendation(remoteJob("c", "Commercial Counsel", "engineering"), answers).score)).toBeGreaterThanOrEqual(50);
     expect(scoreJobRecommendation(remoteJob("b", "Senior Backend Engineer", "engineering"), answers).score).toBeGreaterThan(0);
     // Saved target roles win over the resume title
     expect(answersFromCandidate(candidate, { roles: ["Data Engineer"] }).roles).toEqual(["Data Engineer"]);
