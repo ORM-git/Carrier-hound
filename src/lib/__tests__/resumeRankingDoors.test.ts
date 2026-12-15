@@ -36,6 +36,8 @@ function fakeAdmin(opts: {
   onboardingProfile?: Record<string, any> | null;
   pointer?: Record<string, any> | null;
   failTables?: string[];
+  /** Per-table delay before the read answers. Used to prove the door preference does not depend on which one wins. */
+  delayMs?: Record<string, number>;
 }) {
   const fail = new Set(opts.failTables ?? []);
   return {
@@ -43,6 +45,8 @@ function fakeAdmin(opts: {
       select: () => ({
         eq: () => ({
           maybeSingle: async () => {
+            const wait = opts.delayMs?.[table];
+            if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
             if (fail.has(table)) return { data: null, error: { code: "42P01", message: `relation "${table}" does not exist` } };
             if (table === "onboarding_resume_profiles") return { data: opts.onboardingProfile ?? null, error: null };
             if (table === "onboarding_resume_uploads") return { data: opts.pointer ?? null, error: null };
@@ -125,6 +129,58 @@ describe("loadResumeProfileForRanking reads both doors", () => {
     // Owner, 14 Dec: the reason names the part it measured - the resume's skills against the job's list - instead of
     // a generic "matches your resume".
     expect(after.reasons.join(" | ")).toMatch(/Your resume covers 3 of this job's 3 listed skills/);
+  });
+
+  // Owner, 16 Dec: the two doors are now read together rather than one after the other, so the preference order has to
+  // be proved as a rule instead of a side effect of sequencing. Two cases, both doors holding a usable resume that
+  // disagrees with the other: the onboarding answer must win whichever read resolves first.
+  it("the onboarding answer wins whichever door resolves first", async () => {
+    const rows = {
+      candidate: candidateRow({ skills: ["SQL"] }),
+      pointer: { storage_path: PATH },
+      onboardingProfile: {
+        parse_status: "parsed",
+        source_storage_path: PATH,
+        profile: { ...EMPTY_RESUME_PROFILE, skills: ["COBOL"], jobTitles: ["Mainframe Developer"], preferredRoles: [], yearsOfExperience: 9 },
+      },
+    };
+    // The onboarding pair answers last, so a door order that depended on timing would return the candidate row.
+    const onboardingSlow = await loadResumeProfileForRanking(
+      fakeAdmin({ ...rows, delayMs: { onboarding_resume_profiles: 30, onboarding_resume_uploads: 30 } }),
+      UID
+    );
+    // And the other way round: the candidate row answers last.
+    const candidateSlow = await loadResumeProfileForRanking(
+      fakeAdmin({ ...rows, delayMs: { candidate_profiles: 30 } }),
+      UID
+    );
+    for (const profile of [onboardingSlow, candidateSlow]) {
+      expect(profile?.skills).toEqual(["COBOL"]);
+      expect(profile?.yearsOfExperience).toBe(9);
+    }
+  });
+
+  // The assertion that stops this being a ranking change wearing a performance hat: a reader with rows in both places
+  // gets exactly the object the onboarding door alone produces, field for field.
+  it("both doors produce the same object for a reader who has rows in both places", async () => {
+    const onboardingProfile = {
+      parse_status: "parsed",
+      source_storage_path: PATH,
+      profile: { ...EMPTY_RESUME_PROFILE, skills: ["COBOL"], jobTitles: ["Mainframe Developer"], preferredRoles: [], yearsOfExperience: 9 },
+    };
+    const onlyOnboarding = await loadResumeProfileForRanking(
+      fakeAdmin({ pointer: { storage_path: PATH }, onboardingProfile }),
+      UID
+    );
+    const bothDoors = await loadResumeProfileForRanking(
+      fakeAdmin({ pointer: { storage_path: PATH }, onboardingProfile, candidate: candidateRow() }),
+      UID
+    );
+    expect(bothDoors).toEqual(onlyOnboarding);
+
+    // And the mirror: a reader with only the Resume-page row gets exactly what that door produces on its own.
+    const onlyCandidate = await loadResumeProfileForRanking(fakeAdmin({ candidate: candidateRow() }), UID);
+    expect(onlyCandidate).toEqual(profileFromCandidateRow(candidateRow()));
   });
 
   it("onboarding wins when both doors hold a resume", async () => {
