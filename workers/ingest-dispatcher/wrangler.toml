@@ -3,9 +3,13 @@ main = "src/index.ts"
 compatibility_date = "2024-01-01"
 
 [triggers]
-# Ticks exactly on the minutes the two workflows declare: :17 (ingest light), :47 (python-ingest),
-# :00 (ingest full at 20:00 and retry at 22:00). A tick that matches no declared fire does nothing.
-crons = ["0,17,47 * * * *"]
+# One tick per declared fire, and only the fires that exist:
+#   :17 every second hour  - ingest.yml, one shard per fire
+#   :20 every sixth hour   - python-ingest.yml
+# The old set was "0,17,47": :47 was python-ingest's slot when it fired four-hourly, and :00 was the full ingest
+# fire that #1821 removed, so two of the three ticks dispatched nothing. Worse, python-ingest's declared fire is
+# at :20, which that set could never reach, so its slot dispatch had been dead since the cron moved.
+crons = ["17 0-23/2 * * *", "20 0-23/6 * * *"]
 
 [vars]
 REPO_OWNER = "ORM-git"
