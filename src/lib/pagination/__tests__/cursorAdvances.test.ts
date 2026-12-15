@@ -66,3 +66,21 @@ describe("the cursor carries the rung the batch is walking", () => {
     expect(cursorAdvances(older, from)).toBe(false);
   });
 });
+
+describe("the position inside a rung-major walk rides in the rung segment", () => {
+  const base = { at: "2026-12-15T00:00:00+00:00", id: "0039ac68-81a5-433a-84f3-7ea8911f11e3" };
+  it("round-trips a score inside the rung segment and keeps five fields", () => {
+    const cursor = encodeFeedTailCursor({ ...base, rung: "job_type", score: 87.25 });
+    expect(cursor.split("|")).toHaveLength(4); // tag|at|id|rung:score - the signature is added by the signing module
+    expect(cursor.split("|")[3]).toBe("job_type:87.25");
+    expect(parseFeedTailCursor(cursor)).toEqual({ ...base, rung: "job_type", score: 87.25 });
+  });
+  it("still reads a bare rung with no score, so cursors written before this change keep working", () => {
+    expect(parseFeedTailCursor(`t1|${base.at}|${base.id}|job_type`)).toEqual({ ...base, rung: "job_type" });
+  });
+  it("refuses a score it did not write, and a rung name it did not write", () => {
+    expect(parseFeedTailCursor(`t1|${base.at}|${base.id}|job_type:abc`)).toBeNull();
+    expect(parseFeedTailCursor(`t1|${base.at}|${base.id}|job_type:12.34567`)).toBeNull();
+    expect(parseFeedTailCursor(`t1|${base.at}|${base.id}|Not A Rung:12`)).toBeNull();
+  });
+});
